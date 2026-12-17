@@ -302,6 +302,45 @@ class JobCancelResponse(BaseModel):
     already: bool = False
 
 
+class ArchiveReleaseRequest(BaseModel):
+    confirm_title: str = Field(
+        max_length=500,
+        description="Must match the title of the job's dataset to confirm the release",
+    )
+    readable_upload_token: str | None = Field(
+        default=None,
+        max_length=128,
+        description="The `token` of a 409 `upload_readable` answer, to release an "
+        "upload storage can still read and no retry can archive. It names the "
+        "readable files as they were then; when any of them changed, the release "
+        "gets 409 `upload_readable` again with the current files.",
+    )
+
+
+class ArchiveHoldResponse(BaseModel):
+    """Where a published job's archive of its original stands.
+
+    ``held``: kept, with its staged upload, for an operator to review, with
+    ``reason`` the review reason. ``owed``: the archive is owed and the
+    stale-job sweep retries it. ``archived``: this request confirmed the
+    archive, so the upload is no longer kept for it. ``released``: an
+    administrator accepted that the original may be lost, with ``reason`` the
+    review reason the job had. ``not_held``: the job holds nothing, as after
+    a confirmed archive. ``already`` is True when the request found this state
+    and wrote nothing.
+    """
+
+    id: uuid.UUID
+    state: Literal["held", "owed", "archived", "released", "not_held"]
+    reason: str | None = None
+    upload_readable: bool = Field(
+        default=False,
+        description="On a release: storage could still read the staged upload "
+        "when it was released, so GeoLens will delete it.",
+    )
+    already: bool = False
+
+
 class StaleCleanupResponse(BaseModel):
     pending_failed: int
     running_failed: int

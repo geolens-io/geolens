@@ -541,6 +541,73 @@ class TestSharedMapColumnTitles:
             {"name": "floors", "type": "integer"},
         ]
 
+    async def test_shared_payload_carries_only_timestamp_units(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await create_dataset(
+            test_db_session,
+            created_by=admin_id,
+            visibility="public",
+            column_info=[
+                {"name": "time", "type": "bigint"},
+                {"name": "depth", "type": "integer"},
+                {"name": "label", "type": "text"},
+            ],
+        )
+        test_db_session.add_all(
+            [
+                AttributeMetadata(
+                    dataset_id=ds.id,
+                    field_name="time",
+                    data_type="bigint",
+                    semantic_role="temporal",
+                    units="epoch_milliseconds",
+                ),
+                AttributeMetadata(
+                    dataset_id=ds.id,
+                    field_name="depth",
+                    data_type="integer",
+                    semantic_role="measure",
+                    units="meters",
+                ),
+                AttributeMetadata(
+                    dataset_id=ds.id,
+                    field_name="label",
+                    data_type="text",
+                    semantic_role="temporal",
+                    units="epoch_seconds",
+                ),
+                AttributeMetadata(
+                    dataset_id=ds.id,
+                    field_name="hidden",
+                    data_type="bigint",
+                    semantic_role="temporal",
+                    units="epoch_seconds",
+                ),
+            ]
+        )
+        await test_db_session.commit()
+        _map_id, share_token, _ = await _make_public_shared_map(
+            client, admin_auth_header, [str(ds.id)]
+        )
+
+        resp = await client.get(f"/maps/shared/{share_token}")
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["layers"][0]["column_info"] == [
+            {
+                "name": "time",
+                "type": "bigint",
+                "semantic_role": "temporal",
+                "units": "epoch_milliseconds",
+            },
+            {"name": "depth", "type": "integer", "semantic_role": "measure"},
+            {"name": "label", "type": "text", "semantic_role": "temporal"},
+        ]
+        assert "meters" not in resp.text
+        assert "hidden" not in resp.text
+
 
 class TestBuilderMapColumnTitles:
     async def _titled_map(self, client, headers, session) -> str:

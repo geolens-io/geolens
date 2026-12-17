@@ -622,7 +622,8 @@
     "passwordChangeRequired": "请先设置新密码再继续。",
     "passwordChangeThrottled": "此帐户的当前密码错误次数过多。请稍后再试。",
     "currentPasswordIncorrect": "当前密码不正确。",
-    "passwordUnchanged": "请设置一个与当前密码不同的新密码。"
+    "passwordUnchanged": "请设置一个与当前密码不同的新密码。",
+    "epochUnitsNeedTemporalInteger": "时间戳单位仅适用于具有时间角色的整数列。"
   },
   "settings": {
     "apiKeys": {

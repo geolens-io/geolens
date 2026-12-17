@@ -9,6 +9,14 @@ and releases use semantic versioning.
 
 ### Added
 
+- An integer column can be marked as a Unix timestamp, in seconds or
+  milliseconds, on the dataset's Structure tab. Map popups and their titles
+  then show it as a date and time with its time zone instead of a plain number.
+  The attribute `units` values are `epoch_seconds` and `epoch_milliseconds`, and
+  they need the `temporal` role. Shared and embedded maps show them too: a
+  layer's `column_info` gains a `units` key, only for these two values (an
+  additive change to the shared-map response and to a map's layers in the
+  builder response).
 - An admin can choose whether feature popups load images and videos from other
   sites at once or only after a click (Admin > Settings > General, "Popup
   Images and Videos"). By default it asks first, with a button that names the
@@ -46,6 +54,15 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
+- An administrator can retry or release, from **Admin > Jobs**, an import whose
+  original GeoLens couldn't archive and kept for review. Retry archives the
+  upload once it is back. Release, after typing the dataset's title, stops
+  keeping the upload, so the cleanup sweeps delete it; it is audited, refused
+  while a retry could still archive the upload, and asks a second time, listing
+  every copy storage can still read, when there is one. A dataset with a blank
+  title is released by typing its id. An upload that changes while its archive is
+  kept is archived again. New routes:
+  `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 - `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
   a service copy restored from a version kept before 1.27, as `--as-upload`
   does for an upload. It refuses one whose recorded service is missing, lacks

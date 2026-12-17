@@ -1244,7 +1244,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
         # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1187,
+        "backend/app/modules/catalog/maps/service_public.py": 1191,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 654,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1423,8 +1423,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/pointcloud.py": 1085,
     # Owed publish follow-ups, storage and run-once, with their lease, retry
     # schedule, per-channel notices and the hold an earlier release's purge
-    # honours, plus settling the archive flags of jobs that owe no follow-up.
-    "backend/app/processing/ingest/publish_followups.py": 1477,
+    # honours, plus settling the archive flags of jobs that owe no follow-up
+    # and rewriting an archive copied while its upload changed, with the writer
+    # that lets two runners of one archive keep the copy each checked.
+    "backend/app/processing/ingest/publish_followups.py": 1650,
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
@@ -1503,7 +1505,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2097,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2103,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,

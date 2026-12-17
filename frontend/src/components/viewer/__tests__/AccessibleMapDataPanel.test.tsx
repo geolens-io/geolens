@@ -38,6 +38,7 @@ const RESULT: AccessibleMapFeatureResult = {
     bounds: [-76.6122, 39.2904, -76.6122, 39.2904],
     properties: [['street_name', 'Fayette Street'], ['lanes', 2]],
     ungroupedKeys: new Set(),
+    epochUnits: new Map(),
     datasetId: 'dataset-1',
     gid: 7,
     columnNames: null,
@@ -83,6 +84,7 @@ describe('AccessibleMapDataPanel', () => {
             ...feature,
             properties: [['year_built', 1952], ['lane_feet', 1952]],
             ungroupedKeys: new Set(['year_built']),
+            epochUnits: new Map(),
           }],
         }}
       />,
@@ -90,6 +92,26 @@ describe('AccessibleMapDataPanel', () => {
 
     expect(screen.getByText('1952')).toBeInTheDocument();
     expect(screen.getByText('1,952')).toBeInTheDocument();
+  });
+
+  it('shows a timestamp column as a date and an unmarked integer as a number', () => {
+    const [feature] = RESULT.features;
+    const shown = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(1_700_000_000_000);
+    render(
+      <Harness
+        featureResult={{
+          ...RESULT,
+          features: [{
+            ...feature,
+            properties: [['time', 1_700_000_000_000], ['plain', 1_700_000_000_000]],
+            epochUnits: new Map([['time', 'milliseconds']]),
+          }],
+        }}
+      />,
+    );
+
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.getByText('1,700,000,000,000')).toBeInTheDocument();
   });
 
   it('refreshes the viewport-derived feature list on demand', () => {

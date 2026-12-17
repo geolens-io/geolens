@@ -385,6 +385,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/jobs/{job_id}/archive/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release the staged upload of a job held for review
+         * @description Accept that a held job's original may be lost, and stop keeping its upload.
+         *
+         *     `confirm_title` must be the dataset's title (400 `title_mismatch`). The
+         *     request deletes nothing and changes nothing else about the dataset. Once
+         *     it commits, the stale-job sweep and the retention purge stop keeping the
+         *     job's staged upload and delete it as they would any other job's. Audited
+         *     as `job.archive_release`.
+         *
+         *     Storage is checked first. A whole archive under the job's key is
+         *     confirmed instead, answering `archived`. An upload a retry could archive
+         *     gets 409 `original_readable`. Any other upload storage can still read
+         *     gets 409 `upload_readable` with its `locations`, each saying whether the
+         *     cleanup sweeps delete it, and a `token`; send that token back as
+         *     `readable_upload_token` to release it. A token that no longer matches the
+         *     files gets 409 `upload_readable` again. A job not held for review answers its
+         *     state with `already` true, or 409 `archive_owed` while its archive is
+         *     owed. A store or filesystem that can't say whether a file is there gets
+         *     503 `archive_storage_unavailable`; a staging volume that isn't mounted
+         *     looks empty, so check the mount before releasing an `original_missing`
+         *     job.
+         */
+        post: operations["release_job_archive_admin_jobs__job_id__archive_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/jobs/{job_id}/archive/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry the archive of a job held for review
+         * @description Owe the archive of a job held for review again, and try it now.
+         *
+         *     Only when the job's row names the archive key and its staged upload, or a
+         *     whole archive, is there; otherwise the job stays held, unchanged. Answers
+         *     the job's archive state, with `already` true when nothing changed: a job
+         *     no longer held answers `not_held` or `released`, and one whose archive is
+         *     owed answers `owed`. After the archive runs the job answers `archived`, or
+         *     `owed` when the copy failed; 404 when the job or its dataset went
+         *     meanwhile. A store that can't answer gets 503
+         *     `archive_storage_unavailable`.
+         */
+        post: operations["retry_job_archive_admin_jobs__job_id__archive_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/share-tokens/": {
         parameters: {
             query?: never;
@@ -7755,6 +7823,57 @@ export interface components {
              */
             notes?: string | null;
         };
+        /**
+         * ArchiveHoldResponse
+         * @description Where a published job's archive of its original stands.
+         *
+         *     ``held``: kept, with its staged upload, for an operator to review, with
+         *     ``reason`` the review reason. ``owed``: the archive is owed and the
+         *     stale-job sweep retries it. ``archived``: this request confirmed the
+         *     archive, so the upload is no longer kept for it. ``released``: an
+         *     administrator accepted that the original may be lost, with ``reason`` the
+         *     review reason the job had. ``not_held``: the job holds nothing, as after
+         *     a confirmed archive. ``already`` is True when the request found this state
+         *     and wrote nothing.
+         */
+        ArchiveHoldResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "held" | "owed" | "archived" | "released" | "not_held";
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Upload Readable
+             * @description On a release: storage could still read the staged upload when it was released, so GeoLens will delete it.
+             * @default false
+             */
+            upload_readable: boolean;
+            /**
+             * Already
+             * @default false
+             */
+            already: boolean;
+        };
+        /** ArchiveReleaseRequest */
+        ArchiveReleaseRequest: {
+            /**
+             * Confirm Title
+             * @description Must match the title of the job's dataset to confirm the release
+             */
+            confirm_title: string;
+            /**
+             * Readable Upload Token
+             * @description The `token` of a 409 `upload_readable` answer, to release an upload storage can still read and no retry can archive. It names the readable files as they were then; when any of them changed, the release gets 409 `upload_readable` again with the current files.
+             */
+            readable_upload_token?: string | null;
+        };
         /** AttributeMetadataListResponse */
         AttributeMetadataListResponse: {
             /** Attributes */
@@ -7832,7 +7951,7 @@ export interface components {
             description?: string | null;
             /**
              * Units
-             * @description Measurement units, e.g. meters, kg
+             * @description Measurement units, e.g. meters, kg. `epoch_seconds` or `epoch_milliseconds` marks an integer column with the temporal role as a Unix timestamp, shown as a date and time.
              */
             units?: string | null;
             /**
@@ -21841,6 +21960,220 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    release_job_archive_admin_jobs__job_id__archive_release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveHoldResponse"];
+                };
+            };
+            /** @description Bad request — invalid query parameters or payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict — resource state prevents the operation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    retry_job_archive_admin_jobs__job_id__archive_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveHoldResponse"];
+                };
+            };
+            /** @description Bad request — invalid query parameters or payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict — resource state prevents the operation */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

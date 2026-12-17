@@ -24,7 +24,7 @@ import { layerFilterToServerCql2 } from '@/lib/maplibre-filter-utils';
 import type { Bbox } from '@/lib/bbox';
 import type { SharedLayerResponse } from '@/types/api';
 import { AccessibleMapDataPanel } from './AccessibleMapDataPanel';
-import { formatMapDataValue, ungroupedKeys, type AccessibleMapFeatureResult } from './accessible-map-data';
+import { epochUnits, formatMapDataValue, ungroupedKeys, type AccessibleMapFeatureResult } from './accessible-map-data';
 import { mapViewBbox, useMapViewBbox } from './hooks/use-dashboard-data';
 import type { ViewerLayerEntry } from './layer-identity';
 import { combineCql2, inViewFilter, layerHighlightSource, tableColumns } from './map-data-table';
@@ -146,6 +146,7 @@ export function MapDataPanel({
     [savedFilter, viewBbox],
   );
   const ungrouped = useMemo(() => (layer ? ungroupedKeys(layer) : new Set<string>()), [layer]);
+  const epoch = useMemo(() => (layer ? epochUnits(layer) : new Map()), [layer]);
   const formatValue = useCallback(
     (column: string, value: unknown) =>
       formatMapDataValue(
@@ -154,8 +155,9 @@ export function MapDataPanel({
         t('viewer.data.booleanTrue'),
         t('viewer.data.booleanFalse'),
         column !== 'gid' && !ungrouped.has(column),
+        epoch.get(column) ?? null,
       ) ?? '',
-    [i18n.language, t, ungrouped],
+    [i18n.language, t, ungrouped, epoch],
   );
   const columns = useMemo(
     () => (layer ? tableColumns(layer, { embedded: !!embedToken, allDatasetsPublic: datasetLinksAllowed }) : undefined),

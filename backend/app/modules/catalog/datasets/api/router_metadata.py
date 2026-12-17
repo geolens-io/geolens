@@ -58,6 +58,7 @@ from app.modules.catalog.datasets.domain.service import (
     set_dataset_groups,
 )
 from app.core.dependencies import get_db
+from app.platform.epoch_units import EPOCH_UNITS, epoch_units_apply
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.request_credential import api_key_credential
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
@@ -221,6 +222,18 @@ async def update_attribute_endpoint(
             # The pair before the attribute row, the order every
             # column DDL holds; attribute-first is an ABBA against them.
             await lock_catalog_rows_for_write(db, dataset)
+            # Re-read under the lock: a role or type change committed while
+            # this request waited decides whether epoch units still apply.
+            await db.refresh(attr)
+            if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
+                attr.data_type,
+                updates.get("semantic_role", attr.semantic_role),
+                updates["units"],
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Timestamp units apply only to integer columns with the temporal role.",
+                )
             attr = await update_attribute(db, attribute_id, **updates)
             dataset.record.updated_by = user.id
             await audit_emit(

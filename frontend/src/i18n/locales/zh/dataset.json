@@ -692,7 +692,11 @@
     "updated": "属性已更新",
     "updateFailed": "更新属性失败",
     "clickToEdit": "点击编辑",
-    "editingDisabled": "此部署已禁用属性编辑。"
+    "editingDisabled": "此部署已禁用属性编辑。",
+    "displayAs": "将 {{field}} 显示为",
+    "displayNumber": "数字",
+    "timestampSeconds": "时间戳（秒）",
+    "timestampMilliseconds": "时间戳（毫秒）"
   },
   "distributions": {
     "title": "下载与连接",

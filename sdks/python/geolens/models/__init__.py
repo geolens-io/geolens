@@ -89,6 +89,9 @@ from .arcgis_webmap_import_request_dataset_matches import (
 from .arcgis_webmap_import_request_webmap import ArcgisWebmapImportRequestWebmap
 from .arcgis_webmap_import_response import ArcgisWebmapImportResponse
 from .arcgis_webmap_import_response_layer_ids import ArcgisWebmapImportResponseLayerIds
+from .archive_hold_response import ArchiveHoldResponse
+from .archive_hold_response_state import ArchiveHoldResponseState
+from .archive_release_request import ArchiveReleaseRequest
 from .attribute_metadata_list_response import AttributeMetadataListResponse
 from .attribute_metadata_response import AttributeMetadataResponse
 from .attribute_metadata_response_value_labels_type_0 import (
@@ -1295,6 +1298,9 @@ __all__ = (
     "ArcgisWebmapImportRequestWebmap",
     "ArcgisWebmapImportResponse",
     "ArcgisWebmapImportResponseLayerIds",
+    "ArchiveHoldResponse",
+    "ArchiveHoldResponseState",
+    "ArchiveReleaseRequest",
     "AttributeMetadataListResponse",
     "AttributeMetadataResponse",
     "AttributeMetadataResponseValueLabelsType0",

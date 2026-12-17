@@ -59,6 +59,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.datasetKeyLimit',
   'Value labels for this dataset are over the 1 MB limit.':
     'errors.valueLabelsTooLarge',
+  'Timestamp units apply only to integer columns with the temporal role.':
+    'errors.epochUnitsNeedTemporalInteger',
   'Access denied': 'errors.accessDenied',
   'Could not validate credentials': 'errors.couldNotValidateCredentials',
   'Inactive user': 'errors.inactiveUser',

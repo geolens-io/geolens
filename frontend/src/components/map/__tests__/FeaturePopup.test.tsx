@@ -1104,3 +1104,74 @@ describe('FeaturePopup: click to load media from other sites', () => {
     expect(document.querySelector('img')).not.toBeNull();
   });
 });
+
+describe('FeaturePopup — timestamp columns', () => {
+  const MS = 1_700_000_000_000;
+  const stamp = (ms: number) =>
+    new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(ms);
+  const attribute = (field: string, units: string | null) => ({
+    id: field,
+    dataset_id: 'ds-1',
+    field_name: field,
+    data_type: 'bigint',
+    semantic_role: 'temporal',
+    units,
+    is_current: true,
+  });
+
+  function renderQuake(attributes: unknown[], title: string | null = null) {
+    mockUseAttributes.mockReturnValue({ data: { attributes, total: attributes.length } });
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({
+            datasetId: 'ds-1',
+            properties: { time: MS, updated: MS },
+            visibleFields: ['time', 'updated'],
+            title,
+            titleExpression: title,
+          }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+  }
+
+  it('shows a marked column as a date and leaves an unmarked integer alone', () => {
+    renderQuake([attribute('time', 'epoch_milliseconds'), attribute('updated', null)]);
+    expect(screen.getByRole('button', { name: /Time/ })).toHaveTextContent(stamp(MS));
+    expect(screen.getByRole('button', { name: /Updated/ })).toHaveTextContent(String(MS));
+  });
+
+  it('reads the mark from column_info when the attributes are not readable', () => {
+    mockUseAttributes.mockReturnValue({ data: undefined });
+    render(
+      <FeaturePopup
+        longitude={0}
+        latitude={0}
+        features={[
+          makeFeature({
+            datasetId: 'ds-1',
+            columnInfo: [{ name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_milliseconds' }],
+            properties: { time: MS },
+            visibleFields: ['time'],
+          }),
+        ]}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Time/ })).toHaveTextContent(stamp(MS));
+  });
+
+  it('reads seconds and milliseconds differently', () => {
+    renderQuake([attribute('time', 'epoch_seconds'), attribute('updated', null)]);
+    expect(screen.getByRole('button', { name: /Time/ })).not.toHaveTextContent(stamp(MS));
+  });
+
+  it('formats the same value the same way in the title', () => {
+    renderQuake([attribute('time', 'epoch_milliseconds'), attribute('updated', null)], 'M 5 at {time} ({updated})');
+    expect(screen.getByText(`M 5 at ${stamp(MS)} (${MS})`)).toBeInTheDocument();
+  });
+});

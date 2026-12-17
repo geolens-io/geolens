@@ -106,6 +106,8 @@ const CURRENT_AUDIT_ACTIONS = [
   'group.delete',
   'group.remove_member',
   'group.rename',
+  'job.archive_release',
+  'job.archive_retry',
   'job.cancel',
   'job.cleanup_stale',
   'job.retry',

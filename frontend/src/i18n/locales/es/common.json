@@ -462,7 +462,8 @@
     "passwordChangeRequired": "Elija una contraseña nueva antes de continuar.",
     "passwordChangeThrottled": "Demasiadas contraseñas actuales incorrectas para esta cuenta. Espere un tiempo y vuelva a intentarlo.",
     "currentPasswordIncorrect": "La contraseña actual es incorrecta.",
-    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual."
+    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual.",
+    "epochUnitsNeedTemporalInteger": "Las unidades de marca de tiempo solo se aplican a columnas enteras con el rol temporal."
   },
   "settings": {
     "apiKeys": {
