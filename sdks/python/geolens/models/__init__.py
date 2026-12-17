@@ -916,6 +916,8 @@ from .probe_response import ProbeResponse
 from .problem_detail import ProblemDetail
 from .problem_detail_detail_type_1 import ProblemDetailDetailType1
 from .problem_detail_shared_maps_item import ProblemDetailSharedMapsItem
+from .property_value_change import PropertyValueChange
+from .property_values import PropertyValues
 from .provider_health import ProviderHealth
 from .quality_detail import QualityDetail
 from .quality_statement_draft_response import QualityStatementDraftResponse
@@ -1874,6 +1876,8 @@ __all__ = (
     "ProblemDetail",
     "ProblemDetailDetailType1",
     "ProblemDetailSharedMapsItem",
+    "PropertyValueChange",
+    "PropertyValues",
     "ProviderHealth",
     "QualityDetail",
     "QualityStatementDraftResponse",

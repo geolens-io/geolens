@@ -2572,6 +2572,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "property_values": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PropertyValues"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Old and new values of the properties a feature edit changed. Only the dataset's current owner and administrators receive them. Audit retention is off by default, so they are kept until an administrator sets audit_retention_days, including after the feature, its dataset or the editing account is deleted."
           }
         },
         "required": [
@@ -20774,6 +20785,83 @@
           "detail"
         ],
         "title": "ProblemDetail",
+        "type": "object"
+      },
+      "PropertyValueChange": {
+        "description": "One property a feature edit changed, in the database's text form.",
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value before the edit; null for none.",
+            "title": "Old"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value after the edit; null for none.",
+            "title": "New"
+          },
+          "old_cut": {
+            "default": false,
+            "description": "The old value was longer than 1 KB and is cut short.",
+            "title": "Old Cut",
+            "type": "boolean"
+          },
+          "new_cut": {
+            "default": false,
+            "description": "The new value was longer than 1 KB and is cut short.",
+            "title": "New Cut",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "old",
+          "new"
+        ],
+        "title": "PropertyValueChange",
+        "type": "object"
+      },
+      "PropertyValues": {
+        "description": "The old and new values a feature edit's history entry keeps.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PropertyValueChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "omitted": {
+            "description": "Changed properties whose values were left out because the entry reached its size limit.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Omitted",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "PropertyValues",
         "type": "object"
       },
       "ProviderHealth": {

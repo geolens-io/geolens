@@ -30,6 +30,7 @@ from app.core.db.pg_ranges import (
     check_pg_value_range,
 )
 from app.core.geo import seam_extent_wkt_for_table
+from app.modules.catalog.features.history_values import VALUE_CAP_BYTES
 from app.modules.catalog.features.idempotency import (  # noqa: F401 - façade for other domains
     current_table_oid,
 )
@@ -1049,6 +1050,11 @@ async def _features_by_ids(
 # ---------------------------------------------------------------------------
 
 
+# (column, old, new) in the database's text form, for each written column whose
+# value changed; each value is at most one character over the history's cut.
+PropertyChanges = tuple[tuple[str, str | None, str | None], ...]
+
+
 class FeatureWrite(NamedTuple):
     """The written feature plus the envelope of the version it overwrote.
 
@@ -1057,6 +1063,7 @@ class FeatureWrite(NamedTuple):
 
     feature: dict
     prior_bounds: "Bounds | None"
+    property_changes: "PropertyChanges" = ()
 
 
 async def _geom_column_is_generic(session: AsyncSession, table_name: str) -> bool:
@@ -1561,14 +1568,16 @@ async def replace_feature(
     params: dict = {"geojson": geojson_str, "gid": gid}
 
     allowed = {c["name"] for c in column_info}
+    written: list[str] = []
     for col_name in allowed:
         if _COLUMN_NAME_RE.match(col_name):
             param = f"prop_{col_name}"
             sets.append(f'"{col_name}" = :{param}')
             params[param] = properties.get(col_name)
+            written.append(col_name)
 
     sql = _update_capturing_prior_bounds(
-        get_catalog_port().quote_table(table_name), sets
+        get_catalog_port().quote_table(table_name), sets, written
     )
     result = await db.execute(text(sql).bindparams(**params))
     prior = result.first()
@@ -1578,7 +1587,9 @@ async def replace_feature(
     row = await get_feature_by_id(db, table_name, gid)
     if row is None:
         raise RuntimeError(f"Feature {gid} not found immediately after replace")
-    return FeatureWrite(row, _prior_bounds_from_row(prior))
+    return FeatureWrite(
+        row, _prior_bounds_from_row(prior), _changed_values(written, prior)
+    )
 
 
 async def update_feature(
@@ -1620,6 +1631,7 @@ async def update_feature(
             sets.append(f"geom_4326 = {geom_4326_expr}")
         params["geojson"] = geojson_str
 
+    written: list[str] = []
     if properties is not None:
         _reject_unknown_properties(properties, column_info)
         properties = _coerce_temporal_properties(properties, column_info)
@@ -1629,12 +1641,13 @@ async def update_feature(
                 param = f"prop_{key}"
                 sets.append(f'"{key}" = :{param}')
                 params[param] = value
+                written.append(key)
 
     if not sets:
         raise ValueError("Nothing to update")
 
     sql = _update_capturing_prior_bounds(
-        get_catalog_port().quote_table(table_name), sets
+        get_catalog_port().quote_table(table_name), sets, written
     )
     # codeql[py/sql-injection] every assigned column is an existing column_info name matching _COLUMN_NAME_RE; values travel as bound params; table via quote_table
     result = await db.execute(text(sql).bindparams(**params))
@@ -1645,7 +1658,9 @@ async def update_feature(
     row = await get_feature_by_id(db, table_name, gid)
     if row is None:
         raise RuntimeError(f"Feature {gid} not found immediately after update")
-    return FeatureWrite(row, _prior_bounds_from_row(prior))
+    return FeatureWrite(
+        row, _prior_bounds_from_row(prior), _changed_values(written, prior)
+    )
 
 
 async def delete_feature(
@@ -1896,7 +1911,9 @@ def _prior_bounds_from_row(row) -> Bounds | None:
 _ONE_ROW_PER_GID = "(SELECT count(*) FROM {table} WHERE gid = :gid) = 1"
 
 
-def _update_capturing_prior_bounds(quoted_table: str, sets: list[str]) -> str:
+def _update_capturing_prior_bounds(
+    quoted_table: str, sets: list[str], value_columns: Sequence[str]
+) -> str:
     """UPDATE that returns the envelope of the row version it overwrote.
 
     The CTE takes ``FOR UPDATE`` on the target row, so a concurrent writer is
@@ -1905,15 +1922,51 @@ def _update_capturing_prior_bounds(quoted_table: str, sets: list[str]) -> str:
     UPDATE joins the locked row by its primary key, and RETURNING reads the
     prior values out of the CTE, which the UPDATE itself has already
     overwritten. A gid that more than one row carries matches nothing.
+
+    For ``value_columns`` it also returns, in their text form, whether each
+    changed (``changed``) and the head of the old value from the locked
+    version and of the new one as written (``prior_heads``, ``new_heads``),
+    so two concurrent edits each see the other's value as the old one. A head
+    is one character longer than the history's cut needs, so a value over the
+    cut still reads as over it without the whole value leaving the database.
     """
+    head = VALUE_CAP_BYTES + 1
+    olds = [f"prior.prior_values[{i}]" for i in range(1, len(value_columns) + 1)]
+    news = [f"t.{quote_ident_for_text(name)}::text" for name in value_columns]
+    prior_text = ", ".join(
+        f"{quote_ident_for_text(name)}::text" for name in value_columns
+    )
+
+    def array(items: list[str], kind: str) -> str:
+        return f"ARRAY[{', '.join(items)}]::{kind}[]"
+
+    changed = array(
+        [f"{o} IS DISTINCT FROM {n}" for o, n in zip(olds, news)], "boolean"
+    )
+    prior_heads = array([f"left({o}, {head})" for o in olds], "text")
+    new_heads = array([f"left({n}, {head})" for n in news], "text")
     return (
-        f"WITH prior AS (SELECT gid, {_PRIOR_BOUNDS_COLS} "
+        f"WITH prior AS (SELECT gid, {_PRIOR_BOUNDS_COLS}, "
+        f"ARRAY[{prior_text}]::text[] AS prior_values "
         f"FROM {quoted_table} WHERE gid = :gid "
         f"AND {_ONE_ROW_PER_GID.format(table=quoted_table)} FOR UPDATE) "
         f"UPDATE {quoted_table} AS t SET {', '.join(sets)} "
         f"FROM prior WHERE t.gid = prior.gid "
         f"RETURNING prior.prior_minx, prior.prior_miny, "
-        f"prior.prior_maxx, prior.prior_maxy"
+        f"prior.prior_maxx, prior.prior_maxy, "
+        f"{changed} AS changed, {prior_heads} AS prior_heads, "
+        f"{new_heads} AS new_heads"
+    )
+
+
+def _changed_values(columns: Sequence[str], row) -> PropertyChanges:
+    """The (column, old head, new head) of each written column that changed."""
+    return tuple(
+        (name, old, new)
+        for name, changed, old, new in zip(
+            columns, row.changed, row.prior_heads, row.new_heads
+        )
+        if changed
     )
 
 

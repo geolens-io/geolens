@@ -39,6 +39,14 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- A feature edit's entry in the dataset's history keeps the old and new value
+  of each property it changed, up to 1 KB each, with a cut value marked. Only
+  the dataset's owner and administrators see them, in the history panel and in
+  the new `property_values` field of `GET /api/datasets/{id}/history` and
+  `GET /api/admin/audit-logs/`. The admin audit export carries them in
+  `details`. Audit retention is off by default, so the values are kept until an
+  administrator sets it, including after the feature, its dataset or the
+  editing account is deleted. `UPGRADING.md` names the setting.
 - The catalog has a Needs attention filter for signed-in users. It lists the
   datasets you can edit whose source is missing, unreachable or overdue for a
   refresh, or whose latest refresh failed or was blocked, says why for each,
