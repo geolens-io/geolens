@@ -16,6 +16,7 @@ from tests.test_manifest_maps_dry_run import _admin, _codes
 from tests.test_manifest_maps_republish import (
     _builder_save,
     _edit_paint_in_the_builder,
+    _parts_kept,
     _publish,
 )
 
@@ -48,7 +49,7 @@ async def test_create_writes_the_bookmarks_in_order(test_db_session, clean_table
     assert stored[0]["bearing"] == 20
 
 
-async def test_a_builder_bookmarks_edit_is_kept_and_answers_a070(
+async def test_a_builder_bookmarks_edit_is_kept_and_answers_a075(
     client, test_db_session, admin_auth_header, clean_tables
 ):
     admin = await _admin(test_db_session)
@@ -67,7 +68,11 @@ async def test_a_builder_bookmarks_edit_is_kept_and_answers_a070(
     [kept] = (await _apply(test_db_session, admin, entry)).maps
 
     for result in (checked, kept):
-        assert (result.styling, _codes(result)) == ("kept", [("A070", "info", None)])
+        assert (result.styling, _parts_kept(result)) == ("applied", ["bookmarks"])
+        assert _codes(result) == [("A075", "info", None)]
+        assert result.messages[0].message.startswith(
+            "The map's bookmarks were edited in GeoLens"
+        )
     assert _names(await _map_row(test_db_session, created.map_id)) == ["Mine"]
 
 
@@ -306,5 +311,5 @@ async def test_a_publish_that_wrote_no_bookmarks_doesnt_clear_a_bookmarks_edit(
         await _apply(test_db_session, admin, _publish(dataset_id, bookmarks=[_PARK]))
     ).maps
 
-    assert result.styling == "kept"
+    assert (result.styling, _parts_kept(result)) == ("applied", ["bookmarks"])
     assert _names(await _map_row(test_db_session, created.map_id)) == ["Mine"]
