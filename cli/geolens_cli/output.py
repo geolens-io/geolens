@@ -30,14 +30,16 @@ class Formatter:
 
     def __post_init__(self) -> None:
         no_color = bool(os.environ.get("NO_COLOR"))
+        # No file=: rich then resolves sys.stdout/sys.stderr at write
+        # time, so redirect_stderr() around SDK calls (manifest apply
+        # suppressing server detail that may carry a share link) also
+        # suppresses errors reported through this formatter.
         self._stdout = Console(
             no_color=no_color,
-            file=sys.stdout,
             force_terminal=False if self.json_mode else None,
         )
         self._stderr = Console(
             no_color=no_color,
-            file=sys.stderr,
             stderr=True,
             force_terminal=False if self.json_mode else None,
         )

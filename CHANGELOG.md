@@ -9,6 +9,12 @@ and releases use semantic versioning.
 
 ### Added
 
+- An extension can register a `storage_provider_factory` that receives the
+  storage provider built from settings and returns the one to use, so it can wrap
+  or replace it. Start-up stops if the factory raises or returns something that
+  isn't a storage provider. The provider it returns must implement every
+  provider method itself and keep the configured bucket or base path and object
+  keys, because raster reads address storage directly.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
@@ -40,6 +46,11 @@ and releases use semantic versioning.
   records the upload format that event names instead of the replacement's.
   `UPGRADING.md` has steps for an upload replaced on 1.22 and restored before
   1.27, which no command can check.
+- The catalog has a Needs attention filter for signed-in users. It lists the
+  datasets you can edit whose source is missing, unreachable or overdue for a
+  refresh, or whose latest refresh failed or was blocked, says why for each,
+  and links to the dataset's Source tab. `GET /api/search/datasets/` takes
+  `needs_attention=true` and then gives each result `attention_reasons`.
 
 ### Changed
 
@@ -106,6 +117,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Handled SDK errors in the CLI are reported as a JSON error object
+  under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the

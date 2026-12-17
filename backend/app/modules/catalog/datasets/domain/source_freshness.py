@@ -14,6 +14,11 @@ freeze-time-testable function. Advisory only -- never blocks anything.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import ColumnElement, and_, case, func, or_
+
+from app.platform.dataset_origin import ORIGINLESS_RECORD_TYPES
 
 FRESH = "fresh"
 DUE = "due"
@@ -138,3 +143,36 @@ def compute_source_freshness(
     if age > period:
         return DUE
     return FRESH
+
+
+def source_freshness_sql(
+    last_refreshed_at: ColumnElement[Any],
+    update_frequency: ColumnElement[Any],
+    source_format: ColumnElement[Any],
+    record_type: ColumnElement[Any],
+    now: ColumnElement[Any],
+) -> ColumnElement[str]:
+    """:func:`compute_source_freshness` as a SQL expression, for filtering.
+
+    Takes the stored columns ``classify_origin`` reads instead of an origin:
+    the only origin outside ``REFRESHABLE_ORIGINS`` it returns is ``created``,
+    for a ``created`` source format on a record type that has an origin.
+    The age is compared as an interval, never as ``now - period``, because
+    subtracting days from a timestamp follows the session's DST rules.
+    """
+    period_days = case(FREQUENCY_PERIOD_DAYS, value=update_frequency)
+    age = now - last_refreshed_at
+    unrefreshable = and_(
+        func.coalesce(record_type, "vector_dataset").not_in(ORIGINLESS_RECORD_TYPES),
+        source_format.in_(NON_REFRESHABLE_ORIGINS),
+    )
+    return case(
+        (unrefreshable, UNKNOWN),
+        (or_(last_refreshed_at.is_(None), period_days.is_(None)), UNKNOWN),
+        (
+            age > func.make_interval(0, 0, 0, period_days * OVERDUE_PERIOD_MULTIPLE),
+            OVERDUE,
+        ),
+        (age > func.make_interval(0, 0, 0, period_days), DUE),
+        else_=FRESH,
+    )

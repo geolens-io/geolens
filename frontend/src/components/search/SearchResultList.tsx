@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SearchResultCard } from './SearchResultCard';
+import { AttentionReasons } from './NeedsAttention';
 import type { SearchResultDensity } from '@/lib/search-view';
 import type { OGCRecordResponse } from '@/types/api';
 
@@ -26,6 +27,7 @@ export function SearchResultList({ features, density }: SearchResultListProps) {
         {features.map((feature) => (
           <li key={feature.id}>
             <SearchResultCard feature={feature} />
+            <AttentionReasons feature={feature} />
           </li>
         ))}
       </ul>
@@ -64,6 +66,7 @@ export function SearchResultList({ features, density }: SearchResultListProps) {
             )}
             <li className={`border-t border-border/60 first:border-t-0 ${gridRow}`}>
               <SearchResultCard feature={feature} density="compact" />
+              <AttentionReasons feature={feature} />
             </li>
           </Fragment>
         ))}
