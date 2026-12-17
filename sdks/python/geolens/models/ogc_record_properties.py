@@ -8,6 +8,12 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.ogc_record_properties_attention_reasons_type_0_item import (
+    check_ogc_record_properties_attention_reasons_type_0_item,
+)
+from ..models.ogc_record_properties_attention_reasons_type_0_item import (
+    OGCRecordPropertiesAttentionReasonsType0Item,
+)
 from dateutil.parser import isoparse
 from typing import cast
 import datetime
@@ -74,6 +80,8 @@ class OGCRecordProperties:
             quality score's own freshness. Default: 'unknown'.
         source_health (str | Unset): healthy, missing, inaccessible, or unknown. 'unknown' means never probed, or an
             origin kind with nothing to probe. Default: 'unknown'.
+        attention_reasons (list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset): Why the dataset needs
+            attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
         last_checked_at (datetime.datetime | None | Unset): Last time GeoLens contacted the origin, whether the attempt
             succeeded or failed.
         last_refreshed_at (datetime.datetime | None | Unset): Last committed successful refresh — not the last attempt.
@@ -127,6 +135,9 @@ class OGCRecordProperties:
     update_frequency: None | str | Unset = UNSET
     source_freshness: str | Unset = "unknown"
     source_health: str | Unset = "unknown"
+    attention_reasons: (
+        list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset
+    ) = UNSET
     last_checked_at: datetime.datetime | None | Unset = UNSET
     last_refreshed_at: datetime.datetime | None | Unset = UNSET
     constraints: None | OGCRecordPropertiesConstraintsType0 | Unset = UNSET
@@ -306,6 +317,18 @@ class OGCRecordProperties:
         source_freshness = self.source_freshness
 
         source_health = self.source_health
+
+        attention_reasons: list[str] | None | Unset
+        if isinstance(self.attention_reasons, Unset):
+            attention_reasons = UNSET
+        elif isinstance(self.attention_reasons, list):
+            attention_reasons = []
+            for attention_reasons_type_0_item_data in self.attention_reasons:
+                attention_reasons_type_0_item: str = attention_reasons_type_0_item_data
+                attention_reasons.append(attention_reasons_type_0_item)
+
+        else:
+            attention_reasons = self.attention_reasons
 
         last_checked_at: None | str | Unset
         if isinstance(self.last_checked_at, Unset):
@@ -491,6 +514,8 @@ class OGCRecordProperties:
             field_dict["source_freshness"] = source_freshness
         if source_health is not UNSET:
             field_dict["source_health"] = source_health
+        if attention_reasons is not UNSET:
+            field_dict["attention_reasons"] = attention_reasons
         if last_checked_at is not UNSET:
             field_dict["last_checked_at"] = last_checked_at
         if last_refreshed_at is not UNSET:
@@ -789,6 +814,36 @@ class OGCRecordProperties:
 
         source_health = d.pop("source_health", UNSET)
 
+        def _parse_attention_reasons(
+            data: object,
+        ) -> list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                attention_reasons_type_0 = []
+                _attention_reasons_type_0 = data
+                for attention_reasons_type_0_item_data in _attention_reasons_type_0:
+                    attention_reasons_type_0_item = (
+                        check_ogc_record_properties_attention_reasons_type_0_item(
+                            attention_reasons_type_0_item_data
+                        )
+                    )
+
+                    attention_reasons_type_0.append(attention_reasons_type_0_item)
+
+                return attention_reasons_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset, data
+            )
+
+        attention_reasons = _parse_attention_reasons(d.pop("attention_reasons", UNSET))
+
         def _parse_last_checked_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -1048,6 +1103,7 @@ class OGCRecordProperties:
             update_frequency=update_frequency,
             source_freshness=source_freshness,
             source_health=source_health,
+            attention_reasons=attention_reasons,
             last_checked_at=last_checked_at,
             last_refreshed_at=last_refreshed_at,
             constraints=constraints,

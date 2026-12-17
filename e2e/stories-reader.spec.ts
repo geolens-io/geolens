@@ -178,6 +178,51 @@ test.describe('story navigation bar', () => {
     await expect(chaptersNav(page)).toHaveCount(0);
   });
 
+  test('keeps overflowing chapter tabs inside the strip and reachable', async ({ page, playwright }) => {
+    const colleges = [
+      "Christ's College",
+      'Churchill College',
+      'Clare College',
+      'Corpus Christi College',
+      'Downing College',
+      'Emmanuel College',
+      'Fitzwilliam College',
+      'Girton College',
+      'Gonville & Caius College',
+    ];
+    const id = await publishStory(
+      playwright,
+      'Overflow',
+      colleges.map((title) => ({ title, camera: FIRST })),
+      { navigation: true },
+    );
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await page.goto(`/stories/${id}`);
+    await waitForStoryMap(page, FIRST);
+    const nav = chaptersNav(page);
+    const list = nav.getByRole('list');
+
+    const strip = await list.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const top = box.top + el.clientTop;
+      const bottom = top + el.clientHeight;
+      const buttons = Array.from(el.querySelectorAll('button'), (button) => button.getBoundingClientRect());
+      return {
+        overflowing: el.scrollWidth - el.clientWidth,
+        vertical: el.scrollHeight - el.clientHeight,
+        clear: buttons.every((button) => button.top >= top + 3 && button.bottom <= bottom - 3),
+      };
+    });
+    expect(strip.overflowing, 'The nine chapter tabs overflow the strip').toBeGreaterThan(0);
+    expect(strip.vertical, 'The strip scrolls only sideways').toBeLessThanOrEqual(1);
+    expect(strip.clear, "The tabs keep at least 3px clear of the strip's top and bottom").toBe(true);
+
+    const last = nav.getByRole('button', { name: 'Gonville & Caius College' });
+    await last.click();
+    await expect(last).toHaveAttribute('aria-current', 'step');
+    expect(await list.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  });
+
   test('collapses into a menu on a phone that Escape closes', async ({ page, playwright }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const id = await publishStory(playwright, 'NavPhone', chapters, { navigation: true });

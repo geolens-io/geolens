@@ -36,6 +36,7 @@ async def _drop_unreferenced(db, storage, dataset_id, ql_key: str) -> None:
 async def main() -> None:
     from app.core.config import settings
     from app.core.tenancy import is_multi_tenant
+    from app.platform.extensions import load_extensions
     from app.platform.storage import get_storage, init_storage
     from app.processing.vector.quicklook import generate_vector_quicklook_with_timeout
 
@@ -49,6 +50,7 @@ async def main() -> None:
         sys.exit(2)
 
     force = "--force" in sys.argv
+    load_extensions()
     init_storage()
 
     engine = create_async_engine(settings.database_url, pool_size=2)

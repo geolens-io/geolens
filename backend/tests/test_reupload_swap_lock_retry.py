@@ -21,10 +21,12 @@ from sqlalchemy import text
 from app.platform.jobs.heartbeat import previous_version_table
 from app.processing.ingest.catalog_projection import Measurement
 from app.processing.ingest.tasks_common import (
-    _install_reupload_table,
-    _is_lock_timeout_error,
     _write_reupload_catalog,
     rename_pkey_to_match_table,
+)
+from app.processing.ingest.tasks_reupload_install import (
+    _install_reupload_table,
+    _is_lock_timeout_error,
 )
 
 # What the settlement seam reads off a file or service strategy to take the rows.
@@ -368,7 +370,7 @@ class TestReuploadSwapRetry:
             return None
 
         monkeypatch.setattr(
-            "app.processing.ingest.tasks_common.asyncio.sleep",
+            "app.processing.ingest.tasks_reupload_install.asyncio.sleep",
             _recording_sleep,
         )
 
