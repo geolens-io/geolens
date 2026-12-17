@@ -783,11 +783,11 @@ class TestManifestApplyTimeoutDistinguishesReadTimeout:
     def test_apply_json_output_has_no_guidance_or_status_check_for_connect_timeout(
         self, runner, tmp_xdg_home, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--json mode for a pre-acceptance timeout gets whatever the
-        ordinary (pre-guidance) network-failure path already produces
-        for every other command's timeout -- no guidance/status_check
-        fields, because post_manifest_apply() never even builds that
-        payload for this subtype."""
+        """--json mode for a pre-acceptance timeout gets the ordinary
+        network-failure JSON error object every other command produces
+        for a timeout -- no guidance/status_check fields, because
+        post_manifest_apply() never builds that payload for this
+        subtype."""
         sdk = _install_fake_sdk(
             monkeypatch, FakeResponse(200, _apply_response(dry_run=False))
         )
@@ -805,10 +805,9 @@ class TestManifestApplyTimeoutDistinguishesReadTimeout:
             for line in result.output.strip().splitlines()
             if line.strip().startswith("{")
         ]
-        assert json_lines == [], (
-            "no JSON payload at all -- the ordinary network-failure path "
-            f"doesn't build one, got: {json_lines}"
-        )
+        assert len(json_lines) == 1, json_lines
+        payload = json.loads(json_lines[0])
+        assert payload == {"ok": False, "error": "Request timed out"}
 
 
 class TestApplyTimeoutFlagAndEnvOverride:

@@ -19,6 +19,7 @@ type SearchFilterKey =
   | 'vintage_end'
   | 'sort_by'
   | 'exclude_synthetic'
+  | 'needs_attention'
   | 'geometry'
   | 'spatial_predicate';
 
@@ -40,6 +41,7 @@ interface SearchState {
   offset: number;
   limit: number;
   exclude_synthetic: boolean;
+  needs_attention: boolean;
   geometry: string;
   spatial_predicate: string;
   spatialPanelOpen: boolean;
@@ -81,6 +83,7 @@ const initialState = {
   offset: 0,
   limit: storedPageSize(),
   exclude_synthetic: true,
+  needs_attention: false,
   geometry: '',
   spatial_predicate: 'intersects',
   spatialPanelOpen: false,
@@ -145,6 +148,7 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
     if (state.date_to) params.date_to = state.date_to;
     if (state.vintage_start) params.vintage_start = state.vintage_start;
     if (state.vintage_end) params.vintage_end = state.vintage_end;
+    if (state.needs_attention) params.needs_attention = 'true';
     if (state.sort_by && state.sort_by !== 'relevance') params.sort_by = state.sort_by;
     if (state.offset > 0) params.offset = String(state.offset);
     // A compact view always writes its limit so a shared or reloaded link keeps the page size.
@@ -180,5 +184,6 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
           ? DEFAULT_PAGE_SIZE
           : storedPageSize(),
       exclude_synthetic: params.exclude_synthetic !== 'false',
+      needs_attention: params.needs_attention === 'true',
     }),
 }));

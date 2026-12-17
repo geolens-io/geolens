@@ -846,6 +846,9 @@ from .ogc_raster_band import OGCRasterBand
 from .ogc_raster_band_statistics_type_0 import OGCRasterBandStatisticsType0
 from .ogc_record_link import OGCRecordLink
 from .ogc_record_properties import OGCRecordProperties
+from .ogc_record_properties_attention_reasons_type_0_item import (
+    OGCRecordPropertiesAttentionReasonsType0Item,
+)
 from .ogc_record_properties_constraints_type_0 import (
     OGCRecordPropertiesConstraintsType0,
 )
@@ -1827,6 +1830,7 @@ __all__ = (
     "OGCRasterBandStatisticsType0",
     "OGCRecordLink",
     "OGCRecordProperties",
+    "OGCRecordPropertiesAttentionReasonsType0Item",
     "OGCRecordPropertiesConstraintsType0",
     "OGCRecordPropertiesContactsItem",
     "OGCRecordPropertiesDistributionsType0Item",
