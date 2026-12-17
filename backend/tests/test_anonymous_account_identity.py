@@ -296,3 +296,29 @@ async def test_anonymous_dataset_keeps_typed_metadata(
     assert dataset["last_edited_by_display"] is None
     assert dataset["last_edited_at"] is not None
     assert dataset["source_organization"] == "Typed Org"
+
+
+@pytest.mark.anyio
+async def test_anonymous_reader_still_sees_a_system_creator(
+    client: AsyncClient, admin_auth_header, test_db_session
+):
+    _headers, bot_id = await create_user(client, admin_auth_header, "editor")
+    bot_uuid = uuid.UUID(bot_id)
+    await test_db_session.execute(
+        update(User)
+        .where(User.id == bot_uuid)
+        .values(username=f"import{uuid.uuid4().hex[:8]}-bot")
+    )
+    await test_db_session.commit()
+    dataset = await create_dataset(
+        test_db_session,
+        created_by=bot_uuid,
+        updated_by=bot_uuid,
+        name=f"Bot probe {uuid.uuid4().hex[:8]}",
+    )
+
+    shown = (await client.get(f"/datasets/{dataset.id}")).json()
+    assert shown["created_by_display"] == "System"
+    assert shown["created_by"] is None
+    assert shown["updated_by"] is None
+    assert shown["last_edited_by_display"] is None
