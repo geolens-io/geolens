@@ -239,8 +239,8 @@
   "attention": {
     "label": "À vérifier",
     "reasons": {
-      "source_missing": "Source absente",
-      "source_inaccessible": "Source inaccessible",
+      "source_missing": "Source introuvable",
+      "source_inaccessible": "Origine inaccessible",
       "source_overdue": "Actualisation en retard",
       "refresh_failed": "Échec de la dernière actualisation",
       "refresh_blocked": "Dernière actualisation bloquée"
