@@ -484,11 +484,11 @@ def _fail_manifest_apply(
 
 
 def _request_was_sent(exc: typer.Exit) -> bool:
+    """True unless the error proves the request never left: only a failed
+    connect does. Other request errors can come after it went out."""
     import httpx
 
-    return isinstance(
-        exc.__context__, (httpx.ReadError, httpx.RemoteProtocolError)
-    )
+    return isinstance(exc.__context__, httpx.RequestError) and not _connect_failed(exc)
 
 
 def _connect_failed(exc: typer.Exit) -> bool:
@@ -736,8 +736,7 @@ def apply_manifest_command(
         )
     except typer.Exit as exc:
         if created_uploads and _request_was_sent(exc):
-            # A connection lost after the request went out may have reached
-            # the server.
+            # The request may have reached the server.
             _fail_manifest_apply(
                 state,
                 f"Network error: {type(exc.__context__).__name__}",

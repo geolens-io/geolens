@@ -1430,8 +1430,18 @@ def test_a_read_timeout_on_apply_reports_the_kept_uploads(
 
 
 @pytest.mark.parametrize("json_mode", [True, False])
-@pytest.mark.parametrize("error", ["ReadError", "RemoteProtocolError"])
-def test_a_lost_connection_after_sending_reports_the_kept_uploads(
+@pytest.mark.parametrize(
+    "error",
+    [
+        "ReadError",
+        "RemoteProtocolError",
+        "DecodingError",
+        "TooManyRedirects",
+        "WriteError",
+        "PoolTimeout",
+    ],
+)
+def test_a_request_error_other_than_connect_reports_the_kept_uploads(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, error, json_mode
 ) -> None:
     import httpx

@@ -56,7 +56,13 @@ def _expecting(updated_at: Any, body: dict[str, Any]) -> dict[str, Any]:
 
 
 _MAYBE_WRITTEN_STATUSES = (500, 502, 504)
-_SENT_ERRORS = (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError)
+_SENT_ERRORS = (
+    httpx.ReadTimeout,
+    httpx.ReadError,
+    httpx.RemoteProtocolError,
+    httpx.DecodingError,
+    httpx.TooManyRedirects,
+)
 
 
 def _may_have_been_made(path: str) -> str:
@@ -114,7 +120,7 @@ class GeoLensAPI(GeoLensReadOnlyAPI):
             # errors keep the "could not reach" wording: nothing was sent.
             if isinstance(exc.__cause__, _SENT_ERRORS):
                 raise RuntimeError(
-                    f"The request to {path} was sent but no answer arrived "
+                    f"The request to {path} was sent but no usable answer came back "
                     f"({type(exc.__cause__).__name__}). " + _may_have_been_made(path)
                 ) from exc
             raise

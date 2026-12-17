@@ -228,6 +228,8 @@ def _raise(exc):
         httpx.ReadTimeout("timed out"),
         httpx.ReadError("reset"),
         httpx.RemoteProtocolError("Server disconnected"),
+        httpx.DecodingError("bad gzip"),
+        httpx.TooManyRedirects("loop"),
     ],
     ids=lambda e: type(e).__name__,
 )
@@ -251,9 +253,9 @@ def test_a_write_with_no_answer_after_it_was_sent_may_have_been_made(exc, target
             api.add_layer(MAP, DS)
 
     path = "/maps/" if target == "create_map" else f"/maps/{MAP}/layers"
-    assert "was sent but no answer arrived" in str(excinfo.value)
+    assert "was sent but no usable answer came back" in str(excinfo.value)
     assert type(exc).__name__ in str(excinfo.value)
-    _assert_may_have_been_written(excinfo, path, status="no answer")
+    _assert_may_have_been_written(excinfo, path, status="no usable answer")
 
 
 @pytest.mark.parametrize(

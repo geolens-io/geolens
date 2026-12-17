@@ -214,15 +214,15 @@ and releases use semantic versioning.
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
-  report and as a warning in text mode, after a server error, a read timeout
-  or a connection lost once the request was sent, instead of `uncancelled_uploads`.
+  report and as a warning in text mode, after a server error, a timeout or any
+  network error other than a failed connection, instead of `uncancelled_uploads`.
   The server may still be using them, so they are not cancelled. If the
   connection never opened, the uploads are cancelled as after a refusal.
 - MCP tools report a success status whose body isn't JSON as an error naming
   the API path, instead of a JSON decode error. Map tools also say the change
   may have been made, and what to check before trying again, after a non-JSON
-  success, a 500, 502 or 504, or a timeout or dropped connection once the
-  request was sent.
+  success, a 500, 502 or 504, an undecodable reply or redirect loop, or a
+  timeout or dropped connection once the request was sent.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
