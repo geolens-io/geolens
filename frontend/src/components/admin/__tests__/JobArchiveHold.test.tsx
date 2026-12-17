@@ -4,24 +4,28 @@ import { ApiError } from '@/api/client';
 import type { AdminJobResponse } from '@/types/api';
 import { JobArchiveHold } from '../JobArchiveHold';
 
-const { mockRetry, mockRelease, datasetState, mockRefetch, mockToast } = vi.hoisted(() => ({
-  mockRetry: vi.fn(),
-  mockRelease: vi.fn(),
-  mockRefetch: vi.fn(),
-  datasetState: { failed: false, blank: false },
-  mockToast: { success: vi.fn(), warning: vi.fn(), info: vi.fn(), error: vi.fn() },
-}));
+const { mockRetry, mockRelease, mockRefreshWhile, releaseState, datasetState, mockRefetch, mockToast } =
+  vi.hoisted(() => ({
+    mockRetry: vi.fn(),
+    mockRelease: vi.fn(),
+    mockRefreshWhile: vi.fn(),
+    mockRefetch: vi.fn(),
+    releaseState: { pending: false },
+    datasetState: { failed: false, title: 'Roads' },
+    mockToast: { success: vi.fn(), warning: vi.fn(), info: vi.fn(), error: vi.fn() },
+  }));
 
 vi.mock('sonner', () => ({ toast: mockToast }));
 
 vi.mock('@/hooks/use-admin', () => ({
   useRetryJobArchive: () => ({ mutate: mockRetry, isPending: false }),
-  useReleaseJobArchive: () => ({ mutateAsync: mockRelease, isPending: false }),
+  useReleaseJobArchive: () => ({ mutateAsync: mockRelease, isPending: releaseState.pending }),
+  useJobsRefreshWhile: mockRefreshWhile,
 }));
 
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDataset: (id: string) => ({
-    data: id && !datasetState.failed ? { id, title: datasetState.blank ? '' : 'Roads' } : undefined,
+    data: id && !datasetState.failed ? { id, title: datasetState.title } : undefined,
     isError: !!id && datasetState.failed,
     refetch: mockRefetch,
   }),
@@ -66,7 +70,8 @@ describe('JobArchiveHold', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     datasetState.failed = false;
-    datasetState.blank = false;
+    datasetState.title = 'Roads';
+    releaseState.pending = false;
   });
 
   it('says why a job is held without claiming the upload is gone', () => {
@@ -91,6 +96,46 @@ describe('JobArchiveHold', () => {
     await user.click(screen.getByRole('button', { name: 'Retry archive' }));
 
     expect(mockToast[kind]).toHaveBeenCalledWith(message);
+  });
+
+  it('drops the owed note once the job no longer keeps its original', async () => {
+    mockRetry.mockImplementation((_id, { onSuccess }) => onSuccess({ id: 'job-1', state: 'owed' }));
+    const user = userEvent.setup();
+    const { rerender, container } = render(<JobArchiveHold job={heldJob()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Retry archive' }));
+    rerender(<JobArchiveHold job={heldJob({ archive_review: undefined })} />);
+    expect(screen.getByText('The archive copy failed. GeoLens will retry it automatically.')).toBeInTheDocument();
+
+    rerender(<JobArchiveHold job={heldJob({ archive_failed: undefined, archive_review: undefined })} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('keeps the jobs refreshing after a retry that timed out, until the job keeps nothing', async () => {
+    mockRetry.mockImplementation((_id, { onError }) => onError(new ApiError('gateway timeout', 504)));
+    const user = userEvent.setup();
+    const { rerender } = render(<JobArchiveHold job={heldJob()} />);
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(false);
+
+    await user.click(screen.getByRole('button', { name: 'Retry archive' }));
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(true);
+    rerender(<JobArchiveHold job={heldJob({ archive_review: undefined })} />);
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(true);
+
+    rerender(<JobArchiveHold job={heldJob({ archive_failed: undefined, archive_review: undefined })} />);
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(false);
+  });
+
+  it('stops refreshing once a later row shows the job held for review again', async () => {
+    mockRetry.mockImplementation((_id, { onError }) => onError(new ApiError('gateway timeout', 504)));
+    const user = userEvent.setup();
+    const { rerender } = render(<JobArchiveHold job={heldJob()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Retry archive' }));
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(true);
+    rerender(<JobArchiveHold job={heldJob()} />);
+
+    expect(mockRefreshWhile).toHaveBeenLastCalledWith(false);
   });
 
   it('says a retry that timed out may still be copying', async () => {
@@ -144,8 +189,11 @@ describe('JobArchiveHold', () => {
     expect(mockToast.success).toHaveBeenCalledWith('Upload released.');
   });
 
-  it('confirms with the dataset id when the dataset has no title', async () => {
-    datasetState.blank = true;
+  it.each([
+    ['has no title', ''],
+    ['has a title with a line break, which a text field drops', 'North\nSouth'],
+  ])('confirms with the dataset id when the dataset %s', async (_case, title) => {
+    datasetState.title = title;
     mockRelease.mockResolvedValue({ id: 'job-1', state: 'released', upload_readable: false });
     const user = userEvent.setup();
     render(<JobArchiveHold job={heldJob()} />);
@@ -219,6 +267,19 @@ describe('JobArchiveHold', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent("The name doesn't match the dataset's title.");
     expect(mockRefetch).toHaveBeenCalled();
+  });
+
+  it('stays open while a release is running, so its answer reaches only this dialog', async () => {
+    releaseState.pending = true;
+    const user = userEvent.setup();
+    render(<JobArchiveHold job={heldJob()} />);
+
+    const input = await openRelease(user);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+
+    expect(input).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
   });
 
   it('says so when the dataset name cannot be loaded', async () => {

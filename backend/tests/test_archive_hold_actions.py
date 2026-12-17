@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 import app.core.db as db_module
 import app.platform.jobs.archive_hold as archive_hold
@@ -22,10 +22,12 @@ from app.platform.jobs.models import (
     ARCHIVE_PENDING_METADATA_KEY,
     ARCHIVE_RELEASED_METADATA_KEY,
     ARCHIVE_REVIEW_METADATA_KEY,
+    PUBLISH_OBLIGATIONS_FIELD,
     IngestJob,
 )
 from app.processing.ingest.publish_followups import (
     PUBLISH_FOLLOWUPS_FIELD,
+    run_owed_publish_followups,
     run_publish_followups,
 )
 from tests.factories import create_user
@@ -260,6 +262,68 @@ async def test_a_retry_whose_archive_fails_leaves_it_owed_and_unreleasable(
         )
         assert refused.status_code == 409, refused.text
         assert refused.json()["detail"]["code"] == "archive_owed"
+    finally:
+        await _drop(test_db_session, job_id, record_id)
+
+
+async def _owe_a_quicklook_later(job_id) -> dict:
+    """Leave the job's attempt owing a quicklook retried an hour from now; returns that obligations record."""
+    async with db_module.async_session() as session:
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET user_metadata = user_metadata || "
+                "jsonb_build_object(CAST(:field AS text), jsonb_build_object("
+                "'task', 'ingest_file', 'attempt_id', attempt_id::text, "
+                "'quicklook', 'roads', 'claimed', true, 'attempts', 1, "
+                "'next_attempt_at', now() + interval '1 hour')) WHERE id = :id"
+            ),
+            {"field": PUBLISH_OBLIGATIONS_FIELD, "id": job_id},
+        )
+        await session.commit()
+    return (await _stored_metadata(job_id))[PUBLISH_OBLIGATIONS_FIELD]
+
+
+async def _clear_review(job_id) -> None:
+    """Leave the job flagged as before any review, so the sweep owes its archive again."""
+    async with db_module.async_session() as session:
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET user_metadata = "
+                "user_metadata - CAST(:key AS text) WHERE id = :id"
+            ),
+            {"key": ARCHIVE_REVIEW_METADATA_KEY, "id": job_id},
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize("owed_by", ["retry", "sweep"])
+async def test_an_archive_owed_again_keeps_the_run_once_items_still_owed(
+    client,
+    admin_auth_header,
+    test_db_session,
+    raster_storage,
+    followups,
+    staging,
+    owed_by,
+) -> None:
+    """An archive owed again leaves the obligations record the job still holds as it was."""
+    job_id, dataset_id, record_id = await _flagged_with_reason(
+        test_db_session, staging, raster_storage, "original_missing"
+    )
+    try:
+        upload = _stage(staging, job_id)
+        pending = await _owe_a_quicklook_later(job_id)
+        if owed_by == "retry":
+            response = await client.post(_retry(job_id), headers=admin_auth_header)
+            assert response.json()["state"] == "archived", response.text
+        else:
+            await _clear_review(job_id)
+            await run_owed_publish_followups()
+            await run_publish_followups(job_id)
+
+        key = f"originals/{dataset_id}/{upload.name}"
+        assert await raster_storage.get(key) == b"original"
+        assert (await _stored_metadata(job_id))[PUBLISH_OBLIGATIONS_FIELD] == pending
     finally:
         await _drop(test_db_session, job_id, record_id)
 
@@ -592,20 +656,28 @@ async def test_a_dataset_deleted_before_the_job_is_taken_answers_not_found(
         await _drop(test_db_session, job_id, record_id)
 
 
-async def test_a_dataset_with_a_blank_title_is_released_by_its_id(
-    client, admin_auth_header, test_db_session, raster_storage, followups, staging
+@pytest.mark.parametrize("title", ["", "North\nSouth", "North\r\nSouth"])
+async def test_a_title_no_text_field_can_hold_is_released_by_the_dataset_id(
+    client,
+    admin_auth_header,
+    test_db_session,
+    raster_storage,
+    followups,
+    staging,
+    title,
 ) -> None:
+    """A blank title, or one with a line break, is confirmed by the dataset's id instead."""
     job_id, dataset_id, record_id = await _flagged_with_reason(
         test_db_session, staging, raster_storage, "original_missing"
     )
     try:
         async with db_module.async_session() as session:
             await session.execute(
-                update(Record).where(Record.id == record_id).values(title="")
+                update(Record).where(Record.id == record_id).values(title=title)
             )
             await session.commit()
 
-        for wrong in ("", _TITLE):
+        for wrong in dict.fromkeys(("", _TITLE, title)):
             refused = await client.post(
                 _release(job_id),
                 json={"confirm_title": wrong},
@@ -1310,6 +1382,111 @@ async def test_an_upload_changed_while_it_is_archived_is_archived_again(
         monkeypatch.setattr(raster_storage, "delete", real_delete)
         await _pass(job_id)
         assert await raster_storage.get(key) == b"ORIGINAL"
+        assert not await _held(job_id)
+    finally:
+        await _drop(test_db_session, job_id, record_id)
+
+
+async def _name_no_writer(job_id) -> None:
+    """Leave the owed archive as a fresh owe has it, naming no writer."""
+    async with db_module.async_session() as session:
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET user_metadata = user_metadata "
+                "#- CAST(:path AS text[]) WHERE id = :id"
+            ),
+            {"path": [PUBLISH_FOLLOWUPS_FIELD, "archive_writer"], "id": job_id},
+        )
+        await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("first", "landed", "kept"),
+    [
+        ("changed", b"ORIGINAL", False),
+        ("changed", b"ORIGINAL, final", True),
+        ("stable", b"ORIGINAL", False),
+        ("unnamed", b"ORIGINAL", False),
+    ],
+    ids=[
+        "changed-first-same-size",
+        "changed-first-new-size",
+        "stable-first",
+        "stable-took-it-before-any-copy-was-named",
+    ],
+)
+async def test_two_runners_of_one_archive_never_lose_it_between_them(
+    client,
+    admin_auth_header,
+    test_db_session,
+    raster_storage,
+    followups,
+    staging,
+    monkeypatch,
+    first,
+    landed,
+    kept,
+) -> None:
+    """A runner that saw the upload change deletes only its own copy, and a runner confirms only the copy it checked."""
+    job_id, dataset_id, record_id, upload = await _owed_after_a_failed_retry(
+        client, admin_auth_header, test_db_session, staging, raster_storage, monkeypatch
+    )
+    try:
+        key = f"originals/{dataset_id}/{upload.name}"
+        real_copy = publish_followups._archive_original_file
+        armed = []
+
+        async def _copy(*args, **kwargs):
+            archived = await real_copy(*args, **kwargs)
+            if armed:
+                armed.clear()
+                upload.write_bytes(landed)
+                stamp = upload.stat().st_mtime_ns + 1_000_000_000
+                os.utime(upload, ns=(stamp, stamp))
+            return archived
+
+        monkeypatch.setattr(publish_followups, "_archive_original_file", _copy)
+        cleaning, clean = _paused(monkeypatch, publish_followups, "_delete_own_copy")
+        confirming, confirm = _paused(
+            monkeypatch, publish_followups, "_confirm_archive"
+        )
+        await _make_due(job_id)
+
+        if first == "changed":
+            armed.append(True)
+            changed = asyncio.ensure_future(run_publish_followups(job_id))
+            await cleaning.wait()
+            stable = asyncio.ensure_future(run_publish_followups(job_id))
+            await confirming.wait()
+            clean.set()
+            await changed
+        elif first == "unnamed":
+            await _name_no_writer(job_id)
+            taking, take = _paused(monkeypatch, publish_followups, "_archive_upload")
+            stable = asyncio.ensure_future(run_publish_followups(job_id))
+            await taking.wait()
+            armed.append(True)
+            changed = asyncio.ensure_future(run_publish_followups(job_id))
+            await cleaning.wait()
+            take.set()
+            await confirming.wait()
+            clean.set()
+            await changed
+        else:
+            stable = asyncio.ensure_future(run_publish_followups(job_id))
+            await confirming.wait()
+            # A new size, so the second runner copies rather than trusting the first's.
+            upload.write_bytes(b"ORIGINAL, final")
+            armed.append(True)
+            clean.set()
+            await run_publish_followups(job_id)
+        confirm.set()
+        await stable
+
+        # Only a copy another runner wrote after the change stands; any other is written again.
+        assert await _held(job_id) is not kept
+        await _pass(job_id)
+        assert await raster_storage.get(key) == landed
         assert not await _held(job_id)
     finally:
         await _drop(test_db_session, job_id, record_id)

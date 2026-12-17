@@ -199,6 +199,23 @@ export function useRetryJobArchive() {
   });
 }
 
+/**
+ * Refetch the admin jobs list every 15 seconds while `active`, for at most ten minutes, as for
+ * an archive retry whose answer never came.
+ */
+export function useJobsRefreshWhile(active: boolean) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!active) return;
+    const until = Date.now() + 10 * 60_000;
+    const timer = setInterval(() => {
+      if (Date.now() > until) clearInterval(timer);
+      else void qc.invalidateQueries({ queryKey: queryKeys.admin.allJobs });
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [active, qc]);
+}
+
 /** Release the staged upload of a job held for review; refusals are shown in the dialog. */
 export function useReleaseJobArchive() {
   const qc = useQueryClient();

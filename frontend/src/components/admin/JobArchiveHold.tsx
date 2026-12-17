@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
 import { useDataset } from '@/components/dataset/hooks/use-dataset';
-import { useReleaseJobArchive, useRetryJobArchive } from '@/hooks/use-admin';
+import { useJobsRefreshWhile, useReleaseJobArchive, useRetryJobArchive } from '@/hooks/use-admin';
 import type { AdminJobResponse, ArchiveHoldResponse } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -81,13 +81,21 @@ function releasedNote(t: TFunction<'admin'>, released: unknown): string | null {
 export function JobArchiveHold({ job }: { job: AdminJobResponse }) {
   const { t } = useTranslation('admin');
   const panel = useRef<HTMLDivElement>(null);
-  const [settled, setSettled] = useState<string | null>(null);
+  const [settled, setSettled] = useState<{ message: string; owed: boolean } | null>(null);
+  // The row as it stood when a retry's answer never came.
+  const [unheard, setUnheard] = useState<AdminJobResponse | null>(null);
   const metadata = job.user_metadata ?? {};
   const review = metadata.archive_review;
   const held = job.status === 'complete' && review !== undefined && review !== null && !!job.dataset_id;
   const note = job.status === 'complete' ? releasedNote(t, metadata.archive_released) : null;
+  // The flags the server reads as an original it still keeps.
+  const keepsOriginal = metadata.archive_failed != null || metadata.archive_pending != null;
+  const settledNote = settled && (!settled.owed || keepsOriginal) ? settled.message : null;
+  // A retry the client stopped waiting for may still finish on the server, until a later row
+  // shows the job held for review again.
+  useJobsRefreshWhile(unheard !== null && keepsOriginal && !(held && job !== unheard));
 
-  if (!held && !note && !settled) return null;
+  if (!held && !note && !settledNote) return null;
   return (
     <div ref={panel} tabIndex={-1} className="mb-2 space-y-2 outline-none">
       {held ? (
@@ -97,10 +105,11 @@ export function JobArchiveHold({ job }: { job: AdminJobResponse }) {
           reason={reasonLabel(t, review)}
           retryable={review !== 'archive_unknown'}
           panel={panel}
-          onSettled={setSettled}
+          onSettled={(message, owed = false) => setSettled({ message, owed })}
+          onUnheard={() => setUnheard(job)}
         />
       ) : (
-        <p className="text-xs text-muted-foreground">{note ?? settled}</p>
+        <p className="text-xs text-muted-foreground">{note ?? settledNote}</p>
       )}
     </div>
   );
@@ -112,10 +121,11 @@ interface HeldArchiveProps {
   reason: string;
   retryable: boolean;
   panel: RefObject<HTMLDivElement | null>;
-  onSettled: (message: string) => void;
+  onSettled: (message: string, owed?: boolean) => void;
+  onUnheard: () => void;
 }
 
-function HeldArchive({ jobId, datasetId, reason, retryable, panel, onSettled }: HeldArchiveProps) {
+function HeldArchive({ jobId, datasetId, reason, retryable, panel, onSettled, onUnheard }: HeldArchiveProps) {
   const { t } = useTranslation('admin');
   const [releaseOpen, setReleaseOpen] = useState(false);
   const retry = useRetryJobArchive();
@@ -138,13 +148,15 @@ function HeldArchive({ jobId, datasetId, reason, retryable, panel, onSettled }: 
               onSuccess: (result) => {
                 showRetryOutcome(t, result);
                 if (result.state !== 'held') {
-                  onSettled(t(`jobs.archive.retryResult.${result.state}`));
+                  onSettled(t(`jobs.archive.retryResult.${result.state}`), result.state === 'owed');
                   panel.current?.focus();
                 }
               },
               onError: (error) => {
-                if (timedOut(t, error)) toast.warning(t('jobs.archive.retryTimedOut'));
-                else toast.error(refusalMessage(t, error) ?? t('jobs.archive.retryFailed'));
+                if (timedOut(t, error)) {
+                  onUnheard();
+                  toast.warning(t('jobs.archive.retryTimedOut'));
+                } else toast.error(refusalMessage(t, error) ?? t('jobs.archive.retryFailed'));
               },
             });
           }}
@@ -205,8 +217,9 @@ function ArchiveReleaseDialog({
   const done = useRef(false);
   const release = useReleaseJobArchive();
   const { data: dataset, isError: datasetFailed, refetch } = useDataset(open ? datasetId : '');
-  // A dataset can have a blank title; its id is then what gets typed.
-  const title = dataset ? dataset.title || datasetId : '';
+  // A text field drops line breaks, so a blank title or one with a line break is confirmed by
+  // the dataset's id, as the server asks.
+  const title = dataset ? (dataset.title && !/[\r\n]/.test(dataset.title) ? dataset.title : datasetId) : '';
   const promptId = `archive-release-prompt-${jobId}`;
 
   useEffect(() => {
@@ -257,7 +270,13 @@ function ArchiveReleaseDialog({
   const confirmLabel = readable ? t('jobs.archive.release.readableConfirm') : t('jobs.archive.release.confirm');
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        // A release still running keeps the dialog open, so its answer can't reach a dialog opened again.
+        if (next || !release.isPending) onOpenChange(next);
+      }}
+    >
       <AlertDialogContent
         onCloseAutoFocus={(event) => {
           if (!done.current) return;
@@ -319,7 +338,7 @@ function ArchiveReleaseDialog({
         )}
 
         <AlertDialogFooter>
-          <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
+          <AlertDialogCancel disabled={release.isPending}>{t('common:cancel')}</AlertDialogCancel>
           <AlertDialogAction
             onClick={(e) => {
               e.preventDefault();

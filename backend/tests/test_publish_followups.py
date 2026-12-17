@@ -1391,9 +1391,10 @@ async def test_an_archive_found_after_a_failure_counts_as_made(
 ) -> None:
     """A run that fails but then finds the archive in place flags nothing and deletes the upload.
 
-    Another run can archive and delete the upload while this one reads it, a
-    write can land though its call fails, and a store can refuse one
-    existence check and answer the next.
+    Another run can archive and delete the upload while this one reads it, and
+    a store can refuse one existence check and answer the next. A write can
+    land though its call fails; the next pass, not that run, counts it, since
+    what that run finds may be another run's copy.
     """
     job_id, dataset_id, record_id = await _owed_job(
         test_db_session, task="reupload_file", reaps_staged_upload=True
@@ -1432,6 +1433,13 @@ async def test_an_archive_found_after_a_failure_counts_as_made(
             monkeypatch.setattr(raster_storage, "exists", _flaky_exists)
 
         assert await run_publish_followups(job_id) is True
+        if race == "write-timed-out":
+            assert await left() != []
+            assert (await _stored_metadata(job_id))[PUBLISH_FOLLOWUPS_FIELD][
+                "archive_key"
+            ]
+            await _make_due(job_id)
+            await run_publish_followups(job_id)
         assert await raster_storage.get(key) == b"staged"
         assert await left() == []
         async with db_module.async_session() as session:

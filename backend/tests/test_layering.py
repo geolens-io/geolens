@@ -1423,8 +1423,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Owed publish follow-ups, storage and run-once, with their lease, retry
     # schedule, per-channel notices and the hold an earlier release's purge
     # honours, plus settling the archive flags of jobs that owe no follow-up
-    # and rewriting an archive copied while its upload changed.
-    "backend/app/processing/ingest/publish_followups.py": 1555,
+    # and rewriting an archive copied while its upload changed, with the writer
+    # that lets two runners of one archive keep the copy each checked.
+    "backend/app/processing/ingest/publish_followups.py": 1650,
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.

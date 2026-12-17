@@ -323,7 +323,7 @@ async def retry_held_archive(
     from app.modules.audit.service import AuditEvent, audit_emit_required
     from app.processing.ingest.publish_followups import (
         _review_reason,
-        owed_followups,
+        owed_archive_again,
         run_publish_followups,
     )
 
@@ -344,8 +344,7 @@ async def retry_held_archive(
         await db.rollback()
         return answer
     await _lock_catalog(db, dataset)
-    task = "reupload_file" if metadata.get("reupload") is True else "ingest_file"
-    owed = owed_followups(job.attempt_id, task, archive_key=key)
+    owed = owed_archive_again(job.attempt_id, metadata, key)
     await db.execute(
         update(IngestJob)
         .where(IngestJob.id == job.id)
@@ -397,7 +396,7 @@ async def release_held_archive(
     *,
     readable_upload_token: str | None = None,
 ) -> ArchiveHoldResponse:
-    """Release the hold of a job held for review once ``confirm_title`` is the dataset's title, or its id when the title is blank.
+    """Release the hold of a job held for review once ``confirm_title`` is what :func:`_confirmation` asks for.
 
     Storage is checked first. A whole archive under the job's key is
     confirmed instead. An upload a retry could archive refuses the release
@@ -495,8 +494,10 @@ async def release_held_archive(
 
 
 def _confirmation(title: str | None, dataset: Any) -> str:
-    """What the caller types to release: the title, or the dataset's id when the title is blank."""
-    return title if title else str(dataset.id)
+    """What the caller types to release: the title, or the dataset's id when the title is blank or has a line break, which a text field drops."""
+    if not title or "\n" in title or "\r" in title:
+        return str(dataset.id)
+    return title
 
 
 def _title_mismatch() -> HTTPException:
