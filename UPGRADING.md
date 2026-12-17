@@ -584,9 +584,11 @@ unless the live row has no format, was restored from version 1, no row for
 version 1 exists, and the dataset has exactly one `dataset.create` event and
 that event names a file format. It records a `dataset.binding_repair` audit event,
 as the commands do. When the event names a service (`wfs`,
-`arcgis_featureserver` or `ogcapi_features`), the statement changes nothing:
-a refresh needs the service's address and layer on the dataset, so use
-`--as-service` instead.
+`arcgis_featureserver` or `ogcapi_features`), the statement changes nothing,
+and neither command applies: both refuse a dataset whose version 1 has no
+row. Leave it as it is, or import the service again as a new
+dataset. GeoLens made the old table, so drop it yourself after deleting the
+old dataset, as above.
 
 ```sql
 WITH created AS (

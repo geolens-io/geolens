@@ -474,3 +474,30 @@ async def test_a_repair_whose_audit_insert_fails_changes_nothing_and_runs_again(
         assert len(await _audits(session, dataset.id, "dataset.binding_repair")) == 1
     finally:
         await _drop_all(session, table, *kept)
+
+
+async def test_a_binding_write_that_fails_is_not_reported_as_an_audit_failure(
+    client: AsyncClient, test_db_session, admin_auth_header
+) -> None:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    session = test_db_session
+    dataset, table, kept = await _restored_under_upload(
+        client, admin_auth_header, session, "repair_flush"
+    )
+    real_flush = AsyncSession.flush
+
+    async def flush(self, *args, **kwargs):
+        if any(getattr(o, "id", None) == dataset.id for o in self.dirty):
+            raise RuntimeError("binding write failed")
+        return await real_flush(self, *args, **kwargs)
+
+    try:
+        with (
+            patch.object(AsyncSession, "flush", flush),
+            patch("app.platform.audit.report_audit_failure") as reported,
+        ):
+            assert _outcome(await _repair(), dataset.id) == "error"
+        reported.assert_not_called()
+    finally:
+        await _drop_all(session, table, *kept)

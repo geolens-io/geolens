@@ -234,6 +234,7 @@ async def _repair_one(session: AsyncSession, candidate: Any, *, schema: str) -> 
     live = await _version(session, dataset.id, dataset.current_version)
     managed = await is_analysis_output(session, dataset.record_id)
     bind_registered(dataset, live, managed=managed)
+    await session.flush()
     # The command runs on no one's behalf, so the event has no user.
     await _audit_emit_required(
         session,
@@ -748,19 +749,18 @@ async def bind_as_upload(
 ) -> BindResult:
     """Record an upload's format on the live version of a dataset restored from a migrated version.
 
-    Refuses unless the dataset is bound as an upload and its live data traces,
-    through restores, to a version row migration 0088 wrote: one that records
-    no source, no measured facts and no uploader, and is not dated at the
-    record's creation as a row GeoLens wrote from a registered dataset is.
-    Refuses version 1 when the dataset's creation recorded no format, as a
-    registration records, unless the dataset is an analysis output. Otherwise the rows can't show the version wasn't an
-    operator's table; that is the operator's answer. The format it records
-    is the upload format the creation event names for version 1, else the
-    dataset's own. Without ``apply`` it says
-    what it would do and changes nothing. With it, the change runs under the
-    job and catalog row locks a restore and a delete take, records a
-    ``dataset.binding_repair`` audit event with no user and commits. Running
-    it again answers ``already_bound``.
+    Refuses unless the dataset is bound as an upload and its live data traces, through
+    restores, to a version row migration 0088 wrote: one that records no source, no
+    measured facts and no uploader, and is not dated at the record's creation as a row
+    GeoLens wrote from a registered dataset is. Refuses version 1 when the dataset's
+    creation recorded no format, as a registration records, unless the dataset is an
+    analysis output. Otherwise the rows can't show the version wasn't an operator's
+    table; that is the operator's answer. The format it records is the upload format the
+    creation event names for version 1, else the dataset's own. Without ``apply`` it
+    says what it would do and changes nothing. With it, the change runs under the job
+    and catalog row locks a restore and a delete take, records a
+    ``dataset.binding_repair`` audit event with no user and commits. Running it again
+    answers ``already_bound``.
     """
     return await _bind_restored(
         session, dataset_id, schema=schema, apply=apply, origin="upload"
