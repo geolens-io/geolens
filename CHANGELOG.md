@@ -47,6 +47,15 @@ and releases use semantic versioning.
   JavaScript off, every page says where its data is in the API, and `/llms.txt`
   covers column meanings, aggregates, maps, stories and the MCP server. Every
   page links to `/llms.txt` at the top of its `<head>`.
+- An administrator can retry or release, from **Admin > Jobs**, an import whose
+  original GeoLens couldn't archive and kept for review. Retry archives the
+  upload once it is back. Release, after typing the dataset's title, stops
+  keeping the upload, so the cleanup sweeps delete it; it is audited, refused
+  while a retry could still archive the upload, and asks a second time, listing
+  every copy storage can still read, when there is one. A dataset with a blank
+  title is released by typing its id. An upload that changes while its archive is
+  kept is archived again. New routes:
+  `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 - `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
   a service copy restored from a version kept before 1.27, as `--as-upload`
   does for an upload. It refuses one whose recorded service is missing, lacks

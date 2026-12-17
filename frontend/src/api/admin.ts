@@ -4,6 +4,7 @@ import { apiFetch, authenticatedRawFetch } from './client';
 import type {
   AIStatusResponse,
   AdminJobListResponse,
+  ArchiveHoldResponse,
   AdminShareTokenListResponse,
   AdminEmbedTokenListResponse,
   BulkRevokeResponse,
@@ -123,6 +124,28 @@ export async function listAdminJobs(
   if (params.order) query.set('order', params.order);
   const qs = query.toString();
   return apiFetch<AdminJobListResponse>(`/admin/jobs/${qs ? `?${qs}` : ''}`);
+}
+
+/** Owe the archive of a job held for review again and try it now. */
+export async function retryJobArchive(jobId: string): Promise<ArchiveHoldResponse> {
+  return apiFetch<ArchiveHoldResponse>(`/admin/jobs/${encodeURIComponent(jobId)}/archive/retry`, {
+    method: 'POST',
+  });
+}
+
+/**
+ * Stop keeping the staged upload of a job held for review; `confirmTitle` must be the dataset's title.
+ * `readableUploadToken` is the token of an `upload_readable` refusal, confirming the files it listed.
+ */
+export async function releaseJobArchive(
+  jobId: string,
+  confirmTitle: string,
+  readableUploadToken?: string,
+): Promise<ArchiveHoldResponse> {
+  return apiFetch<ArchiveHoldResponse>(`/admin/jobs/${encodeURIComponent(jobId)}/archive/release`, {
+    method: 'POST',
+    body: JSON.stringify({ confirm_title: confirmTitle, readable_upload_token: readableUploadToken ?? null }),
+  });
 }
 
 export async function listAuditLogs(

@@ -20,6 +20,8 @@ is marked for review otherwise.
 
 from __future__ import annotations
 
+import os
+import stat
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -105,6 +107,12 @@ _REAPS_STAGED_UPLOAD = "reaps_staged_upload"
 _SUPERSEDED_KEYS = "superseded_keys"
 _SUPERSEDED_COG = SUPERSEDED_COG_ITEM
 _STORAGE_ITEMS = (_ARCHIVE_KEY, _REAPS_STAGED_UPLOAD, _SUPERSEDED_KEYS, _SUPERSEDED_COG)
+# Set beside the archive item when an object under its key may hold part of
+# the upload, so the next attempt writes the archive whatever storage holds.
+_ARCHIVE_REWRITE = "archive_rewrite"
+# Names the last attempt to write the archive. Storage items are not leased, so
+# two runners can copy at once: each deletes or confirms only its own copy.
+_ARCHIVE_WRITER = "archive_writer"
 _CATALOG_CACHE = "catalog_cache"
 _TILE_CACHE = "tile_cache"
 _EMBEDDING = "embedding"
@@ -229,6 +237,20 @@ def owed_followups(
     return _hold().op("||")(stored.op("||")(owed))
 
 
+def owed_archive_again(attempt_uuid: uuid.UUID, user_metadata, archive_key: str):
+    """The job's ``user_metadata`` with its upload's archive owed again in ``attempt_uuid``, as its task owed it.
+
+    An obligations record the job still holds stays as it is, so the run-once
+    items it owes still run.
+    """
+    reupload = (user_metadata or {}).get("reupload") is True
+    task = "reupload_file" if reupload else "ingest_file"
+    owed = owed_followups(attempt_uuid, task, archive_key=archive_key)
+    kept = IngestJob.user_metadata[PUBLISH_OBLIGATIONS_FIELD]
+    keeping = func.jsonb_build_object(PUBLISH_OBLIGATIONS_FIELD, kept)
+    return case((kept.is_not(None), owed.op("||")(keeping)), else_=owed)
+
+
 async def note_publish_followups(
     session: AsyncSession,
     job_uuid: uuid.UUID,
@@ -261,8 +283,25 @@ def _in_staging_dir(path: str) -> bool:
     )
 
 
+def staged_file_stat(path: Path) -> os.stat_result | None:
+    """The ``stat`` of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
+
+    ``Path.is_file()`` reads a directory it may not search, an I/O error or a
+    stale mount as no file, and a file wrongly called missing may be deleted.
+    """
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info if stat.S_ISREG(info.st_mode) else None
+
+
 async def _note_archive_failure(
-    job_uuid: uuid.UUID, attempt_id: str, error: str
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    error: str,
+    *,
+    owed_key: str | None = None,
 ) -> None:
     """Flag the job's archive as failed with ``error``; never raises.
 
@@ -270,7 +309,10 @@ async def _note_archive_failure(
     ``attempt_id`` owns the job and the archive-pending mark is still there,
     since another run may have made the archive meanwhile. Edits the stored
     metadata in place, since writing back a copy could restore a record a
-    concurrent claim has cleared.
+    concurrent claim has cleared. With ``owed_key``, for a copy of an upload
+    that changed while it was read, it lands while the record still owes that
+    archive, marks it pending again, and marks the record so the next attempt
+    rewrites the archive.
     """
     import app.core.db as db_module
 
@@ -278,6 +320,16 @@ async def _note_archive_failure(
     flag = func.jsonb_build_object(
         "archive_failed", true(), "archive_error", error[:500]
     )
+    flagged = func.coalesce(stored, text("'{}'::jsonb")).op("||")(flag)
+    ours = stored.has_key(ARCHIVE_PENDING_METADATA_KEY)
+    if owed_key is not None:
+        record = stored[PUBLISH_FOLLOWUPS_FIELD]
+        ours = record[_ARCHIVE_KEY].astext == owed_key
+        pending = func.jsonb_build_object(ARCHIVE_PENDING_METADATA_KEY, true())
+        rewrite = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_REWRITE], ARRAY(Text))
+        flagged = func.jsonb_set(
+            flagged.op("||")(pending), rewrite, text("'true'::jsonb")
+        )
     async with cleanup_step("archive outcome", job_id=str(job_uuid)):
         async with db_module.async_session() as session:
             await session.execute(
@@ -285,13 +337,9 @@ async def _note_archive_failure(
                 .where(
                     IngestJob.id == job_uuid,
                     IngestJob.attempt_id == uuid.UUID(attempt_id),
-                    stored.has_key(ARCHIVE_PENDING_METADATA_KEY),
+                    ours,
                 )
-                .values(
-                    user_metadata=func.coalesce(stored, text("'{}'::jsonb")).op("||")(
-                        flag
-                    )
-                )
+                .values(user_metadata=flagged)
                 .execution_options(synchronize_session=False)
             )
             await session.commit()
@@ -327,25 +375,80 @@ async def _lock_owed_archive(
     attempt_id: str,
     dataset_id: uuid.UUID,
     archive_key: str,
+    *,
+    writer: str | None = None,
 ) -> IngestJob | None:
     """The job's row, locked, while ``attempt_id`` still owes ``archive_key`` for ``dataset_id``.
 
     None when another holder has the row, the dataset is gone or another run
-    has confirmed the archive. A dataset delete locks its jobs' rows before it
+    has confirmed the archive, or, with ``writer``, once another copy has been
+    written since that one. A dataset delete locks its jobs' rows before it
     reaps originals/ after its commit, so a write made holding this row is
     reaped with the dataset.
     """
     record = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
+    owed = [
+        IngestJob.id == job_uuid,
+        IngestJob.dataset_id == dataset_id,
+        record["attempt_id"].astext == attempt_id,
+        record[_ARCHIVE_KEY].astext == archive_key,
+    ]
+    if writer is not None:
+        owed.append(record[_ARCHIVE_WRITER].astext == writer)
     return await session.scalar(
-        select(IngestJob)
-        .where(
-            IngestJob.id == job_uuid,
-            IngestJob.dataset_id == dataset_id,
-            record["attempt_id"].astext == attempt_id,
-            record[_ARCHIVE_KEY].astext == archive_key,
-        )
-        .with_for_update(skip_locked=True)
+        select(IngestJob).where(*owed).with_for_update(skip_locked=True)
     )
+
+
+class _UploadChanged(Exception):
+    """The upload's size or modification time changed while it was copied."""
+
+
+async def _name_archive_writer(
+    session: AsyncSession, job_uuid: uuid.UUID, writer: str
+) -> None:
+    """Name ``writer`` on the job's storage record as the last to write its archive, in the caller's transaction."""
+    path = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_WRITER], ARRAY(Text))
+    named = func.to_jsonb(literal(writer, Text))
+    await session.execute(
+        update(IngestJob)
+        .where(IngestJob.id == job_uuid)
+        .values(user_metadata=func.jsonb_set(IngestJob.user_metadata, path, named))
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _delete_own_copy(
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    dataset_id: uuid.UUID,
+    archive_key: str,
+    *,
+    job_id: str,
+    writer: str,
+) -> None:
+    """Delete the archive ``writer`` just wrote, holding the job's row while it is still the last copy written and still owed; never raises.
+
+    In the same transaction, even when the delete fails, the record names a
+    new writer no runner holds, so no runner that found that copy in place, or
+    took the record before any copy was named, confirms it.
+    """
+    import app.core.db as db_module
+    from app.platform.storage import get_storage
+    from app.platform.storage.titiler_url import resolve_current_storage_key
+
+    async with cleanup_step("changed upload's archive", job_id=job_id):
+        async with db_module.async_session() as session:
+            held = await _lock_owed_archive(
+                session, job_uuid, attempt_id, dataset_id, archive_key, writer=writer
+            )
+            if held is None:
+                return
+            await _name_archive_writer(session, job_uuid, str(uuid.uuid4()))
+            try:
+                await get_storage().delete(resolve_current_storage_key(archive_key))
+            finally:
+                await session.commit()
 
 
 async def _archive_upload(
@@ -357,8 +460,9 @@ async def _archive_upload(
     local_copy: str | None = None,
     *,
     failed_before: bool = False,
-) -> bool:
-    """Whether ``archive_key`` holds the upload's original, archiving it now if not.
+    rewrite: bool = False,
+) -> tuple[bool, str | None]:
+    """Whether ``archive_key`` holds the upload's original, archiving it now if not, and the writer this call named when it took the job to write it.
 
     ``archive_key`` names this upload alone. While ``failed_before`` is False
     only a whole write can have put an object there, so any object is its
@@ -369,9 +473,15 @@ async def _archive_upload(
     ``local_copy`` when the caller holds one, and otherwise the way its task
     did, through ``resolve_file_path``, but never a local file outside the
     staging directory. Writes only through ``_lock_owed_archive``, and
-    otherwise leaves the job as it is. Any other failure flags the job's
-    archive as failed; the caller clears the flags when it confirms the
-    archive.
+    otherwise leaves the job as it is. Taking the job to write names a new
+    writer on the record, which this call returns, so the caller confirms only
+    the copy it checked; once that write fails, an object found in place may be
+    another run's, so this attempt counts none. A copy of an upload that
+    changed while it was read is deleted while the record still names its
+    writer, and the next attempt, with
+    ``rewrite``, writes the archive again whatever is under its key. Any other
+    failure flags the job's archive as failed; the caller clears the flags
+    when it confirms the archive.
     """
     import app.core.db as db_module
     from app.platform.storage import get_storage
@@ -382,11 +492,13 @@ async def _archive_upload(
     local: str | None = None
     downloaded = False
     size: int | None = None
+    named: str | None = None
+    copied = False
     try:
-        if not failed_before and await get_storage().exists(
+        if not (failed_before or rewrite) and await get_storage().exists(
             resolve_current_storage_key(archive_key)
         ):
-            return True
+            return True, None
         if local_copy is not None and Path(local_copy).exists():
             local = local_copy
         else:
@@ -401,15 +513,19 @@ async def _archive_upload(
                 attempt_id,
                 "The staged upload is outside the upload staging directory.",
             )
-            return False
-        size = Path(local).stat().st_size
-        if await _stored_size(archive_key) == size:
-            return True
+            return False, None
+        before = Path(local).stat()
+        size = before.st_size
+        if not rewrite and await _stored_size(archive_key) == size:
+            return True, None
         async with db_module.async_session() as session:
             job = await _lock_owed_archive(
                 session, job_uuid, attempt_id, dataset_id, archive_key
             )
-            archived = job is not None and await _archive_original_file(
+            if job is not None:
+                named = str(uuid.uuid4())
+                await _name_archive_writer(session, job_uuid, named)
+            copied = job is not None and await _archive_original_file(
                 session,
                 job=job,
                 dataset_id=dataset_id,
@@ -417,14 +533,48 @@ async def _archive_upload(
                 log_message="Failed to archive re-uploaded file to storage",
                 archive_name=archive_key.rsplit("/", 1)[-1],
             )
-        return archived or await _archived_as(archive_key, size)
+            await session.commit()
+        after = Path(local).stat()
+        if (after.st_size, after.st_mtime_ns) != (size, before.st_mtime_ns):
+            # Still being written, as by a copy back into place. A same-size
+            # copy would pass the next attempt's size check, so it goes.
+            raise _UploadChanged
+        if copied:
+            return True, named
+        if named is not None:
+            # Another runner's copy, torn or not, may be what matches now.
+            return False, None
+        return not rewrite and await _archived_as(archive_key, size), None
+    except _UploadChanged:
+        structlog.get_logger().warning("staged_upload_changed", job_id=job_id)
+        if copied and named is not None:
+            await _delete_own_copy(
+                job_uuid,
+                attempt_id,
+                dataset_id,
+                archive_key,
+                job_id=job_id,
+                writer=named,
+            )
+        await _note_archive_failure(
+            job_uuid,
+            attempt_id,
+            "The staged upload changed while it was archived.",
+            owed_key=archive_key,
+        )
+        return False, None
     except Exception as exc:  # broad: an unreadable upload or store keeps the upload
         measured = size is not None
-        if (measured or not failed_before) and await _archived_as(archive_key, size):
-            return True
+        trusted = not rewrite and (measured or not failed_before)
+        if (
+            trusted
+            and (copied or named is None)
+            and await _archived_as(archive_key, size)
+        ):
+            return True, named
         structlog.get_logger().warning("staged_upload_archive_failed", job_id=job_id)
         await _note_archive_failure(job_uuid, attempt_id, str(exc))
-        return False
+        return False, None
     finally:
         if downloaded:
             Path(local).unlink(missing_ok=True)
@@ -464,20 +614,34 @@ async def _delete_staged_upload(job_uuid: uuid.UUID, file_path: str | None) -> b
 
 
 async def _write_record(
-    job_uuid: uuid.UUID, attempt_id: str, metadata, field: str = PUBLISH_FOLLOWUPS_FIELD
-) -> None:
-    """Write ``metadata``, built from the stored value, while the record in ``field`` is ``attempt_id``'s."""
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    metadata,
+    field: str = PUBLISH_FOLLOWUPS_FIELD,
+    *,
+    vouched: bool = False,
+    writer: str | None = None,
+) -> bool:
+    """Write ``metadata``, built from the stored value, while the record in ``field`` is ``attempt_id``'s; returns whether it landed.
+
+    When ``vouched``, only while the record names ``writer`` as its archive's
+    last writer, or names none when ``writer`` is None.
+    """
     import app.core.db as db_module
 
     record = IngestJob.user_metadata[field]
+    ours = [IngestJob.id == job_uuid, record["attempt_id"].astext == attempt_id]
+    if vouched:
+        ours.append(record[_ARCHIVE_WRITER].astext.is_not_distinct_from(writer))
     async with db_module.async_session() as session:
-        await session.execute(
+        written = await session.execute(
             update(IngestJob)
-            .where(IngestJob.id == job_uuid, record["attempt_id"].astext == attempt_id)
+            .where(*ours)
             .values(user_metadata=_holding(metadata))
             .execution_options(synchronize_session=False)
         )
         await session.commit()
+    return bool(written.rowcount)
 
 
 async def _confirm_owed_item(
@@ -511,24 +675,36 @@ async def _delete_orphaned_archive(job_uuid: uuid.UUID, archive_key: str) -> boo
     return not await _cleanup_orphaned_storage_keys([key], job_id=str(job_uuid))
 
 
-async def _confirm_archive(job_uuid: uuid.UUID, attempt_id: str) -> bool:
+async def _confirm_archive(
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    *,
+    vouched: bool = False,
+    writer: str | None = None,
+) -> bool:
     """Take the archive item and the job's archive flags off in one write.
 
-    Returns False when the write fails, which leaves the item owed, and the
-    upload with it, for a later attempt.
+    When ``vouched``, the write lands only while the record still names
+    ``writer``, the last writer of the copy the caller checked, or none.
+    Returns False when the write fails or, when ``vouched``, does not land,
+    which leaves the item owed, and the upload with it, for a later attempt.
     """
     metadata = IngestJob.user_metadata
     for flag in ("archive_failed", "archive_error", ARCHIVE_PENDING_METADATA_KEY):
         metadata = metadata.op("-")(literal(flag, Text))
-    path = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_KEY], ARRAY(Text))
+    for item in (_ARCHIVE_KEY, _ARCHIVE_REWRITE, _ARCHIVE_WRITER):
+        path = literal([PUBLISH_FOLLOWUPS_FIELD, item], ARRAY(Text))
+        metadata = metadata.op("#-")(path)
     try:
-        await _write_record(job_uuid, attempt_id, metadata.op("#-")(path))
+        landed = await _write_record(
+            job_uuid, attempt_id, metadata, vouched=vouched, writer=writer
+        )
     except Exception:  # broad: the archive stays owed and a later attempt confirms it
         structlog.get_logger().warning(
             "archive_not_confirmed", job_id=str(job_uuid), exc_info=True
         )
         return False
-    return True
+    return landed or not vouched
 
 
 async def _reap_presigned_object(
@@ -577,11 +753,9 @@ async def _review_archive_of_no_upload(
     answer leaves the item owed.
     """
     import app.core.db as db_module
-    from app.platform.storage import get_storage
-    from app.platform.storage.titiler_url import resolve_current_storage_key
 
     try:
-        in_place = await get_storage().exists(resolve_current_storage_key(archive_key))
+        in_place = await _stored_size(archive_key) is not None
     except Exception:  # broad: an unreadable store leaves the archive owed
         return False
     if in_place and not failed_before:
@@ -781,8 +955,8 @@ async def _settle_storage_items(
             failed_before=failed_before,
         ):
             left.discard(_ARCHIVE_KEY)
-    elif _ARCHIVE_KEY in left and (
-        await _archive_upload(
+    elif _ARCHIVE_KEY in left:
+        archived, named = await _archive_upload(
             job_uuid,
             attempt_id,
             file_path,
@@ -790,10 +964,14 @@ async def _settle_storage_items(
             record[_ARCHIVE_KEY],
             local_copy,
             failed_before=failed_before,
+            rewrite=bool(record.get(_ARCHIVE_REWRITE)),
         )
-        and await _confirm_archive(job_uuid, attempt_id)
-    ):
-        left.discard(_ARCHIVE_KEY)
+        # A copy found in place is the one the record named when it was taken.
+        writer = named or record.get(_ARCHIVE_WRITER)
+        if archived and await _confirm_archive(
+            job_uuid, attempt_id, vouched=True, writer=writer
+        ):
+            left.discard(_ARCHIVE_KEY)
     if _REAPS_STAGED_UPLOAD in left:
         reaped = await _reap_presigned_object(job_uuid, row.user_metadata, file_path)
         if _ARCHIVE_KEY not in left:
@@ -1331,14 +1509,11 @@ async def _review_reason(row, key: str | None) -> str | None:
     With the upload gone, an object there doesn't vouch for an archive that
     failed, since the failed write may have left it truncated.
     """
-    from app.platform.storage import get_storage
-    from app.platform.storage.titiler_url import resolve_current_storage_key
-
     if key is None:
         return "archive_unknown"
-    if Path(row.file_path).is_file():
+    if staged_file_stat(Path(row.file_path)) is not None:
         return None
-    if not await get_storage().exists(resolve_current_storage_key(key)):
+    if await _stored_size(key) is None:
         return "original_missing"
     if (row.user_metadata or {}).get("archive_failed") is not None:
         return "archive_unverified"
@@ -1383,9 +1558,7 @@ async def _owe_unowed_archives(limit: int) -> None:
             log.warning("unowed_archive_undecided", job_id=str(row.id), exc_info=True)
             continue
         if reason is None:
-            reupload = (row.user_metadata or {}).get("reupload") is True
-            task = "reupload_file" if reupload else "ingest_file"
-            metadata = owed_followups(row.attempt_id, task, archive_key=key)
+            metadata = owed_archive_again(row.attempt_id, row.user_metadata, key)
         else:
             review = func.jsonb_build_object(ARCHIVE_REVIEW_METADATA_KEY, reason)
             metadata = IngestJob.user_metadata.op("||")(review)

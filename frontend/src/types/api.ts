@@ -248,6 +248,8 @@ export type AdminJobResponse = components['schemas']['AdminJobResponse'];
 
 export type AdminJobListResponse = components['schemas']['AdminJobListResponse'];
 
+export type ArchiveHoldResponse = components['schemas']['ArchiveHoldResponse'];
+
 export type UploadResponse = components['schemas']['UploadResponse'];
 
 export type JobStatusResponse = components['schemas']['JobStatusResponse'];

@@ -8,6 +8,7 @@ import { JobList } from '../JobList';
 const { mockUseAdminJobs } = vi.hoisted(() => ({ mockUseAdminJobs: vi.fn() }));
 
 vi.mock('@/hooks/use-admin', () => ({
+  useJobsRefreshWhile: () => {},
   useAdminJobs: (...args: unknown[]) => mockUseAdminJobs(...args),
   useUserNames: () => ({ data: [] }),
   useRetryAdminJob: () => ({ mutate: vi.fn(), isPending: false }),

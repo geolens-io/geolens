@@ -9,6 +9,7 @@ const { mockUseAdminJobs, mockRetry, mockCancel } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/hooks/use-admin', () => ({
+  useJobsRefreshWhile: () => {},
   useAdminJobs: (...args: unknown[]) => mockUseAdminJobs(...args),
   useUserNames: () => ({ data: [] }),
   useRetryAdminJob: () => ({

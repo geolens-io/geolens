@@ -1342,6 +1342,63 @@ export type ArcgisWebmapImportResponse = {
 };
 
 /**
+ * ArchiveHoldResponse
+ *
+ * Where a published job's archive of its original stands.
+ *
+ * ``held``: kept, with its staged upload, for an operator to review, with
+ * ``reason`` the review reason. ``owed``: the archive is owed and the
+ * stale-job sweep retries it. ``archived``: this request confirmed the
+ * archive, so the upload is no longer kept for it. ``released``: an
+ * administrator accepted that the original may be lost, with ``reason`` the
+ * review reason the job had. ``not_held``: the job holds nothing, as after
+ * a confirmed archive. ``already`` is True when the request found this state
+ * and wrote nothing.
+ */
+export type ArchiveHoldResponse = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * State
+     */
+    state: 'held' | 'owed' | 'archived' | 'released' | 'not_held';
+    /**
+     * Reason
+     */
+    reason?: string | null;
+    /**
+     * Upload Readable
+     *
+     * On a release: storage could still read the staged upload when it was released, so GeoLens will delete it.
+     */
+    upload_readable?: boolean;
+    /**
+     * Already
+     */
+    already?: boolean;
+};
+
+/**
+ * ArchiveReleaseRequest
+ */
+export type ArchiveReleaseRequest = {
+    /**
+     * Confirm Title
+     *
+     * Must match the title of the job's dataset to confirm the release
+     */
+    confirm_title: string;
+    /**
+     * Readable Upload Token
+     *
+     * The `token` of a 409 `upload_readable` answer, to release an upload storage can still read and no retry can archive. It names the readable files as they were then; when any of them changed, the release gets 409 `upload_readable` again with the current files.
+     */
+    readable_upload_token?: string | null;
+};
+
+/**
  * AttributeMetadataListResponse
  */
 export type AttributeMetadataListResponse = {
@@ -18422,6 +18479,130 @@ export type ListAdminJobsAdminJobsGetResponses = {
 };
 
 export type ListAdminJobsAdminJobsGetResponse = ListAdminJobsAdminJobsGetResponses[keyof ListAdminJobsAdminJobsGetResponses];
+
+export type ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostData = {
+    body: ArchiveReleaseRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/admin/jobs/{job_id}/archive/release';
+};
+
+export type ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostErrors = {
+    /**
+     * Bad request — invalid query parameters or payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostError = ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostErrors[keyof ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostErrors];
+
+export type ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ArchiveHoldResponse;
+};
+
+export type ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostResponse = ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostResponses[keyof ReleaseJobArchiveAdminJobsJobIdArchiveReleasePostResponses];
+
+export type RetryJobArchiveAdminJobsJobIdArchiveRetryPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/admin/jobs/{job_id}/archive/retry';
+};
+
+export type RetryJobArchiveAdminJobsJobIdArchiveRetryPostErrors = {
+    /**
+     * Bad request — invalid query parameters or payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type RetryJobArchiveAdminJobsJobIdArchiveRetryPostError = RetryJobArchiveAdminJobsJobIdArchiveRetryPostErrors[keyof RetryJobArchiveAdminJobsJobIdArchiveRetryPostErrors];
+
+export type RetryJobArchiveAdminJobsJobIdArchiveRetryPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ArchiveHoldResponse;
+};
+
+export type RetryJobArchiveAdminJobsJobIdArchiveRetryPostResponse = RetryJobArchiveAdminJobsJobIdArchiveRetryPostResponses[keyof RetryJobArchiveAdminJobsJobIdArchiveRetryPostResponses];
 
 export type ListShareTokensEndpointAdminShareTokensGetData = {
     body?: never;
