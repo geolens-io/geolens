@@ -622,7 +622,8 @@
     "passwordChangeRequired": "Choose a new password before you continue.",
     "passwordChangeThrottled": "Too many wrong current passwords for this account. Wait a while, then try again.",
     "currentPasswordIncorrect": "The current password is incorrect.",
-    "passwordUnchanged": "Choose a new password that differs from the current one."
+    "passwordUnchanged": "Choose a new password that differs from the current one.",
+    "epochUnitsNeedTemporalInteger": "Timestamp units apply only to integer columns with the temporal role."
   },
   "settings": {
     "apiKeys": {

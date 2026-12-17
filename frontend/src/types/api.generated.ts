@@ -7832,7 +7832,7 @@ export interface components {
             description?: string | null;
             /**
              * Units
-             * @description Measurement units, e.g. meters, kg
+             * @description Measurement units, e.g. meters, kg. `epoch_seconds` or `epoch_milliseconds` marks an integer column with the temporal role as a Unix timestamp, shown as a date and time.
              */
             units?: string | null;
             /**

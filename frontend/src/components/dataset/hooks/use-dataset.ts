@@ -567,13 +567,17 @@ export function useAttributes(datasetId: string | undefined) {
 export function useUpdateAttribute(datasetId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
+    // Saves for one dataset run one after another, so the last choice wins.
+    scope: { id: `attribute-update-${datasetId}` },
     mutationFn: ({ attributeId, data }: { attributeId: string; data: AttributeMetadataUpdate }) =>
       updateAttribute(datasetId!, attributeId, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) });
-      // Attribute metadata changes can affect validation warnings.
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) });
-    },
+    // Returned so the mutation stays pending until the refetch lands.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) }),
+        // Attribute metadata changes can affect validation warnings.
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
+      ]),
   });
 }
 

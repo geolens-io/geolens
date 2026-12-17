@@ -34,6 +34,7 @@ function result(fetchRow: boolean): AccessibleMapFeatureResult {
       bounds: [-76.6, 39.3, -76.6, 39.3],
       properties: [['street_name', 'Fayette Street']],
       ungroupedKeys: new Set(),
+      epochUnits: new Map(),
       datasetId: 'dataset-1',
       gid: 7,
       columnNames: null,
@@ -108,6 +109,17 @@ describe('AccessibleMapDataPanel rows', () => {
     expect(screen.getByText('Mayor')).toBeInTheDocument();
     expect(screen.getByText('Adams')).toBeInTheDocument();
     expect(screen.queryByText('Gid')).not.toBeInTheDocument();
+  });
+
+  it('shows a fetched timestamp field as a date', () => {
+    const marked = result(true);
+    marked.features[0].epochUnits = new Map([['time', 'milliseconds']]);
+    mockUseDatasetRows.mockReturnValue({ data: { rows: [{ gid: 7, time: 1_700_000_000_000 }] } });
+    render(
+      <AccessibleMapDataPanel layers={[LAYER]} visibleLayers={new Set(['layer-1'])} featureResult={marked} onRefresh={vi.fn()} />,
+    );
+    open();
+    expect(screen.getByText(new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(1_700_000_000_000))).toBeInTheDocument();
   });
 
   it('hides the control once the server refuses the read', () => {

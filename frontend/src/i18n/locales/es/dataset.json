@@ -730,7 +730,11 @@
     "updated": "Atributo actualizado",
     "updateFailed": "Error al actualizar atributo",
     "clickToEdit": "Haga clic para editar",
-    "editingDisabled": "La edición de atributos está deshabilitada en esta instalación."
+    "editingDisabled": "La edición de atributos está deshabilitada en esta instalación.",
+    "displayAs": "Mostrar {{field}} como",
+    "displayNumber": "Número",
+    "timestampSeconds": "Marca de tiempo (segundos)",
+    "timestampMilliseconds": "Marca de tiempo (milisegundos)"
   },
   "distributions": {
     "title": "Descargas y conexiones",

@@ -1,7 +1,8 @@
 import type { MapGeoJSONFeature } from 'maplibre-gl';
 import type { SharedLayerResponse } from '@/types/api';
 import { geometryBounds } from '@/lib/bbox';
-import { formatFeaturePropertyValue, groupsDigits } from '@/lib/feature-property-value';
+import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
+import i18n from '@/i18n/i18n';
 import { substitutePopupTemplate } from '@/lib/popup-template';
 import { featureGid } from '@/lib/tile-utils';
 
@@ -19,6 +20,8 @@ interface AccessibleMapFeature {
   properties: [key: string, value: unknown][];
   /** Properties whose numbers render without digit grouping. */
   ungroupedKeys: ReadonlySet<string>;
+  /** Columns marked as Unix timestamps, with their unit. */
+  epochUnits: ReadonlyMap<string, EpochUnit>;
   datasetId: string;
   gid: number | undefined;
   /** The layer's known columns; a fetched row lists only these, as the popup does. Null when unknown. */
@@ -74,8 +77,18 @@ export function formatMapDataValue(
   booleanTrue: string,
   booleanFalse: string,
   useGrouping: boolean,
+  epoch: EpochUnit | null = null,
 ): string | null {
-  return formatFeaturePropertyValue(value, locale, booleanTrue, booleanFalse, 5, useGrouping);
+  return formatFeaturePropertyValue(value, locale, booleanTrue, booleanFalse, 5, useGrouping, epoch);
+}
+
+export function epochUnits(layer: SharedLayerResponse): Map<string, EpochUnit> {
+  const units = new Map<string, EpochUnit>();
+  for (const column of layer.column_info ?? []) {
+    const unit = epochUnitOf(column);
+    if (unit) units.set(String(column.name), unit);
+  }
+  return units;
 }
 
 export function ungroupedKeys(layer: SharedLayerResponse): Set<string> {
@@ -138,6 +151,7 @@ export function toAccessibleMapFeatures(
   colsOnly = false,
 ): AccessibleMapFeatureResult {
   const unique = new Map<string, AccessibleMapFeature>();
+  const titleOf = new Map<string, () => string | null>();
 
   for (const feature of renderedFeatures) {
     const layer = resolveLayer(feature.layer.id);
@@ -157,17 +171,27 @@ export function toAccessibleMapFeatures(
       continue;
     }
 
+    const layerEpochUnits = epochUnits(layer);
+    if (layer.popup_config?.enabled !== false && layer.popup_config?.expression) {
+      const expression = layer.popup_config.expression;
+      // Formatting builds an Intl.DateTimeFormat per value, so it waits for the capped list.
+      titleOf.set(identity, () =>
+        substitutePopupTemplate(expression, properties, (key, value) => {
+          const unit = layerEpochUnits.get(key);
+          return unit ? formatFeaturePropertyValue(value, i18n.language, '', '', 4, true, unit) : null;
+        }),
+      );
+    }
     unique.set(identity, {
       key: identity,
       layerName,
-      title: layer.popup_config?.enabled !== false && layer.popup_config?.expression
-        ? substitutePopupTemplate(layer.popup_config.expression, properties)
-        : null,
+      title: null,
       clusterCount: clusterCount(properties),
       geometryType: feature.geometry?.type ?? layer.geometry_type ?? 'Unknown',
       bounds,
       properties: visibleProperties(properties, layer),
       ungroupedKeys: ungroupedKeys(layer),
+      epochUnits: layerEpochUnits,
       datasetId: layer.dataset_id,
       columnNames: layer.column_info ? new Set(layer.column_info.map((column) => column.name)) : null,
       gid: featureGid(feature),
@@ -183,8 +207,10 @@ export function toAccessibleMapFeatures(
   }
 
   const all = [...unique.values()];
+  const features = all.slice(0, Math.max(0, limit));
+  for (const feature of features) feature.title = titleOf.get(feature.key)?.() ?? null;
   return {
-    features: all.slice(0, Math.max(0, limit)),
+    features,
     total: all.length,
     truncated: all.length > limit,
   };

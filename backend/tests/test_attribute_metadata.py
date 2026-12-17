@@ -661,6 +661,122 @@ class TestAttributeAPI:
 # ---------------------------------------------------------------------------
 
 
+class TestTimestampUnits:
+    """Epoch units mark an integer, temporal column; other units stay free text."""
+
+    async def _attr(self, client, headers, session, field):
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        attr = next(a for a in listed.json()["attributes"] if a["field_name"] == field)
+        return ds, attr
+
+    async def test_integer_temporal_column_accepts_epoch_units(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "pop_2020"
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "epoch_milliseconds", "semantic_role": "temporal"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["units"] == "epoch_milliseconds"
+
+    async def test_epoch_units_refused_without_temporal_role(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "pop_2020"
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "epoch_seconds"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 422
+
+    async def test_epoch_units_checked_against_the_role_seen_under_the_lock(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        monkeypatch,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "pop_2020"
+        )
+        first = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"semantic_role": "temporal"},
+            headers=admin_auth_header,
+        )
+        assert first.status_code == 200
+
+        from app.modules.catalog.features import service as features_service
+
+        real_lock = features_service.lock_catalog_rows_for_write
+
+        async def lock_then_change_role(db, dataset):
+            await real_lock(db, dataset)
+            await db.execute(
+                update(AttributeMetadata)
+                .where(AttributeMetadata.id == uuid.UUID(attr["id"]))
+                .values(semantic_role="measure")
+                .execution_options(synchronize_session=False)
+            )
+
+        monkeypatch.setattr(
+            features_service, "lock_catalog_rows_for_write", lock_then_change_role
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "epoch_seconds"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 422
+
+    async def test_epoch_units_refused_on_a_non_integer_column(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "area_sqkm"
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "epoch_seconds", "semantic_role": "temporal"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 422
+
+    async def test_free_text_units_still_accepted(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        ds, attr = await self._attr(
+            client, admin_auth_header, test_db_session, "area_sqkm"
+        )
+        resp = await client.patch(
+            f"/datasets/{ds.id}/attributes/{attr['id']}/",
+            json={"units": "square kilometres"},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 200
+
+
 class TestAttributeNullAndValidation:
     async def test_patch_clear_field_to_null(
         self,

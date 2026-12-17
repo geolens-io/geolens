@@ -34,16 +34,18 @@ export function validatePlaceholders(
 /**
  * Substitute placeholders against a feature property bag.
  * Missing/null/undefined resolve to the empty string; other values are coerced
- * to strings.
+ * to strings. `format` may return text for a key's value; null keeps the
+ * default.
  */
 export function substitutePopupTemplate(
   template: string,
   properties: Record<string, unknown> | null | undefined,
+  format?: (key: string, value: unknown) => string | null,
 ): string {
   if (!properties) return template.replace(PLACEHOLDER_RE, () => '');
   return template.replace(PLACEHOLDER_RE, (_match, key: string) => {
     const v = properties[key];
     if (v === null || v === undefined) return '';
-    return String(v);
+    return format?.(key, v) ?? String(v);
   });
 }

@@ -9,6 +9,14 @@ and releases use semantic versioning.
 
 ### Added
 
+- An integer column can be marked as a Unix timestamp, in seconds or
+  milliseconds, on the dataset's Structure tab. Map popups and their titles
+  then show it as a date and time with its time zone instead of a plain number.
+  The attribute `units` values are `epoch_seconds` and `epoch_milliseconds`, and
+  they need the `temporal` role. Shared and embedded maps show them too: a
+  layer's `column_info` gains a `units` key, only for these two values (an
+  additive change to the shared-map response and to a map's layers in the
+  builder response).
 - An admin can choose whether feature popups load images and videos from other
   sites at once or only after a click (Admin > Settings > General, "Popup
   Images and Videos"). By default it asks first, with a button that names the

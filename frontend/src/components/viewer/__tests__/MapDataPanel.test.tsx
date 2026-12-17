@@ -236,6 +236,31 @@ describe('MapDataPanel', () => {
     expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['98765', '30.72', '12,345', '1952', 'True']);
   });
 
+  it('shows a timestamp column as a date in the Table', async () => {
+    const layer: SharedLayerResponse = {
+      ...LAYER,
+      column_info: [
+        { name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_milliseconds' },
+        { name: 'pop', type: 'integer' },
+      ],
+      popup_config: { enabled: true, visible_fields: ['time', 'pop'] },
+      dataset_tile_columns: null,
+    };
+    vi.mocked(getDatasetRows).mockResolvedValue({
+      ...ROWS,
+      columns: [
+        { name: 'time', type: 'bigint' },
+        { name: 'pop', type: 'integer' },
+      ],
+      rows: [{ time: 1_700_000_000_000, pop: 12345 }],
+      bboxes: [null],
+    } as DatasetRowsResponse);
+    render(<Harness map={fakeMap()} layers={[layer]} />);
+    const row = (await screen.findByText('12,345')).closest('tr')!;
+
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(1_700_000_000_000), '12,345']);
+  });
+
   it('lets a reader add a column the popup leaves out', async () => {
     const user = userEvent.setup();
     render(<Harness map={fakeMap()} />);

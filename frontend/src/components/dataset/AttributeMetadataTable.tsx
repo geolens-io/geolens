@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { LoadingState } from '@/components/layout/LoadingState';
 import { Loader2 } from 'lucide-react';
+import { epochUnitOf, isIntegerColumnType } from '@/lib/feature-property-value';
 import type { AttributeMetadataResponse, AttributeMetadataUpdate } from '@/types/api';
 
 interface AttributeMetadataTableProps {
@@ -55,23 +56,24 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
     [canEdit],
   );
 
+  const save = useCallback(
+    async (attributeId: string, payload: AttributeMetadataUpdate) => {
+      try {
+        await updateAttribute.mutateAsync({ attributeId, data: payload });
+        toast.success(t('attributeMetadata.updated'));
+      } catch {
+        toast.error(t('attributeMetadata.updateFailed'));
+      }
+    },
+    [updateAttribute, t],
+  );
+
   const saveEdit = useCallback(async () => {
     if (!editingCell) return;
     const trimmed = editValue.trim();
-    const payload: AttributeMetadataUpdate = {
-      [editingCell.field]: trimmed || null,
-    };
-    try {
-      await updateAttribute.mutateAsync({
-        attributeId: editingCell.attributeId,
-        data: payload,
-      });
-      toast.success(t('attributeMetadata.updated'));
-    } catch {
-      toast.error(t('attributeMetadata.updateFailed'));
-    }
+    await save(editingCell.attributeId, { [editingCell.field]: trimmed || null });
     setEditingCell(null);
-  }, [editingCell, editValue, updateAttribute, t]);
+  }, [editingCell, editValue, save]);
 
   const cancelEdit = useCallback(() => {
     setEditingCell(null);
@@ -106,6 +108,41 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
     );
   }
 
+  // The mark counts only with an integer type and the temporal role, as in the popups.
+  function epochOf(attr: AttributeMetadataResponse) {
+    return epochUnitOf({ type: attr.data_type, semantic_role: attr.semantic_role, units: attr.units });
+  }
+
+  function unitLabel(attr: AttributeMetadataResponse) {
+    const epoch = epochOf(attr);
+    if (epoch === 'seconds') return t('attributeMetadata.timestampSeconds');
+    if (epoch === 'milliseconds') return t('attributeMetadata.timestampMilliseconds');
+    return attr.units;
+  }
+
+  function renderTimestampPicker(attr: AttributeMetadataResponse) {
+    // An id column keeps its role: choosing a timestamp would replace it.
+    if (!canEdit || !isIntegerColumnType(attr.data_type)) return null;
+    if (attr.semantic_role === 'identifier' || attr.semantic_role === 'foreign_key') return null;
+    const epoch = epochOf(attr);
+    const current = epoch ? `epoch_${epoch}` : '';
+    return (
+      <select
+        aria-label={t('attributeMetadata.displayAs', { field: attr.field_name })}
+        value={current}
+        onChange={(e) => {
+          const next = e.target.value;
+          void save(attr.id, next ? { units: next, semantic_role: 'temporal' } : { units: null });
+        }}
+        className="mt-1 h-7 min-w-full rounded-md border border-input bg-transparent px-1 text-xs"
+      >
+        <option value="">{t('attributeMetadata.displayNumber')}</option>
+        <option value="epoch_seconds">{t('attributeMetadata.timestampSeconds')}</option>
+        <option value="epoch_milliseconds">{t('attributeMetadata.timestampMilliseconds')}</option>
+      </select>
+    );
+  }
+
   function renderCell(attr: AttributeMetadataResponse, field: EditableField) {
     const isEditing =
       editingCell?.attributeId === attr.id && editingCell?.field === field;
@@ -123,7 +160,7 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
       );
     }
 
-    const value = attr[field];
+    const value = field === 'units' ? unitLabel(attr) : attr[field];
     if (canEdit) {
       return (
         <button
@@ -183,7 +220,11 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
               <TableCell className="text-xs text-muted-foreground">
                 {attr.data_type ?? '-'}
               </TableCell>
-              <TableCell>{renderCell(attr, 'units')}</TableCell>
+              <TableCell>
+                {/* The picker already names a timestamp's unit. */}
+                {!(canEdit && epochOf(attr)) && renderCell(attr, 'units')}
+                {renderTimestampPicker(attr)}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
