@@ -1525,7 +1525,7 @@ def test_an_unpublished_story_without_its_draft_is_said_so_in_the_index(
     index = (_export(plan_file) / "INDEX.md").read_text()
     assert "unpublished draft with no story.md" in index
     assert "no draft resource was saved" in index
-    assert "story text and images are in story.md" not in index
+    assert "story.md keeps the story text" not in index
 
 
 def test_the_index_names_the_saved_draft_when_it_cannot_be_rendered(

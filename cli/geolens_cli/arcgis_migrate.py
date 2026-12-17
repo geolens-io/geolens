@@ -55,10 +55,9 @@ from .arcgis_migrate_editor import (
 from .arcgis_migrate_export import (
     DEFAULT_CAP_MB,
     EXPORT_DIRNAME,
-    export_item,
-    refresh_export,
     write_index,
 )
+from .arcgis_migrate_stories import export_story, refresh_story
 from .arcgis_migrate_cutover import (
     CHECKS,
     current,
@@ -187,7 +186,7 @@ Handler = Callable[[MigrationContext, Mapping[str, Any], ItemState], ItemResult]
 HANDLERS: dict[str, Handler] = {
     _plan.IMPORT_LAYERS: import_layers,
     _plan.IMPORT_FILE: import_file,
-    _plan.EXPORT_ONLY: export_item,
+    _plan.EXPORT_ONLY: export_story,
     _plan.IMPORT_MAP: import_map,
 }
 IMPORTING = _plan.IMPORTING
@@ -195,7 +194,7 @@ IMPORTING = _plan.IMPORTING
 REFRESHERS: dict[str, Refresher] = {
     _plan.IMPORT_LAYERS: refresh_layers,
     _plan.IMPORT_FILE: refresh_file,
-    _plan.EXPORT_ONLY: refresh_export,
+    _plan.EXPORT_ONLY: refresh_story,
     _plan.IMPORT_MAP: refresh_map,
 }
 
@@ -1512,13 +1511,15 @@ def _report(
     failed = [
         item["id"] for item in plan["items"] if state.status(item["id"]) == FAILED
     ]
-    # A web map imported this run reports the layers its import still owes.
+    # A web map imported this run reports the layers its import still owes,
+    # and a StoryMap why its GeoLens story isn't up to date.
     reported = [
         *summary.refreshed,
         *(
             i["id"]
             for i in to_run
-            if i["action"] == _plan.IMPORT_MAP and i["id"] not in summary.refreshed
+            if (i["action"] == _plan.IMPORT_MAP or i["type"] == "StoryMap")
+            and i["id"] not in summary.refreshed
         ),
     ]
     stale = {
