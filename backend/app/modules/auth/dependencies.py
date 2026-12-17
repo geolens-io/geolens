@@ -334,7 +334,9 @@ _PUBLISH_REFUSAL = (
 )
 # A route needing one of these is an admin route, wherever it is mounted, so a
 # key with one of these scopes is refused it.
-_ADMIN_CAPABILITIES = frozenset({"manage_settings", "manage_users", "manage_tenants"})
+_ADMIN_CAPABILITIES = frozenset(
+    {"manage_settings", "manage_users", "manage_tenants", "transfer_workspace"}
+)
 _ADMIN_REFUSED_SCOPES = frozenset({"publish", "map_author"})
 
 # Each restricted scope's rule and the ``detail`` its 403 carries. The

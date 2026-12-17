@@ -137,6 +137,11 @@ _TENANT_SCOPED_CATALOG_TABLES = (
     "story_assets",
     "story_group_grants",
     "dataset_storage_cleanup",
+    "workspace_exports",
+    "workspace_imports",
+    "workspace_export_files",
+    "workspace_import_files",
+    "workspace_import_items",
     "groups",
 )
 

@@ -129,6 +129,12 @@ EMBEDDING_BACKFILL_METADATA_KEY = "embedding_backfill"
 # concurrency refusal apart from an unrelated constraint violation.
 ACTIVE_BACKFILL_INDEX_NAME = "uq_ingest_jobs_active_embedding_backfill"
 
+# Set to true on every job that works on a workspace export or import, when the
+# job is created. An ended job without it leaves its transfer active, and the
+# one-active-transfer index then refuses every later one. Read by
+# modules/workspace/settlement.py and jobs/router.py.
+WORKSPACE_TRANSFER_METADATA_KEY = "workspace_transfer"
+
 # Set by the post-expiry presigned sweep (`_sweep_expired_presigned_staging`
 # in sweep.py) once done with a row's `s3_key`. Presence signals
 # staging-orphan reconciliation may take the key over; one string, two readers.
