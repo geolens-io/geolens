@@ -44,10 +44,18 @@ class ConfigFileCorrupt(Exception):
     overwrite the file without ever naming the real problem.
     """
 
-    def __init__(self, path: Path, detail: str) -> None:
+    def __init__(self, path: Path, detail: str, *, unreadable: bool = False) -> None:
         super().__init__(f"config file at {path} is corrupt: {detail}")
         self.path = path
         self.detail = detail
+        self.unreadable = unreadable
+
+    @property
+    def problem(self) -> str:
+        """What is wrong with the file, for the message shown to the user."""
+        if self.unreadable:
+            return f"{self.path} could not be read ({self.detail})"
+        return f"{self.path} is corrupt ({self.detail})"
 
 
 @dataclass
@@ -62,7 +70,11 @@ class AppConfig:
             return cls()
         try:
             data = tomllib.loads(path.read_text())
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
+        except OSError as exc:
+            raise ConfigFileCorrupt(
+                path, exc.strerror or type(exc).__name__, unreadable=True
+            ) from exc
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
             raise ConfigFileCorrupt(path, str(exc)) from exc
         default = data.get("default", {})
         if not isinstance(default, dict):

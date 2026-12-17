@@ -12,8 +12,9 @@ from uuid import UUID
 import pytest
 import yaml
 
+from geolens_cli import manifest_apply as _manifest_apply
 from geolens_cli import publish as publish_module
-from geolens_cli._sdk_helpers import EXIT_USAGE
+from geolens_cli._sdk_helpers import EXIT_SERVER, EXIT_USAGE
 from geolens_cli.main import AppState, _upload_manifest_sources, app
 from geolens_cli.manifest import (
     load_manifest,
@@ -1349,6 +1350,210 @@ def test_a_server_error_on_apply_keeps_the_uploads(
 
     assert result.exit_code != 0
     assert cancels == []
+
+
+def test_json_reports_the_kept_uploads_after_a_server_error(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
+) -> None:
+    sdk = FakeSdk(FakeResponse(500, None, text="boom"))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == EXIT_SERVER
+    payload = json.loads(result.stdout)
+    assert cancels == []
+    assert payload["cancelled_uploads"] == []
+    assert payload["kept_uploads"] == [str(JOB_ID)]
+    assert payload["uncancelled_uploads"] == []
+
+
+def test_text_names_the_kept_uploads_after_a_server_error(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
+) -> None:
+    sdk = FakeSdk(FakeResponse(500, None, text="boom"))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(app, ["apply", str(path)])
+
+    assert result.exit_code == EXIT_SERVER
+    assert "Kept upload(s)" in result.output and str(JOB_ID) in result.output
+    assert cancels == []
+
+
+def _post_raises(monkeypatch, exc: BaseException) -> None:
+    def post(*args: Any, **kwargs: Any) -> Any:
+        from geolens_cli._sdk_helpers import call_sdk
+
+        def boom(**_: Any) -> Any:
+            raise exc
+
+        return call_sdk(
+            boom,
+            on_timeout=lambda: _manifest_apply.ManifestApplyTimeout(
+                entry_count=1, budget=1.0
+            ),
+        )
+
+    monkeypatch.setattr("geolens_cli.manifest_apply.post_manifest_apply", post)
+
+
+@pytest.mark.parametrize("json_mode", [True, False])
+def test_a_read_timeout_on_apply_reports_the_kept_uploads(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, json_mode
+) -> None:
+    import httpx
+
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    monkeypatch.setattr(
+        "geolens_cli.manifest_apply.attempt_apply_timeout_status_check",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "geolens_cli.manifest_apply.report_apply_timeout", lambda *a, **k: None
+    )
+    _post_raises(monkeypatch, httpx.ReadTimeout("slow"))
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(
+        app, [*(["--json"] if json_mode else []), "apply", str(path)]
+    )
+
+    assert cancels == []
+    if json_mode:
+        assert json.loads(result.stdout)["kept_uploads"] == [str(JOB_ID)]
+    else:
+        assert "Kept upload(s)" in result.output and str(JOB_ID) in result.output
+
+
+@pytest.mark.parametrize("json_mode", [True, False])
+@pytest.mark.parametrize(
+    "error",
+    [
+        "ReadError",
+        "RemoteProtocolError",
+        "DecodingError",
+        "TooManyRedirects",
+        "WriteError",
+        "PoolTimeout",
+    ],
+)
+def test_a_request_error_other_than_connect_reports_the_kept_uploads(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, error, json_mode
+) -> None:
+    import httpx
+
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, getattr(httpx, error)("down"))
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(
+        app, [*(["--json"] if json_mode else []), "apply", str(path)]
+    )
+
+    assert result.exit_code == 4
+    assert cancels == []
+    if json_mode:
+        assert json.loads(result.stdout)["kept_uploads"] == [str(JOB_ID)]
+    else:
+        assert "Kept upload(s)" in result.output
+
+
+@pytest.mark.parametrize("cancel_ok", [True, False])
+def test_a_connect_failure_on_apply_cancels_the_uploads(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancel_ok
+) -> None:
+    import httpx
+
+    attempts: list[Any] = []
+
+    def cancel(*, client: Any, job_id: Any) -> bool:
+        attempts.append(job_id)
+        return cancel_ok
+
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", cancel)
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, httpx.ConnectError("down"))
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == 4
+    assert attempts == [JOB_ID]
+    payload = json.loads(result.stdout)
+    assert payload["kept_uploads"] == []
+    assert payload["error"] == "Network error: ConnectError"
+    assert payload["cancelled_uploads"] == ([str(JOB_ID)] if cancel_ok else [])
+    assert payload["uncancelled_uploads"] == ([] if cancel_ok else [str(JOB_ID)])
+
+
+def test_a_failed_cancel_after_a_connect_failure_stops_the_rest(
+    runner, tmp_xdg_home, tmp_path, monkeypatch
+) -> None:
+    import httpx
+
+    attempts: list[Any] = []
+    monkeypatch.setattr(
+        "geolens_cli.manifest_upload.cancel_upload",
+        lambda *, client, job_id: attempts.append(job_id) or False,
+    )
+    monkeypatch.setattr(
+        publish_module,
+        "upload_file",
+        lambda client, path: SimpleNamespace(
+            status_code=201, parsed=SimpleNamespace(job_id=UUID(int=len(attempts) + 7))
+        ),
+    )
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, httpx.ConnectError("down"))
+    path = _two_dataset_document(tmp_path)
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == 4
+    assert len(attempts) == 1
+    assert len(json.loads(result.stdout)["uncancelled_uploads"]) == 2
+
+
+def test_an_interrupted_cancel_after_a_connect_failure_reports_every_upload(
+    runner, tmp_xdg_home, tmp_path, monkeypatch
+) -> None:
+    import httpx
+
+    ids = iter([UUID(int=7), UUID(int=8)])
+    monkeypatch.setattr(
+        publish_module,
+        "upload_file",
+        lambda client, path: SimpleNamespace(
+            status_code=201, parsed=SimpleNamespace(job_id=next(ids))
+        ),
+    )
+    attempts: list[Any] = []
+
+    def cancel(*, client: Any, job_id: Any) -> bool:
+        attempts.append(job_id)
+        if len(attempts) == 2:
+            raise KeyboardInterrupt
+        return True
+
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", cancel)
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, httpx.ConnectError("down"))
+    path = _two_dataset_document(tmp_path)
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == 130
+    payload = json.loads(result.stdout)
+    assert payload["cancelled_uploads"] == [str(UUID(int=7))]
+    assert payload["uncancelled_uploads"] == [str(UUID(int=8))]
 
 
 def test_a_refused_apply_cancels_the_uploads(
