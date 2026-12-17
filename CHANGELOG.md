@@ -46,6 +46,15 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
+- `geolens arcgis migrate` turns a published ArcGIS StoryMap into a GeoLens
+  story, a private draft to review and publish, instead of leaving only
+  `story.md`. Headings start chapters, text and images become blocks, and each
+  map node becomes a scene on its migrated map with the node's extent and layer
+  visibility. What has no equivalent is listed by node type in
+  `story-loss/<item id>.json`. A rerun updates the same story unless it was
+  changed in GeoLens, which the report says. Classic Story Maps still get only
+  `story.md`. The state file moves to version 8, which earlier versions of the
+  CLI refuse.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in

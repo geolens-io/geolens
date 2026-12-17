@@ -27,11 +27,12 @@ STATE_FILENAME = "arcgis-migration-state.json"
 # groups (``granted``), and v5 the ArcGIS owner each item's owner follows and
 # a handover left incomplete, v6 a web map's unconfirmed save and the layers
 # its translation still owes, and v7 the service layers an item borrows from
-# the item owning them (``shared``). An older CLI refuses the file rather than
-# rewriting it without them. A v3 file records neither, so a rerun removes
-# nothing it added before.
-STATE_VERSION = "7"
-_READABLE_VERSIONS = ("1", "2", "3", "4", "5", "6", STATE_VERSION)
+# the item owning them (``shared``), and v8 the GeoLens story a StoryMap
+# became (``story``). An older CLI refuses the file rather than rewriting it
+# without them. A v3 file records neither, so a rerun removes nothing it added
+# before.
+STATE_VERSION = "8"
+_READABLE_VERSIONS = ("1", "2", "3", "4", "5", "6", "7", STATE_VERSION)
 
 PENDING = "pending"
 RUNNING = "running"
@@ -272,6 +273,11 @@ class ItemState:
     pending_write: dict[str, Any] | None = None
     # Why the last rerun couldn't bring the item up to date.
     stale: list[str] = field(default_factory=list)
+    # The GeoLens story a StoryMap became: its id, the draft revision and
+    # updated_at this command last left it at, a digest of what it wrote, its
+    # uploaded images by sha256, the marker summary of a create not yet
+    # settled, and a draft save not yet answered (arcgis_migrate_stories).
+    story: dict[str, Any] | None = None
     started_at: str | None = None
     finished_at: str | None = None
 

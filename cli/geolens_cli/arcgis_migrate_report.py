@@ -59,7 +59,11 @@ def unmet_dependencies(
     """The plan items *item* still waits on: its ``depends_on`` and the items
     *after* says own service layers it shares, whose action makes datasets or
     a map and that haven't settled. An export_only or skip dependency makes
-    nothing to wait for, and a removed one never runs."""
+    nothing to wait for, and a removed one never runs. A StoryMap doesn't wait
+    on a web map that failed, is unlisted or waits itself: its story links to
+    that map instead, and a later run adds the scene."""
+    story = item["type"] == "StoryMap"
+    settled = _SETTLED | {FAILED} if story else _SETTLED
     return [
         dep
         for dep in [*item["depends_on"], *(after or {}).get(item["id"], [])]
@@ -67,7 +71,15 @@ def unmet_dependencies(
         and dep != item["id"]
         and not items[dep].get("removed")
         and items[dep]["action"] in _plan.IMPORTING
-        and state.status(dep) not in _SETTLED
+        and state.status(dep) not in settled
+        and not (
+            story
+            and items[dep]["type"] != "StoryMap"
+            and (
+                items[dep].get("unlisted")
+                or unmet_dependencies(items[dep], items, state, after)
+            )
+        )
     ]
 
 
@@ -155,11 +167,30 @@ def _follow_ups(
         for note in recorded_notes(entry) if entry else []:
             if note not in notes:
                 add(item["id"], "layer_properties", note)
+        record = (entry.story or {}) if entry is not None else {}
+        story = record.get("id")
+        # A digest is recorded once a draft save of the StoryMap landed.
+        if (
+            story
+            and record.get("digest")
+            and not record.get("changed_in_geolens")
+            and not record.get("gone")
+        ):
+            add(
+                item["id"],
+                "story_draft",
+                f"review GeoLens story {story} and publish it: it arrived as a "
+                "private draft",
+            )
         if entry is not None and entry.loss_report_path:
             add(
                 item["id"],
-                "web_map_losses",
-                "parts of the web map were not carried over; see "
+                "story_losses" if story else "web_map_losses",
+                (
+                    "parts of the StoryMap were not carried over into its story; see "
+                    if story
+                    else "parts of the web map were not carried over; see "
+                )
                 + entry.loss_report_path,
             )
         made = entry is not None and (entry.dataset_ids or entry.shared or entry.map_id)
