@@ -727,6 +727,7 @@ from .manifest_map_styling import ManifestMapStyling
 from .manifest_map_view import ManifestMapView
 from .manifest_map_visibility_type_0 import ManifestMapVisibilityType0
 from .manifest_message import ManifestMessage
+from .manifest_message_part_type_0 import ManifestMessagePartType0
 from .manifest_message_severity import ManifestMessageSeverity
 from .manifest_metadata import ManifestMetadata
 from .manifest_public_fallback_detail import ManifestPublicFallbackDetail
@@ -1731,6 +1732,7 @@ __all__ = (
     "ManifestMapView",
     "ManifestMapVisibilityType0",
     "ManifestMessage",
+    "ManifestMessagePartType0",
     "ManifestMessageSeverity",
     "ManifestMetadata",
     "ManifestPublication",

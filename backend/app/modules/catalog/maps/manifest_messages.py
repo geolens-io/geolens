@@ -13,6 +13,7 @@ NOTES_NOT_WRITTEN = "A071"
 THUMBNAIL_NOT_STORED = "A072"
 MOVED_LAYER_RESTYLED = "A073"
 SHARE_LINK_NOT_CREATED = "A074"
+PART_KEPT = "A075"
 KEY_NOT_WRITABLE = "A050"
 DATASET_NOT_READY = "A052"
 SHARING_KEPT = "A056"
@@ -69,6 +70,7 @@ def message(
     *,
     fix: str | None = None,
     layer: str | None = None,
+    part: str | None = None,
 ) -> dict[str, Any]:
     return {
         "code": code,
@@ -76,6 +78,7 @@ def message(
         "message": message,
         "fix": fix,
         "layer": layer,
+        "part": part,
     }
 
 
