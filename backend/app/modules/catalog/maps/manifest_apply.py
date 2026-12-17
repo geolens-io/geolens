@@ -49,17 +49,14 @@ from app.modules.catalog.maps.manifest_republish import (
     managed_notes,
     publish_line,
     store_manifest_thumbnail,
-    styling_applies,
-    styling_edit_as_seen_by,
-    styling_edited_since_publish,
-    styling_kept_message,
+    styling_decision,
     written_notes_digests,
 )
 from app.modules.catalog.maps.manifest_messages import (
     NO_MAP_PERMISSION,
     TABLE_LAYER,
-    STYLING_KEPT,
     NOTES_NOT_WRITTEN,
+    PART_KEPT,
     THUMBNAIL_NOT_STORED,
     SHARE_LINK_NOT_CREATED,
     SHARE_LINK_WITHHELD,
@@ -208,6 +205,9 @@ class _Plan:
     # None keeps the map's.
     write_visibility: str | None = None
     styling_applied: bool = True
+    # Parts of the map's styling besides the layers' that a publish applying
+    # styling leaves as edited in GeoLens: view, basemap, bookmarks.
+    kept_parts: frozenset[str] = frozenset()
     notes: ManagedNotes | None = None
     # The map's updated_at as the apply committed it.
     published_at: datetime | None = None
@@ -686,31 +686,14 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 fix="Publish as a new map.",
             )
         )
-    styling_applied = True
-    if map_obj is not None:
-        edited = await styling_edited_since_publish(
-            session,
-            map_obj.id,
-            view=entry.view is not None,
-            basemap=entry.basemap_style is not None,
-            bookmarks=entry.bookmarks is not None,
-        )
-        styling_applied = styling_applies(entry.styling, edited=edited is not None)
-        if not styling_applied and entry.styling == "replace_if_unedited":
-            messages.append(
-                _message(
-                    STYLING_KEPT,
-                    "info",
-                    styling_kept_message(
-                        # The history route's gate (edit_metadata on a map the
-                        # caller owns or administers) and its redaction.
-                        await styling_edit_as_seen_by(edited, session, request.user)
-                        if request.may_edit_maps and edited is not None
-                        else None
-                    ),
-                    fix='Send styling "replace" to replace it.',
-                )
-            )
+    styling_applied, kept_parts = await styling_decision(
+        session,
+        entry,
+        None if map_obj is None else map_obj.id,
+        request.user,
+        may_read_history=request.may_edit_maps,
+        messages=messages,
+    )
     if (
         entry.basemap_style is not None
         and entry.basemap_style not in request.basemap_ids
@@ -765,7 +748,12 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
             keys.append(layer.key)
             targets[layer.key] = Target(dataset_id, dataset, stored_layer, planned)
             _name_pending(named_pending, layer.key, dataset_id, dataset, planned)
-    plan = _Plan(result={}, map_obj=map_obj, styling_applied=styling_applied)
+    plan = _Plan(
+        result={},
+        map_obj=map_obj,
+        styling_applied=styling_applied,
+        kept_parts=kept_parts,
+    )
     plan.notes = managed_notes(
         map_obj.notes if map_obj is not None else None,
         [
@@ -910,6 +898,9 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
         for layer in removed
     )
     failed = any(message["severity"] == "error" for message in messages)
+    if failed:
+        # A map in error writes nothing, so it keeps no part over another.
+        messages[:] = [m for m in messages if m["code"] != PART_KEPT]
     plan.result = {
         "map_key": entry.key,
         "action": "error" if failed else "create" if map_obj is None else "update",
@@ -1010,10 +1001,16 @@ async def _write_map(
         )
         await check_map_ownership(map_obj, user, session)
     before = map_obj.visibility
-    # The view, basemap and bookmarks are styling; a kept publish leaves them.
-    view = entry.view if plan.styling_applied else None
-    bookmarks = entry.bookmarks if plan.styling_applied else None
-    basemap_style = entry.basemap_style if plan.styling_applied else None
+    # The view, basemap and bookmarks are styling: a kept publish leaves
+    # them, and one that applies styling leaves those edited in GeoLens.
+    view, basemap_style, bookmarks = (
+        value if plan.styling_applied and part not in plan.kept_parts else None
+        for part, value in (
+            ("view", entry.view),
+            ("basemap", entry.basemap_style),
+            ("bookmarks", entry.bookmarks),
+        )
+    )
     body = MapUpdate(
         name=entry.name,
         layers=plan.layers,
@@ -1164,9 +1161,14 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
     except Exception:  # broad: the map is written; its old images are only orphaned
         await session.rollback()
         log.exception("manifest_map_image_cleanup_failed", map_key=entry.key)
-    # A thumbnail shows the manifest's styling, so it goes with it. A publish
-    # key may not replace a thumbnail, judged on the one the move cleared.
-    if entry.thumbnail is not None and plan.styling_applied:
+    # A thumbnail shows the manifest's styling, view and basemap, so it goes
+    # with them. A publish key may not replace a thumbnail, judged on the one
+    # the move cleared.
+    if (
+        entry.thumbnail is not None
+        and plan.styling_applied
+        and not plan.kept_parts & {"view", "basemap"}
+    ):
         refused = (
             KEY_THUMBNAIL_REFUSED
             if request.is_key and had_thumbnail

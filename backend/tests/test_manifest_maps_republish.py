@@ -12,6 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -90,6 +91,13 @@ def _snapshot(layers, map_obj) -> dict:
             map_obj.basemap_style,
         ),
     }
+
+
+def _parts_kept(result) -> list[str]:
+    """The parts of the map's styling an applied republish kept, by its A075
+    messages, which each name one."""
+    assert all(m.severity == "info" for m in result.messages if m.code == "A075")
+    return [m.part for m in result.messages if m.code == "A075"]
 
 
 async def _state(session, map_id) -> dict:
@@ -436,20 +444,20 @@ async def _builder_save(client, headers, session, map_id, **changes) -> None:
 
 
 @pytest.mark.parametrize(
-    ("changes", "styling"),
+    ("changes", "kept"),
     [
-        ({"zoom": 4}, "kept"),
+        ({"zoom": 4}, ["view"]),
         # More than the builder's rounding.
-        ({"zoom": 11.234578}, "kept"),
-        ({"basemap_style": "openfreemap-dark"}, "kept"),
-        ({"basemap_config": {**_BUILDER_BASEMAP_CONFIG, "opacity": 0.5}}, "applied"),
-        ({"notes": "Mine"}, "applied"),
-        ({"description": "Mine", "name": "Renamed in GeoLens"}, "applied"),
-        ({}, "applied"),
+        ({"zoom": 11.234578}, ["view"]),
+        ({"basemap_style": "openfreemap-dark"}, ["basemap"]),
+        ({"basemap_config": {**_BUILDER_BASEMAP_CONFIG, "opacity": 0.5}}, []),
+        ({"notes": "Mine"}, []),
+        ({"description": "Mine", "name": "Renamed in GeoLens"}, []),
+        ({}, []),
     ],
 )
 async def test_a_builder_save_counts_only_when_it_moves_the_view_or_basemap(
-    client, test_db_session, admin_auth_header, clean_tables, changes, styling
+    client, test_db_session, admin_auth_header, clean_tables, changes, kept
 ):
     admin = await _admin(test_db_session)
     dataset_id = await _dataset(test_db_session, admin.id)
@@ -461,8 +469,8 @@ async def test_a_builder_save_counts_only_when_it_moves_the_view_or_basemap(
 
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
-    assert result.styling == styling
-    assert _codes(result) == ([("A070", "info", None)] if styling == "kept" else [])
+    assert (result.styling, _parts_kept(result)) == ("applied", kept)
+    assert [code for code, _, _ in _codes(result)] == ["A075"] * len(kept)
 
 
 _FITTED = {"center_lng": -89.654321, "center_lat": 39.781235, "zoom": 11.234568}
@@ -472,11 +480,9 @@ def _camera(map_obj) -> dict:
     return {field: getattr(map_obj, field) for field in _FITTED}
 
 
-@pytest.mark.parametrize(
-    ("sends_view", "styling"), [(False, "applied"), (True, "kept")]
-)
+@pytest.mark.parametrize("sends_view", [False, True])
 async def test_a_camera_saved_on_a_map_without_a_view_counts_when_a_view_is_sent(
-    client, test_db_session, admin_auth_header, clean_tables, sends_view, styling
+    client, test_db_session, admin_auth_header, clean_tables, sends_view
 ):
     """The builder's first save stores the camera it shows, fitted or chosen.
     A publish without a view leaves it; one with a view would overwrite it."""
@@ -497,8 +503,8 @@ async def test_a_camera_saved_on_a_map_without_a_view_counts_when_a_view_is_sent
 
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
-    assert result.styling == styling
-    assert _codes(result) == ([("A070", "info", None)] if sends_view else [])
+    assert result.styling == "applied"
+    assert _parts_kept(result) == (["view"] if sends_view else [])
     assert _camera(await _map_row(test_db_session, created.map_id)) == _FITTED
 
 
@@ -517,7 +523,7 @@ async def test_a_publish_without_a_view_doesnt_clear_a_camera_edit(
     [second] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
 
     assert first.styling == "applied"
-    assert (second.styling, _codes(second)) == ("kept", [("A070", "info", None)])
+    assert (second.styling, _parts_kept(second)) == ("applied", ["view"])
     assert _camera(await _map_row(test_db_session, created.map_id)) == _FITTED
 
 
@@ -541,7 +547,7 @@ async def test_a_publish_without_a_basemap_doesnt_clear_a_basemap_edit(
     [second] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
 
     assert (first.styling, after_first) == ("applied", "openfreemap-dark")
-    assert (second.styling, _codes(second)) == ("kept", [("A070", "info", None)])
+    assert (second.styling, _parts_kept(second)) == ("applied", ["basemap"])
     stored = await _map_row(test_db_session, created.map_id)
     assert stored.basemap_style == "openfreemap-dark"
 
@@ -607,11 +613,9 @@ async def test_a_pan_stays_when_the_publish_sends_no_view(
     assert (await _map_row(test_db_session, created.map_id)).zoom == 4.0
 
 
-@pytest.mark.parametrize(
-    ("sends_basemap", "styling"), [(False, "applied"), (True, "kept")]
-)
+@pytest.mark.parametrize("sends_basemap", [False, True])
 async def test_a_basemap_choice_counts_only_when_the_publish_sends_one(
-    client, test_db_session, admin_auth_header, clean_tables, sends_basemap, styling
+    client, test_db_session, admin_auth_header, clean_tables, sends_basemap
 ):
     admin = await _admin(test_db_session)
     dataset_id = await _dataset(test_db_session, admin.id)
@@ -627,7 +631,8 @@ async def test_a_basemap_choice_counts_only_when_the_publish_sends_one(
 
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
-    assert result.styling == styling
+    assert result.styling == "applied"
+    assert _parts_kept(result) == (["basemap"] if sends_basemap else [])
     stored = await _map_row(test_db_session, created.map_id)
     assert stored.basemap_style == "openfreemap-dark"
 
@@ -666,17 +671,17 @@ def test_view_fields_compare_as_the_builder_saves_them():
 
 
 @pytest.mark.parametrize(
-    ("stored", "sent", "styling"),
+    ("stored", "sent", "kept"),
     [
         # One step at the builder's precision is a pan.
-        (-89.0, -89.000001, "kept"),
-        (-89.0000004999, -89.000001, "kept"),
+        (-89.0, -89.000001, ["view"]),
+        (-89.0000004999, -89.000001, ["view"]),
         # The stored full-precision value, resent as the builder rounds it, is not.
-        (-89.0000004999, -89.0, "applied"),
+        (-89.0000004999, -89.0, []),
     ],
 )
 async def test_a_pan_counts_at_the_builders_precision(
-    client, test_db_session, admin_auth_header, clean_tables, stored, sent, styling
+    client, test_db_session, admin_auth_header, clean_tables, stored, sent, kept
 ):
     admin = await _admin(test_db_session)
     dataset_id = await _dataset(test_db_session, admin.id)
@@ -688,7 +693,7 @@ async def test_a_pan_counts_at_the_builders_precision(
 
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
-    assert result.styling == styling
+    assert (result.styling, _parts_kept(result)) == ("applied", kept)
 
 
 async def test_a_bearing_the_builder_reads_back_a_turn_away_is_no_edit(
@@ -911,7 +916,279 @@ async def test_a_settings_event_from_before_view_changed_counts_a_sent_view(
 
     [result] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
 
-    assert result.styling == "kept"
+    assert (result.styling, _parts_kept(result)) == ("applied", ["view"])
+
+
+# ---------------------------------------------------------------------------
+# The view, basemap and bookmarks judged apart from the layers
+# ---------------------------------------------------------------------------
+
+# A builder save that edits one part of the map's styling.
+_PART_EDITS = {
+    "view": {"zoom": 4.0},
+    "basemap": {"basemap_style": "openfreemap-dark"},
+    "bookmarks": {"bookmarks": [{"name": "Mine", "extent": [0, 0, 1, 1]}]},
+}
+
+
+def _parts(map_obj) -> dict:
+    return {
+        "view": map_obj.zoom,
+        "basemap": map_obj.basemap_style,
+        "bookmarks": [b["name"] for b in map_obj.bookmarks or []],
+    }
+
+
+def _desktop_publish(dataset_id, opacity, zoom, **fields) -> dict:
+    """A publish as a desktop app sends it: every part, every time."""
+    return _entry(
+        "qgis-map-parks",
+        _layer("parks", dataset_id=str(dataset_id), **_PARKS, opacity=opacity),
+        _layer("names", dataset_id=str(dataset_id)),
+        **{
+            "view": {"center": [1, 1], "zoom": zoom},
+            "basemap_style": "openfreemap-bright",
+            "bookmarks": [
+                {"name": f"River {zoom}", "extent": [-89.9, 39.5, -89.5, 39.9]}
+            ],
+            **fields,
+        },
+    )
+
+
+async def _dry_run_then_apply(session, user, entry):
+    """Apply ``entry`` after a dry run that must answer the same."""
+    [checked] = (await _apply(session, user, entry, dry_run=True)).maps
+    [applied] = (await _apply(session, user, entry)).maps
+    assert (checked.action, checked.styling, checked.messages) == (
+        applied.action,
+        applied.styling,
+        applied.messages,
+    )
+    return applied
+
+
+async def _written(session, map_id) -> list[tuple[bool, bool, bool, bool]]:
+    return [
+        tuple(
+            e.details[flag]
+            for flag in (
+                "styling_applied",
+                "view_written",
+                "basemap_written",
+                "bookmarks_written",
+            )
+        )
+        for e in await _history(session, map_id)
+        if e.action == "manifest.publish"
+    ]
+
+
+async def _parks_opacity(session, map_id) -> float:
+    [parks] = [
+        layer
+        for layer in await _layers(session, map_id)
+        if layer.manifest_key == "parks"
+    ]
+    return parks.opacity
+
+
+@pytest.mark.parametrize("part", ["view", "basemap", "bookmarks"])
+async def test_a_part_edited_in_geolens_stays_while_the_rest_applies(
+    client, test_db_session, admin_auth_header, clean_tables, part
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    first = _desktop_publish(dataset_id, 0.3, 3, basemap_style="openfreemap-positron")
+    [created] = (await _apply(test_db_session, admin, first)).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, **_PART_EDITS[part]
+    )
+    edited = _parts(await _map_row(test_db_session, created.map_id))[part]
+
+    result = await _dry_run_then_apply(
+        test_db_session, admin, _desktop_publish(dataset_id, 0.6, 2)
+    )
+
+    assert (result.styling, _parts_kept(result)) == ("applied", [part])
+    assert result.messages[0].model_dump(mode="json")["part"] == part
+    assert result.messages[0].message.startswith(f"The map's {part} w")
+    assert (
+        result.messages[0].fix
+        == f'Send styling "replace" to replace the map\'s {part}.'
+    )
+    assert "The layers' styling was applied." in result.messages[0].message
+    assert f"by {admin.username}," in result.messages[0].message
+    assert _parts(await _map_row(test_db_session, created.map_id)) == {
+        "view": 2,
+        "basemap": "openfreemap-bright",
+        "bookmarks": ["River 2"],
+        part: edited,
+    }
+    assert await _parks_opacity(test_db_session, created.map_id) == 0.6
+    flags = {"view": True, "basemap": True, "bookmarks": True, part: False}
+    assert (await _written(test_db_session, created.map_id))[-1] == (
+        True,
+        flags["view"],
+        flags["basemap"],
+        flags["bookmarks"],
+    )
+
+
+@pytest.mark.parametrize("may_read_history", [True, False])
+async def test_a075_names_the_edit_only_to_a_caller_who_reads_the_history(
+    client, test_db_session, admin_auth_header, clean_tables, may_read_history
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, zoom=4.0
+    )
+    entry = SimpleNamespace(
+        styling="replace_if_unedited", view=_VIEW, basemap_style=None, bookmarks=None
+    )
+    messages: list[dict] = []
+
+    decision = await manifest_republish.styling_decision(
+        test_db_session,
+        entry,
+        created.map_id,
+        admin,
+        may_read_history=may_read_history,
+        messages=messages,
+    )
+
+    [a075] = messages
+    assert (decision, a075["code"], a075["part"]) == (
+        (True, frozenset({"view"})),
+        "A075",
+        "view",
+    )
+    assert ("The latest edit: " in a075["message"]) is may_read_history
+    assert (f"by {admin.username}" in a075["message"]) is may_read_history
+
+
+async def test_a_map_in_error_answers_no_a075(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, zoom=4.0
+    )
+
+    result = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, basemap_style="nope")
+    )
+
+    assert (result.action, result.styling) == ("error", None)
+    assert [code for code, _, _ in _codes(result)] == ["A099"]
+
+
+@pytest.mark.parametrize(
+    ("part", "stored"), [("view", False), ("basemap", False), ("bookmarks", True)]
+)
+async def test_a_kept_view_or_basemap_keeps_the_maps_thumbnail(
+    client, test_db_session, admin_auth_header, clean_tables, part, stored
+):
+    """The desktop app's thumbnail shows its own view and basemap."""
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (
+        await _apply(test_db_session, admin, _desktop_publish(dataset_id, 0.3, 3))
+    ).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, **_PART_EDITS[part]
+    )
+
+    [result] = (
+        await _apply(
+            test_db_session,
+            admin,
+            _desktop_publish(dataset_id, 0.6, 2, thumbnail=_PNG),
+        )
+    ).maps
+
+    assert (result.styling, _parts_kept(result)) == ("applied", [part])
+    thumbnail = (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+    assert (thumbnail is not None) is stored
+
+
+async def test_a_layer_edit_with_a_camera_edit_keeps_all_the_styling(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (
+        await _apply(test_db_session, admin, _desktop_publish(dataset_id, 0.3, 3))
+    ).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, zoom=4.0
+    )
+    await _edit_paint_in_the_builder(
+        client, admin_auth_header, test_db_session, created.map_id
+    )
+    before = _parts(await _map_row(test_db_session, created.map_id))
+
+    result = await _dry_run_then_apply(
+        test_db_session, admin, _desktop_publish(dataset_id, 0.6, 2)
+    )
+
+    assert (result.styling, _codes(result)) == ("kept", [("A070", "info", None)])
+    assert "Updated layer style" in result.messages[0].message
+    assert "part" not in result.messages[0].model_dump(mode="json")
+    assert _parts(await _map_row(test_db_session, created.map_id)) == before
+    assert await _parks_opacity(test_db_session, created.map_id) == 0.3
+    assert (await _written(test_db_session, created.map_id))[-1] == (
+        False,
+        False,
+        False,
+        False,
+    )
+
+
+async def test_a_camera_edit_stays_on_every_publish_until_a_replace(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (
+        await _apply(test_db_session, admin, _desktop_publish(dataset_id, 0.3, 3))
+    ).maps
+    await _builder_save(
+        client, admin_auth_header, test_db_session, created.map_id, zoom=4.0
+    )
+
+    for opacity in (0.5, 0.6):
+        result = await _dry_run_then_apply(
+            test_db_session, admin, _desktop_publish(dataset_id, opacity, 2)
+        )
+        assert (result.styling, _parts_kept(result)) == ("applied", ["view"])
+        assert (await _map_row(test_db_session, created.map_id)).zoom == 4.0
+        assert await _parks_opacity(test_db_session, created.map_id) == opacity
+
+    replaced = await _dry_run_then_apply(
+        test_db_session,
+        admin,
+        _desktop_publish(dataset_id, 0.7, 2, styling="replace"),
+    )
+    after_replace = (await _map_row(test_db_session, created.map_id)).zoom
+    unedited = await _dry_run_then_apply(
+        test_db_session, admin, _desktop_publish(dataset_id, 0.8, 5)
+    )
+
+    assert (replaced.styling, replaced.messages, after_replace) == ("applied", [], 2)
+    assert (unedited.styling, unedited.messages) == ("applied", [])
+    assert (await _map_row(test_db_session, created.map_id)).zoom == 5
+    assert await _written(test_db_session, created.map_id) == [
+        (True, True, True, True),
+        (True, False, True, True),
+        (True, False, True, True),
+        (True, True, True, True),
+        (True, True, True, True),
+    ]
 
 
 async def _patch_layers(client, headers, map_id, body) -> dict:

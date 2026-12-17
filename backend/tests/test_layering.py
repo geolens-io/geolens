@@ -1370,10 +1370,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # groups are planned, its moved layers are judged or wait for their
     # source's job, and a dry run judges a layer, or a move, on a dataset the
     # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1266,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1268,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1100,
+    "backend/app/processing/ingest/manifest_schemas.py": 1110,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

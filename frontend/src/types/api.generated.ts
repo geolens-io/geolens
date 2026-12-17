@@ -13199,14 +13199,14 @@ export interface components {
             basemap_style?: string | null;
             /**
              * Styling
-             * @description Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` does unless styling it would write was edited in GeoLens since the last publish that replaced it, and answers info A070 when it keeps it. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer the manifest points at another dataset moves to it and keeps its styling when that fits there: by the datasets' sharing rules, everyone who can read the new dataset can read the old one, the same geometry type (for a raster, the same DEM kind and one band under a colormap), and every column its styling and dashboard widgets read, in the type family it had and of the type each use needs. A move clears the map's thumbnail and social card image. Otherwise it takes the manifest's styling, with warning A073 naming what didn't fit. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.
+             * @description Whether a republish replaces the map's styling: its view, basemap, bookmarks and its keyed layers' paint, layout, style, labels, popup, filter, opacity, visible flag and name. `replace` always does. `keep` never does, and keeps keyed layers the manifest no longer lists. `replace_if_unedited` keeps all of it, with info A070, when the layers' styling was edited in GeoLens since the last publish that replaced it. Otherwise it applies the layers' styling but keeps a view, basemap or bookmarks edited in GeoLens since the last publish that wrote them, with info A075 for each, until a `replace` publish writes them. A view or basemap edit counts only when the manifest sends a `view` or `basemap_style` that would overwrite it, and a bookmarks edit only when it sends `bookmarks`. A kept layer the manifest points at another dataset moves to it and keeps its styling when that fits there: by the datasets' sharing rules, everyone who can read the new dataset can read the old one, the same geometry type (for a raster, the same DEM kind and one band under a colormap), and every column its styling and dashboard widgets read, in the type family it had and of the type each use needs. A move clears the map's thumbnail and social card image. Otherwise it takes the manifest's styling, with warning A073 naming what didn't fit. Name, description, notes, visibility and new layers are applied in every mode, and a new map takes the manifest's styling.
              * @default replace_if_unedited
              * @enum {string}
              */
             styling: "replace_if_unedited" | "replace" | "keep";
             /**
              * Thumbnail
-             * @description A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied. A publish that keeps the styling leaves the map's thumbnail as it is unless it moves a layer to another dataset, which clears it. One the storage step refuses or can't store is warning A072, and the map stays published.
+             * @description A PNG or JPEG data URI, stored as the map's thumbnail once the map is written, with the thumbnail upload's checks, when the manifest's styling is applied and no view or basemap is kept (info A075). Otherwise the map's thumbnail stays as it is unless the publish moves a layer to another dataset, which clears it. One the storage step refuses or can't store is warning A072, and the map stays published.
              */
             thumbnail?: string | null;
             /** @description Written, one line per item, in a block at the top of the map's notes, above a `---` line. A republish replaces the leading block only when it is exactly a block some publish of this map wrote; all other text is kept whole. Left out when the styling is kept, and cut to what fits the notes limit. When the notes leave no room for the block, none is written, and an earlier publish's block is removed if the notes start with one; the rest of the notes is untouched (info A071). */
@@ -13344,7 +13344,7 @@ export interface components {
             visibility?: string | null;
             /**
              * Styling
-             * @description `applied` when the manifest's styling replaced the map's, `kept` when the map kept its own. Null for a map in error.
+             * @description `applied` when the manifest's layer styling replaced the map's, even where info A075 names a view, basemap or bookmarks kept; `kept` when the map kept its own. Null for a map in error.
              */
             styling?: ("applied" | "kept") | null;
             /**
@@ -13404,6 +13404,11 @@ export interface components {
              * @description The map layer key the message is about. Left out otherwise.
              */
             layer?: string | null;
+            /**
+             * Part
+             * @description The part of the map's styling an A075 kept. Left out otherwise.
+             */
+            part?: ("view" | "basemap" | "bookmarks") | null;
         };
         /** ManifestMetadata */
         ManifestMetadata: {

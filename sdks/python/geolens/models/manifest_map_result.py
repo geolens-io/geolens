@@ -37,8 +37,9 @@ class ManifestMapResult:
         messages (list[ManifestMessage] | Unset):
         visibility (None | str | Unset): Who can see the map after the apply, or in a dry run would. Null for a map in
             error.
-        styling (ManifestMapResultStylingType0 | None | Unset): `applied` when the manifest's styling replaced the
-            map's, `kept` when the map kept its own. Null for a map in error.
+        styling (ManifestMapResultStylingType0 | None | Unset): `applied` when the manifest's layer styling replaced the
+            map's, even where info A075 names a view, basemap or bookmarks kept; `kept` when the map kept its own. Null for
+            a map in error.
         groups (list[str] | Unset): Names of the groups the map is shared with.
         links (ManifestMapLinks | None | Unset): Links to the map. Null while the map doesn't exist yet.
         removed_layers (list[ManifestRemovedLayer] | Unset): Keyed layers the manifest no longer lists and the caller
