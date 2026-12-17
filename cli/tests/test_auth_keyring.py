@@ -384,9 +384,9 @@ class TestCredentialsFileCorruption:
         warnings: list[tuple[str, dict]] = []
         original_warning = _auth.log.warning
 
-        def spying_warning(event, **kwargs):
-            warnings.append((event, kwargs))
-            return original_warning(event, **kwargs)
+        def spying_warning(message, *args, **kwargs):
+            warnings.append((message, kwargs))
+            return original_warning(message, *args, **kwargs)
 
         monkeypatch.setattr(_auth.log, "warning", spying_warning)
 
@@ -652,27 +652,14 @@ class TestLoginKindSwapMakesTheMarkerMandatory:
 
 
 class TestCorruptFileDiagnosticsStayOffStdout:
-    """Structlog's UNCONFIGURED default
-    PrintLogger writes every log.warning() call straight to stdout --
-    the CLI configures no structlog handler anywhere, so a warning
-    fired mid-login could land directly in a --json login's promised
-    single JSON document on stdout. auth.py now configures structlog's
-    logger_factory to stderr at import time (module-level, see auth.py's
-    own comment), so every log.warning() in this module -- current and
-    future -- is stderr-safe without having to remember to route around
-    the default at each call site.
+    """auth.py logs through stdlib logging with no handler configured,
+    so a warning fired mid-login cannot land in a --json login's
+    promised single JSON document on stdout.
 
-    The original pin here used a corrupt
-    credentials.toml to trigger _delete_stale_credentials()'s cleanup-
-    skip warning during an otherwise-successful login -- unreachable
-    now that a corrupt file refuses login outright before that point is
-    ever reached (see TestLoginRefusesUnconditionallyOnACorruptFile).
-    Repinned against a still-live success-path warning instead: a
-    keyring that rejects the WRITE (unrelated to file health) still
-    succeeds via the documented credentials.toml fallback, logging
-    "keyring_unavailable_falling_back_to_file" -- the exact class of
-    warning the structlog fix protects, on a path that still
-    exists."""
+    The pin uses a still-live success-path warning: a keyring that
+    rejects the WRITE (unrelated to file health) still succeeds via
+    the documented credentials.toml fallback, logging
+    "keyring_unavailable_falling_back_to_file"."""
 
     def test_json_login_emits_exactly_one_json_document_on_stdout_despite_a_keyring_fallback_warning(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch
@@ -680,16 +667,7 @@ class TestCorruptFileDiagnosticsStayOffStdout:
         """Pin: healthy file + a keyring write failure that falls back
         to the file, with --json -> stdout is exactly one JSON
         document, and the fallback warning still fired (spied
-        directly on the logger -- CliRunner's stderr capture cannot
-        observe structlog's own PrintLogger here, because its
-        logger_factory captured a reference to the REAL sys.stderr at
-        module-IMPORT time, before CliRunner ever reassigns sys.stderr
-        for the duration of one invoke() call; a plain print(file=
-        sys.stderr) done AT CALL TIME, like _warn_credentials_file_
-        corrupt()'s, looks up sys.stderr fresh and IS visible to
-        CliRunner, which is a real difference between the two but not
-        one that matters outside tests -- a real process's sys.stderr
-        is never reassigned mid-run either way)."""
+        directly on the logger)."""
         import json
 
         import keyring as _keyring_mod
@@ -708,9 +686,9 @@ class TestCorruptFileDiagnosticsStayOffStdout:
         warnings: list[str] = []
         original_warning = _auth.log.warning
 
-        def spying_warning(event, **kwargs):
-            warnings.append(event)
-            return original_warning(event, **kwargs)
+        def spying_warning(message, *args, **kwargs):
+            warnings.append(message)
+            return original_warning(message, *args, **kwargs)
 
         monkeypatch.setattr(_auth.log, "warning", spying_warning)
 
@@ -727,7 +705,10 @@ class TestCorruptFileDiagnosticsStayOffStdout:
         # The warning genuinely fired (this isn't a vacuous pass) --
         # and, per the docstring above, still landed on stdout NOT AT
         # ALL, which is the property that actually matters.
-        assert "keyring_unavailable_falling_back_to_file" in warnings
+        assert any(
+            "keyring_unavailable_falling_back_to_file" in warning
+            for warning in warnings
+        )
 
 
 class TestUnreadableCompetingCredentialDoesNotBlockANormalLogin:

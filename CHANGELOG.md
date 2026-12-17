@@ -92,6 +92,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Handled SDK errors in the CLI are reported as a JSON error object
+  under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the

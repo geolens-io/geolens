@@ -1637,9 +1637,9 @@ class TestRefreshPersistenceFailureNeverCrashes:
         warnings: list[str] = []
         original_warning = _auth.log.warning
 
-        def spying_warning(event, **kwargs):
-            warnings.append(event)
-            return original_warning(event, **kwargs)
+        def spying_warning(message, *args, **kwargs):
+            warnings.append(message)
+            return original_warning(message, *args, **kwargs)
 
         monkeypatch.setattr(_auth.log, "warning", spying_warning)
 
@@ -1678,7 +1678,13 @@ class TestRefreshPersistenceFailureNeverCrashes:
         # closes is specifically about what happens AFTER that succeeds.
         assert refresh_calls["count"] == 1
         # Exactly one warning explaining the situation, not a crash.
-        assert warnings.count("refresh_rotated_but_not_stored") == 1
+        assert (
+            sum(
+                warning.startswith("refresh_rotated_but_not_stored")
+                for warning in warnings
+            )
+            == 1
+        )
 
 
 def _setup_bearer_provenance(mock_keyring: dict, monkeypatch, provenance: str) -> str:
