@@ -529,6 +529,13 @@ _NOT_A_RECORDED_SERVICE = {
         ],
         "service_reference_missing",
     ),
+    "an_empty_layer": (
+        [
+            "UPDATE catalog.datasets SET origin_ref = origin_ref || "
+            "jsonb_build_object('layer_id', '') WHERE id = :id"
+        ],
+        "service_reference_missing",
+    ),
     "arcgis_without_a_layer": (
         [
             "UPDATE catalog.datasets SET source_format = 'arcgis_featureserver', "

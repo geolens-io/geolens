@@ -419,8 +419,8 @@ def _service_refusal(dataset: Any) -> BindResult | None:
             f"The service the dataset records has no usable {source.missing}. "
             "It is left as it is.",
         )
-    # A refresh queries an ArcGIS layer by its id; layer 0 is stored as "0".
-    if source.service_type == "arcgis_featureserver" and not source.layer_id:
+    # A refresh queries the layer by its id; ArcGIS layer 0 is stored as "0".
+    if not source.layer_id:
         return BindResult(
             "service_reference_missing",
             "The service the dataset records has no usable layer_id. "
