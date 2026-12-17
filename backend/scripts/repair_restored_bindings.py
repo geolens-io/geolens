@@ -20,10 +20,19 @@ Behaviour:
 With ``--as-upload <dataset_id>`` it checks one dataset instead: an upload
 whose live data was restored from a version kept before 1.27, which the
 upgrade recorded with no source, so GeoLens took its table for a registered
-one. It prints what it would change and changes nothing unless ``--apply`` is
-given; see ``bind_as_upload``. Exits 0 when the dataset can be or was bound,
-or already was, and 1 when it is refused, with the reason, or held by another
-change.
+one. ``--as-service <dataset_id>`` does the same for a service copy, whose
+recorded service must match its format. Each prints what it would change and
+changes nothing unless ``--apply`` is given; see ``bind_as_upload`` and
+``bind_as_service``. Exits 0 when the dataset can be or was bound, or already
+was, and 1 when it is refused, with the reason, or held by another change.
+
+With ``--kept-versions`` it checks every kept version the 1.27 upgrade
+recorded with no source and stamps the format the dataset's creation recorded
+on each it can show, so a delete drops its table; see
+``stamp_migrated_kept_versions``. It prints what it would stamp and what it
+leaves, by reason, and changes nothing unless ``--apply`` is given. Exits 1
+when another change held a dataset or changed its kept version during the
+run, or when a stamp raised.
 """
 
 from __future__ import annotations
@@ -34,7 +43,12 @@ import sys
 import uuid
 
 
-async def _run(as_upload: uuid.UUID | None = None, apply: bool = False) -> int:
+async def _run(
+    as_upload: uuid.UUID | None = None,
+    apply: bool = False,
+    as_service: uuid.UUID | None = None,
+    kept_versions: bool = False,
+) -> int:
     import app.core.db as db_module
     from app.core.db.tenant_schema import tenant_data_schema
     from app.core.tenancy import is_multi_tenant
@@ -59,10 +73,12 @@ async def _run(as_upload: uuid.UUID | None = None, apply: bool = False) -> int:
     import app.modules.catalog.datasets.domain.models  # noqa: F401
     import app.processing.embeddings.models  # noqa: F401
     from app.processing.ingest.restored_bindings import (
-        AS_UPLOAD_SETTLED,
+        BIND_SETTLED,
+        bind_as_service,
         bind_as_upload,
         exit_status,
         repair_restored_bindings,
+        stamp_migrated_kept_versions,
     )
 
     try:
@@ -73,11 +89,19 @@ async def _run(as_upload: uuid.UUID | None = None, apply: bool = False) -> int:
         return 2
     schema = tenant_data_schema(None)
     async with db_module.async_session() as db:
-        if as_upload is not None:
-            result = await bind_as_upload(db, as_upload, schema=schema, apply=apply)
+        if as_upload is not None or as_service is not None:
+            if as_upload is not None:
+                result = await bind_as_upload(db, as_upload, schema=schema, apply=apply)
+            else:
+                result = await bind_as_service(
+                    db, as_service, schema=schema, apply=apply
+                )
             print(result.message)
-            return 0 if result.outcome in AS_UPLOAD_SETTLED else 1
-        report = await repair_restored_bindings(db, schema=schema)
+            return 0 if result.outcome in BIND_SETTLED else 1
+        if kept_versions:
+            report = await stamp_migrated_kept_versions(db, schema=schema, apply=apply)
+        else:
+            report = await repair_restored_bindings(db, schema=schema)
     print(report.format())
     return exit_status(report)
 
@@ -89,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
             "1.36 left bound as an upload."
         )
     )
-    parser.add_argument(
+    chosen = parser.add_mutually_exclusive_group()
+    chosen.add_argument(
         "--as-upload",
         type=uuid.UUID,
         metavar="DATASET_ID",
@@ -98,15 +123,36 @@ def main(argv: list[str] | None = None) -> int:
             "kept before 1.27, as its upload. Prints what would change."
         ),
     )
+    chosen.add_argument(
+        "--as-service",
+        type=uuid.UUID,
+        metavar="DATASET_ID",
+        help=(
+            "Instead, treat this dataset's live data, restored from a version "
+            "kept before 1.27, as a copy of the service it records. Prints "
+            "what would change."
+        ),
+    )
+    chosen.add_argument(
+        "--kept-versions",
+        action="store_true",
+        help=(
+            "Instead, record the format of each kept version 1 the 1.27 "
+            "upgrade recorded with none, where the dataset's creation "
+            "recorded it. Prints what would change."
+        ),
+    )
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="With --as-upload, make the change.",
+        help="With --as-upload, --as-service or --kept-versions, make the change.",
     )
     args = parser.parse_args(argv)
-    if args.apply and args.as_upload is None:
-        parser.error("--apply goes with --as-upload")
-    return asyncio.run(_run(args.as_upload, args.apply))
+    if args.apply and not (args.as_upload or args.as_service or args.kept_versions):
+        parser.error("--apply goes with --as-upload, --as-service or --kept-versions")
+    return asyncio.run(
+        _run(args.as_upload, args.apply, args.as_service, args.kept_versions)
+    )
 
 
 if __name__ == "__main__":
