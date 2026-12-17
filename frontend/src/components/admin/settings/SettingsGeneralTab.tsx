@@ -25,6 +25,7 @@ const FIELDS = [
   { key: 'require_metadata_for_publish', defaultValue: false },
   { key: 'enable_dataset_editing', defaultValue: false },
   { key: 'restrict_public_visibility', defaultValue: false },
+  { key: 'popup_media_loading', defaultValue: 'auto' },
   { key: 'banner_enabled', defaultValue: false },
   { key: 'banner_text', defaultValue: '' },
   { key: 'banner_color', defaultValue: 'warning' },
@@ -162,6 +163,24 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
             <SelectItem value="info">{t('settings.general.bannerColorInfo')}</SelectItem>
             <SelectItem value="success">{t('settings.general.bannerColorSuccess')}</SelectItem>
             <SelectItem value="destructive">{t('settings.general.bannerColorDestructive')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Label htmlFor="popup-media-loading">{t('settings.general.popupMediaLoading')}</Label>
+          <SettingSourceBadge source={findSetting(settings, 'popup_media_loading')?.source ?? 'default'} settingKey="popup_media_loading" onReset={onReset} />
+        </div>
+        <p className="text-sm text-muted-foreground">{t('settings.general.popupMediaLoadingDescription')}</p>
+        <Select value={values.popup_media_loading as string} onValueChange={setters.popup_media_loading} disabled={envOnly}>
+          <SelectTrigger id="popup-media-loading" className="w-96 max-w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">{t('settings.general.popupMediaLoadingAuto')}</SelectItem>
+            <SelectItem value="ask">{t('settings.general.popupMediaLoadingAsk')}</SelectItem>
+            <SelectItem value="always">{t('settings.general.popupMediaLoadingAlways')}</SelectItem>
           </SelectContent>
         </Select>
       </div>

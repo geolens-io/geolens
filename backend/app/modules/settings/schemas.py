@@ -1,6 +1,6 @@
 """Pydantic models for site-wide settings: basemaps, map defaults, unified settings API."""
 
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field, field_validator
@@ -190,6 +190,9 @@ class FeatureFlagsResponse(BaseModel):
     # When true, only admins may set `visibility: public`; the
     # frontend uses it to hide/disable the Public option for non-admins.
     restrict_public_visibility: bool = False
+    # "auto" | "ask" | "always": whether a feature popup asks before loading
+    # media from another site. An unknown value is treated as "ask" by clients.
+    popup_media_loading: Literal["auto", "ask", "always"] = "auto"
 
 
 class SettingsAllResponse(BaseModel):
@@ -658,7 +661,21 @@ def validate_cors_allowed_origins(v: Any) -> str:
     return ", ".join(origins)
 
 
+POPUP_MEDIA_LOADING_MODES = ("auto", "ask", "always")
+
+
+def validate_popup_media_loading(v: Any) -> str:
+    """Accept only the three popup media loading modes."""
+    if v not in POPUP_MEDIA_LOADING_MODES:
+        raise ValueError(
+            "popup_media_loading must be one of: "
+            + ", ".join(POPUP_MEDIA_LOADING_MODES)
+        )
+    return v
+
+
 SETTING_VALIDATORS: dict[str, Any] = {
+    "popup_media_loading": validate_popup_media_loading,
     "log_level": validate_log_level,
     "cors_allowed_origins": validate_cors_allowed_origins,
     "login_rate_limit": validate_login_rate_limit,

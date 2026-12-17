@@ -44,6 +44,69 @@ const actionLabelKeys: Record<string, string> = {
   'attribute.reset': 'changeHistory.actions.attributeReset',
 };
 
+type PropertyValues = NonNullable<AuditLogResponse['property_values']>;
+type PropertyValueChange = PropertyValues['changes'][number];
+
+// Characters of a value shown in the timeline; the whole kept value is behind
+// a disclosure, since an entry can hold up to 16 KB.
+const SHOWN_CHARS = 120;
+
+function shortened(value: string): string | null {
+  const chars = Array.from(value);
+  return chars.length > SHOWN_CHARS ? `${chars.slice(0, SHOWN_CHARS).join('')}…` : null;
+}
+
+function ValueChangeItem({ change }: { change: PropertyValueChange }) {
+  const { t } = useTranslation('dataset');
+
+  function shown(value: string | null, cut: boolean | undefined, short: boolean): string {
+    if (value === null) return t('changeHistory.noValue');
+    const text = (short && shortened(value)) || value;
+    if (cut) return t('changeHistory.cutValue', { value: text });
+    if (value === '') return t('changeHistory.emptyValue');
+    return t('changeHistory.quotedValue', { value: text });
+  }
+
+  function sentence(short: boolean): string {
+    return t('changeHistory.valueChange', {
+      field: change.field,
+      old: shown(change.old, change.old_cut, short),
+      new: shown(change.new, change.new_cut, short),
+    });
+  }
+
+  const long = [change.old, change.new].some((value) => value !== null && shortened(value));
+  if (!long) return <li>{sentence(false)}</li>;
+  return (
+    <li>
+      {sentence(true)}
+      <details>
+        <summary className="w-fit cursor-pointer rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {t('changeHistory.showFullValues')}
+        </summary>
+        <p>{sentence(false)}</p>
+      </details>
+    </li>
+  );
+}
+
+/** A feature edit's old and new values, which only the owner and admins receive. */
+function PropertyValueList({ values }: { values: PropertyValues }) {
+  const { t } = useTranslation('dataset');
+  const omitted = values.omitted?.length ?? 0;
+  return (
+    <ul
+      aria-label={t('changeHistory.valuesLabel')}
+      className="space-y-0.5 whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]"
+    >
+      {values.changes.map((change) => (
+        <ValueChangeItem key={change.field} change={change} />
+      ))}
+      {omitted > 0 && <li>{t('changeHistory.valuesOmitted', { count: omitted })}</li>}
+    </ul>
+  );
+}
+
 export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
   const { t, i18n } = useTranslation('dataset');
   const { data, isLoading, isError } = useDatasetHistory(datasetId, 0, 20);
@@ -130,6 +193,7 @@ export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
                   {details && (
                     <p className="text-xs text-muted-foreground">{details}</p>
                   )}
+                  {log.property_values && <PropertyValueList values={log.property_values} />}
                 </div>
               );
             })}

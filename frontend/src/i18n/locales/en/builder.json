@@ -485,7 +485,9 @@
     "noFieldsSelected": "No fields selected (only the title will show)",
     "noColumns": "This layer has no inspectable columns.",
     "mediaHint": "URLs and images in field values render as links and previews automatically.",
-    "showFullValue": "Show full value"
+    "showFullValue": "Show full value",
+    "loadImageFrom": "Load image from {{host}}",
+    "loadVideoFrom": "Load video from {{host}}"
   },
   "dataDriven": {
     "title": "Data-Driven Style",
