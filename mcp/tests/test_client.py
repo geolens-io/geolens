@@ -737,3 +737,15 @@ def test_error_carries_the_retry_after_header():
     api, _ = _api(busy)
     with pytest.raises(RuntimeError, match=r"query_unavailable.*Retry-After: 7"):
         api.aggregate(DS, {"op": "count"})
+
+
+def test_a_200_html_page_is_a_reachability_error_not_a_json_decode_error():
+    # A misconfigured proxy answering 200 with HTML used to raise a raw
+    # JSONDecodeError from resp.json() outside the request try.
+    api, _ = _api(
+        lambda request: httpx.Response(
+            200, text="<html><body>proxy login</body></html>"
+        )
+    )
+    with pytest.raises(RuntimeError, match="Could not reach GeoLens API"):
+        api.search_datasets("roads")
