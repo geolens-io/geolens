@@ -40,6 +40,17 @@ and releases use semantic versioning.
 
 ### Changed
 
+- A map republished from a desktop GIS with the default `styling:
+  replace_if_unedited` no longer keeps all of its styling because someone
+  moved the map, changed its basemap or edited its bookmarks in GeoLens. The
+  layers' styling from the desktop app applies, and the view, basemap or
+  bookmarks saved in GeoLens stay, each named by a new info message `A075`
+  whose new `part` field says `view`, `basemap` or `bookmarks`, on every later
+  publish until one with `styling: replace` writes them. The result's
+  `styling` reads `applied` in that case: it now speaks for the layers'
+  styling, and `A075` names any view, basemap or bookmarks kept. While the
+  view or basemap is kept, the map keeps its thumbnail. A
+  layer styling edit in GeoLens still keeps all the map's styling (`A070`).
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.
