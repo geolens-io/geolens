@@ -282,6 +282,85 @@ class TestSpatialOrderBudget:
         assert plan.spatial_order is spatial
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("partitioned", [False, True], ids=["plain", "partitioned"])
+    async def test_the_size_query_walks_the_partition_tree_once(
+        self, test_db_session, partitioned
+    ):
+        """The estimate sums each leaf once, listing the tree once rather
+        than once per catalog row."""
+        name = f"exp_pqs_{uuid.uuid4().hex[:12]}"
+        leaves = [f"{name}_1", f"{name}_2"] if partitioned else [name]
+        await test_db_session.execute(
+            text(
+                f"CREATE TABLE data.{name} (gid int, part int, "
+                "geom_4326 geometry(Geometry, 4326))"
+                + (" PARTITION BY LIST (part)" if partitioned else "")
+            )
+        )
+        if partitioned:
+            for part, leaf in enumerate(leaves, start=1):
+                await test_db_session.execute(
+                    text(
+                        f"CREATE TABLE data.{leaf} PARTITION OF data.{name} "
+                        f"FOR VALUES IN ({part})"
+                    )
+                )
+        await test_db_session.execute(
+            text(
+                f"INSERT INTO data.{name} SELECT i, i % 2 + 1, "
+                "ST_MakePoint(i, 0)::geometry(Geometry, 4326) "
+                "FROM generate_series(1, 400) i"
+            )
+        )
+        await test_db_session.commit()
+
+        statements = []
+
+        class _Recording:
+            async def execute(self, statement):
+                statements.append(statement)
+                return await test_db_session.execute(statement)
+
+        try:
+            estimate = await parquet_module._estimated_bytes(
+                _Recording(), name, "data", 400
+            )
+            (sizing,) = statements
+            params = {k: v.value for k, v in sizing._bindparams.items()}
+            explained = (
+                await test_db_session.execute(
+                    text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sizing.text}").bindparams(
+                        **params
+                    )
+                )
+            ).scalar_one()
+            expected = (
+                await test_db_session.execute(
+                    text(
+                        "SELECT sum(pg_table_size(oid))::float8 FROM pg_class "
+                        "WHERE relnamespace = 'data'::regnamespace "
+                        "AND relname = ANY(:leaves)"
+                    ).bindparams(leaves=leaves)
+                )
+            ).scalar_one()
+        finally:
+            await test_db_session.rollback()
+            await test_db_session.execute(text(f"DROP TABLE data.{name}"))
+            await test_db_session.commit()
+
+        def _tree_loops(node: dict) -> int:
+            own = (
+                node["Actual Loops"]
+                if node.get("Function Name") == "pg_partition_tree"
+                else 0
+            )
+            return own + sum(_tree_loops(child) for child in node.get("Plans", []))
+
+        plan_json = explained if isinstance(explained, list) else json.loads(explained)
+        assert _tree_loops(plan_json[0]["Plan"]) == 1
+        assert estimate == expected
+
+    @pytest.mark.anyio
     async def test_an_empty_table_exports(
         self, test_db_session, make_table, staging, cleanup
     ):

@@ -640,9 +640,11 @@ async def _estimated_bytes(
                 "bool_and(s.relkind IN ('r', 'm')) "
                 "FROM pg_class c "
                 "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "JOIN pg_class s ON s.oid = c.oid AND c.relkind <> 'p' "
-                "  OR s.oid IN (SELECT relid FROM pg_partition_tree(c.oid) "
-                "               WHERE isleaf) "
+                "CROSS JOIN LATERAL ("
+                "  SELECT c.oid AS relid WHERE c.relkind <> 'p' "
+                "  UNION SELECT relid FROM pg_partition_tree(c.oid) WHERE isleaf"
+                ") m "
+                "JOIN pg_class s ON s.oid = m.relid "
                 "WHERE n.nspname = :schema AND c.relname = :table"
             ).bindparams(schema=schema, table=table_name)
         )
