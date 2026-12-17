@@ -1348,7 +1348,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
-    "backend/app/modules/settings/router_public.py": 189,
+    "backend/app/modules/settings/router_public.py": 195,
 }
 
 
@@ -1370,10 +1370,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # groups are planned, its moved layers are judged or wait for their
     # source's job, and a dry run judges a layer, or a move, on a dataset the
     # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1266,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1268,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1100,
+    "backend/app/processing/ingest/manifest_schemas.py": 1110,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1460,7 +1460,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
-    "backend/app/core/persistent_config.py": 1326,
+    "backend/app/core/persistent_config.py": 1338,
     # Backfill pages share model pinning, cancellation and guarded replacement.
     "backend/app/processing/embeddings/backfill.py": 907,
     # Reupload preview, compatibility (a registered table's refusal included),
@@ -1521,7 +1521,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Feature writes, single and batch, share the dataset guards, the database
     # error mapping and the catalog refresh; create also carries idempotent
     # repeats and the dry run.
-    "backend/app/modules/catalog/features/router.py": 1803,
+    "backend/app/modules/catalog/features/router.py": 1810,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1505,
@@ -1560,8 +1560,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # probe exempts a geom_4326 generated with one of registration's two
     # expressions, since it runs only PostGIS functions on geom, and only
     # when every function the expression depends on is built in or an
-    # extension's.
-    "backend/app/modules/catalog/features/service.py": 2114,
+    # extension's. Updates read the old values of the columns they write
+    # under the same row lock as the prior envelope, compared and cut in SQL.
+    "backend/app/modules/catalog/features/service.py": 2167,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

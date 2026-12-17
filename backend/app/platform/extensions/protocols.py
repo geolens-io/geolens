@@ -54,6 +54,11 @@ class AuditSink(Protocol):
     A SIEM streamer does not change the bounded CSV and JSON export
     provided by Core.
 
+    Feature edit events carry dataset content in
+    ``details["property_values"]``, which only the dataset's owner and
+    administrators may read. A sink that forwards events anywhere else passes
+    the details through ``app.platform.audit.without_property_values`` first.
+
     Enterprise overlays subscribe by appending instances to
     ``_extensions["audit_sinks"]`` in ``register_extensions(registry)`` via
     ``setdefault + append`` — overwriting the slot makes DefaultAuditSink

@@ -33,6 +33,7 @@
     "A072",
     "A073",
     "A074",
+    "A075",
     "A092",
     "A099"
   ],
@@ -499,6 +500,10 @@
       "message": {
         "required": true,
         "type": "string"
+      },
+      "part": {
+        "required": false,
+        "type": "enum:view,basemap,bookmarks|null"
       },
       "severity": {
         "required": true,

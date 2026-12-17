@@ -485,7 +485,9 @@
     "noFieldsSelected": "Ningún campo seleccionado (solo se mostrará el título)",
     "noColumns": "Esta capa no tiene columnas inspeccionables.",
     "mediaHint": "Las URL e imágenes en los valores de los campos se muestran como enlaces y vistas previas automáticamente.",
-    "showFullValue": "Mostrar valor completo"
+    "showFullValue": "Mostrar valor completo",
+    "loadImageFrom": "Cargar imagen desde {{host}}",
+    "loadVideoFrom": "Cargar vídeo desde {{host}}"
   },
   "dataDriven": {
     "title": "Estilo basado en datos",
