@@ -169,7 +169,8 @@ def gif_first_frame(data: bytes) -> bytes:
         palette = reader.take(3 << ((packed & 7) + 1))
     min_size = reader.byte()
     pixels = _lzw(reader.sub_blocks(), min_size, width * height)
-    pixels = pixels.ljust(width * height, b"\x00")
+    if len(pixels) < width * height:
+        raise ValueError("the GIF frame holds fewer pixels than it declares")
     if packed & 0x40:
         pixels = _deinterlace(pixels, width, height)
     if not palette:

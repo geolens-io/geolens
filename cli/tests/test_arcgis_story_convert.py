@@ -359,3 +359,66 @@ def test_an_external_image_url_is_encoded_like_a_link():
     [block] = _converted(data).chapters[-1].blocks
 
     assert block.text == "[C](https://x.org/a%20b%281%29.png)"
+
+
+def test_a_gif_frame_with_fewer_pixels_than_it_declares_is_refused():
+    header = b"GIF89a" + struct.pack("<HHBBB", 1, 1, 0x80, 0, 0) + bytes(6)
+    frame = b"," + struct.pack("<HHHHB", 0, 0, 1, 1, 0)
+    # A clear code, then the end code: no pixel.
+    data = b"\x02\x01\x2c\x00;"
+
+    with pytest.raises(ValueError, match="fewer pixels"):
+        gif_first_frame(header + frame + data)
+
+
+def test_a_projected_point_off_the_map_falls_back_to_the_resource_view():
+    data = _scenes()
+    data["nodes"]["n-map2"]["data"]["viewpoint"]["targetGeometry"] = {
+        "x": 0,
+        "y": 1e10,
+        "spatialReference": {"wkid": 3857},
+    }
+    data["resources"]["r-map2"]["data"]["extent"] = {
+        "xmin": -75,
+        "ymin": 40,
+        "xmax": -74,
+        "ymax": 41,
+        "spatialReference": {"wkid": 4326},
+    }
+
+    third = _converted(data).chapters[2]
+
+    assert third.scene.camera["center"][0] == pytest.approx(-74.5)
+
+
+@pytest.mark.parametrize("text", ["", "Plain words."])
+def test_a_text_node_whose_subtype_is_not_a_string_reads_as_plain_text(text):
+    data = _scenes()
+    data["nodes"]["n-after"]["data"] = {"type": [], "text": text}
+
+    second = _converted(data).chapters[1]
+
+    shown = [b.text for b in second.blocks if b.kind == "markdown"]
+    assert shown == ([text] if text else [])
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("https://experience.arcgis.com/experience/abc/", True),
+        (None, False),
+        ("ftp://files.test/a", False),
+    ],
+)
+def test_an_embed_loss_says_whether_a_link_was_kept(url, kept):
+    data = _scenes()
+    data["nodes"]["n-embed"]["data"] = {"title": "Experience", "url": url}
+
+    result = _converted(data)
+
+    [lost] = [i for i in result.losses if i["type"] == "embed"]
+    assert lost["detail"].endswith("a link was kept" if kept else "left out")
+    links = [
+        b.text for c in result.chapters for b in c.blocks if "Experience" in b.text
+    ]
+    assert bool(links) is kept

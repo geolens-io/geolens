@@ -133,6 +133,9 @@ def _to_meters(x: float, y: float, wkid: Any) -> tuple[float, float] | None:
 
 
 def _to_degrees(x: float, y: float) -> tuple[float, float] | None:
+    if abs(y) > _WORLD_METERS:
+        # No place on the map, and a large enough y overflows math.exp.
+        return None
     lng = x / _WORLD_METERS * 360
     lat = math.degrees(
         2 * math.atan(math.exp(y / (_WORLD_METERS / (2 * math.pi)))) - math.pi / 2
@@ -351,7 +354,7 @@ class _Converter:
         self._markdown(node_id, inline_markdown(data.get("byline")))
 
     def _text_node(self, node_id: str, data: Mapping[str, Any]) -> None:
-        if data.get("type") not in _HEADINGS:
+        if not isinstance(data.get("type"), str) or data["type"] not in _HEADINGS:
             self._markdown(node_id, text_block(data))
             return
         title = self._title(node_id, "text", data.get("text"))
@@ -489,8 +492,12 @@ class _Converter:
         url = data.get("url") or data.get("embedSrc")
         title = _plain(data.get("title"))
         shown = url if isinstance(url, str) else "no address"
-        self._lose(node_id, kind, kind, f"{title or kind}: {shown}; a link was kept")
-        if isinstance(url, str) and url.lower().startswith(("http://", "https://")):
+        linked = isinstance(url, str) and url.lower().startswith(
+            ("http://", "https://")
+        )
+        kept = "a link was kept" if linked else "left out"
+        self._lose(node_id, kind, kind, f"{title or kind}: {shown}; {kept}")
+        if linked:
             target = url.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
             self._markdown(node_id, f"[{escape_markdown(title or url)}]({target})")
 

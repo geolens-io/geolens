@@ -405,11 +405,18 @@ def test_a_draft_save_whose_answer_was_lost_is_recognised_on_the_rerun(
 
     assert result.exit_code == 0, result.output
     assert len(stories.stories) == 1
-    assert stories.only()["revision"] == revision
+    # The loss report the lost answer held back is written with the story.
+    assert stories.only()["revision"] == revision + 1
     record = _story_record(plan_file)
-    assert record["revision"] == revision and "saving" not in record
-    notes = _state(plan_file)["items"][C2]["notes"]
-    assert not any("changed in GeoLens" in n for n in notes)
+    assert record["revision"] == revision + 1 and "saving" not in record
+    entry = _state(plan_file)["items"][C2]
+    assert not any("changed in GeoLens" in n for n in entry["notes"])
+    report = json.loads((plan_file.parent / entry["loss_report_path"]).read_text())
+    assert report["summary"]["timeline"] == 1
+
+    result, _ = _run(runner, plan_file)
+
+    assert stories.only()["revision"] == revision + 1
 
 
 def test_a_map_that_did_not_migrate_becomes_a_link_and_a_loss(
@@ -464,6 +471,118 @@ def test_a_storymap_does_not_wait_on_a_web_map_that_failed(tmp_path):
     assert unmet_dependencies(dashboard, items, state) == [MAP1_ITEM]
     state.items[MAP1_ITEM] = ItemState(status="pending")
     assert unmet_dependencies(items[C2], items, state) == [MAP1_ITEM]
+
+
+def test_a_storymap_does_not_wait_on_a_web_map_that_cannot_run(tmp_path):
+    service = "a1" * 16
+    items = {
+        C2: {
+            "id": C2,
+            "type": "StoryMap",
+            "depends_on": [MAP1_ITEM],
+            "action": "export_only",
+        },
+        MAP1_ITEM: {
+            "id": MAP1_ITEM,
+            "type": "Web Map",
+            "depends_on": [service],
+            "action": plan_module.IMPORT_MAP,
+        },
+        service: {
+            "id": service,
+            "type": "Feature Service",
+            "depends_on": [],
+            "action": plan_module.IMPORT_LAYERS,
+        },
+    }
+    state = MigrationState(tmp_path / "s.json", "p", "i", str, persist=False)
+    state.items[service] = ItemState(status="failed")
+
+    # The web map waits on the failed service; the StoryMap goes on.
+    assert unmet_dependencies(items[MAP1_ITEM], items, state) == [service]
+    assert unmet_dependencies(items[C2], items, state) == []
+    dashboard = {**items[C2], "type": "Dashboard"}
+    assert unmet_dependencies(dashboard, items, state) == [MAP1_ITEM]
+    state.items[service] = ItemState(status="done")
+    assert unmet_dependencies(items[C2], items, state) == [MAP1_ITEM]
+    items[MAP1_ITEM]["unlisted"] = True
+    assert unmet_dependencies(items[C2], items, state) == []
+
+
+def test_a_story_whose_first_save_failed_gets_no_publish_follow_up(
+    runner, tmp_path, geolens, install, stories
+):
+    _, plan_file = _ready(tmp_path, install)
+    create = stories.create
+
+    def create_then_break_the_save(seen):
+        status, body = create(seen)
+        geolens.routes[f"PUT /stories/{body['id']}/draft"] = _broken
+        return status, body
+
+    geolens.routes["POST /stories/"] = create_then_break_the_save
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code != 0
+    assert "id" in _story_record(plan_file)
+    written = json.loads(
+        (plan_file.parent / "arcgis-migration-report.json").read_text()
+    )
+    kinds = {f["kind"] for f in written["follow_ups"] if f["item"] == C2}
+    assert "story_draft" not in kinds
+
+
+def test_a_change_only_to_what_is_left_out_rewrites_the_loss_report(
+    runner, tmp_path, geolens, install, stories
+):
+    portal, plan_file = _ready(tmp_path, install)
+    _run(runner, plan_file)
+    data = json.loads((FIXTURES / "storymap_scenes.json").read_text())
+    data["nodes"]["n-timeline2"] = {"type": "timeline", "data": {}}
+    data["nodes"]["n-root"]["children"].append("n-timeline2")
+    _change_in_portal(portal, data)
+
+    result, payload = _run(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    entry = _state(plan_file)["items"][C2]
+    report = json.loads((plan_file.parent / entry["loss_report_path"]).read_text())
+    assert report["summary"]["timeline"] == 2
+    assert payload["not_up_to_date"] == {}
+
+
+def _bare_sync(tmp_path) -> _Sync:
+    sync = object.__new__(_Sync)
+    sync.folder = tmp_path
+    sync.losses = []
+    sync.images, sync.converted = {}, {}
+    sync.block_images, sync.image_nodes = {}, {}
+    sync.record = {"assets": {}}
+    sync.full = None
+    return sync
+
+
+def test_an_image_that_cannot_be_read_is_a_loss_not_a_crash(tmp_path):
+    (tmp_path / "resources" / "photos").mkdir(parents=True)
+    sync = _bare_sync(tmp_path)
+
+    sync._read_image(Block("b1", "image", resource="photos", node="n-img"))
+
+    [lost] = sync.losses
+    assert (lost["node"], lost["kind"]) == ("n-img", "image_not_exported")
+    assert not sync.block_images
+
+
+def test_an_image_gone_before_its_upload_is_a_loss_not_a_crash(tmp_path):
+    sync = _bare_sync(tmp_path)
+    sync.images["sha"] = (tmp_path / "resources" / "photo.jpg", "jpeg")
+    sync.image_nodes["sha"] = "n-img"
+
+    sync._upload(str(uuid.uuid4()), "sha")
+
+    [lost] = sync.losses
+    assert lost["kind"] == "image_not_exported" and "photo.jpg" in lost["detail"]
 
 
 def test_a_gif_keeps_its_first_frame_and_the_report_says_so(
@@ -832,11 +951,19 @@ def test_a_lost_create_whose_marker_was_replaced_is_found_by_title(
 
     result, payload = _run(runner, plan_file)
 
+    # Named for the operator, not taken: a title doesn't prove it is ours.
     assert result.exit_code == 1, result.output
     assert list(stories.stories) == [story_id]
     assert stories.only()["document"]["chapters"] == []
-    assert _story_record(plan_file)["id"] == story_id
+    assert "id" not in _story_record(plan_file)
     assert story_id in payload["not_up_to_date"][C2][0]
+
+    stories.change(story_id, title="Someone else's story")
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert len(stories.stories) == 2
+    assert stories.stories[story_id]["document"]["chapters"] == []
 
 
 def test_several_stories_that_may_be_a_lost_create_make_none(

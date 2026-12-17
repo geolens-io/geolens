@@ -251,7 +251,7 @@ class _Sync:
             self._settle_summary(story_id, found)
         if (
             planned == self.record.get("digest")
-            and not self.record.get("loss_report_failed")
+            and not self.record.get("loss_report_owed")
             and not self._recovered(story_id)
         ):
             return Outcome(self._notes(story_id))
@@ -273,6 +273,7 @@ class _Sync:
         node = "image"
         try:
             size = path.stat().st_size if path is not None else -1
+            data = path.read_bytes() if path and size <= MAX_IMAGE_BYTES else b""
         except OSError:
             size = -1
         if path is None or size < 0:
@@ -292,7 +293,6 @@ class _Sync:
                 )
             )
             return
-        data = path.read_bytes()
         kind = image_format(data)
         if kind is None:
             self.losses.append(
@@ -454,13 +454,12 @@ class _Sync:
         self.save()
         return found
 
-    def _made_since(self) -> Any | None:
-        """The story an interrupted run made, found by its title once its
-        marker summary is gone: one story of the operator's with that title,
-        made since the marker was recorded and recorded for no other item.
-        An ``Outcome`` when several match, since any of them may be it."""
+    def _made_since(self) -> Outcome | None:
+        """Whether an interrupted run may have made a story whose marker
+        summary is gone: an ``Outcome`` naming the operator's stories with
+        its title, made since the marker was recorded and recorded for no
+        other item, else None."""
         from geolens.api.stories import (
-            get_story_draft_endpoint_stories_story_id_draft_get as get_draft,
             list_stories_endpoint_stories_get as list_stories,
         )
 
@@ -492,19 +491,18 @@ class _Sync:
             and summary.created_at >= datetime.fromisoformat(since)
             and str(summary.id) not in others
         ]
-        if len(matches) > 1:
-            ids = ", ".join(sorted(str(m.id) for m in matches))
-            return Outcome(
-                problem=(
-                    f"no {NOTE} was made: an interrupted run may have made one of "
-                    f"stories {ids}, which carry its title. Delete those that aren't "
-                    "the StoryMap's, or all of them for a new story, and run again"
-                )
-            )
         if not matches:
             return None
-        found = self.ctx.geolens.call(get_draft.sync_detailed, story_id=matches[0].id)
-        return self._taken(found)
+        # A title is no proof the story is the StoryMap's, so it is named for
+        # the operator rather than recorded.
+        ids = ", ".join(sorted(str(m.id) for m in matches))
+        return Outcome(
+            problem=(
+                f"no {NOTE} was made: an interrupted run may have made one, and "
+                f"its title is on {ids}. Rename or delete any that isn't the "
+                "StoryMap's, or delete them all for a new story, and run again"
+            )
+        )
 
     def _record(self, found: Any, **extra: Any) -> None:
         self.record.update(
@@ -620,7 +618,13 @@ class _Sync:
         if self.full is not None:
             self.losses.append(loss(node, "image", "image_cap", f"{name}: {self.full}"))
             return
-        data = self.converted.get(sha) or path.read_bytes()
+        try:
+            data = self.converted.get(sha) or path.read_bytes()
+        except OSError as exc:
+            reason = exc.strerror or type(exc).__name__
+            why = f"{name}: could not be read from the export, {reason}"
+            self.losses.append(loss(node, "image", "image_not_exported", why))
+            return
         for attempt in range(1, _BUSY_ATTEMPTS + 1):
             body = UploadBody(
                 file=File(
@@ -858,13 +862,13 @@ class _Sync:
 
     def _source_digest(self) -> str:
         """The document with each image named by its content and every scene
-        map taken as readable, which tells a rerun whether there is anything
-        new to write."""
+        map taken as readable, and what the conversion left out, which tells
+        a rerun whether there is anything new to write or to report."""
         unreadable, self.unreadable = self.unreadable, set()
         document = self._document(lambda sha: f"sha256:{sha}")
         self.unreadable = unreadable
         self._fit(document, report=False)
-        return _digest(document)
+        return _digest([document, self.losses])
 
     def _fit(self, document: dict[str, Any], *, report: bool = True) -> None:
         """Leave out the last chapters while the document is over the API's
@@ -907,6 +911,9 @@ class _Sync:
                 "digest": planned,
                 "missing": missing,
             }
+            # Owed until written: a rerun that adopts a save whose answer was
+            # lost writes the story again, and its report with it.
+            self.record["loss_report_owed"] = True
             self.save()
             try:
                 saved = self.ctx.geolens.call(
@@ -981,16 +988,15 @@ class _Sync:
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             _report.write_private(folder / path.name, text + "\n")
         except OSError as exc:
-            # A rerun writes the story again, and its loss report with it.
-            self.record["loss_report_failed"] = True
-            self.save()
+            # The report stays owed, so a rerun writes the story again and
+            # its loss report with it.
             return (
                 "writing the story loss report failed: "
                 f"{exc.strerror or type(exc).__name__}"
             )
         self.entry.loss_report_path = path.as_posix()
         self.record["losses"] = len(losses)
-        self.record.pop("loss_report_failed", None)
+        self.record.pop("loss_report_owed", None)
         self.save()
         return None
 

@@ -200,8 +200,9 @@ def inline_markdown(value: Any) -> str:
 
 
 def text_block(data: Mapping[str, Any]) -> str:
-    """A text node's data as one Markdown block; empty when it holds no text."""
-    kind = data.get("type")
+    """A text node's data as one Markdown block; empty when it holds no text.
+    A subtype that isn't a string reads as plain text."""
+    kind = data.get("type") if isinstance(data.get("type"), str) else None
     text = inline_markdown(data.get("text"))
     if not text:
         return ""

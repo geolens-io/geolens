@@ -300,6 +300,12 @@ def test_random_inline_html_keeps_its_text():
 
 @contextmanager
 def _deadline(seconds: int):
+    """Fail past *seconds* where the platform has SIGALRM; elsewhere (Windows)
+    run the check without a time limit."""
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
+
     def stop(*_):
         raise TimeoutError
 

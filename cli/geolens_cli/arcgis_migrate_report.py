@@ -60,8 +60,10 @@ def unmet_dependencies(
     *after* says own service layers it shares, whose action makes datasets or
     a map and that haven't settled. An export_only or skip dependency makes
     nothing to wait for, and a removed one never runs. A StoryMap doesn't wait
-    on a web map that failed: its story links to that map instead."""
-    settled = _SETTLED | {FAILED} if item["type"] == "StoryMap" else _SETTLED
+    on a web map that failed, is unlisted or waits itself: its story links to
+    that map instead, and a later run adds the scene."""
+    story = item["type"] == "StoryMap"
+    settled = _SETTLED | {FAILED} if story else _SETTLED
     return [
         dep
         for dep in [*item["depends_on"], *(after or {}).get(item["id"], [])]
@@ -70,6 +72,14 @@ def unmet_dependencies(
         and not items[dep].get("removed")
         and items[dep]["action"] in _plan.IMPORTING
         and state.status(dep) not in settled
+        and not (
+            story
+            and items[dep]["type"] != "StoryMap"
+            and (
+                items[dep].get("unlisted")
+                or unmet_dependencies(items[dep], items, state, after)
+            )
+        )
     ]
 
 
@@ -159,7 +169,13 @@ def _follow_ups(
                 add(item["id"], "layer_properties", note)
         record = (entry.story or {}) if entry is not None else {}
         story = record.get("id")
-        if story and not record.get("changed_in_geolens") and not record.get("gone"):
+        # A digest is recorded once a draft save of the StoryMap landed.
+        if (
+            story
+            and record.get("digest")
+            and not record.get("changed_in_geolens")
+            and not record.get("gone")
+        ):
             add(
                 item["id"],
                 "story_draft",
