@@ -187,6 +187,7 @@ def test_login_refuses_to_overwrite_a_corrupt_config(
     assert path.read_bytes() == before
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
 def test_an_unreadable_config_is_reported_as_unreadable(
     runner, tmp_xdg_home, mock_keyring
 ):

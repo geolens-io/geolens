@@ -1521,6 +1521,41 @@ def test_a_failed_cancel_after_a_connect_failure_stops_the_rest(
     assert len(json.loads(result.stdout)["uncancelled_uploads"]) == 2
 
 
+def test_an_interrupted_cancel_after_a_connect_failure_reports_every_upload(
+    runner, tmp_xdg_home, tmp_path, monkeypatch
+) -> None:
+    import httpx
+
+    ids = iter([UUID(int=7), UUID(int=8)])
+    monkeypatch.setattr(
+        publish_module,
+        "upload_file",
+        lambda client, path: SimpleNamespace(
+            status_code=201, parsed=SimpleNamespace(job_id=next(ids))
+        ),
+    )
+    attempts: list[Any] = []
+
+    def cancel(*, client: Any, job_id: Any) -> bool:
+        attempts.append(job_id)
+        if len(attempts) == 2:
+            raise KeyboardInterrupt
+        return True
+
+    monkeypatch.setattr("geolens_cli.manifest_upload.cancel_upload", cancel)
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, httpx.ConnectError("down"))
+    path = _two_dataset_document(tmp_path)
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == 130
+    payload = json.loads(result.stdout)
+    assert payload["cancelled_uploads"] == [str(UUID(int=7))]
+    assert payload["uncancelled_uploads"] == [str(UUID(int=8))]
+
+
 def test_a_refused_apply_cancels_the_uploads(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
 ) -> None:

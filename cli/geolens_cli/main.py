@@ -751,20 +751,24 @@ def apply_manifest_command(
             # failed cancel ends the attempt: the host is likely still down.
             cancelled: list[Any] = []
             failed: list[Any] = []
-            for index, job_id in enumerate(created_uploads):
-                if not _manifest_upload.cancel_upload(client=sdk.client, job_id=job_id):
-                    failed = list(created_uploads[index:])
-                    break
-                cancelled.append(job_id)
+            exit_code = exc.exit_code
+            warning = "Could not cancel unused upload(s): "
+            try:
+                for index, job_id in enumerate(created_uploads):
+                    if not _manifest_upload.cancel_upload(client=sdk.client, job_id=job_id):
+                        failed = list(created_uploads[index:])
+                        break
+                    cancelled.append(job_id)
+            except KeyboardInterrupt:
+                failed = list(created_uploads[len(cancelled) :])
+                exit_code = 130
+                warning = "Unconfirmed upload cancellations: "
             if failed and not state.json_mode:
-                state.output.warn(
-                    "Could not cancel unused upload(s): "
-                    + ", ".join(str(job_id) for job_id in failed)
-                )
+                state.output.warn(warning + ", ".join(str(job_id) for job_id in failed))
             _fail_manifest_apply(
                 state,
                 f"Network error: {type(exc.__context__).__name__}",
-                exc.exit_code,
+                exit_code,
                 cancelled,
                 failed,
                 printed=True,
