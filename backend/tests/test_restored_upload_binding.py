@@ -902,6 +902,8 @@ _CASE_3_RECORDS = {
         [_NO_VERSION_1_ROW, _created_with("''")],
         None,
     ),
+    # A refresh reads the service from the dataset row, which the statement doesn't set.
+    "created_from_a_service": ([_NO_VERSION_1_ROW, _created_with("'wfs'")], None),
     "created_twice": (
         [_NO_VERSION_1_ROW, _created_with("'geojson'"), _created_with("'geojson'")],
         None,

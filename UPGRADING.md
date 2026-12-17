@@ -577,13 +577,16 @@ import created that data. If an event names no format, the dataset was
 registered: leave it as it is. If there is no event, GeoLens has no record,
 and only you know whether you created the table in the database.
 
-For an import, take a backup, make sure no import, refresh or restore of the
+For a file import, take a backup, make sure no import, refresh or restore of the
 dataset is running, and record the format the `dataset.create` event names on
 its live version with the statement below. It checks the same things itself, so it changes nothing
 unless the live row has no format, was restored from version 1, no row for
 version 1 exists, and the dataset has exactly one `dataset.create` event and
-that event names a format. It records a `dataset.binding_repair` audit event,
-as the commands do.
+that event names a file format. It records a `dataset.binding_repair` audit event,
+as the commands do. When the event names a service (`wfs`,
+`arcgis_featureserver` or `ogcapi_features`), the statement changes nothing:
+a refresh needs the service's address and layer on the dataset, so use
+`--as-service` instead.
 
 ```sql
 WITH created AS (
@@ -593,7 +596,8 @@ WITH created AS (
     AND a.resource_id = '<dataset_id>'
   HAVING count(*) = 1 AND count(*) FILTER (
     WHERE jsonb_typeof(a.details->'source_format') = 'string'
-      AND a.details->>'source_format' <> ''
+      AND a.details->>'source_format' NOT IN ('', 'wfs',
+        'arcgis_featureserver', 'ogcapi_features', 'created', 'stac', 'database')
   ) = 1
 ), recorded AS (
   UPDATE catalog.dataset_versions v SET source_format = c.source_format
