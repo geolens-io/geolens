@@ -1312,8 +1312,8 @@ def test_closed_lists_match_the_catalog_constraints(values, table, constraint):
     assert set(values) == _constraint_values(table, constraint)
 
 
-def test_dataset_kinds_are_the_dataset_record_types():
-    assert set(get_args(column_types.DatasetKind)) == set(DATASET_RECORD_TYPES)
+def test_every_dataset_record_type_has_a_package_kind():
+    assert set(package._DATASET_KINDS) == set(DATASET_RECORD_TYPES)
 
 
 # Values PostgreSQL would refuse, and guards on the way in

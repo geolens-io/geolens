@@ -76,8 +76,8 @@ def check_column_name(name: str) -> str:
     return name
 
 
-# The lists below copy CHECK constraints and record types that this module
-# can't import; a test compares each with its source.
+# The lists below copy CHECK constraints this module can't import; a test
+# compares each with its source.
 # fmt: off
 GEOMETRY_TYPES = ("POINT", "LINESTRING", "POLYGON", "MULTIPOINT", "MULTILINESTRING",
                   "MULTIPOLYGON", "GEOMETRYCOLLECTION", "GEOMETRY")
