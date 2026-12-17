@@ -86,10 +86,14 @@ describe('AttributeMetadataTable timestamp picker', () => {
     expect(screen.getByRole('combobox', { name: /recoded/ })).toHaveValue('');
   });
 
-  it('locks the picker while a save and refetch are pending', () => {
+  it('keeps the picker enabled and focused while a save is pending', async () => {
     mockPending = true;
     render(<AttributeMetadataTable datasetId="ds-1" canEdit />);
 
-    expect(screen.getByRole('combobox', { name: /stamp/ })).toBeDisabled();
+    const picker = screen.getByRole('combobox', { name: /stamp/ });
+    picker.focus();
+
+    expect(picker).toBeEnabled();
+    expect(picker).toHaveFocus();
   });
 });

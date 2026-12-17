@@ -130,7 +130,6 @@ export function AttributeMetadataTable({ datasetId, canEdit }: AttributeMetadata
       <select
         aria-label={t('attributeMetadata.displayAs', { field: attr.field_name })}
         value={current}
-        disabled={updateAttribute.isPending}
         onChange={(e) => {
           const next = e.target.value;
           void save(attr.id, next ? { units: next, semantic_role: 'temporal' } : { units: null });
