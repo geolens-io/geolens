@@ -31,7 +31,9 @@ and releases use semantic versioning.
   upload once it is back. Release, after typing the dataset's title, stops
   keeping the upload, so the cleanup sweeps delete it; it is audited, refused
   while a retry could still archive the upload, and asks a second time, listing
-  every copy storage can still read, when there is one. New routes:
+  every copy storage can still read, when there is one. A dataset with a blank
+  title is released by typing its id. An upload that changes while its archive is
+  kept is archived again. New routes:
   `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 
 ### Changed

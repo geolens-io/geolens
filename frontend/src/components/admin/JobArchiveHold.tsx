@@ -205,7 +205,8 @@ function ArchiveReleaseDialog({
   const done = useRef(false);
   const release = useReleaseJobArchive();
   const { data: dataset, isError: datasetFailed, refetch } = useDataset(open ? datasetId : '');
-  const title = dataset?.title ?? '';
+  // A dataset can have a blank title; its id is then what gets typed.
+  const title = dataset ? dataset.title || datasetId : '';
   const promptId = `archive-release-prompt-${jobId}`;
 
   useEffect(() => {

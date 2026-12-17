@@ -161,7 +161,7 @@ def _local_upload(job: IngestJob) -> _Readable | None:
     from app.core.tenancy import is_multi_tenant
     from app.processing.ingest.publish_followups import (
         _in_staging_dir,
-        staged_file_size,
+        staged_file_stat,
     )
 
     if not job.file_path:
@@ -169,12 +169,12 @@ def _local_upload(job: IngestJob) -> _Readable | None:
     path = Path(job.file_path)
     if not (path.is_absolute() or not is_multi_tenant()):
         return None
-    size = staged_file_size(path)
-    if size is None:
+    info = staged_file_stat(path)
+    if info is None:
         return None
     # The retention purge deletes any staged file once the job's row goes.
     swept = _in_staging_dir(job.file_path)
-    return _Readable(job.file_path, size, str(path.stat().st_mtime_ns), swept)
+    return _Readable(job.file_path, info.st_size, str(info.st_mtime_ns), swept)
 
 
 async def _object_version(physical: str) -> str:
@@ -397,7 +397,7 @@ async def release_held_archive(
     *,
     readable_upload_token: str | None = None,
 ) -> ArchiveHoldResponse:
-    """Release the hold of a job held for review once ``confirm_title`` is the dataset's title.
+    """Release the hold of a job held for review once ``confirm_title`` is the dataset's title, or its id when the title is blank.
 
     Storage is checked first. A whole archive under the job's key is
     confirmed instead. An upload a retry could archive refuses the release
@@ -410,7 +410,7 @@ async def release_held_archive(
     """
     from app.modules.audit.service import AuditEvent, audit_emit_required
 
-    if dataset.record.title != confirm_title:
+    if _confirmation(dataset.record.title, dataset) != confirm_title:
         raise _title_mismatch()
     job = await _lock_job(db, job, dataset)
     reason = (job.user_metadata or {}).get(ARCHIVE_REVIEW_METADATA_KEY)
@@ -452,7 +452,7 @@ async def release_held_archive(
             token=found.token,
         )
     title = await _lock_catalog(db, dataset)
-    if title != confirm_title:
+    if _confirmation(title, dataset) != confirm_title:
         await db.rollback()
         raise _title_mismatch()
     archived = found.archived
@@ -492,6 +492,11 @@ async def release_held_archive(
         reason=None if archived else reason,
         upload_readable=readable,
     )
+
+
+def _confirmation(title: str | None, dataset: Any) -> str:
+    """What the caller types to release: the title, or the dataset's id when the title is blank."""
+    return title if title else str(dataset.id)
 
 
 def _title_mismatch() -> HTTPException:

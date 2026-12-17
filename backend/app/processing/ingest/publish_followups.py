@@ -20,6 +20,7 @@ is marked for review otherwise.
 
 from __future__ import annotations
 
+import os
 import stat
 import uuid
 from datetime import timedelta
@@ -265,8 +266,8 @@ def _in_staging_dir(path: str) -> bool:
     )
 
 
-def staged_file_size(path: Path) -> int | None:
-    """The size of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
+def staged_file_stat(path: Path) -> os.stat_result | None:
+    """The ``stat`` of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
 
     ``Path.is_file()`` reads a directory it may not search, an I/O error or a
     stale mount as no file, and a file wrongly called missing may be deleted.
@@ -275,7 +276,7 @@ def staged_file_size(path: Path) -> int | None:
         info = path.stat()
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return info.st_size if stat.S_ISREG(info.st_mode) else None
+    return info if stat.S_ISREG(info.st_mode) else None
 
 
 async def _note_archive_failure(
@@ -1413,7 +1414,7 @@ async def _review_reason(row, key: str | None) -> str | None:
     """
     if key is None:
         return "archive_unknown"
-    if staged_file_size(Path(row.file_path)) is not None:
+    if staged_file_stat(Path(row.file_path)) is not None:
         return None
     if await _stored_size(key) is None:
         return "original_missing"

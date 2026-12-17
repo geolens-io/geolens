@@ -592,6 +592,66 @@ async def test_a_dataset_deleted_before_the_job_is_taken_answers_not_found(
         await _drop(test_db_session, job_id, record_id)
 
 
+async def test_a_dataset_with_a_blank_title_is_released_by_its_id(
+    client, admin_auth_header, test_db_session, raster_storage, followups, staging
+) -> None:
+    job_id, dataset_id, record_id = await _flagged_with_reason(
+        test_db_session, staging, raster_storage, "original_missing"
+    )
+    try:
+        async with db_module.async_session() as session:
+            await session.execute(
+                update(Record).where(Record.id == record_id).values(title="")
+            )
+            await session.commit()
+
+        for wrong in ("", _TITLE):
+            refused = await client.post(
+                _release(job_id),
+                json={"confirm_title": wrong},
+                headers=admin_auth_header,
+            )
+            assert refused.status_code == 400, refused.text
+            assert refused.json()["detail"]["code"] == "title_mismatch"
+        assert await _held(job_id)
+
+        response = await client.post(
+            _release(job_id),
+            json={"confirm_title": str(dataset_id)},
+            headers=admin_auth_header,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == "released"
+        assert not await _held(job_id)
+    finally:
+        await _drop(test_db_session, job_id, record_id)
+
+
+def test_a_local_upload_is_read_with_one_stat(tmp_path, monkeypatch) -> None:
+    """A file removed between two stat calls would otherwise raise out of the size check."""
+    upload = tmp_path / "upload.bin"
+    upload.write_bytes(b"abc")
+    real_stat = Path.stat
+    calls = []
+
+    def _stat_once(self, *args, **kwargs):
+        if self == upload:
+            calls.append(self)
+            if len(calls) > 1:
+                raise FileNotFoundError(str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", _stat_once)
+    monkeypatch.setattr(publish_followups, "_in_staging_dir", lambda path: False)
+    job = IngestJob(id=uuid.uuid4(), file_path=str(upload))
+
+    readable = archive_hold._local_upload(job)
+
+    assert readable is not None and readable.size == 3
+    assert len(calls) == 1
+
+
 async def test_a_title_changed_while_storage_is_read_refuses_the_release(
     client,
     admin_auth_header,
@@ -794,44 +854,49 @@ async def test_a_release_waiting_on_a_retry_never_releases_what_the_retry_owes(
     staging,
     monkeypatch,
 ) -> None:
-    """The release takes the job once the retry has owed the archive, so it finds it owed or made."""
+    """A release queued behind a retry is refused while the archive is owed, and finds nothing held once it is made."""
     job_id, dataset_id, record_id = await _flagged_with_reason(
         test_db_session, staging, raster_storage, "original_missing"
     )
     try:
         upload = _stage(staging, job_id)
         entered, go = _paused(monkeypatch, publish_followups, "_review_reason")
+        owing, archive = _paused(
+            monkeypatch, publish_followups, "run_publish_followups"
+        )
+        past = _second_past_the_job_lock(monkeypatch)
+
+        def _release_once():
+            return client.post(
+                _release(job_id),
+                json={"confirm_title": _TITLE},
+                headers=admin_auth_header,
+            )
 
         retry = asyncio.ensure_future(
             client.post(_retry(job_id), headers=admin_auth_header)
         )
         await entered.wait()
-        release = asyncio.ensure_future(
-            client.post(
-                _release(job_id),
-                json={"confirm_title": _TITLE},
-                headers=admin_auth_header,
-            )
-        )
+        release = asyncio.ensure_future(_release_once())
+        await _let_the_second_reach_the_lock(past)
         go.set()
-        retried, released = await asyncio.gather(retry, release)
+        await owing.wait()
+        released = await release
 
-        assert retried.json()["state"] in ("archived", "owed")
         body = released.json()
-        if released.status_code == 200:
-            outcome = (200, body["state"])
-        else:
-            # A loaded runner can hold the retry's transaction past the 2 s lock budget.
-            outcome = (released.status_code, body.get("code") or body["detail"]["code"])
-        assert outcome in (
-            (409, "archive_owed"),
-            (409, "catalog_lock_conflict"),
-            (200, "archived"),
-        ), released.text
+        assert released.status_code == 409, released.text
+        # A loaded runner can hold the retry's transaction past the 2 s lock budget.
+        code = body.get("code") or body["detail"]["code"]
+        assert code in ("archive_owed", "catalog_lock_conflict"), released.text
+        archive.set()
+        retried = await retry
+        assert retried.json()["state"] == "archived", retried.text
+
+        again = await _release_once()
+        assert again.status_code == 200, again.text
+        assert (again.json()["state"], again.json()["already"]) == ("not_held", True)
         assert ARCHIVE_RELEASED_METADATA_KEY not in await _stored_metadata(job_id)
         assert await _audit(job_id, "job.archive_release") == []
-        await _make_due(job_id)
-        await run_publish_followups(job_id)
         key = f"originals/{dataset_id}/{upload.name}"
         assert await raster_storage.get(key) == b"original"
     finally:

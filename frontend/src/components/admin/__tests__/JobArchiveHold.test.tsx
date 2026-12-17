@@ -8,7 +8,7 @@ const { mockRetry, mockRelease, datasetState, mockRefetch, mockToast } = vi.hois
   mockRetry: vi.fn(),
   mockRelease: vi.fn(),
   mockRefetch: vi.fn(),
-  datasetState: { failed: false },
+  datasetState: { failed: false, blank: false },
   mockToast: { success: vi.fn(), warning: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
@@ -21,7 +21,7 @@ vi.mock('@/hooks/use-admin', () => ({
 
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDataset: (id: string) => ({
-    data: id && !datasetState.failed ? { id, title: 'Roads' } : undefined,
+    data: id && !datasetState.failed ? { id, title: datasetState.blank ? '' : 'Roads' } : undefined,
     isError: !!id && datasetState.failed,
     refetch: mockRefetch,
   }),
@@ -66,6 +66,7 @@ describe('JobArchiveHold', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     datasetState.failed = false;
+    datasetState.blank = false;
   });
 
   it('says why a job is held without claiming the upload is gone', () => {
@@ -141,6 +142,25 @@ describe('JobArchiveHold', () => {
       readableUploadToken: undefined,
     });
     expect(mockToast.success).toHaveBeenCalledWith('Upload released.');
+  });
+
+  it('confirms with the dataset id when the dataset has no title', async () => {
+    datasetState.blank = true;
+    mockRelease.mockResolvedValue({ id: 'job-1', state: 'released', upload_readable: false });
+    const user = userEvent.setup();
+    render(<JobArchiveHold job={heldJob()} />);
+
+    const input = await openRelease(user);
+    const confirm = screen.getByRole('button', { name: 'Release upload' });
+    expect(confirm).toBeDisabled();
+    await user.type(input, 'dataset-1');
+    await user.click(confirm);
+
+    expect(mockRelease).toHaveBeenCalledWith({
+      jobId: 'job-1',
+      confirmTitle: 'dataset-1',
+      readableUploadToken: undefined,
+    });
   });
 
   it('asks again, listing every copy, before releasing an upload storage can still read', async () => {
