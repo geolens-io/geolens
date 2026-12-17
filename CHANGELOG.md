@@ -65,6 +65,14 @@ and releases use semantic versioning.
 - Saving or importing a rate limit, the OGC page size or the upload size limit
   now refuses `true`, `false` and fractions such as `50.5`. Before, they were
   turned into whole numbers. Values already saved keep working.
+- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
+  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
+  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+  the file outside their area. Readers that ignore the covering show it as an
+  extra column. Exports of up to a million features whose rows take up to
+  about 1 GB in the database are written in spatial order rather than the
+  dataset's order, which makes them slower to build; views and foreign tables
+  keep the dataset's order. Files use zstd compression instead of Snappy.
 - A map republished from a desktop GIS with the default `styling:
   replace_if_unedited` no longer keeps all of its styling because someone
   moved the map, changed its basemap or edited its bookmarks in GeoLens. The
