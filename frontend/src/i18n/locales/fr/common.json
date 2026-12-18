@@ -173,6 +173,7 @@
     "jobFailureScheduledJobMissing": "La tâche d'actualisation admise n'existe plus.",
     "jobFailureStaleNeverCommitted": "Périmée : le téléversement s'est terminé mais n'a jamais été validé",
     "jobFailureStaleNeverQueued": "Périmée : en attente trop longtemps (jamais mise en file d'attente)",
+    "jobFailureTransferOrphaned": "La tâche du transfert s'est terminée sans l'achever.",
     "jobFailureUploadAbandoned": "Abandonnée : le téléversement n'a jamais été terminé",
     "jobFailureUserCancelled": "Annulée par l'utilisateur",
     "jobFailureCredentialOverHttp": "Le service de ce jeu de données utilise HTTP non chiffré : ses identifiants n'ont pas été envoyés. Réimportez-le depuis l'adresse https:// du service ou demandez à un administrateur d'autoriser son hôte.",

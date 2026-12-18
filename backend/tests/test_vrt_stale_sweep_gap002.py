@@ -326,6 +326,7 @@ async def test_fail_stale_jobs_commit_failure_keeps_external_artifacts(
     storage.delete = AsyncMock()
     monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
     monkeypatch.setattr(settings, "upload_staging_dir", str(tmp_path))
+    isolate_mock_sweep(monkeypatch)
 
     with (
         patch("app.platform.storage.get_storage", return_value=storage),

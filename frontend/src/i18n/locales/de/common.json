@@ -173,6 +173,7 @@
     "jobFailureScheduledJobMissing": "Der zugelassene Aktualisierungsauftrag existiert nicht mehr.",
     "jobFailureStaleNeverCommitted": "Veraltet: Upload abgeschlossen, aber nie übernommen",
     "jobFailureStaleNeverQueued": "Veraltet: zu lange ausstehend (nie eingereiht)",
+    "jobFailureTransferOrphaned": "Der Auftrag der Übertragung endete, ohne sie abzuschließen.",
     "jobFailureUploadAbandoned": "Abgebrochen: Upload wurde nie abgeschlossen",
     "jobFailureUserCancelled": "Vom Benutzer abgebrochen",
     "jobFailureCredentialOverHttp": "Der Dienst dieses Datensatzes verwendet unverschlüsseltes HTTP, daher wurden seine Anmeldedaten nicht gesendet. Importieren Sie ihn erneut über die https://-Adresse des Dienstes oder bitten Sie eine Administratorin oder einen Administrator, seinen Host zuzulassen.",

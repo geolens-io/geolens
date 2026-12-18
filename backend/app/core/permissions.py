@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+# Off until a package can be exported and imported end to end. While it is off
+# the routes aren't mounted and no worker takes transfer jobs, so the
+# capability does nothing. A saved or imported matrix may already grant it to
+# ``admin``, the only role the matrix accepts it for, and a permission
+# extension may grant it to anyone.
+WORKSPACE_TRANSFER_ENABLED: bool = False
+
 UPLOAD = "upload"
 CREATE_LAYERS = "create_layers"
 EXPORT = "export"
@@ -14,6 +21,7 @@ MANAGE_SETTINGS = "manage_settings"
 # default "admin" role — a per-tenant admin must not gain cross-tenant
 # tenant CRUD (IDOR). Granted out-of-band by ops.
 MANAGE_TENANTS = "manage_tenants"
+TRANSFER_WORKSPACE = "transfer_workspace"
 
 ALL_CAPABILITIES: list[str] = [
     UPLOAD,

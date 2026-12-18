@@ -333,6 +333,7 @@
     "jobFailureScheduledJobMissing": "The admitted refresh job no longer exists.",
     "jobFailureStaleNeverCommitted": "Stale: upload completed but never committed",
     "jobFailureStaleNeverQueued": "Stale: pending too long (never queued)",
+    "jobFailureTransferOrphaned": "The transfer's job ended without finishing it.",
     "jobFailureUploadAbandoned": "Abandoned: upload was never completed",
     "jobFailureUserCancelled": "Cancelled by user",
     "jobFailureCredentialOverHttp": "This dataset's service uses plain HTTP, so its credential was not sent. Re-import it from the service's https:// address, or ask an administrator to allow its host.",

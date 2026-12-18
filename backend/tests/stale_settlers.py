@@ -10,9 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 def isolate_mock_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise job settlement, retention and cleanup of artifacts named by jobs.
 
-    Stub independent post-commit scans that open their own database sessions
-    even when the caller passes a mock session to fail_stale_jobs.
+    Stub what a scripted mock session does not model: the workspace transfer
+    stale pass, whose queries test_workspace_settlement.py runs against a real
+    database, and independent post-commit scans that open their own database
+    sessions even when the caller passes a mock session to fail_stale_jobs.
     """
+    monkeypatch.setattr(
+        "app.modules.workspace.settlement.settle_orphaned_transfers",
+        AsyncMock(return_value=[]),
+    )
     for target in (
         "app.platform.jobs.attempt_tables.reap_settled_attempt_tables",
         "app.platform.jobs.sweep.reconcile_orphaned_staging_objects",

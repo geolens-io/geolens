@@ -49,6 +49,7 @@ from app.platform.jobs.models import (
     QUICKLOOK_ITEM,
     TERMINAL_STATUSES,
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
+    WORKSPACE_TRANSFER_METADATA_KEY,
     IngestJob,
     held_run_submitter,
     needs_staged_input,
@@ -591,6 +592,11 @@ _UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
         EMBEDDING_BACKFILL_METADATA_KEY,
         "Embedding backfill runs cannot be replayed as imports. Start the "
         "backfill again from Settings.",
+    ),
+    (
+        WORKSPACE_TRANSFER_METADATA_KEY,
+        "Workspace transfers cannot be replayed as imports. Run the geolens "
+        "workspace command again.",
     ),
     # Generic retry's failed -> pending CAS skips the manifest
     # key's advisory lock, risking a second job for a key a re-apply claims.

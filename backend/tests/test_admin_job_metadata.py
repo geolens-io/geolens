@@ -91,6 +91,7 @@ USER_METADATA = {
     "rows_failed": 2,
     "temporal_parse_errors": 1,
     EMBEDDING_BACKFILL_METADATA_KEY: {"force": False, "records_total": 3},
+    models.WORKSPACE_TRANSFER_METADATA_KEY: True,
     "all_layers": [{"name": "roads", "feature_count": 1, "field_count": 2}],
     "fan_out_parent_id": str(uuid.uuid4()),
     "archive_failed": True,

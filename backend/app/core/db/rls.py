@@ -60,6 +60,11 @@ RLS_TABLES: tuple[str, ...] = (
     "story_assets",
     "story_group_grants",
     "dataset_storage_cleanup",
+    "workspace_exports",
+    "workspace_imports",
+    "workspace_export_files",
+    "workspace_import_files",
+    "workspace_import_items",
 )
 
 #: Policy names for the complete current tenant boundary.

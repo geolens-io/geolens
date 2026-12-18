@@ -468,6 +468,30 @@ async def test_import_rejects_admin_manage_tenants_escalation(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("role", ["editor", "courier"])
+async def test_import_rejects_transfer_workspace_for_another_role(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    role: str,
+):
+    """Config import refuses the administrator-only workspace capability."""
+    import_resp = await client.post(
+        "/config-ops/import/?mode=merge",
+        json={
+            "settings": {
+                "role_permissions": {
+                    "admin": {"manage_users": True, "manage_settings": True},
+                    role: {"transfer_workspace": True},
+                }
+            }
+        },
+        headers=admin_auth_header,
+    )
+    assert import_resp.status_code == 422
+    assert "escalation" in import_resp.json()["detail"]
+
+
+@pytest.mark.anyio
 async def test_import_rejects_coerced_false_admin_capabilities(
     client: AsyncClient,
     admin_auth_header: dict,
