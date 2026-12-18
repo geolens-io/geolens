@@ -37,10 +37,20 @@ Frontend API calls use `apiFetch()` in `frontend/src/api/client.ts`. Outside Rea
 ## Working Principles
 
 - Build the requested behavior with the smallest correct diff, and preserve edits you didn't make.
-- Use project helpers first, then the standard library or platform, then installed dependencies. A new dependency needs a reason in the PR and its manifest and lockfile updated together.
+- Use project helpers first, then the standard library or platform, then installed dependencies.
 - Keep one definition per domain fact, but copy a few lines rather than violate a layer boundary.
 - Keep validation, authorization, SSRF defenses, accessibility and the error handling that prevents data loss.
 - Test behavior. A bug fix carries a regression test that fails without the fix: break the code once to check.
+
+## Third-party material
+
+Third-party material is code, files or services that come from outside GeoLens. The PR description names each piece with its source and license.
+
+- A dependency needs a reason in the PR, and its manifest and lockfile change together. CI checks package licenses against the project's policy.
+- Copy or adapt code only from a permissively licensed project (MIT, BSD, Apache-2.0 or similar), and keep its original copyright and license notice. Add the project to `NOTICE` when its license asks for attribution.
+- Bundled files such as fonts, icons and images get their license text beside them, and a `NOTICE` entry when the license asks for attribution. Sample data that a script downloads goes in `THIRD_PARTY_DATA.md`.
+- Pin container images in Dockerfiles and compose files as `image:tag@sha256:<digest>`, and GitHub Actions to a full commit SHA. Tests enforce these pins.
+- A runtime call to an outside service follows the outbound-call rule under Product. The default test suites run against local fakes and need no outside account, secret or hosted service. A new vendor product, account or CI secret is a maintainer's decision: name it in the PR and wait for a maintainer to agree.
 
 ## Commands and Verification
 
@@ -136,6 +146,7 @@ Reviewers, human or bot, treat these as P1:
 - A migration whose `upgrade()` drops or renames a column or table, or narrows a column (type, `NOT NULL`, a tighter check), that the previous release reads. The previous release keeps running during a rolling upgrade: keep the old form for one release and drop it in a later minor.
 - A regression test that would still pass with the fix removed.
 - A user-facing string missing from any of the five locales.
+- Third-party material that misses a rule in its section: an unnamed source, a license those rules don't allow, a missing notice, an unpinned image or action, or a new vendor product, account or secret in the code, tests or CI.
 
 Don't flag generated files (`frontend/src/types/api.generated.ts`, SDK output) unless their source is wrong, or formatting that ruff and ESLint own.
 
@@ -144,7 +155,6 @@ Don't flag generated files (`frontend/src/types/api.generated.ts`, SDK output) u
 Changes land through pull requests, and `main` merges through a merge queue. Use scoped Conventional Commits and fill in `.github/PULL_REQUEST_TEMPLATE.md`. A change users or operators will notice gets a line under `## [Unreleased]` in `CHANGELOG.md`, and an upgrade step also goes in `UPGRADING.md`.
 
 - Product docs live at docs.getgeolens.com; link to them instead of copying. `docs/` holds only agent configuration and ADRs.
-- New third-party sample data needs an entry in `THIRD_PARTY_DATA.md`.
 - README images go in `.github/assets/`. Brand assets come from a tagged `geolens-io/branding` release and are never edited here.
 - `RUNBOOK.md` covers recovery and `RELEASE.md` the version surfaces.
 - Never commit secrets, `.env` files, dependencies, coverage or Playwright output. `.claude/`, `.planning/` and `docs-internal/` stay ignored.
