@@ -55,7 +55,12 @@ def _explained(lines: list[str], requirement: str) -> bool:
 
 @pytest.mark.parametrize("project", sorted(SOURCES))
 def test_each_runtime_dependency_is_imported_or_explained(project):
-    text = (ROOT / project / "pyproject.toml").read_text()
+    needed = [ROOT / project / "pyproject.toml"]
+    needed += [ROOT / project / source for source in SOURCES[project]]
+    if not all(path.exists() for path in needed):
+        # The api container mounts only part of mcp/; CI runs this on the host.
+        pytest.skip(f"{project} is not fully present in this checkout")
+    text = needed[0].read_text()
     lines = text.splitlines()
     imported = _imported(project)
     unexplained = [
