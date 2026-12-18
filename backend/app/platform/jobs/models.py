@@ -261,6 +261,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "all_layers",
         DATABASE_SOURCE_METADATA_KEY,
         EMBEDDING_BACKFILL_METADATA_KEY,
+        WORKSPACE_TRANSFER_METADATA_KEY,
         # What a manifest's author wrote.
         "record_status",
         "manifest_key",

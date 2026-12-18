@@ -173,6 +173,7 @@
     "jobFailureScheduledJobMissing": "El trabajo de actualización admitida ya no existe.",
     "jobFailureStaleNeverCommitted": "Obsoleto: la subida terminó pero nunca se confirmó",
     "jobFailureStaleNeverQueued": "Obsoleto: estuvo pendiente demasiado tiempo (nunca se puso en cola)",
+    "jobFailureTransferOrphaned": "El trabajo de la transferencia terminó sin completarla.",
     "jobFailureUploadAbandoned": "Abandonado: la subida nunca se completó",
     "jobFailureUserCancelled": "Cancelado por el usuario",
     "jobFailureCredentialOverHttp": "El servicio de este conjunto de datos usa HTTP sin cifrar, así que no se envió su credencial. Vuelva a importarlo desde la dirección https:// del servicio o pida a un administrador que permita su host.",

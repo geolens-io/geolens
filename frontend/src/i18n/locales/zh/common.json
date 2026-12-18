@@ -333,6 +333,7 @@
     "jobFailureScheduledJobMissing": "已准入的刷新任务已不存在。",
     "jobFailureStaleNeverCommitted": "已过期：上传已完成但从未提交",
     "jobFailureStaleNeverQueued": "已过期：等待时间过长（从未排队）",
+    "jobFailureTransferOrphaned": "传输任务在完成传输前已结束。",
     "jobFailureUploadAbandoned": "已放弃：上传从未完成",
     "jobFailureUserCancelled": "已由用户取消",
     "jobFailureCredentialOverHttp": "此数据集的服务使用明文 HTTP，因此未发送其凭据。请从该服务的 https:// 地址重新导入，或请管理员允许其主机。",

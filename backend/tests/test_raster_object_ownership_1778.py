@@ -987,6 +987,7 @@ class TestRetentionPurgeIsTheLastOwner:
         from app.platform.jobs.sweep import fail_stale_jobs
 
         monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
+        isolate_mock_sweep(monkeypatch)
         mock_db = _mock_db_for_fail_stale(
             running_rows=[],
             purged_rows=[
