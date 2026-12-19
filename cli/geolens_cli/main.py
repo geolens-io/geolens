@@ -1013,6 +1013,13 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
+    # The secret is sent in an HTTP header, which carries ASCII only.
+    if token is not None and not token.isascii():
+        state.output.error("--token must contain only ASCII characters")
+        raise typer.Exit(EXIT_USAGE)
+    if api_key is not None and not api_key.isascii():
+        state.output.error("--api-key must contain only ASCII characters")
+        raise typer.Exit(EXIT_USAGE)
 
     if api_key:
         _verify_credential(state.output, instance, api_key=api_key)
