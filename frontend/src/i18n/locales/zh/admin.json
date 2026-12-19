@@ -270,7 +270,8 @@
         "archive_storage_unavailable": "存储无法确认上传文件或归档是否存在。未做任何更改，请稍后再试。",
         "failed": "无法释放上传文件。",
         "datasetLoad": "无法加载数据集名称。请关闭此对话框后重试。",
-        "upload_changed": "列出文件后，这些文件已发生变化。请检查列表并重新输入名称。"
+        "upload_changed": "列出文件后，这些文件已发生变化。请检查列表并重新输入名称。",
+        "upload_changed_id": "文件列表已更新。请检查列表并重新输入数据集 ID。"
       },
       "retryTimedOut": "GeoLens 未能及时响应。归档复制可能仍在进行，请几分钟后再查看此作业。"
     }

@@ -270,7 +270,8 @@
         "archive_storage_unavailable": "Der Speicher konnte nicht sagen, ob der Upload oder das Archiv vorhanden ist. Nichts geändert; versuchen Sie es später erneut.",
         "failed": "Der Upload konnte nicht freigegeben werden.",
         "datasetLoad": "Der Name des Datensatzes konnte nicht geladen werden. Schließen Sie diesen Dialog und versuchen Sie es erneut.",
-        "upload_changed": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie den Namen erneut ein."
+        "upload_changed": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie den Namen erneut ein.",
+        "upload_changed_id": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie die Datensatz-ID erneut ein."
       },
       "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut."
     }

@@ -270,7 +270,8 @@
         "archive_storage_unavailable": "El almacenamiento no pudo decir si el archivo subido o el archivado existen. No cambió nada; inténtalo más tarde.",
         "failed": "No se pudo liberar el archivo subido.",
         "datasetLoad": "No se pudo cargar el nombre del conjunto de datos. Cierra este diálogo y vuelve a intentarlo.",
-        "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre."
+        "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre.",
+        "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
       },
       "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos."
     }

@@ -264,6 +264,45 @@ describe('JobArchiveHold', () => {
     expect(mockRelease).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for a fresh dataset ID when the file list changes for a multiline title', async () => {
+    datasetState.title = 'North\nSouth';
+    mockRelease
+      .mockRejectedValueOnce(readableRefusal)
+      .mockRejectedValueOnce(
+        refused('upload_readable', {
+          locations: [{ location: 'staging/job-1/client/routes.gpkg', deleted_by_cleanup: true }],
+          token: 'token-2',
+        }),
+      );
+    const user = userEvent.setup();
+    render(<JobArchiveHold job={heldJob({ archive_review: 'archive_unknown' })} />);
+
+    const input = await openRelease(user, 'Type the dataset ID to confirm:');
+    await user.type(input, 'dataset-1');
+    await user.click(screen.getByRole('button', { name: 'Release upload' }));
+    const confirm = await screen.findByRole('button', { name: 'Release and delete upload' });
+    await user.type(input, 'dataset-1');
+    await user.click(confirm);
+
+    expect(await screen.findByText('staging/job-1/client/routes.gpkg')).toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(mockRelease).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The files changed since they were listed. Check the list and type the dataset ID again.',
+    );
+
+    mockRelease.mockResolvedValueOnce({ id: 'job-1', state: 'released', upload_readable: true });
+    await user.type(input, 'dataset-1');
+    await user.click(confirm);
+    expect(mockRelease).toHaveBeenNthCalledWith(3, {
+      jobId: 'job-1',
+      confirmTitle: 'dataset-1',
+      readableUploadToken: 'token-2',
+    });
+  });
+
   it('shows a refusal and reloads the title when it no longer matches', async () => {
     mockRelease.mockRejectedValue(refused('title_mismatch'));
     const user = userEvent.setup();

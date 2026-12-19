@@ -258,7 +258,11 @@ function ArchiveReleaseDialog({
       if (copies) {
         // A second step must be confirmed afresh, so a repeated click can't confirm it.
         setConfirmName('');
-        if (readable) setError(t('jobs.archive.errors.upload_changed'));
+        if (readable) {
+          setError(
+            t(confirmWithId ? 'jobs.archive.errors.upload_changed_id' : 'jobs.archive.errors.upload_changed'),
+          );
+        }
         setReadable(copies);
         return;
       }
