@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`geolens login --token/--api-key` checks the credential with `/auth/me`
-before storing it, and leaves the existing login alone when the check fails."""
+"""`geolens login --token/--api-key --verify` checks the credential with
+`/auth/me` before storing it, and leaves the existing login alone when the
+check fails. Without `--verify`, login stores the credential and sends no
+request."""
 
 from __future__ import annotations
 
@@ -92,11 +94,14 @@ def _login(
     json_mode=False,
     no_keyring=False,
     instance_url=GEOLENS_INSTANCE,
+    verify=True,
 ):
     args = ["--json"] if json_mode else []
     args += ["login", instance_url, option, "-" if from_stdin else secret]
     if no_keyring:
         args.append("--no-keyring")
+    if verify:
+        args.append("--verify")
     return runner.invoke(app, args, input=f"{secret}\n" if from_stdin else None)
 
 
@@ -370,6 +375,7 @@ def test_an_invalid_login_is_refused_before_any_request(
     fake_geolens.routes[ME] = USER
     secret = secrets.token_urlsafe(24)
     args = ["login", instance_url, *(o.replace("{s}", secret) for o in options)]
+    args.append("--verify")
 
     result = runner.invoke(app, args, input=stdin)
 
@@ -406,3 +412,101 @@ def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
         _assert_only_a_json_error(result.output, "ASCII")
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
+
+
+def _unreachable(_seen):
+    raise httpx.ConnectError("connection refused")
+
+
+# Servers that would fail the check; without --verify none of them is asked.
+SERVERS_LOGIN_DOES_NOT_ASK = {
+    "rejecting": _problem(401),
+    "unreachable": _unreachable,
+    "html-page": _html_page(200),
+}
+
+
+@credential
+@source
+@profile
+@pytest.mark.parametrize(
+    "server",
+    list(SERVERS_LOGIN_DOES_NOT_ASK.values()),
+    ids=list(SERVERS_LOGIN_DOES_NOT_ASK),
+)
+def test_without_verify_the_credential_is_stored_without_any_request(
+    runner,
+    fake_geolens,
+    mock_keyring,
+    monkeypatch,
+    option,
+    from_stdin,
+    prior_login,
+    server,
+):
+    # A script can set up a profile before the server is reachable.
+    _prepare_profile(prior_login, mock_keyring)
+    fake_geolens.routes[ME] = server
+    secret = secrets.token_urlsafe(24)
+    kind, stored_line = OPTIONS[option]
+
+    result = _login(runner, option, secret, from_stdin=from_stdin, verify=False)
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 0, result.output
+    assert stored_line in result.output
+    assert secret not in result.output
+    assert (
+        _config.config_path().read_text()
+        == f'[default]\ninstance = "{GEOLENS_INSTANCE}"\n'
+    )
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
+    assert (active.kind, active.value) == (kind, secret)
+
+
+@credential
+@source
+def test_without_verify_a_secret_that_is_not_ascii_is_stored_without_any_request(
+    runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin
+):
+    fake_geolens.routes[ME] = USER
+    ascii_part = secrets.token_urlsafe(24)
+    secret = ascii_part[:12] + NOT_ASCII["accented"] + ascii_part[12:]
+    kind, stored_line = OPTIONS[option]
+
+    result = _login(runner, option, secret, from_stdin=from_stdin, verify=False)
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 0, result.output
+    assert stored_line in result.output
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
+    assert (active.kind, active.value) == (kind, secret)
+
+
+def test_verify_with_the_password_login_asks_only_for_the_token(
+    runner, fake_geolens, mock_keyring, monkeypatch
+):
+    # That login already gets its token from the server, so --verify adds nothing.
+    access_token = secrets.token_urlsafe(24)
+    fake_geolens.routes["POST /auth/login"] = {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "refresh_token": None,
+        "expires_in": 3600,
+    }
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: "pw")
+
+    result = runner.invoke(
+        app, ["login", GEOLENS_INSTANCE, "--verify"], input="operator\n"
+    )
+
+    assert _request_paths(fake_geolens) == [
+        urlsplit(GEOLENS_INSTANCE).path + "/auth/login"
+    ]
+    assert result.exit_code == 0, result.output
+    assert "Logged in to" in result.output
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
+    assert (active.kind, active.value) == ("bearer", access_token)
