@@ -950,17 +950,19 @@ them.
 From 1.38 the frontend container refuses to start when `FRONTEND_API_BASE_URL`,
 `FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env` (the container's
 `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) is neither empty nor an
-`http://` or `https://` URL, or, for the first two, a path such as `/api`. Each
-may use only letters, digits and `: / . - _ ~ % @ [ ]`. The log names the
-setting and its value:
+`http://` or `https://` URL, with the scheme in any letter case, or, for the
+first two, a path such as `/api`. Each may use only letters, digits and
+`: / . - _ ~ % @ [ ]`. The log names the setting and its value:
 
 ```bash
 docker compose logs frontend | grep 'ERROR:'
 ```
 
-Percent-encode any other character in a path, drop a query string or
-fragment, and remove quotes or spaces that ended up inside the value. Then run
-`docker compose up -d frontend`.
+In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, percent-encode any
+other character in a path. `PUBLIC_APP_URL` must not hold `%` at all, because
+the API refuses it there: use an address whose path needs no encoding. In all
+three, drop a query string or fragment, and remove quotes or spaces that ended
+up inside the value. Then run `docker compose up -d frontend`.
 
 ## Rollback
 
