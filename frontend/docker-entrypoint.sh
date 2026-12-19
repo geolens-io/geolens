@@ -27,6 +27,8 @@ runtime_url() {
     "") return 0 ;;
     *[!]A-Za-z0-9:/._~%@${_sub}[-]*) ;;
     [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
+    # A browser reads //api as the host api, not a path on this origin.
+    //*) ;;
     /*) if [ "${2:-}" = path ]; then return 0; fi ;;
   esac
   # The value can hold a credential, so it stays out of the log.
