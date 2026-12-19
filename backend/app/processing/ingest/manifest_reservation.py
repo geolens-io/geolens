@@ -8,18 +8,23 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import and_, bindparam, desc, func, not_, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
+from app.platform.extensions import get_processing_port
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
     ACTIVE_STATUSES,
     MANIFEST_STAGE_METADATA_KEY,
+    MANIFEST_UPLOAD_CREDIT_FIELD,
     IngestJob,
     commit_attempted_marker,
 )
@@ -36,6 +41,9 @@ from app.processing.ingest.manifest_schemas import (
     ManifestDataset,
 )
 
+if TYPE_CHECKING:
+    from app.processing.ingest.manifest_sources import ManifestPreparedSource
+
 log = structlog.get_logger()
 
 MANIFEST_STAGE_DOWNLOADING = "downloading"
@@ -46,6 +54,65 @@ RESERVATION_LOST_MESSAGE = (
     "Manifest dataset apply lost its reservation while the source was being "
     "staged; re-apply the manifest."
 )
+
+
+@dataclass
+class ManifestQuotaReservation:
+    """Request-local admission ledger for jobs not yet visible in catalog usage."""
+
+    bytes_admitted: int = 0
+    datasets_admitted: int = 0
+
+    def reserve(self, *, incoming_bytes: int, creates_dataset: bool) -> None:
+        self.bytes_admitted += incoming_bytes
+        if creates_dataset:
+            self.datasets_admitted += 1
+
+    def release(self, *, incoming_bytes: int, creates_dataset: bool) -> None:
+        self.bytes_admitted = max(0, self.bytes_admitted - incoming_bytes)
+        if creates_dataset:
+            self.datasets_admitted = max(0, self.datasets_admitted - 1)
+
+
+@dataclass(frozen=True)
+class ReservedEntry:
+    """A committed reservation plus everything staging it needs afterwards.
+
+    Plain values beyond the job row itself: the session is free to serve
+    another request between the reservation commit and the staging bind.
+    """
+
+    job: IngestJob
+    prepared: ManifestPreparedSource
+    dataset_id: uuid.UUID | None
+    max_size_bytes: int
+    quota_byte_limit: int | None
+
+    @property
+    def creates_dataset(self) -> bool:
+        """An entry with no existing dataset to replace is creating one."""
+        return self.dataset_id is None
+
+
+async def latest_completed_manifest_job(
+    db: AsyncSession, key: str
+) -> tuple[IngestJob, object] | None:
+    Dataset = get_processing_port().get_dataset_orm_class()
+    result = await db.execute(
+        select(IngestJob, Dataset)
+        .options(joinedload(Dataset.record))
+        .join(Dataset, IngestJob.dataset_id == Dataset.id)
+        .where(
+            IngestJob.status == "complete",
+            IngestJob.user_metadata["manifest_key"].astext == key,
+        )
+        .order_by(desc(IngestJob.completed_at), desc(IngestJob.created_at))
+        .limit(1)
+    )
+    row = result.one_or_none()
+    if row is None:
+        return None
+    return row[0], row[1]
 
 
 def downloading_stage_marker() -> dict[str, str]:
@@ -63,6 +130,11 @@ async def lock_manifest_key(db: AsyncSession, key: str) -> None:
         text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
         {"lock_key": f"manifest_apply:{key}"},
     )
+
+
+def upload_credit(key: str, dataset_id: uuid.UUID) -> dict[str, str]:
+    """The manifest target a pending upload can replace."""
+    return {"key": key, "dataset_id": str(dataset_id)}
 
 
 async def claim_upload(
@@ -86,6 +158,10 @@ async def claim_upload(
     door on this upload for good, and starts a fresh attempt: the upload keeps
     its job id, so only the attempt tells this claim from a later one.
     """
+    credit = IngestJob.user_metadata[MANIFEST_UPLOAD_CREDIT_FIELD]
+    eligible = credit.astext.is_(None)
+    if dataset_id is not None:
+        eligible |= credit == upload_credit(metadata["manifest_key"], dataset_id)
     metadata = {**metadata, **commit_attempted_marker()}
     values: dict[str, object] = {
         "user_metadata": func.coalesce(
@@ -108,6 +184,7 @@ async def claim_upload(
             IngestJob.created_by == owner,
             IngestJob.file_path == file_path,
             unclaimed_upload(),
+            eligible,
             # Not one the stale sweep could settle now, which the read checked
             # before the hash and the key-lock wait.
             not_(

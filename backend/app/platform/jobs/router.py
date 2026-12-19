@@ -45,6 +45,8 @@ from app.platform.jobs.models import (
     DATABASE_SOURCE_METADATA_KEY,
     EMBEDDING_BACKFILL_METADATA_KEY,
     FAN_OUT_INTERRUPTED_METADATA_KEY,
+    MANIFEST_UPLOAD_CREDIT_FIELD,
+    MANIFEST_UPLOAD_ONLY,
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
     TERMINAL_STATUSES,
@@ -605,6 +607,7 @@ _UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
         "Manifest imports cannot be replayed here. Apply the manifest again, "
         "which is what serializes work on its own keys.",
     ),
+    (MANIFEST_UPLOAD_CREDIT_FIELD, MANIFEST_UPLOAD_ONLY),
     # file_path is a download destination the worker never
     # finished. A truncated CSV or GeoJSON still parses, so replaying it would
     # import an incomplete dataset as a complete one.

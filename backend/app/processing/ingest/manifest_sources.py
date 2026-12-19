@@ -26,6 +26,7 @@ from app.core.db.session import release_connection
 from app.platform.jobs.models import (
     DATABASE_SOURCE_METADATA_KEY,
     MANIFEST_FINGERPRINT_METADATA_KEY,
+    MANIFEST_UPLOAD_CREDIT_FIELD,
     IngestJob,
 )
 from app.platform.jobs.sweep import (
@@ -82,6 +83,7 @@ class ManifestUpload:
     attempt_id: uuid.UUID | None
     file_path: str
     size_bytes: int
+    credit: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -493,13 +495,18 @@ async def prepare_manifest_source(
     if not claimable:
         return prepared
 
+    credit = metadata.get(MANIFEST_UPLOAD_CREDIT_FIELD)
+    if credit is not None and (
+        credit["key"] != dataset.key or source.type != "raster_cog"
+    ):
+        raise ManifestSourceError(UPLOAD_SOURCE_UNAVAILABLE)
     file_path, attempt_id = job.file_path, job.attempt_id
     # The file may be a large object in S3; no pooled connection waits on it.
     await release_connection(db)
     size_bytes = await _verify_upload_checksum(file_path, source.checksum or "")
     return replace(
         prepared,
-        upload=ManifestUpload(job_id, attempt_id, file_path, size_bytes),
+        upload=ManifestUpload(job_id, attempt_id, file_path, size_bytes, credit),
     )
 
 

@@ -153,7 +153,16 @@ def upload_local_sources(
     for number, upload in enumerate(uploads, start=1):
         if on_progress is not None:
             on_progress(number, len(uploads), upload.path)
-        response = call_sdk(_publish.upload_file, client=client, path=upload.path)
+        dataset = staged["datasets"][upload.dataset_index]
+        source = dataset["sources"][upload.source_index]
+        upload_options = (
+            {"manifest_dataset_key": dataset["key"]}
+            if source["type"] == "raster_cog"
+            else {}
+        )
+        response = call_sdk(
+            _publish.upload_file, client=client, path=upload.path, **upload_options
+        )
         try:
             parsed = unwrap(response, expected=_publish.UPLOAD_OK_STATUS)
         except typer.Exit as exc:
@@ -171,13 +180,10 @@ def upload_local_sources(
             raise ManifestUploadError(
                 f"Upload of {upload.path} did not return a job_id.", exit_code=1
             )
-        source = staged["datasets"][upload.dataset_index]["sources"][
-            upload.source_index
-        ]
         source["uri"] = f"upload:{job_id}"
         source["checksum"] = upload.checksum
         created.append(UUID(str(job_id)))
-        owners[created[-1]] = str(staged["datasets"][upload.dataset_index].get("key"))
+        owners[created[-1]] = str(dataset.get("key"))
     return staged
 
 

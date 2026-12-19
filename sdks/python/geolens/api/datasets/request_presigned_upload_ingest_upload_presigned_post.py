@@ -4,23 +4,37 @@ from typing import Any
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.presigned_upload_request import PresignedUploadRequest
 from ...models.presigned_upload_response import PresignedUploadResponse
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 
 
 def _get_kwargs(
     *,
     body: PresignedUploadRequest,
+    manifest_dataset_key: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_manifest_dataset_key: None | str | Unset
+    if isinstance(manifest_dataset_key, Unset):
+        json_manifest_dataset_key = UNSET
+    else:
+        json_manifest_dataset_key = manifest_dataset_key
+    params["manifest_dataset_key"] = json_manifest_dataset_key
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/ingest/upload/presigned",
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -115,12 +129,15 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: PresignedUploadRequest,
+    manifest_dataset_key: None | str | Unset = UNSET,
 ) -> Response[PresignedUploadResponse | ProblemDetail]:
     """Request a presigned upload
 
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
+        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
+            the upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -133,6 +150,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        manifest_dataset_key=manifest_dataset_key,
     )
 
     response = client.get_httpx_client().request(
@@ -146,12 +164,15 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: PresignedUploadRequest,
+    manifest_dataset_key: None | str | Unset = UNSET,
 ) -> PresignedUploadResponse | ProblemDetail | None:
     """Request a presigned upload
 
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
+        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
+            the upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -165,6 +186,7 @@ def sync(
     return sync_detailed(
         client=client,
         body=body,
+        manifest_dataset_key=manifest_dataset_key,
     ).parsed
 
 
@@ -172,12 +194,15 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: PresignedUploadRequest,
+    manifest_dataset_key: None | str | Unset = UNSET,
 ) -> Response[PresignedUploadResponse | ProblemDetail]:
     """Request a presigned upload
 
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
+        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
+            the upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -190,6 +215,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         body=body,
+        manifest_dataset_key=manifest_dataset_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -201,12 +227,15 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: PresignedUploadRequest,
+    manifest_dataset_key: None | str | Unset = UNSET,
 ) -> PresignedUploadResponse | ProblemDetail | None:
     """Request a presigned upload
 
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
+        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
+            the upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -221,5 +250,6 @@ async def asyncio(
         await asyncio_detailed(
             client=client,
             body=body,
+            manifest_dataset_key=manifest_dataset_key,
         )
     ).parsed

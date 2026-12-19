@@ -8,12 +8,14 @@ from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, select, update
 
+from app.core.config import settings
 from app.modules.auth.models import Role, User, UserRole
 from app.modules.catalog.datasets.domain.models import Record
-from app.processing.ingest import manifest_service
 from app.modules.quota.schemas import UserQuotaUsage
+from app.platform.jobs.models import IngestJob
+from app.processing.ingest import manifest_service
 from app.processing.ingest.manifest_service import MANIFEST_KEY_NOT_OWNED
 from tests.test_manifest_raster_replace import (
     _admin,
@@ -27,7 +29,13 @@ from tests.test_manifest_raster_replace import (
     _request,
     _resurveyed,
 )
-from tests.test_raster_replace_1221 import _make_live_raster, _purge
+from tests.test_raster_replace_1221 import (
+    _drop_owner,
+    _make_live_raster,
+    _make_owner,
+    _purge,
+    _set_counted_data_bytes as _counted,
+)
 from tests.test_raster_replace_1221 import raster_storage as raster_storage
 
 pytestmark = pytest.mark.anyio
@@ -48,18 +56,6 @@ def _at_the_cap():
         yield
 
 
-async def _counted(session, dataset_id: uuid.UUID, size_bytes: int) -> None:
-    """Give ``dataset_id`` the counted ``data`` row a published raster carries."""
-    await session.execute(
-        text(
-            "INSERT INTO catalog.dataset_assets (dataset_id, key, href, size_bytes) "
-            "VALUES (:id, 'data', 'x', :size)"
-        ),
-        {"id": dataset_id, "size": size_bytes},
-    )
-    await session.commit()
-
-
 async def _source(session, published, user: User, version: str) -> str:
     """The entry's source: a staged path in version 1, the caller's upload in 2."""
     if version == "1":
@@ -70,6 +66,244 @@ async def _source(session, published, user: User, version: str) -> str:
 async def _drop_upload(session, source: str) -> None:
     if source.startswith("upload:"):
         await _delete_job(session, uuid.UUID(source.removeprefix("upload:")))
+
+
+@pytest.fixture
+async def published_raster(client, test_db_session, raster_storage):
+    owner = await _admin(test_db_session)
+    published = await _published(test_db_session, raster_storage, owner)
+    await _counted(
+        test_db_session, published.dataset_id, published.staged.stat().st_size
+    )
+    try:
+        yield published
+    finally:
+        await _cleanup(test_db_session, published)
+
+
+def _use_presigned(monkeypatch, storage):
+    monkeypatch.setattr(settings, "storage_provider", "s3")
+    monkeypatch.setattr("app.processing.ingest.router.get_storage", lambda: storage)
+    monkeypatch.setattr(
+        storage, "generate_presigned_put_url", lambda *args: "https://s3.invalid/put"
+    )
+    return storage
+
+
+async def _upload(client, headers, published, *, storage=None, key=None):
+    content = published.staged.read_bytes()
+    params = {"manifest_dataset_key": key} if key is not None else {}
+    if storage is None:
+        return await client.post(
+            "/ingest/upload",
+            headers=headers,
+            params=params,
+            files={"file": ("dem.tif", content, "image/tiff")},
+        )
+    response = await client.post(
+        "/ingest/upload/presigned",
+        headers=headers,
+        params=params,
+        json={
+            "filename": "dem.tif",
+            "file_size": len(content),
+            "content_type": "image/tiff",
+        },
+    )
+    if response.status_code == 201:
+        await storage.put(response.json()["s3_key"], content)
+    return response
+
+
+async def _credited_upload(client, headers, published, storage=None):
+    with _at_the_cap():
+        response = await _upload(
+            client, headers, published, storage=storage, key=published.key
+        )
+    assert response.status_code == 201, response.text
+    return uuid.UUID(response.json()["job_id"])
+
+
+async def _complete(client, headers, job_id):
+    return await client.post(
+        f"/ingest/upload/presigned/{job_id}/complete", headers=headers, json={}
+    )
+
+
+async def _apply_upload(session, published, job_id, *, key=None, dry_run=False):
+    entry = _entry(key or published.key, f"upload:{job_id}", _resurveyed(published))
+    return await _apply(
+        session, _request(entry, version="2", dry_run=dry_run), await _admin(session)
+    )
+
+
+@pytest.mark.parametrize("presigned", [False, True])
+async def test_upload_and_apply_replace_at_the_cap(
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    raster_storage,
+    monkeypatch,
+    presigned,
+):
+    storage = _use_presigned(monkeypatch, raster_storage) if presigned else None
+    with _at_the_cap():
+        for key in (None, f"new-{published_raster.key}"):
+            refused = await _upload(
+                client, admin_auth_header, published_raster, storage=storage, key=key
+            )
+            assert refused.status_code == 413
+        job_id = await _credited_upload(
+            client, admin_auth_header, published_raster, storage
+        )
+        if presigned:
+            completed = await _complete(client, admin_auth_header, job_id)
+            assert completed.status_code == 200, completed.text
+        preview, defer = await _apply_upload(
+            test_db_session, published_raster, job_id, dry_run=True
+        )
+        assert preview.action == "update", preview
+        defer.assert_not_awaited()
+        result, defer = await _apply_upload(test_db_session, published_raster, job_id)
+        assert (result.action, result.dataset_id, result.job_id) == (
+            "update",
+            published_raster.dataset_id,
+            job_id,
+        ), result
+        defer.assert_awaited_once()
+
+
+@pytest.mark.parametrize("presigned", [False, True])
+async def test_credited_upload_rechecks_bytes_before_accepting_the_file(
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    raster_storage,
+    monkeypatch,
+    presigned,
+):
+    storage = _use_presigned(monkeypatch, raster_storage) if presigned else None
+    job_id = await _credited_upload(
+        client, admin_auth_header, published_raster, storage
+    )
+    try:
+        size = published_raster.staged.stat().st_size
+        await _counted(test_db_session, published_raster.dataset_id, size - 1)
+        with _at_the_cap():
+            if presigned:
+                complete = await _complete(client, admin_auth_header, job_id)
+                assert complete.status_code == 413
+            else:
+                for dry_run in (True, False):
+                    result, defer = await _apply_upload(
+                        test_db_session, published_raster, job_id, dry_run=dry_run
+                    )
+                    assert result.action == "error", result
+                    assert "Storage quota exceeded" in result.message
+                    defer.assert_not_awaited()
+        job = await test_db_session.get(IngestJob, job_id, populate_existing=True)
+        assert job.status == "pending" and job.dataset_id is None
+    finally:
+        await _delete_job(test_db_session, job_id)
+
+
+async def test_presigned_credit_requires_the_owner_even_for_an_admin(
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    raster_storage,
+    monkeypatch,
+):
+    storage = _use_presigned(monkeypatch, raster_storage)
+    job_id = await _credited_upload(
+        client, admin_auth_header, published_raster, storage
+    )
+    other_id = await _make_owner(test_db_session)
+    try:
+        await test_db_session.execute(
+            update(Record)
+            .where(Record.id == published_raster.record_id)
+            .values(created_by=other_id)
+        )
+        await test_db_session.commit()
+        with _at_the_cap():
+            refused = await _upload(
+                client, admin_auth_header, published_raster, key=published_raster.key
+            )
+            assert refused.status_code == 413
+        complete = await _complete(client, admin_auth_header, job_id)
+        assert complete.status_code == 409
+        job = await test_db_session.get(IngestJob, job_id)
+        assert not await storage.exists(job.user_metadata["s3_key"])
+    finally:
+        await _delete_job(test_db_session, job_id)
+        await _drop_owner(test_db_session, other_id)
+
+
+async def test_credited_upload_is_bound_but_can_be_cancelled(
+    client, admin_auth_header, test_db_session, published_raster, raster_storage
+):
+    job_id = await _credited_upload(client, admin_auth_header, published_raster)
+    for path, body in (
+        ("commit", {"title": "New"}),
+        ("commit-fan-out", {"layers": [{"layer_name": "elevation"}]}),
+    ):
+        response = await client.post(
+            f"/ingest/{path}/{job_id}", headers=admin_auth_header, json=body
+        )
+        assert response.status_code == 400
+    other = await _published(
+        test_db_session, raster_storage, await _admin(test_db_session)
+    )
+    try:
+        # First another key for the same dataset, then this key on another dataset.
+        for key, target in (
+            (other.key, published_raster.dataset_id),
+            (published_raster.key, other.dataset_id),
+        ):
+            await test_db_session.execute(
+                update(IngestJob)
+                .where(IngestJob.user_metadata["manifest_key"].astext == key)
+                .values(dataset_id=target)
+            )
+            await test_db_session.commit()
+            for dry_run in (True, False):
+                result, defer = await _apply_upload(
+                    test_db_session, published_raster, job_id, key=key, dry_run=dry_run
+                )
+                assert result.action == "error", result
+                defer.assert_not_awaited()
+        cancelled = await client.post(
+            f"/jobs/{job_id}/cancel-upload", headers=admin_auth_header
+        )
+        assert cancelled.status_code == 200, cancelled.text
+    finally:
+        await _cleanup(test_db_session, other)
+        await _delete_job(test_db_session, job_id)
+
+
+async def test_failed_credited_upload_cannot_retry_as_a_create(
+    client, admin_auth_header, test_db_session, published_raster
+):
+    job_id = await _credited_upload(client, admin_auth_header, published_raster)
+    try:
+        await test_db_session.execute(
+            update(IngestJob).where(IngestJob.id == job_id).values(status="failed")
+        )
+        await test_db_session.commit()
+        with patch(
+            "app.platform.jobs.router.queue_ingest_job", new=AsyncMock()
+        ) as queue:
+            retry = await client.post(
+                f"/jobs/{job_id}/retry", headers=admin_auth_header
+            )
+        assert retry.status_code == 400
+        queue.assert_not_awaited()
+    finally:
+        await _delete_job(test_db_session, job_id)
 
 
 @pytest.mark.parametrize("version", ["1", "2"])

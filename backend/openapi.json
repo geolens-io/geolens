@@ -58124,8 +58124,32 @@
     },
     "/ingest/upload": {
       "post": {
-        "description": "Upload a geospatial file for staging.\n\nValidates the file extension, creates an ingest job, and saves the file\nto staging. Does NOT auto-queue ingestion -- use preview then commit.",
+        "description": "Upload a geospatial file for staging.\n\nPreview and commit to import a new dataset. If the upload receives byte\ncredit for replacing a raster, only its manifest entry can claim it.",
         "operationId": "upload_file_ingest_upload_post",
+        "parameters": [
+          {
+            "description": "Manifest key of the raster to credit against the upload.",
+            "in": "query",
+            "name": "manifest_dataset_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Stable dataset identity key used for idempotent apply operations.",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Manifest key of the raster to credit against the upload.",
+              "title": "Manifest Dataset Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -58410,6 +58434,30 @@
       "post": {
         "description": "Request presigned URL(s) for direct-to-S3 file upload.",
         "operationId": "request_presigned_upload_ingest_upload_presigned_post",
+        "parameters": [
+          {
+            "description": "Manifest key of the raster to credit against the upload.",
+            "in": "query",
+            "name": "manifest_dataset_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "Stable dataset identity key used for idempotent apply operations.",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Manifest key of the raster to credit against the upload.",
+              "title": "Manifest Dataset Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

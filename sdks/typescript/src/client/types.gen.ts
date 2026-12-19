@@ -28981,7 +28981,14 @@ export type BulkRegisterTablesIngestRegisterBulkPostResponse = BulkRegisterTable
 export type UploadFileIngestUploadPostData = {
     body: BodyUploadFileIngestUploadPost;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Manifest Dataset Key
+         *
+         * Manifest key of the raster to credit against the upload.
+         */
+        manifest_dataset_key?: string | null;
+    };
     url: '/ingest/upload';
 };
 
@@ -29099,7 +29106,14 @@ export type GetUploadConfigIngestUploadConfigGetResponse = GetUploadConfigIngest
 export type RequestPresignedUploadIngestUploadPresignedPostData = {
     body: PresignedUploadRequest;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Manifest Dataset Key
+         *
+         * Manifest key of the raster to credit against the upload.
+         */
+        manifest_dataset_key?: string | null;
+    };
     url: '/ingest/upload/presigned';
 };
 

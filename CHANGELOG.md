@@ -198,6 +198,12 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- `geolens apply` can replace a raster from a local file when its owner is at
+  the storage limit. For a version 2 manifest, the CLI sends the dataset key
+  with the upload. The two upload endpoints accept it as the optional query
+  parameter `manifest_dataset_key`. An upload that receives credit for the
+  existing raster can only replace that raster through the manifest.
+  The file size limit and the storage check on the converted raster still apply.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

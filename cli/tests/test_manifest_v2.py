@@ -198,6 +198,72 @@ def test_dry_run_uploads_too(
     assert sdk.client.httpx_client.calls[0]["json"]["dry_run"] is True
 
 
+@pytest.mark.parametrize(
+    ("source_type", "uri", "dry_run", "upload_query"),
+    [
+        ("raster_cog", "terrain.tif", False, {"manifest_dataset_key": "survey.dem"}),
+        ("raster_cog", "terrain.tif", True, {"manifest_dataset_key": "survey.dem"}),
+        ("vector", "roads.geojson", False, {}),
+        ("raster_cog", "s3://archive/terrain.tif", False, None),
+    ],
+)
+def test_apply_upload_query(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, source_type, uri, dry_run, upload_query
+) -> None:
+    import httpx
+    from geolens_cli._sdk_helpers import make_client
+
+    sdk = make_client("https://geo.example/api")
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    document = _v2_document()
+    dataset = document["datasets"][0]
+    dataset["key"] = "survey.dem"
+    source = {"type": source_type, "uri": uri}
+    dataset["sources"] = [source]
+    (tmp_path / "terrain.tif").write_bytes(b"raster sample")
+    path = _write_manifest(tmp_path, document)
+    requests = []
+
+    def serve(request):
+        requests.append(request)
+        if request.url.path == "/api/ingest/upload":
+            return httpx.Response(
+                201, json={"job_id": str(JOB_ID), "message": "Staged"}
+            )
+        if request.url.path == "/api/ingest/manifest/apply":
+            return httpx.Response(
+                200,
+                json=_response(dry_run=dry_run, results=[_entry(dataset_key="survey.dem")]),
+            )
+        assert request.url.path == f"/api/jobs/{JOB_ID}/cancel-upload"
+        return httpx.Response(200, json={"id": str(JOB_ID), "status": "cancelled"})
+
+    args = ["apply", "--dry-run"] if dry_run else ["apply"]
+    with httpx.Client(
+        base_url="https://geo.example/api", transport=httpx.MockTransport(serve)
+    ) as transport:
+        sdk.client.set_httpx_client(transport)
+        result = runner.invoke(app, [*args, str(path)])
+
+    assert result.exit_code == 0, result.output
+    if upload_query is not None:
+        upload = requests.pop(0)
+        assert upload.url.path == "/api/ingest/upload"
+        assert dict(upload.url.params) == upload_query
+        assert b"manifest_dataset_key" not in upload.content
+        checksum = hashlib.sha256((tmp_path / uri).read_bytes()).hexdigest()
+        source = {**source, "uri": f"upload:{JOB_ID}", "checksum": f"sha256:{checksum}"}
+    apply = requests.pop(0)
+    assert apply.url.path == "/api/ingest/manifest/apply"
+    assert not apply.url.query
+    body = json.loads(apply.content)
+    assert body["dry_run"] is dry_run
+    assert body["datasets"] == [{**dataset, "sources": [source]}]
+    assert [request.url.path for request in requests] == (
+        [f"/api/jobs/{JOB_ID}/cancel-upload"] if dry_run else []
+    )
+
+
 def test_missing_source_file_stops_before_any_upload_or_request(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
 ) -> None:

@@ -4102,8 +4102,8 @@ export const bulkRegisterTablesIngestRegisterBulkPost = <ThrowOnError extends bo
  *
  * Upload a geospatial file for staging.
  *
- * Validates the file extension, creates an ingest job, and saves the file
- * to staging. Does NOT auto-queue ingestion -- use preview then commit.
+ * Preview and commit to import a new dataset. If the upload receives byte
+ * credit for replacing a raster, only its manifest entry can claim it.
  */
 export const uploadFileIngestUploadPost = <ThrowOnError extends boolean = false>(options: Options<UploadFileIngestUploadPostData, ThrowOnError>): RequestResult<UploadFileIngestUploadPostResponses, UploadFileIngestUploadPostErrors, ThrowOnError> => (options.client ?? client).post<UploadFileIngestUploadPostResponses, UploadFileIngestUploadPostErrors, ThrowOnError>({
     ...formDataBodySerializer,
