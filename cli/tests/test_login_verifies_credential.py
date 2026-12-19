@@ -170,20 +170,38 @@ def test_an_unreachable_server_leaves_the_existing_login_untouched(
     assert "Traceback" not in result.output
 
 
-@credential
-@output_mode
-@pytest.mark.parametrize("status", [401, 404, 200])
-def test_a_reply_that_is_not_json_leaves_the_existing_login_untouched(
-    runner, fake_geolens, mock_keyring, option, json_mode, status
-):
-    # A mistyped instance URL reaches a site that answers with its own HTML page.
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
-    fake_geolens.routes[ME] = httpx.Response(
+def _html_page(status):
+    return lambda _seen: httpx.Response(
         status,
         text="<html><body>Not GeoLens</body></html>",
         headers={"content-type": "text/html"},
     )
+
+
+# Answers a mistyped instance URL can get from a site or service that is not GeoLens.
+FOREIGN_REPLIES = {
+    "html-401": _html_page(401),
+    "html-404": _html_page(404),
+    "html-200": _html_page(200),
+    "json-404-framework-default": (404, {"detail": "Not Found"}),
+    "json-403-framework-default": (403, {"detail": "Not authenticated"}),
+    "json-401-gateway": (401, {"message": "Unauthorized"}),
+    "json-200-other-shape": (200, {"ok": True}),
+    "json-200-number": (200, 5),
+}
+
+
+@credential
+@output_mode
+@pytest.mark.parametrize(
+    "reply", list(FOREIGN_REPLIES.values()), ids=list(FOREIGN_REPLIES)
+)
+def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
+    runner, fake_geolens, mock_keyring, option, json_mode, reply
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = reply
     secret = secrets.token_urlsafe(24)
 
     result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
