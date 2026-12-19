@@ -373,3 +373,29 @@ def test_an_invalid_login_is_refused_before_any_request(
     assert result.exit_code == exit_code, result.output
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
+
+
+# Characters a pasted secret picks up; an HTTP header can carry none of them.
+NOT_ASCII = {"accented": "\u00e9", "no-break-space": "\u00a0", "curly-quote": "\u201d"}
+
+
+@credential
+@source
+@pytest.mark.parametrize("character", list(NOT_ASCII.values()), ids=list(NOT_ASCII))
+def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
+    runner, fake_geolens, mock_keyring, option, from_stdin, character
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = USER
+    ascii_part = secrets.token_urlsafe(24)
+    secret = ascii_part[:12] + character + ascii_part[12:]
+
+    result = _login(runner, option, secret, from_stdin=from_stdin)
+
+    assert fake_geolens.seen == [], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert "ASCII" in result.output
+    assert _stored_state(mock_keyring) == before
+    assert secret not in result.output
