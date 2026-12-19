@@ -457,11 +457,18 @@ _REFUSED_URL_CHARS = [
     *" \t\n\x01\x7f",
     "\u00e9",
 ]
-# The shipped defaults and examples, the root path for the two base URLs, and
-# every PUBLIC_APP_URL shape the API and the SPA accept.
+_ALPHANUMERIC = string.ascii_letters + string.digits
+# The shipped defaults and examples, the root path and a path of every letter
+# and digit for the two base URLs, and every PUBLIC_APP_URL shape the API and
+# the SPA accept.
 _DOCUMENTED_URLS = {
-    "API_BASE_URL": ["/api", "/", "https://api.example.com"],
-    "TILE_BASE_URL": ["/api", "/", "https://tiles.example.com"],
+    "API_BASE_URL": ["/api", "/", f"/{_ALPHANUMERIC}", "https://api.example.com"],
+    "TILE_BASE_URL": [
+        "/api",
+        "/",
+        f"/{_ALPHANUMERIC}",
+        "https://tiles.example.com",
+    ],
     "PUBLIC_APP_URL": [
         "http://localhost:8080",
         *json.loads(FRONTEND_PUBLIC_APP_URL_SHAPES.read_text())["valid"],
@@ -520,6 +527,7 @@ def _expected_runtime_config(env):
                 "http://localhost:8000",
                 "HTTPS://maps.example.com",
                 "HTTP://maps.example.com",
+                f"https://maps.example.com/{_ALPHANUMERIC}",
                 *(
                     f"https://maps.example.com/a{char}b"
                     for char in _ACCEPTED_URL_PUNCTUATION
