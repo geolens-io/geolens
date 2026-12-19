@@ -511,7 +511,7 @@ def _expected_runtime_config(env):
                 "https://maps.example.com:8443/sub/path/",
                 "http://localhost:8000",
                 "HTTPS://maps.example.com",
-                "Http://maps.example.com",
+                "HTTP://maps.example.com",
                 *(
                     f"https://maps.example.com/a{char}b"
                     for char in _ACCEPTED_URL_PUNCTUATION
@@ -559,6 +559,9 @@ def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
                 "ftp://maps.example.com",
                 "httpx://maps.example.com",
                 "https:/maps.example.com",
+                "http://",
+                "http:/maps.example.com",
+                "httpss://maps.example.com",
                 "javascript:void",
                 "https://",
             )
