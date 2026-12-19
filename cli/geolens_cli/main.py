@@ -48,7 +48,6 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
-    _report_error,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
@@ -909,7 +908,7 @@ def _read_secret_from_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
-def _verify_credential(instance: str, **credential: str) -> None:
+def _verify_credential(output: Any, instance: str, **credential: str) -> None:
     """Exit non-zero unless ``/auth/me`` on ``instance`` accepts ``credential``.
 
     ``credential`` is one ``make_client()`` keyword (``bearer_token=`` or
@@ -917,16 +916,19 @@ def _verify_credential(instance: str, **credential: str) -> None:
     plain ``call_sdk()``: a refresh-retry would spend the stored login's
     refresh token on a credential that may be about to be rejected.
 
-    A reply whose body is not JSON (a mistyped URL's HTML page) exits
-    ``EXIT_NETWORK``, like any other undecodable reply.
+    A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
+    of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
+    like any other undecodable reply.
     """
     from geolens.api.auth import me_auth_me_get
 
     sdk = make_client(instance, **credential)
+    # The SDK's parser raises these for a body it cannot read as its model. Not
+    # Exception: call_sdk()'s own exits are typer.Exit, a RuntimeError.
     try:
         resp = call_sdk(me_auth_me_get.sync_detailed, client=sdk.client)
-    except ValueError:  # the SDK's JSON decode of the reply body
-        _report_error(
+    except (ValueError, KeyError, TypeError):
+        output.error(
             f"Network error: {instance} did not answer the credential check like a "
             "GeoLens server. Check the instance URL."
         )
@@ -1013,7 +1015,7 @@ def login(
         raise typer.Exit(EXIT_USAGE)
 
     if api_key:
-        _verify_credential(instance, api_key=api_key)
+        _verify_credential(state.output, instance, api_key=api_key)
         # A stale JWT from an earlier login must not outrank the API key this
         # call stores, so replace_credentials() marks the key as the active kind and
         # evicts the other stored credential types for this instance.
@@ -1050,7 +1052,7 @@ def login(
         return
 
     if token:
-        _verify_credential(instance, bearer_token=token)
+        _verify_credential(state.output, instance, bearer_token=token)
         try:
             backend = _auth.replace_credentials(
                 instance, "bearer", token, no_keyring=no_keyring

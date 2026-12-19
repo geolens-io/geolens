@@ -89,7 +89,8 @@ def login_credential_check_passes(monkeypatch):
     before storing it; tests not about that check skip it so they stay
     offline. test_login_verifies_credential.py overrides this fixture."""
     monkeypatch.setattr(
-        "geolens_cli.main._verify_credential", lambda instance, **credential: None
+        "geolens_cli.main._verify_credential",
+        lambda output, instance, **credential: None,
     )
 
 
