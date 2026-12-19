@@ -444,7 +444,7 @@ _OG_IMAGE = 'content="/og-image.png"'
 _RFC3986_URL_PUNCTUATION = "-._~:/?#[]@!$&'()*+,;="
 # The punctuation a runtime URL may hold besides letters and digits: the RFC
 # 3986 set less & (the og:image sed replacement inserts the matched text for
-# it), ? and # (a query or fragment, which the API refuses in PUBLIC_APP_URL
+# it), ? and # (a query or fragment, which the API ignores in PUBLIC_APP_URL
 # and which cuts off every path joined onto a base URL), plus % for
 # percent-encoding. Everything else is refused, among it what ends the
 # JavaScript string in env-config.js, the og:image attribute or the sed
