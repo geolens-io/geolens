@@ -617,6 +617,12 @@ def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
     # A refused value can hold a credential, so the output never depends on it.
     assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
     assert "pw-canary" not in result.stdout + result.stderr
+    listed = {
+        token
+        for token in result.stderr.split()
+        if len(token) == 1 and token in string.punctuation
+    }
+    assert listed == set(_ACCEPTED_URL_PUNCTUATION)
     assert not (runtime / "env-config.js").exists()
     index = runtime / "index.html"
     assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
