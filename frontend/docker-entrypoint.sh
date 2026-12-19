@@ -22,12 +22,12 @@ runtime_url() {
   eval "_value=\${$_name:-}"
   case "$_value" in
     "") return 0 ;;
-    *[!]A-Za-z0-9:/._~%@[-]*) ;;
+    *[!]A-Za-z0-9:/._~%@[!\$\'\(\)*+,\;=-]*) ;;
     [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
     /*) if [ "${2:-}" = path ]; then return 0; fi ;;
   esac
   # The value can hold a credential, so it stays out of the log.
-  echo "ERROR: $_name must be $_shapes, using only letters, digits and : / . - _ ~ % @ [ ]" >&2
+  echo "ERROR: $_name must be $_shapes, using only letters, digits and : / . - _ ~ % @ [ ] ! \$ ' ( ) * + , ; =" >&2
   exit 1
 }
 runtime_url API_BASE_URL path
