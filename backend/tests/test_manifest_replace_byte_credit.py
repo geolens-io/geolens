@@ -311,6 +311,63 @@ async def test_failed_credited_upload_cannot_retry_as_a_create(
         await _delete_job(test_db_session, job_id)
 
 
+@pytest.mark.parametrize("presigned", [False, True])
+async def test_an_upload_finished_after_the_same_replacement_queues_at_capacity(
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    raster_storage,
+    monkeypatch,
+    presigned,
+):
+    storage = _use_presigned(monkeypatch, raster_storage) if presigned else None
+    first = await _credited_upload(client, admin_auth_header, published_raster, storage)
+    again = None
+    try:
+        with _at_the_cap():
+            if presigned:
+                again = await _credited_upload(
+                    client, admin_auth_header, published_raster, storage
+                )
+                completed = await _complete(client, admin_auth_header, first)
+                assert completed.status_code == 200, completed.text
+            queued, defer = await _apply_upload(
+                test_db_session, published_raster, first
+            )
+            assert queued.action == "update", queued
+            defer.assert_awaited_once()
+
+            ordinary = await _upload(
+                client, admin_auth_header, published_raster, storage=storage
+            )
+            assert ordinary.status_code == 413
+            if presigned:
+                completed = await _complete(client, admin_auth_header, again)
+                assert completed.status_code == 200, completed.text
+            else:
+                again = await _credited_upload(
+                    client, admin_auth_header, published_raster
+                )
+            spare = await _row(test_db_session, again)
+            untouched = (spare.attempt_id, dict(spare.user_metadata))
+            result, defer = await _apply_upload(
+                test_db_session, published_raster, again
+            )
+            assert (result.action, result.job_id, result.dataset_id) == (
+                "skip",
+                first,
+                published_raster.dataset_id,
+            ), result
+            defer.assert_not_awaited()
+            spare = await _row(test_db_session, again)
+            assert (spare.status, spare.dataset_id) == ("pending", None)
+            assert (spare.attempt_id, spare.user_metadata) == untouched
+    finally:
+        if again is not None:
+            await _delete_job(test_db_session, again)
+
+
 async def test_an_identical_credited_upload_skips_only_its_owners_active_replacement(
     client, admin_auth_header, test_db_session, published_raster, raster_storage
 ):
@@ -372,6 +429,11 @@ async def test_an_identical_credited_upload_skips_only_its_owners_active_replace
             MANIFEST_KEY_NOT_OWNED,
         )
         defer.assert_not_awaited()
+        with _at_the_cap():
+            refused = await _upload(
+                client, admin_auth_header, published_raster, key=published_raster.key
+            )
+            assert refused.status_code == 413
         job = await _row(session, again)
         assert (job.status, job.dataset_id) == ("pending", None)
         assert (job.attempt_id, job.user_metadata) == untouched

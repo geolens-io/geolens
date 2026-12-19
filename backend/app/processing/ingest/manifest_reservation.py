@@ -221,6 +221,19 @@ async def latest_in_flight_manifest_job(db: AsyncSession, key: str) -> IngestJob
     return result.scalar_one_or_none()
 
 
+async def active_replacement_dataset(
+    db: AsyncSession, job: IngestJob, owner: uuid.UUID
+) -> object | None:
+    """Resolve the caller's active replacement. The dataset still needs an owner check."""
+    if (
+        job.created_by != owner
+        or job.dataset_id is None
+        or not (job.user_metadata or {}).get("reupload")
+    ):
+        return None
+    return await get_processing_port().get_dataset(db, job.dataset_id)
+
+
 async def held_entry(
     db: AsyncSession,
     entry: ManifestDataset,

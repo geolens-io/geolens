@@ -82,6 +82,7 @@ from app.processing.ingest.manifest_reservation import (
     RESERVATION_LOST_MESSAGE,
     ManifestQuotaReservation as _ManifestQuotaReservation,
     ReservedEntry as _ReservedEntry,
+    active_replacement_dataset,
     latest_completed_manifest_job,
     bind_reservation_to_staged_source,
     downloading_stage_marker,
@@ -557,13 +558,18 @@ async def check_manifest_upload(
 
     A hint grants no rights. A presigned completion already used credit, so
     it must still name the same writable raster, even with room for a create.
+
+    A retry may upload while its first replacement is running. Only apply
+    has the full entry to decide whether it matches the queued job.
     """
     from app.modules.quota.service import check_replacement_quota
 
-    completed = None
-    if await latest_in_flight_manifest_job(db, key) is None:
+    in_flight = await latest_in_flight_manifest_job(db, key)
+    if in_flight is not None:
+        dataset = await active_replacement_dataset(db, in_flight, user.id)
+    else:
         completed = await latest_completed_manifest_job(db, key)
-    dataset = completed[1] if completed else None
+        dataset = completed[1] if completed else None
     try:
         if dataset is None or (
             expected_id is not None and str(dataset.id) != expected_id
@@ -660,13 +666,7 @@ async def _classify_dataset(
     upload = prepared.upload
     if upload is not None and upload.credit is not None:
         if in_flight is not None:
-            if (
-                in_flight.created_by != user.id
-                or in_flight.dataset_id is None
-                or not (in_flight.user_metadata or {}).get("reupload")
-            ):
-                raise ManifestSourceError(UPLOAD_SOURCE_UNAVAILABLE)
-            existing = await get_processing_port().get_dataset(db, in_flight.dataset_id)
+            existing = await active_replacement_dataset(db, in_flight, user.id)
         if existing is None or upload.credit != upload_credit(entry.key, existing.id):
             raise ManifestSourceError(UPLOAD_SOURCE_UNAVAILABLE)
         await _admit_key_dataset(db, existing, user)
