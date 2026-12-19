@@ -908,7 +908,9 @@ def _read_secret_from_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
-def _verify_credential(output: Any, instance: str, **credential: str) -> None:
+def _verify_credential(
+    output: _output.Formatter, instance: str, **credential: str
+) -> None:
     """Exit non-zero unless ``/auth/me`` on ``instance`` accepts ``credential``.
 
     ``credential`` is one ``make_client()`` keyword (``bearer_token=`` or
