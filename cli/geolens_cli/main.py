@@ -908,6 +908,20 @@ def _read_secret_from_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
+def _verify_credential(instance: str, **credential: str) -> None:
+    """Exit non-zero unless ``/auth/me`` on ``instance`` accepts ``credential``.
+
+    ``credential`` is one ``make_client()`` keyword (``bearer_token=`` or
+    ``api_key=``). The check uses a client holding only that credential and
+    plain ``call_sdk()``: a refresh-retry would spend the stored login's
+    refresh token on a credential that may be about to be rejected.
+    """
+    from geolens.api.auth import me_auth_me_get
+
+    sdk = make_client(instance, **credential)
+    unwrap(call_sdk(me_auth_me_get.sync_detailed, client=sdk.client), expected=200)
+
+
 @app.command()
 def login(
     ctx: typer.Context,
@@ -919,7 +933,7 @@ def login(
         typer.Option(
             "--token",
             help=(
-                "Skip prompt; store this JWT directly. "
+                "Skip prompt; check this JWT with the server, then store it. "
                 "Pass '-' to read from stdin (e.g. echo $TOKEN | geolens login <url> --token -). "
                 "Prefer the GEOLENS_TOKEN env var for non-interactive use."
             ),
@@ -929,7 +943,10 @@ def login(
         Optional[str],
         typer.Option(
             "--api-key",
-            help=("Skip prompt; store as API key. Pass '-' to read from stdin."),
+            help=(
+                "Skip prompt; check this API key with the server, then store it. "
+                "Pass '-' to read from stdin."
+            ),
         ),
     ] = None,
     no_keyring: Annotated[
@@ -984,6 +1001,7 @@ def login(
         raise typer.Exit(EXIT_USAGE)
 
     if api_key:
+        _verify_credential(instance, api_key=api_key)
         # A stale JWT from an earlier login must not outrank the API key this
         # call stores, so replace_credentials() marks the key as the active kind and
         # evicts the other stored credential types for this instance.
@@ -1020,6 +1038,7 @@ def login(
         return
 
     if token:
+        _verify_credential(instance, bearer_token=token)
         try:
             backend = _auth.replace_credentials(
                 instance, "bearer", token, no_keyring=no_keyring

@@ -38,6 +38,11 @@ source = pytest.mark.parametrize("from_stdin", [False, True], ids=["argv", "stdi
 output_mode = pytest.mark.parametrize("json_mode", [False, True], ids=["human", "json"])
 
 
+@pytest.fixture
+def login_credential_check_passes():
+    """Overrides conftest's fixture of this name: these tests run the real check."""
+
+
 def _seed_existing_login(mock_keyring) -> str:
     """Store an earlier bearer login for the instance and return its token."""
     old = secrets.token_urlsafe(24)
