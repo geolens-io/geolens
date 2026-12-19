@@ -5,6 +5,7 @@ before storing it, and leaves the existing login alone when the check fails."""
 from __future__ import annotations
 
 import secrets
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from geolens_cli.main import app
 from .conftest import GEOLENS_INSTANCE
 
 ME = "GET /auth/me/"
+ME_PATH = urlsplit(GEOLENS_INSTANCE).path + "/auth/me/"
 USER = {
     "id": "00000000-0000-4000-8000-000000000001",
     "username": "operator",
@@ -43,13 +45,16 @@ def login_credential_check_passes():
     """Overrides conftest's fixture of this name: these tests run the real check."""
 
 
-def _seed_existing_login(mock_keyring) -> str:
-    """Store an earlier bearer login for the instance and return its token."""
-    old = secrets.token_urlsafe(24)
-    _auth.replace_credentials(GEOLENS_INSTANCE, "bearer", old)
+def _seed_existing_login(mock_keyring) -> None:
+    """Store an earlier password login: a bearer and its refresh token."""
+    _auth.replace_credentials(
+        GEOLENS_INSTANCE,
+        "bearer",
+        secrets.token_urlsafe(24),
+        refresh_token=secrets.token_urlsafe(24),
+    )
     _config.write_default_instance(GEOLENS_INSTANCE, username="earlier-user")
     assert mock_keyring, "the seeded login should be in the keyring"
-    return old
 
 
 def _stored_state(mock_keyring) -> tuple:
@@ -69,8 +74,8 @@ def _login(runner, option, secret, *, from_stdin, json_mode=False):
     return runner.invoke(app, args, input=f"{secret}\n" if from_stdin else None)
 
 
-def _me_requests(fake_geolens):
-    return [seen for seen in fake_geolens.seen if seen.url.endswith("/auth/me/")]
+def _request_paths(fake_geolens):
+    return [urlsplit(seen.url).path for seen in fake_geolens.seen]
 
 
 @credential
@@ -100,7 +105,8 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
 
     result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
 
-    assert len(_me_requests(fake_geolens)) == 1, result.output
+    # A refresh request would spend the earlier login's refresh token.
+    assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert result.exit_code == exit_code, result.output
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
@@ -134,7 +140,7 @@ def test_an_unreachable_server_leaves_the_existing_login_untouched(
 
     result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
 
-    assert len(_me_requests(fake_geolens)) == 1, result.output
+    assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert result.exit_code == 4, result.output
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
@@ -173,10 +179,9 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
 
     result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
 
-    me_requests = _me_requests(fake_geolens)
-    assert len(me_requests) == 1, result.output
+    assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert result.exit_code == 0, result.output
-    me = me_requests[0]
+    me = fake_geolens.seen[0]
     if kind == "bearer":
         assert me.headers.get("authorization") == f"Bearer {secret}"
         assert "x-api-key" not in me.headers
