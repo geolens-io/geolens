@@ -198,6 +198,11 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- When a version 2 publish manifest sets a map's view, GeoLens limits zoom
+  to 22 and pitch to 60 degrees. The dry run and the publish both report
+  warning `A076` with the values that changed. Views kept from an earlier
+  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
+  which saves the view on screen.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
