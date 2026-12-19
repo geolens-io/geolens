@@ -945,6 +945,23 @@ after 2027-02-10 refuses to start with it. An unset value, or one equal to
 Signed tile URLs issued under the old key stop verifying until the page reloads
 them.
 
+## Check the frontend URL settings
+
+From 1.38 the frontend container refuses to start when `FRONTEND_API_BASE_URL`,
+`FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env` (the container's
+`API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) is neither empty nor an
+`http://` or `https://` URL, or, for the first two, a path such as `/api`. Each
+may use only letters, digits and `: / . - _ ~ % @ [ ]`. The log names the
+setting and its value:
+
+```bash
+docker compose logs frontend | grep 'ERROR:'
+```
+
+Percent-encode any other character in a path, drop a query string or
+fragment, and remove quotes or spaces that ended up inside the value. Then run
+`docker compose up -d frontend`.
+
 ## Rollback
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
