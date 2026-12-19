@@ -961,8 +961,8 @@ docker compose logs frontend | grep 'ERROR:'
 ```
 
 In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, percent-encode any
-other character in a path. `PUBLIC_APP_URL` must not hold `%` at all, because
-the API ignores such a value: use an address whose path needs no encoding. In
+other character in a path. For share and embed links to work, choose a
+`PUBLIC_APP_URL` whose path needs no percent-encoding. In
 all three, drop a query string or fragment, and remove double quotes or spaces
 that ended up inside the value. Then run `docker compose up -d frontend`.
 
