@@ -947,11 +947,12 @@ them.
 
 ## Check the frontend URL settings
 
-From 1.38 the frontend container refuses to start when `FRONTEND_API_BASE_URL`,
-`FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env` (the container's
-`API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) is neither empty nor an
-`http://` or `https://` URL, with the scheme in any letter case, or, for the
-first two, a path such as `/api`. Each may use only letters, digits and
+From 1.38 the frontend container refuses to start when one of
+`FRONTEND_API_BASE_URL`, `FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env`
+(the container's `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) is set
+to anything other than an `http://` or `https://` URL (scheme in any letter
+case) or, for the first two, a path such as `/api`. Unset or empty, each works
+as before. Each may use only letters, digits and
 `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`. The log names the setting and what
 it accepts, but not the value, which can hold a password:
 
