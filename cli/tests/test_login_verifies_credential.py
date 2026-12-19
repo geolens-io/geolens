@@ -107,6 +107,16 @@ def _json_or_none(line):
         return None
 
 
+def _assert_only_a_json_error(output, text):
+    """The formatter's --json error object holding ``text``, and nothing else."""
+    errors = [_json_or_none(line) for line in output.splitlines()]
+    assert len(errors) == 1, output
+    assert isinstance(errors[0], dict), output
+    assert errors[0].keys() == {"ok", "error"}
+    assert errors[0]["ok"] is False
+    assert text in errors[0]["error"]
+
+
 def _request_paths(fake_geolens):
     return [urlsplit(seen.url).path for seen in fake_geolens.seen]
 
@@ -255,13 +265,7 @@ def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
     assert result.exit_code == 4, result.output
     assert "instance URL" in result.output
     if json_mode:
-        # The formatter's --json error object, and nothing else on the output.
-        errors = [_json_or_none(line) for line in result.output.splitlines()]
-        assert len(errors) == 1, result.output
-        assert isinstance(errors[0], dict), result.output
-        assert errors[0].keys() == {"ok", "error"}
-        assert errors[0]["ok"] is False
-        assert "instance URL" in errors[0]["error"]
+        _assert_only_a_json_error(result.output, "instance URL")
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
     assert "Traceback" not in result.output
@@ -381,9 +385,10 @@ NOT_ASCII = {"accented": "\u00e9", "no-break-space": "\u00a0", "curly-quote": "\
 
 @credential
 @source
+@output_mode
 @pytest.mark.parametrize("character", list(NOT_ASCII.values()), ids=list(NOT_ASCII))
 def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
-    runner, fake_geolens, mock_keyring, option, from_stdin, character
+    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, character
 ):
     _seed_existing_login(mock_keyring)
     before = _stored_state(mock_keyring)
@@ -391,11 +396,13 @@ def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
     ascii_part = secrets.token_urlsafe(24)
     secret = ascii_part[:12] + character + ascii_part[12:]
 
-    result = _login(runner, option, secret, from_stdin=from_stdin)
+    result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
 
     assert fake_geolens.seen == [], result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
     assert "ASCII" in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output, "ASCII")
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
