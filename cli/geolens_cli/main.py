@@ -949,7 +949,7 @@ def login(
         typer.Option(
             "--token",
             help=(
-                "Skip prompt; check this JWT with the server, then store it. "
+                "Skip prompt; store this JWT directly. "
                 "Pass '-' to read from stdin (e.g. echo $TOKEN | geolens login <url> --token -). "
                 "Prefer the GEOLENS_TOKEN env var for non-interactive use."
             ),
@@ -959,15 +959,23 @@ def login(
         Optional[str],
         typer.Option(
             "--api-key",
-            help=(
-                "Skip prompt; check this API key with the server, then store it. "
-                "Pass '-' to read from stdin."
-            ),
+            help=("Skip prompt; store as API key. Pass '-' to read from stdin."),
         ),
     ] = None,
     no_keyring: Annotated[
         bool,
         typer.Option("--no-keyring", help="Use credentials.toml instead of OS keyring"),
+    ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify",
+            help=(
+                "Check a --token or --api-key credential with the server's /auth/me "
+                "before storing it. Without it the credential is stored without "
+                "contacting the server."
+            ),
+        ),
     ] = False,
 ) -> None:
     """Log in to a GeoLens instance and store credentials.
@@ -1015,16 +1023,18 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
-    # The secret is sent in an HTTP header, which carries ASCII only.
-    if token is not None and not token.isascii():
-        state.output.error("--token must contain only ASCII characters")
-        raise typer.Exit(EXIT_USAGE)
-    if api_key is not None and not api_key.isascii():
-        state.output.error("--api-key must contain only ASCII characters")
-        raise typer.Exit(EXIT_USAGE)
+    if verify:
+        # The check sends the secret in an HTTP header, which carries ASCII only.
+        if token is not None and not token.isascii():
+            state.output.error("--token must contain only ASCII characters")
+            raise typer.Exit(EXIT_USAGE)
+        if api_key is not None and not api_key.isascii():
+            state.output.error("--api-key must contain only ASCII characters")
+            raise typer.Exit(EXIT_USAGE)
 
     if api_key:
-        _verify_credential(state.output, instance, api_key=api_key)
+        if verify:
+            _verify_credential(state.output, instance, api_key=api_key)
         # A stale JWT from an earlier login must not outrank the API key this
         # call stores, so replace_credentials() marks the key as the active kind and
         # evicts the other stored credential types for this instance.
@@ -1061,7 +1071,8 @@ def login(
         return
 
     if token:
-        _verify_credential(state.output, instance, bearer_token=token)
+        if verify:
+            _verify_credential(state.output, instance, bearer_token=token)
         try:
             backend = _auth.replace_credentials(
                 instance, "bearer", token, no_keyring=no_keyring

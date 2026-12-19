@@ -47,11 +47,6 @@ store = pytest.mark.parametrize(
 profile = pytest.mark.parametrize("prior_login", ["seeded", "fresh"])
 
 
-@pytest.fixture
-def login_credential_check_passes():
-    """Overrides conftest's fixture of this name: these tests run the real check."""
-
-
 def _seed_existing_login(mock_keyring) -> None:
     """Store an earlier password login: a bearer and its refresh token."""
     _auth.replace_credentials(

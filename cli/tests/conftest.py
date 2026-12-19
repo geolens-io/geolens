@@ -84,17 +84,6 @@ def arcgis_browser_sign_in(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def login_credential_check_passes(monkeypatch):
-    """`login --token/--api-key` asks the server to accept the credential
-    before storing it; tests not about that check skip it so they stay
-    offline. test_login_verifies_credential.py overrides this fixture."""
-    monkeypatch.setattr(
-        "geolens_cli.main._verify_credential",
-        lambda output, instance, **credential: None,
-    )
-
-
-@pytest.fixture(autouse=True)
 def portal_unchanged_since_inventory(monkeypatch):
     """Cutover finds nothing changed in the portal unless a test says otherwise."""
     monkeypatch.setattr(
