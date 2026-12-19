@@ -645,18 +645,25 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     the bracket expression, where dash reads it as an escape, so the dash
     properties above cannot see one there."""
     line = next(
-        line.strip()
-        for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
-        if line.strip().startswith("_sub=")
+        (
+            line.strip()
+            for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+            if line.strip().startswith("_sub=")
+        ),
+        None,
     )
+    assert line is not None, "frontend/docker-entrypoint.sh no longer sets _sub"
     result = subprocess.run(
         ["sh", "-c", f'{line}\nprintf %s "$_sub"'],
         capture_output=True,
         text=True,
         check=True,
+        timeout=60,
     )
 
-    assert sorted(result.stdout) == sorted("!$'()*+,;=")
+    assert sorted(result.stdout) == sorted(
+        set(_ACCEPTED_URL_PUNCTUATION) - set(":/.-_~%@[]")
+    )
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
