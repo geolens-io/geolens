@@ -249,6 +249,7 @@
         "description": "Das Original von „{{name}}“ ist nicht archiviert. {{reason}} Die Freigabe löscht jetzt nichts und ändert sonst nichts am Datensatz. Sie erlaubt der Bereinigung, die alle fünf Minuten läuft, den Upload dieses Auftrags ab ihrem nächsten Durchlauf zu löschen, und der Aufbewahrungsbereinigung, den Auftrag später zu entfernen. Bereits Archiviertes bleibt beim Datensatz.",
         "mountCheck": "Bevor Sie einen Auftrag freigeben, dessen Upload GeoLens nicht gefunden hat, prüfen Sie, ob das Upload-Staging-Volume eingehängt und lesbar ist. Ein nicht eingehängtes Volume wirkt leer.",
         "confirmPrompt": "Geben Sie zur Bestätigung den Namen des Datensatzes ein:",
+        "confirmIdPrompt": "Geben Sie zur Bestätigung die Datensatz-ID ein:",
         "confirm": "Upload freigeben",
         "releasing": "Wird freigegeben...",
         "readableTitle": "Der Upload ist noch vorhanden",

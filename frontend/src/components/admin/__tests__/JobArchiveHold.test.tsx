@@ -61,9 +61,12 @@ const readableRefusal = refused('upload_readable', {
   token: 'token-1',
 });
 
-async function openRelease(user: ReturnType<typeof userEvent.setup>) {
+async function openRelease(
+  user: ReturnType<typeof userEvent.setup>,
+  prompt = 'Type the dataset name to confirm:',
+) {
   await user.click(screen.getByRole('button', { name: 'Release upload...' }));
-  return screen.getByRole('textbox', { name: 'Type the dataset name to confirm:' });
+  return screen.getByRole('textbox', { name: prompt });
 }
 
 describe('JobArchiveHold', () => {
@@ -198,9 +201,13 @@ describe('JobArchiveHold', () => {
     const user = userEvent.setup();
     render(<JobArchiveHold job={heldJob()} />);
 
-    const input = await openRelease(user);
+    const input = await openRelease(user, 'Type the dataset ID to confirm:');
     const confirm = screen.getByRole('button', { name: 'Release upload' });
+    expect(input).toHaveAttribute('placeholder', 'dataset-1');
     expect(confirm).toBeDisabled();
+    await user.type(input, 'Dataset-1');
+    expect(confirm).toBeDisabled();
+    await user.clear(input);
     await user.type(input, 'dataset-1');
     await user.click(confirm);
 

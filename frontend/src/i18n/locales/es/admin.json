@@ -249,6 +249,7 @@
         "description": "El original de \"{{name}}\" no está archivado. {{reason}} Liberarlo no elimina nada ahora ni cambia nada más del conjunto de datos. Permite que la limpieza, que se ejecuta cada cinco minutos, elimine el archivo subido de este trabajo a partir de su siguiente pasada, y que la purga por retención quite el trabajo más adelante. Lo que ya esté archivado se queda con el conjunto de datos.",
         "mountCheck": "Antes de liberar un trabajo cuyo archivo subido GeoLens no encontró, comprueba que el volumen de preparación de subidas esté montado y se pueda leer. Un volumen sin montar parece vacío.",
         "confirmPrompt": "Escribe el nombre del conjunto de datos para confirmar:",
+        "confirmIdPrompt": "Escribe el ID del conjunto de datos para confirmar:",
         "confirm": "Liberar archivo subido",
         "releasing": "Liberando...",
         "readableTitle": "El archivo subido todavía existe",

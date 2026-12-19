@@ -219,7 +219,8 @@ function ArchiveReleaseDialog({
   const { data: dataset, isError: datasetFailed, refetch } = useDataset(open ? datasetId : '');
   // A text field drops line breaks, so a blank title or one with a line break is confirmed by
   // the dataset's id, as the server asks.
-  const title = dataset ? (dataset.title && !/[\r\n]/.test(dataset.title) ? dataset.title : datasetId) : '';
+  const confirmWithId = dataset != null && (!dataset.title || /[\r\n]/.test(dataset.title));
+  const title = confirmWithId ? datasetId : (dataset?.title ?? '');
   const promptId = `archive-release-prompt-${jobId}`;
 
   useEffect(() => {
@@ -315,7 +316,7 @@ function ArchiveReleaseDialog({
 
         <div className="space-y-2">
           <p id={promptId} className="text-sm font-medium">
-            {t('jobs.archive.release.confirmPrompt')}
+            {t(confirmWithId ? 'jobs.archive.release.confirmIdPrompt' : 'jobs.archive.release.confirmPrompt')}
           </p>
           <Input
             value={confirmName}

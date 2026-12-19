@@ -54,14 +54,15 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
-- An administrator can retry or release, from **Admin > Jobs**, an import whose
-  original GeoLens couldn't archive and kept for review. Retry archives the
-  upload once it is back. Release, after typing the dataset's title, stops
-  keeping the upload, so the cleanup sweeps delete it; it is audited, refused
-  while a retry could still archive the upload, and asks a second time, listing
-  every copy storage can still read, when there is one. A dataset with a blank
-  title is released by typing its id. An upload that changes while its archive is
-  kept is archived again. New routes:
+- In **Admin > Jobs**, administrators can retry or release an upload that
+  GeoLens couldn't archive. Retry archives the original once it's back.
+  Release lets the next cleanup sweep delete the upload. To confirm, enter
+  the dataset title. If the title is empty or spans multiple lines, the
+  dialog asks for the dataset ID instead. GeoLens records the release in
+  the audit log and refuses it while a retry could still archive the upload.
+  If any copies remain readable, the dialog lists them and asks again.
+  GeoLens archives the upload again if it changes during copying.
+  The new routes are
   `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 - `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
   a service copy restored from a version kept before 1.27, as `--as-upload`

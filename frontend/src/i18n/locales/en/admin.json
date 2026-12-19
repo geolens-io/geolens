@@ -249,6 +249,7 @@
         "description": "The original of \"{{name}}\" isn't archived. {{reason}} Releasing deletes nothing now and changes nothing else about the dataset. It lets the cleanup sweep, which runs every five minutes, delete this job's staged upload from its next pass on, and lets the retention purge remove the job later. Anything already archived stays with the dataset.",
         "mountCheck": "Before you release a job whose upload GeoLens didn't find, check that the upload staging volume is mounted and readable. A volume that isn't mounted looks empty.",
         "confirmPrompt": "Type the dataset name to confirm:",
+        "confirmIdPrompt": "Type the dataset ID to confirm:",
         "confirm": "Release upload",
         "releasing": "Releasing...",
         "readableTitle": "The upload still exists",

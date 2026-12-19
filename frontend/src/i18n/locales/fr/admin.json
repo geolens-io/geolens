@@ -249,6 +249,7 @@
         "description": "L'original de « {{name}} » n'est pas archivé. {{reason}} La libération ne supprime rien maintenant et ne change rien d'autre au jeu de données. Elle permet au nettoyage, qui s'exécute toutes les cinq minutes, de supprimer le fichier téléversé de cette tâche à partir de son prochain passage, et à la purge de rétention de retirer la tâche plus tard. Ce qui est déjà archivé reste avec le jeu de données.",
         "mountCheck": "Avant de libérer une tâche dont GeoLens n'a pas trouvé le fichier téléversé, vérifiez que le volume de préparation des téléversements est monté et lisible. Un volume non monté paraît vide.",
         "confirmPrompt": "Saisissez le nom du jeu de données pour confirmer :",
+        "confirmIdPrompt": "Saisissez l’identifiant du jeu de données pour confirmer :",
         "confirm": "Libérer le fichier téléversé",
         "releasing": "Libération...",
         "readableTitle": "Le fichier téléversé existe encore",
