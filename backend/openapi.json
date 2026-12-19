@@ -58128,7 +58128,7 @@
         "operationId": "upload_file_ingest_upload_post",
         "parameters": [
           {
-            "description": "Manifest key of the raster to credit against the upload.",
+            "description": "Only this manifest entry can use a credited raster upload.",
             "in": "query",
             "name": "manifest_dataset_key",
             "required": false,
@@ -58145,7 +58145,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Manifest key of the raster to credit against the upload.",
+              "description": "Only this manifest entry can use a credited raster upload.",
               "title": "Manifest Dataset Key"
             }
           }
@@ -58436,7 +58436,7 @@
         "operationId": "request_presigned_upload_ingest_upload_presigned_post",
         "parameters": [
           {
-            "description": "Manifest key of the raster to credit against the upload.",
+            "description": "Only this manifest entry can use a credited raster upload.",
             "in": "query",
             "name": "manifest_dataset_key",
             "required": false,
@@ -58453,7 +58453,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Manifest key of the raster to credit against the upload.",
+              "description": "Only this manifest entry can use a credited raster upload.",
               "title": "Manifest Dataset Key"
             }
           }

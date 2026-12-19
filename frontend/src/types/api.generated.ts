@@ -38369,7 +38369,7 @@ export interface operations {
     upload_file_ingest_upload_post: {
         parameters: {
             query?: {
-                /** @description Manifest key of the raster to credit against the upload. */
+                /** @description Only this manifest entry can use a credited raster upload. */
                 manifest_dataset_key?: string | null;
             };
             header?: never;
@@ -38591,7 +38591,7 @@ export interface operations {
     request_presigned_upload_ingest_upload_presigned_post: {
         parameters: {
             query?: {
-                /** @description Manifest key of the raster to credit against the upload. */
+                /** @description Only this manifest entry can use a credited raster upload. */
                 manifest_dataset_key?: string | null;
             };
             header?: never;

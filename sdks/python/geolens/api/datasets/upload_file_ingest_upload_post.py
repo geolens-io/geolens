@@ -132,8 +132,8 @@ def sync_detailed(
     credit for replacing a raster, only its manifest entry can claim it.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (BodyUploadFileIngestUploadPost):
 
     Raises:
@@ -170,8 +170,8 @@ def sync(
     credit for replacing a raster, only its manifest entry can claim it.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (BodyUploadFileIngestUploadPost):
 
     Raises:
@@ -203,8 +203,8 @@ async def asyncio_detailed(
     credit for replacing a raster, only its manifest entry can claim it.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (BodyUploadFileIngestUploadPost):
 
     Raises:
@@ -239,8 +239,8 @@ async def asyncio(
     credit for replacing a raster, only its manifest entry can claim it.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (BodyUploadFileIngestUploadPost):
 
     Raises:

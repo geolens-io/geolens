@@ -28985,7 +28985,7 @@ export type UploadFileIngestUploadPostData = {
         /**
          * Manifest Dataset Key
          *
-         * Manifest key of the raster to credit against the upload.
+         * Only this manifest entry can use a credited raster upload.
          */
         manifest_dataset_key?: string | null;
     };
@@ -29110,7 +29110,7 @@ export type RequestPresignedUploadIngestUploadPresignedPostData = {
         /**
          * Manifest Dataset Key
          *
-         * Manifest key of the raster to credit against the upload.
+         * Only this manifest entry can use a credited raster upload.
          */
         manifest_dataset_key?: string | null;
     };

@@ -136,8 +136,8 @@ def sync_detailed(
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -171,8 +171,8 @@ def sync(
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -201,8 +201,8 @@ async def asyncio_detailed(
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (PresignedUploadRequest):
 
     Raises:
@@ -234,8 +234,8 @@ async def asyncio(
      Request presigned URL(s) for direct-to-S3 file upload.
 
     Args:
-        manifest_dataset_key (None | str | Unset): Manifest key of the raster to credit against
-            the upload.
+        manifest_dataset_key (None | str | Unset): Only this manifest entry can use a credited
+            raster upload.
         body (PresignedUploadRequest):
 
     Raises:

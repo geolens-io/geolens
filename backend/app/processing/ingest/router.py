@@ -196,7 +196,7 @@ _BULK_REGISTER_CONCURRENCY = 4
 
 UploadDatasetKey = Annotated[
     ManifestDatasetKey | None,
-    Query(description="Manifest key of the raster to credit against the upload."),
+    Query(description="Only this manifest entry can use a credited raster upload."),
 ]
 
 # A table in the data schema has no owner until it is registered, so only an
