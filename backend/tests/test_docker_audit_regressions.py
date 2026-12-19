@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,16 @@ DEP_AUDIT_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "dep-audit.yml"
 BACKEND_DOCKERIGNORE = REPO_ROOT / "backend" / ".dockerignore"
 FRONTEND_ENTRYPOINT = REPO_ROOT / "frontend" / "docker-entrypoint.sh"
 FRONTEND_NGINX = REPO_ROOT / "frontend" / "nginx.conf"
+FRONTEND_ENV_TEMPLATE = REPO_ROOT / "frontend" / "public" / "env-config.template.js"
+FRONTEND_INDEX = REPO_ROOT / "frontend" / "index.html"
+FRONTEND_PUBLIC_APP_URL_SHAPES = (
+    REPO_ROOT
+    / "frontend"
+    / "src"
+    / "lib"
+    / "__tests__"
+    / "public-app-url-shape.cases.json"
+)
 MAKEFILE = REPO_ROOT / "Makefile"
 
 
@@ -421,6 +433,141 @@ def test_frontend_runtime_config_is_materialized_in_tmpfs():
     assert "/usr/share/nginx/html" not in dockerfile
     assert "runtime_html=/tmp/geolens-html" in entrypoint
     assert "root /tmp/geolens-html;" in nginx
+
+
+needs_envsubst = pytest.mark.skipif(
+    shutil.which("envsubst") is None, reason="envsubst not installed"
+)
+_RUNTIME_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL", "PUBLIC_APP_URL")
+_OG_IMAGE = 'content="/og-image.png"'
+# Characters outside a base URL's allowlist; among them are those that end the
+# JavaScript string in env-config.js, the og:image attribute or the sed replacement.
+_REFUSED_URL_CHARS = [
+    *sorted(set(string.punctuation) - set(":/._~%-@[]")),
+    *" \t\n\x01\x7f",
+    "\u00e9",
+]
+# The shipped defaults and examples, and every PUBLIC_APP_URL shape the API and
+# the SPA accept.
+_DOCUMENTED_URLS = {
+    "API_BASE_URL": ["/api", "https://api.example.com"],
+    "TILE_BASE_URL": ["/api", "https://tiles.example.com"],
+    "PUBLIC_APP_URL": [
+        "http://localhost:8080",
+        *json.loads(FRONTEND_PUBLIC_APP_URL_SHAPES.read_text())["valid"],
+    ],
+}
+
+
+def _render_runtime_config(tmp_path, env):
+    """Run the entrypoint up to the vhost render on the real SPA files."""
+    section = FRONTEND_ENTRYPOINT.read_text().split("\n# Render the nginx vhost", 1)[0]
+    built = tmp_path / "built"
+    built.mkdir()
+    shutil.copy(FRONTEND_ENV_TEMPLATE, built / "env-config.template.js")
+    shutil.copy(FRONTEND_INDEX, built / "index.html")
+    runtime = tmp_path / "runtime"
+    for path, local in (
+        ("/opt/geolens/html", built),
+        ("/tmp/geolens-html", runtime),
+        ("/tmp/index.html.new", tmp_path / "index.html.new"),
+    ):
+        assert path in section
+        section = section.replace(path, str(local))
+    result = subprocess.run(
+        ["sh", "-c", section],
+        env={"PATH": os.environ["PATH"], **env},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result, runtime
+
+
+def _expected_runtime_config(env):
+    env_config = FRONTEND_ENV_TEMPLATE.read_text()
+    for name in ("API_BASE_URL", "TILE_BASE_URL"):
+        env_config = env_config.replace(f"${{{name}}}", env.get(name, ""))
+    index = FRONTEND_INDEX.read_text()
+    if env.get("PUBLIC_APP_URL"):
+        base = env["PUBLIC_APP_URL"].removesuffix("/")
+        index = index.replace(_OG_IMAGE, f'content="{base}/og-image.png"')
+    return env_config, index
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"API_BASE_URL": "/api", "TILE_BASE_URL": "/api", "PUBLIC_APP_URL": ""},
+        *(
+            {name: value}
+            for name in _RUNTIME_URL_VARS
+            for value in [
+                "",
+                "https://maps.example.com/geolens",
+                "https://maps.example.com:8443/sub/path/",
+                "http://localhost:8000",
+                *_DOCUMENTED_URLS[name],
+            ]
+        ),
+    ],
+)
+@needs_envsubst
+def test_frontend_runtime_config_renders_valid_urls_unchanged(tmp_path, env):
+    result, runtime = _render_runtime_config(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    env_config, index = _expected_runtime_config(env)
+    assert (runtime / "env-config.js").read_text() == env_config
+    assert (runtime / "index.html").read_text() == index
+
+
+@needs_envsubst
+def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
+    env = {"PUBLIC_APP_URL": "https://maps.example.com:8443/sub/path/"}
+    result, runtime = _render_runtime_config(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    index = (runtime / "index.html").read_text()
+    assert 'content="https://maps.example.com:8443/sub/path/og-image.png"' in index
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("API_BASE_URL", 'https://x"</script>'),
+        ("PUBLIC_APP_URL", "https://a|b"),
+        *(
+            (name, f"https://maps.example.com/a{char}b")
+            for name in _RUNTIME_URL_VARS
+            for char in _REFUSED_URL_CHARS
+        ),
+        *(
+            (name, value)
+            for name in _RUNTIME_URL_VARS
+            for value in (
+                "maps.example.com",
+                "ftp://maps.example.com",
+                "javascript:void",
+                "https://",
+            )
+        ),
+        ("PUBLIC_APP_URL", "/api"),
+    ],
+)
+def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
+    tmp_path, name, value
+):
+    result, runtime = _render_runtime_config(tmp_path, {name: value})
+
+    assert result.returncode != 0
+    assert any(
+        line.startswith(f"ERROR: {name} ") for line in result.stderr.splitlines()
+    ), result.stderr
+    assert not (runtime / "env-config.js").exists()
+    index = runtime / "index.html"
+    assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
