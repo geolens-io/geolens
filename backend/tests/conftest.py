@@ -2416,8 +2416,9 @@ async def truncate_catalog_tables(session, lock_timeout: str = "10s") -> None:
     await session.rollback()
     try:
         await session.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
-        for table in _TRUNCATED_CATALOG_TABLES:
-            await session.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
+        # A single cascade truncates shared dependent tables only once.
+        tables = ", ".join(_TRUNCATED_CATALOG_TABLES)
+        await session.execute(text(f"TRUNCATE TABLE {tables} CASCADE"))
         await session.commit()
     except Exception:  # broad: roll back the session, then re-raise
         await session.rollback()
