@@ -48,6 +48,7 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    _report_error,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
@@ -915,11 +916,22 @@ def _verify_credential(instance: str, **credential: str) -> None:
     ``api_key=``). The check uses a client holding only that credential and
     plain ``call_sdk()``: a refresh-retry would spend the stored login's
     refresh token on a credential that may be about to be rejected.
+
+    A reply whose body is not JSON (a mistyped URL's HTML page) exits
+    ``EXIT_NETWORK``, like any other undecodable reply.
     """
     from geolens.api.auth import me_auth_me_get
 
     sdk = make_client(instance, **credential)
-    unwrap(call_sdk(me_auth_me_get.sync_detailed, client=sdk.client), expected=200)
+    try:
+        resp = call_sdk(me_auth_me_get.sync_detailed, client=sdk.client)
+    except ValueError:  # the SDK's JSON decode of the reply body
+        _report_error(
+            f"Network error: {instance} did not answer the credential check like a "
+            "GeoLens server. Check the instance URL."
+        )
+        raise typer.Exit(EXIT_NETWORK) from None
+    unwrap(resp, expected=200)
 
 
 @app.command()
