@@ -86,6 +86,12 @@ and releases use semantic versioning.
   changed in GeoLens, which the report says. Classic Story Maps still get only
   `story.md`. The state file moves to version 8, which earlier versions of the
   CLI refuse.
+- `geolens login --verify` checks a `--token` or `--api-key` credential with
+  the server's `/auth/me` before storing it. When the server rejects it or
+  cannot be reached, login exits non-zero, stores nothing and keeps the
+  existing login, and a secret with a character outside ASCII exits 2 before
+  any request. Without `--verify`, login stores the credential without
+  contacting the server, as before.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -213,10 +219,6 @@ and releases use semantic versioning.
 - Network errors such as an undecodable body or too many redirects exit 4
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
-- `geolens login --token` and `--api-key` check the credential with the
-  server's `/auth/me` before storing it. When the server rejects it or cannot
-  be reached, login exits non-zero, stores nothing and keeps the existing login.
-  A secret with a character outside ASCII exits 2 before any request.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
   network error other than a failed connection, instead of `uncancelled_uploads`.
