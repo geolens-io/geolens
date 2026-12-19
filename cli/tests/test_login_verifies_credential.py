@@ -165,6 +165,8 @@ def test_an_unreachable_server_leaves_the_existing_login_untouched(
 
     assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert result.exit_code == 4, result.output
+    # A transport failure keeps its own message, not the wrong-server one.
+    assert "instance URL" not in result.output
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
     assert "Traceback" not in result.output
