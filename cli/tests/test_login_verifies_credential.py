@@ -38,6 +38,9 @@ OPTIONS = {
 credential = pytest.mark.parametrize("option", sorted(OPTIONS))
 source = pytest.mark.parametrize("from_stdin", [False, True], ids=["argv", "stdin"])
 output_mode = pytest.mark.parametrize("json_mode", [False, True], ids=["human", "json"])
+store = pytest.mark.parametrize(
+    "no_keyring", [False, True], ids=["keyring", "no-keyring"]
+)
 
 
 @pytest.fixture
@@ -68,9 +71,20 @@ def _stored_state(mock_keyring) -> tuple:
     )
 
 
-def _login(runner, option, secret, *, from_stdin, json_mode=False):
+def _login(
+    runner,
+    option,
+    secret,
+    *,
+    from_stdin,
+    json_mode=False,
+    no_keyring=False,
+    instance_url=GEOLENS_INSTANCE,
+):
     args = ["--json"] if json_mode else []
-    args += ["login", GEOLENS_INSTANCE, option, "-" if from_stdin else secret]
+    args += ["login", instance_url, option, "-" if from_stdin else secret]
+    if no_keyring:
+        args.append("--no-keyring")
     return runner.invoke(app, args, input=f"{secret}\n" if from_stdin else None)
 
 
@@ -81,6 +95,7 @@ def _request_paths(fake_geolens):
 @credential
 @source
 @output_mode
+@store
 @pytest.mark.parametrize(
     ("status", "exit_code"),
     [(401, 3), (403, 3), (500, 5)],
@@ -92,6 +107,7 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
     option,
     from_stdin,
     json_mode,
+    no_keyring,
     status,
     exit_code,
 ):
@@ -103,7 +119,14 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
     )
     secret = secrets.token_urlsafe(24)
 
-    result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=from_stdin,
+        json_mode=json_mode,
+        no_keyring=no_keyring,
+    )
 
     # A refresh request would spend the earlier login's refresh token.
     assert _request_paths(fake_geolens) == [ME_PATH], result.output
@@ -177,7 +200,14 @@ def test_a_reply_that_is_not_json_leaves_the_existing_login_untouched(
 @credential
 @source
 @output_mode
+@store
 @pytest.mark.parametrize("env_token", [True, False], ids=["env-token", "no-env-token"])
+@pytest.mark.parametrize(
+    "instance_url",
+    # login stores and checks the normalised URL, which adds the /api prefix.
+    [GEOLENS_INSTANCE, GEOLENS_INSTANCE.removesuffix("/api") + "/"],
+    ids=["canonical-url", "url-without-api"],
+)
 def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     runner,
     fake_geolens,
@@ -186,7 +216,9 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     option,
     from_stdin,
     json_mode,
+    no_keyring,
     env_token,
+    instance_url,
 ):
     # GEOLENS_TOKEN (set by fake_geolens) and the seeded login are both
     # credentials the check must not use in place of the supplied one.
@@ -204,7 +236,15 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     secret = secrets.token_urlsafe(24)
     kind, stored_line = OPTIONS[option]
 
-    result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=from_stdin,
+        json_mode=json_mode,
+        no_keyring=no_keyring,
+        instance_url=instance_url,
+    )
 
     assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert result.exit_code == 0, result.output
@@ -221,3 +261,44 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
     active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
     assert (active.kind, active.value) == (kind, secret)
+
+
+INVALID_LOGINS = {
+    # id: (instance URL, options after it, stdin, exit code); a None URL means
+    # the canonical one with a corrupt config.toml. {s} stands for the secret.
+    "blank-token": (GEOLENS_INSTANCE, ["--token", "  "], None, 2),
+    "blank-api-key": (GEOLENS_INSTANCE, ["--api-key", "  "], None, 2),
+    "empty-api-key": (GEOLENS_INSTANCE, ["--api-key", ""], None, 2),
+    "blank-token-on-stdin": (GEOLENS_INSTANCE, ["--token", "-"], "  \n", 2),
+    "blank-api-key-on-stdin": (GEOLENS_INSTANCE, ["--api-key", "-"], " \n", 2),
+    "empty-token-on-stdin": (GEOLENS_INSTANCE, ["--token", "-"], "\n", 2),
+    "both-options": (GEOLENS_INSTANCE, ["--token", "{s}", "--api-key", "{s}"], None, 2),
+    "non-http-url": ("ftp://geolens.example.org/api", ["--token", "{s}"], None, 2),
+    "corrupt-config-token": (None, ["--token", "{s}"], None, 1),
+    "corrupt-config-api-key": (None, ["--api-key", "{s}"], None, 1),
+}
+
+
+@pytest.mark.parametrize(
+    ("instance_url", "options", "stdin", "exit_code"),
+    list(INVALID_LOGINS.values()),
+    ids=list(INVALID_LOGINS),
+)
+def test_an_invalid_login_is_refused_before_any_request(
+    runner, fake_geolens, mock_keyring, instance_url, options, stdin, exit_code
+):
+    _seed_existing_login(mock_keyring)
+    if instance_url is None:
+        _config.config_path().write_text("[default\n")
+        instance_url = GEOLENS_INSTANCE
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = USER
+    secret = secrets.token_urlsafe(24)
+    args = ["login", instance_url, *(o.replace("{s}", secret) for o in options)]
+
+    result = runner.invoke(app, args, input=stdin)
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == exit_code, result.output
+    assert _stored_state(mock_keyring) == before
+    assert secret not in result.output
