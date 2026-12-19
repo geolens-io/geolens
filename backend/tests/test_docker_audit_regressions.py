@@ -607,6 +607,7 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
                 "httpss://maps.example.com",
                 "javascript:void",
                 "https://",
+                "//",
                 "//api",
                 "///api",
             )
