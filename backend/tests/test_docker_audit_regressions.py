@@ -440,18 +440,20 @@ needs_envsubst = pytest.mark.skipif(
 )
 _RUNTIME_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL", "PUBLIC_APP_URL")
 _OG_IMAGE = 'content="/og-image.png"'
-# Characters outside a base URL's allowlist; among them are those that end the
-# JavaScript string in env-config.js, the og:image attribute or the sed replacement.
+# The punctuation a base URL may hold besides letters and digits. Everything
+# else is refused, among it what ends the JavaScript string in env-config.js,
+# the og:image attribute or the sed replacement.
+_ACCEPTED_URL_PUNCTUATION = ":/._~%-@[]"
 _REFUSED_URL_CHARS = [
-    *sorted(set(string.punctuation) - set(":/._~%-@[]")),
+    *sorted(set(string.punctuation) - set(_ACCEPTED_URL_PUNCTUATION)),
     *" \t\n\x01\x7f",
     "\u00e9",
 ]
-# The shipped defaults and examples, and every PUBLIC_APP_URL shape the API and
-# the SPA accept.
+# The shipped defaults and examples, the root path for the two base URLs, and
+# every PUBLIC_APP_URL shape the API and the SPA accept.
 _DOCUMENTED_URLS = {
-    "API_BASE_URL": ["/api", "https://api.example.com"],
-    "TILE_BASE_URL": ["/api", "https://tiles.example.com"],
+    "API_BASE_URL": ["/api", "/", "https://api.example.com"],
+    "TILE_BASE_URL": ["/api", "/", "https://tiles.example.com"],
     "PUBLIC_APP_URL": [
         "http://localhost:8080",
         *json.loads(FRONTEND_PUBLIC_APP_URL_SHAPES.read_text())["valid"],
@@ -508,6 +510,12 @@ def _expected_runtime_config(env):
                 "https://maps.example.com/geolens",
                 "https://maps.example.com:8443/sub/path/",
                 "http://localhost:8000",
+                "HTTPS://maps.example.com",
+                "Http://maps.example.com",
+                *(
+                    f"https://maps.example.com/a{char}b"
+                    for char in _ACCEPTED_URL_PUNCTUATION
+                ),
                 *_DOCUMENTED_URLS[name],
             ]
         ),
@@ -549,11 +557,14 @@ def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
             for value in (
                 "maps.example.com",
                 "ftp://maps.example.com",
+                "httpx://maps.example.com",
+                "https:/maps.example.com",
                 "javascript:void",
                 "https://",
             )
         ),
         ("PUBLIC_APP_URL", "/api"),
+        ("PUBLIC_APP_URL", "/"),
     ],
 )
 def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
