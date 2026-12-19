@@ -20,9 +20,12 @@ runtime_url() {
   fi
   _value=""
   eval "_value=\${$_name:-}"
+  # RFC 3986 sub-delimiters other than &. Expanded unquoted, the bracket reads
+  # them literally; quoted inside it, busybox ash also matches a backslash.
+  _sub="!\$'()*+,;="
   case "$_value" in
     "") return 0 ;;
-    *[!]A-Za-z0-9:/._~%@[!\$\'\(\)*+,\;=-]*) ;;
+    *[!]A-Za-z0-9:/._~%@${_sub}[-]*) ;;
     [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
     /*) if [ "${2:-}" = path ]; then return 0; fi ;;
   esac
