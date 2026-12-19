@@ -23,7 +23,7 @@ runtime_url() {
   case "$_value" in
     "") return 0 ;;
     *[!]A-Za-z0-9:/._~%@[-]*) ;;
-    http://?* | https://?*) return 0 ;;
+    [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
     /*) if [ "${2:-}" = path ]; then return 0; fi ;;
   esac
   echo "ERROR: $_name must be $_shapes, using only letters, digits and : / . - _ ~ % @ [ ], got: $_value" >&2
