@@ -15,7 +15,7 @@ from typing import Any
 
 import pyarrow as pa
 import structlog
-from sqlalchemy import text
+from sqlalchemy import RowMapping, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,7 +63,7 @@ _PLAIN_ARROW = {
 
 
 class MixedSrid(Exception):
-    """Rows of the geometry column carry more than one SRID."""
+    """The stored SRIDs disagree with one another or with the dataset."""
 
 
 @dataclass
@@ -102,7 +102,7 @@ class TablePlan:
     geometry: str | None  # the geometry column's declared type, when there is one
     srid: int | None
     geometry_type: str | None
-    crs: dict | None
+    declared_srid: int | None
 
 
 @dataclass
@@ -140,10 +140,12 @@ _COLUMN_TYPES = text("""
         SELECT c.attnum, t.typbasetype, t.typtypmod, c.depth + 1
         FROM chain c JOIN pg_type t ON t.oid = c.typid WHERE t.typtype = 'd'
     )
-    SELECT a.attname, a.attnotnull, base.declared
+    SELECT a.attname, a.attnotnull, base.declared,
+           CASE WHEN a.attname = 'geom' THEN postgis_typmod_type(base.typmod) END,
+           CASE WHEN a.attname = 'geom' THEN postgis_typmod_srid(base.typmod) END
     FROM pg_attribute a
     JOIN (
-        SELECT DISTINCT ON (attnum) attnum, format_type(typid, typmod) AS declared
+        SELECT DISTINCT ON (attnum) attnum, typmod, format_type(typid, typmod) AS declared
         FROM chain ORDER BY attnum, depth DESC
     ) base ON base.attnum = a.attnum
     WHERE a.attrelid = :oid
@@ -169,31 +171,22 @@ async def plan_table(
     relkind = next(kind for rel, kind, _n, _c in facts.relations if rel == oid)
     columns: list[ColumnPlan] = []
     gid_type = geometry = None
+    declared_srid = None
     has_gid = False
-    for name, not_null, declared in await session.execute(_COLUMN_TYPES, {"oid": oid}):
+    result = await session.execute(_COLUMN_TYPES, {"oid": oid})
+    for name, not_null, declared, kind, code in result:
         if name == "gid":
             has_gid, gid_type = True, declared
             continue
         if name == "geom":
-            geometry = declared
+            geometry = kind.upper()
+            declared_srid = code if code > 0 else None
             continue
         if name in _OWN_COLUMNS:
             continue
         parsed = parse_column_type(declared)
         arrow, check = _arrow(parsed)
         columns.append(ColumnPlan(name, declared, not not_null, parsed, arrow, check))
-    crs = None
-    if geometry is not None and srid is not None:
-        authority = (
-            await session.execute(
-                text(
-                    "SELECT auth_name, auth_srid FROM spatial_ref_sys WHERE srid = :srid"
-                ),
-                {"srid": srid},
-            )
-        ).first()
-        if authority is not None and str(authority[0]).upper() == "EPSG":
-            crs = _projjson(authority[1])
     return TablePlan(
         dataset_id=dataset_id,
         title=title,
@@ -206,8 +199,19 @@ async def plan_table(
         geometry=geometry,
         srid=srid,
         geometry_type=geometry_type,
-        crs=crs,
+        declared_srid=declared_srid,
     )
+
+
+async def _crs(reader: AsyncSession, srid: int) -> dict | None:
+    epsg = await reader.scalar(
+        text(
+            "SELECT auth_srid FROM spatial_ref_sys WHERE srid = :srid "
+            "AND upper(auth_name) = 'EPSG'"
+        ),
+        {"srid": srid},
+    )
+    return _projjson(epsg)
 
 
 def _projjson(epsg: object) -> dict | None:
@@ -262,10 +266,74 @@ async def set_text_settings(session: AsyncSession) -> None:
         await session.execute(text(f"SET LOCAL {name} = '{value}'"))
 
 
+# GeoParquet 1.1 permits only simple features. ST_Dump flattens a MultiCurve
+# of straight lines into LineStrings, hiding the unsupported container.
+_GEOPARQUET_TYPES = [
+    "POINT",
+    "LINESTRING",
+    "POLYGON",
+    "MULTIPOINT",
+    "MULTILINESTRING",
+    "MULTIPOLYGON",
+    "GEOMETRYCOLLECTION",
+]
+_GEOMETRY_CHECKS = """
+    min(ST_SRID(geom)) AS min_srid, max(ST_SRID(geom)) AS max_srid,
+    bit_or(1 << ST_Zmflag(geom)) AS zm,
+    bool_or(CASE WHEN GeometryType(geom) = 'GEOMETRYCOLLECTION' THEN EXISTS (
+        WITH RECURSIVE parts(g) AS (
+            SELECT ST_GeometryN(src.geom, i)
+            FROM generate_series(1, ST_NumGeometries(src.geom)) i
+            UNION ALL
+            SELECT ST_GeometryN(g, i) FROM parts
+            CROSS JOIN LATERAL generate_series(1, ST_NumGeometries(g)) i
+            WHERE GeometryType(g) = 'GEOMETRYCOLLECTION'
+        )
+        SELECT FROM parts WHERE GeometryType(g) <> ALL(:basic)
+    ) ELSE GeometryType(geom) <> ALL(:basic) END) AS non_basic
+"""
+
+
+@dataclass(frozen=True)
+class _Geometry:
+    srid: int | None
+    dimensions: str
+    plain_wkb: bool
+    mixed_dimensions: bool
+
+
+def _geometry(plan: TablePlan, row: RowMapping) -> _Geometry:
+    observed = row["min_srid"]
+    if observed != row["max_srid"]:
+        raise MixedSrid
+    stored = plan.declared_srid if observed is None else observed
+    if plan.srid is not None and stored is not None and plan.srid != stored:
+        raise MixedSrid
+    srid = plan.srid or stored or None
+    zm = row["zm"]
+    if zm is None:
+        # The typmod is the only evidence for empty and all-NULL columns.
+        assert plan.geometry is not None
+        kind = plan.geometry.rstrip("ZM")
+        has_z = plan.geometry.endswith(("Z", "ZM"))
+        has_m = plan.geometry.endswith("M")
+        non_basic = kind != "GEOMETRY" and kind not in _GEOPARQUET_TYPES
+    else:
+        has_z, has_m = bool(zm & 0b1100), bool(zm & 0b1010)
+        non_basic = row["non_basic"]
+    dimensions = "XY" + ("Z" if has_z else "") + ("M" if has_m else "")
+    return _Geometry(
+        srid,
+        dimensions,
+        plain_wkb=has_m or non_basic,
+        mixed_dimensions=(zm or 0).bit_count() > 1,
+    )
+
+
 async def _odd_values(
     reader: AsyncSession, plan: TablePlan, table: str
-) -> tuple[set[str], int | None]:
-    """The columns that must travel as text, and the geometry's Z and M flags."""
+) -> tuple[set[str], _Geometry | None]:
+    """The columns that must travel as text and the geometry's storage facts."""
     checks: list[str] = []
     for index, column in enumerate(plan.columns):
         name = quote_ident_for_text(column.name)
@@ -277,48 +345,25 @@ async def _odd_values(
         elif column.check == "nan":
             checks.append(f"bool_or({name} = 'NaN') AS c{index}")
     if plan.geometry is not None:
-        # Without a dataset SRID, any two SRIDs are a mix.
-        mismatch = (
-            "count(*) FILTER (WHERE ST_SRID(geom) <> :srid)"
-            if plan.srid is not None
-            else "(count(DISTINCT ST_SRID(geom)) > 1)::int"
-        )
-        checks.append(
-            f"{mismatch} AS srid_mismatch, bit_or(1 << ST_Zmflag(geom)) AS zm"
-        )
+        checks.append(_GEOMETRY_CHECKS)
     if not checks:
         return set(), None
     row = (
         (
             await reader.execute(
-                text(f"SELECT {', '.join(checks)} FROM {table}"),
-                {"srid": plan.srid} if plan.srid is not None else {},
+                text(f"SELECT {', '.join(checks)} FROM {table} AS src"),
+                {"basic": _GEOPARQUET_TYPES} if plan.geometry is not None else {},
             )
         )
         .one()
         ._mapping
     )
-    if plan.geometry is not None and row["srid_mismatch"]:
-        raise MixedSrid
     odd = {
         column.name
         for index, column in enumerate(plan.columns)
         if row.get(f"c{index}") is True
     }
-    return odd, row["zm"] if plan.geometry is not None else None
-
-
-def _dimensions(plan: TablePlan, zm: int | None) -> str | None:
-    if plan.geometry is None:
-        return None
-    if zm is None:
-        # No rows: the column's own type is all there is.
-        declared = plan.geometry.upper()
-        has_z = "ZM" in declared or "Z," in declared or "Z)" in declared
-        has_m = "ZM" in declared or "M," in declared or "M)" in declared
-    else:
-        has_z, has_m = bool(zm & 0b1100), bool(zm & 0b1010)
-    return "XY" + ("Z" if has_z else "") + ("M" if has_m else "")
+    return odd, _geometry(plan, row) if plan.geometry is not None else None
 
 
 async def _sequence(
@@ -381,10 +426,21 @@ async def _read(
         note("unchecked_relation")
     if plan.facts.foreign:
         note("foreign_table")
-    if plan.geometry is not None and plan.srid is not None and plan.crs is None:
-        # Only the number travels: the target must define it the same way.
-        note("crs_not_epsg", "srid")
-    odd, zm = await _odd_values(reader, plan, table)
+    odd, geometry = await _odd_values(reader, plan, table)
+    crs = None
+    metadata = None
+    if geometry:
+        crs = await _crs(reader, geometry.srid) if geometry.srid else None
+        if crs is None:
+            note("crs_not_epsg" if geometry.srid else "crs_unknown", "srid")
+        if geometry.mixed_dimensions:
+            note("mixed_dimensions", "geom")
+        if geometry.plain_wkb:
+            note("geometry_as_wkb", "geom")
+            wkb = {"encoding": "WKB", "crs": crs}
+            metadata = {b"geolens:geometry": json.dumps(wkb).encode()}
+        else:
+            metadata = {b"geo": json.dumps(_geo(crs)).encode()}
     renumber = not plan.has_gid or plan.gid_type not in _INTEGER_ARROW
     if not renumber and plan.relkind in ("v", "m", "f"):
         renumber = await feature_id_issue(reader, name, schema=schema) is not None
@@ -418,11 +474,9 @@ async def _read(
         else:
             selects.append(quoted)
             fields.append(pa.field(column.name, column.arrow))
-    metadata = None
-    if plan.geometry is not None:
+    if geometry:
         selects.append("ST_AsBinary(geom)")
         fields.append(pa.field("geom", pa.binary()))
-        metadata = {b"geo": json.dumps(_geo(plan.crs)).encode()}
     else:
         selects.append("NULL::bytea")
     order = "ORDER BY 1" if renumber else "ORDER BY gid"
@@ -435,9 +489,10 @@ async def _read(
     )
     return TableResult(
         table={
-            "srid": plan.srid if plan.geometry is not None else None,
+            "srid": geometry.srid if geometry else None,
+            **_table_epsg(crs),
             "geometry_type": plan.geometry_type if plan.geometry is not None else None,
-            "dimensions": _dimensions(plan, zm),
+            "dimensions": geometry.dimensions if geometry else None,
             "key": None if renumber else "gid",
             "key_type": key_type,
             "sequence": sequence,
@@ -447,6 +502,16 @@ async def _read(
         rows=rows,
         report=report,
     )
+
+
+def _table_epsg(crs: dict | None) -> dict[str, int]:
+    """Use the identifier in the file's PROJJSON. A local SRID can differ."""
+    match crs:
+        case {"id": {"authority": "EPSG", "code": code}} if (
+            type(code) is int and code > 0
+        ):
+            return {"epsg": code}
+    return {}
 
 
 def _geo(crs: dict | None) -> dict[str, Any]:

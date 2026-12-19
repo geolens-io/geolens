@@ -181,7 +181,13 @@ async def test_every_value_comes_back_as_it_was(test_db_session, tables, tmp_pat
     assert result.table["dimensions"] == "XYZM"
     await _same_as_source(test_db_session, name, result, path)
     schema = pq.read_schema(path)
-    assert b'"crs": {' in schema.metadata[b"geo"]
+    assert b"geo" not in schema.metadata
+    metadata = json.loads(schema.metadata[b"geolens:geometry"])
+    assert metadata["crs"]["id"] == {"authority": "EPSG", "code": 4326}
+    assert result.table["epsg"] == 4326
+    assert ("geometry_as_wkb", "geom") in {
+        (entry["code"], entry["field"]) for entry in result.report
+    }
     # asyncpg encodes the date 9999-12-31 as infinity, so it travels as text.
     assert schema.field("last_day").type == pa.string()
 
@@ -254,22 +260,50 @@ async def test_one_srid_without_a_dataset_srid_isnt_a_mix(
     )
     await test_db_session.commit()
 
-    result = await export(name, tmp_path / "rows.parquet", srid=None)
+    path = tmp_path / "rows.parquet"
+    result = await export(name, path, srid=None)
 
     assert result.rows == 2
+    assert result.table["rows"] == 2
+    assert result.table["dimensions"] == "XY"
+    table = pq.read_table(path)
+    wkb = await test_db_session.scalar(
+        text(f"SELECT ST_AsBinary(geom) FROM data.{name} WHERE gid = 1")
+    )
+    assert table["geom"].to_pylist() == [wkb, None]
+    geo = json.loads(table.schema.metadata[b"geo"])["columns"]["geom"]
+    assert geo["encoding"] == "WKB"
+    assert result.table["srid"] == 3857
+    assert geo["crs"]["id"] == {"authority": "EPSG", "code": 3857}
+    assert result.table["epsg"] == 3857
+    assert "crs_not_epsg" not in {entry["code"] for entry in result.report}
+    with pytest.raises(MixedSrid):
+        await export(name, path, srid=4326)
 
 
-async def test_a_srid_not_from_epsg_is_reported(test_db_session, tables, tmp_path):
+@pytest.mark.parametrize(
+    ("authority", "code", "epsg"),
+    [
+        ("WSX", 4326, None),
+        (None, 4326, None),
+        ("", 4326, None),
+        ("EPSG", 999_999_999, None),
+        ("epsg", 4326, 4326),
+    ],
+)
+async def test_only_a_resolved_epsg_code_travels_with_a_local_srid(
+    test_db_session, tables, tmp_path, authority, code, epsg
+):
     srid = 990_000 + uuid.uuid4().int % 9_000
     name = _name()
     tables.append(name)
     await test_db_session.execute(
         text(
             "INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, srtext, proj4text) "
-            "SELECT :srid, 'WSX', :srid, srtext, proj4text FROM spatial_ref_sys "
+            "SELECT :srid, :authority, :code, srtext, proj4text FROM spatial_ref_sys "
             "WHERE srid = 4326"
         ),
-        {"srid": srid},
+        {"srid": srid, "authority": authority, "code": code},
     )
     await test_db_session.execute(
         text(
@@ -287,11 +321,20 @@ async def test_a_srid_not_from_epsg_is_reported(test_db_session, tables, tmp_pat
         path = tmp_path / "rows.parquet"
         result = await export(name, path, srid=srid)
 
-        assert [(e["code"], e["field"]) for e in result.report] == [
-            ("crs_not_epsg", "srid")
+        assert result.table["srid"] == srid
+        crs = json.loads(pq.read_schema(path).metadata[b"geo"])["columns"]["geom"][
+            "crs"
         ]
-        geo = json.loads(pq.read_schema(path).metadata[b"geo"])
-        assert geo["columns"]["geom"]["crs"] is None
+        if epsg is None:
+            assert "epsg" not in result.table
+            assert crs is None
+            assert [(e["code"], e["field"]) for e in result.report] == [
+                ("crs_not_epsg", "srid")
+            ]
+        else:
+            assert crs["id"] == {"authority": "EPSG", "code": epsg}
+            assert result.table["epsg"] == epsg
+            assert result.report == []
     finally:
         await drop(test_db_session, name)
         tables.remove(name)
@@ -301,19 +344,26 @@ async def test_a_srid_not_from_epsg_is_reported(test_db_session, tables, tmp_pat
         await test_db_session.commit()
 
 
-async def test_a_curve_in_another_srid_keeps_its_crs(test_db_session, tables, tmp_path):
+@pytest.mark.parametrize(
+    ("wkt", "dimensions"),
+    [
+        ("CIRCULARSTRING(0 0, 1 1, 2 0)", "XY"),
+        ("GEOMETRYCOLLECTION(GEOMETRYCOLLECTION(MULTICURVE((0 0,1 1))))", "XY"),
+        ("TRIANGLE((0 0,1 0,1 1,0 0))", "XY"),
+        ("POINT M (1 2 3)", "XYM"),
+    ],
+)
+async def test_plain_wkb_keeps_its_crs(
+    test_db_session, tables, tmp_path, wkt, dimensions
+):
     name = _name()
     tables.append(name)
     await test_db_session.execute(
-        text(
-            f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, geom geometry(Geometry, 2263))"
-        )
+        text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, geom geometry)")
     )
     await test_db_session.execute(
-        text(
-            f"INSERT INTO data.{name} (geom) VALUES "
-            "(ST_GeomFromEWKT('SRID=2263;CIRCULARSTRING(0 0, 1 1, 2 0)'))"
-        )
+        text(f"INSERT INTO data.{name} (geom) VALUES (ST_GeomFromText(:wkt, 2263))"),
+        {"wkt": wkt},
     )
     await test_db_session.commit()
     path = tmp_path / "rows.parquet"
@@ -326,7 +376,115 @@ async def test_a_curve_in_another_srid_keeps_its_crs(test_db_session, tables, tm
         text(f"SELECT ST_AsBinary(geom) = :wkb FROM data.{name}"), {"wkb": row["geom"]}
     )
     assert same
-    assert b"2263" in pq.read_schema(path).metadata[b"geo"]
+    assert result.table["dimensions"] == dimensions
+    metadata = pq.read_schema(path).metadata
+    assert b"geo" not in metadata
+    geom = json.loads(metadata[b"geolens:geometry"])
+    assert geom["encoding"] == "WKB"
+    assert geom["crs"]["id"] == {"authority": "EPSG", "code": 2263}
+    assert result.table["epsg"] == 2263
+    assert [(e["code"], e["field"]) for e in result.report] == [
+        ("geometry_as_wkb", "geom")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("declared", "values", "dimensions", "plain"),
+    [
+        ("PointZ", [], "XYZ", False),
+        ("PointM", [None], "XYM", True),
+        ("CircularString", [], "XY", True),
+    ],
+)
+async def test_no_geometry_values_use_the_declaration(
+    test_db_session, tables, tmp_path, declared, values, dimensions, plain
+):
+    name = _name()
+    tables.append(name)
+    await test_db_session.execute(
+        text(
+            f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, geom geometry({declared},3857))"
+        )
+    )
+    if values:
+        await test_db_session.execute(text(f"INSERT INTO data.{name} DEFAULT VALUES"))
+    await test_db_session.commit()
+    path = tmp_path / "rows.parquet"
+    result = await export(name, path, srid=None, geometry_type="Geometry")
+    assert result.table["srid"] == 3857
+    assert result.table["dimensions"] == dimensions
+    table = pq.read_table(path)
+    assert table["geom"].to_pylist() == values
+    metadata = table.schema.metadata
+    if plain:
+        assert b"geo" not in metadata
+        geom = json.loads(metadata[b"geolens:geometry"])
+        assert [e["code"] for e in result.report] == ["geometry_as_wkb"]
+    else:
+        geom = json.loads(metadata[b"geo"])["columns"]["geom"]
+        assert result.report == []
+    assert geom["crs"]["id"] == {"authority": "EPSG", "code": 3857}
+    assert result.table["epsg"] == 3857
+
+
+@pytest.mark.parametrize(
+    ("values", "warnings"),
+    [
+        (["POINT Z (1 2 3)"], []),
+        (["GEOMETRYCOLLECTION(POINT(1 2))", "POINT Z (1 2 3)"], ["mixed_dimensions"]),
+    ],
+)
+async def test_geoparquet_preserves_each_dimension(
+    test_db_session, tables, tmp_path, values, warnings
+):
+    name = _name()
+    tables.append(name)
+    await test_db_session.execute(
+        text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, geom geometry)")
+    )
+    for value in values:
+        await test_db_session.execute(
+            text(
+                f"INSERT INTO data.{name} (geom) VALUES (ST_GeomFromText(:wkt, 3857))"
+            ),
+            {"wkt": value},
+        )
+    await test_db_session.commit()
+    path = tmp_path / "rows.parquet"
+    result = await export(name, path, srid=3857, geometry_type="Geometry")
+    table = pq.read_table(path)
+    source = await test_db_session.scalars(
+        text(f"SELECT ST_AsBinary(geom) FROM data.{name} ORDER BY gid")
+    )
+    assert table["geom"].to_pylist() == list(source)
+    assert result.table["dimensions"] == "XYZ"
+    assert [e["code"] for e in result.report] == warnings
+    assert b"geolens:geometry" not in table.schema.metadata
+    geo = json.loads(table.schema.metadata[b"geo"])
+    assert geo["version"] == "1.1.0"
+    assert geo["columns"]["geom"]["crs"]["id"]["code"] == 3857
+
+
+@pytest.mark.parametrize("srid", [0, None])
+async def test_an_unknown_crs_is_explicit(test_db_session, tables, tmp_path, srid):
+    name = _name()
+    tables.append(name)
+    await test_db_session.execute(
+        text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, geom geometry)")
+    )
+    await test_db_session.execute(
+        text(f"INSERT INTO data.{name} (geom) VALUES (ST_MakePoint(1, 2))")
+    )
+    await test_db_session.commit()
+    path = tmp_path / "rows.parquet"
+    result = await export(name, path, srid=srid)
+    assert result.table["srid"] is None
+    assert "epsg" not in result.table
+    assert (
+        json.loads(pq.read_schema(path).metadata[b"geo"])["columns"]["geom"]["crs"]
+        is None
+    )
+    assert [(e["code"], e["field"]) for e in result.report] == [("crs_unknown", "srid")]
 
 
 async def test_names_arrive_unchanged(test_db_session, tables, tmp_path):
@@ -349,6 +507,7 @@ async def test_names_arrive_unchanged(test_db_session, tables, tmp_path):
     result = await export(name, path, srid=None, geometry_type=None)
 
     assert [c["name"] for c in result.table["columns"]] == odd
+    assert "epsg" not in result.table
     assert pq.read_table(path).to_pylist() == [{"gid": 1, **{c: c for c in odd}}]
 
 
