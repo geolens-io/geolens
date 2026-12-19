@@ -148,6 +148,33 @@ def test_an_unreachable_server_leaves_the_existing_login_untouched(
 
 
 @credential
+@output_mode
+@pytest.mark.parametrize("status", [401, 404, 200])
+def test_a_reply_that_is_not_json_leaves_the_existing_login_untouched(
+    runner, fake_geolens, mock_keyring, option, json_mode, status
+):
+    # A mistyped instance URL reaches a site that answers with its own HTML page.
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = httpx.Response(
+        status,
+        text="<html><body>Not GeoLens</body></html>",
+        headers={"content-type": "text/html"},
+    )
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
+
+    assert _request_paths(fake_geolens) == [ME_PATH], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 4, result.output
+    assert "instance URL" in result.output
+    assert _stored_state(mock_keyring) == before
+    assert secret not in result.output
+    assert "Traceback" not in result.output
+
+
+@credential
 @source
 @output_mode
 @pytest.mark.parametrize("env_token", [True, False], ids=["env-token", "no-env-token"])
