@@ -4,6 +4,8 @@ import { getJobStatus } from '@/api/ingest';
 import { useRefreshSearchWhenQuicklookLands } from '@/components/dataset/hooks/use-quicklook-settled';
 import { ApiError } from '@/api/client';
 import { queryKeys } from '@/lib/query-keys';
+import { randomId } from '@/lib/random-id';
+import { useAuthStore } from '@/stores/auth-store';
 
 vi.mock('@/api/ingest', () => ({ getJobStatus: vi.fn() }));
 vi.mock('@/components/import/hooks/use-ingest', async (importOriginal) => ({
@@ -11,6 +13,7 @@ vi.mock('@/components/import/hooks/use-ingest', async (importOriginal) => ({
 }));
 
 const mockGetJobStatus = vi.mocked(getJobStatus);
+const TEST_TOKEN = randomId();
 
 function status(quicklookPending: boolean) {
   return { id: 'job-1', status: 'complete', quicklook_pending: quicklookPending } as Awaited<
@@ -29,9 +32,43 @@ describe('useRefreshSearchWhenQuicklookLands', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     mockGetJobStatus.mockReset();
+    useAuthStore.setState({ token: TEST_TOKEN });
   });
   afterEach(() => {
     vi.useRealTimers();
+    useAuthStore.setState({ token: null });
+  });
+
+  it('waits for sign-in before polling a completed job', async () => {
+    useAuthStore.setState({ token: null });
+    mockGetJobStatus.mockResolvedValueOnce(status(false));
+    const { result } = renderWatch('job-1');
+    const invalidate = vi.spyOn(result.current, 'invalidateQueries');
+
+    // test-wait: Advance past the first poll while signed out.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mockGetJobStatus).not.toHaveBeenCalled();
+
+    act(() => useAuthStore.setState({ token: TEST_TOKEN }));
+    // test-wait: Allow the first poll after sign-in.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mockGetJobStatus).toHaveBeenCalledExactlyOnceWith('job-1');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.search.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.datasetSearch.all });
+  });
+
+  it('stops an active watch on sign-out', async () => {
+    mockGetJobStatus.mockResolvedValue(status(true));
+    renderWatch('job-1');
+
+    // test-wait: Let the first pending status schedule another poll.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mockGetJobStatus).toHaveBeenCalledTimes(1);
+
+    act(() => useAuthStore.setState({ token: null }));
+    // test-wait: Advance past the next scheduled poll after sign-out.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mockGetJobStatus).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes search results only once the quicklook is no longer pending', async () => {

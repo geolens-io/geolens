@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getJobStatus } from '@/api/ingest';
 import { isDefinitiveJobError } from '@/components/import/hooks/use-ingest';
 import { queryKeys } from '@/lib/query-keys';
+import { useAuthStore } from '@/stores/auth-store';
 
 const POLL_INTERVAL_MS = 2000;
 // A redraw that has not landed after this long keeps retrying on the server;
@@ -16,13 +17,15 @@ const MAX_POLLS = 30;
  */
 export function useRefreshSearchWhenQuicklookLands(jobId: string | null) {
   const queryClient = useQueryClient();
+  const hasToken = useAuthStore((s) => !!s.token);
 
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || !hasToken) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const poll = async (attempt: number) => {
+      if (!useAuthStore.getState().token) return;
       try {
         const job = await getJobStatus(jobId);
         if (cancelled) return;
@@ -47,5 +50,5 @@ export function useRefreshSearchWhenQuicklookLands(jobId: string | null) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [jobId, queryClient]);
+  }, [jobId, hasToken, queryClient]);
 }

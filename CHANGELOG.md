@@ -198,6 +198,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- Opening a public page while signed out no longer checks an earlier
+  analysis job for a new thumbnail. The check resumes after sign-in.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
