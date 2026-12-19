@@ -61,6 +61,10 @@ the schemas, extensions and roles before restarting the application.
 
 ## Upgrade
 
+If you use the bundled production Valkey cache, let pending service imports,
+re-uploads and refreshes that use temporary credentials finish before upgrading.
+Replacing the Valkey container discards those credentials.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
@@ -213,10 +217,6 @@ replace it), plus `VALKEY_PASSWORD=<openssl rand -hex 32>` and
 `docker compose up -d`. Re-running `install.sh` sets the same values when they
 are missing. Source builds and installs with their own cache set `REDIS_URL` to
 that cache instead, and need no bundled service.
-
-The upgrade replaces the bundled production Valkey container and clears its
-in-memory cache. Let queued imports and refreshes that use temporary service
-credentials finish before upgrading.
 
 ArcGIS service datasets with BigInteger, DateOnly or TimestampOffset fields
 imported earlier hold those fields as text. Their next refresh is held for
