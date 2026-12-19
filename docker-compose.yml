@@ -776,7 +776,7 @@ services:
       start_period: 5s
 
   valkey:
-    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
     profiles: ["cloud-dev"]
     # cap_drop ALL breaks the entrypoint's setpriv; a non-root user skips it.
     user: "valkey"

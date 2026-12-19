@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+import yaml
+
 from tests.repo_paths import repo_root
 
 _REPO_ROOT = repo_root(__file__)
@@ -67,15 +69,9 @@ def test_titiler_image_pinned() -> None:
 
 
 def test_valkey_image_pinned() -> None:
-    """Valkey must NOT be pinned at 8.1.6-alpine."""
-    body = _read("docker-compose.yml")
-    assert "valkey/valkey:8.1.6-alpine" not in body, (
-        "valkey is still pinned at 8.1.6-alpine — bump (L-20)"
-    )
-    match = re.search(r"valkey/valkey:(\d+)\.(\d+)\.(\d+)-alpine", body)
-    assert match, "valkey 9.x-alpine image pin missing"
-    major = int(match.group(1))
-    assert major == 9, f"valkey major version is {major}; should remain 9"
+    """The Valkey service uses the digest-pinned upstream Valkey 9 Trixie image."""
+    image = yaml.safe_load(_read("docker-compose.yml"))["services"]["valkey"]["image"]
+    assert re.fullmatch(r"valkey/valkey:9\.\d+\.\d+-trixie@sha256:[0-9a-f]{64}", image)
 
 
 def test_uv_installer_pins_are_aligned() -> None:

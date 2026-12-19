@@ -102,6 +102,8 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Both Compose files use the Debian Trixie image for the bundled Valkey 9.2.2
+  service. The compressed download is about 29 MB larger on amd64 and arm64.
 - Saving or importing a rate limit, the OGC page size or the upload size limit
   now refuses `true`, `false` and fractions such as `50.5`. Before, they were
   turned into whole numbers. Values already saved keep working.
