@@ -19,6 +19,7 @@ from sqlalchemy import RowMapping, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
 from app.core.db.sqlstate import sqlstate
 from app.modules.workspace.column_types import ColumnType, parse_column_type
 from app.modules.workspace.export_snapshot import (
@@ -404,6 +405,19 @@ async def _sequence(
     return value, True
 
 
+async def _view_needs_renumbering(reader: AsyncSession, schema: str, name: str) -> bool:
+    issue = await feature_id_issue(reader, name, schema=schema)
+    if issue != FEATURE_IDS_UNVERIFIED:
+        return issue == FEATURE_IDS_REPEAT
+    # The registration timeout proves nothing about the IDs. Finish
+    # in this snapshot under the export's normal statement timeout.
+    table = qualified_name(schema, name)
+    result = await reader.execute(
+        text(f"SELECT count(*) <> count(DISTINCT gid) FROM {table}")
+    )
+    return result.scalar_one()
+
+
 async def _read(
     reader: AsyncSession, plan: TablePlan, schema: str, name: str, path: Path
 ) -> TableResult:
@@ -443,7 +457,7 @@ async def _read(
             metadata = {b"geo": json.dumps(_geo(crs)).encode()}
     renumber = not plan.has_gid or plan.gid_type not in _INTEGER_ARROW
     if not renumber and plan.relkind in ("v", "m", "f"):
-        renumber = await feature_id_issue(reader, name, schema=schema) is not None
+        renumber = await _view_needs_renumbering(reader, schema, name)
     sequence: int | None = None
     if renumber:
         note("rows_renumbered")

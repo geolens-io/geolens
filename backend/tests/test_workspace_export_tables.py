@@ -637,6 +637,39 @@ async def test_a_sequence_the_column_doesnt_own_is_found(test_db_session, tables
         tables.remove(name)
 
 
+@pytest.mark.parametrize(
+    ("values", "expected", "key"),
+    [
+        ("(1), (3)", [1, 3], "gid"),
+        ("(7), (7), (9)", [1, 2, 3], None),
+        ("(7), (NULL)", [1, 2], None),
+    ],
+)
+async def test_a_timed_out_gid_check_is_verified_before_export(
+    test_db_session, tables, tmp_path, monkeypatch, values, expected, key
+):
+    from app.core.db.feature_ids import FEATURE_IDS_UNVERIFIED
+    from app.modules.workspace import export_tables
+
+    async def timed_out(reader, name, *, schema):
+        return FEATURE_IDS_UNVERIFIED
+
+    monkeypatch.setattr(export_tables, "feature_id_issue", timed_out)
+    name = _name("wsv")
+    tables.append(name)
+    await test_db_session.execute(
+        text(f"CREATE VIEW data.{name} AS SELECT * FROM (VALUES {values}) AS t(gid)")
+    )
+    await test_db_session.commit()
+    path = tmp_path / "rows.parquet"
+
+    result = await export(name, path, srid=None, geometry_type=None)
+
+    assert pq.read_table(path).column("gid").to_pylist() == expected
+    assert result.table["key"] == key
+    assert [e["code"] for e in result.report] == ([] if key else ["rows_renumbered"])
+
+
 async def test_a_view_with_a_repeated_gid_is_renumbered(
     test_db_session, tables, tmp_path
 ):

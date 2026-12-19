@@ -47,14 +47,15 @@ class TableChanged(Exception):
 
 @dataclass(frozen=True)
 class RelationFacts:
-    """What a reader's rows depend on: each relation's OID, kind, file and
-    live columns, for the table, every descendant, and what a view reads.
+    """What a reader's rows depend on: each relation's OID, kind, file, live
+    columns and view definition, including descendants and nested views.
 
     ``unresolved`` is set for a view that calls a function of its own, whose
     tables can't be found, and ``foreign`` when a foreign table is among them.
     """
 
     relations: tuple[tuple[int, str, int, tuple[tuple[int, str, int, int], ...]], ...]
+    view_rules: tuple[tuple[int, bytes], ...]
     unresolved: bool
     foreign: bool
 
@@ -146,10 +147,16 @@ _CALLS_OWN_FUNCTION = text("""
         )
     )
 """)
-_RELATIONS = text(
-    "SELECT oid::bigint, relkind::text, relfilenode::bigint FROM pg_class "
-    "WHERE oid = ANY(:oids) ORDER BY oid"
-)
+# A predicate can change without changing the view's columns or dependencies.
+# Hash the stored rule visible to this snapshot, even before the reader locks it.
+_RELATIONS = text("""
+    SELECT c.oid::bigint, c.relkind::text, c.relfilenode::bigint,
+           sha256(convert_to(rw.ev_action::text, 'UTF8'))
+    FROM pg_class c
+    LEFT JOIN pg_rewrite rw ON c.relkind = 'v' AND rw.ev_class = c.oid
+        AND rw.rulename = '_RETURN'
+    WHERE c.oid = ANY(:oids) ORDER BY c.oid
+""")
 _COLUMNS = text(
     "SELECT attrelid::bigint, attnum, attname, atttypid::bigint, atttypmod "
     "FROM pg_attribute WHERE attrelid = ANY(:oids) AND attnum > 0 "
@@ -185,10 +192,13 @@ async def relation_facts(session: AsyncSession, oid: int) -> RelationFacts | Non
     return RelationFacts(
         relations=tuple(
             (rel, kind, filenode, tuple(columns.get(rel, ())))
-            for rel, kind, filenode in relations
+            for rel, kind, filenode, _rule in relations
+        ),
+        view_rules=tuple(
+            (rel, rule) for rel, _kind, _node, rule in relations if rule is not None
         ),
         unresolved=unresolved,
-        foreign=any(kind == "f" for _rel, kind, _node in relations),
+        foreign=any(kind == "f" for _rel, kind, _node, _rule in relations),
     )
 
 

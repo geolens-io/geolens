@@ -214,6 +214,34 @@ async def test_a_truncate_under_a_view_fails(test_db_session, made, tmp_path):
         await _export(view, tmp_path / "rows.parquet", between=f"TRUNCATE data.{base}")
 
 
+@pytest.mark.parametrize("timing", ["between", "before_facts"])
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+async def test_a_changed_view_predicate_fails(
+    test_db_session, made, tmp_path, timing, nested
+):
+    base = await _table(test_db_session, made)
+    view = _name("wsv")
+    made.append(view)
+    definition = f"CREATE OR REPLACE VIEW data.{view} AS SELECT gid, a FROM data.{base}"
+    await test_db_session.execute(text(f"{definition} WHERE gid > 0"))
+    target = view
+    if nested:
+        target = _name("wsv")
+        made.append(target)
+        await test_db_session.execute(
+            text(f"CREATE VIEW data.{target} AS SELECT gid, a FROM data.{view}")
+        )
+    await test_db_session.commit()
+
+    path = tmp_path / "rows.parquet"
+    with pytest.raises(TableChanged) as raised:
+        await _export(target, path, **{timing: f"{definition} WHERE gid > 1"})
+    assert not raised.value.missing
+
+    await _export(target, path)
+    assert pq.read_table(path).column("gid").to_pylist() == [2, 3]
+
+
 async def test_a_truncate_before_the_facts_are_read_fails(
     test_db_session, made, tmp_path
 ):
