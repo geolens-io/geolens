@@ -68,6 +68,12 @@ class ManifestQuotaReservation:
         if creates_dataset:
             self.datasets_admitted += 1
 
+    def reserve_replacement(self, incoming_bytes: int, credited: int) -> int:
+        """Charge only growth. A smaller file frees nothing until it publishes."""
+        charged = max(0, incoming_bytes - credited)
+        self.reserve(incoming_bytes=charged, creates_dataset=False)
+        return charged
+
     def release(self, *, incoming_bytes: int, creates_dataset: bool) -> None:
         self.bytes_admitted = max(0, self.bytes_admitted - incoming_bytes)
         if creates_dataset:

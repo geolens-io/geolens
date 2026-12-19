@@ -29,6 +29,7 @@ from tests.test_manifest_raster_replace import (
     _request,
     _resurveyed,
 )
+from tests.test_manifest_upload_source import _manifest, _row
 from tests.test_raster_replace_1221 import (
     _drop_owner,
     _make_live_raster,
@@ -44,10 +45,10 @@ _CAP = 1_000_000
 
 
 @contextmanager
-def _at_the_cap():
-    """Every byte of the cap is used, so a source is admitted only on credit."""
+def _at_the_cap(*, free=0):
+    """Leave only the specified number of bytes available without credit."""
     usage = UserQuotaUsage(
-        bytes_used=_CAP, dataset_count=0, storage_cap=_CAP, count_cap=0
+        bytes_used=_CAP - free, dataset_count=0, storage_cap=_CAP, count_cap=0
     )
     with patch(
         "app.modules.quota.service.get_user_quota_usage",
@@ -294,6 +295,10 @@ async def test_failed_credited_upload_cannot_retry_as_a_create(
             update(IngestJob).where(IngestJob.id == job_id).values(status="failed")
         )
         await test_db_session.commit()
+        status = await client.get(f"/jobs/{job_id}", headers=admin_auth_header)
+        assert status.status_code == 200
+        assert status.json()["can_retry"] is False
+        assert status.json()["retry_reason"] is None
         with patch(
             "app.platform.jobs.router.queue_ingest_job", new=AsyncMock()
         ) as queue:
@@ -304,6 +309,140 @@ async def test_failed_credited_upload_cannot_retry_as_a_create(
         queue.assert_not_awaited()
     finally:
         await _delete_job(test_db_session, job_id)
+
+
+async def test_an_identical_credited_upload_skips_only_its_owners_active_replacement(
+    client, admin_auth_header, test_db_session, published_raster, raster_storage
+):
+    session = test_db_session
+    first = await _credited_upload(client, admin_auth_header, published_raster)
+    again = await _credited_upload(client, admin_auth_header, published_raster)
+    other = await _published(session, raster_storage, await _admin(session))
+    other_owner = await _make_owner(session)
+    try:
+        before = await _row(session, again)
+        untouched = (before.attempt_id, dict(before.user_metadata))
+        queued, defer = await _apply_upload(session, published_raster, first)
+        assert queued.action == "update", queued
+        defer.assert_awaited_once()
+        for dry_run in (True, False):
+            result, defer = await _apply_upload(
+                session, published_raster, again, dry_run=dry_run
+            )
+            assert (result.action, result.job_id, result.dataset_id) == (
+                "skip",
+                first,
+                published_raster.dataset_id,
+            ), result
+            defer.assert_not_awaited()
+        changed = _entry(
+            published_raster.key,
+            f"upload:{again}",
+            _resurveyed(published_raster),
+            title="Revised elevation",
+        )
+        conflict, defer = await _apply(
+            session, _request(changed, version="2"), await _admin(session)
+        )
+        assert conflict.action == "error"
+        defer.assert_not_awaited()
+        await session.execute(
+            update(IngestJob)
+            .where(IngestJob.id == first)
+            .values(dataset_id=other.dataset_id)
+        )
+        await session.commit()
+        rebound, defer = await _apply_upload(session, published_raster, again)
+        assert rebound.action == "error" and rebound.job_id is None
+        defer.assert_not_awaited()
+        await session.execute(
+            update(IngestJob)
+            .where(IngestJob.id == first)
+            .values(dataset_id=published_raster.dataset_id)
+        )
+        await session.execute(
+            update(Record)
+            .where(Record.id == published_raster.record_id)
+            .values(created_by=other_owner)
+        )
+        await session.commit()
+        transferred, defer = await _apply_upload(session, published_raster, again)
+        assert (transferred.action, transferred.message) == (
+            "error",
+            MANIFEST_KEY_NOT_OWNED,
+        )
+        defer.assert_not_awaited()
+        job = await _row(session, again)
+        assert (job.status, job.dataset_id) == ("pending", None)
+        assert (job.attempt_id, job.user_metadata) == untouched
+    finally:
+        await _delete_job(session, again)
+        await _cleanup(session, other)
+        await _drop_owner(session, other_owner)
+
+
+@pytest.mark.parametrize(
+    ("first_growth", "second_growth", "second_action"),
+    [(6, 6, "error"), (6, 4, "update"), (-2, 11, "error")],
+)
+async def test_preview_and_apply_charge_only_positive_replacement_growth(
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    raster_storage,
+    first_growth,
+    second_growth,
+    second_action,
+):
+    session = test_db_session
+    other = await _published(session, raster_storage, await _admin(session))
+    await _counted(session, other.dataset_id, other.staged.stat().st_size)
+    entries, uploads = [], []
+    try:
+        for published, growth in (
+            (published_raster, first_growth),
+            (other, second_growth),
+        ):
+            job_id = await _credited_upload(client, admin_auth_header, published)
+            uploads.append(job_id)
+            entries.append(
+                _entry(published.key, f"upload:{job_id}", _resurveyed(published))
+            )
+            await _counted(
+                session, published.dataset_id, published.staged.stat().st_size - growth
+            )
+        for dry_run in (True, False):
+            with (
+                _at_the_cap(free=10),
+                patch.object(
+                    manifest_service, "defer_async_with_tenant", new=AsyncMock()
+                ) as defer,
+            ):
+                response = await client.post(
+                    "/ingest/manifest/apply",
+                    json=_manifest(*entries, dry_run=dry_run),
+                    headers=admin_auth_header,
+                )
+            assert response.status_code == 200, response.text
+            first, second = response.json()["results"]
+            assert (first["action"], second["action"]) == ("update", second_action)
+            if second_action == "error":
+                assert "Storage quota exceeded" in second["message"]
+                refused = await _row(session, uploads[1])
+                assert (refused.status, refused.dataset_id) == ("pending", None)
+            if dry_run:
+                defer.assert_not_awaited()
+                for job_id in uploads:
+                    job = await _row(session, job_id)
+                    assert job.status == "pending" and job.dataset_id is None
+                    assert "manifest_key" not in job.user_metadata
+            else:
+                assert defer.await_count == (2 if second_action == "update" else 1)
+    finally:
+        for job_id in uploads:
+            await _delete_job(session, job_id)
+        await _cleanup(session, other)
 
 
 @pytest.mark.parametrize("version", ["1", "2"])

@@ -46,7 +46,6 @@ from app.platform.jobs.models import (
     EMBEDDING_BACKFILL_METADATA_KEY,
     FAN_OUT_INTERRUPTED_METADATA_KEY,
     MANIFEST_UPLOAD_CREDIT_FIELD,
-    MANIFEST_UPLOAD_ONLY,
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
     TERMINAL_STATUSES,
@@ -555,7 +554,7 @@ async def get_job_status(
 # The "this kind of job is not an ordinary import" checks, as an ORDERED
 # table: order is part of the contract (a service refresh job carries both
 # `reupload` and `refresh` and must keep the reupload wording).
-_UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
+_UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str | None], ...] = (
     (
         "reupload",
         "Dataset replacement jobs cannot be replayed as ordinary imports. "
@@ -607,7 +606,7 @@ _UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
         "Manifest imports cannot be replayed here. Apply the manifest again, "
         "which is what serializes work on its own keys.",
     ),
-    (MANIFEST_UPLOAD_CREDIT_FIELD, MANIFEST_UPLOAD_ONLY),
+    (MANIFEST_UPLOAD_CREDIT_FIELD, None),
     # file_path is a download destination the worker never
     # finished. A truncated CSV or GeoJSON still parses, so replaying it would
     # import an incomplete dataset as a complete one.

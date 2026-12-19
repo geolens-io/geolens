@@ -493,10 +493,7 @@ async def _admit_staged_source(
             admitted=quota.bytes_admitted,
             owned_by=user.id,
         )
-        # A smaller file frees nothing until its job publishes, so it lends
-        # no room to the manifest's later entries.
-        charged = max(0, incoming_bytes - credited)
-        quota.reserve(incoming_bytes=charged, creates_dataset=False)
+        charged = quota.reserve_replacement(incoming_bytes, credited)
         return _StagedManifestSource(file_path=file_path, incoming_bytes=charged)
 
     fresh_usage = await get_user_quota_usage(db, user.id)
@@ -606,8 +603,6 @@ async def _classify_dataset(
     db: AsyncSession,
     entry: ManifestDataset,
     user: Identity,
-    http_request: Request,
-    quota: _ManifestQuotaReservation,
     *,
     dry_run: bool = False,
     fields: ManifestEntryFields | None = None,
@@ -664,21 +659,18 @@ async def _classify_dataset(
     job, existing = completed if completed else (in_flight, None)
     upload = prepared.upload
     if upload is not None and upload.credit is not None:
-        from app.modules.quota.service import check_replacement_quota
-
+        if in_flight is not None:
+            if (
+                in_flight.created_by != user.id
+                or in_flight.dataset_id is None
+                or not (in_flight.user_metadata or {}).get("reupload")
+            ):
+                raise ManifestSourceError(UPLOAD_SOURCE_UNAVAILABLE)
+            existing = await get_processing_port().get_dataset(db, in_flight.dataset_id)
         if existing is None or upload.credit != upload_credit(entry.key, existing.id):
             raise ManifestSourceError(UPLOAD_SOURCE_UNAVAILABLE)
         await _admit_key_dataset(db, existing, user)
         _refuse_unreplaceable_update(db, entry, existing, prepared, fields)
-        await check_replacement_quota(
-            db,
-            user.id,
-            upload.size_bytes,
-            http_request,
-            dataset_id=existing.id,
-            owned_by=user.id,
-            admitted=quota.bytes_admitted,
-        )
 
     action, publication = classify_entry(
         entry, fingerprint, user, fields, job, in_flight=in_flight is not None
@@ -1385,7 +1377,7 @@ async def _reserve_or_settle_entry(
     owns it. Every exit commits, so no key lock outlives the entry.
     """
     classified = await _classify_dataset(
-        db, dataset, user, http_request, quota, dry_run=request.dry_run, fields=fields
+        db, dataset, user, dry_run=request.dry_run, fields=fields
     )
     classification, prepared, job, existing_dataset, fingerprint = classified
     if prepared is None:
@@ -1479,16 +1471,29 @@ async def _reserve_or_settle_entry(
             db, dataset, prepared, fingerprint, user, fields, update_dataset_id
         ),
     )
+    reserves_update = classification == "update" and update_dataset_id is not None
+    if classification != "create" and not reserves_update:
+        raise ManifestSourceError("Manifest dataset could not be classified")
+
+    upload = prepared.upload
+    if upload and upload.credit is not None and update_dataset_id is not None:
+        from app.modules.quota.service import check_replacement_quota
+
+        credited = await check_replacement_quota(
+            db,
+            user.id,
+            upload.size_bytes,
+            http_request,
+            dataset_id=update_dataset_id,
+            owned_by=user.id,
+            admitted=quota.bytes_admitted,
+        )
+        if request.dry_run:
+            quota.reserve_replacement(upload.size_bytes, credited)
+
     if request.dry_run:
-        # Judged on what the job leaves, once the check above settled it.
         note_more_visible(dataset, fields, existing_dataset)
-        # A preview reserves nothing, so the key is left exactly as this entry
-        # found it.
-        result = None
         if classification == "create":
-            # The apply's own check, so a preview never promises a dataset
-            # the apply would refuse. The ledger counts this manifest's
-            # earlier creates.
             await _preflight_quota(db, user, replaces=None, quota=quota)
             quota.reserve(incoming_bytes=0, creates_dataset=True)
             result = ManifestApplyEntryResult(
@@ -1496,20 +1501,15 @@ async def _reserve_or_settle_entry(
                 action="create",
                 message="Manifest dataset would be created.",
             )
-        elif update_dataset_id is not None:
+        else:
             result = ManifestApplyEntryResult(
                 dataset_key=dataset.key,
                 action="update",
                 dataset_id=update_dataset_id,
                 message="Manifest dataset would be updated.",
             )
-        if result is not None:
-            await db.commit()
-            return result
-
-    reserves_update = classification == "update" and update_dataset_id is not None
-    if classification != "create" and not reserves_update:
-        raise ManifestSourceError("Manifest dataset could not be classified")
+        await db.commit()
+        return result
 
     return await _reserve_entry(
         db,
