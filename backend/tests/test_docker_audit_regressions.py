@@ -440,10 +440,18 @@ needs_envsubst = pytest.mark.skipif(
 )
 _RUNTIME_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL", "PUBLIC_APP_URL")
 _OG_IMAGE = 'content="/og-image.png"'
-# The punctuation a base URL may hold besides letters and digits. Everything
-# else is refused, among it what ends the JavaScript string in env-config.js,
-# the og:image attribute or the sed replacement.
-_ACCEPTED_URL_PUNCTUATION = ":/._~%-@[]"
+# The punctuation RFC 3986 allows in a URL.
+_RFC3986_URL_PUNCTUATION = "-._~:/?#[]@!$&'()*+,;="
+# The punctuation a runtime URL may hold besides letters and digits: the RFC
+# 3986 set less & (the og:image sed replacement inserts the matched text for
+# it), ? and # (a query or fragment, which the API refuses in PUBLIC_APP_URL
+# and which cuts off every path joined onto a base URL), plus % for
+# percent-encoding. Everything else is refused, among it what ends the
+# JavaScript string in env-config.js, the og:image attribute or the sed
+# replacement.
+_ACCEPTED_URL_PUNCTUATION = "".join(
+    sorted(set(_RFC3986_URL_PUNCTUATION) - set("&?#") | {"%"})
+)
 _REFUSED_URL_CHARS = [
     *sorted(set(string.punctuation) - set(_ACCEPTED_URL_PUNCTUATION)),
     *" \t\n\x01\x7f",
@@ -539,6 +547,26 @@ def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
     assert result.returncode == 0, result.stderr
     index = (runtime / "index.html").read_text()
     assert 'content="https://maps.example.com:8443/sub/path/og-image.png"' in index
+
+
+@needs_envsubst
+def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
+    tmp_path,
+):
+    from app.core.public_urls import is_usable_public_origin
+
+    chars = [
+        char
+        for char in _RFC3986_URL_PUNCTUATION
+        if char != "&" and is_usable_public_origin(f"https://maps.example.com/a{char}b")
+    ]
+    assert chars
+    for char in chars:
+        env = {"PUBLIC_APP_URL": f"https://maps.example.com/a{char}b"}
+        result, runtime = _render_runtime_config(tmp_path / str(ord(char)), env)
+
+        assert result.returncode == 0, (char, result.stderr)
+        assert (runtime / "index.html").read_text() == _expected_runtime_config(env)[1]
 
 
 @pytest.mark.parametrize(
