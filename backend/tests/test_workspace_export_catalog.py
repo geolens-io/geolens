@@ -1,0 +1,841 @@
+"""What the catalog objects carry: addresses, selection, the report, a second trip."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+
+import pytest
+from sqlalchemy import select, text, update
+
+from app.core.persistent_config import BASEMAPS
+from app.modules.audit.models import AuditLog
+from app.modules.catalog.authorization import REDACTED_SUMMARY
+from app.modules.catalog.collections.models import Collection
+from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.stories.models import Story
+from app.modules.workspace import export_jobs, package as pkg
+from app.modules.workspace.checks import check_package
+from app.modules.workspace.export_catalog import (
+    Objects,
+    Report,
+    author_address,
+    service_address,
+)
+from app.modules.workspace.export_request import (
+    Scope,
+    estimate,
+    read_catalog,
+    resolve_scope,
+)
+from app.modules.workspace.models import WorkspaceImport, WorkspaceImportItem
+from app.platform.extensions import WorkspaceTransferRefusal, _extensions
+from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
+from app.processing.raster.models import DatasetAsset
+from tests.factories import create_dataset
+from tests.test_quota_bulk_usage import _count_queries
+from tests.test_workspace_export_job import (
+    check,
+    every_byte,
+    made_here,
+    queue,
+    read_package,
+    run,
+    state,
+    table_name,
+    vector_dataset,
+)
+
+pytestmark = [pytest.mark.anyio, pytest.mark.xdist_group("workspace_export")]
+
+SECRET = "zzSECRETzz"
+
+
+@pytest.fixture
+async def world(test_db_session, monkeypatch):
+    async with made_here(test_db_session, monkeypatch) as made:
+        yield made
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        (
+            f"https://user:{SECRET}@maps.example/wms?service=WMS&REQUEST=GetMap&layers=a#{SECRET}",
+            "https://maps.example/wms?service=WMS&REQUEST=GetMap&layers=a",
+        ),
+        (
+            f"https://maps.example/rest/0?f=json&token={SECRET}",
+            "https://maps.example/rest/0",
+        ),
+        (f"https://maps.example/x?where=1%3D1&sig={SECRET}", "https://maps.example/x"),
+        # A name nobody lists as a secret still isn't on the data list.
+        (f"https://maps.example/x?f=json&ticket={SECRET}", "https://maps.example/x"),
+        (f"https://maps.example/x?f=json&{SECRET}", "https://maps.example/x"),
+        (
+            "https://maps.example/wfs?service=WFS&typename=a",
+            "https://maps.example/wfs?service=WFS&typename=a",
+        ),
+    ],
+)
+def test_a_service_address_keeps_only_data_parameters(url, kept):
+    assert service_address(url) == kept
+
+
+def test_an_authors_address_changes_only_when_it_holds_a_credential():
+    assert author_address("https://example.org/page?id=3#top") == (
+        "https://example.org/page?id=3#top"
+    )
+    assert SECRET not in author_address(f"https://u:{SECRET}@example.org/page")
+    assert SECRET not in author_address(f"https://example.org/?api_key={SECRET}")
+
+
+async def test_large_scope_includes_a_pending_archive(world, test_db_session):
+    admin, made = world
+    dataset = await create_dataset(test_db_session, created_by=admin)
+    made["datasets"].append(dataset.id)
+    test_db_session.add(
+        IngestJob(
+            dataset_id=dataset.id,
+            created_by=admin,
+            status="complete",
+            user_metadata={ARCHIVE_PENDING_METADATA_KEY: True},
+        )
+    )
+    await test_db_session.flush()
+    # One more id than asyncpg allows as separate statement arguments.
+    ids = frozenset(uuid.uuid4() for _ in range(32_767)) | {dataset.id}
+    catalog = await read_catalog(test_db_session, Scope(ids, frozenset(), frozenset()))
+    assert [row["id"] for row in catalog.datasets] == [dataset.id]
+    assert catalog.owed == {dataset.id}
+
+
+async def test_estimating_more_tables_does_not_add_queries(world, test_db_session):
+    admin, made = world
+    expected_bytes = 0
+    for kind in ("vector_dataset", "table", "vector_dataset", "pointcloud_dataset"):
+        name = table_name("Quoted Table")
+        dataset = await create_dataset(
+            test_db_session,
+            created_by=admin,
+            table_name=name,
+            record_type=kind,
+            visibility="private",
+        )
+        made["datasets"].append(dataset.id)
+        await test_db_session.execute(
+            text(f'CREATE TABLE data."{name}" AS SELECT 1 AS gid')
+        )
+        if kind != "pointcloud_dataset":
+            expected_bytes += await test_db_session.scalar(
+                text("SELECT pg_total_relation_size(CAST(:name AS regclass))"),
+                {"name": f'data."{name}"'},
+            )
+    missing = await create_dataset(
+        test_db_session, created_by=admin, record_type="table"
+    )
+    made["datasets"].append(missing.id)
+
+    async def measured(ids):
+        scope = await resolve_scope(test_db_session, ids)
+        return await _count_queries(
+            test_db_session,
+            lambda: estimate(test_db_session, scope, include_originals=False),
+        )
+
+    single, one = await measured(made["datasets"][:1])
+    batch, many = await measured(made["datasets"])
+    assert batch.estimated_bytes == expected_bytes > single.estimated_bytes > 0
+    assert (batch.datasets, batch.files) == (5, 9)
+    assert batch.owners.count((admin, True)) == 4
+    assert batch.owners.count((admin, False)) == 1
+    assert many == one
+
+
+async def test_approval_receives_exact_integer_asset_bytes(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    dataset = await create_dataset(
+        test_db_session, created_by=admin, record_type="pointcloud_dataset"
+    )
+    made["datasets"].append(dataset.id)
+    size = 2**53 + 1
+    test_db_session.add(
+        DatasetAsset(
+            dataset_id=dataset.id, key="pointcloud", href="points.laz", size_bytes=size
+        )
+    )
+    estimates = []
+
+    class Policy:
+        async def review(self, db, request):
+            estimates.append(request.estimated_bytes)
+            return WorkspaceTransferRefusal("not_approved", "Ask first.")
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", Policy())
+    ids = await queue(test_db_session, admin, [dataset.id])
+    await run(ids)
+    [byte_count] = estimates
+    assert isinstance(byte_count, int)
+    assert json.loads(json.dumps(byte_count)) == size
+
+
+async def test_only_whole_workspace_includes_empty_collections(world, test_db_session):
+    admin, _ = world
+    live = Collection(name=f"Empty {uuid.uuid4()}", created_by=admin)
+    imported = WorkspaceImport(
+        package_digest=uuid.uuid4().hex * 2, format_version="1.0", status="complete"
+    )
+    test_db_session.add_all([live, imported])
+    await test_db_session.flush()
+    held = WorkspaceImportItem(
+        import_id=imported.id,
+        kind="collection",
+        source_id=uuid.uuid4(),
+        target_id=uuid.uuid4(),
+        name="Held",
+        status="held",
+        intended={"owner": str(admin), "datasets": []},
+    )
+    test_db_session.add(held)
+    await test_db_session.flush()
+
+    whole = await resolve_scope(test_db_session, None)
+    selected = await resolve_scope(
+        test_db_session, [*whole.datasets, *whole.maps, *whole.stories]
+    )
+    empty = {str(live.id), str(held.target_id)}
+    for scope, expected in ((selected, set()), (whole, empty)):
+        catalog = await read_catalog(test_db_session, scope)
+        collections = Objects(catalog, uuid.uuid4(), Report()).collections()
+        assert {c["id"] for c in collections if c["id"] in empty} == expected
+        assert all(c["members"] == [] for c in collections if c["id"] in empty)
+
+
+async def _child_rows(session, record_id, dataset_id, marker: str) -> None:
+    for sql in (
+        "INSERT INTO catalog.record_contacts (record_id, role, name, email) "
+        "VALUES (:r, 'owner', :m, :m)",
+        "INSERT INTO catalog.record_keywords (record_id, keyword, keyword_type) "
+        "VALUES (:r, :m, 'theme')",
+        "INSERT INTO catalog.record_translations (record_id, language, title, summary) "
+        "VALUES (:r, 'fr', :m, :m)",
+        "INSERT INTO catalog.record_distributions (record_id, distribution_type, "
+        "format, url, title) VALUES (:r, 'download', 'csv', "
+        "'https://example.org/' || :m, :m)",
+        "INSERT INTO catalog.attribute_metadata (dataset_id, field_name, title, "
+        "description) VALUES (:d, 'name', :m, :m)",
+    ):
+        await session.execute(text(sql), {"r": record_id, "d": dataset_id, "m": marker})
+
+
+async def test_a_private_dataset_outside_the_selection_leaves_no_trace(
+    world, test_db_session
+):
+    admin, made = world
+    chosen = await vector_dataset(test_db_session, admin)
+    hidden_marker = f"hidden{uuid.uuid4().hex[:8]}"
+    hidden = await vector_dataset(
+        test_db_session, admin, title=hidden_marker, values=f"'{hidden_marker}', g"
+    )
+    made["datasets"] += [chosen.id, hidden.id]
+    chosen_id, hidden_id = chosen.id, hidden.id
+    await _child_rows(test_db_session, hidden.record_id, hidden.id, hidden_marker)
+    collection = (
+        await test_db_session.execute(
+            text(
+                "INSERT INTO catalog.collections (name, description, created_by) "
+                "VALUES ('Both', 'both', :a) RETURNING id"
+            ),
+            {"a": admin},
+        )
+    ).scalar_one()
+    for dataset_id in (chosen_id, hidden_id):
+        await test_db_session.execute(
+            text(
+                "INSERT INTO catalog.collection_datasets (collection_id, dataset_id) "
+                "VALUES (:c, :d)"
+            ),
+            {"c": collection, "d": dataset_id},
+        )
+    await test_db_session.execute(
+        text(
+            "INSERT INTO catalog.dataset_relationships (source_dataset_id, "
+            "target_dataset_id, source_column, label) VALUES (:s, :t, 'score', :m)"
+        ),
+        {"s": chosen.record_id, "t": hidden.record_id, "m": hidden_marker},
+    )
+    await test_db_session.commit()
+    try:
+        ids = await queue(test_db_session, admin, [chosen_id])
+        await run(ids)
+
+        assert (await state(test_db_session, ids[0])).status == "ready"
+        files = await read_package(test_db_session, ids[0])
+        _manifest, objects = check(files)
+        assert hidden_marker.encode() not in every_byte(files)
+        assert str(hidden_id).encode() not in every_byte(files)
+        [carried] = objects["objects/collections.json"].collections
+        assert carried.members == [chosen_id]
+        assert objects["objects/relationships.json"].relationships == []
+    finally:
+        await test_db_session.rollback()
+        await test_db_session.execute(
+            text("DELETE FROM catalog.collections WHERE id = :c"), {"c": collection}
+        )
+        await test_db_session.commit()
+
+
+async def test_a_story_alone_brings_its_maps_terrain_and_mosaic_members(
+    world, test_db_session
+):
+    from tests.factories import create_raster_dataset
+
+    admin, made = world
+    layer_data = await vector_dataset(test_db_session, admin)
+    member = await create_raster_dataset(test_db_session, created_by=admin)
+    mosaic = await create_raster_dataset(
+        test_db_session, created_by=admin, record_type="vrt_dataset"
+    )
+    dem = await create_raster_dataset(test_db_session, created_by=admin)
+    made["datasets"] += [layer_data.id, member.id, mosaic.id, dem.id]
+    await test_db_session.execute(
+        text(
+            "INSERT INTO catalog.vrt_source_links (vrt_dataset_id, source_dataset_id) "
+            "VALUES (:v, :m)"
+        ),
+        {"v": mosaic.id, "m": member.id},
+    )
+    map_ = Map(
+        name="Closure",
+        created_by=admin,
+        terrain_config={"source_dataset_id": str(dem.id)},
+    )
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    for index, dataset in enumerate((layer_data, mosaic)):
+        test_db_session.add(
+            MapLayer(
+                map_id=map_.id,
+                dataset_id=dataset.id,
+                sort_order=index,
+                paint={},
+                layout={},
+            )
+        )
+    story = Story(
+        title="Closure",
+        created_by=admin,
+        draft={"chapters": [{"scene": {"map_id": str(map_.id)}}]},
+    )
+    test_db_session.add(story)
+    await test_db_session.commit()
+    made["maps"].append(map_.id)
+    made["stories"].append(story.id)
+
+    scope = await resolve_scope(test_db_session, [story.id])
+
+    assert scope.maps == {map_.id}
+    assert scope.datasets == {layer_data.id, mosaic.id, member.id, dem.id}
+    assert scope.stories == {story.id}
+
+    alone = await resolve_scope(test_db_session, [mosaic.id])
+    assert alone.datasets == {mosaic.id, member.id}
+
+
+async def test_a_left_out_terrain_source_is_named_by_its_dataset_id(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    shown = await vector_dataset(test_db_session, admin)
+    dem = await vector_dataset(test_db_session, admin)
+    made["datasets"] += [shown.id, dem.id]
+    dem_id, dem_record = dem.id, dem.record_id
+    map_ = Map(
+        name="Terrain",
+        created_by=admin,
+        terrain_config={"source_dataset_id": str(dem_id)},
+    )
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    test_db_session.add(
+        MapLayer(map_id=map_.id, dataset_id=shown.id, sort_order=0, paint={}, layout={})
+    )
+    await test_db_session.commit()
+    made["maps"].append(map_.id)
+    map_id = map_.id
+    real = export_jobs.resolve_scope
+
+    async def without_the_dem(session, selection):
+        scope = await real(session, selection)
+        return Scope(scope.datasets - {dem_id}, scope.maps, scope.stories)
+
+    monkeypatch.setattr(export_jobs, "resolve_scope", without_the_dem)
+    ids = await queue(test_db_session, admin, [map_id])
+
+    await run(ids)
+
+    assert (await state(test_db_session, ids[0])).status == "ready"
+    files = await read_package(test_db_session, ids[0])
+    manifest, objects = check(files)
+    report = objects["report.json"]
+    assert dem_id in pkg.left_out_ids(report)
+    entry = next(e for e in report.entries if e.id == dem_id)
+    entry.id = dem_record
+    assert check_package(manifest, objects, left_out=pkg.left_out_ids(report)) != []
+
+
+async def test_addresses_and_omitted_columns_never_leave(
+    world, test_db_session, monkeypatch, caplog
+):
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    made["datasets"].append(dataset.id)
+    dataset_id = dataset.id
+    await test_db_session.execute(
+        update(Dataset)
+        .where(Dataset.id == dataset_id)
+        .values(
+            source_url=f"https://u:{SECRET}@data.example/rest/0?f=json&token={SECRET}",
+            origin_ref={
+                "kind": "service",
+                "service_url": f"https://data.example/wfs?service=WFS&ticket={SECRET}",
+            },
+            # Columns the package doesn't carry.
+            column_info=[{"name": SECRET}],
+            sample_values={"name": [SECRET]},
+            quality_detail={"note": SECRET},
+            source_health_detail=SECRET,
+            quicklook_256_uri=f"quicklooks/{SECRET}.png",
+            origin_uri=f"service://{SECRET}",
+        )
+    )
+    await test_db_session.execute(
+        text(
+            "INSERT INTO catalog.record_distributions (record_id, distribution_type, "
+            "format, url) VALUES (:r, 'api', 'json', :u)"
+        ),
+        {"r": dataset.record_id, "u": f"https://api.example/q?apikey={SECRET}"},
+    )
+    map_ = Map(
+        name="Addresses",
+        created_by=admin,
+        basemap_style="keyed",
+        bookmarks=[{"name": "b", "link": f"https://u:{SECRET}@example.org/"}],
+    )
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    test_db_session.add(
+        MapLayer(
+            map_id=map_.id,
+            dataset_id=dataset_id,
+            sort_order=0,
+            paint={},
+            layout={},
+            popup_config={"link": f"https://example.org/?access_token={SECRET}"},
+        )
+    )
+    await test_db_session.commit()
+    made["maps"].append(map_.id)
+    map_id = map_.id
+
+    async def basemaps(_db):
+        return [
+            {
+                "id": "keyed",
+                "label": "Keyed",
+                "url": f"https://tiles.example/s?key={SECRET}",
+            }
+        ]
+
+    monkeypatch.setattr(BASEMAPS, "get_uncached", basemaps)
+    caplog.set_level(logging.DEBUG)
+    ids = await queue(test_db_session, admin, [map_id])
+
+    await run(ids)
+
+    assert (await state(test_db_session, ids[0])).status == "ready"
+    files = await read_package(test_db_session, ids[0])
+    _manifest, objects = check(files)
+    assert SECRET.encode() not in every_byte(files)
+    assert SECRET not in caplog.text
+    details = await test_db_session.scalars(
+        select(AuditLog.details).where(AuditLog.resource_id == str(ids[0]))
+    )
+    assert SECRET not in json.dumps(list(details), default=str)
+    shortened = {
+        (e.kind, e.field)
+        for e in objects["report.json"].entries
+        if e.code == "address_shortened"
+    }
+    assert ("dataset", "/origin/source_url") in shortened
+    assert ("map", "/basemap/entry/url") in shortened
+    obj = objects[f"objects/datasets/{dataset_id}.json"]
+    assert obj.origin.ref["service_url"] == "https://data.example/wfs"
+
+
+async def test_a_second_trip_carries_lineage_authorship_and_intended_sharing(
+    world, test_db_session
+):
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    other = await create_dataset(test_db_session, created_by=admin)
+    made["datasets"].extend([dataset.id, other.id])
+    dataset_id = dataset.id
+    record = await test_db_session.get(Record, dataset.record_id)
+    earlier = {"instance_id": str(uuid.uuid4()), "id": str(uuid.uuid4())}
+    held_id = uuid.uuid4()
+    import_id = (
+        await test_db_session.execute(
+            text(
+                "INSERT INTO catalog.workspace_imports (package_digest, format_version, "
+                "status) VALUES (:d, '1.0', 'complete') RETURNING id"
+            ),
+            {"d": "0" * 64},
+        )
+    ).scalar_one()
+    items = [
+        (
+            "dataset",
+            dataset_id,
+            "done",
+            {
+                "visibility": "public",
+                "record_status": "published",
+                "groups": [],
+                "roles": [],
+            },
+            {"updated_at": record.updated_at.isoformat()},
+        ),
+        (
+            "collection",
+            held_id,
+            "held",
+            {
+                "description": "kept",
+                "owner": str(admin),
+                "datasets": [str(other.id), str(dataset_id)],
+            },
+            None,
+        ),
+    ]
+    for kind, target, status, intended, stamp in items:
+        await test_db_session.execute(
+            text(
+                "INSERT INTO catalog.workspace_import_items (import_id, kind, source_id, "
+                "target_id, status, name, intended, lineage, authorship, target_stamp) "
+                "VALUES (:i, :k, :s, :t, :st, 'Held', CAST(:it AS jsonb), "
+                "CAST(:l AS jsonb), CAST(:a AS jsonb), CAST(:ts AS jsonb))"
+            ),
+            {
+                "i": import_id,
+                "k": kind,
+                "s": uuid.uuid4(),
+                "t": target,
+                "st": status,
+                "it": json.dumps(intended),
+                "l": json.dumps({"entries": [earlier]}),
+                "a": json.dumps({"created_by": "someone@source", "created_at": None}),
+                "ts": None if stamp is None else json.dumps(stamp),
+            },
+        )
+    await test_db_session.commit()
+    try:
+        ids = await queue(test_db_session, admin, [dataset_id])
+        await run(ids)
+        _m, objects = check(await read_package(test_db_session, ids[0]))
+        obj = objects[f"objects/datasets/{dataset_id}.json"]
+        assert [str(e.id) for e in obj.lineage][0] == earlier["id"]
+        assert len(obj.lineage) == 2
+        assert obj.authorship.created_by == "someone@source"
+        assert obj.intended.visibility == "public"
+        [held] = objects["objects/collections.json"].collections
+        assert (held.id, held.members, held.description) == (
+            held_id,
+            [dataset_id],
+            "kept",
+        )
+        [omitted] = [
+            e for e in objects["report.json"].entries if e.code == "members_left_out"
+        ]
+        assert (omitted.id, omitted.count) == (held_id, 1)
+        assert str(other.id) not in objects["report.json"].model_dump_json()
+
+        await test_db_session.execute(
+            update(Record)
+            .where(Record.id == obj.record_id)
+            .values(visibility="internal", updated_at=text("now()"))
+        )
+        await test_db_session.commit()
+        again = await queue(test_db_session, admin, [dataset_id])
+        await run(again)
+        _m, objects = check(await read_package(test_db_session, again[0]))
+        changed = objects[f"objects/datasets/{dataset_id}.json"]
+        assert changed.intended.visibility == "internal"
+        assert changed.authorship.created_by == "someone@source"
+
+        # Private again, but edited since the import: that is a decision too.
+        await test_db_session.execute(
+            update(Record)
+            .where(Record.id == obj.record_id)
+            .values(visibility="private", updated_at=text("now()"))
+        )
+        await test_db_session.commit()
+        third = await queue(test_db_session, admin, [dataset_id])
+        await run(third)
+        _m, objects = check(await read_package(test_db_session, third[0]))
+        assert objects[f"objects/datasets/{dataset_id}.json"].intended.visibility == (
+            "private"
+        )
+    finally:
+        await test_db_session.rollback()
+        await test_db_session.execute(
+            text("DELETE FROM catalog.workspace_imports WHERE id = :i"),
+            {"i": import_id},
+        )
+        await test_db_session.commit()
+
+
+async def _related(session, admin, made, *, child_column: str):
+    parent = await vector_dataset(session, admin, rows=5, title="Parent")
+    child = await vector_dataset(
+        session,
+        admin,
+        rows=6,
+        title="Child",
+        columns=f"name text, parent_gid {child_column}",
+        values="'c' || g, CASE WHEN g = 6 THEN NULL WHEN g = 5 THEN 99 ELSE g END",
+    )
+    made["datasets"] += [parent.id, child.id]
+    label = f"rel-{uuid.uuid4().hex[:8]}"
+    await session.execute(
+        text(
+            "INSERT INTO catalog.dataset_relationships (source_dataset_id, "
+            "target_dataset_id, source_column, target_column, label) "
+            "VALUES (:s, :t, 'parent_gid', 'gid', :l)"
+        ),
+        {"s": child.record_id, "t": parent.record_id, "l": label},
+    )
+    await session.commit()
+    return parent.id, child.id, parent.table_name, label
+
+
+async def _unrelate(session, label: str) -> None:
+    await session.rollback()
+    await session.execute(
+        text("DELETE FROM catalog.dataset_relationships WHERE label = :l"), {"l": label}
+    )
+    await session.commit()
+
+
+async def test_a_relationship_carries_its_counts_and_lineage(world, test_db_session):
+    admin, made = world
+    parent, child, _table, label = await _related(
+        test_db_session, admin, made, child_column="integer"
+    )
+    rel_id = await test_db_session.scalar(
+        text("SELECT id FROM catalog.dataset_relationships WHERE label = :l"),
+        {"l": label},
+    )
+    earlier = {"instance_id": str(uuid.uuid4()), "id": str(uuid.uuid4())}
+    import_id = await test_db_session.scalar(
+        text(
+            "INSERT INTO catalog.workspace_imports (package_digest, format_version, "
+            "status) VALUES (:d, '1.0', 'complete') RETURNING id"
+        ),
+        {"d": "1" * 64},
+    )
+    await test_db_session.execute(
+        text(
+            "INSERT INTO catalog.workspace_import_items (import_id, kind, source_id, "
+            "target_id, status, name, lineage) VALUES (:i, 'relationship', :s, :t, "
+            "'done', 'Rel', CAST(:l AS jsonb))"
+        ),
+        {
+            "i": import_id,
+            "s": uuid.uuid4(),
+            "t": rel_id,
+            "l": json.dumps({"entries": [earlier]}),
+        },
+    )
+    await test_db_session.commit()
+    try:
+        ids = await queue(test_db_session, admin, [parent, child])
+        await run(ids)
+        assert (await state(test_db_session, ids[0])).status == "ready"
+        _m, objects = check(await read_package(test_db_session, ids[0]))
+        [rel] = objects["objects/relationships.json"].relationships
+        # Four children have a parent, one names a missing one, a null is neither.
+        assert (rel.matched, rel.unmatched) == (4, 1)
+        assert [str(e.id) for e in rel.lineage] == [earlier["id"], str(rel_id)]
+    finally:
+        await _unrelate(test_db_session, label)
+        await test_db_session.execute(
+            text("DELETE FROM catalog.workspace_imports WHERE id = :i"),
+            {"i": import_id},
+        )
+        await test_db_session.commit()
+
+
+async def test_columns_that_dont_compare_make_a_broken_relationship(
+    world, test_db_session
+):
+    admin, made = world
+    parent, child, _table, label = await _related(
+        test_db_session, admin, made, child_column="text"
+    )
+    try:
+        ids = await queue(test_db_session, admin, [parent, child])
+        await run(ids)
+        assert (await state(test_db_session, ids[0])).status == "ready"
+        _m, objects = check(await read_package(test_db_session, ids[0]))
+        codes = [e.code for e in objects["report.json"].entries]
+        assert "relationship_broken" in codes
+    finally:
+        await _unrelate(test_db_session, label)
+
+
+async def test_a_changed_target_names_the_target(world, test_db_session, monkeypatch):
+    from app.modules.workspace.export_snapshot import TableChanged
+
+    admin, made = world
+    parent, child, _table, label = await _related(
+        test_db_session, admin, made, child_column="integer"
+    )
+
+    async def target_changed(_snapshot, _checker, _source, target):
+        raise TableChanged(oid=target.oid)
+
+    monkeypatch.setattr(export_jobs, "relationship_counts", target_changed)
+    try:
+        ids = await queue(test_db_session, admin, [parent, child])
+        await run(ids)
+        export = await state(test_db_session, ids[0])
+        assert export.error_code == "table_changed"
+        assert "Parent" in export.error_message
+    finally:
+        await _unrelate(test_db_session, label)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [f" https://u:{SECRET}@maps.example/x", f"s3://key:{SECRET}@bucket/data.tif"],
+)
+def test_user_info_goes_from_any_address(value):
+    from app.modules.workspace.export_catalog import Report, _Addresses
+
+    report = Report()
+    addresses = _Addresses(report, "dataset", None, "D")
+
+    assert SECRET not in addresses.service(value, "/a")
+    assert SECRET not in addresses.authored_in({"link": value}, "/b")["link"]
+    assert [e["code"] for e in report.entries] == ["address_shortened"] * 2
+
+
+@pytest.mark.parametrize("left_out", ["source", "join"])
+async def test_provenance_naming_a_left_out_dataset_leaves_no_trace(
+    world, test_db_session, left_out
+):
+    admin, made = world
+    chosen = await vector_dataset(test_db_session, admin, title="Chosen")
+    source = await vector_dataset(test_db_session, admin, title="Source")
+    joined = await vector_dataset(test_db_session, admin, title="Joined")
+    made["datasets"] += [chosen.id, source.id, joined.id]
+    marker = f"joincol{uuid.uuid4().hex[:8]}"
+    summary = f"Joined {marker} from Source and Joined."
+    await test_db_session.execute(
+        update(Record)
+        .where(Record.id == chosen.record_id)
+        .values(
+            lineage_summary=summary,
+            derived_from={
+                "dataset_id": str(source.id),
+                "operation": "join",
+                "params": {
+                    "join_dataset_id": str(joined.id),
+                    "join_fields": [marker],
+                    "join_filter": {"op": "=", "args": [marker, 1]},
+                    "how": "left",
+                },
+            },
+        )
+    )
+    await test_db_session.commit()
+    chosen_id, source_id, joined_id = chosen.id, source.id, joined.id
+    selection = [chosen_id] if left_out == "source" else [chosen_id, source_id]
+
+    ids = await queue(test_db_session, admin, selection)
+    await run(ids)
+
+    assert (await state(test_db_session, ids[0])).status == "ready"
+    files = await read_package(test_db_session, ids[0])
+    _m, objects = check(files)
+    data = every_byte(files)
+    assert str(joined_id).encode() not in data
+    assert marker.encode() not in data
+    obj = objects[f"objects/datasets/{chosen_id}.json"]
+    assert obj.record.lineage_summary == REDACTED_SUMMARY
+    if left_out == "source":
+        assert str(source_id).encode() not in data
+        assert obj.record.derived_from is None
+    else:
+        assert obj.record.derived_from == {
+            "dataset_id": str(source_id),
+            "operation": "join",
+            "params": {"how": "left"},
+        }
+    lines = [
+        (e.id, e.code, e.field)
+        for e in objects["report.json"].entries
+        if e.code == "derived_from_left_out"
+    ]
+    assert lines == [(chosen_id, "derived_from_left_out", "derived_from")]
+
+
+async def test_provenance_inside_the_package_is_kept_whole(world, test_db_session):
+    admin, made = world
+    chosen = await vector_dataset(test_db_session, admin)
+    source = await vector_dataset(test_db_session, admin)
+    made["datasets"] += [chosen.id, source.id]
+    derived = {
+        "dataset_id": str(source.id),
+        "operation": "buffer",
+        "params": {"mask_dataset_id": str(source.id), "mask_filter": {"x": 1}},
+    }
+    await test_db_session.execute(
+        update(Record)
+        .where(Record.id == chosen.record_id)
+        .values(lineage_summary="Buffered.", derived_from=derived)
+    )
+    await test_db_session.commit()
+    chosen_id = chosen.id
+
+    ids = await queue(test_db_session, admin, [chosen_id, source.id])
+    await run(ids)
+
+    _m, objects = check(await read_package(test_db_session, ids[0]))
+    record = objects[f"objects/datasets/{chosen_id}.json"].record
+    assert (record.derived_from, record.lineage_summary) == (derived, "Buffered.")
+
+
+async def test_a_database_error_while_counting_fails_the_export(
+    world, test_db_session, monkeypatch
+):
+    from app.modules.workspace import export_tables
+
+    admin, made = world
+    parent, child, _table, label = await _related(
+        test_db_session, admin, made, child_column="text"
+    )
+    # As if the statement were cancelled rather than the types not comparing.
+    monkeypatch.setattr(export_tables, "sqlstate", lambda exc: "57014")
+    try:
+        ids = await queue(test_db_session, admin, [parent, child])
+        await run(ids)
+        export = await state(test_db_session, ids[0])
+        assert (export.status, export.error_code) == ("failed", "export_failed")
+    finally:
+        await _unrelate(test_db_session, label)

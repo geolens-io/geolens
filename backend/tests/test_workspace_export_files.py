@@ -1,0 +1,285 @@
+"""Stored files a package names, the archives it writes, and which original it takes."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import uuid
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.core.config import settings
+from app.modules.workspace.export_files import (
+    FileGone,
+    Files,
+    export_prefix,
+    vector_original,
+)
+from app.platform.storage.provider import get_storage
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+async def files(test_db_session, tmp_path):
+    """A file list for a new export, on the test's local storage."""
+    export_id = uuid.uuid4()
+    yield Files(export_id, tmp_path, AsyncMock())
+
+
+async def _store(key: str, data: bytes, *, age: timedelta | None = None) -> None:
+    await get_storage().put(key, data)
+    if age is not None:
+        moment = (datetime.now(timezone.utc) - age).timestamp()
+        os.utime(Path(settings.upload_staging_dir) / key, (moment, moment))
+
+
+async def _read(path_key: str) -> bytes:
+    return b"".join([c async for c in get_storage().get_stream(path_key)])
+
+
+async def test_a_raster_without_a_checksum_is_hashed(files):
+    key = f"rasters/{uuid.uuid4()}/a/source.cog.tif"
+    await _store(key, b"pixels")
+
+    path = await files.reference(key, role="raster")
+
+    digest = hashlib.sha256(b"pixels").hexdigest()
+    assert path == f"files/{digest}"
+    entry = files.entries[path]
+    assert (entry.size, entry.storage_key, entry.roles) == (6, key, {"raster"})
+
+
+async def test_one_content_with_two_roles_is_one_entry(files):
+    key = f"rasters/{uuid.uuid4()}/a/source.cog.tif"
+    await _store(key, b"same bytes")
+    digest = hashlib.sha256(b"same bytes").hexdigest()
+
+    first = await files.reference(key, role="raster", sha256=digest)
+    second = await files.reference(key, role="original", sha256=digest)
+
+    assert first == second
+    assert len(files.entries) == 1
+    assert files.entries[first].roles == {"raster", "original"}
+    assert files.entries[first].entry()["roles"] == ["original", "raster"]
+
+
+async def test_a_deleted_object_fails_with_file_gone(files):
+    with pytest.raises(FileGone):
+        await files.reference(f"rasters/{uuid.uuid4()}/gone.tif", role="raster")
+    with pytest.raises(FileGone):
+        await files.reference(
+            f"rasters/{uuid.uuid4()}/gone.tif", role="raster", sha256="0" * 64
+        )
+
+
+async def test_a_tileset_exported_twice_has_one_checksum(test_db_session, tmp_path):
+    prefix = f"tilesets/{uuid.uuid4()}/attempt/"
+    for name in ("tileset.json", "b/2.b3dm", "a/1.b3dm"):
+        await _store(prefix + name, name.encode())
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    paths = []
+    for _ in range(2):
+        files = Files(uuid.uuid4(), scratch, AsyncMock())
+        paths.append(await files.tileset(prefix + "tileset.json"))
+        [entry] = files.entries.values()
+        data = await _read(entry.storage_key)
+        assert entry.storage_key.startswith(export_prefix(files.export_id))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            assert archive.namelist() == ["a/1.b3dm", "b/2.b3dm", "tileset.json"]
+            infos = archive.infolist()
+            assert {i.date_time for i in infos} == {(1980, 1, 1, 0, 0, 0)}
+            assert {i.compress_type for i in infos} == {zipfile.ZIP_STORED}
+    assert paths[0] == paths[1]
+    assert list(scratch.iterdir()) == []
+
+
+async def test_an_owed_archive_is_pending_and_nothing_is_listed(files, monkeypatch):
+    listed = []
+    storage = get_storage()
+    monkeypatch.setattr(storage, "iter_object_pages", lambda *a, **k: listed.append(1))
+
+    original = await vector_original(
+        files,
+        uuid.uuid4(),
+        file_hash=None,
+        owed=True,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+
+    assert (original.path, original.code) == (None, "original_pending")
+    assert listed == []
+
+
+async def test_the_checksum_chooses_among_two_originals(files):
+    dataset_id = uuid.uuid4()
+    await _store(f"originals/{dataset_id}/first.zip", b"older", age=timedelta(hours=2))
+    await _store(f"originals/{dataset_id}/second.zip", b"newer", age=timedelta(hours=1))
+
+    # After a version restore the older upload is the current one.
+    original = await vector_original(
+        files,
+        dataset_id,
+        file_hash=hashlib.sha256(b"older").hexdigest(),
+        owed=False,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+
+    assert original.verified and original.code is None
+    assert (
+        files.entries[original.path].storage_key == f"originals/{dataset_id}/first.zip"
+    )
+
+
+async def test_a_first_imports_original_is_unverified(files):
+    dataset_id = uuid.uuid4()
+    await _store(
+        f"originals/{dataset_id}/tmpab12.gpkg", b"upload", age=timedelta(hours=1)
+    )
+
+    original = await vector_original(
+        files,
+        dataset_id,
+        file_hash=None,
+        owed=False,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+
+    assert (original.verified, original.code) == (False, "original_unverified")
+    assert original.path == f"files/{hashlib.sha256(b'upload').hexdigest()}"
+
+
+async def test_an_original_stored_after_the_snapshot_is_left_out(files):
+    dataset_id = uuid.uuid4()
+    await _store(f"originals/{dataset_id}/late.zip", b"late")
+
+    original = await vector_original(
+        files,
+        dataset_id,
+        file_hash=hashlib.sha256(b"late").hexdigest(),
+        owed=False,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+
+    assert (original.path, original.code) == (None, "original_too_new")
+    assert files.entries == {}
+
+
+async def test_no_original_is_missing(files):
+    original = await vector_original(
+        files,
+        uuid.uuid4(),
+        file_hash="0" * 64,
+        owed=False,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+    assert (original.path, original.code) == (None, "original_missing")
+
+
+def _raster_catalog(dataset_id, asset_uri, archived: dict[str, str]):
+    from app.modules.workspace.export_request import Catalog, Scope
+
+    row = {
+        "id": dataset_id,
+        "record_type": "raster_dataset",
+        "title": "Raster",
+        "ref": {},
+    }
+    catalog = Catalog(scope=Scope(frozenset({dataset_id}), frozenset(), frozenset()))
+    catalog.datasets = [row]
+    catalog.rasters = {
+        dataset_id: {"asset_uri": asset_uri, "sha256": None, "source_sha256": None}
+    }
+    catalog.assets = {
+        dataset_id: [
+            {"dataset_id": dataset_id, "key": key, "href": href, "size_bytes": 1}
+            for key, href in archived.items()
+        ]
+    }
+    return row, catalog
+
+
+async def test_a_raster_original_that_matches_nothing_is_reported(files):
+    from app.modules.workspace.export_catalog import Report
+    from app.modules.workspace.export_jobs import _dataset_files, _files_not_accounted
+
+    dataset_id = uuid.uuid4()
+    asset = f"rasters/{dataset_id}/a/source.cog.tif"
+    await _store(asset, b"pixels")
+    kept = f"originals/{dataset_id}/earlier.tif"
+    await _store(kept, b"an earlier upload")
+    row, catalog = _raster_catalog(
+        dataset_id, asset, {f"archived_original:{'0' * 32}": kept}
+    )
+    report = Report()
+
+    found = await _dataset_files(
+        files, row, catalog, True, datetime.now(timezone.utc), report
+    )
+
+    assert "original" not in found
+    assert [(e["id"], e["code"]) for e in report.entries] == [
+        (str(dataset_id), "original_missing")
+    ]
+    built = {"objects/icons.json": {"icons": []}}
+    assert _files_not_accounted(catalog, {dataset_id: found}, built, report, True) == []
+
+
+async def test_a_named_file_with_no_entry_and_no_report_line_is_caught(files):
+    from app.modules.workspace.export_catalog import Report
+    from app.modules.workspace.export_jobs import _files_not_accounted
+
+    dataset_id = uuid.uuid4()
+    _row, catalog = _raster_catalog(
+        dataset_id,
+        f"rasters/{dataset_id}/a/source.cog.tif",
+        {f"archived_original:{'0' * 32}": f"originals/{dataset_id}/x.tif"},
+    )
+    built = {
+        "objects/icons.json": {"icons": []},
+        "objects/maps/m.json": {"layers": [{"icon_ids": ["an-icon"]}]},
+    }
+
+    unaccounted = _files_not_accounted(catalog, {dataset_id: {}}, built, Report(), True)
+
+    assert sorted(unaccounted) == [
+        f"objects/datasets/{dataset_id}.json",
+        "objects/icons.json",
+    ]
+    with_data = {dataset_id: {"data": "files/x"}}
+    assert (
+        _files_not_accounted(
+            catalog, with_data, {"objects/icons.json": {"icons": []}}, Report(), False
+        )
+        == []
+    )
+
+
+async def test_only_a_line_about_the_original_excuses_it():
+    from app.modules.workspace.export_catalog import Report
+    from app.modules.workspace.export_jobs import _files_not_accounted
+
+    dataset_id = uuid.uuid4()
+    _row, catalog = _raster_catalog(
+        dataset_id,
+        f"rasters/{dataset_id}/a/source.cog.tif",
+        {f"archived_original:{'0' * 32}": f"originals/{dataset_id}/x.tif"},
+    )
+    built = {"objects/icons.json": {"icons": []}}
+    found = {dataset_id: {"data": "files/x"}}
+    other = Report()
+    other.add("dataset", dataset_id, "Raster", "auth_required")
+    about_it = Report()
+    about_it.add("dataset", dataset_id, "Raster", "original_missing")
+
+    assert _files_not_accounted(catalog, found, built, other, True) == [
+        f"objects/datasets/{dataset_id}.json"
+    ]
+    assert _files_not_accounted(catalog, found, built, about_it, True) == []

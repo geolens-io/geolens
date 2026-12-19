@@ -54,12 +54,15 @@ _OAPIF_ITEMS_RE = re.compile(
 
 # Raster conversion scratch: a working directory per ingest, replace or VRT
 # build, and the copy `gdaladdo` adds overviews to, with the `.ovr` sidecar GDAL
-# may write beside it. The writers import the prefixes; `tempfile` adds the rest.
+# may write beside it. A workspace export's working directory is swept the same
+# way. The writers import the prefixes; `tempfile` adds the rest.
 RASTER_SCRATCH_PREFIX = "geolens_raster_scratch_"
 RASTER_COPY_PREFIX = "geolens_raster_copy_"
+WORKSPACE_SCRATCH_PREFIX = "geolens_workspace_scratch_"
 _TEMPFILE_RANDOM = "[a-z0-9_]{8}"
 _RASTER_SCRATCH_DIR_RE = re.compile(
-    rf"{re.escape(RASTER_SCRATCH_PREFIX)}{_TEMPFILE_RANDOM}"
+    rf"(?:{re.escape(RASTER_SCRATCH_PREFIX)}|{re.escape(WORKSPACE_SCRATCH_PREFIX)})"
+    rf"{_TEMPFILE_RANDOM}"
 )
 _RASTER_COPY_RE = re.compile(
     rf"{re.escape(RASTER_COPY_PREFIX)}{_TEMPFILE_RANDOM}(?:\.[^.]*)?(?:\.ovr)?"

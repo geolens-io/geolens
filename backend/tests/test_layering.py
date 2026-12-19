@@ -1430,7 +1430,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1283,
+    "backend/app/processing/ingest/tasks_common.py": 1284,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1572,8 +1572,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # publish plans it, and whether one dataset's readers reach past another's,
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
-    # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1794,
+    # groups can't read a map, share the one map guard beside it. The drop
+    # rule for provenance ids sits beside the table it reads.
+    "backend/app/modules/catalog/authorization.py": 1824,
 }
 
 
