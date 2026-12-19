@@ -664,6 +664,19 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     assert sorted(result.stdout) == sorted(
         set(_ACCEPTED_URL_PUNCTUATION) - set(":/.-_~%@[]")
     )
+    arm = next(
+        (
+            line.strip()
+            for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+            if "${_sub}" in line and line.strip().startswith("*[!]")
+        ),
+        None,
+    )
+    assert arm is not None, "no case arm in frontend/docker-entrypoint.sh expands _sub"
+    assert not re.search(r"""["']\$\{_sub\}|\$\{_sub\}["']""", arm), (
+        f"{arm!r} quotes ${{_sub}}; quoted inside the bracket, busybox ash "
+        "also matches a backslash, so expand it unquoted"
+    )
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
