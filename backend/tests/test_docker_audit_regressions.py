@@ -458,15 +458,22 @@ _REFUSED_URL_CHARS = [
     "\u00e9",
 ]
 _ALPHANUMERIC = string.ascii_letters + string.digits
-# The shipped defaults and examples, the root path and a path of every letter
-# and digit for the two base URLs, and every PUBLIC_APP_URL shape the API and
-# the SPA accept.
+# The shipped defaults and examples, the root path, a path of every letter and
+# digit and a path with a double slash inside for the two base URLs, and every
+# PUBLIC_APP_URL shape the API and the SPA accept.
 _DOCUMENTED_URLS = {
-    "API_BASE_URL": ["/api", "/", f"/{_ALPHANUMERIC}", "https://api.example.com"],
+    "API_BASE_URL": [
+        "/api",
+        "/",
+        f"/{_ALPHANUMERIC}",
+        "/a//b",
+        "https://api.example.com",
+    ],
     "TILE_BASE_URL": [
         "/api",
         "/",
         f"/{_ALPHANUMERIC}",
+        "/a//b",
         "https://tiles.example.com",
     ],
     "PUBLIC_APP_URL": [
@@ -600,6 +607,8 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
                 "httpss://maps.example.com",
                 "javascript:void",
                 "https://",
+                "//api",
+                "///api",
             )
         ),
         *(
