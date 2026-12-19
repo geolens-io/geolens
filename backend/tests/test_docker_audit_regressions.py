@@ -640,6 +640,25 @@ def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
     assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
 
 
+def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
+    """busybox ash, the image's sh, matches a backslash that ``_sub`` puts in
+    the bracket expression, where dash reads it as an escape, so the dash
+    properties above cannot see one there."""
+    line = next(
+        line.strip()
+        for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+        if line.strip().startswith("_sub=")
+    )
+    result = subprocess.run(
+        ["sh", "-c", f'{line}\nprintf %s "$_sub"'],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert sorted(result.stdout) == sorted("!$'()*+,;=")
+
+
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
     text = DOCKERFILE.read_text()
 
