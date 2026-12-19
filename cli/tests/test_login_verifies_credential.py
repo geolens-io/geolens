@@ -4,6 +4,7 @@ before storing it, and leaves the existing login alone when the check fails."""
 
 from __future__ import annotations
 
+import json
 import secrets
 from urllib.parse import urlsplit
 
@@ -41,6 +42,7 @@ output_mode = pytest.mark.parametrize("json_mode", [False, True], ids=["human", 
 store = pytest.mark.parametrize(
     "no_keyring", [False, True], ids=["keyring", "no-keyring"]
 )
+profile = pytest.mark.parametrize("prior_login", ["seeded", "fresh"])
 
 
 @pytest.fixture
@@ -58,6 +60,16 @@ def _seed_existing_login(mock_keyring) -> None:
     )
     _config.write_default_instance(GEOLENS_INSTANCE, username="earlier-user")
     assert mock_keyring, "the seeded login should be in the keyring"
+
+
+def _prepare_profile(prior_login, mock_keyring) -> tuple:
+    """Seed an earlier login, or keep a first login's empty profile; return its state."""
+    if prior_login == "seeded":
+        _seed_existing_login(mock_keyring)
+    state = _stored_state(mock_keyring)
+    if prior_login == "fresh":
+        assert state == (None, None, {}), "a fresh profile has no config or credential"
+    return state
 
 
 def _stored_state(mock_keyring) -> tuple:
@@ -88,17 +100,43 @@ def _login(
     return runner.invoke(app, args, input=f"{secret}\n" if from_stdin else None)
 
 
+def _json_or_none(line):
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
 def _request_paths(fake_geolens):
     return [urlsplit(seen.url).path for seen in fake_geolens.seen]
+
+
+def _problem(status):
+    return (status, {"detail": "Rejected", "status": status, "title": "Rejected"})
+
+
+# Every answer but 200 refuses the credential, with the exit code unwrap() gives it.
+REJECTIONS = {
+    "401": (_problem(401), 3),
+    "403": (_problem(403), 3),
+    "500": (_problem(500), 5),
+    "302-to-sign-in": (
+        lambda _seen: httpx.Response(
+            302, headers={"location": "https://sso.example.org/sign-in"}
+        ),
+        1,
+    ),
+    "204": (lambda _seen: httpx.Response(204), 1),
+}
 
 
 @credential
 @source
 @output_mode
 @store
+@profile
 @pytest.mark.parametrize(
-    ("status", "exit_code"),
-    [(401, 3), (403, 3), (500, 5)],
+    ("reply", "exit_code"), list(REJECTIONS.values()), ids=list(REJECTIONS)
 )
 def test_a_rejected_credential_leaves_the_existing_login_untouched(
     runner,
@@ -108,15 +146,12 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
     from_stdin,
     json_mode,
     no_keyring,
-    status,
+    prior_login,
+    reply,
     exit_code,
 ):
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
-    fake_geolens.routes[ME] = (
-        status,
-        {"detail": "Rejected", "status": status, "title": "Rejected"},
-    )
+    before = _prepare_profile(prior_login, mock_keyring)
+    fake_geolens.routes[ME] = reply
     secret = secrets.token_urlsafe(24)
 
     result = _login(
@@ -139,6 +174,7 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
 @credential
 @source
 @output_mode
+@profile
 @pytest.mark.parametrize(
     "error",
     [
@@ -150,10 +186,16 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
     ids=lambda error: type(error).__name__,
 )
 def test_an_unreachable_server_leaves_the_existing_login_untouched(
-    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, error
+    runner,
+    fake_geolens,
+    mock_keyring,
+    option,
+    from_stdin,
+    json_mode,
+    prior_login,
+    error,
 ):
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
+    before = _prepare_profile(prior_login, mock_keyring)
 
     def unreachable(_seen):
         raise error
@@ -195,14 +237,14 @@ FOREIGN_REPLIES = {
 
 @credential
 @output_mode
+@profile
 @pytest.mark.parametrize(
     "reply", list(FOREIGN_REPLIES.values()), ids=list(FOREIGN_REPLIES)
 )
 def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
-    runner, fake_geolens, mock_keyring, option, json_mode, reply
+    runner, fake_geolens, mock_keyring, option, json_mode, prior_login, reply
 ):
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
+    before = _prepare_profile(prior_login, mock_keyring)
     fake_geolens.routes[ME] = reply
     secret = secrets.token_urlsafe(24)
 
@@ -212,6 +254,14 @@ def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 4, result.output
     assert "instance URL" in result.output
+    if json_mode:
+        # The formatter's --json error object, and nothing else on the output.
+        errors = [_json_or_none(line) for line in result.output.splitlines()]
+        assert len(errors) == 1, result.output
+        assert isinstance(errors[0], dict), result.output
+        assert errors[0].keys() == {"ok", "error"}
+        assert errors[0]["ok"] is False
+        assert "instance URL" in errors[0]["error"]
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
     assert "Traceback" not in result.output
@@ -221,6 +271,7 @@ def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
 @source
 @output_mode
 @store
+@profile
 @pytest.mark.parametrize("env_token", [True, False], ids=["env-token", "no-env-token"])
 @pytest.mark.parametrize(
     "instance_url",
@@ -237,6 +288,7 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     from_stdin,
     json_mode,
     no_keyring,
+    prior_login,
     env_token,
     instance_url,
 ):
@@ -244,8 +296,7 @@ def test_an_accepted_credential_is_checked_as_supplied_then_stored(
     # credentials the check must not use in place of the supplied one.
     if not env_token:
         monkeypatch.delenv("GEOLENS_TOKEN")
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
+    before = _prepare_profile(prior_login, mock_keyring)
     stored_when_checked = []
 
     def accept(_seen):
