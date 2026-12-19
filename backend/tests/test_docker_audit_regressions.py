@@ -465,7 +465,7 @@ def _render_runtime_config(tmp_path, env):
     """Run the entrypoint up to the vhost render on the real SPA files."""
     section = FRONTEND_ENTRYPOINT.read_text().split("\n# Render the nginx vhost", 1)[0]
     built = tmp_path / "built"
-    built.mkdir()
+    built.mkdir(parents=True)
     shutil.copy(FRONTEND_ENV_TEMPLATE, built / "env-config.template.js")
     shutil.copy(FRONTEND_INDEX, built / "index.html")
     runtime = tmp_path / "runtime"
@@ -566,6 +566,10 @@ def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
                 "https://",
             )
         ),
+        *(
+            (name, 'https://ops:pw-canary@maps.example.com/"')
+            for name in _RUNTIME_URL_VARS
+        ),
         ("PUBLIC_APP_URL", "/api"),
         ("PUBLIC_APP_URL", "/"),
     ],
@@ -573,12 +577,18 @@ def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
 def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
     tmp_path, name, value
 ):
-    result, runtime = _render_runtime_config(tmp_path, {name: value})
+    result, runtime = _render_runtime_config(tmp_path / "value", {name: value})
+    other, _ = _render_runtime_config(
+        tmp_path / "other", {name: "https://maps.example.com/<other>"}
+    )
 
     assert result.returncode != 0
     assert any(
         line.startswith(f"ERROR: {name} ") for line in result.stderr.splitlines()
     ), result.stderr
+    # A refused value can hold a credential, so the output never depends on it.
+    assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
+    assert "pw-canary" not in result.stdout + result.stderr
     assert not (runtime / "env-config.js").exists()
     index = runtime / "index.html"
     assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
