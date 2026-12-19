@@ -603,8 +603,12 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
             )
         ),
         *(
-            (name, 'https://ops:pw-canary@maps.example.com/"')
+            (name, value)
             for name in _RUNTIME_URL_VARS
+            for value in (
+                'https://ops:pw-canary@maps.example.com/"',
+                "https://ops:p#ss@host",
+            )
         ),
         ("PUBLIC_APP_URL", "/api"),
         ("PUBLIC_APP_URL", "/"),
@@ -630,6 +634,7 @@ def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
     # A refused value can hold a credential, so the output never depends on it.
     assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
     assert "pw-canary" not in result.stdout + result.stderr
+    assert "p#ss" not in result.stdout + result.stderr
     assert not (runtime / "env-config.js").exists()
     index = runtime / "index.html"
     assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
