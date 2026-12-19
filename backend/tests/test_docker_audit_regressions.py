@@ -619,18 +619,17 @@ def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
     )
 
     assert result.returncode != 0
-    assert any(
-        line.startswith(f"ERROR: {name} ") for line in result.stderr.splitlines()
-    ), result.stderr
+    shapes = "an http:// or https:// URL"
+    if name != "PUBLIC_APP_URL":
+        shapes += " or a path such as /api"
+    listed = ": / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; ="
+    assert sorted(listed.split()) == sorted(_ACCEPTED_URL_PUNCTUATION)
+    assert result.stderr == (
+        f"ERROR: {name} must be {shapes}, using only letters, digits and {listed}\n"
+    )
     # A refused value can hold a credential, so the output never depends on it.
     assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
     assert "pw-canary" not in result.stdout + result.stderr
-    listed = {
-        token
-        for token in result.stderr.split()
-        if len(token) == 1 and token in string.punctuation
-    }
-    assert listed == set(_ACCEPTED_URL_PUNCTUATION)
     assert not (runtime / "env-config.js").exists()
     index = runtime / "index.html"
     assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
