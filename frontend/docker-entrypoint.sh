@@ -8,6 +8,31 @@ rm -rf "$runtime_html"
 mkdir -p "$runtime_html"
 cp -R /opt/geolens/html/. "$runtime_html/"
 
+# The browser-facing URLs are written into a JavaScript string in
+# env-config.js and, for PUBLIC_APP_URL, into an HTML attribute through a sed
+# replacement, so only the characters a base URL needs are accepted. An empty
+# value is left as it is; "path" also accepts a path on this origin (/api).
+runtime_url() {
+  _name="$1"
+  _shapes="an http:// or https:// URL"
+  if [ "${2:-}" = path ]; then
+    _shapes="$_shapes or a path such as /api"
+  fi
+  _value=""
+  eval "_value=\${$_name:-}"
+  case "$_value" in
+    "") return 0 ;;
+    *[!]A-Za-z0-9:/._~%@[-]*) ;;
+    http://?* | https://?*) return 0 ;;
+    /*) if [ "${2:-}" = path ]; then return 0; fi ;;
+  esac
+  echo "ERROR: $_name must be $_shapes, using only letters, digits and : / . - _ ~ % @ [ ], got: $_value" >&2
+  exit 1
+}
+runtime_url API_BASE_URL path
+runtime_url TILE_BASE_URL path
+runtime_url PUBLIC_APP_URL
+
 # Generate runtime config from environment variables. The explicit variable
 # list avoids clobbering nginx variables like $uri.
 envsubst '$API_BASE_URL $TILE_BASE_URL' \
