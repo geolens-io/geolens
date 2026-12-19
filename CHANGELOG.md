@@ -216,6 +216,7 @@ and releases use semantic versioning.
 - `geolens login --token` and `--api-key` check the credential with the
   server's `/auth/me` before storing it. When the server rejects it or cannot
   be reached, login exits non-zero, stores nothing and keeps the existing login.
+  A secret with a character outside ASCII exits 2 before any request.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
   network error other than a failed connection, instead of `uncancelled_uploads`.
