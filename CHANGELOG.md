@@ -198,6 +198,11 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
+  value that contains a character outside ASCII, naming the input to replace
+  with exit code 2 in text and JSON modes instead of failing with a traceback
+  when a request header is built. Existing stored settings stay in place, and
+  logout still removes the affected profile locally.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

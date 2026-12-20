@@ -163,6 +163,17 @@ class AppState:
             )
             raise typer.Exit(EXIT_AUTH) from exc
 
+        if resolved.value is not None:
+            try:
+                resolved.value.encode("ascii")
+            except UnicodeEncodeError:
+                # httpx encodes header values as ASCII and raises
+                # UnicodeEncodeError from deep inside the generated client.
+                # Refuse before any client is built so every command reports
+                # the offending input instead of a traceback.
+                self.output.error(_non_ascii_credential_error(resolved))
+                raise typer.Exit(EXIT_USAGE) from None
+
         if resolved.kind == "bearer":
             return make_client(
                 instance, bearer_token=resolved.value, provenance=resolved.provenance
@@ -172,6 +183,26 @@ class AppState:
                 instance, api_key=resolved.value, provenance=resolved.provenance
             )
         return make_client(instance)
+
+
+def _non_ascii_credential_error(resolved: _auth.ResolvedCredential) -> str:
+    if resolved.provenance == "env":
+        return (
+            "GEOLENS_TOKEN contains characters that cannot be sent in an HTTP "
+            "header. Set GEOLENS_TOKEN to an ASCII value or unset it to use the "
+            "stored login."
+        )
+    if resolved.kind == "api_key":
+        return (
+            "The stored API key contains characters that cannot be sent in an "
+            "HTTP header. Run `geolens login` again with an API key that uses "
+            "only ASCII characters."
+        )
+    return (
+        "The stored bearer token contains characters that cannot be sent in an "
+        "HTTP header. Run `geolens login` again with a token that uses only "
+        "ASCII characters."
+    )
 
 
 def _version_callback(value: bool) -> None:
