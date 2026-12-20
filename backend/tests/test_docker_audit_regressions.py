@@ -697,8 +697,13 @@ def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
         shapes += " or a path such as /api"
     listed = ": / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; ="
     assert sorted(listed.split()) == sorted(_ACCEPTED_URL_PUNCTUATION)
+    path_only = (
+        f", and {_PATH_ONLY_URL_PUNCTUATION} only in an "
+        f"{' or '.join(_BASE_URL_VARS)} path"
+    )
     assert result.stderr == (
-        f"ERROR: {name} must be {shapes}, using only letters, digits and {listed}\n"
+        f"ERROR: {name} must be {shapes}, using only letters, digits and "
+        f"{listed}{path_only}\n"
     )
     # A refused value can hold a credential, so the output never depends on it.
     assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
