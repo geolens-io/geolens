@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
+from urllib.parse import urlsplit
 
 import typer
 from keyring.errors import KeyringError
@@ -929,11 +930,10 @@ def _verify_credential(
     from geolens.models.problem_detail import ProblemDetail
 
     sdk = make_client(instance, **credential)
-    # The SDK's parser raises these for a body it cannot read as its model. Not
-    # Exception: call_sdk()'s own exits are typer.Exit, a RuntimeError.
+    # The SDK parser's errors on a non-GeoLens body; call_sdk()'s typer.Exit passes.
     try:
         resp = call_sdk(me_auth_me_get.sync_detailed, client=sdk.client)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         output.error(
             f"Network error: {instance} did not answer the credential check like a "
             "GeoLens server. Check the instance URL."
@@ -1036,7 +1036,15 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
-    if verify:
+    if verify and (token or api_key):
+        # No request can use this port; httpx raises InvalidURL on a non-number.
+        try:
+            urlsplit(instance).port
+        except ValueError:
+            state.output.error(
+                f"Instance URL port must be a number from 0 to 65535: got {instance_url!r}"
+            )
+            raise typer.Exit(EXIT_USAGE) from None
         # The check sends the secret in an HTTP header, which carries ASCII only.
         if token is not None and not token.isascii():
             state.output.error("--token must contain only ASCII characters")
