@@ -276,6 +276,57 @@ class TestCsvCoordinatesFilters:
         assert got["empty"] == ("", "") and got["null"] == ("", "")
 
 
+@pytest.mark.requires_ogr2ogr
+@pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="ogr2ogr not available")
+class TestCsvCoordinatesStaleMetadata:
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("name", ["longitude", "latitude"])
+    async def test_a_coordinate_column_the_metadata_missed_is_kept(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        name,
+    ):
+        from app.processing.export import service as export_service
+
+        monkeypatch.setattr(
+            export_service.settings, "upload_staging_dir", str(tmp_path)
+        )
+        table = await _make_table(
+            test_db_session, "Point", 4326, [("a", "POINT (1 2)")]
+        )
+        try:
+            await test_db_session.execute(
+                text(
+                    f"ALTER TABLE data.{table} "
+                    f"ADD COLUMN {name} double precision DEFAULT -122.5"
+                )
+            )
+            await test_db_session.commit()
+            dataset = await _dataset(
+                test_db_session,
+                f"Stale {name}",
+                table_name=table,
+                geometry_type="POINT",
+                column_info=[{"name": "name", "type": "character varying"}],
+            )
+            response = await client.get(
+                f"/datasets/{dataset.id}/export",
+                params={"format": "csv", "xy": "true", "where": f"{name} < 0"},
+                headers=admin_auth_header,
+            )
+        finally:
+            await _drop_table(test_db_session, table)
+        assert response.status_code == 200, response.text
+        header, row = csv.reader(io.StringIO(response.text))
+        coordinates = [h for h in header if h.startswith(("longitude", "latitude"))]
+        assert coordinates == [name]
+        assert row[header.index(name)] == "-122.5"
+
+
 class TestSelectionKey:
     def test_xy_never_shares_an_artifact_with_the_plain_export(self):
         args = dict(

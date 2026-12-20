@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
+from starlette.responses import Response
 
 from app.processing.export import selection
 from app.processing.export.artifact_cache import ExportArtifact, strong_etag
@@ -336,12 +337,16 @@ _OGR_FORMATS = [f for f in ExportFormat if f != ExportFormat.parquet]
 
 
 class _TableDb(_RecordingDb):
-    """A table of ``schema`` with live ``columns``; keeps the other statements apart."""
+    """A table of ``schema`` with live ``columns``; keeps the other statements apart.
 
-    def __init__(self, *columns: str, schema: str = "data") -> None:
+    Columns are integers unless ``types`` says otherwise.
+    """
+
+    def __init__(self, *columns: str, schema: str = "data", **types: str) -> None:
         super().__init__()
         self.columns = columns
         self.schema = schema
+        self.types = types
         self.column_reads = 0
 
     async def execute(self, statement):
@@ -349,7 +354,7 @@ class _TableDb(_RecordingDb):
             self.column_reads += 1
             found = statement.compile().params["schema"] == self.schema
             rows = [
-                (name, "integer", "int4", i, True)
+                (name, self.types.get(name, "integer"), "", i, True)
                 for i, name in enumerate(self.columns if found else (), 1)
             ]
             return SimpleNamespace(all=lambda: rows)
@@ -492,18 +497,23 @@ async def test_an_unfiltered_selection_reads_no_columns(bbox):
     assert db.column_reads == 0
 
 
+class _Processes(list):
+    """The arguments of every ogr2ogr started; each writes ``output`` to its file."""
+
+    output = ""
+
+
 @pytest.fixture
 def processes(monkeypatch, tmp_path):
-    """The arguments of every ogr2ogr started; each only creates its output file."""
     from app.processing.export import ogr, service
 
-    started: list[tuple[str, ...]] = []
+    started = _Processes()
 
     async def _spawn(*args, **kwargs):
         started.append(args)
         _ogr2ogr, _f, _driver, output_path, *_ = args
-        with open(output_path, "w"):
-            pass
+        with open(output_path, "w") as out:
+            out.write(started.output)
         return SimpleNamespace(returncode=0)
 
     async def _communicate(*args, **kwargs):
@@ -595,39 +605,13 @@ async def test_the_conversion_accepts_a_name_only_the_table_has(processes, forma
     assert len(checks) == (format in (ExportFormat.kml, ExportFormat.kmz))
 
 
-@pytest.mark.anyio
-async def test_a_filtered_csv_takes_its_numeric_columns_from_stored_metadata(
-    processes, monkeypatch
-):
-    """A signed number keeps its sign unescaped only where the metadata says numeric."""
-    from app.processing.export import ogr
-
-    async def _write_rows(*args, **kwargs):
-        with open(args[3], "w") as out:
-            out.write("pop,code\n-5,-7\n")
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(ogr.asyncio, "create_subprocess_exec", _write_rows)
-    path, *_ = await _convert(
-        _TableDb(),
-        ExportFormat.csv,
-        where="pop < 0",
-        column_info=[
-            {"name": "pop", "type": "integer"},
-            {"name": "code", "type": "text"},
-        ],
-        filter_columns=[
-            {"name": "pop", "type": "text"},
-            {"name": "code", "type": "integer"},
-        ],
-    )
-    with open(path) as out:
-        assert out.read() == "pop,code\n-5,\t-7\n"
-
-
 @pytest.fixture
 def route_status(monkeypatch, processes):
-    """The status of a GET export, with access, artifact storage and audit stubbed."""
+    """The status of an export, with access, artifact storage and audit stubbed.
+
+    Each cache lookup is added to ``lookups`` as the key and the column reads
+    made before it; ``hit`` makes it find an artifact.
+    """
     # Importing the router before the app closes an import cycle.
     import app.api.main  # noqa: F401
     from app.modules.catalog import authorization
@@ -643,18 +627,27 @@ def route_status(monkeypatch, processes):
         authorization, "check_dataset_access_or_anonymous", _answer(set())
     )
     monkeypatch.setattr(authorization, "can_export_dataset", _answer(True))
-    monkeypatch.setattr(router.artifact_cache, "lookup", _answer(None))
+    monkeypatch.setattr(
+        router, "_answer_from_artifact", _answer((Response(status_code=200), False))
+    )
     monkeypatch.setattr(router, "_vet_after_build", _answer(None))
     monkeypatch.setattr(router, "_publish_conversion", _answer((None, None)))
     monkeypatch.setattr(router, "_emit_export_audit", _answer(None))
 
-    async def _get(db, dataset, *, format, where) -> int:
+    async def _status(
+        db, dataset, *, format, where, xy=False, method="GET", hit=False
+    ) -> int:
+        async def _lookup(dataset_id, key, **kwargs):
+            _status.lookups.append((key, db.column_reads))
+            return _artifact() if hit else None
+
+        monkeypatch.setattr(router.artifact_cache, "lookup", _lookup)
         port = SimpleNamespace(get_dataset=_answer(dataset))
         monkeypatch.setattr(router, "get_processing_port", lambda: port)
         request = Request(
             {
                 "type": "http",
-                "method": "GET",
+                "method": method,
                 "headers": [],
                 "app": SimpleNamespace(version="1"),
             }
@@ -667,7 +660,7 @@ def route_status(monkeypatch, processes):
                 target_crs=None,
                 bbox=None,
                 where=where,
-                xy=False,
+                xy=xy,
                 user=None,
                 db=db,
             )
@@ -675,12 +668,16 @@ def route_status(monkeypatch, processes):
             return exc.status_code
         return response.status_code
 
-    return _get
+    _status.lookups = []
+    return _status
 
 
-def _route_dataset():
+def _route_dataset(*stored: str, **types: str):
+    """A dataset whose stored metadata names ``stored``, integers unless in ``types``."""
     return _dataset(
-        column_info=[{"name": "gone"}],
+        column_info=[
+            {"name": name, "type": types.get(name, "integer")} for name in stored
+        ],
         tile_cache_version=1,
         record=SimpleNamespace(
             title="Points", record_type="vector_dataset", spatial_extent=None
@@ -689,8 +686,11 @@ def _route_dataset():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("format", "xy"), [(ExportFormat.geojson, False), (ExportFormat.csv, True)]
+)
 async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
-    route_status, monkeypatch
+    route_status, monkeypatch, format, xy
 ):
     from app.modules.catalog import authorization
 
@@ -700,7 +700,7 @@ async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
     monkeypatch.setattr(authorization, "check_dataset_access_or_anonymous", _denied)
     db = _TableDb("pop")
     status = await route_status(
-        db, _route_dataset(), format=ExportFormat.geojson, where="gone = 1"
+        db, _route_dataset("gone"), format=format, where="gone = 1", xy=xy
     )
     assert status == 404
     assert db.column_reads == 0
@@ -712,7 +712,7 @@ async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
 async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
     route_status, processes, format, column
 ):
-    dataset = _route_dataset()
+    dataset = _route_dataset("gone")
     db = _TableDb(column)
     where = f'"{column}" > 1'
     assert await route_status(db, dataset, format=format, where="gone = 1") == 400
@@ -720,3 +720,121 @@ async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
     assert await route_status(db, dataset, format=format, where=where) == 200
     (argv,) = processes
     assert argv[argv.index("-where") + 1] == f"({where})"
+
+
+def _xy_key(dataset, where: str, *, xy: bool) -> str:
+    """The cache key of an ``xy=true`` CSV whose coordinate columns are added or not."""
+    return selection.artifact_selection(
+        dataset,
+        dataset_id=_DATASET_ID,
+        format=ExportFormat.csv,
+        target_crs=None,
+        bbox=None,
+        where=where,
+        exporter_version="1",
+        xy=xy,
+        xy_requested=True,
+    ).key
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["longitude", "latitude", "Longitude", "LATITUDE"])
+async def test_a_filtered_csv_keeps_a_coordinate_column_the_metadata_missed(
+    route_status, processes, name
+):
+    """Neither column is generated, the key says so, and the value is unchanged."""
+    where = f'"{name}" < 0'
+    stale, right = _route_dataset("pop"), _route_dataset("pop", name)
+    processes.output = f"pop,{name}\n5,-122.4\n"
+    for dataset in (stale, right):
+        for method in ("GET", "HEAD"):
+            db = _TableDb("pop", name)
+            status = await route_status(
+                db,
+                dataset,
+                format=ExportFormat.csv,
+                where=where,
+                xy=True,
+                method=method,
+            )
+            assert status == 200
+    for argv in processes:
+        assert "-sql" not in argv
+        assert "data.t_points" in argv
+        assert argv[argv.index("-where") + 1] == f"({where})"
+        with open(argv[3]) as out:
+            assert out.read() == processes.output
+    assert len(processes) == 2
+    keys = {key for key, _reads in route_status.lookups}
+    assert keys == {_xy_key(stale, where, xy=False)}
+    assert keys != {_xy_key(stale, where, xy=True)}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize("name", ["longitude", "Latitude"])
+async def test_a_filtered_csv_adds_coordinates_the_table_no_longer_has(
+    route_status, processes, name, method
+):
+    dataset = _route_dataset("pop", name)
+    status = await route_status(
+        _TableDb("pop"),
+        dataset,
+        format=ExportFormat.csv,
+        where="pop > 1",
+        xy=True,
+        method=method,
+    )
+    assert status == 200
+    assert [key for key, _reads in route_status.lookups] == [
+        _xy_key(dataset, "pop > 1", xy=True)
+    ]
+    assert len(processes) == (method == "GET")
+    for argv in processes:
+        assert " AS longitude, " in argv[argv.index("-sql") + 1]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("hit", [False, True])
+@pytest.mark.parametrize(
+    ("format", "where", "xy", "before_lookup", "built"),
+    [
+        (ExportFormat.csv, "pop > 1", True, 1, 1),
+        (ExportFormat.csv, "pop > 1", False, 0, 1),
+        (ExportFormat.csv, None, True, 0, 0),
+        (ExportFormat.geojson, "pop > 1", True, 0, 1),
+    ],
+)
+async def test_the_route_reads_the_columns_at_most_once(
+    route_status, format, where, xy, before_lookup, built, hit
+):
+    """Before the cache lookup only for a filtered CSV asking for coordinates."""
+    db = _TableDb("pop")
+    status = await route_status(
+        db, _route_dataset("pop"), format=format, where=where, xy=xy, hit=hit
+    )
+    assert status == 200
+    assert [reads for _key, reads in route_status.lookups] == [before_lookup]
+    assert db.column_reads == (before_lookup if hit else built)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("where", "written"),
+    [("code < 0", "pop,code\n\t-5,-7\n"), (None, "pop,code\n-5,\t-7\n")],
+)
+async def test_a_filtered_csv_takes_its_numeric_columns_from_the_table(
+    route_status, processes, where, written
+):
+    """A signed number is left unescaped only in a column whose type is numeric."""
+    processes.output = "pop,code\n-5,-7\n"
+    status = await route_status(
+        _TableDb("pop", "code", pop="text"),
+        _route_dataset("pop", "code", code="text"),
+        format=ExportFormat.csv,
+        where=where,
+    )
+    assert status == 200
+    (argv,) = processes
+    with open(argv[3]) as out:
+        assert out.read() == written
