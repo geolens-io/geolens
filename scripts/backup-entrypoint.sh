@@ -484,12 +484,28 @@ def scratch(root):
     except FileNotFoundError:
         return False
 
-def descendants(directory):
-    with os.scandir(directory) as children:
-        for child in children:
-            yield child.path
-            if child.is_dir(follow_symlinks=False):
-                yield from descendants(child.path)
+def descendants(children):
+    for child in children:
+        yield child.path
+        if child.is_dir(follow_symlinks=False):
+            with os.scandir(child.path) as nested:
+                yield from descendants(nested)
+
+def candidate_entries(entry):
+    # A worker can remove its directory while the find output is buffered.
+    # Once opened, any failure to list the contents must fail the archive.
+    try:
+        if not stat.S_ISDIR(os.lstat(entry).st_mode):
+            yield entry
+            return
+        if scratch(entry[2:]):
+            return
+        children = os.scandir(entry)
+    except FileNotFoundError:
+        return
+    with children:
+        yield entry
+        yield from descendants(children)
 
 def workspace_index(inventory):
     if not inventory:
@@ -518,10 +534,8 @@ package = re.compile(
 def filtered(db):
     candidate = re.compile(fnmatch.translate(sys.argv[3]).encode("ascii"))
     for entry in entries():
-        if candidate.match(entry) and stat.S_ISDIR(os.lstat(entry).st_mode):
-            if not scratch(entry[2:]):
-                yield entry
-                yield from descendants(entry)
+        if candidate.match(entry):
+            yield from candidate_entries(entry)
             continue
         path = entry[2:]
         match = db is not None and package.fullmatch(path)

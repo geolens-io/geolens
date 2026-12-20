@@ -257,6 +257,53 @@ def test_export_committed_during_listing_is_not_in_dump(tmp_path: Path):
         assert [m.name for m in tar if m.isfile()] == [f"./{prefix}/operator.txt"]
 
 
+def _archive_staging(tmp_path: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\n"
+            'log() { echo "$@" >&2; }\n'
+            f"{_extract_backup_staging()}\n"
+            "backup_staging 20260728_000000\n",
+        ],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "COPYFILE_DISABLE": "1",
+            "STAGING_DIR": str(tmp_path / "staging"),
+            "DAILY_DIR": str(tmp_path),
+        },
+    )
+
+
+def test_worker_removes_scratch_while_listing_is_buffered(tmp_path: Path):
+    staging = tmp_path / "staging"
+    envelope = staging / "geolens_workspace_scratch_abcdefgh"
+    envelope.mkdir(parents=True)
+    marker = envelope / ".geolens-workspace-scratch-v1"
+    marker.write_text(envelope.name + "\n")
+    (staging / "durable").write_bytes(b"saved")
+    # Keep the output pipe open until cleanup completes, so the short
+    # listing reaches the reader only after the worker directory is gone.
+    listing = tmp_path / "find"
+    listing.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        '/usr/bin/find "$@"\n'
+        f"unlink {envelope.name}/{marker.name}\n"
+        f"rmdir {envelope.name}\n"
+    )
+    listing.chmod(0o755)
+    result = _archive_staging(tmp_path)
+    assert not envelope.exists()
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
+        assert tar.getnames() == ["./durable"]
+        assert tar.extractfile("./durable").read() == b"saved"
+
+
 def test_unlistable_scratch_is_pruned_only_with_valid_marker(tmp_path: Path):
     staging = tmp_path / "staging"
     envelope = staging / "geolens_workspace_scratch_abcdefgh"
@@ -268,37 +315,17 @@ def test_unlistable_scratch_is_pruned_only_with_valid_marker(tmp_path: Path):
     marker.chmod(0o644)
     (staging / "durable").touch()
 
-    def run() -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [
-                "bash",
-                "-c",
-                "set -euo pipefail\n"
-                'log() { echo "$@" >&2; }\n'
-                f"{_extract_backup_staging()}\n"
-                "backup_staging 20260728_000000\n",
-            ],
-            capture_output=True,
-            text=True,
-            env={
-                "PATH": "/usr/bin:/bin",
-                "COPYFILE_DISABLE": "1",
-                "STAGING_DIR": str(staging),
-                "DAILY_DIR": str(tmp_path),
-            },
-        )
-
     # Give the owner the access a separate backup UID sees on 0711/0700.
     envelope.chmod(0o111)
     work.chmod(0)
     try:
-        result = run()
+        result = _archive_staging(tmp_path)
         assert result.returncode == 0, result.stderr
         with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
             assert tar.getnames() == ["./durable"]
         if not os.access(envelope, os.R_OK):
             marker.write_text("wrong\n")
-            assert run().returncode != 0
+            assert _archive_staging(tmp_path).returncode != 0
     finally:
         envelope.chmod(0o700)
         work.chmod(0o700)
