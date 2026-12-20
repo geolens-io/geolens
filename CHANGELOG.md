@@ -198,6 +198,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The Python SDK keeps the 1.37 positional argument order for dataset,
+  retention, OGC collection and record responses.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
