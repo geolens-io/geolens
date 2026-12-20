@@ -1655,6 +1655,63 @@ class TestPublishPollFailedExitCodes:
         else:
             assert "could not be read" in result.output
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_unreadable_commit_202_keeps_upload_job_id(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        patch_sdk_for_publish,
+        json_mode,
+    ) -> None:
+        import httpx
+
+        from geolens.api.datasets import (
+            commit_import_ingest_commit_job_id_post as commit_endpoint,
+        )
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = commit_endpoint.sync_detailed
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(
+                            202, content=b"<html><body>unreadable</body></html>"
+                        )
+                    ),
+                )
+
+        def commit(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login("https://x.example.com", mock_keyring)
+        patch_sdk_for_publish(
+            upload=_ok_upload(), preview=_ok_preview(), commit=_ok_commit()
+        )
+        monkeypatch.setattr(commit_endpoint, "sync_detailed", commit)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(app, [*args, "publish", str(sample_geojson)])
+        job_id = "00000000-0000-0000-0000-000000000001"
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert job_id in result.output
+        assert "Traceback" not in result.output
+        assert "Network error" not in result.output
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == job_id
+            assert report["status"] == "unreadable"
+            assert report["stopped_because"] == "unreadable_reply"
+            assert report["dataset_id"] is None
+        else:
+            assert "commit reply could not be read" in result.output
+
     @pytest.mark.parametrize("auth_status", [401, 403])
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_unreadable_auth_poll_exits_auth_immediately(

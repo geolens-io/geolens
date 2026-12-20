@@ -50,9 +50,11 @@ from ._sdk_helpers import (
     EXIT_USAGE,
     call_sdk,
     call_sdk_with_reauth,
+    is_response_parse_error,
     long_request_timeout,
     make_client,
     reset_error_output,
+    response_parse_error_status,
     set_error_output,
     unwrap,
 )
@@ -1450,15 +1452,27 @@ def publish(
         commit_body = _publish.build_commit_request(
             title=title, description=description
         )
-        commit_resp = call_sdk(
-            _commit.sync_detailed,
-            job_id=job_id,
-            client=sdk.client,
-            body=commit_body,
-        )
-        if _publish.is_duplicate_commit_response(commit_resp):
-            _publish.handle_commit_already_processed(str(job_id), state.output)
-        commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
+        commit_unreadable = False
+        try:
+            commit_resp = call_sdk(
+                _commit.sync_detailed,
+                job_id=job_id,
+                client=sdk.client,
+                body=commit_body,
+                reraise_parse_errors=True,
+            )
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            if not (
+                is_response_parse_error(exc)
+                and response_parse_error_status(exc) == _publish.COMMIT_OK_STATUS
+            ):
+                raise
+            commit_unreadable = True
+            commit = None
+        else:
+            if _publish.is_duplicate_commit_response(commit_resp):
+                _publish.handle_commit_already_processed(str(job_id), state.output)
+            commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
 
         # Stage 4: resolve the dataset URL.
         progress.add_task("Resolving dataset...", total=None)
@@ -1470,7 +1484,19 @@ def publish(
         publish_exit_code = EXIT_GENERIC
         publish_extras_skipped: list[str] = []
         wait_outcome_known = False
-        if wait:
+        if commit_unreadable:
+            # The commit was accepted (202) but its reply could not be read.
+            # Report the accepted job without a retryable exit code, so a
+            # rerun does not create a second dataset.
+            publish_status = "unreadable"
+            publish_stopped_because = "unreadable_reply"
+            publish_failure = (
+                f"The commit reply could not be read. Job {job_id} was accepted; "
+                "check its status before retrying."
+            )
+            publish_exit_code = EXIT_SERVER
+            wait_outcome_known = True
+        if wait and not commit_unreadable:
             outcome = _publish.resolve_dataset_id(sdk.client, job_id)
             dataset_id = outcome.dataset_id
             late_status: Optional[str] = None
@@ -1824,10 +1850,19 @@ def refresh(
                 credential_provenance=sdk.credential_provenance,
                 token=token,
                 timeout=timeout,
+                reraise_parse_errors=True,
             )
         except _refresh.RefreshRequestError as exc:
             state.output.error(exc.message)
             raise typer.Exit(exc.exit_code)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            if not is_response_parse_error(exc):
+                raise
+            poll = _refresh.RefreshPollResult(
+                status="unreadable",
+                error_message="Server response could not be read.",
+                run_id=accepted.run_id,
+            )
 
     payload = _refresh.refresh_payload(accepted, poll)
     if state.json_mode:
@@ -1845,6 +1880,12 @@ def refresh(
             f"Refresh complete for dataset {payload['dataset_id']} "
             f"(job {payload['job_id']}, run {payload['run_id']})"
         )
+    elif poll.status == "unreadable":
+        state.output.error(
+            f"Refresh history could not be read for dataset {payload['dataset_id']} "
+            f"(job {payload['job_id']}, run {payload['run_id']}). "
+            "Check its status before retrying."
+        )
     elif poll.status == "blocked":
         state.output.error("Refresh is blocked for review; nothing was published.")
         for line in _refresh.blocked_guidance(dataset_uuid, poll):
@@ -1854,7 +1895,11 @@ def refresh(
         state.output.error(message)
 
     if poll is not None and not poll.succeeded:
-        raise typer.Exit(EXIT_BLOCKED if poll.status == "blocked" else EXIT_GENERIC)
+        if poll.status == "blocked":
+            raise typer.Exit(EXIT_BLOCKED)
+        if poll.status == "unreadable":
+            raise typer.Exit(EXIT_SERVER)
+        raise typer.Exit(EXIT_GENERIC)
 
 
 @app.command()
@@ -2062,10 +2107,18 @@ def replace(
             instance=state.active_instance(),
             credential_kind=sdk.credential_kind,
             credential_provenance=sdk.credential_provenance,
+            reraise_parse_errors=True,
         )
     except _refresh.RefreshRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not is_response_parse_error(exc):
+            raise
+        poll = _refresh.RefreshPollResult(
+            status="unreadable",
+            error_message="Server response could not be read.",
+        )
     payload["status"] = poll.status
     if poll.run_id is not None:
         payload["run_id"] = poll.run_id
@@ -2081,6 +2134,11 @@ def replace(
         state.output.success(
             f"Replace complete for dataset {dataset_uuid} (job {job_id})"
         )
+    elif poll.status == "unreadable":
+        state.output.error(
+            f"Replace run history could not be read for dataset {dataset_uuid} "
+            f"(job {job_id}). Check its status before retrying."
+        )
     elif blocked:
         state.output.error("Replace is blocked for review; nothing was published.")
         for line in _refresh.blocked_guidance(dataset_uuid, poll):
@@ -2091,7 +2149,11 @@ def replace(
         )
 
     if not poll.succeeded:
-        raise typer.Exit(EXIT_BLOCKED if blocked else EXIT_GENERIC)
+        if blocked:
+            raise typer.Exit(EXIT_BLOCKED)
+        if poll.status == "unreadable":
+            raise typer.Exit(EXIT_SERVER)
+        raise typer.Exit(EXIT_GENERIC)
 
 
 @export_app.command("stac")

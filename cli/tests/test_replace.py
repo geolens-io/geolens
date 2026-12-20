@@ -589,6 +589,65 @@ class TestReplaceSingleLayerHappyPath:
 
         assert result.exit_code == 0, result.output
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_wait_unreadable_history_keeps_job_and_dataset(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        json_mode,
+    ) -> None:
+        import httpx
+
+        from geolens.api.datasets import (
+            list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get as history,
+        )
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = history.sync_detailed
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(
+                            200, content=b"<!DOCTYPE html><html>unreadable</html>"
+                        )
+                    ),
+                )
+
+        def read_history(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        _patch_preview(monkeypatch, _ok_preview())
+        _patch_commit(monkeypatch, _ok_commit())
+        monkeypatch.setattr(history, "sync_detailed", read_history)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app, [*args, "replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "Traceback" not in result.output
+        assert "<html>" not in result.output
+        if json_mode:
+            payload = json.loads(result.output)
+            assert payload["status"] == "unreadable"
+            assert payload["error_message"] == "Server response could not be read."
+            assert payload["job_id"] == str(JOB_ID)
+            assert payload["dataset_id"] == str(DATASET_ID)
+        else:
+            assert str(JOB_ID) in result.output
+            assert str(DATASET_ID) in result.output
+
 
 class TestReplaceStage2PreviewIsBounded:
     """The Stage 2 preview step runs the

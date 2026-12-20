@@ -219,7 +219,11 @@ and releases use semantic versioning.
   still reports the expired token and exits 3, and both commands keep the
   accepted job id visible in text and JSON when a status poll or its follow-up
   read cannot be read. `apply --wait` keeps its accepted report and exit 5.
-  An empty `--token` or `--api-key` exits 2 instead of prompting.
+  An unreadable reply to a publish commit accepted with 202 keeps the upload
+  job id in text and JSON and exits 5, and an unreadable history reply during
+  `refresh --wait` or `replace --wait` keeps the accepted job or run id the
+  same way instead of a retryable exit 4. An empty `--token` or `--api-key`
+  exits 2 instead of prompting.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
   network error other than a failed connection, instead of `uncancelled_uploads`.
