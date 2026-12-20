@@ -438,7 +438,7 @@ async def _export(
     objects = Objects(catalog, instance_id, report)
     dataset_files = {}
     for row in catalog.datasets:
-        _within_file_limit(files, catalog)
+        _within_file_limit(catalog, len(files.entries))
         try:
             dataset_files[row["id"]] = await _dataset_files(
                 files, row, catalog, include_originals, snapshot_at, report
@@ -479,12 +479,12 @@ async def _read_catalog(
             raise ExportFailed("export_failed") from None
         catalog = await read_catalog(reader, scope)
         await reader.rollback()
+    table_rows = [row for row in catalog.datasets if row["record_type"] in _TABLE_KINDS]
+    _within_file_limit(catalog, len(table_rows))
     async with async_session() as reader:
         await adopt(reader, snapshot_id)
         plans: dict[Any, TablePlan] = {}
-        for row in catalog.datasets:
-            if row["record_type"] not in _TABLE_KINDS:
-                continue
+        for row in table_rows:
             plan = await plan_table(
                 reader,
                 schema=schema,
@@ -514,7 +514,7 @@ async def _write_tables(
     tables: dict[Any, dict] = {}
     for dataset_id, plan in plans.items():
         await checkpoint()
-        _within_file_limit(files, catalog)
+        _within_file_limit(catalog, len(files.entries))
         name = repr(plan.title)
         path = scratch / f"{dataset_id}.parquet"
         try:
@@ -538,10 +538,10 @@ async def _write_tables(
     return tables
 
 
-def _within_file_limit(files: Files, catalog: Catalog) -> None:
-    """Fail as soon as the files so far and the object files to come pass the limit."""
+def _within_file_limit(catalog: Catalog, data_files: int) -> None:
+    """Reserve space for every object alongside the planned or written data files."""
     objects = len(catalog.datasets) + len(catalog.maps) + len(catalog.stories)
-    if len(files.entries) + objects + _FIXED_OBJECTS > pkg.MAX_FILES:
+    if data_files + objects + _FIXED_OBJECTS > pkg.MAX_FILES:
         raise ExportFailed("too_large")
 
 

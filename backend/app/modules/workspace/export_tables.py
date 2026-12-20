@@ -578,16 +578,17 @@ async def relationship_counts(
             sc, tc = (quote_ident_for_text(end.column) for end in (source, target))
             try:
                 async with reader.begin_nested():
-                    # One join against the target's distinct values: a
-                    # correlated EXISTS scans the target once per source row.
-                    row = (
+                    # Distinct targets can compare equal after type coercion.
+                    # A semijoin counts each source row once. Materialize only
+                    # the keys so the total doesn't reread an expensive view.
+                    matched, total = (
                         await reader.execute(
                             text(
-                                "SELECT count(*) FILTER (WHERE m.v IS NOT NULL), "
-                                f"count(*) FILTER (WHERE s.{sc} IS NOT NULL "
-                                f"AND m.v IS NULL) FROM {src} s LEFT JOIN "
-                                f"(SELECT DISTINCT {tc} AS v FROM {tgt} "
-                                f"WHERE {tc} IS NOT NULL) m ON m.v = s.{sc}"
+                                "WITH source_keys AS MATERIALIZED ("
+                                f"SELECT {sc} AS v FROM {src} WHERE {sc} IS NOT NULL) "
+                                "SELECT count(*), (SELECT count(*) FROM source_keys) "
+                                "FROM source_keys s WHERE EXISTS ("
+                                f"SELECT 1 FROM {tgt} t WHERE t.{tc} = s.v)"
                             )
                         )
                     ).one()
@@ -597,7 +598,7 @@ async def relationship_counts(
                 raise
             finally:
                 await reader.rollback()
-            return row[0], row[1]
+            return matched, total - matched
     raise TableChanged
 
 

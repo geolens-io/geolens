@@ -985,6 +985,7 @@ async def test_a_policy_that_commits_at_request_is_a_refusal(
     "limit, code",
     [
         (("MAX_FILES", 3), "too_large"),
+        (("MAX_FILES", 7), "too_large"),
         (("MAX_OBJECT_BYTES", 10), "too_large"),
         (("MAX_OBJECTS_BYTES", 1000), "too_large"),
         (("check_package", None), "package_invalid"),
@@ -1022,6 +1023,42 @@ async def test_a_package_past_a_limit_fails_and_stores_nothing(
     assert await stored_under_prefix(ids[0]) == []
     # Too many files is known from the catalog, before any table is read.
     assert exported == ([] if name == "MAX_FILES" else [1])
+
+
+async def test_a_table_that_exactly_fits_the_file_limit_exports(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    made["datasets"].append(dataset.id)
+    monkeypatch.setattr(pkg, "MAX_FILES", 8)
+    ids = await queue(test_db_session, admin, [dataset.id])
+
+    await run(ids)
+
+    manifest, _ = check(await read_package(test_db_session, ids[0]))
+    assert len(manifest.files) == pkg.MAX_FILES
+
+
+async def test_a_map_without_datasets_checks_the_limit_before_building_objects(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    map_ = Map(name="Empty map", created_by=admin, visibility="private")
+    test_db_session.add(map_)
+    await test_db_session.commit()
+    made["maps"].append(map_.id)
+    monkeypatch.setattr(pkg, "MAX_FILES", 6)
+    build = AsyncMock(wraps=export_jobs._build)
+    monkeypatch.setattr(export_jobs, "_build", build)
+    ids = await queue(test_db_session, admin, [map_.id])
+
+    await run(ids)
+
+    export = await state(test_db_session, ids[0])
+    assert (export.status, export.error_code) == ("failed", "too_large")
+    assert await stored_under_prefix(ids[0]) == []
+    build.assert_not_awaited()
 
 
 async def test_the_job_refuses_a_file_it_didnt_account_for(

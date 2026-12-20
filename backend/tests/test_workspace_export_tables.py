@@ -12,13 +12,20 @@ import pyarrow.parquet as pq
 import pytest
 from sqlalchemy import text
 
-from app.modules.workspace.export_snapshot import adopt, coordinator
+from app.modules.workspace.export_snapshot import (
+    adopt,
+    coordinator,
+    relation_facts,
+    relation_oid,
+)
 from app.modules.workspace.export_tables import (
     MixedSrid,
     _projjson,
+    RelationshipEnd,
     TableResult,
     export_table,
     plan_table,
+    relationship_counts,
 )
 from app.processing.export.parquet_rows import ValueChanged, _array, write_rows
 
@@ -74,6 +81,37 @@ async def tables(test_db_session):
     await test_db_session.execute(text("DROP TYPE IF EXISTS data.wst_mood CASCADE"))
     await test_db_session.execute(text("DROP DOMAIN IF EXISTS data.wst_money CASCADE"))
     await test_db_session.commit()
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "expected"),
+    [
+        # The two distinct bigints compare equal to the same double.
+        (
+            "(9007199254740992), (1), (NULL)",
+            "(9007199254740992), (9007199254740993)",
+            (1, 1),
+        ),
+        ("(2), (2), (3), (3), (NULL)", "(2), (2), (NULL)", (2, 2)),
+    ],
+)
+async def test_relationship_counts_each_non_null_source_row_once(
+    test_db_session, tables, source, target, expected
+):
+    ends = []
+    for kind, values in (("double precision", source), ("bigint", target)):
+        name = _name()
+        tables.append(name)
+        await test_db_session.execute(text(f"CREATE TABLE data.{name} (v {kind})"))
+        await test_db_session.execute(text(f"INSERT INTO data.{name} VALUES {values}"))
+        oid = await relation_oid(test_db_session, "data", name)
+        facts = await relation_facts(test_db_session, oid)
+        ends.append(RelationshipEnd(oid, facts, "v"))
+    await test_db_session.commit()
+
+    async with coordinator() as (snapshot_id, _at):
+        counts = await relationship_counts(snapshot_id, test_db_session, *ends)
+    assert counts == expected
 
 
 # Each column's source value, written as SQL. One row per case keeps a wrong
