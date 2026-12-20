@@ -16,9 +16,9 @@ type FieldDef = {
 export type ResetHandler = (key: string) => void | Promise<boolean>;
 
 type Reset = { succeeded: boolean; editedBy?: () => void };
-export const SettingsResets = createContext<Map<string, Reset> | null>(null);
+export const SettingsResets = createContext<ReturnType<typeof usePageResets> | null>(null);
 
-export function usePageResets(settings: unknown, updatedAt: number) {
+export function usePageResets(settings: unknown, updatedAt: number, retryRefresh?: () => void) {
   const [resets] = useState(() => new Map<string, Reset>());
   // A tab mount isn't a refresh. Only the page sees every settings update,
   // including updates while the tab that sent a reset is unmounted.
@@ -27,7 +27,7 @@ export function usePageResets(settings: unknown, updatedAt: number) {
       if (reset.succeeded) resets.delete(key);
     }
   }, [resets, settings, updatedAt]);
-  return resets;
+  return { resets, retryRefresh };
 }
 
 function isEqual(a: unknown, b: unknown, mode: 'strict' | 'json' = 'strict'): boolean {
@@ -105,7 +105,8 @@ export function useSettingsForm<K extends string>(
   const editMarkersRef = useRef(new Map<string, number>());
   const pageResets = useContext(SettingsResets);
   const [localResets] = useState(() => new Map<string, Reset>());
-  const resets = pageResets ?? localResets;
+  const resets = pageResets?.resets ?? localResets;
+  const retryRefresh = pageResets?.retryRefresh;
   // The callback identifies this mounted form. A failed reset has no refetch
   // to recompute dirty fields on the form the user edited after returning.
   const refreshDirty = useCallback(() => setValues((prev) => ({ ...prev })), []);
@@ -245,6 +246,21 @@ export function useSettingsForm<K extends string>(
   const submitResetRef = useRef(submitReset);
   submitResetRef.current = submitReset;
   const onReset = useCallback(async (key: string) => {
+    const existing = resets.get(key);
+    if (existing) {
+      // A failed read leaves the old override on screen. Retry just the read
+      // and preserve edits made since the successful reset.
+      if (existing.succeeded && retryRefresh) {
+        retryRefresh();
+      } else if (existing.succeeded) {
+        // A second reset before the refresh discards the interim draft.
+        delete existing.editedBy;
+        editMarkersRef.current.delete(key);
+      }
+      // Only the original caller should trigger follow-up work such as
+      // regenerating embeddings.
+      return false;
+    }
     const reset: Reset = { succeeded: false };
     resets.set(key, reset);
     try {
@@ -260,7 +276,7 @@ export function useSettingsForm<K extends string>(
         reset.editedBy?.();
       }
     }
-  }, [resets]);
+  }, [resets, retryRefresh]);
 
   return { values, setters, dirty, hasDirty, discard: syncFromSettings, onReset };
 }

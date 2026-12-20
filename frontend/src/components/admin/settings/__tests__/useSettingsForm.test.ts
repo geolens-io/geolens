@@ -458,6 +458,28 @@ describe('useSettingsForm', () => {
       expect(result.current.dirty).toEqual({ name: 'Erin' });
     });
 
+    it('allows a different field to reset and a failed request to retry', async () => {
+      const initial = [makeSetting('name', 'Alice'), makeSetting('flag', true)];
+      const { result, rerender } = renderWithSettings(initial);
+      let finishReset!: (ok: boolean) => void;
+      const pending = new Promise<boolean>((resolve) => { finishReset = resolve; });
+      submitReset = vi.fn().mockResolvedValue(true).mockReturnValueOnce(pending);
+      const first = result.current.onReset('name');
+      expect(await result.current.onReset('name')).toBe(false);
+      expect(await result.current.onReset('flag')).toBe(true);
+      const flag = makeSetting('flag', false, 'default');
+      rerender({ s: [initial[0], flag], u: 1 });
+      expect(result.current.values.flag).toBe(false);
+
+      finishReset(false);
+      expect(await first).toBe(false);
+      expect(await result.current.onReset('name')).toBe(true);
+      rerender({ s: [makeSetting('name', 'Default', 'default'), flag], u: 2 });
+      expect(result.current.values.name).toBe('Default');
+      expect(result.current.hasDirty).toBe(false);
+      expect(submitReset).toHaveBeenCalledTimes(3);
+    });
+
     it.each(['discard', 'reset'])('lets a later %s replace a draft typed during reset', async (action) => {
       const { result, rerender } = renderWithSettings([makeSetting('name', 'Alice')]);
       await act(async () => result.current.onReset('name'));

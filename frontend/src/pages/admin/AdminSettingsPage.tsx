@@ -73,11 +73,15 @@ export function AdminSettingsPage() {
   const { t } = useTranslation('admin');
   useDocumentTitle(t('common:pageTitle.adminSettings'));
   const { tab } = useParams<{ tab: string }>();
-  const { data: allSettings, dataUpdatedAt, isLoading, isError, error } = useAllSettings();
+  const { data: allSettings, dataUpdatedAt, isLoading, isError, error, refetch } = useAllSettings();
   const { data: configMode } = useConfigMode();
   const updateMutation = useUpdateSettings();
   const resetMutation = useResetSettings();
-  const resets = usePageResets(allSettings, dataUpdatedAt);
+  const resets = usePageResets(
+    allSettings,
+    dataUpdatedAt,
+    isError ? () => void refetch({ cancelRefetch: false }) : undefined,
+  );
   const { isEnterprise } = useEdition();
   const [isDirty, setIsDirty] = useState(false);
   const blocker = useUnsavedGuard(isDirty);
