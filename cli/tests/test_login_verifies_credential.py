@@ -339,6 +339,10 @@ def _html_page(status):
     )
 
 
+def _redirect(location):
+    return lambda _seen: httpx.Response(302, headers={"location": location})
+
+
 # Answers a mistyped instance URL can get from a site or service that is not GeoLens.
 FOREIGN_REPLIES = {
     "html-401": _html_page(401),
@@ -350,6 +354,11 @@ FOREIGN_REPLIES = {
     "json-200-other-shape": (200, {"ok": True}),
     "json-200-number": (200, 5),
     "json-200-numeric-user-id": (200, {**USER, "id": 5}),
+    # httpx cannot parse a location that is a scheme with no slash after it.
+    "redirect-mailto": _redirect(f"mailto:{SERVER_TEXT}@example.org"),
+    "redirect-app": _redirect(f"app:{SERVER_TEXT}"),
+    "redirect-about": _redirect(f"about:{SERVER_TEXT}"),
+    "redirect-http": _redirect(f"http:{SERVER_TEXT}"),
 }
 
 
@@ -374,6 +383,7 @@ def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
     # The wording is left open: malformed replies may get a shared message.
     if json_mode:
         _assert_only_a_json_error(result.output)
+    assert SERVER_TEXT not in result.output
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
     assert "Traceback" not in result.output
