@@ -338,6 +338,7 @@ async def test_an_upload_finished_after_the_same_replacement_queues_at_capacity(
                 test_db_session, published_raster, first
             )
             assert queued.action == "update", queued
+            assert "unused_upload_id" not in queued.model_dump()
             defer.assert_awaited_once()
 
             ordinary = await _upload(
@@ -361,10 +362,29 @@ async def test_an_upload_finished_after_the_same_replacement_queues_at_capacity(
                 first,
                 published_raster.dataset_id,
             ), result
+            assert result.job_pending is True
+            assert result.model_dump(mode="json")["unused_upload_id"] == str(again)
             defer.assert_not_awaited()
             spare = await _row(test_db_session, again)
             assert (spare.status, spare.dataset_id) == ("pending", None)
             assert (spare.attempt_id, spare.user_metadata) == untouched
+
+            cancelled = await client.post(
+                f"/jobs/{result.unused_upload_id}/cancel-upload",
+                headers=admin_auth_header,
+            )
+            assert cancelled.status_code == 200, cancelled.text
+            assert (await _row(test_db_session, again)).status == "cancelled"
+            replay, defer = await _apply_upload(
+                test_db_session, published_raster, first
+            )
+            assert (replay.action, replay.job_id, replay.job_pending) == (
+                "skip",
+                first,
+                True,
+            )
+            assert "unused_upload_id" not in replay.model_dump()
+            defer.assert_not_awaited()
     finally:
         if again is not None:
             await _delete_job(test_db_session, again)
@@ -404,6 +424,7 @@ async def test_an_identical_credited_upload_skips_only_its_owners_active_replace
             session, _request(changed, version="2"), await _admin(session)
         )
         assert conflict.action == "error"
+        assert conflict.unused_upload_id is None
         defer.assert_not_awaited()
         await session.execute(
             update(IngestJob)
@@ -413,6 +434,7 @@ async def test_an_identical_credited_upload_skips_only_its_owners_active_replace
         await session.commit()
         rebound, defer = await _apply_upload(session, published_raster, again)
         assert rebound.action == "error" and rebound.job_id is None
+        assert rebound.unused_upload_id is None
         defer.assert_not_awaited()
         await session.execute(
             update(IngestJob)
@@ -430,6 +452,7 @@ async def test_an_identical_credited_upload_skips_only_its_owners_active_replace
             "error",
             MANIFEST_KEY_NOT_OWNED,
         )
+        assert transferred.unused_upload_id is None
         defer.assert_not_awaited()
         with _at_the_cap():
             refused = await _upload(

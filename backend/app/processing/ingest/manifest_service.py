@@ -1265,6 +1265,7 @@ async def _answer_in_flight(
     dataset: ManifestDataset,
     fields: ManifestEntryFields | None,
     job: IngestJob,
+    prepared: ManifestPreparedSource,
 ) -> ManifestApplyEntryResult:
     """Answer an unchanged entry for the job of its key still in flight."""
     async with refusing_a_gone_replacement(db, dataset, job, fields):
@@ -1275,7 +1276,8 @@ async def _answer_in_flight(
         raise _InFlightBusy(job.id)
     answer_as_the_job_ends(fields, dry_run=request.dry_run)
     result = _skip_result_for_in_flight(dataset, job)
-    # The match above settled the level the queued job publishes.
+    if fields is not None and prepared.upload and prepared.upload.job_id != job.id:
+        result.unused_upload_id = prepared.upload.job_id
     result.mark_pending(fields.visibility if fields else None)
     await db.commit()
     return result
@@ -1371,11 +1373,7 @@ async def _reserve_or_settle_entry(
     http_request: Request,
     fields: ManifestEntryFields | None = None,
 ) -> ManifestApplyEntryResult | _ReservedEntry:
-    """The locked half of one entry: classify, then either answer or reserve.
-
-    A result answers from what the key holds; a reservation means the caller
-    owns it. Every exit commits, so no key lock outlives the entry.
-    """
+    """Answer or reserve one entry, committing to release its key lock."""
     classified = await _classify_dataset(
         db, dataset, user, dry_run=request.dry_run, fields=fields
     )
@@ -1384,7 +1382,9 @@ async def _reserve_or_settle_entry(
         raise ManifestSourceError("Manifest source could not be prepared")
 
     if classification == "skip_in_flight" and job is not None:
-        return await _answer_in_flight(db, request, user, dataset, fields, job)
+        return await _answer_in_flight(
+            db, request, user, dataset, fields, job, prepared
+        )
     if classification == "skip_accepted" and job is not None:
         return await _answer_accepted_retry(db, user, dataset, fields, job)
 

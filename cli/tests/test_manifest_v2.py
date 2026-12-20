@@ -233,7 +233,9 @@ def test_apply_upload_query(
         if request.url.path == "/api/ingest/manifest/apply":
             return httpx.Response(
                 200,
-                json=_response(dry_run=dry_run, results=[_entry(dataset_key="survey.dem")]),
+                json=_response(
+                    dry_run=dry_run, results=[_entry(dataset_key="survey.dem")]
+                ),
             )
         assert request.url.path == f"/api/jobs/{JOB_ID}/cancel-upload"
         return httpx.Response(200, json={"id": str(JOB_ID), "status": "cancelled"})
@@ -631,6 +633,15 @@ SHARING_UNUSED = (
             ),
             "keep",
         ),
+        (
+            _entry(
+                action="skip",
+                job_id=str(UUID(int=2)),
+                job_pending=True,
+                message=UNUSED_UPLOAD_MESSAGE,
+            ),
+            "keep",
+        ),
         (_entry(action="skip", message=UNUSED_UPLOAD_MESSAGE), "keep"),
         (
             _entry(
@@ -651,6 +662,44 @@ def test_upload_cleanup_requires_a_confirmed_unused_upload(
     report = json.loads(result.stdout)
     assert cancels == ([JOB_ID] if outcome == "cancel" else [])
     assert report["kept_uploads"] == ([str(JOB_ID)] if outcome == "keep" else [])
+
+
+def _pending_skip(**changes: Any) -> dict[str, Any]:
+    entry = _entry(
+        action="skip",
+        job_pending=True,
+        job_id=str(UUID(int=2)),
+        unused_upload_id=str(JOB_ID),
+    )
+    return {**entry, **changes}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _response(results=[_pending_skip(job_id=str(JOB_ID))]),
+        _response(results=[_pending_skip(job_id="invalid")]),
+        _response(results=[_pending_skip(job_id=None)]),
+        _response(results=[_pending_skip(unused_upload_id=str(UUID(int=3)))]),
+        _response(results=[_pending_skip(action="update")]),
+        _response(results=[_pending_skip(action="unknown")]),
+        _response(results=[_pending_skip(job_pending="true")]),
+        _response(results=[_pending_skip(errors=["dataset_busy"])]),
+        _response(results=[_pending_skip(dataset_key="other")]),
+        _response(results=[_entry(), _pending_skip()]),
+        _response(accepted=False, results=[_pending_skip()]),
+    ],
+)
+def test_pending_skip_keeps_an_unconfirmed_spare(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, response
+) -> None:
+    _install_sdk(monkeypatch, response)
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert cancels == []
+    assert json.loads(result.stdout)["kept_uploads"] == [str(JOB_ID)]
 
 
 def test_a_queued_entry_keeps_its_upload(
@@ -767,6 +816,8 @@ def test_failed_wait_preserves_the_accepted_job_and_public_link(
         ("cleanup_old_server", 0),
         ("cleanup_claimed", 0),
         ("cleanup_success", 0),
+        ("cleanup_pending_claimed", 0),
+        ("cleanup_pending_success", 0),
     ],
 )
 def test_sdk_followup_preserves_one_accepted_report(
@@ -781,11 +832,14 @@ def test_sdk_followup_preserves_one_accepted_report(
         AppState, "active_instance", lambda _self: "https://geo.example"
     )
     cleanup = failure.startswith("cleanup_")
-    entry = (
-        _entry(action="update", job_id=str(UUID(int=5)), unused_upload_id=str(JOB_ID))
-        if cleanup
-        else _entry()
-    )
+    if failure.startswith("cleanup_pending_"):
+        entry = _pending_skip()
+    elif cleanup:
+        entry = _entry(
+            action="update", job_id=str(UUID(int=5)), unused_upload_id=str(JOB_ID)
+        )
+    else:
+        entry = _entry()
     published = {**MAP_RESULT, "action": "create", "visibility": "public"}
     share = published["links"]["share"]
     requests = []
@@ -806,9 +860,9 @@ def test_sdk_followup_preserves_one_accepted_report(
             raise KeyboardInterrupt
         if failure == "cleanup_network":
             raise httpx.ConnectError(share)
-        if failure == "cleanup_success":
+        if failure.endswith("_success"):
             return httpx.Response(200, json={"id": str(JOB_ID), "status": "cancelled"})
-        return httpx.Response(409 if failure == "cleanup_claimed" else 404)
+        return httpx.Response(409 if failure.endswith("_claimed") else 404)
 
     path = _write_manifest(tmp_path, _document_with_map())
     args = ["--json"] if json_mode else []
@@ -837,10 +891,11 @@ def test_sdk_followup_preserves_one_accepted_report(
         if cleanup:
             key = (
                 "cancelled_uploads"
-                if failure == "cleanup_success"
+                if failure.endswith("_success")
                 else "uncancelled_uploads"
             )
             assert report[key] == [str(JOB_ID)]
+            assert report["results"][0]["job_id"] == entry["job_id"]
     elif cleanup:
         assert str(JOB_ID) in result.output
 
@@ -1004,6 +1059,55 @@ def _wait_setup(monkeypatch, bodies, *, wait_results=None, on_wait=None, post=No
 
 FINAL_MAP = {**MAP_RESULT, "map_key": "overview", "action": "create"}
 SECOND = {"accepted": True, "dry_run": False, "results": [], "maps": [FINAL_MAP]}
+
+
+def test_pending_skip_waits_for_original_then_retries_map_and_cancels_only_spare(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
+) -> None:
+    from geolens.api.admin import get_job_status_jobs_job_id_get as status
+
+    entry = _pending_skip()
+    first = _response(results=[entry], maps=[A052_MAP])
+    sdk = _install_sdk(monkeypatch, first)
+    sdk.credential_kind = "token"
+    sdk.credential_provenance = None
+    monkeypatch.setattr(AppState, "active_instance", lambda _self: "https://x")
+    calls = []
+    applies = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        if url == "/ingest/manifest/apply":
+            applies.append(kwargs["json"])
+            return FakeResponse(200, first if len(applies) == 1 else SECOND)
+        return FakeResponse(200, {"id": str(JOB_ID), "status": "cancelled"})
+
+    def poll(**kwargs):
+        calls.append(kwargs["job_id"])
+        return SimpleNamespace(
+            status_code=200, parsed=SimpleNamespace(status="complete")
+        )
+
+    sdk.client.httpx_client.post = post
+    monkeypatch.setattr(status, "sync_detailed", poll)
+    path = _write_manifest(tmp_path, _document_with_map())
+
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        "/ingest/manifest/apply",
+        UUID(entry["job_id"]),
+        "/ingest/manifest/apply",
+        f"/jobs/{JOB_ID}/cancel-upload",
+    ]
+    assert len(uploads) == 1
+    assert applies[1]["datasets"] == []
+    assert applies[1]["maps"] == _document_with_map()["maps"]
+    report = json.loads(result.stdout)
+    assert report["results"] == [{**entry, "final_status": "complete", "run_id": None}]
+    assert report["maps"] == [FINAL_MAP]
+    assert report["cancelled_uploads"] == [str(JOB_ID)]
 
 
 def test_a_map_whose_dataset_failed_is_not_resubmitted(

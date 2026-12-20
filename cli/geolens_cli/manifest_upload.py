@@ -201,13 +201,22 @@ _LEGACY_UNUSED_MESSAGES = {
 
 def _unused_upload(result: Mapping[str, Any], upload_id: UUID) -> bool:
     action = result.get("action")
-    if action not in _LEGACY_UNUSED_MESSAGES or result.get("job_pending"):
+    job_id = result.get("job_id")
+    if action not in _LEGACY_UNUSED_MESSAGES or not isinstance(job_id, str):
         return False
     try:
-        if UUID(str(result.get("job_id"))) == upload_id:
+        if UUID(job_id) == upload_id:
             return False
     except ValueError:
         return False
+    pending = result.get("job_pending", False)
+    if pending is not False:
+        return (
+            pending is True
+            and action == "skip"
+            and result.get("unused_upload_id") == str(upload_id)
+            and not result.get("errors")
+        )
     if "unused_upload_id" in result:
         return result["unused_upload_id"] == str(upload_id)
     return result.get("message") == _LEGACY_UNUSED_MESSAGES[action]
@@ -222,20 +231,24 @@ def sort_uploads(
 ) -> tuple[list[UUID], list[UUID]]:
     """Split the uploads this run made into (to cancel, to keep and report).
 
-    An upload is cancelled only when the outcome proves the server never used
-    it: a dry run, a completed replay or a sharing-only update that identifies
-    the spare upload. A queued upload is in use and is neither. Everything
-    else, an `error` included, is kept and listed, since a lost queue
-    acknowledgement can answer `error` for an upload a worker already runs.
+    Cancel dry-run uploads and spares identified by a replay or sharing-only
+    update. A pending replay requires the explicit unused upload ID.
+    A queued upload is in use and belongs to neither list. Keep uncertain
+    uploads because a lost queue acknowledgement can return an `error`
+    for a job a worker already runs.
     """
 
     if dry_run:
         return list(created), []
-    results = {
-        str(r.get("dataset_key")): r
-        for r in response.get("results") or []
-        if isinstance(r, Mapping)
-    }
+    entries = response.get("results")
+    if response.get("accepted") is not True or not isinstance(entries, list):
+        return [], list(created)
+    results: dict[str, Mapping[str, Any] | None] = {}
+    for entry in entries:
+        key = entry.get("dataset_key") if isinstance(entry, Mapping) else None
+        if isinstance(key, str):
+            # Conflicting replies for one key cannot prove which upload it used.
+            results[key] = entry if key not in results else None
     cancel: list[UUID] = []
     keep: list[UUID] = []
     for job_id in created:
