@@ -198,6 +198,11 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The CLI rejects a token or API key with surrounding whitespace or
+  non-ASCII characters at login before storing it, and reports the same usage
+  error (exit code 2 in text and JSON modes) when a saved value or
+  `GEOLENS_TOKEN` cannot be sent in an HTTP header. The offending value is not
+  printed, the previous login stays in place, and local logout still works.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

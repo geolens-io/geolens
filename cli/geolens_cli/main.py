@@ -163,6 +163,12 @@ class AppState:
             )
             raise typer.Exit(EXIT_AUTH) from exc
 
+        if resolved.value is not None:
+            problem = _credential_format_problem(resolved.value)
+            if problem is not None:
+                self.output.error(_stored_credential_error(resolved, problem))
+                raise typer.Exit(EXIT_USAGE) from None
+
         if resolved.kind == "bearer":
             return make_client(
                 instance, bearer_token=resolved.value, provenance=resolved.provenance
@@ -172,6 +178,56 @@ class AppState:
                 instance, api_key=resolved.value, provenance=resolved.provenance
             )
         return make_client(instance)
+
+
+def _credential_format_problem(value: str) -> Optional[str]:
+    """Return why a credential cannot be sent as an HTTP header, if it cannot."""
+    if value != value.strip():
+        return "whitespace"
+    try:
+        value.encode("ascii")
+    except UnicodeEncodeError:
+        return "non_ascii"
+    return None
+
+
+def _supplied_credential_error(option: str, problem: str) -> str:
+    label = "API key" if option == "--api-key" else "token"
+    if problem == "whitespace":
+        return (
+            f"{option} must not start or end with whitespace. "
+            f"Pass the {label} without surrounding spaces."
+        )
+    return (
+        f"{option} must use only ASCII characters. "
+        f"Pass a {label} that can be sent in an HTTP header."
+    )
+
+
+def _stored_credential_error(resolved: _auth.ResolvedCredential, problem: str) -> str:
+    if resolved.provenance == "env":
+        if problem == "whitespace":
+            return (
+                "GEOLENS_TOKEN starts or ends with whitespace. Set GEOLENS_TOKEN "
+                "to a value without surrounding whitespace or unset it to use the "
+                "stored login."
+            )
+        return (
+            "GEOLENS_TOKEN contains characters that cannot be sent in an HTTP "
+            "header. Set GEOLENS_TOKEN to an ASCII value or unset it to use the "
+            "stored login."
+        )
+    label = "API key" if resolved.kind == "api_key" else "bearer token"
+    if problem == "whitespace":
+        return (
+            f"The stored {label} starts or ends with whitespace. Run "
+            "`geolens login` again with a value without surrounding spaces."
+        )
+    return (
+        f"The stored {label} contains characters that cannot be sent in an HTTP "
+        "header. Run `geolens login` again with a value that uses only ASCII "
+        "characters."
+    )
 
 
 def _version_callback(value: bool) -> None:
@@ -982,6 +1038,17 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
+
+    if token is not None:
+        problem = _credential_format_problem(token)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--token", problem))
+            raise typer.Exit(EXIT_USAGE)
+    if api_key is not None:
+        problem = _credential_format_problem(api_key)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--api-key", problem))
+            raise typer.Exit(EXIT_USAGE)
 
     if api_key:
         # A stale JWT from an earlier login must not outrank the API key this
