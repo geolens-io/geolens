@@ -800,23 +800,36 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
 def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
     """busybox ash, the image's sh, matches an empty ``""`` case pattern
     against any value that starts with invalid UTF-8, where dash does not, so
-    an arm that accepts on that pattern accepts such a value in the image's
-    shell while the dash properties above see it refused."""
+    the dash properties above cannot see what such an arm does to that value
+    in the image's shell. Whatever the arm runs, no ``case`` on ``$_value`` may
+    have an empty pattern; ``[ -z ]`` tests for emptiness instead."""
     function = re.search(
         r"^runtime_url\(\) \{\n(.*?)^\}$",
         FRONTEND_ENTRYPOINT.read_text(),
         re.MULTILINE | re.DOTALL,
     )
     assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
-    accepting = re.findall(
-        r'(?:^|[\s|])(?:""|\'\')\s*(?:\|[^)\n]*)?\)\s*return 0',
-        function[1],
-        re.MULTILINE,
-    )
+    body = re.sub(r"(?<!\S)#.*", "", function[1])
+    empty_arms = []
+    subjects = []
+    # A pattern list follows "in" or ";;", and belongs to the innermost case.
+    for token in re.finditer(r"\bcase\s+(.+?)\s+in\b|;;|\besac\b", body):
+        if token[0] == "esac":
+            subjects.pop()
+            continue
+        if token[1]:
+            subjects.append(token[1].strip('"'))
+        arm = re.match(
+            r"""\s*(?!\s|esac\b)(\(?(?:[^)]*\|)?\s*(?:""|'')\s*(?:\|[^)]*)?\).*)""",
+            body[token.end() :],
+        )
+        if arm and subjects[-1] in ("$_value", "${_value}"):
+            empty_arms.append(arm[1])
 
-    assert accepting == [], (
-        f"{accepting!r} accepts on an empty case pattern; test the value with "
-        "[ -z ] instead"
+    assert empty_arms == [], (
+        f"{empty_arms!r} has an empty case pattern on $_value, which busybox ash "
+        "matches against a value that starts with invalid UTF-8; test for an "
+        "empty value with [ -z ] instead"
     )
 
 
