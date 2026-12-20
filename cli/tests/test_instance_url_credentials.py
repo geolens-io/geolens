@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Instance URLs with embedded credentials are refused; local logout still works.
+
+httpx sends URL userinfo as Basic auth, replacing the stored credential, and
+any output that names the instance would print the password. Every path that
+saves or selects an instance refuses such a URL instead of using it, while
+logout keeps clearing an affected profile without contacting the server.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from geolens_cli import config as _config
+from geolens_cli.main import app
+
+CLEAN_INSTANCE = "https://geolens.example.org/api"
+AFFECTED_INSTANCE = "https://probeuser:probepass@geolens.example.org/api"
+AFFECTED_STAGING = "https://probeuser:probepass@staging.example.org/api"
+
+
+@pytest.fixture(autouse=True)
+def _clear_instance_env(monkeypatch) -> None:
+    monkeypatch.delenv("GEOLENS_INSTANCE", raising=False)
+    monkeypatch.delenv("GEOLENS_TOKEN", raising=False)
+
+
+def _all_output(result) -> str:
+    return "\n".join(
+        part for part in (result.output, result.stdout, result.stderr) if part
+    )
+
+
+def _assert_no_synthetic_credentials(result) -> None:
+    combined = _all_output(result)
+    assert "probeuser" not in combined
+    assert "probepass" not in combined
+    assert "Traceback" not in combined
+
+
+def _json_error(result) -> dict:
+    payload = json.loads(result.stderr)
+    assert payload["ok"] is False
+    return payload
+
+
+class TestNormalizeInstanceUrlCredentials:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://probeuser:probepass@geolens.example.org/api",
+            "https://probeuser@geolens.example.org/api",
+            "https://:probepass@geolens.example.org",
+            "https://@geolens.example.org/api",
+            "http://probeuser:probepass@geolens.example.org",
+        ],
+    )
+    def test_rejects_embedded_credentials(self, url: str) -> None:
+        with pytest.raises(_config.InstanceUrlWithCredentials) as excinfo:
+            _config.normalize_instance_url(url)
+        message = str(excinfo.value)
+        assert "username or password" in message
+        assert "https://geolens.example.com" in message
+        assert "probeuser" not in message
+        assert "probepass" not in message
+
+    def test_at_sign_outside_netloc_is_not_credentials(self) -> None:
+        url = "https://geolens.example.org/api?contact=a@b.example"
+        assert _config.normalize_instance_url(url) == url
+        assert not _config.instance_url_has_credentials(
+            "https://geolens.example.org/users/alice@example.org"
+        )
+
+    def test_without_instance_credentials_strips_userinfo(self) -> None:
+        assert (
+            _config.without_instance_credentials(
+                "https://probeuser:probepass@geolens.example.org:8443/api"
+            )
+            == "https://geolens.example.org:8443/api"
+        )
+        assert _config.without_instance_credentials(CLEAN_INSTANCE) == CLEAN_INSTANCE
+
+
+class TestLoginRejectsEmbeddedCredentials:
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_rejects_credentials_without_storing(
+        self, runner, tmp_xdg_home, mock_keyring, json_mode: bool
+    ) -> None:
+        args = ["login", AFFECTED_INSTANCE, "--token", "tok-abc"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert "username or password" in _all_output(result)
+        _assert_no_synthetic_credentials(result)
+        if json_mode:
+            assert "username or password" in _json_error(result)["error"]
+        assert not _config.config_path().exists()
+        assert not _config.credentials_path().exists()
+        assert mock_keyring == {}
+
+
+class TestActiveInstanceRejectsEmbeddedCredentials:
+    @pytest.fixture
+    def _no_network(self, monkeypatch) -> None:
+        def fail(**_kwargs):
+            raise AssertionError("a refused instance URL must not reach the SDK")
+
+        monkeypatch.setattr("geolens_cli.main.make_client", fail)
+
+    def _seed_clean_profile(self, mock_keyring) -> None:
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_instance_override_is_refused_without_using_the_stored_profile(
+        self, runner, tmp_xdg_home, mock_keyring, _no_network, json_mode: bool
+    ) -> None:
+        self._seed_clean_profile(mock_keyring)
+        args = ["--instance", AFFECTED_INSTANCE, "whoami"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert "username or password" in _all_output(result)
+        _assert_no_synthetic_credentials(result)
+        if json_mode:
+            assert "username or password" in _json_error(result)["error"]
+        assert _config.config_path().is_file()
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_environment_override_is_refused_without_using_the_stored_profile(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        _no_network,
+        monkeypatch,
+        json_mode: bool,
+    ) -> None:
+        self._seed_clean_profile(mock_keyring)
+        monkeypatch.setenv("GEOLENS_INSTANCE", AFFECTED_INSTANCE)
+        args = ["whoami"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        assert "username or password" in _all_output(result)
+        _assert_no_synthetic_credentials(result)
+        if json_mode:
+            assert "username or password" in _json_error(result)["error"]
+        assert _config.config_path().is_file()
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_saved_profile_is_refused_and_points_to_logout(
+        self, runner, tmp_xdg_home, mock_keyring, _no_network, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", AFFECTED_INSTANCE)] = "tok-affected"
+        config_before = _config.config_path().read_bytes()
+        args = ["whoami"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        combined = _all_output(result)
+        assert "username or password" in combined
+        assert "geolens logout" in combined
+        _assert_no_synthetic_credentials(result)
+        if json_mode:
+            payload = _json_error(result)
+            assert "username or password" in payload["error"]
+            assert "geolens logout" in payload["error"]
+        assert _config.config_path().read_bytes() == config_before
+        assert mock_keyring[("geolens", AFFECTED_INSTANCE)] == "tok-affected"
+
+    def test_explicit_clean_override_resolves_with_an_affected_stored_profile(
+        self, tmp_xdg_home
+    ) -> None:
+        from geolens_cli import output as _output
+        from geolens_cli.main import AppState
+
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        state = AppState(
+            output=_output.Formatter(json_mode=False, quiet=True, verbose=False),
+            config=_config.load_config(),
+            instance_override=CLEAN_INSTANCE,
+        )
+        assert state.active_instance() == CLEAN_INSTANCE
+
+
+class TestLogoutWithEmbeddedCredentials:
+    @pytest.fixture(autouse=True)
+    def _no_network(self, monkeypatch) -> None:
+        def fail(*_args, **_kwargs):
+            raise AssertionError(
+                "logout of an affected profile must not use the network"
+            )
+
+        monkeypatch.setattr("geolens_cli.main._revoke_server_session", fail)
+        monkeypatch.setattr("geolens_cli.main.make_client", fail)
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_logout_clears_the_affected_profile_locally(
+        self, runner, tmp_xdg_home, mock_keyring, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", AFFECTED_INSTANCE)] = "tok-affected"
+        args = ["logout"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        assert CLEAN_INSTANCE in _all_output(result)
+        assert mock_keyring.get(("geolens", AFFECTED_INSTANCE)) is None
+        assert not _config.config_path().exists()
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload == {
+                "message": f"Logged out of {CLEAN_INSTANCE}",
+                "ok": True,
+                "session_revoked": False,
+            }
+
+    def test_logout_of_an_affected_override_preserves_the_clean_default(
+        self, runner, tmp_xdg_home, mock_keyring
+    ) -> None:
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+        mock_keyring[("geolens", AFFECTED_STAGING)] = "tok-staging"
+        result = runner.invoke(app, ["--instance", AFFECTED_STAGING, "logout"])
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        assert "https://staging.example.org/api" in _all_output(result)
+        assert mock_keyring.get(("geolens", AFFECTED_STAGING)) is None
+        assert _config.config_path().is_file()
+        assert _config.load_config().instance == CLEAN_INSTANCE
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"

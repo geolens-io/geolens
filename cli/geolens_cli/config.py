@@ -158,12 +158,50 @@ def get_token_from_env() -> Optional[str]:
     return os.environ.get("GEOLENS_TOKEN")
 
 
-def normalize_instance_url(url: str) -> str:
+class InstanceUrlWithCredentials(ValueError):
+    """An instance URL embeds a username or password.
+
+    httpx sends URL userinfo as Basic auth, overriding the stored credential,
+    and commands that print the instance would show the password.
+    """
+
+    message = (
+        "Instance URL must not include a username or password. "
+        "Pass the URL without them, for example https://geolens.example.com."
+    )
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
+
+
+def instance_url_has_credentials(url: str) -> bool:
+    """Return True when ``url`` embeds a username or password."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.username is not None or parts.password is not None
+
+
+def without_instance_credentials(url: str) -> str:
+    """Return ``url`` without any userinfo, for display in messages."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     """Canonicalize an instance URL to the single form used for storage AND lookup.
 
     Performs, in order:
       * strip surrounding whitespace and trailing slashes;
       * reject non-http(s) schemes via ValueError;
+      * reject embedded usernames or passwords unless ``allow_credentials``
+        (only local logout needs that key to remove an affected profile);
       * auto-append the required ``/api`` path prefix when missing,
         idempotently — a URL that already ends in ``/api`` (or has ``/api/``
         somewhere mid-path) is left untouched so existing ``/api``-suffixed
@@ -178,6 +216,8 @@ def normalize_instance_url(url: str) -> str:
         raise ValueError("Instance URL must not be empty")
     if not url.startswith(("http://", "https://")):
         raise ValueError(f"Instance URL must use http or https scheme: got {url!r}")
+    if not allow_credentials and instance_url_has_credentials(url):
+        raise InstanceUrlWithCredentials()
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"

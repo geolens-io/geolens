@@ -200,6 +200,10 @@ and releases use semantic versioning.
 
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
+- Instance URLs that embed a username or password are refused by `geolens
+  login`, stored settings, `--instance` and `GEOLENS_INSTANCE` with exit code
+  2 in text and JSON modes, without echoing the URL. `geolens logout` still
+  clears such a saved profile locally without contacting the server.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the

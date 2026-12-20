@@ -101,11 +101,18 @@ class AppState:
         trailing-slash or missing-/api variant resolves to the identical
         stored credential key. config.instance is already canonical (login
         normalized it before storing) so it is returned as-is.
+
+        A URL with embedded credentials is refused rather than used: httpx
+        would send its userinfo as Basic auth instead of the stored
+        credential, and output would echo the password.
         """
         raw = self.instance_override or _config.get_instance_from_env()
         if raw:
             try:
                 return _config.normalize_instance_url(raw)
+            except _config.InstanceUrlWithCredentials as exc:
+                self.output.error(str(exc))
+                raise typer.Exit(EXIT_USAGE) from exc
             except ValueError:
                 # Malformed override (e.g. bad scheme): pass it through verbatim
                 # so downstream login/sdk surface the original error instead of
@@ -117,7 +124,46 @@ class AppState:
                 f"{exc.problem}. Fix or move the file, then try again."
             )
             raise typer.Exit(EXIT_GENERIC) from exc
+        if self.config.instance is not None:
+            try:
+                _config.normalize_instance_url(self.config.instance)
+            except _config.InstanceUrlWithCredentials as exc:
+                self.output.error(
+                    f"{exc} Run `geolens logout` to remove the saved profile, "
+                    "then `geolens login` with a clean URL."
+                )
+                raise typer.Exit(EXIT_USAGE) from exc
+            except ValueError:
+                # Other malformed stored values keep the old pass-through.
+                pass
         return self.config.instance
+
+    def logout_instance(self) -> tuple[Optional[str], bool]:
+        """Return the instance to clear and whether its URL embeds credentials.
+
+        active_instance() refuses embedded credentials because httpx would
+        send them as Basic auth. Logout still has to clear such a saved
+        profile locally, so it resolves the same credential key without that
+        refusal and tells the caller to skip the server revoke.
+        """
+        raw = self.instance_override or _config.get_instance_from_env()
+        if raw:
+            embedded = _config.instance_url_has_credentials(raw)
+            try:
+                return (
+                    _config.normalize_instance_url(raw, allow_credentials=embedded),
+                    embedded,
+                )
+            except ValueError:
+                return raw, embedded
+        if self.config_error is not None:
+            exc = self.config_error
+            self.output.error(
+                f"{exc.problem}. Fix or move the file, then try again."
+            )
+            raise typer.Exit(EXIT_GENERIC) from exc
+        stored = self.config.instance
+        return stored, bool(stored and _config.instance_url_has_credentials(stored))
 
     def sdk(self):
         """Lazy-construct an authenticated SDK client for the active instance.
@@ -1136,11 +1182,21 @@ def _revoke_server_session(instance: str) -> bool:
 def logout(ctx: typer.Context) -> None:
     """Revoke the stored session on the server, then delete local credentials."""
     state: AppState = ctx.obj
-    instance = state.active_instance()
+    instance, embedded_credentials = state.logout_instance()
     if not instance:
         state.output.error("No active instance — nothing to log out from.")
         raise typer.Exit(2)
-    session_revoked = _revoke_server_session(instance)
+    label = (
+        _config.without_instance_credentials(instance)
+        if embedded_credentials
+        else instance
+    )
+    # A URL with embedded credentials is never sent to the server: httpx
+    # would turn its userinfo into Basic auth. Local logout still clears the
+    # saved profile without any network request.
+    session_revoked = (
+        False if embedded_credentials else _revoke_server_session(instance)
+    )
     try:
         _auth.delete_credentials(instance)
     except _auth.CredentialsFileCorrupt as exc:
@@ -1155,7 +1211,7 @@ def logout(ctx: typer.Context) -> None:
         raise typer.Exit(EXIT_GENERIC) from exc
     except _auth.KeyringCredentialUndeletable as exc:
         state.output.error(
-            f"Could not remove the stored credentials for {instance} from the "
+            f"Could not remove the stored credentials for {label} from the "
             "OS keyring, which may be locked or unavailable in this session, "
             "so they are still stored. Unlock the keyring, or run "
             "`geolens logout` where it is available, and try again."
@@ -1174,13 +1230,13 @@ def logout(ctx: typer.Context) -> None:
     if state.json_mode:
         state.output.json(
             {
-                "message": f"Logged out of {instance}",
+                "message": f"Logged out of {label}",
                 "ok": True,
                 "session_revoked": session_revoked,
             }
         )
         return
-    state.output.success(f"Logged out of {instance}")
+    state.output.success(f"Logged out of {label}")
     if not session_revoked:
         state.output.warn(
             "The server did not confirm the session ended, so it may still be "
