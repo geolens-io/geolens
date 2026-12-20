@@ -1,17 +1,14 @@
-import { render, screen } from '@/test/test-utils';
+import { act, render, screen } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage';
 
 // AdminSettingsPage composes 8 SettingsXxxTab components on top of TanStack
 // Query hooks for live config + a router-driven `:tab` param.  Each tab is
-// covered by its own component test; this page-level test stays scoped to
-// route composition (header, breadcrumbs, tab dispatch, error banner).
+// covered by its own component test. General exercises the draft lifecycle
+// across route changes.
 vi.mock('@/components/admin/settings/EnvOnlyBanner', () => ({
   EnvOnlyBanner: () => <div data-testid="env-only-banner" />,
-}));
-
-vi.mock('@/components/admin/settings/SettingsGeneralTab', () => ({
-  SettingsGeneralTab: () => <div data-testid="settings-general-tab" />,
 }));
 
 vi.mock('@/components/admin/settings/SettingsAuthTab', () => ({
@@ -100,9 +97,40 @@ describe('AdminSettingsPage', () => {
 
     render(<AdminSettingsPage />);
 
-    expect(screen.getByTestId('settings-general-tab')).toBeInTheDocument();
+    expect(screen.getByLabelText('Site Banner Text')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(screen.getByTestId('env-only-banner')).toBeInTheDocument();
+  });
+
+  it.each(['request', 'refetch'])('keeps new edits after returning to General during a reset %s', async (phase) => {
+    const user = userEvent.setup();
+    const banner = { key: 'banner_text', value: 'Old', source: 'overridden', label: 'Banner' };
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    mockUseAllSettings.mockReturnValue({ data: { tabs: { general: [banner] } }, dataUpdatedAt: 1 });
+    let finishReset!: () => void;
+    mockUseResetSettings.mockReturnValue({
+      mutateAsync: () => new Promise<void>((resolve) => { finishReset = resolve; }),
+    });
+    const { rerender } = render(<AdminSettingsPage />);
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    mockUseParams.mockReturnValue({ tab: 'auth' });
+    rerender(<AdminSettingsPage />);
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
+    if (phase === 'refetch') await act(async () => finishReset());
+
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    rerender(<AdminSettingsPage />);
+    const input = screen.getByLabelText('Site Banner Text');
+    await user.clear(input);
+    await user.type(input, 'New');
+    if (phase === 'request') await act(async () => finishReset());
+    mockUseAllSettings.mockReturnValue({
+      data: { tabs: { general: [{ ...banner, source: 'default', value: '' }] } },
+      dataUpdatedAt: 2,
+    });
+    rerender(<AdminSettingsPage />);
+    expect(input).toHaveValue('New');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('renders skeletons while settings are loading', () => {
@@ -117,7 +145,7 @@ describe('AdminSettingsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     // Tab content not yet rendered
-    expect(screen.queryByTestId('settings-general-tab')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
     // Skeleton primitives carry the data-slot="skeleton" attribute from shadcn
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
   });
@@ -135,7 +163,7 @@ describe('AdminSettingsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     // Tab content not rendered on error
-    expect(screen.queryByTestId('settings-general-tab')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
   });
 
   it('keeps the tab mounted when a background refetch fails and settings are cached', () => {
@@ -149,7 +177,7 @@ describe('AdminSettingsPage', () => {
 
     render(<AdminSettingsPage />);
 
-    expect(screen.getByTestId('settings-general-tab')).toBeInTheDocument();
+    expect(screen.getByLabelText('Site Banner Text')).toBeInTheDocument();
   });
 
   // The appearance tab's edition gate lives here (visibleTabs

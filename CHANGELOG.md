@@ -198,6 +198,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- In Admin settings, resetting a field no longer erases text you type while
+  the reset finishes, even if you switch tabs and come back.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

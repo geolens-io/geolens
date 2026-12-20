@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { findSetting } from './utils';
 import type { SettingItem } from '@/api/settings';
 
@@ -14,6 +14,21 @@ type FieldDef = {
 
 /** Starts a reset. A returned promise resolves true once the reset succeeded. */
 export type ResetHandler = (key: string) => void | Promise<boolean>;
+
+type Reset = { succeeded: boolean; editedBy?: () => void };
+export const SettingsResets = createContext<Map<string, Reset> | null>(null);
+
+export function usePageResets(settings: unknown, updatedAt: number) {
+  const [resets] = useState(() => new Map<string, Reset>());
+  // A tab mount isn't a refresh. Only the page sees every settings update,
+  // including updates while the tab that sent a reset is unmounted.
+  useEffect(() => {
+    for (const [key, reset] of resets) {
+      if (reset.succeeded) resets.delete(key);
+    }
+  }, [resets, settings, updatedAt]);
+  return resets;
+}
 
 function isEqual(a: unknown, b: unknown, mode: 'strict' | 'json' = 'strict'): boolean {
   if (mode === 'json') return JSON.stringify(a) === JSON.stringify(b);
@@ -88,7 +103,12 @@ export function useSettingsForm<K extends string>(
   const settledSaveRef = useRef(0);
   const reflectedSaveRef = useRef(0);
   const editMarkersRef = useRef(new Map<string, number>());
-  const editCountsRef = useRef(new Map<string, number>());
+  const pageResets = useContext(SettingsResets);
+  const [localResets] = useState(() => new Map<string, Reset>());
+  const resets = pageResets ?? localResets;
+  // The callback identifies this mounted form. A failed reset has no refetch
+  // to recompute dirty fields on the form the user edited after returning.
+  const refreshDirty = useCallback(() => setValues((prev) => ({ ...prev })), []);
   const saveFailedRef = useRef(saveFailed);
   saveFailedRef.current = saveFailed;
   useEffect(() => {
@@ -102,8 +122,11 @@ export function useSettingsForm<K extends string>(
   // before it lands still has to survive it.
   const syncFromSettings = useCallback(() => {
     editMarkersRef.current.clear();
+    for (const reset of resets.values()) {
+      if (reset.editedBy === refreshDirty) delete reset.editedBy;
+    }
     setValues(initialValues);
-  }, [initialValues]);
+  }, [initialValues, resets, refreshDirty]);
 
   // A settings save refetches whether it succeeds or fails (a failure can
   // follow a partial commit), and that refetch can land after isSaving
@@ -122,8 +145,8 @@ export function useSettingsForm<K extends string>(
   // submitted value (settings/router.py trims and normalizes some values) and
   // resets that only remove an override whose value equals the default (only
   // `source` moves), so an acknowledged save or reset reads pristine instead
-  // of staying dirty forever. The exception is a draft that moved again after
-  // the save was submitted: the newer edit survives and stays dirty.
+  // of staying dirty forever. A draft edited after a save or reset was
+  // submitted survives its refetch.
   const baselineRef = useRef(initialValues);
   const sourcesBaselineRef = useRef(serverSources);
   useEffect(() => {
@@ -133,9 +156,15 @@ export function useSettingsForm<K extends string>(
     sourcesBaselineRef.current = serverSources;
     const reflected = settledSaveRef.current;
     const markers = editMarkersRef.current;
-    const editedDuringSave = new Set<string>();
+    const editedDuringWrite = new Set<string>();
     for (const [key, tag] of markers) {
-      if (tag >= reflected) editedDuringSave.add(key);
+      if (tag >= reflected) editedDuringWrite.add(key);
+    }
+    // A reset invalidates settings on success. A background refresh before
+    // then cannot acknowledge it.
+    for (const [key, reset] of resets) {
+      if (reset.editedBy === refreshDirty) editedDuringWrite.add(key);
+      if (!pageResets && reset.succeeded) resets.delete(key);
     }
     // Later saves still owe their own refetch the edits recorded so far;
     // an unrelated refetch racing an in-flight save leaves them in place.
@@ -152,9 +181,8 @@ export function useSettingsForm<K extends string>(
       for (const f of fields) {
         const key = f.key as K;
         const mode = f.compare ?? 'strict';
-        // An edit made during the save is newer than anything the save
-        // acknowledged, even when it lands back on the old baseline.
-        if (editedDuringSave.has(f.key)) {
+        // An edit can land back on the old baseline while a write is pending.
+        if (editedDuringWrite.has(f.key)) {
           next[f.key] = prev[key];
           continue;
         }
@@ -176,7 +204,8 @@ export function useSettingsForm<K extends string>(
     const s: Record<string, (v: unknown) => void> = {};
     for (const f of fields) {
       s[f.key] = (v: unknown) => {
-        editCountsRef.current.set(f.key, (editCountsRef.current.get(f.key) ?? 0) + 1);
+        const reset = resets.get(f.key);
+        if (reset) reset.editedBy = refreshDirty;
         if (startedSaveRef.current > reflectedSaveRef.current) {
           editMarkersRef.current.set(f.key, startedSaveRef.current);
         }
@@ -194,18 +223,19 @@ export function useSettingsForm<K extends string>(
       if (!setting) continue;
       const serverVal = f.coerce ? f.coerce(setting.value) : setting.value;
       const localVal = values[f.key as K];
-      // A field edited during a save stays dirty until the save's refetch
+      // A field edited during a write stays dirty until its refetch
       // lands, even when it equals the not-yet-refreshed server value, so
       // the navigation guard and Save still see it.
       if (
         editMarkersRef.current.has(f.key) ||
+        resets.get(f.key)?.editedBy === refreshDirty ||
         !isEqual(localVal, serverVal, f.compare ?? 'strict')
       ) {
         changes[f.key] = localVal;
       }
     }
     return changes;
-  }, [fields, settings, values]);
+  }, [fields, settings, values, resets, refreshDirty]);
 
   const hasDirty = Object.keys(dirty).length > 0;
 
@@ -214,15 +244,23 @@ export function useSettingsForm<K extends string>(
   // An edit made after the reset was submitted keeps its marker.
   const submitResetRef = useRef(submitReset);
   submitResetRef.current = submitReset;
-  const onReset = useCallback((key: string) => {
-    const submittedEdits = editCountsRef.current.get(key) ?? 0;
-    return Promise.resolve(submitResetRef.current?.(key)).then((succeeded) => {
-      if (succeeded === true && (editCountsRef.current.get(key) ?? 0) === submittedEdits) {
-        editMarkersRef.current.delete(key);
+  const onReset = useCallback(async (key: string) => {
+    const reset: Reset = { succeeded: false };
+    resets.set(key, reset);
+    try {
+      const succeeded = await submitResetRef.current?.(key);
+      if (succeeded === true && resets.get(key) === reset) {
+        reset.succeeded = true;
+        if (!reset.editedBy) editMarkersRef.current.delete(key);
       }
       return succeeded;
-    });
-  }, []);
+    } finally {
+      if (!reset.succeeded && resets.get(key) === reset) {
+        resets.delete(key);
+        reset.editedBy?.();
+      }
+    }
+  }, [resets]);
 
   return { values, setters, dirty, hasDirty, discard: syncFromSettings, onReset };
 }

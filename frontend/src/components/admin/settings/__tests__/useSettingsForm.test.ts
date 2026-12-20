@@ -442,6 +442,51 @@ describe('useSettingsForm', () => {
       expect(result.current.hasDirty).toBe(false);
     });
 
+    it.each(['request', 'refetch'])('keeps an edit during the reset %s without a prior save', async (phase) => {
+      const initial = [makeSetting('name', 'Alice'), makeSetting('flag', false)];
+      const { result, rerender } = renderWithSettings(initial);
+      let finishReset!: (ok: boolean) => void;
+      submitReset = () => new Promise<boolean>((resolve) => { finishReset = resolve; });
+      act(() => { void result.current.onReset('name'); });
+      if (phase === 'request') act(() => result.current.setters.name('Erin'));
+      rerender({ s: [initial[0], makeSetting('flag', true)], u: 1 });
+      await act(async () => finishReset(true));
+      if (phase === 'refetch') act(() => result.current.setters.name('Erin'));
+      rerender({ s: [makeSetting('name', 'Default', 'default'), makeSetting('flag', true)], u: 2 });
+
+      expect(result.current.values).toEqual({ name: 'Erin', flag: true });
+      expect(result.current.dirty).toEqual({ name: 'Erin' });
+    });
+
+    it.each(['discard', 'reset'])('lets a later %s replace a draft typed during reset', async (action) => {
+      const { result, rerender } = renderWithSettings([makeSetting('name', 'Alice')]);
+      await act(async () => result.current.onReset('name'));
+      act(() => result.current.setters.name('Bob'));
+      if (action === 'discard') act(() => result.current.discard());
+      else await act(async () => result.current.onReset('name'));
+      rerender({ s: [makeSetting('name', 'Default', 'default')] });
+
+      expect(result.current.values.name).toBe('Default');
+      expect(result.current.hasDirty).toBe(false);
+    });
+
+    it.each(['failure', 'unchanged refresh'])('releases the reset guard after %s', async (outcome) => {
+      const initial = [makeSetting('name', 'Alice')];
+      const { result, rerender } = renderWithSettings(initial);
+      let finishReset!: (ok: boolean) => void;
+      submitReset = () => new Promise<boolean>((resolve) => { finishReset = resolve; });
+      act(() => { void result.current.onReset('name'); });
+      act(() => result.current.setters.name('Bob'));
+      act(() => result.current.setters.name('Alice'));
+      expect(result.current.hasDirty).toBe(true);
+
+      await act(async () => finishReset(outcome !== 'failure'));
+      if (outcome === 'unchanged refresh') rerender({ s: initial, u: 1 });
+      expect(result.current.hasDirty).toBe(false);
+      rerender({ s: [makeSetting('name', 'Carol')], u: 2 });
+      expect(result.current.values.name).toBe('Carol');
+    });
+
     it('keeps an edit made after a reset was submitted', async () => {
       const initial = [makeSetting('name', 'Alice'), makeSetting('flag', false)];
       const { result, rerender } = renderWithSettings(initial);
