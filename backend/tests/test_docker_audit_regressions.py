@@ -797,97 +797,63 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     )
 
 
-def _empty_runtime_url_arms(body: str) -> list[str]:
-    """The arms of every ``case`` on ``$_value`` that have an empty pattern."""
-    # Keep each whole word, quoted parts included, so that only a "#" starting a
-    # word is a comment.
-    body = re.sub(
-        r"""#[^\n]*|((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>'"\\])+)""",
-        r"\1",
-        body,
-        flags=re.DOTALL,
-    )
-    empty_arms = []
-    subjects = []
-    # A pattern list follows "in" or ";;", and belongs to the innermost case.
-    for token in re.finditer(r"\bcase\s+(.+?)\s+in\b|;;|\besac\b", body):
-        if token[0] == "esac":
-            subjects.pop()
-            continue
-        if token[1]:
-            subjects.append(token[1].strip('"'))
-        arm = re.match(
-            r"""\s*(?!\s|esac\b)(\(?(?:[^)]*\|)?\s*(?:""|'')\s*(?:\|[^)]*)?\).*)""",
-            body[token.end() :],
-        )
-        if arm and subjects[-1] in ("$_value", "${_value}"):
-            empty_arms.append(arm[1])
-    return empty_arms
-
-
 def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
     """busybox ash, the image's sh, matches an empty ``""`` case pattern
     against any value that starts with invalid UTF-8, where dash does not, so
     the dash properties above cannot see what such an arm does to that value
     in the image's shell. Whatever the arm runs, no ``case`` on ``$_value`` may
-    have an empty pattern; ``[ -z ]`` tests for emptiness instead."""
+    have an empty pattern; ``[ -z ]`` tests for emptiness instead.
+
+    bash parses the function and prints it back, so comments, continuations and
+    quoting are bash's own reading."""
     function = re.search(
         r"^runtime_url\(\) \{\n(.*?)^\}$",
         FRONTEND_ENTRYPOINT.read_text(),
         re.MULTILINE | re.DOTALL,
     )
     assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
-    empty_arms = _empty_runtime_url_arms(function[1])
+    printed = subprocess.run(
+        [
+            "bash",
+            "--norc",
+            "--noprofile",
+            "-c",
+            f"{function[0]}\ndeclare -f runtime_url",
+        ],
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert printed.returncode == 0, f"bash cannot parse runtime_url: {printed.stderr}"
+
+    # bash prints every pattern list and terminator on a line of its own, and
+    # ends a case header's line with "in ".
+    open_cases, value_patterns, at_pattern = [], [], False
+    for line in map(str.lstrip, printed.stdout.splitlines()):
+        header = re.match(r".*\bcase (.+) in $", line)
+        if re.match(r"esac\b", line):
+            assert open_cases, f"esac without a case in:\n{printed.stdout}"
+            open_cases.pop()
+        elif at_pattern:
+            assert open_cases and line.endswith(")"), f"not a pattern: {line!r}"
+            if open_cases[-1] in ("$_value", '"$_value"', "${_value}", '"${_value}"'):
+                value_patterns.append(line)
+        if header:
+            open_cases.append(header[1])
+        at_pattern = header or line in (";;", ";&", ";;&")
+    assert not open_cases, f"case without an esac in:\n{printed.stdout}"
+    assert value_patterns, "runtime_url has no case on $_value"
+    try:
+        empty_arms = [line for line in value_patterns if "" in shlex.split(line[:-1])]
+    except ValueError as error:
+        pytest.fail(f"cannot read a pattern on $_value: {error} in:\n{printed.stdout}")
 
     assert empty_arms == [], (
         f"{empty_arms!r} has an empty case pattern on $_value, which busybox ash "
         "matches against a value that starts with invalid UTF-8; test for an "
         "empty value with [ -z ] instead"
     )
-
-
-@pytest.mark.parametrize(
-    ("body", "arms"),
-    [
-        pytest.param(
-            '_value="" # esac\ncase "$_value" in\n  "") return 0 ;;\nesac\n',
-            ['"") return 0 ;;'],
-            id="esac-in-trailing-comment",
-        ),
-        pytest.param(
-            'case "$_value" in # it\'s empty\n  "") return 0 ;;\nesac\n',
-            ['"") return 0 ;;'],
-            id="trailing-comment-after-in",
-        ),
-        pytest.param(
-            'case "$_value" in\n  /*) ;; # a path\n  "") return 0 ;;\nesac\n',
-            ['"") return 0 ;;'],
-            id="trailing-comment-after-arm",
-        ),
-        pytest.param(
-            'case "$_value" in\n  " #" | "") return 0 ;;\nesac\n',
-            ['" #" | "") return 0 ;;'],
-            id="hash-in-double-quotes",
-        ),
-        pytest.param(
-            "case \"$_value\" in\n  ' #' | '') return 0 ;;\nesac\n",
-            ["' #' | '') return 0 ;;"],
-            id="hash-in-single-quotes",
-        ),
-        pytest.param(
-            'case "$_value" in\n  /*) ;; # /* | "") return 0 ;;\nesac\n',
-            [],
-            id="empty-pattern-in-trailing-comment",
-        ),
-        pytest.param(
-            '_rest=${_value#*://}; case "$_value" in "") return 0 ;; esac\n',
-            ['"") return 0 ;; esac'],
-            id="hash-inside-a-word",
-        ),
-    ],
-)
-def test_empty_runtime_url_arms_skips_comments_only(body, arms):
-    assert _empty_runtime_url_arms(body) == arms
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
