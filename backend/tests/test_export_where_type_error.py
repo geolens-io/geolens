@@ -1,4 +1,7 @@
-"""A where filter PostgreSQL refuses on type grounds answers 400 on GET and HEAD."""
+"""A where filter PostgreSQL refuses on type grounds, or that names a column the
+table lacks, answers 400 on GET and HEAD."""
+
+import json
 
 import pytest
 from httpx import AsyncClient
@@ -83,6 +86,43 @@ async def test_date_literal_that_does_not_coerce_is_refused(
             headers=admin_auth_header,
         )
         assert resp.status_code == 400, (method, resp.status_code)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fmt", ["csv", "gpkg", *_FORMATS])
+async def test_a_column_only_the_stored_metadata_has_is_refused(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    keyword_dataset,  # noqa: F811
+    fmt,
+):
+    from sqlalchemy import text
+
+    # No such column; PostgreSQL would read ctid and the table's name anyway.
+    stale = ["dropped", "NAME", "ctid", keyword_dataset.table_name]
+    await test_db_session.execute(
+        text(
+            "UPDATE catalog.datasets SET column_info = column_info || "
+            "CAST(:stale AS jsonb) WHERE id = :id"
+        ),
+        {
+            "stale": json.dumps([{"name": n, "type": "text"} for n in stale]),
+            "id": keyword_dataset.id,
+        },
+    )
+    await test_db_session.commit()
+    for name in stale:
+        for method in ("GET", "HEAD"):
+            resp = await client.request(
+                method,
+                f"/datasets/{keyword_dataset.id}/export",
+                params={"format": fmt, "where": f'"{name}" IS NOT NULL'},
+                headers=admin_auth_header,
+            )
+            assert resp.status_code == 400, (method, name, resp.status_code)
+            if method == "GET":
+                assert name in resp.json()["detail"]
 
 
 class _Refusal(Exception):

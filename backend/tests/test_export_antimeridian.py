@@ -24,7 +24,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from app.processing.export.ogr import bbox_where_sql
+from app.processing.export.ogr import KmlRepair, bbox_where_sql
 
 # Fiji-ish: 170°E .. 170°W, i.e. minx > maxx.
 CROSSING_BBOX = [170.0, -20.0, -170.0, -15.0]
@@ -78,6 +78,25 @@ class TestBboxWhereSql:
 # ---------------------------------------------------------------------------
 # ogr2ogr command shape — no DB, no GDAL
 # ---------------------------------------------------------------------------
+
+
+# Every way the command can read the selected rows.
+_READING_SHAPES = {
+    "where": {},
+    "where-spat": {"bbox": EAST_HALF_BBOX},
+    "where-crossing-bbox": {"bbox": CROSSING_BBOX},
+    "fgb": {"format_key": "fgb"},
+    "xy": {"format_key": "csv", "xy": True},
+    "xy-bbox": {"format_key": "csv", "xy": True, "bbox": EAST_HALF_BBOX},
+    "kml": {"format_key": "kml"},
+    "kml-bbox": {"format_key": "kml", "bbox": EAST_HALF_BBOX},
+    "kml-repair": {"format_key": "kml", "kml_repair": KmlRepair("gid")},
+    "kml-repair-bbox": {
+        "format_key": "kmz",
+        "kml_repair": KmlRepair("gid"),
+        "bbox": CROSSING_BBOX,
+    },
+}
 
 
 class TestExportCommandShape:
@@ -208,6 +227,17 @@ class TestExportCommandShape:
         cmd = captured[0]
         assert cmd[cmd.index("-where") + 1] == '("pop" > 15)'
         assert "-spat" not in cmd
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    async def test_a_filter_without_the_tables_columns_starts_no_process(
+        self, captured, tmp_path, shape
+    ):
+        # The CSV pass would rewrite the file ogr2ogr wrote.
+        (tmp_path / "out.geojson").write_text("")
+        with pytest.raises(ValueError):
+            await self._run(tmp_path, where="nope > 1", **_READING_SHAPES[shape])
+        assert captured == []
 
 
 # ---------------------------------------------------------------------------
