@@ -184,6 +184,19 @@ def normalize_instance_url(url: str) -> str:
     return url
 
 
+def reject_userinfo(url: str) -> None:
+    """Raise ValueError when ``url`` holds a username or password.
+
+    The HTTP client sends them as Basic auth. An empty ``@`` or ``:@`` holds
+    neither. The message never repeats the URL.
+    """
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    if parts.username or parts.password:
+        raise ValueError("Instance URL must not contain a username or password")
+
+
 def _has_api_prefix(url: str) -> bool:
     """Return True if ``url`` already carries the ``/api`` path prefix.
 

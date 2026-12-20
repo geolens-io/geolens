@@ -1050,12 +1050,12 @@ def login(
             # No URL in the message: its userinfo can hold a credential.
             state.output.error("Instance URL port must be a number from 0 to 65535")
             raise typer.Exit(EXIT_USAGE) from None
-        # The HTTP client sends these as Basic auth, so the check could pass on them.
-        if urlsplit(instance).username or urlsplit(instance).password:
-            state.output.error(
-                "Instance URL must not contain a username or password with --verify"
-            )
-            raise typer.Exit(EXIT_USAGE)
+        # The check could pass on the URL's credentials instead of the supplied one.
+        try:
+            _config.reject_userinfo(instance)
+        except ValueError as exc:
+            state.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from exc
         # The check sends the secret in an HTTP header, which carries ASCII only.
         if token is not None and not token.isascii():
             state.output.error("--token must contain only ASCII characters")
