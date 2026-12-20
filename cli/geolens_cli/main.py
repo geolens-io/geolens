@@ -935,8 +935,9 @@ def _verify_credential(
     try:
         resp = call_sdk(fetch_me, client=client)
     except (ValueError, KeyError, TypeError, AttributeError):
+        # No URL in the message: its userinfo can hold a credential.
         output.error(
-            f"Network error: {instance} did not answer the credential check like a "
+            "Network error: the server did not answer the credential check like a "
             "GeoLens server. Check the instance URL."
         )
         raise typer.Exit(EXIT_NETWORK) from None
