@@ -64,8 +64,7 @@ class TestNormalizeInstanceUrlCredentials:
         with pytest.raises(_config.InstanceUrlWithCredentials) as excinfo:
             _config.normalize_instance_url(url)
         message = str(excinfo.value)
-        assert "username or password" in message
-        assert "https://geolens.example.com" in message
+        assert message == _config.InstanceUrlWithCredentials.message
         assert "probeuser" not in message
         assert "probepass" not in message
 
