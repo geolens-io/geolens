@@ -407,6 +407,26 @@ async def test_check_selection_refuses_a_name_the_table_lacks(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("name", ["gid", "geom", "geom_4326"])
+async def test_check_selection_refuses_an_internal_column(format, name):
+    """The table has it and the stored metadata names it, but no filter may."""
+    db = _TableDb("gid", "pop", "geom", "geom_4326")
+    refusal = await _refusal(
+        selection.check_selection(
+            db,
+            _dataset(feature_count=None, column_info=[{"name": name}]),
+            format=format,
+            bbox=None,
+            where=f"{name} IS NOT NULL",
+            schema="data",
+        )
+    )
+    assert refusal == f"Unknown column: {name}"
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
 @pytest.mark.parametrize("stored", [None, [], [{"name": "gone"}]])
 async def test_check_selection_accepts_a_name_only_the_table_has(format, stored):
     """The plan and the bounded count both run the filter; the metadata has no say."""

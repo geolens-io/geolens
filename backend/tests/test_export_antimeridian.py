@@ -26,8 +26,6 @@ from sqlalchemy import text
 
 from app.processing.export.ogr import KmlRepair, bbox_where_sql
 
-from tests.test_export_selection import _refusal
-
 # Fiji-ish: 170°E .. 170°W, i.e. minx > maxx.
 CROSSING_BBOX = [170.0, -20.0, -170.0, -15.0]
 # The east half of the same box — a plain, non-crossing rectangle.
@@ -213,20 +211,17 @@ class TestExportCommandShape:
         monkeypatch.setattr(export_ogr.asyncio, "create_subprocess_exec", _spawn)
         monkeypatch.setattr(export_ogr, "_communicate_with_timeout", _communicate)
 
-        refusal = await _refusal(
-            export_ogr.run_ogr2ogr_export(
-                "roads",
-                str(tmp_path / "out.fgb"),
-                "FlatGeobuf",
-                schema="data",
-                format_key="fgb",
-                bbox=CROSSING_BBOX,
-                where="pop > 15",
-                filter_columns=_POP,
-            )
+        await export_ogr.run_ogr2ogr_export(
+            "roads",
+            str(tmp_path / "out.fgb"),
+            "FlatGeobuf",
+            schema="data",
+            format_key="fgb",
+            bbox=CROSSING_BBOX,
+            where="pop > 15",
+            filter_columns=_POP,
         )
 
-        assert refusal is None
         assert len(commands) == 2
         first, retry = (c[c.index("-where") + 1] for c in commands)
         assert retry == first
