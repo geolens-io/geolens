@@ -973,8 +973,9 @@ domain-locked embeds, because it can stop them from working. Keep the old path
 working too until you have updated and tested existing share links and iframe
 snippets, which include the path even when the origin stays the same. If the
 API URL is derived from `PUBLIC_APP_URL` because no Public API URL is set, keep
-the registered API address working and set it as the Public API URL, or update
-and test the OAuth callback before switching.
+the previous API address working and set Public API URL to the previous API
+base URL, without the OAuth callback suffix, or update and test the OAuth
+callback before switching.
 
 In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
 since `%26` can reach a different route, and percent-encode any character
