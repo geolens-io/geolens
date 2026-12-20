@@ -546,10 +546,14 @@ def _expected_runtime_config(env):
                 "https://maps.example.com:8443/sub/path/",
                 "https://[::1]:8443",
                 "https://[::1]",
-                # A browser skips the extra slash and reads example.org as the host.
+                # A browser skips the extra slashes and reads example.org as the host.
                 "https:///example.org/a",
+                "https:////example.org/a",
                 "https://@maps.example.com",
                 "https://:@maps.example.com",
+                "https://maps.example.com:",
+                # The host ends at the first /, so an @ in the path is no userinfo.
+                "https://maps.example.com/a@",
                 "http://localhost:8000",
                 "HTTPS://maps.example.com",
                 "HTTP://maps.example.com",
@@ -678,6 +682,7 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
                 # No host after the slashes, the last @ or before the port.
                 "https:///",
                 "https://:8443",
+                "https://:",
                 "http://@",
                 "http://user@",
                 "http://user@:8443",
