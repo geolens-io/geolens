@@ -13,7 +13,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.async_io import run_in_thread_draining
+from app.core.async_io import (
+    run_in_thread_draining,
+    run_in_thread_draining_capture_cancel,
+)
 from app.processing.export.parquet import _COMPRESSION, _stream_batches
 
 
@@ -79,11 +82,13 @@ async def write_rows(
     attributes = [field.name for field in schema if field.name != geometry]
     if geometry is not None and schema.names[-1] != geometry:
         raise ValueError("the geometry field comes last in the schema")
-    writer = await run_in_thread_draining(
+    writer, cancelled = await run_in_thread_draining_capture_cancel(
         lambda: pq.ParquetWriter(path, schema, compression=_COMPRESSION)
     )
     rows = 0
     try:
+        if cancelled is not None:
+            raise cancelled
         async for geom, columns in _stream_batches(
             db, sql, {}, attributes, len(attributes)
         ):

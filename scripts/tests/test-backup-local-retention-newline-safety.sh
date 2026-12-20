@@ -82,6 +82,8 @@ HARNESS="${WORKDIR}/harness.sh"
 {
     echo 'set -euo pipefail'
     awk '/^log\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
+    awk '/^backup_staging\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
+    awk '/^verify_staging_files\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^dump_listing_arrays\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^newest_complete_ts\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^backup_period_key\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
@@ -157,6 +159,44 @@ REMAINING="$(find "$DIR" -maxdepth 1 -type f -print0 | grep -zc . || true)"
 [ "$REMAINING" = "3" ] \
     && check "exactly one file was pruned this cycle (veryold only; 3 of 4 remain)" "ok" \
     || check "exactly one file was pruned this cycle — ${REMAINING} of 4 remain" "fail"
+
+# A legacy scratch-only archive must not displace the last durable set.
+# shellcheck source=/dev/null
+. "$HARNESS"
+DAILY_DIR="$DIR"
+STAGING_DIR="$WORKDIR/staging"
+scratch=geolens_workspace_scratch_a1b2c3_d
+mkdir -p "$STAGING_DIR/$scratch"
+printf temporary > "$STAGING_DIR/$scratch/data.parquet"
+tar czf "$DAILY_DIR/legacy.tar.gz" -C "$STAGING_DIR" .
+[ "$(verify_staging_files "$DAILY_DIR/legacy.tar.gz")" = empty ] \
+    && check "legacy workspace scratch alone counts as empty" ok \
+    || check "legacy workspace scratch counted as durable" fail
+archive="$(backup_staging 20260102_000000)"
+[ -z "$archive" ] \
+    && check "workspace scratch alone produces no archive" ok \
+    || check "workspace scratch alone produced an archive" fail
+
+nested=$'uploaded\nobjects'/"$scratch"
+mkdir -p "$STAGING_DIR/$nested" "$WORKDIR/restored"
+printf durable > "$STAGING_DIR/$nested/data.parquet"
+archive="$(backup_staging 20260103_000000)"
+tar xzf "$archive" -C "$WORKDIR/restored"
+[ ! -e "$WORKDIR/restored/$scratch" ] \
+    && check "mixed archive omits root workspace scratch" ok \
+    || check "mixed archive contains root workspace scratch" fail
+[ "$(verify_staging_files "$archive")" = durable ] \
+    && cmp -s "$WORKDIR/restored/$nested/data.parquet" "$STAGING_DIR/$nested/data.parquet" \
+    && check "nested upload survives and counts as durable" ok \
+    || check "nested upload missing or counted as scratch" fail
+
+# A regular file can have the exact scratch basename.
+upload=geolens_workspace_scratch_abcd1234
+printf upload > "$STAGING_DIR/$upload"
+archive="$(backup_staging 20260104_000000)"
+[ "$(tar xOzf "$archive" "./$upload")" = upload ] \
+    && check "root file with a scratch basename survives" ok \
+    || check "root file with a scratch basename missing" fail
 
 printf "\n%d passed, %d failed\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

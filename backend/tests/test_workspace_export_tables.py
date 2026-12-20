@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from decimal import Decimal
@@ -757,6 +758,36 @@ async def test_an_empty_table_keeps_its_schema(test_db_session, tables, tmp_path
     schema = pq.read_schema(path)
     assert schema.names == ["gid", "n", "label", "geom"]
     assert schema.field("n").type == pa.int32()
+
+
+async def test_cancellation_during_open_closes_the_writer(
+    test_db_session, tmp_path, monkeypatch
+):
+    loop = asyncio.get_running_loop()
+    constructor = pq.ParquetWriter
+    writers = []
+
+    def open_and_cancel(*args, **kwargs):
+        writer = constructor(*args, **kwargs)
+        writers.append(writer)  # Keep the destructor from closing the file.
+        loop.call_soon_threadsafe(task.cancel)
+        return writer
+
+    monkeypatch.setattr(pq, "ParquetWriter", open_and_cancel)
+    path = tmp_path / "rows.parquet"
+    schema = pa.schema([pa.field("n", pa.int32())])
+    task = asyncio.create_task(
+        write_rows(
+            test_db_session, "SELECT 1, NULL::bytea", schema, path, geometry=None
+        )
+    )
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert pq.read_metadata(path).num_rows == 0
+    finally:
+        for writer in writers:
+            writer.close()
 
 
 async def test_write_rows_refuses_a_value_its_schema_would_change(

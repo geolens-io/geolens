@@ -1,4 +1,4 @@
-"""The staging sweep reclaims raster conversion scratch, and only that."""
+"""The staging sweep reclaims abandoned raster and workspace scratch."""
 
 from __future__ import annotations
 
@@ -9,12 +9,15 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
 from app.core.runtime.staging import (
     EXPORTS_PERIODIC_SWEEP_AGE_SECONDS,
     RASTER_SCRATCH_PREFIX,
+    WORKSPACE_SCRATCH_PREFIX,
     sweep_orphaned_write_scratch,
 )
 from app.processing.raster import cog as cog_module
@@ -104,6 +107,36 @@ def test_an_abandoned_working_directory_goes_and_a_fresh_one_stays(staging) -> N
 
     assert not aged.exists()
     assert (fresh / "source.cog.tif").exists()
+
+
+@pytest.mark.anyio
+async def test_an_idle_workspace_export_survives_the_sweep(staging, monkeypatch):
+    from app.modules.workspace import export_jobs
+
+    abandoned = Path(tempfile.mkdtemp(prefix=WORKSPACE_SCRATCH_PREFIX, dir=staging))
+    _age(abandoned)
+    results = []
+
+    async def idle_export(session, ids, scratch):
+        # Hashing stored originals can leave scratch untouched for hours.
+        for file in scratch.iterdir():
+            _age(file)
+        _age(scratch)
+        removed = sweep_orphaned_write_scratch(staging)
+        results.append((removed, abandoned.exists(), scratch.is_dir()))
+
+    monkeypatch.setattr(export_jobs.settings, "upload_staging_dir", str(staging))
+    monkeypatch.setattr(
+        export_jobs, "claim_job_attempt_and_start_heartbeat", AsyncMock()
+    )
+    monkeypatch.setattr(export_jobs, "stop_ingest_job_heartbeat", AsyncMock())
+    monkeypatch.setattr(export_jobs, "_run", idle_export)
+    await export_jobs.run_workspace_export(
+        export_id=str(uuid4()), job_id=str(uuid4()), attempt_id=str(uuid4())
+    )
+
+    assert results == [(1, False, True)]
+    assert list(staging.iterdir()) == []
 
 
 def test_a_directory_a_conversion_is_still_writing_into_stays(staging) -> None:

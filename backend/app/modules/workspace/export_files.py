@@ -3,7 +3,7 @@
 A stored raster, point cloud, original, icon or story image is listed by
 reference under its logical key and streamed at download; only JSON, Parquet
 and tileset archives are written under the export's own prefix. Each content
-is one entry, so a COG that is also the archived original has both roles.
+is one entry, so a COG identical to a requested original has both roles.
 """
 
 from __future__ import annotations
@@ -17,11 +17,20 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from app.core.async_io import run_in_thread_draining
 from app.platform.storage.provider import get_storage
+from app.platform.storage.raster_relay import is_remote_asset_uri
 from app.platform.storage.titiler_url import resolve_current_storage_key
 
+if TYPE_CHECKING:
+    from app.modules.workspace.export_catalog import Report
+    from app.modules.workspace.export_request import Catalog
+
+TABLE_KINDS = ("vector_dataset", "table")
+_ARCHIVED = "archived_original:"
+_ARCHIVE_HASH_CHARS = 32
 _CHUNK = 1024 * 1024
 # Storage clocks may differ from the database's.
 ORIGINAL_CLOCK_MARGIN = timedelta(minutes=1)
@@ -232,7 +241,10 @@ async def vector_original(
                 continue
             if sha256 == file_hash:
                 key = logical + entry.key[len(physical) :]
-                path = await files.reference(key, role="original", sha256=sha256)
+                try:
+                    path = await files.reference(key, role="original", sha256=sha256)
+                except FileGone:
+                    continue
                 return Original(path, True, None)
         return Original(
             None, False, "original_too_new" if newer else "original_missing"
@@ -247,3 +259,136 @@ async def vector_original(
     except FileGone:
         return Original(None, False, "original_missing")
     return Original(path, False, "original_unverified")
+
+
+async def list_dataset_files(
+    files: Files,
+    row: Any,
+    catalog: Catalog,
+    include_originals: bool,
+    snapshot_at: datetime,
+    report: Report,
+) -> dict[str, Any]:
+    """List a dataset's stored files and return its ``files`` facts."""
+    dataset_id, kind = row["id"], row["record_type"]
+    raster = catalog.rasters.get(dataset_id)
+    assets = {asset["key"]: asset for asset in catalog.assets.get(dataset_id, ())}
+    found: dict[str, Any] = {}
+    if kind == "raster_dataset":
+        if raster is None:
+            raise FileGone
+        if is_remote_asset_uri(raster["asset_uri"]):
+            found["remote_url"] = raster["asset_uri"]
+        else:
+            found["data"] = await files.reference(
+                raster["asset_uri"], role="raster", sha256=raster["sha256"]
+            )
+    elif kind == "tiles3d_dataset":
+        if "tileset" not in assets:
+            raise FileGone
+        found["data"] = await files.tileset(assets["tileset"]["href"])
+    elif kind == "pointcloud_dataset":
+        if "pointcloud" not in assets:
+            raise FileGone
+        found["data"] = await files.reference(
+            assets["pointcloud"]["href"], role="pointcloud"
+        )
+    if not include_originals:
+        return found
+    ref = row["ref"] if isinstance(row["ref"], dict) else {}
+    file_hash = ref.get("file_hash") if isinstance(ref.get("file_hash"), str) else None
+    if kind in TABLE_KINDS:
+        original = await vector_original(
+            files,
+            dataset_id,
+            file_hash=file_hash,
+            owed=dataset_id in catalog.owed,
+            snapshot_at=snapshot_at,
+        )
+        found["original"] = original.path
+        found["original_verified"] = original.verified
+        if original.code is not None:
+            report.add("dataset", dataset_id, row["title"], original.code)
+        return found
+    hashes = [h for h in (file_hash, (raster or {}).get("source_sha256")) if h]
+    archived = {
+        key: asset["href"] for key, asset in assets.items() if key.startswith(_ARCHIVED)
+    }
+    original_path = await _archived_original(files, archived, hashes)
+    stored_raster = kind == "raster_dataset" and "data" in found
+    if original_path is None and stored_raster:
+        data = files.entries[found["data"]]
+        # Lossless conversion preserves samples but can change the upload bytes.
+        if set(hashes) == {data.sha256}:
+            data.roles.add("original")
+            original_path = data.path
+    if original_path is not None:
+        found["original"] = original_path
+        found["original_verified"] = True
+    elif archived or stored_raster:
+        report.add("dataset", dataset_id, row["title"], "original_missing")
+    return found
+
+
+async def _archived_original(
+    files: Files, archived: dict[str, str], hashes: list[str]
+) -> str | None:
+    for key, href in archived.items():
+        full = next(
+            (h for h in hashes if h[:_ARCHIVE_HASH_CHARS] == key[len(_ARCHIVED) :]),
+            None,
+        )
+        if full is None:
+            continue
+        try:
+            return await files.reference(href, role="original", sha256=full)
+        except FileGone:
+            break
+    return None
+
+
+def files_not_accounted(
+    catalog: Catalog,
+    dataset_files: dict[Any, dict],
+    built: dict[str, Any],
+    report: Report,
+    include_originals: bool,
+) -> list[str]:
+    """Each object whose snapshot rows name a stored file that has neither an
+    entry nor a report line, by package path."""
+    # Only a line about the original excuses a missing original.
+    reported = {
+        entry["id"]
+        for entry in report.entries
+        if entry["kind"] == "dataset" and entry["code"].startswith("original_")
+    }
+    missing = []
+    for row in catalog.datasets:
+        dataset_id, kind = row["id"], row["record_type"]
+        found = dataset_files[dataset_id]
+        raster = catalog.rasters.get(dataset_id) or {}
+        stored_raster = kind == "raster_dataset" and not is_remote_asset_uri(
+            raster.get("asset_uri")
+        )
+        stored = stored_raster or kind in ("tiles3d_dataset", "pointcloud_dataset")
+        archived = any(
+            asset["key"].startswith(_ARCHIVED)
+            for asset in catalog.assets.get(dataset_id, ())
+        )
+        if (stored and found.get("data") is None) or (
+            include_originals
+            and (stored_raster or archived)
+            and found.get("original") is None
+            and str(dataset_id) not in reported
+        ):
+            missing.append(f"objects/datasets/{dataset_id}.json")
+    icons = {icon["id"] for icon in built["objects/icons.json"]["icons"]}
+    used = {
+        icon_id
+        for path, obj in built.items()
+        if path.startswith("objects/maps/")
+        for layer in obj["layers"]
+        for icon_id in layer["icon_ids"]
+    }
+    missing += ["objects/icons.json" for _icon in used - icons]
+    return missing

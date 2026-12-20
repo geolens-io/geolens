@@ -18,6 +18,8 @@ from app.modules.workspace.export_files import (
     FileGone,
     Files,
     export_prefix,
+    files_not_accounted,
+    list_dataset_files,
     vector_original,
 )
 from app.platform.storage.provider import get_storage
@@ -138,6 +140,41 @@ async def test_the_checksum_chooses_among_two_originals(files):
     )
 
 
+@pytest.mark.parametrize("has_copy", [True, False])
+async def test_a_matching_original_disappears_after_hashing(
+    files, monkeypatch, has_copy
+):
+    dataset_id = uuid.uuid4()
+    newest = f"originals/{dataset_id}/newest.zip"
+    older = f"originals/{dataset_id}/older.zip"
+    await _store(newest, b"upload", age=timedelta(hours=1))
+    if has_copy:
+        await _store(older, b"upload", age=timedelta(hours=2))
+    storage = get_storage()
+    size = storage.size
+
+    async def size_after_deletion(key):
+        if key == newest:
+            await storage.delete(key)
+        return await size(key)
+
+    monkeypatch.setattr(storage, "size", size_after_deletion)
+    original = await vector_original(
+        files,
+        dataset_id,
+        file_hash=hashlib.sha256(b"upload").hexdigest(),
+        owed=False,
+        snapshot_at=datetime.now(timezone.utc),
+    )
+
+    if has_copy:
+        assert original.verified and original.code is None
+        assert files.entries[original.path].storage_key == older
+    else:
+        assert (original.path, original.code) == (None, "original_missing")
+        assert files.entries == {}
+
+
 async def test_a_first_imports_original_is_unverified(files):
     dataset_id = uuid.uuid4()
     await _store(
@@ -206,35 +243,70 @@ def _raster_catalog(dataset_id, asset_uri, archived: dict[str, str]):
     return row, catalog
 
 
-async def test_a_raster_original_that_matches_nothing_is_reported(files):
+@pytest.mark.parametrize("hash_source", ["both", "source_sha256", "file_hash"])
+async def test_a_byte_identical_raster_is_its_own_original(files, hash_source):
     from app.modules.workspace.export_catalog import Report
-    from app.modules.workspace.export_jobs import _dataset_files, _files_not_accounted
+
+    dataset_id = uuid.uuid4()
+    asset = f"rasters/{dataset_id}/a/source.cog.tif"
+    await _store(asset, b"upload")
+    digest = hashlib.sha256(b"upload").hexdigest()
+    row, catalog = _raster_catalog(dataset_id, asset, {})
+    raster = catalog.rasters[dataset_id]
+    if hash_source == "both":
+        raster["sha256"] = digest
+    if hash_source != "file_hash":
+        raster["source_sha256"] = digest
+    if hash_source != "source_sha256":
+        row["ref"]["file_hash"] = digest
+    report = Report()
+
+    found = await list_dataset_files(
+        files, row, catalog, True, datetime.now(timezone.utc), report
+    )
+
+    assert found["original"] == found["data"] == f"files/{digest}"
+    assert found["original_verified"] is True
+    assert files.entries[found["data"]].roles == {"raster", "original"}
+    assert report.entries == []
+
+
+@pytest.mark.parametrize("has_archive", [True, False])
+async def test_a_raster_original_that_matches_nothing_is_reported(files, has_archive):
+    from app.modules.workspace.export_catalog import Report
 
     dataset_id = uuid.uuid4()
     asset = f"rasters/{dataset_id}/a/source.cog.tif"
     await _store(asset, b"pixels")
     kept = f"originals/{dataset_id}/earlier.tif"
-    await _store(kept, b"an earlier upload")
-    row, catalog = _raster_catalog(
-        dataset_id, asset, {f"archived_original:{'0' * 32}": kept}
-    )
+    archived = {}
+    if has_archive:
+        await _store(kept, b"an earlier upload")
+        archived[f"archived_original:{'0' * 32}"] = kept
+    row, catalog = _raster_catalog(dataset_id, asset, archived)
+    if not has_archive:
+        digest = hashlib.sha256(b"upload").hexdigest()
+        row["ref"]["file_hash"] = catalog.rasters[dataset_id]["source_sha256"] = digest
     report = Report()
 
-    found = await _dataset_files(
+    found = await list_dataset_files(
         files, row, catalog, True, datetime.now(timezone.utc), report
     )
 
     assert "original" not in found
+    assert files.entries[found["data"]].roles == {"raster"}
     assert [(e["id"], e["code"]) for e in report.entries] == [
         (str(dataset_id), "original_missing")
     ]
     built = {"objects/icons.json": {"icons": []}}
-    assert _files_not_accounted(catalog, {dataset_id: found}, built, report, True) == []
+    assert files_not_accounted(catalog, {dataset_id: found}, built, report, True) == []
+    assert files_not_accounted(catalog, {dataset_id: found}, built, Report(), True) == [
+        f"objects/datasets/{dataset_id}.json"
+    ]
 
 
 async def test_a_named_file_with_no_entry_and_no_report_line_is_caught(files):
     from app.modules.workspace.export_catalog import Report
-    from app.modules.workspace.export_jobs import _files_not_accounted
 
     dataset_id = uuid.uuid4()
     _row, catalog = _raster_catalog(
@@ -247,7 +319,7 @@ async def test_a_named_file_with_no_entry_and_no_report_line_is_caught(files):
         "objects/maps/m.json": {"layers": [{"icon_ids": ["an-icon"]}]},
     }
 
-    unaccounted = _files_not_accounted(catalog, {dataset_id: {}}, built, Report(), True)
+    unaccounted = files_not_accounted(catalog, {dataset_id: {}}, built, Report(), True)
 
     assert sorted(unaccounted) == [
         f"objects/datasets/{dataset_id}.json",
@@ -255,7 +327,7 @@ async def test_a_named_file_with_no_entry_and_no_report_line_is_caught(files):
     ]
     with_data = {dataset_id: {"data": "files/x"}}
     assert (
-        _files_not_accounted(
+        files_not_accounted(
             catalog, with_data, {"objects/icons.json": {"icons": []}}, Report(), False
         )
         == []
@@ -264,7 +336,6 @@ async def test_a_named_file_with_no_entry_and_no_report_line_is_caught(files):
 
 async def test_only_a_line_about_the_original_excuses_it():
     from app.modules.workspace.export_catalog import Report
-    from app.modules.workspace.export_jobs import _files_not_accounted
 
     dataset_id = uuid.uuid4()
     _row, catalog = _raster_catalog(
@@ -279,7 +350,7 @@ async def test_only_a_line_about_the_original_excuses_it():
     about_it = Report()
     about_it.add("dataset", dataset_id, "Raster", "original_missing")
 
-    assert _files_not_accounted(catalog, found, built, other, True) == [
+    assert files_not_accounted(catalog, found, built, other, True) == [
         f"objects/datasets/{dataset_id}.json"
     ]
-    assert _files_not_accounted(catalog, found, built, about_it, True) == []
+    assert files_not_accounted(catalog, found, built, about_it, True) == []

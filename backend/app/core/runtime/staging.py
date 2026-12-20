@@ -7,6 +7,8 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -54,8 +56,8 @@ _OAPIF_ITEMS_RE = re.compile(
 
 # Raster conversion scratch: a working directory per ingest, replace or VRT
 # build, and the copy `gdaladdo` adds overviews to, with the `.ovr` sidecar GDAL
-# may write beside it. A workspace export's working directory is swept the same
-# way. The writers import the prefixes; `tempfile` adds the rest.
+# may write beside it. Workspace exports also use a directory per job.
+# The writers import the prefixes and `tempfile` adds the rest.
 RASTER_SCRATCH_PREFIX = "geolens_raster_scratch_"
 RASTER_COPY_PREFIX = "geolens_raster_copy_"
 WORKSPACE_SCRATCH_PREFIX = "geolens_workspace_scratch_"
@@ -97,13 +99,26 @@ def _tree_latest_mtime(directory: Path) -> float:
     return latest
 
 
-def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
-    """Remove raster scratch in ``root`` itself that nothing touched since ``cutoff``.
+@contextmanager
+def workspace_scratch_lock(directory: Path) -> Iterator[None]:
+    """Exclude concurrent sweeps. A worker can hash objects for hours without
+    touching scratch, but a crash releases the directory lock immediately.
+    """
+    import fcntl
 
-    Only ``root``'s own entries are read, because that is the one place the
-    raster paths create scratch: the same name deeper in the tree belongs to
-    something else. A working directory goes as a whole, once the newest
-    mtime in its tree is past the cutoff.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
+    """Reclaim stale raster and idle, unlocked workspace scratch.
+
+    Only direct children of the staging root are working directories.
+    The same names deeper in the tree can belong to stored objects.
     """
     try:
         entries = list(root.iterdir())
@@ -120,7 +135,13 @@ def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
                     removed += 1
             elif _RASTER_SCRATCH_DIR_RE.fullmatch(entry.name):
                 if entry.is_dir() and _tree_latest_mtime(entry) < cutoff:
-                    shutil.rmtree(entry, ignore_errors=True)
+                    lock = (
+                        workspace_scratch_lock(entry)
+                        if entry.name.startswith(WORKSPACE_SCRATCH_PREFIX)
+                        else nullcontext()
+                    )
+                    with lock:
+                        shutil.rmtree(entry, ignore_errors=True)
                     try:
                         entry.lstat()
                     except FileNotFoundError:
@@ -137,11 +158,9 @@ def sweep_orphaned_write_scratch(
 ) -> int:
     """Reclaim orphaned scratch under ``root``. Returns how many entries went.
 
-    Covers every name in ``_STAGING_SCRATCH_RES`` at any depth, and raster
-    scratch in ``root`` itself. Aged by mtime since these never move and
-    carry no timestamp of their own; the periodic horizon ensures an
-    in-progress multi-GB write is never swept mid-write. Per-entry errors are
-    swallowed — an entry that won't stat/unlink is the next pass's problem.
+    Covers every name in ``_STAGING_SCRATCH_RES`` at any depth, plus raster
+    and workspace scratch in ``root`` itself. A later pass retries entries
+    that were locked or could not be read or removed.
     """
     if not root.is_dir():
         return 0

@@ -201,6 +201,41 @@ async def test_a_truncated_partition_fails(test_db_session, made, tmp_path):
         )
 
 
+@pytest.mark.parametrize("through_view", [False, True])
+async def test_a_partition_attached_after_the_check_fails(
+    made, tmp_path, monkeypatch, through_view
+):
+    from app.modules.workspace import export_tables
+
+    parent, child = _name(), _name()
+    made.extend([parent, child])
+    await _change(
+        f"CREATE TABLE data.{parent} (gid integer, a text) PARTITION BY RANGE (gid); "
+        f"CREATE TABLE data.{child} (LIKE data.{parent}); "
+        f"INSERT INTO data.{child} VALUES (1, 'already committed')"
+    )
+    target = parent
+    if through_view:
+        target = _name("wsv")
+        made.append(target)
+        await _change(f"CREATE VIEW data.{target} AS SELECT * FROM data.{parent}")
+    read = export_tables._read
+
+    async def attach_then_read(*args):
+        await _change(
+            "SET LOCAL lock_timeout = '2s'; "
+            f"ALTER TABLE data.{parent} ATTACH PARTITION data.{child} "
+            "FOR VALUES FROM (0) TO (10)"
+        )
+        result = await read(*args)
+        assert result.rows == 1
+        return result
+
+    monkeypatch.setattr(export_tables, "_read", attach_then_read)
+    with pytest.raises(TableChanged):
+        await _export(target, tmp_path / "rows.parquet")
+
+
 async def test_a_truncate_under_a_view_fails(test_db_session, made, tmp_path):
     base = await _table(test_db_session, made)
     view = _name("wsv")

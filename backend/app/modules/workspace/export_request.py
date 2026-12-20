@@ -152,7 +152,8 @@ async def _all(session: AsyncSession, sql: str) -> set:
 
 
 _DATASET_COSTS = """
-    SELECT r.created_by, r.visibility = 'private' AS private,
+    SELECT r.created_by,
+           (r.visibility = 'private' OR r.record_status <> 'published') AS private,
            CASE WHEN r.record_type IN ('vector_dataset', 'table') THEN
                COALESCE(pg_total_relation_size(to_regclass(
                    format('%I.%I', CAST(:schema AS text), d.table_name)

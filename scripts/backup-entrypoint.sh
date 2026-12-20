@@ -446,8 +446,12 @@ backup_staging() {
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
         return 0
     fi
-    local first_file
-    if ! first_file="$(find "$STAGING_DIR" -type f -print -quit)"; then
+    # Only directories directly under staging are workspace scratch. The
+    # same names on files and nested upload paths belong to the operator.
+    local first_file i workspace=geolens_workspace_scratch_
+    for ((i = 0; i < 8; i++)); do workspace+='[a-z0-9_]'; done
+    if ! first_file="$(cd "$STAGING_DIR" && LC_ALL=C find . \
+        -type d -path "./$workspace" -prune -o -type f -print -quit)"; then
         log "ERROR: cannot inspect staging files" >&2
         return 1
     fi
@@ -466,7 +470,15 @@ backup_staging() {
     # otherwise leave a truncated archive under the final name, unverified
     # and indistinguishable from a good one until restore.sh tries to
     # extract it.
-    tar czf "${archive}.tmp" -C "$STAGING_DIR" . || tar_rc=$?
+    # Pass the root entries verbatim, including names with newlines. A
+    # failed listing is fatal even if tar accepted the incomplete input.
+    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -maxdepth 1 \
+        -type d -name "$workspace" -prune -o -print0) | \
+        tar czf "${archive}.tmp" -C "$STAGING_DIR" --null -T - || {
+            local -a status=("${PIPESTATUS[@]}")
+            tar_rc="${status[1]}"
+            if [ "${status[0]}" -ne 0 ]; then tar_rc=2; fi
+        }
     # GNU tar exit 1 means "some files differ": api/worker wrote to
     # staging mid-archive. The archive is written and every quiescent file
     # in it is sound; files caught mid-write are re-archived next cycle.
@@ -566,7 +578,7 @@ def scratch(path):
     return (path.startswith("exports/")
             or re.search(r"\.[0-9a-f]{32}\.tmp$", path)
             or re.search(r"(^|/)oapif_items_[^/]*\.geojson$", path)
-            or re.match(r"geolens_raster_scratch_[a-z0-9_]{8}/", path)
+            or re.match(r"geolens_(?:raster|workspace)_scratch_[a-z0-9_]{8}/", path)
             or re.fullmatch(r"geolens_raster_copy_[a-z0-9_]{8}(?:\.[^./]*)?(?:\.ovr)?", path))
 
 archive, inventory = sys.argv[1:]

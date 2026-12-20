@@ -28,6 +28,7 @@ from app.modules.workspace.export_snapshot import (
     RelationFacts,
     TableChanged,
     adopt,
+    check_inheritance,
     lock_and_check,
     qualified_name,
     relation_facts,
@@ -255,7 +256,9 @@ async def export_table(
                 await reader.rollback()
                 continue
             try:
-                return await _read(reader, plan, schema, name, path)
+                result = await _read(reader, plan, schema, name, path)
+                await check_inheritance(reader, checker, plan.oid, plan.facts)
+                return result
             finally:
                 await reader.rollback()
     raise TableChanged
@@ -592,6 +595,8 @@ async def relationship_counts(
                             )
                         )
                     ).one()
+                for end in (source, target):
+                    await check_inheritance(reader, checker, end.oid, end.facts)
             except DBAPIError as exc:
                 if sqlstate(exc) in _NO_COMPARISON:
                     return None
@@ -623,11 +628,13 @@ async def non_null_rows(
                 else ""
             )
             try:
-                return int(
+                count = int(
                     await reader.scalar(
                         text(f"SELECT count(*) FROM {qualified_name(*name)} {where}")
                     )
                 )
+                await check_inheritance(reader, checker, end.oid, end.facts)
+                return count
             finally:
                 await reader.rollback()
     raise TableChanged

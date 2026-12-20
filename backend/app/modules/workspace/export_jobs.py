@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var, tenant_task
 from app.core.failure_reason import FixedReason
-from app.core.runtime.staging import WORKSPACE_SCRATCH_PREFIX
+from app.core.runtime.staging import WORKSPACE_SCRATCH_PREFIX, workspace_scratch_lock
 from app.modules.audit.service import audit_emit_required
 from app.modules.workspace import package as pkg
 from app.modules.workspace.access import transfer_roles
@@ -45,13 +45,17 @@ from app.modules.workspace.export_catalog import (
     service_address,
 )
 from app.modules.workspace.export_files import (
+    TABLE_KINDS,
     FileGone,
     Files,
     export_prefix,
-    vector_original,
+    files_not_accounted,
+    list_dataset_files,
 )
 from app.modules.workspace.export_request import (
     Catalog,
+    Estimate,
+    Scope,
     UnknownSelection,
     estimate,
     policy_request,
@@ -87,7 +91,6 @@ from app.platform.jobs.heartbeat import (
     stop_ingest_job_heartbeat,
 )
 from app.platform.jobs.models import IngestJob
-from app.platform.storage.raster_relay import is_remote_asset_uri
 from app.platform.storage.reap import delete_prefix
 from app.processing.export.parquet_rows import ValueChanged
 from app.processing.ingest.tasks import task_app
@@ -97,11 +100,8 @@ logger = structlog.stdlib.get_logger(__name__)
 
 EXPORT_LIFETIME = timedelta(days=7)
 _RECOVERY_SECONDS = 15
-_TABLE_KINDS = ("vector_dataset", "table")
-_ARCHIVED = "archived_original:"
 # collections, relationships, icons, groups, users and the report
 _FIXED_OBJECTS = 6
-_ARCHIVE_HASH_CHARS = 32
 
 _FAILED = FixedReason(
     "The workspace export failed. The export's status says why.",
@@ -174,16 +174,15 @@ async def run_workspace_export(export_id: str, job_id: str, attempt_id: str) -> 
                         prefix=WORKSPACE_SCRATCH_PREFIX, dir=settings.upload_staging_dir
                     )
                 )
-                await _run(session, ids, scratch)
+                with workspace_scratch_lock(scratch):
+                    await _run(session, ids, scratch)
             except ExportFailed as exc:
                 failure = exc
             except _Stopped:
                 await session.rollback()
                 await _remove_written(ids)
-            except (
-                Exception
-            ) as exc:  # broad: every other failure ends the export the same way
-                # The type and where it was raised: a message can quote a value.
+            except Exception as exc:  # broad: settle every failed export
+                # Exception messages can include data from the source.
                 frame = traceback.extract_tb(exc.__traceback__)[-1]
                 logger.error(
                     "workspace_export_failed",
@@ -304,57 +303,30 @@ async def _still_ours(session: AsyncSession, ids: _Ids) -> None:
         raise _Stopped
 
 
-async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
-    row = (
-        await session.execute(
-            select(
-                WorkspaceExport.status,
-                WorkspaceExport.job_id,
-                WorkspaceExport.requested_by,
-                WorkspaceExport.api_key_id,
-                WorkspaceExport.selection,
-                WorkspaceExport.include_originals,
-            ).where(WorkspaceExport.id == ids.export)
-        )
-    ).one_or_none()
+async def _queued(
+    session: AsyncSession, ids: _Ids
+) -> tuple[WorkspaceExport, frozenset[str]] | None:
+    row = await session.get(WorkspaceExport, ids.export, populate_existing=True)
     if row is None or row.job_id != ids.job or row.status != "queued":
         # Not this job's export, or no longer waiting: end the job alone.
         await session.rollback()
         if await ledger.fail(session, ids.job, ids.attempt, reason=_FAILED):
             await session.commit()
-        return
+        return None
     roles = await transfer_roles(session, row.requested_by, row.api_key_id)
     if roles is None:
         raise ExportFailed("requester_not_allowed")
-    if not await _start(session, ids, roles):
-        return
-    selection = (
-        None if row.selection is None else [uuid.UUID(str(v)) for v in row.selection]
-    )
-    await _export(
-        session,
-        ids,
-        scratch,
-        selection=selection,
-        include_originals=row.include_originals,
-        requested_by=row.requested_by,
-    )
+    return row, roles
 
 
-async def _start(session: AsyncSession, ids: _Ids, roles: frozenset[str]) -> bool:
+async def _start(
+    session: AsyncSession,
+    ids: _Ids,
+    roles: frozenset[str],
+    export: WorkspaceExport,
+    cost: Estimate,
+) -> bool:
     """Mark the export running and ask the policy; False when it refused."""
-    export = await session.get(WorkspaceExport, ids.export, populate_existing=True)
-    assert export is not None
-    try:
-        scope = await resolve_scope(
-            session,
-            None
-            if export.selection is None
-            else [uuid.UUID(str(v)) for v in export.selection],
-        )
-    except UnknownSelection:
-        raise ExportFailed("export_failed") from None
-    cost = await estimate(session, scope, include_originals=export.include_originals)
     request = await policy_request(session, export, cost, phase="start", roles=roles)
     requested_by = export.requested_by
     started = await session.scalar(
@@ -382,7 +354,14 @@ async def _start(session: AsyncSession, ids: _Ids, roles: frozenset[str]) -> boo
         ),
     )
     if refusal is not None:
-        # Every ORM object is expired now; only ids are used from here.
+        # The policy still refuses when its settlement transaction rolls back.
+        status = await session.scalar(
+            select(WorkspaceExport.status).where(
+                WorkspaceExport.id == ids.export, WorkspaceExport.job_id == ids.job
+            )
+        )
+        if status in ACTIVE_EXPORT_STATUSES:
+            raise ExportFailed("export_failed")
         return False
     details = {"job_id": str(ids.job)}
     if request.api_key_id is not None:
@@ -401,46 +380,47 @@ async def _start(session: AsyncSession, ids: _Ids, roles: frozenset[str]) -> boo
     return True
 
 
-async def _export(
-    session: AsyncSession,
-    ids: _Ids,
-    scratch: Path,
-    *,
-    selection: list[uuid.UUID] | None,
-    include_originals: bool,
-    requested_by: uuid.UUID | None,
-) -> None:
+async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
     from app.core.db import async_session
 
-    async with async_session() as setup:
-        instance_id = await ensure_instance_id(setup)
-        await setup.commit()
-    checkpoint = partial(_still_ours, session, ids)
-    files = Files(ids.export, scratch, checkpoint)
-    report = Report()
-    fixed_lines(report, include_originals=include_originals)
+    queued = await _queued(session, ids)
+    if queued is None:
+        return
+    export, roles = queued
+    selection = (
+        None
+        if export.selection is None
+        else [uuid.UUID(str(v)) for v in export.selection]
+    )
+    include_originals = export.include_originals
+    requested_by = export.requested_by
     async with coordinator() as (snapshot_id, snapshot_at):
-        async with async_session() as checker:
-            catalog, plans = await _read_catalog(snapshot_id, selection)
-            tables = await _write_tables(
-                checkpoint,
-                snapshot_id,
-                checker,
-                catalog,
-                plans,
-                files,
-                report,
-                scratch,
-            )
-            relationships = await _relationships(
-                checkpoint, snapshot_id, checker, catalog, plans, tables, report
-            )
+        # Estimate on the package snapshot. The policy needs a separate,
+        # writable transaction and must finish before we read any content.
+        async with async_session() as reader:
+            await adopt(reader, snapshot_id)
+            try:
+                scope = await resolve_scope(reader, selection)
+            except UnknownSelection:
+                raise ExportFailed("export_failed") from None
+            cost = await estimate(reader, scope, include_originals=include_originals)
+        if not await _start(session, ids, roles, export, cost):
+            return
+        async with async_session() as setup:
+            instance_id = await ensure_instance_id(setup)
+            await setup.commit()
+        files = Files(ids.export, scratch, partial(_still_ours, session, ids))
+        report = Report()
+        fixed_lines(report, include_originals=include_originals)
+        catalog, tables, relationships = await _export(
+            snapshot_id, scope, files, report
+        )
     objects = Objects(catalog, instance_id, report)
     dataset_files = {}
     for row in catalog.datasets:
         _within_file_limit(catalog, len(files.entries))
         try:
-            dataset_files[row["id"]] = await _dataset_files(
+            dataset_files[row["id"]] = await list_dataset_files(
                 files, row, catalog, include_originals, snapshot_at, report
             )
         except FileGone:
@@ -448,7 +428,7 @@ async def _export(
     built = await _build(
         objects, catalog, files, tables, dataset_files, relationships, report
     )
-    unaccounted = _files_not_accounted(
+    unaccounted = files_not_accounted(
         catalog, dataset_files, built, report, include_originals
     )
     if unaccounted:
@@ -463,8 +443,32 @@ async def _export(
     await _complete(session, ids, files, data, report, requested_by)
 
 
+async def _export(
+    snapshot_id: str, scope: Scope, files: Files, report: Report
+) -> tuple[Catalog, dict[Any, dict], list[dict[str, Any]]]:
+    """Export the approved catalog and tables before releasing the snapshot."""
+    from app.core.db import async_session
+
+    catalog, plans = await _read_catalog(snapshot_id, scope)
+    async with async_session() as checker:
+        tables = await _write_tables(
+            files.checkpoint,
+            snapshot_id,
+            checker,
+            catalog,
+            plans,
+            files,
+            report,
+            files.scratch,
+        )
+        relationships = await _relationships(
+            files.checkpoint, snapshot_id, checker, catalog, plans, tables, report
+        )
+    return catalog, tables, relationships
+
+
 async def _read_catalog(
-    snapshot_id: str, selection: list[uuid.UUID] | None
+    snapshot_id: str, scope: Scope
 ) -> tuple[Catalog, dict[Any, TablePlan]]:
     """Read the catalog, then every table's facts, each in a short transaction
     on the snapshot, so the catalog tables' locks end before the tables' start."""
@@ -473,13 +477,9 @@ async def _read_catalog(
     schema = _current_tenant_schema()
     async with async_session() as reader:
         await adopt(reader, snapshot_id)
-        try:
-            scope = await resolve_scope(reader, selection)
-        except UnknownSelection:
-            raise ExportFailed("export_failed") from None
         catalog = await read_catalog(reader, scope)
         await reader.rollback()
-    table_rows = [row for row in catalog.datasets if row["record_type"] in _TABLE_KINDS]
+    table_rows = [row for row in catalog.datasets if row["record_type"] in TABLE_KINDS]
     _within_file_limit(catalog, len(table_rows))
     async with async_session() as reader:
         await adopt(reader, snapshot_id)
@@ -602,124 +602,6 @@ async def _relationships(
             raise ExportFailed(code, name=repr(changed.title)) from None
         carried.append({"row": rel, "matched": counts[0], "unmatched": counts[1]})
     return carried
-
-
-async def _dataset_files(
-    files: Files,
-    row: Any,
-    catalog: Catalog,
-    include_originals: bool,
-    snapshot_at: datetime,
-    report: Report,
-) -> dict[str, Any]:
-    """List a dataset's stored files and return its ``files`` facts."""
-    dataset_id, kind = row["id"], row["record_type"]
-    raster = catalog.rasters.get(dataset_id)
-    assets = {asset["key"]: asset for asset in catalog.assets.get(dataset_id, ())}
-    found: dict[str, Any] = {}
-    if kind == "raster_dataset":
-        if raster is None:
-            raise FileGone
-        if is_remote_asset_uri(raster["asset_uri"]):
-            found["remote_url"] = raster["asset_uri"]
-        else:
-            found["data"] = await files.reference(
-                raster["asset_uri"], role="raster", sha256=raster["sha256"]
-            )
-    elif kind == "tiles3d_dataset":
-        if "tileset" not in assets:
-            raise FileGone
-        found["data"] = await files.tileset(assets["tileset"]["href"])
-    elif kind == "pointcloud_dataset":
-        if "pointcloud" not in assets:
-            raise FileGone
-        found["data"] = await files.reference(
-            assets["pointcloud"]["href"], role="pointcloud"
-        )
-    if not include_originals:
-        return found
-    ref = row["ref"] if isinstance(row["ref"], dict) else {}
-    file_hash = ref.get("file_hash") if isinstance(ref.get("file_hash"), str) else None
-    if kind in _TABLE_KINDS:
-        original = await vector_original(
-            files,
-            dataset_id,
-            file_hash=file_hash,
-            owed=dataset_id in catalog.owed,
-            snapshot_at=snapshot_at,
-        )
-        found["original"] = original.path
-        found["original_verified"] = original.verified
-        if original.code is not None:
-            report.add("dataset", dataset_id, row["title"], original.code)
-        return found
-    hashes = [h for h in (file_hash, (raster or {}).get("source_sha256")) if h]
-    archived = [key for key in assets if key.startswith(_ARCHIVED)]
-    for key in archived:
-        full = next(
-            (h for h in hashes if h[:_ARCHIVE_HASH_CHARS] == key[len(_ARCHIVED) :]),
-            None,
-        )
-        if full is None:
-            continue
-        try:
-            found["original"] = await files.reference(
-                assets[key]["href"], role="original", sha256=full
-            )
-            found["original_verified"] = True
-            return found
-        except FileGone:
-            break
-    if archived:
-        # Kept from an earlier upload, or gone: none is this data's original.
-        report.add("dataset", dataset_id, row["title"], "original_missing")
-    return found
-
-
-def _files_not_accounted(
-    catalog: Catalog,
-    dataset_files: dict[Any, dict],
-    built: dict[str, Any],
-    report: Report,
-    include_originals: bool,
-) -> list[str]:
-    """Each object whose snapshot rows name a stored file that has neither an
-    entry nor a report line, by package path."""
-    # Only a line about the original excuses a missing original.
-    reported = {
-        entry["id"]
-        for entry in report.entries
-        if entry["kind"] == "dataset" and entry["code"].startswith("original_")
-    }
-    missing = []
-    for row in catalog.datasets:
-        dataset_id, kind = row["id"], row["record_type"]
-        found = dataset_files[dataset_id]
-        raster = catalog.rasters.get(dataset_id) or {}
-        stored = (
-            kind == "raster_dataset"
-            and not is_remote_asset_uri(raster.get("asset_uri"))
-        ) or kind in ("tiles3d_dataset", "pointcloud_dataset")
-        archived = include_originals and any(
-            asset["key"].startswith(_ARCHIVED)
-            for asset in catalog.assets.get(dataset_id, ())
-        )
-        if (stored and found.get("data") is None) or (
-            archived
-            and found.get("original") is None
-            and str(dataset_id) not in reported
-        ):
-            missing.append(f"objects/datasets/{dataset_id}.json")
-    icons = {icon["id"] for icon in built["objects/icons.json"]["icons"]}
-    used = {
-        icon_id
-        for path, obj in built.items()
-        if path.startswith("objects/maps/")
-        for layer in obj["layers"]
-        for icon_id in layer["icon_ids"]
-    }
-    missing += ["objects/icons.json" for _icon in used - icons]
-    return missing
 
 
 async def _build(

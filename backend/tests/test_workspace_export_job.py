@@ -374,7 +374,7 @@ async def test_refused_at_start_leaves_refused_and_reads_nothing(
     dataset_id = dataset.id
     monkeypatch.setitem(_extensions, "workspace_transfer_policy", _Refuses())
     read = []
-    monkeypatch.setattr(export_jobs, "coordinator", lambda: read.append(1))
+    monkeypatch.setattr(export_jobs, "read_catalog", lambda *_: read.append(1))
     ids = await queue(test_db_session, admin, [dataset.id])
 
     await run(ids)
@@ -392,6 +392,133 @@ async def test_refused_at_start_leaves_refused_and_reads_nothing(
     again = await queue(test_db_session, admin, [dataset_id])
     await run(again)
     assert (await state(test_db_session, again[0])).status == "ready"
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("settle", "failed"),
+        ("commit", "failed"),
+        ("lost_ack", "refused"),
+        ("after_cancel", "cancelled"),
+    ],
+)
+async def test_refusal_settlement_failure_ends_only_an_active_export(
+    world, test_db_session, monkeypatch, failure, expected
+):
+    admin, made = world
+    dataset = await create_dataset(test_db_session, created_by=admin)
+    made["datasets"].append(dataset.id)
+    ids = await queue(test_db_session, admin, [dataset.id])
+    settle = export_jobs.settle_refused_export
+
+    async def interrupted(session, refusal, **kwargs):
+        if failure == "after_cancel":
+            await cancel_job(ids[1], admin)
+        if failure in ("settle", "after_cancel"):
+            raise ConnectionError
+        await settle(session, refusal, **kwargs)
+        commit = session.commit
+
+        async def interrupted_commit():
+            monkeypatch.setattr(session, "commit", commit)
+            if failure == "lost_ack":
+                await commit()
+            raise ConnectionError
+
+        monkeypatch.setattr(session, "commit", interrupted_commit)
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", _Refuses())
+    monkeypatch.setattr(export_jobs, "settle_refused_export", interrupted)
+    write = AsyncMock()
+    monkeypatch.setattr(export_jobs, "_export", write)
+    await run(ids)
+
+    write.assert_not_awaited()
+    export = await state(test_db_session, ids[0])
+    assert export.status == expected
+    if expected == "refused":
+        assert export.refusal["code"] == "not_approved"
+    assert await job_status(test_db_session, ids[1]) == (
+        "cancelled" if expected == "cancelled" else "failed"
+    )
+
+
+async def test_approval_counts_unpublished_datasets_as_private_to_other_owners(
+    world, test_db_session, monkeypatch, client, admin_auth_header
+):
+    admin, made = world
+    _, other_id = await create_user(client, admin_auth_header, "editor")
+    other = uuid.UUID(other_id)
+    for owner, visibility, status in (
+        (other, "public", "draft"),
+        (other, "public", "published"),
+        (other, "private", "published"),
+        (admin, "public", "draft"),
+    ):
+        dataset = await create_dataset(
+            test_db_session,
+            created_by=owner,
+            visibility=visibility,
+            record_status=status,
+        )
+        made["datasets"].append(dataset.id)
+    counts = []
+
+    class Policy:
+        async def review(self, db, request):
+            counts.append((request.owned_by_others, request.private_to_others))
+            return WorkspaceTransferRefusal("not_approved", "Ask first.")
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", Policy())
+    ids = await queue(test_db_session, admin, made["datasets"])
+    await run(ids)
+    assert counts == [(3, 2)]
+
+
+async def test_export_uses_the_dataset_snapshot_seen_by_approval(
+    world, test_db_session, monkeypatch, client, admin_auth_header
+):
+    admin, made = world
+    _, other_id = await create_user(client, admin_auth_header, "editor")
+    dataset = await vector_dataset(
+        test_db_session, uuid.UUID(other_id), visibility="public"
+    )
+    dataset_id, record_id = dataset.id, dataset.record_id
+    made["datasets"].append(dataset_id)
+    reviews = []
+
+    class Policy:
+        async def review(self, db, request):
+            reviews.append(
+                (request.phase, request.owned_by_others, request.private_to_others)
+            )
+            # A separate editor withdraws the dataset while approval is pending.
+            await test_db_session.execute(
+                update(Record)
+                .where(Record.id == record_id)
+                .values(record_status="draft")
+            )
+            await test_db_session.commit()
+            return None
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", Policy())
+    ids = await queue(test_db_session, admin, [dataset_id])
+    await run(ids)
+
+    assert reviews == [("start", 1, 0)]
+    assert (await state(test_db_session, ids[0])).status == "ready"
+    assert (
+        await test_db_session.scalar(
+            select(Record.record_status).where(Record.id == record_id)
+        )
+        == "draft"
+    )
+    _, objects = check(await read_package(test_db_session, ids[0]))
+    assert (
+        objects[f"objects/datasets/{dataset_id}.json"].intended.record_status
+        == "published"
+    )
 
 
 async def _commits_in_sql(db):
@@ -657,7 +784,7 @@ async def test_an_unwritable_started_row_means_nothing_is_read(
     dataset = await vector_dataset(test_db_session, admin)
     made["datasets"].append(dataset.id)
     read = []
-    monkeypatch.setattr(export_jobs, "coordinator", lambda: read.append(1))
+    monkeypatch.setattr(export_jobs, "read_catalog", lambda *_: read.append(1))
     real = export_jobs.audit_emit_required
 
     async def lose_started(session, event):
@@ -1033,7 +1160,7 @@ async def test_the_job_refuses_a_file_it_didnt_account_for(
     dataset = await vector_dataset(test_db_session, admin)
     made["datasets"].append(dataset.id)
     monkeypatch.setattr(
-        export_jobs, "_files_not_accounted", lambda *a: ["objects/icons.json"]
+        export_jobs, "files_not_accounted", lambda *a: ["objects/icons.json"]
     )
     ids = await queue(test_db_session, admin, [dataset.id])
 

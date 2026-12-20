@@ -210,7 +210,8 @@ async def lock_and_check(
     """Lock each table in ``reader`` and check it on ``checker``; return their names.
 
     The lock goes on each table's current name, and holds until ``reader``'s
-    transaction ends, so nothing can change the table after the check.
+    transaction ends. Check inheritance again after reading, since a parent
+    can still gain a child under an access share lock.
     Raises ``NameMoved`` when a name moved between the lookup and the lock,
     and ``TableChanged`` when the facts differ or the table is gone.
     """
@@ -245,6 +246,29 @@ async def _lock_and_check_one(
         raise TableChanged
     await checker.rollback()
     return name
+
+
+_INHERITANCE = text(
+    "SELECT inhparent, inhrelid, inhdetachpending FROM pg_inherits "
+    "WHERE inhparent = ANY(:oids) ORDER BY inhparent, inhrelid"
+)
+
+
+async def check_inheritance(
+    reader: AsyncSession, checker: AsyncSession, oid: int, facts: RelationFacts
+) -> None:
+    """Reject changes to inheritance after the last read, before releasing locks.
+
+    ATTACH can commit under ACCESS SHARE. Planning can then include a child
+    whose rows predate the snapshot. A child used by the read stays locked
+    until rollback, so its attachment is still visible to the checker.
+    """
+    params = {"oids": [rel for rel, *_ in facts.relations]}
+    expected = (await reader.execute(_INHERITANCE, params)).all()
+    current = (await checker.execute(_INHERITANCE, params)).all()
+    await checker.rollback()
+    if current != expected:
+        raise TableChanged(oid=oid)
 
 
 class NameMoved(Exception):
