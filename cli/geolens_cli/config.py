@@ -207,6 +207,22 @@ def without_instance_credentials(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+def legacy_logout_instance_url(url: str) -> str:
+    """Return the credential key older versions stored for an instance URL.
+
+    Older versions appended ``/api`` without validating the port, so a local
+    logout override without that suffix must still find the profile saved
+    under the normalized path.
+    """
+    url = url.strip().rstrip("/")
+    try:
+        if _has_api_prefix(url):
+            return url
+    except ValueError:
+        return url
+    return f"{url}/api"
+
+
 def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     """Canonicalize an instance URL to the single form used for storage AND lookup.
 

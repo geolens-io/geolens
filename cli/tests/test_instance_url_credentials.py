@@ -406,3 +406,50 @@ class TestUnparseableInstanceUrls:
         assert _config.config_path().is_file()
         assert _config.load_config().instance == CLEAN_INSTANCE
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_logout_unsuffixed_invalid_override_clears_saved_api_profile_locally(
+        self, runner, tmp_xdg_home, mock_keyring, json_mode: bool
+    ) -> None:
+        saved = "https://geolens.example.org:notaport/api"
+        override = "https://geolens.example.org:notaport"
+        _config.write_default_instance(saved, "probe")
+        mock_keyring[("geolens", saved)] = "tok-affected"
+        args = (["--json"] if json_mode else []) + [
+            "--instance",
+            override,
+            "logout",
+        ]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        output = _all_output(result)
+        assert "the saved profile" in output
+        assert "notaport" not in output
+        assert "Traceback" not in output
+        assert mock_keyring.get(("geolens", saved)) is None
+        assert not _config.config_path().exists()
+        if json_mode:
+            assert json.loads(result.stdout) == {
+                "message": "Logged out of the saved profile",
+                "ok": True,
+                "session_revoked": False,
+            }
+
+    def test_logout_unsuffixed_invalid_override_preserves_an_unrelated_default(
+        self, runner, tmp_xdg_home, mock_keyring
+    ) -> None:
+        saved = "https://geolens.example.org:notaport/api"
+        override = "https://geolens.example.org:notaport"
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+        mock_keyring[("geolens", saved)] = "tok-affected"
+        result = runner.invoke(app, ["--instance", override, "logout"])
+        assert result.exit_code == 0, result.output
+        output = _all_output(result)
+        assert "the saved profile" in output
+        assert "notaport" not in output
+        assert "Traceback" not in output
+        assert mock_keyring.get(("geolens", saved)) is None
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+        assert _config.config_path().is_file()
+        assert _config.load_config().instance == CLEAN_INSTANCE

@@ -161,7 +161,7 @@ class AppState:
                     embedded,
                 )
             except ValueError:
-                return raw, True
+                return _config.legacy_logout_instance_url(raw), True
         if self.config_error is not None:
             exc = self.config_error
             self.output.error(
