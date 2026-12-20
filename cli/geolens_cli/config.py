@@ -198,10 +198,13 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     """Canonicalize an instance URL to the single form used for storage AND lookup.
 
     Performs, in order:
-      * strip surrounding whitespace and trailing slashes;
-      * reject non-http(s) schemes via ValueError;
+      * strip surrounding whitespace;
       * reject embedded usernames or passwords unless ``allow_credentials``
-        (only local logout needs that key to remove an affected profile);
+        (only local logout needs that key to remove an affected profile).
+        This check runs before the scheme check so a mixed-case scheme such
+        as ``HTTPS://`` cannot make the scheme error echo the password;
+      * reject non-http(s) schemes via ValueError;
+      * strip trailing slashes;
       * auto-append the required ``/api`` path prefix when missing,
         idempotently — a URL that already ends in ``/api`` (or has ``/api/``
         somewhere mid-path) is left untouched so existing ``/api``-suffixed
@@ -214,10 +217,10 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     url = url.strip()
     if not url:
         raise ValueError("Instance URL must not be empty")
-    if not url.startswith(("http://", "https://")):
-        raise ValueError(f"Instance URL must use http or https scheme: got {url!r}")
     if not allow_credentials and instance_url_has_credentials(url):
         raise InstanceUrlWithCredentials()
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"Instance URL must use http or https scheme: got {url!r}")
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"
