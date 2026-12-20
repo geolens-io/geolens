@@ -439,7 +439,6 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
         {**row, "ref": refs.get(row["id"])}
         for row in await _rows(session, _DATASETS, ids=ids)
     ]
-    records = {row["record_id"] for row in catalog.datasets}
     for table, extra in (
         ("record_contacts", " ORDER BY c.sort_order, c.id"),
         ("record_keywords", " ORDER BY c.id"),
@@ -502,7 +501,7 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
         ids=ids,
     )
     await _read_collections(session, catalog, ids)
-    await _read_grants(session, catalog, ids, records)
+    await _read_grants(session, catalog, ids)
     await _read_maps(session, catalog)
     await _read_stories(session, catalog)
     await _read_server_rows(session, catalog, ids)
@@ -533,10 +532,7 @@ async def _read_collections(session: AsyncSession, catalog: Catalog, ids: list) 
     )
 
 
-async def _read_grants(
-    session: AsyncSession, catalog: Catalog, ids: list, records: set
-) -> None:
-    del records
+async def _read_grants(session: AsyncSession, catalog: Catalog, ids: list) -> None:
     catalog.roles = defaultdict(list)
     for row in await _rows(
         session,
