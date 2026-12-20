@@ -80,6 +80,8 @@ class TestBboxWhereSql:
 # ---------------------------------------------------------------------------
 
 
+_POP = [{"name": "pop", "type": "integer"}]
+
 # Every way the command can read the selected rows.
 _READING_SHAPES = {
     "where": {},
@@ -162,7 +164,9 @@ class TestExportCommandShape:
 
     @pytest.mark.anyio
     async def test_crossing_bbox_ands_the_caller_where(self, captured, tmp_path):
-        await self._run(tmp_path, bbox=CROSSING_BBOX, where="pop > 15")
+        await self._run(
+            tmp_path, bbox=CROSSING_BBOX, where="pop > 15", filter_columns=_POP
+        )
         cmd = captured[0]
         assert cmd.count("-where") == 1
         where = cmd[cmd.index("-where") + 1]
@@ -173,10 +177,12 @@ class TestExportCommandShape:
     async def test_where_reaches_ogr2ogr_as_its_canonical_render(
         self, captured, tmp_path
     ):
-        await self._run(tmp_path, where="pop>15")
+        await self._run(tmp_path, where="pop>15", filter_columns=_POP)
         # The CSV pass rewrites the file ogr2ogr would have written.
         (tmp_path / "out.geojson").write_text("")
-        await self._run(tmp_path, where="pop>15", format_key="csv", xy=True)
+        await self._run(
+            tmp_path, where="pop>15", filter_columns=_POP, format_key="csv", xy=True
+        )
         assert captured[0][captured[0].index("-where") + 1] == '("pop" > 15)'
         sql = captured[1][captured[1].index("-sql") + 1]
         assert sql.endswith(' WHERE ("pop" > 15)')
@@ -213,6 +219,7 @@ class TestExportCommandShape:
             format_key="fgb",
             bbox=CROSSING_BBOX,
             where="pop > 15",
+            filter_columns=_POP,
         )
 
         assert len(commands) == 2
@@ -223,7 +230,7 @@ class TestExportCommandShape:
 
     @pytest.mark.anyio
     async def test_no_bbox_leaves_the_caller_where_alone(self, captured, tmp_path):
-        await self._run(tmp_path, where="pop > 15")
+        await self._run(tmp_path, where="pop > 15", filter_columns=_POP)
         cmd = captured[0]
         assert cmd[cmd.index("-where") + 1] == '("pop" > 15)'
         assert "-spat" not in cmd
@@ -266,10 +273,8 @@ _ROWS = {
     "outside_lat_band": ("LINESTRING(174 40, 176 40)", 50),
 }
 
-# column_info for the where-clause validator (export_dataset rejects a filter
-# when it has no column metadata to check the identifiers against).
+# The table's columns, which export_dataset needs to check a filter's names.
 _COLUMN_INFO = [
-    {"name": "gid", "type": "integer"},
     {"name": "name", "type": "varchar"},
     {"name": "pop", "type": "integer"},
 ]
@@ -375,7 +380,7 @@ class TestAntimeridianExportEndToEnd:
             "geojson",
             bbox=CROSSING_BBOX,
             where="pop > 15",
-            column_info=_COLUMN_INFO,
+            filter_columns=_COLUMN_INFO,
         )
         assert _names_in(out) == ["on_the_seam", "west_of_-170"]
 

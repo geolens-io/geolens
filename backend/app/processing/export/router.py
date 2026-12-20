@@ -654,7 +654,7 @@ async def export_dataset_endpoint(
         # Remaining status-deciding checks, above the HEAD return so HEAD does not
         # answer 200 for a request the GET refuses.
         try:
-            parquet_plan = await selection.check_selection(
+            parquet_plan, filter_columns = await selection.check_selection(
                 db,
                 dataset,
                 format=format,
@@ -676,7 +676,7 @@ async def export_dataset_endpoint(
         # Hand the pooled connection back before conversion. Rollback expires the
         # ORM instances, so every value needed later is copied out first; dropping
         # the name turns a stray read into a NameError rather than MissingGreenlet.
-        source = selection.ExportSource.of(dataset)
+        source = selection.ExportSource.of(dataset, filter_columns)
         built_from_version = dataset.tile_cache_version
         bytes_follow_key = selection.bytes_follow_key(
             dataset, where=where, parquet_plan=parquet_plan

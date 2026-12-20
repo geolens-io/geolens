@@ -261,12 +261,14 @@ async def _export_kml(session, table, fmt, **kwargs):
     from app.processing.export.schemas import ExportFormat
     from app.processing.export.selection import ExportSource, convert
 
+    columns = kwargs.pop("column_info", None)
     source = ExportSource(
         title="Seeds",
         table_name=table,
-        column_info=kwargs.pop("column_info", None),
+        column_info=columns,
         has_geometry=True,
         spatial_extent=None,
+        filter_columns=columns,
     )
     return await convert(
         session,

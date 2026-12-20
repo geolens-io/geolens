@@ -198,6 +198,10 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A filtered dataset export checks its filter against the columns the table has
+  now, in every format, as GeoParquet already did. A filter on a column the
+  table no longer has answers 400, and a filter on a column that the stored
+  metadata missed works.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

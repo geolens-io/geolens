@@ -382,6 +382,7 @@ async def export_dataset(
     target_srs: str | None = None,
     bbox: list[float] | None = None,
     where: str | None = None,
+    filter_columns: list[dict] | None = None,
     column_info: list[dict] | None = None,
     pmtiles_maxzoom: int | None = None,
     deadline: float | None = None,
@@ -398,7 +399,10 @@ async def export_dataset(
         target_srs: Optional target CRS (e.g. "EPSG:3857").
         bbox: [minx, miny, maxx, maxy] in WGS84.
         where: Optional SQL WHERE expression.
-        column_info: Column metadata for where-clause validation.
+        filter_columns: The table's live columns, which ``where`` is checked
+            against. Required with ``where``.
+        column_info: The dataset's stored column metadata, which tells a CSV
+            export its numeric columns.
         deadline: ``time.monotonic()`` stamp by which the whole request must
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
@@ -417,7 +421,7 @@ async def export_dataset(
         raise ValueError(f"Unsupported export format: {format_key}")
 
     if where is not None:
-        where = validate_where_clause(where, column_info)
+        where = validate_where_clause(where, filter_columns)
 
     fmt = FORMAT_MAP[format_key]
     driver = fmt["driver"]
@@ -452,6 +456,7 @@ async def export_dataset(
                 target_srs=target_srs,
                 bbox=bbox,
                 where=where,
+                filter_columns=filter_columns,
                 format_key=format_key,
                 pmtiles_maxzoom=pmtiles_maxzoom,
                 deadline=deadline,
@@ -478,6 +483,7 @@ async def export_dataset(
             target_srs=target_srs,
             bbox=bbox,
             where=where,
+            filter_columns=filter_columns,
             format_key=format_key,
             # Pmtiles is single-file, so this call carries the extent-budgeted
             # cap; the shp branch above is never pmtiles.

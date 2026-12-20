@@ -246,12 +246,9 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
     monkeypatch.setattr(selection, "reject_ill_typed_filter", _no_probe)
     common = {"format": ExportFormat.geojson, "schema": "data"}
 
-    assert (
-        await selection.check_selection(
-            None, _dataset(feature_count=5), bbox=None, where=None, **common
-        )
-        is None
-    )
+    assert await selection.check_selection(
+        None, _dataset(feature_count=5), bbox=None, where=None, **common
+    ) == (None, None)
     assert counted == [], "a dataset at or under the cap is not counted"
 
     with pytest.raises(selection.SelectionTooLargeError, match="unfiltered-export"):
@@ -260,12 +257,11 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
         )
     assert counted == []
 
-    assert (
-        await selection.check_selection(
-            None, _dataset(feature_count=6), bbox=None, where="pop > 1", **common
-        )
-        is None
+    plan, filter_columns = await selection.check_selection(
+        _TableDb("pop"), _dataset(feature_count=6), bbox=None, where="pop > 1", **common
     )
+    assert plan is None
+    assert [c["name"] for c in filter_columns] == ["pop"]
     count_result["value"] = 6
     with pytest.raises(selection.SelectionTooLargeError, match="still selects more"):
         await selection.check_selection(
@@ -276,10 +272,10 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
 
 @pytest.mark.anyio
 async def test_check_selection_validates_the_filter_for_ogr_formats():
-    """An ogr2ogr export's filter is checked against column_info before HEAD answers."""
+    """An ogr2ogr export's filter is checked against the table before HEAD answers."""
     with pytest.raises(ValueError):
         await selection.check_selection(
-            None,
+            _TableDb("pop"),
             _dataset(),
             format=ExportFormat.csv,
             bbox=None,

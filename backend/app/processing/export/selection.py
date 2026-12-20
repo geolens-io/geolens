@@ -34,7 +34,7 @@ from app.processing.export.service import (
     validate_where_clause,
 )
 from app.platform.sql_text import sql_for_text
-from app.processing.ingest.metadata import _qtable
+from app.processing.ingest.metadata import _qtable, get_column_info
 
 if TYPE_CHECKING:
     from app.processing.export.parquet import ParquetExportPlan
@@ -55,22 +55,28 @@ class ArtifactSelection:
 
 @dataclass(frozen=True)
 class ExportSource:
-    """The dataset fields a conversion reads, copied before the session is released."""
+    """What a conversion reads, copied before the session is released.
+
+    ``filter_columns`` are the live columns ``check_selection`` read for a
+    filter; ``column_info`` is stored metadata, which never decides a filter.
+    """
 
     title: str
     table_name: str
     column_info: list[dict] | None
     has_geometry: bool
     spatial_extent: Any
+    filter_columns: list[dict] | None = None
 
     @classmethod
-    def of(cls, dataset: Any) -> ExportSource:
+    def of(cls, dataset: Any, filter_columns: list[dict] | None = None) -> ExportSource:
         return cls(
             title=dataset.record.title,
             table_name=dataset.table_name,
             column_info=dataset.column_info,
             has_geometry=dataset.geometry_type is not None,
             spatial_extent=dataset.record.spatial_extent,
+            filter_columns=filter_columns,
         )
 
 
@@ -210,7 +216,7 @@ async def _kml_needs_repair(
     """
     where_sql, params = _selection_filter(
         where=where,
-        column_info=source.column_info,
+        column_info=source.filter_columns,
         bbox=bbox,
         has_geometry=True,
         exact_bbox=True,
@@ -297,6 +303,7 @@ async def _enforce_feature_cap(
     *,
     bbox: list[float] | None,
     where: str | None,
+    filter_columns: list[dict] | None,
     schema: str,
 ) -> None:
     """Refuse an ogr2ogr export whose selection is over the cap.
@@ -324,7 +331,7 @@ async def _enforce_feature_cap(
         db,
         table_name=dataset.table_name,
         where=where,
-        column_info=dataset.column_info,
+        column_info=filter_columns,
         bbox=bbox,
         has_geometry=dataset.geometry_type is not None,
         schema=schema,
@@ -351,41 +358,56 @@ async def check_selection(
     bbox: list[float] | None,
     where: str | None,
     schema: str,
-) -> ParquetExportPlan | None:
+) -> tuple[ParquetExportPlan | None, list[dict] | None]:
     """Every status-deciding check on what the request selects, producing no file.
 
-    Returns the parquet plan for a parquet export, else None.
+    Returns the parquet plan for a parquet export, else None, and the live
+    columns the filter was checked against for a filtered ogr2ogr export, else
+    None. The conversion checks the filter against the same columns.
 
     Raises:
         ValueError: the filter fails validation.
         SelectionTooLargeError: the selection is over the export cap.
     """
     if format != ExportFormat.parquet:
+        filter_columns = None
         if where is not None:
-            # The check export_dataset runs, against the same column_info,
-            # early enough for HEAD to see it.
+            # The check export_dataset runs, early enough for HEAD to see it.
+            # Names are checked against the LIVE columns: one that only the
+            # stored dataset.column_info has can still mean something to
+            # PostgreSQL, such as a system column.
+            filter_columns = await get_column_info(
+                db, dataset.table_name, schema=schema
+            )
             await reject_ill_typed_filter(
                 db,
                 table_name=dataset.table_name,
                 schema=schema,
                 where=where,
-                safe_where=validate_where_clause(where, dataset.column_info),
+                safe_where=validate_where_clause(where, filter_columns),
             )
-        await _enforce_feature_cap(db, dataset, bbox=bbox, where=where, schema=schema)
-        return None
-    # Parquet validates against the LIVE columns, not the nullable
-    # dataset.column_info, and owns its own bounded count against them.
+        await _enforce_feature_cap(
+            db,
+            dataset,
+            bbox=bbox,
+            where=where,
+            filter_columns=filter_columns,
+            schema=schema,
+        )
+        return None, filter_columns
+    # Parquet reads the live columns itself, and owns its own bounded count.
     from app.processing.export.parquet import (
         ExportTooLargeError,
         plan_parquet_export,
     )
 
     try:
-        return await plan_parquet_export(
+        plan = await plan_parquet_export(
             db, dataset.table_name, schema=schema, bbox=bbox, where=where
         )
     except ExportTooLargeError as e:
         raise SelectionTooLargeError(str(e)) from e
+    return plan, None
 
 
 def bytes_follow_key(
@@ -581,6 +603,7 @@ async def convert(
         column_info=source.column_info,
         pmtiles_maxzoom=pmtiles_maxzoom,
         deadline=deadline,
+        **({"filter_columns": source.filter_columns} if where is not None else {}),
         **({"xy": True} if xy else {}),
         **({"kml_repair": kml_repair} if kml_repair is not None else {}),
     )

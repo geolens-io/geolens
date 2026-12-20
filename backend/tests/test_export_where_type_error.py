@@ -12,7 +12,7 @@ from app.processing.export.service import reject_ill_typed_filter
 from tests.test_export_where_single_condition import keyword_dataset  # noqa: F401
 
 _FORMATS = ["geojson", "kml", "parquet"]
-_ILL_TYPED = ["name", "name > 5", "gid = 'abc'", "gid = '99999999999'"]
+_ILL_TYPED = ["name", "name > 5", "n = 'abc'", "n = '99999999999'"]
 
 
 @pytest.mark.anyio
@@ -25,8 +25,6 @@ async def test_ill_typed_filter_is_refused(
     fmt,
     where,
 ):
-    if fmt == "parquet" and where.startswith("gid"):
-        pytest.skip("GeoParquet does not expose gid as a filterable column")
     for method in ("GET", "HEAD"):
         resp = await client.request(
             method,
