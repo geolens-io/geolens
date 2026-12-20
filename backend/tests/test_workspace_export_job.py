@@ -22,7 +22,7 @@ from sqlalchemy import delete, select, text, update
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.core.tiles3d import TILESET_ENTRY_POINT, tileset_attempt_prefix
 from app.modules.audit.models import AuditLog
-from app.modules.auth.models import ApiKey, User
+from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetRelationship,
@@ -514,6 +514,128 @@ async def test_approval_counts_unpublished_stories_as_private_to_other_owners(
         ids = await queue(test_db_session, admin, selection)
         await run(ids)
     assert counts == [(1, 1), (1, 0), (1, 1)]
+
+
+async def test_start_uses_a_fresh_transaction_and_current_roles_after_estimation(
+    world, test_db_session, monkeypatch, client, admin_auth_header
+):
+    _, made = world
+    _, user_id = await create_user(client, admin_auth_header, "admin")
+    owner = uuid.UUID(user_id)
+    dataset = await vector_dataset(test_db_session, owner)
+    made["datasets"].append(dataset.id)
+    ids = await queue(test_db_session, owner, [dataset.id])
+    estimate = export_jobs.estimate
+    transfer_roles = export_jobs.transfer_roles
+    reviews = []
+    estimated_at = None
+    initial = None
+
+    async def check_roles(db, *args):
+        nonlocal initial
+        roles = await transfer_roles(db, *args)
+        if initial is None:
+            initial = db.get_transaction()
+        return roles
+
+    async def estimate_and_add_role(reader, *args, **kwargs):
+        nonlocal estimated_at
+        assert initial is not None and not initial.is_active
+        cost = await estimate(reader, *args, **kwargs)
+        viewer = await test_db_session.scalar(
+            select(Role.id).where(Role.name == "viewer")
+        )
+        test_db_session.add(UserRole(user_id=owner, role_id=viewer))
+        await test_db_session.commit()
+        estimated_at = await reader.scalar(text("SELECT clock_timestamp()"))
+        return cost
+
+    class Policy:
+        async def review(self, db, request):
+            started = await db.scalar(text("SELECT transaction_timestamp()"))
+            row = await db.get(WorkspaceExport, request.transfer_id)
+            assert row.status == "running" and row.started_at == started
+            reviews.append((started, request.stage, request.roles))
+
+    monkeypatch.setattr(export_jobs, "transfer_roles", check_roles)
+    monkeypatch.setattr(export_jobs, "estimate", estimate_and_add_role)
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", Policy())
+    await run(ids)
+
+    export = await state(test_db_session, ids[0])
+    assert export.status == "ready"
+    assert export.started_at >= estimated_at
+    assert reviews == [(export.started_at, "export.start", {"admin", "viewer"})]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "selection",
+        "include_originals",
+        "api_key_id",
+        "requested_by",
+        "revoke",
+        "attempt",
+    ],
+)
+async def test_a_change_during_estimation_prevents_start(
+    world, test_db_session, monkeypatch, change
+):
+    from tests.factories import stored_api_key
+
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    made["datasets"].append(dataset.id)
+    owner = await test_db_session.get(User, admin)
+    key = await stored_api_key(test_db_session, owner, scope="full")
+    ids = await queue(test_db_session, admin, [dataset.id], api_key_id=key.id)
+    estimate = export_jobs.estimate
+    changed = False
+
+    async def estimate_and_change(reader, *args, **kwargs):
+        nonlocal changed
+        cost = await estimate(reader, *args, **kwargs)
+        if change == "revoke":
+            stmt = update(ApiKey).where(ApiKey.id == key.id).values(is_active=False)
+        elif change == "attempt":
+            stmt = (
+                update(IngestJob)
+                .where(IngestJob.id == ids[1])
+                .values(attempt_id=uuid.uuid4())
+            )
+        else:
+            stmt = (
+                update(WorkspaceExport)
+                .where(WorkspaceExport.id == ids[0])
+                .values({change: True if change == "include_originals" else None})
+            )
+        result = await test_db_session.execute(stmt)
+        await test_db_session.commit()
+        changed = result.rowcount == 1
+        return cost
+
+    review = AsyncMock(return_value=None)
+    read = AsyncMock()
+    monkeypatch.setattr(export_jobs, "estimate", estimate_and_change)
+    monkeypatch.setattr(export_jobs, "review_transfer", review)
+    monkeypatch.setattr(export_jobs, "read_catalog", read)
+    await run(ids)
+
+    assert changed
+    review.assert_not_awaited()
+    read.assert_not_awaited()
+    export = await state(test_db_session, ids[0])
+    assert export.started_at is None
+    if change == "attempt":
+        assert export.status == "queued"
+        assert await job_status(test_db_session, ids[1]) == "running"
+        assert await audit_actions(test_db_session, ids[0]) == []
+    else:
+        assert export.status == "failed"
+        if change == "revoke":
+            assert export.error_code == "requester_not_allowed"
+        assert await job_status(test_db_session, ids[1]) == "failed"
 
 
 async def test_export_uses_the_dataset_snapshot_seen_by_approval(

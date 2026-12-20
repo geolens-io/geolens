@@ -13,8 +13,6 @@ it through ``task_app.import_paths``.
 from __future__ import annotations
 
 import asyncio
-import shutil
-import tempfile
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
@@ -32,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var, tenant_task
 from app.core.failure_reason import FixedReason
-from app.core.runtime.staging import WORKSPACE_SCRATCH_PREFIX, workspace_scratch_lock
+from app.core.runtime.staging import workspace_scratch
 from app.modules.audit.service import audit_emit_required
 from app.modules.workspace import package as pkg
 from app.modules.workspace.access import transfer_roles
@@ -158,7 +156,6 @@ async def run_workspace_export(export_id: str, job_id: str, attempt_id: str) -> 
 
     ids = _Ids(uuid.UUID(export_id), uuid.UUID(job_id), uuid.UUID(attempt_id))
     heartbeat = None
-    scratch: Path | None = None
     async with async_session() as session:
         try:
             heartbeat = await claim_job_attempt_and_start_heartbeat(
@@ -169,12 +166,7 @@ async def run_workspace_export(export_id: str, job_id: str, attempt_id: str) -> 
                 return
             failure: ExportFailed | None = None
             try:
-                scratch = Path(
-                    tempfile.mkdtemp(
-                        prefix=WORKSPACE_SCRATCH_PREFIX, dir=settings.upload_staging_dir
-                    )
-                )
-                with workspace_scratch_lock(scratch):
+                with workspace_scratch(settings.upload_staging_dir) as scratch:
                     await _run(session, ids, scratch)
             except ExportFailed as exc:
                 failure = exc
@@ -209,8 +201,6 @@ async def run_workspace_export(export_id: str, job_id: str, attempt_id: str) -> 
             raise
         finally:
             await stop_ingest_job_heartbeat(heartbeat)
-            if scratch is not None:
-                shutil.rmtree(scratch, ignore_errors=True)
 
 
 async def _recover(session: AsyncSession, ids: _Ids) -> None:
@@ -303,9 +293,26 @@ async def _still_ours(session: AsyncSession, ids: _Ids) -> None:
         raise _Stopped
 
 
-async def _queued(
-    session: AsyncSession, ids: _Ids
-) -> tuple[WorkspaceExport, frozenset[str]] | None:
+@dataclass(frozen=True)
+class _Inputs:
+    requested_by: uuid.UUID | None
+    api_key_id: uuid.UUID | None
+    selection: tuple[uuid.UUID, ...] | None
+    include_originals: bool
+
+
+def _inputs(export: WorkspaceExport) -> _Inputs:
+    return _Inputs(
+        export.requested_by,
+        export.api_key_id,
+        None
+        if export.selection is None
+        else tuple(uuid.UUID(str(v)) for v in export.selection),
+        export.include_originals,
+    )
+
+
+async def _queued(session: AsyncSession, ids: _Ids) -> _Inputs | None:
     row = await session.get(WorkspaceExport, ids.export, populate_existing=True)
     if row is None or row.job_id != ids.job or row.status != "queued":
         # Not this job's export, or no longer waiting: end the job alone.
@@ -313,35 +320,44 @@ async def _queued(
         if await ledger.fail(session, ids.job, ids.attempt, reason=_FAILED):
             await session.commit()
         return None
-    roles = await transfer_roles(session, row.requested_by, row.api_key_id)
-    if roles is None:
+    if await transfer_roles(session, row.requested_by, row.api_key_id) is None:
         raise ExportFailed("requester_not_allowed")
-    return row, roles
+    inputs = _inputs(row)
+    # Estimation can outlast the server's idle transaction timeout.
+    await session.rollback()
+    return inputs
 
 
 async def _start(
-    session: AsyncSession,
-    ids: _Ids,
-    roles: frozenset[str],
-    export: WorkspaceExport,
-    cost: Estimate,
+    session: AsyncSession, ids: _Ids, inputs: _Inputs, cost: Estimate
 ) -> bool:
     """Mark the export running and ask the policy; False when it refused."""
-    request = await policy_request(session, export, cost, phase="start", roles=roles)
-    requested_by = export.requested_by
-    started = await session.scalar(
-        update(WorkspaceExport)
-        .where(
-            WorkspaceExport.id == ids.export,
-            WorkspaceExport.job_id == ids.job,
-            WorkspaceExport.status == "queued",
-        )
-        .values(status="running", started_at=func.now())
-        .returning(WorkspaceExport.id)
-        .execution_options(synchronize_session=False)
-    )
-    if started is None:
+    job = await ledger.hold(session, ids.job, expect="running", attempt_id=ids.attempt)
+    if job is None:
         raise _Stopped
+    queued = (
+        await session.execute(
+            select(WorkspaceExport, func.now())
+            .where(
+                WorkspaceExport.id == ids.export,
+                WorkspaceExport.job_id == ids.job,
+                WorkspaceExport.status == "queued",
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if queued is None:
+        raise _Stopped
+    export, started_at = queued
+    if _inputs(export) != inputs:
+        raise ExportFailed("export_failed")
+    roles = await transfer_roles(session, inputs.requested_by, inputs.api_key_id)
+    if roles is None:
+        raise ExportFailed("requester_not_allowed")
+    request = await policy_request(session, export, cost, phase="start", roles=roles)
+    export.status = "running"
+    export.started_at = started_at
     await session.flush()
     refusal = await review_transfer(
         session,
@@ -369,7 +385,7 @@ async def _start(
     await audit_emit_required(
         session,
         AuditEvent(
-            user_id=requested_by,
+            user_id=request.requester_id,
             action="workspace_export.started",
             resource_type="workspace_export",
             resource_id=ids.export,
@@ -383,17 +399,11 @@ async def _start(
 async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
     from app.core.db import async_session
 
-    queued = await _queued(session, ids)
-    if queued is None:
+    inputs = await _queued(session, ids)
+    if inputs is None:
         return
-    export, roles = queued
-    selection = (
-        None
-        if export.selection is None
-        else [uuid.UUID(str(v)) for v in export.selection]
-    )
-    include_originals = export.include_originals
-    requested_by = export.requested_by
+    selection = None if inputs.selection is None else list(inputs.selection)
+    include_originals = inputs.include_originals
     async with coordinator() as (snapshot_id, snapshot_at):
         # Estimate on the package snapshot. The policy needs a separate,
         # writable transaction and must finish before we read any content.
@@ -404,7 +414,7 @@ async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
             except UnknownSelection:
                 raise ExportFailed("export_failed") from None
             cost = await estimate(reader, scope, include_originals=include_originals)
-        if not await _start(session, ids, roles, export, cost):
+        if not await _start(session, ids, inputs, cost):
             return
         async with async_session() as setup:
             instance_id = await ensure_instance_id(setup)
@@ -440,7 +450,7 @@ async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
         )
     manifest = _manifest(catalog, built, files, selection, instance_id, snapshot_at)
     data = await _finish_package(files, built, manifest, report)
-    await _complete(session, ids, files, data, report, requested_by)
+    await _complete(session, ids, files, data, report, inputs.requested_by)
 
 
 async def _export(

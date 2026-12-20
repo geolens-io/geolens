@@ -13,6 +13,7 @@ a stub tar forced to each exit code.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tarfile
@@ -178,7 +179,7 @@ def test_archive_reflects_staging_changes_made_after_the_dump(tmp_path: Path):
         ["bash", "-c", harness],
         capture_output=True,
         text=True,
-        env={"PATH": "/usr/bin:/bin"},
+        env={"PATH": "/usr/bin:/bin", "COPYFILE_DISABLE": "1"},
     )
     assert result.returncode == 0, result.stderr
 
@@ -192,3 +193,112 @@ def test_archive_reflects_staging_changes_made_after_the_dump(tmp_path: Path):
         members = {m.name.removeprefix("./"): m for m in tar.getmembers() if m.isfile()}
         contents = {n: tar.extractfile(m).read() for n, m in members.items()}
     assert contents == {"replaced.bin": b"new", "kept.bin": b"same"}
+
+
+def test_export_committed_during_listing_is_not_in_dump(tmp_path: Path):
+    """Ownership must include new jobs, while readiness must come from the dump."""
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    inventory = tmp_path / "inventory"
+    inventory.write_text("workspace\n")
+    export_id = "20ee2b34-c948-43c9-87cd-e663ce9fbb21"
+    prefix = f"workspace/exports/{export_id}"
+    # The job starts after pg_dump. Its owner is visible by the time find
+    # finishes. Treating membership in the later query as readiness leaks it.
+    listing = tmp_path / "find"
+    listing.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"mkdir -p {prefix}/files\n"
+        f"touch {prefix}/workspace.json {prefix}/files/{'a' * 64}.{'f' * 32}.tmp\n"
+        f"touch {prefix}/operator.txt\n"
+        '/usr/bin/find "$@"\n'
+        f'echo "{export_id}," > "$OWNERS"\n'
+    )
+    listing.chmod(0o755)
+    psql = tmp_path / "psql"
+    psql.write_text('#!/bin/sh\ncat "$OWNERS"\nexit "$QUERY_STATUS"\n')
+    psql.chmod(0o755)
+    owners = tmp_path / "owners"
+    archive = tmp_path / "staging-20260728_000000.tar.gz"
+
+    def run(status: int) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                "set -euo pipefail\n"
+                'log() { echo "$@" >&2; }\n'
+                f"{_extract_backup_staging()}\n"
+                'backup_staging 20260728_000000 staging "$1"\n',
+                "_",
+                str(inventory),
+            ],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "COPYFILE_DISABLE": "1",
+                "STAGING_DIR": str(staging),
+                "DAILY_DIR": str(tmp_path),
+                "OWNERS": str(owners),
+                "QUERY_STATUS": str(status),
+            },
+        )
+
+    result = run(1)
+    assert result.returncode != 0
+    assert not archive.exists()
+    assert not (tmp_path / (archive.name + ".tmp")).exists()
+    owners.unlink()
+    result = run(0)
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(archive) as tar:
+        assert [m.name for m in tar if m.isfile()] == [f"./{prefix}/operator.txt"]
+
+
+def test_unlistable_scratch_is_pruned_only_with_valid_marker(tmp_path: Path):
+    staging = tmp_path / "staging"
+    envelope = staging / "geolens_workspace_scratch_abcdefgh"
+    work = envelope / "work"
+    work.mkdir(parents=True)
+    (work / "data.parquet").write_bytes(b"temporary")
+    marker = envelope / ".geolens-workspace-scratch-v1"
+    marker.write_text(envelope.name + "\n")
+    marker.chmod(0o644)
+    (staging / "durable").touch()
+
+    def run() -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                "set -euo pipefail\n"
+                'log() { echo "$@" >&2; }\n'
+                f"{_extract_backup_staging()}\n"
+                "backup_staging 20260728_000000\n",
+            ],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "COPYFILE_DISABLE": "1",
+                "STAGING_DIR": str(staging),
+                "DAILY_DIR": str(tmp_path),
+            },
+        )
+
+    # Give the owner the access a separate backup UID sees on 0711/0700.
+    envelope.chmod(0o111)
+    work.chmod(0)
+    try:
+        result = run()
+        assert result.returncode == 0, result.stderr
+        with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
+            assert tar.getnames() == ["./durable"]
+        if not os.access(envelope, os.R_OK):
+            marker.write_text("wrong\n")
+            assert run().returncode != 0
+    finally:
+        envelope.chmod(0o700)
+        work.chmod(0o700)

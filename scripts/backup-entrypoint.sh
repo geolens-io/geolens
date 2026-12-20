@@ -194,7 +194,7 @@ run_backup() {
     # A crash before the inventory check must never leave an unverified
     # archive under a name that restore or retention treats as complete.
     local archive="" verified_archive="$DAILY_DIR/staging-$timestamp.tar.gz"
-    archive="$(backup_staging "$timestamp" partial-staging)" || cycle_failed=1
+    archive="$(backup_staging "$timestamp" partial-staging "$inventory")" || cycle_failed=1
 
     # A previously populated mount can disappear while the catalog sample
     # still matches. Hold its last complete set even without a row marker.
@@ -446,20 +446,6 @@ backup_staging() {
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
         return 0
     fi
-    # Only directories directly under staging are workspace scratch. The
-    # same names on files and nested upload paths belong to the operator.
-    local first_file i workspace=geolens_workspace_scratch_
-    for ((i = 0; i < 8; i++)); do workspace+='[a-z0-9_]'; done
-    if ! first_file="$(cd "$STAGING_DIR" && LC_ALL=C find . \
-        -type d -path "./$workspace" -prune -o -type f -print -quit)"; then
-        log "ERROR: cannot inspect staging files" >&2
-        return 1
-    fi
-    if [ -z "$first_file" ]; then
-        log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
-        return 0
-    fi
-
     # tar's own stderr is left attached so its diagnostic (e.g. "file changed
     # as we read it" when api/worker write temp files mid-archive) reaches the
     # container log instead of vanishing.
@@ -470,15 +456,116 @@ backup_staging() {
     # otherwise leave a truncated archive under the final name, unverified
     # and indistinguishable from a good one until restore.sh tries to
     # extract it.
-    # Pass the root entries verbatim, including names with newlines. A
-    # failed listing is fatal even if tar accepted the incomplete input.
-    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -maxdepth 1 \
-        -type d -name "$workspace" -prune -o -print0) | \
-        tar czf "${archive}.tmp" -C "$STAGING_DIR" --null -T - || {
-            local -a status=("${PIPESTATUS[@]}")
-            tar_rc="${status[1]}"
-            if [ "${status[0]}" -ne 0 ]; then tar_rc=2; fi
-        }
+    # Feed tar individual entries so it cannot discover new files under a
+    # directory after filtering. A partial listing is fatal even if tar succeeds.
+    # The backup UID can open a marker by name but cannot list a worker
+    # directory. Print each candidate before pruning, then walk only lookalikes.
+    local i workspace=./geolens_workspace_scratch_
+    for ((i = 0; i < 8; i++)); do workspace+='[a-z0-9_]'; done
+    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0 -path "$workspace" -prune) | \
+        PGHOST="${POSTGRES_HOST:-}" PGUSER="${POSTGRES_USER:-}" PGDATABASE="${POSTGRES_DB:-}" python3 -c '
+import fnmatch, os, re, sqlite3, stat, subprocess, sys
+
+def entries():
+    pending = b""
+    while block := sys.stdin.buffer.read(65536):
+        *paths, pending = (pending + block).split(b"\0")
+        yield from paths
+    if pending:
+        sys.exit("Incomplete staging file name")
+
+def scratch(root):
+    marker = root + b"/.geolens-workspace-scratch-v1"
+    try:
+        if not stat.S_ISREG(os.lstat(marker).st_mode):
+            return False
+        with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            return f.read(len(root) + 2) == root + b"\n"
+    except FileNotFoundError:
+        return False
+
+def descendants(directory):
+    with os.scandir(directory) as children:
+        for child in children:
+            yield child.path
+            if child.is_dir(follow_symlinks=False):
+                yield from descendants(child.path)
+
+def workspace_index(inventory):
+    if not inventory:
+        return None
+    with open(inventory, encoding="ascii") as keys:
+        for line in keys:
+            if line == "workspace\n":
+                db = sqlite3.connect("")
+                db.execute("CREATE TABLE ready (path BLOB PRIMARY KEY) WITHOUT ROWID")
+                db.executemany("INSERT OR IGNORE INTO ready VALUES (?)",
+                               ((bytes.fromhex(key),) for key in keys))
+                db.execute("CREATE TABLE pending (id BLOB, tenant BLOB, path BLOB)")
+                db.execute("CREATE INDEX owner ON pending(id, tenant)")
+                return db
+
+# Match only generated paths from workspace/package.py and LocalStorage.put
+# temporary writes. Other files under these directories may be operator data.
+uuid = rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+package = re.compile(
+    rb"(?:tenants/(" + uuid + rb")/)?workspace/exports/(" + uuid + rb")/"
+    rb"(?:(?:workspace|report)\.json|objects/(?:users|groups|collections|relationships|icons)\.json"
+    rb"|objects/(?:datasets|maps|stories)/" + uuid + rb"\.json"
+    rb"|data/" + uuid + rb"\.parquet|files/[0-9a-f]{64})(?:\.[0-9a-f]{32}\.tmp)?"
+)
+
+def filtered(db):
+    candidate = re.compile(fnmatch.translate(sys.argv[3]).encode("ascii"))
+    for entry in entries():
+        if candidate.match(entry) and stat.S_ISDIR(os.lstat(entry).st_mode):
+            if not scratch(entry[2:]):
+                yield entry
+                yield from descendants(entry)
+            continue
+        path = entry[2:]
+        match = db is not None and package.fullmatch(path)
+        if match and not db.execute("SELECT 1 FROM ready WHERE path=?", (path,)).fetchone():
+            tenant, export = match.groups()
+            db.execute("INSERT INTO pending VALUES (?, ?, ?)", (export, tenant or b"", entry))
+        else:
+            yield entry
+
+    if db is None or not db.execute("SELECT 1 FROM pending LIMIT 1").fetchone():
+        return
+    # An export can start after pg_dump. Check ownership after enumeration,
+    # never readiness: only the dump snapshot can authorize package bytes.
+    query = "SET row_security=off; COPY (SELECT id, tenant_id FROM catalog.workspace_exports) TO STDOUT WITH CSV"
+    with subprocess.Popen(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query],
+                          stdout=subprocess.PIPE) as owners:
+        db.executemany("DELETE FROM pending WHERE id=? AND tenant=?",
+                       (line.rstrip(b"\n").split(b",") for line in owners.stdout))
+        if owners.wait():
+            sys.exit("Cannot identify workspace export owners")
+    for (entry,) in db.execute("SELECT path FROM pending"):
+        yield entry
+
+db = workspace_index(sys.argv[2])
+os.chdir(sys.argv[1])
+empty = True
+for path in filtered(db):
+    sys.stdout.buffer.write(path + b"\0")
+    empty = False
+if empty:
+    sys.exit(3)
+' "$STAGING_DIR" "${3:-}" "$workspace" | tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - || {
+        local -a status=("${PIPESTATUS[@]}")
+        tar_rc="${status[2]}"
+        if [ "${status[0]}" -ne 0 ]; then
+            tar_rc=2
+        elif [ "${status[1]}" -eq 3 ] && [ "$tar_rc" -eq 0 ]; then
+            rm -f "${archive}.tmp"
+            log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
+            return 0
+        elif [ "${status[1]}" -ne 0 ]; then
+            tar_rc=2
+        fi
+    }
     # GNU tar exit 1 means "some files differ": api/worker wrote to
     # staging mid-archive. The archive is written and every quiescent file
     # in it is sound; files caught mid-write are re-archived next cycle.
@@ -539,6 +626,22 @@ WHERE :'provider' = 'local' AND table_schema = 'catalog' AND (table_name, column
     ('maps', 'og_image_uri'), ('map_icon_assets', 'storage_key'),
     ('story_assets', 'storage_key'))
 \gexec
+-- A header distinguishes an empty ready set from older catalogs and
+-- providers where workspace storage does not live on this mount.
+SELECT :'provider' = 'local'
+    AND to_regclass('catalog.workspace_exports') IS NOT NULL
+    AND to_regclass('catalog.workspace_export_files') IS NOT NULL AS workspace \gset
+\if :workspace
+SELECT 'workspace';
+COPY (
+    SELECT encode(convert_to(
+        coalesce('tenants/' || e.tenant_id || '/', '') || f.storage_key, 'UTF8'), 'hex')
+    FROM catalog.workspace_exports e
+    JOIN catalog.workspace_export_files f ON f.export_id = e.id
+    WHERE e.status = 'ready' AND f.tenant_id IS NOT DISTINCT FROM e.tenant_id
+        AND f.storage_key = 'workspace/exports/' || e.id || '/' || f.path
+) TO STDOUT;
+\endif
 COMMIT;
 SQL
 }
@@ -578,7 +681,7 @@ def scratch(path):
     return (path.startswith("exports/")
             or re.search(r"\.[0-9a-f]{32}\.tmp$", path)
             or re.search(r"(^|/)oapif_items_[^/]*\.geojson$", path)
-            or re.match(r"geolens_(?:raster|workspace)_scratch_[a-z0-9_]{8}/", path)
+            or re.match(r"geolens_raster_scratch_[a-z0-9_]{8}/", path)
             or re.fullmatch(r"geolens_raster_copy_[a-z0-9_]{8}(?:\.[^./]*)?(?:\.ovr)?", path))
 
 archive, inventory = sys.argv[1:]
@@ -588,7 +691,7 @@ db.execute("CREATE TABLE wanted (key BLOB PRIMARY KEY) WITHOUT ROWID")
 if inventory:
     with open(inventory, encoding="ascii") as keys:
         db.executemany("INSERT OR IGNORE INTO wanted VALUES (?)",
-                       ((bytes.fromhex(line),) for line in keys))
+                       ((bytes.fromhex(line),) for line in keys if line != "workspace\n"))
 
 durable = False
 if archive:
