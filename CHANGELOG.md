@@ -211,7 +211,11 @@ and releases use semantic versioning.
   no config (exit 2 or 3, and `login` replaced it), most other cases ended in a
   traceback, and a non-string `username` was ignored.
 - Network errors such as an undecodable body or too many redirects exit 4
-  instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
+  instead of a traceback. A reply that isn't the JSON its endpoint documents,
+  such as an HTML error page from a proxy or JSON with another shape, also
+  exits 4 with "Server response could not be read" in text and JSON modes
+  instead of a traceback; it is never mistaken for an authentication failure
+  that triggers a refresh. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any

@@ -362,6 +362,13 @@ def call_sdk(
     timeouts fire before anything is sent, and a write timeout before the
     request finished sending, so they fall through to ``reraise_timeout`` or the
     ordinary network-failure path.
+
+    A reply the generated SDK cannot parse, such as HTML from a wrong host or
+    proxy or JSON of another shape, raises ValueError (JSONDecodeError),
+    KeyError or TypeError before the CLI sees the status. That is reported as
+    an unreadable server response and exits EXIT_NETWORK, like a transport
+    failure; the raw body is never printed because it may be an unrelated
+    page. ``typer.Exit`` and other exceptions still propagate.
     """
     import httpx  # lazy — only for exception types
 
@@ -387,6 +394,15 @@ def call_sdk(
         # used to escape as tracebacks. Messages can include a proxy URL
         # or a signed link, so only the exception type is reported.
         _report_error(f"Network error: {type(exc).__name__}")
+        raise typer.Exit(EXIT_NETWORK)
+    except (ValueError, KeyError, TypeError):
+        # The generated SDK parses the body for every documented status
+        # before returning, so a body that is not JSON (JSONDecodeError is a
+        # ValueError) or JSON missing required fields (KeyError/TypeError)
+        # never reaches unwrap(). Report it like an undecodable transport
+        # body: exit 4, without the raw reply, which could be another site's
+        # HTML page. typer.Exit is a RuntimeError and is not caught here.
+        _report_error("Server response could not be read")
         raise typer.Exit(EXIT_NETWORK)
 
 
