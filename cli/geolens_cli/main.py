@@ -934,7 +934,7 @@ def _verify_credential(
     try:
         resp = call_sdk(fetch_me, client=client)
     except (ValueError, KeyError, TypeError, AttributeError):
-        # No URL in the message: its userinfo can hold a credential.
+        # No URL in the message: its path or query can hold a credential.
         output.error(
             "Network error: the server did not answer the credential check like a "
             "GeoLens server. Check the instance URL."
@@ -1045,6 +1045,12 @@ def login(
             # No URL in the message: its userinfo can hold a credential.
             state.output.error("Instance URL port must be a number from 0 to 65535")
             raise typer.Exit(EXIT_USAGE) from None
+        # The HTTP client sends these as Basic auth, so the check could pass on them.
+        if urlsplit(instance).username or urlsplit(instance).password:
+            state.output.error(
+                "Instance URL must not contain a username or password with --verify"
+            )
+            raise typer.Exit(EXIT_USAGE)
         # The check sends the secret in an HTTP header, which carries ASCII only.
         if token is not None and not token.isascii():
             state.output.error("--token must contain only ASCII characters")
