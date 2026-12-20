@@ -809,7 +809,7 @@ def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
         re.MULTILINE | re.DOTALL,
     )
     assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
-    body = re.sub(r"(?<!\S)#.*", "", function[1])
+    body = re.sub(r"(?m)^[ \t]*#.*$", "", function[1])
     empty_arms = []
     subjects = []
     # A pattern list follows "in" or ";;", and belongs to the innermost case.
