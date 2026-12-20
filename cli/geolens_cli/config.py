@@ -174,6 +174,15 @@ class InstanceUrlWithCredentials(ValueError):
         super().__init__(self.message)
 
 
+class InvalidInstanceUrl(ValueError):
+    """An instance URL cannot be parsed."""
+
+    message = "Instance URL is not valid. Check the URL and its port."
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
+
+
 def instance_url_has_credentials(url: str) -> bool:
     """Return True when ``url`` embeds a username or password."""
     from urllib.parse import urlsplit
@@ -189,7 +198,11 @@ def without_instance_credentials(url: str) -> str:
     """Return ``url`` without any userinfo, for display in messages."""
     from urllib.parse import urlsplit, urlunsplit
 
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return "the saved profile"
     netloc = parts.netloc.rsplit("@", 1)[-1]
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
@@ -220,7 +233,15 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     if not allow_credentials and instance_url_has_credentials(url):
         raise InstanceUrlWithCredentials()
     if not url.startswith(("http://", "https://")):
-        raise ValueError(f"Instance URL must use http or https scheme: got {url!r}")
+        raise ValueError("Instance URL must use http or https scheme.")
+
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        raise InvalidInstanceUrl() from None
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"

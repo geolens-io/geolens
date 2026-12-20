@@ -110,7 +110,10 @@ class AppState:
         if raw:
             try:
                 return _config.normalize_instance_url(raw)
-            except _config.InstanceUrlWithCredentials as exc:
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
                 self.output.error(str(exc))
                 raise typer.Exit(EXIT_USAGE) from exc
             except ValueError:
@@ -127,7 +130,10 @@ class AppState:
         if self.config.instance is not None:
             try:
                 _config.normalize_instance_url(self.config.instance)
-            except _config.InstanceUrlWithCredentials as exc:
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
                 self.output.error(
                     f"{exc} Run `geolens logout` to remove the saved profile, "
                     "then `geolens login` with a clean URL."
@@ -155,7 +161,7 @@ class AppState:
                     embedded,
                 )
             except ValueError:
-                return raw, embedded
+                return raw, True
         if self.config_error is not None:
             exc = self.config_error
             self.output.error(
@@ -163,7 +169,14 @@ class AppState:
             )
             raise typer.Exit(EXIT_GENERIC) from exc
         stored = self.config.instance
-        return stored, bool(stored and _config.instance_url_has_credentials(stored))
+        if not stored:
+            return stored, False
+        embedded = _config.instance_url_has_credentials(stored)
+        try:
+            _config.normalize_instance_url(stored, allow_credentials=True)
+        except ValueError:
+            return stored, True
+        return stored, embedded
 
     def sdk(self):
         """Lazy-construct an authenticated SDK client for the active instance.

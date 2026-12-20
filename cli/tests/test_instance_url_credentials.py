@@ -249,3 +249,158 @@ class TestLogoutWithEmbeddedCredentials:
         assert _config.config_path().is_file()
         assert _config.load_config().instance == CLEAN_INSTANCE
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+
+
+INVALID_URLS = [
+    "https://[::1",
+    "https://geolens.example.org:notaport/api",
+]
+INVALID_MESSAGE = "Instance URL is not valid. Check the URL and its port."
+
+
+class TestUnparseableInstanceUrls:
+    @pytest.fixture(autouse=True)
+    def _no_client_or_network(self, monkeypatch) -> None:
+        def fail(*_args, **_kwargs):
+            raise AssertionError("an invalid instance URL must stop before the client")
+
+        monkeypatch.setattr("geolens_cli.main.make_client", fail)
+        monkeypatch.setattr("geolens_cli._sdk_helpers.make_client", fail)
+        monkeypatch.setattr("geolens_cli.main._revoke_server_session", fail)
+
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_normalize_rejects_an_unparseable_url(self, url: str) -> None:
+        with pytest.raises(_config.InvalidInstanceUrl) as excinfo:
+            _config.normalize_instance_url(url)
+        message = str(excinfo.value)
+        assert message == INVALID_MESSAGE
+        assert url not in message
+
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_without_credentials_uses_a_fixed_label(self, url: str) -> None:
+        assert _config.without_instance_credentials(url) == "the saved profile"
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_login_refuses_an_unparseable_url(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        args = (["--json"] if json_mode else []) + [
+            "login",
+            url,
+            "--token",
+            "tok-abc",
+        ]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        output = _all_output(result)
+        assert INVALID_MESSAGE in output
+        assert url not in output
+        assert "Traceback" not in output
+        assert mock_keyring == {}
+        assert not _config.config_path().exists()
+        if json_mode:
+            assert INVALID_MESSAGE in _json_error(result)["error"]
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_override_is_refused(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+        before = _config.config_path().read_bytes()
+        args = (["--json"] if json_mode else []) + [
+            "--instance",
+            url,
+            "whoami",
+        ]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        output = _all_output(result)
+        assert INVALID_MESSAGE in output
+        assert url not in output
+        assert "Traceback" not in output
+        assert _config.config_path().read_bytes() == before
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+        if json_mode:
+            assert INVALID_MESSAGE in _json_error(result)["error"]
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_environment_override_is_refused(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+        monkeypatch.setenv("GEOLENS_INSTANCE", url)
+        args = (["--json"] if json_mode else []) + ["whoami"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        output = _all_output(result)
+        assert INVALID_MESSAGE in output
+        assert url not in output
+        assert "Traceback" not in output
+        assert _config.load_config().instance == CLEAN_INSTANCE
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
+        if json_mode:
+            assert INVALID_MESSAGE in _json_error(result)["error"]
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_saved_profile_is_refused(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(url, "probe")
+        mock_keyring[("geolens", url)] = "tok-affected"
+        before = _config.config_path().read_bytes()
+        args = (["--json"] if json_mode else []) + ["whoami"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 2, result.output
+        output = _all_output(result)
+        assert INVALID_MESSAGE in output
+        assert "geolens logout" in output
+        assert url not in output
+        assert "Traceback" not in output
+        assert _config.config_path().read_bytes() == before
+        assert mock_keyring[("geolens", url)] == "tok-affected"
+        if json_mode:
+            assert INVALID_MESSAGE in _json_error(result)["error"]
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_logout_clears_a_saved_unparseable_profile_locally(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(url, "probe")
+        mock_keyring[("geolens", url)] = "tok-affected"
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        output = _all_output(result)
+        assert "the saved profile" in output
+        assert url not in output
+        assert "Traceback" not in output
+        assert mock_keyring.get(("geolens", url)) is None
+        assert not _config.config_path().exists()
+        if json_mode:
+            assert json.loads(result.stdout) == {
+                "message": "Logged out of the saved profile",
+                "ok": True,
+                "session_revoked": False,
+            }
+
+    def test_logout_of_an_invalid_override_preserves_the_clean_default(
+        self, runner, tmp_xdg_home, mock_keyring
+    ) -> None:
+        _config.write_default_instance(CLEAN_INSTANCE, "probe")
+        mock_keyring[("geolens", CLEAN_INSTANCE)] = "tok-clean"
+        result = runner.invoke(app, ["--instance", INVALID_URLS[0], "logout"])
+        assert result.exit_code == 0, result.output
+        output = _all_output(result)
+        assert "the saved profile" in output
+        assert INVALID_URLS[0] not in output
+        assert "Traceback" not in output
+        assert _config.config_path().is_file()
+        assert _config.load_config().instance == CLEAN_INSTANCE
+        assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
