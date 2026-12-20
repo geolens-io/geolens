@@ -84,6 +84,11 @@ The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
 
+Keep operator files such as manifest sources outside `workspace/exports/<uuid>/`.
+GeoLens reserves these directories for workspace exports. A backup includes
+generated files only for packages marked ready in the dump. Cleanup can
+remove the entire export directory.
+
 If staging previously held files to keep and now has none, the cycle fails.
 The backup service checks older archives for files, including offsite archives
 when uploads are enabled. The backup role needs `s3:GetObject` for those
@@ -925,13 +930,28 @@ tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
 
 On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
-before restoring the database. Check the target volume name first. Docker
-can create a new volume if you mistype it.
+before restoring the database. Prepare an empty `upload_staging` volume.
+Keep the previous volume or a separate copy of its contents until you verify
+the restore. Extracting over existing files can leave newer objects in the
+next backup even when the restored database has no record of them.
+Check the target volume name first. Docker can create a new volume if you
+mistype it.
 
 ```bash
 docker volume inspect "${project:?}_upload_staging" &&
-./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump" &&
-docker run --rm -i -v "${project:?}_upload_staging:/staging" alpine tar xzf - -C /staging \
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
+```
+
+Once the database restore succeeds, extract the matching archive. The
+command checks the mounted volume for existing entries, including hidden
+files, before reading the archive from the host.
+
+```bash
+docker run --rm -i -v "${project:?}_upload_staging:/staging" -w /staging alpine sh -ec '
+  entries=$(find . -mindepth 1 -prune -print)
+  [ -z "$entries" ] || { echo "upload_staging is not empty" >&2; exit 1; }
+  tar xzf -
+' \
   < "./restore/staging-${stamp:?}.tar.gz"
 ```
 
@@ -1019,23 +1039,28 @@ After restoration, verify that the DB is reachable and extensions are present
 
 **Step 2: Restore the object-storage archive into the `upload_staging` volume.**
 
-The GeoLens backup container archives the local `upload_staging` volume as
-`staging-<YYYYmmdd_HHMMSS>.tar.gz` inside the `backup_data` named volume. Copy it
-out to the host, then extract:
+Choose the staging archive for the recovery point. Prepare an empty
+`upload_staging` volume and keep the previous files separately. Set `project`
+to the Compose project name and `stamp` to the archive timestamp. Copy the
+archive from `backup_data` to an empty directory on the host.
 
 ```bash
-# Replace <project> with your Compose project name (see `docker volume ls`).
-mkdir -p ./restore && chmod 700 ./restore && \
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
+project='<project>'
+stamp='<YYYYmmdd_HHMMSS>'
+docker volume inspect "${project:?}_upload_staging" &&
+mkdir -m 700 ./restore &&
+docker run --rm -e stamp="${stamp:?}" -e owner="$(id -u):$(id -g)" \
+  -v "${project:?}_backup_data:/backups:ro" \
   -v "$(pwd)/restore":/out \
-  alpine sh -c 'cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/; ls -lh /out'
-
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
+  alpine sh -ec 'archive="staging-${stamp}.tar.gz"
+                 cp "/backups/daily/$archive" /out/
+                 chown "$owner" "/out/$archive"' &&
+tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
+
+After the copy succeeds, run only the `docker run --rm -i` extraction command
+in [the full restore procedure](#step-by-step-full-restore-db--object-storage).
+Keep services stopped until extraction succeeds and you verify the files.
 
 **Step 3: Boot the application against the recovered database.**
 
@@ -2046,7 +2071,14 @@ docker compose stop backup
 
 ### 1. Assess scope
 
-Determine what was lost:
+For managed Postgres, check the database and available recovery points
+with your provider. Check for missing uploads, then follow the
+[provider recovery steps](#step-by-step-full-restore-managed-db-mode).
+Those steps include copying and extracting the staging archive. Resume at
+[step 5](#5-verify-row-counts-and-application-boot).
+
+For bundled Postgres, answer these questions before choosing a dump.
+
 - Is the database intact? (`docker compose exec db psql -U geolens -c '\l'`)
 - Are uploaded source files (in `upload_staging`) missing?
 - What is the latest backup timestamp? (`docker run --rm -v <project>_backup_data:/backups:ro alpine sh -c 'ls -lt /backups/daily/*.dump' | head -5`, with your Compose project name from `docker volume ls` as `<project>`)
@@ -2089,28 +2121,33 @@ whole backup set too if the one you plan to restore is older.
 
 If the daily dump is corrupt, fall back to a weekly backup under
 `/backups/weekly/`, or to a pre-upgrade dump under `backups/pre-upgrade/`.
+Move the first `./restore` directory aside before copying another backup set.
 
 ### 3. Restore the database
 
-For bundled Postgres, use the timestamp from step 2.
 If you only need the database, use the [database-only procedure](#canonical-restore-entry-point)
-and skip step 4.
+and resume at step 5. For a full restore, keep the previous files separately
+and prepare an empty `upload_staging` volume. Use the project and timestamp
+from step 2.
 
 ```bash
+docker volume inspect "${project:?}_upload_staging" &&
 ./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
 ```
 
-For managed Postgres, follow the [provider recovery steps](#step-by-step-full-restore-managed-db-mode).
-
 ### 4. Restore object storage
 
-Keep workers and the API stopped. For bundled Postgres, follow the
-[full restore procedure](#step-by-step-full-restore-db--object-storage)
+After the database restore succeeds, keep workers and the API stopped.
+Follow the [full restore procedure](#step-by-step-full-restore-db--object-storage)
 from archive extraction onward. Verify the restored files before running
 the restart command printed by `restore.sh`. If extraction fails, leave
 the services stopped.
 
 ### 5. Verify row counts and application boot
+
+For managed Postgres, run the SQL below in your provider's SQL console,
+then run `docker compose ps` on the host. For bundled Postgres, run both
+commands on the host.
 
 ```bash
 # Quick row-count sanity check (restore.sh also runs this automatically)

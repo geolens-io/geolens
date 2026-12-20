@@ -240,7 +240,9 @@ and releases use semantic versioning.
   downloads from earlier edits, even when the same version numbers recur.
   For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage),
   use `--keep-stopped` to keep workers from processing pending deletions
-  before you restore the files.
+  before you restore the files. The extraction command now checks that
+  `upload_staging` is empty so files from a later backup cannot mix with
+  the restored data.
 - The worker retries storage cleanup if a dataset deletion commits and the
   API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup

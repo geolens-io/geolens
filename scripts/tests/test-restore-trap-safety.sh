@@ -47,8 +47,10 @@ STOP_EXIT="${STOP_EXIT:-0}"
 RUNNING="${RUNNING_FILE:?}"
 
 if [ "$1" = "run" ] && [ -n "${RESTORED_STORAGE:-}" ]; then
-  [ "$*" = 'run --rm -i -v test_upload_staging:/staging alpine tar xzf - -C /staging' ] || exit 1
-  exec tar xzf - -C "$RESTORED_STORAGE"
+  [ "$1 $2 $3 $4 $5 $6 $7 $8" = 'run --rm -i -v test_upload_staging:/staging -w /staging alpine' ] || exit 1
+  shift 8
+  cd "$RESTORED_STORAGE" || exit 1
+  exec "$@"
 fi
 
 if [ "$1" = "inspect" ]; then
@@ -498,6 +500,15 @@ start=$(grep '^  docker compose .* start api worker$' "$WORK/out.txt")
 run_printed() {
   env "PATH=$SHIM:$PATH" project=test DOCKER_LOG="$CALLLOG" RUNNING_FILE="$WORK/running" bash -c "$1"
 }
+printf 'keep' > "$RESTORED_STORAGE/.operator"
+if ! run_printed "$extract" 2>"$WORK/refusal" && grep -q 'not empty' "$WORK/refusal" \
+   && [ "$(cat "$RESTORED_STORAGE/.operator")" = keep ] && [ ! -e "$RESTORED_STORAGE/tiles3d" ]; then
+  ok "full extraction refuses a volume containing only a hidden file without changing it"
+else
+  bad "full extraction failed to protect the previous volume"
+fi
+RESTORED_STORAGE="$WORK/fresh"
+mkdir "$RESTORED_STORAGE"
 if [ "$(cat "$WORK/code.txt")" = "0" ] && [ -f "$CALLLOG.due" ] && [ ! -s "$CALLLOG.start" ] \
    && run_printed "$extract" && [ -f "$RESTORED_STORAGE/tiles3d/deleted/attempt/tileset.json" ] \
    && run_printed "$start" && [ ! -f "$CALLLOG.due" ] \
