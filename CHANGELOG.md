@@ -87,11 +87,11 @@ and releases use semantic versioning.
   `story.md`. The state file moves to version 8, which earlier versions of the
   CLI refuse.
 - `geolens login --verify` checks a `--token` or `--api-key` credential with
-  the server's `/auth/me` before storing it. When the server rejects it or
-  cannot be reached, login exits non-zero, stores nothing and keeps the
-  existing login, and a secret with a character outside ASCII exits 2 before
-  any request. Without `--verify`, login stores the credential without
-  contacting the server, as before.
+  the server's `/auth/me` before storing it. When the server rejects it, cannot
+  be reached or does not answer like a GeoLens server (exit 4), login exits
+  non-zero, stores nothing and keeps the existing login, and a secret with a
+  character outside ASCII exits 2 before any request. Without `--verify`,
+  login stores the credential without contacting the server, as before.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
