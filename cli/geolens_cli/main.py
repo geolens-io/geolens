@@ -920,7 +920,9 @@ def _verify_credential(
 
     A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
     of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
-    like any other undecodable reply.
+    like any other undecodable reply. A 401 or 403 is reported as a rejection
+    of this credential and exits ``EXIT_AUTH``; other statuses go through
+    ``unwrap()``.
     """
     from geolens.api.auth import me_auth_me_get
 
@@ -935,6 +937,12 @@ def _verify_credential(
             "GeoLens server. Check the instance URL."
         )
         raise typer.Exit(EXIT_NETWORK) from None
+    # unwrap()'s 401 line tells the user to run login, which they are doing.
+    status = int(resp.status_code)
+    if status in (401, 403):
+        kind = "bearer token" if "bearer_token" in credential else "API key"
+        output.error(f"The server rejected this {kind} ({status}).")
+        raise typer.Exit(EXIT_AUTH)
     unwrap(resp, expected=200)
 
 
