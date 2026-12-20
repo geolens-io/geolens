@@ -196,7 +196,13 @@ def test_logout_still_clears_an_affected_profile_locally(
     runner, tmp_xdg_home, mock_keyring, monkeypatch
 ):
     _seed_login("affected-token ", "bearer", no_keyring=False)
-    monkeypatch.setattr("geolens_cli.main.make_client", _fail_make_client)
+    calls = []
+
+    def record_make_client(*args, **kwargs):
+        calls.append((args, kwargs))
+        return _fail_make_client(*args, **kwargs)
+
+    monkeypatch.setattr("geolens_cli._sdk_helpers.make_client", record_make_client)
 
     result = runner.invoke(app, ["logout"])
 
@@ -204,5 +210,6 @@ def test_logout_still_clears_an_affected_profile_locally(
     assert "Logged out" in result.output
     assert "affected-token" not in result.output
     assert "Traceback" not in result.output
+    assert calls
     assert mock_keyring == {}
     assert not _config.config_path().exists()
