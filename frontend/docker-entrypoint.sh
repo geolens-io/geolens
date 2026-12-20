@@ -27,21 +27,25 @@ runtime_url() {
   # can change the route, so a path may hold it; the scheme and the authority
   # (userinfo, host, port) may not. A browser skips extra slashes before the
   # authority, so http:///r&d/api has the host r&d.
+  _auth=""
+  case "$_value" in
+    [hH][tT][tT][pP]://* | [hH][tT][tT][pP][sS]://*)
+      _rest="${_value#*://}"
+      _rest="${_rest#"${_rest%%[!/]*}"}"
+      _auth="${_rest%%/*}"
+      ;;
+  esac
   _amp=""
   if [ "${2:-}" = path ]; then
     _amp="&"
-    case "$_value" in
-      [hH][tT][tT][pP]://* | [hH][tT][tT][pP][sS]://*)
-        _rest="${_value#*://}"
-        _rest="${_rest#"${_rest%%[!/]*}"}"
-        case "${_rest%%/*}" in *"&"*) _amp="" ;; esac
-        ;;
-    esac
+    case "$_auth" in *"&"*) _amp="" ;; esac
   fi
   case "$_value" in
     "") return 0 ;;
     *[!]A-Za-z0-9:/._~%@${_sub}${_amp}[-]*) ;;
-    [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
+    # A browser refuses an empty host, as in https:/// or https://u@:8443.
+    [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*)
+      case "${_auth##*@}" in "" | :*) ;; *) return 0 ;; esac ;;
     # A browser reads //api as the host api, not a path on this origin.
     //*) ;;
     /*) if [ "${2:-}" = path ]; then return 0; fi ;;
