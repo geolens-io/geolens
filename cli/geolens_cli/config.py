@@ -187,8 +187,10 @@ def normalize_instance_url(url: str) -> str:
 def reject_userinfo(url: str) -> None:
     """Raise ValueError when ``url`` holds a username or password.
 
-    The HTTP client sends them as Basic auth. An empty ``@`` or ``:@`` holds
-    neither. The message never repeats the URL.
+    ``url`` comes from ``normalize_instance_url()``, which refuses what
+    ``urlsplit`` cannot parse. The HTTP client sends a username or password as
+    Basic auth. An empty ``@`` or ``:@`` holds neither. The error raised here
+    does not repeat the URL.
     """
     from urllib.parse import urlsplit
 
