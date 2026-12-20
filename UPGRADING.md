@@ -949,13 +949,15 @@ them.
 
 From 1.38 the frontend container refuses to start when one of
 `FRONTEND_API_BASE_URL`, `FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env`
-(the container's `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) is set
-to anything other than an `http://` or `https://` URL (scheme in any letter
-case) or, for the first two, a path such as `/api`. Unset or empty, each works
+(the container's `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) fails a
+check of its scheme, host and characters. Each must start with `http://` or
+`https://` (in any letter case) and have a host or, for the first two, be a
+path that starts with a single `/`, such as `/api`. Unset or empty, each works
 as before. Each may use only letters, digits and
 `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`; the paths of the first two may also
-hold `&`, but `PUBLIC_APP_URL` may not. The log names the setting and what
-it accepts, but not the value, which can hold a password:
+hold `&`, but `PUBLIC_APP_URL` may not. Nothing else is checked: a malformed
+port, as in `https://maps.example.com:port`, still passes. The log names the
+setting and what it accepts, but not the value, which can hold a password:
 
 ```bash
 docker compose logs frontend | grep 'ERROR:'

@@ -426,8 +426,8 @@ and releases use semantic versioning.
 - Raster processing no longer loads GDAL's netCDF, HDF4, GRIB and HDF5-based
   drivers. Only GeoTIFF uploads reach it, so no import changes.
 - The frontend container stops at start when `API_BASE_URL`,
-  `TILE_BASE_URL` or `PUBLIC_APP_URL` is set and isn't an `http://` or
-  `https://` URL or holds a character other than letters, digits and
+  `TILE_BASE_URL` or `PUBLIC_APP_URL` is set and lacks a host or an `http://` or
+  `https://` scheme, or holds a character other than letters, digits and
   `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`, plus `&` in the path of either
   base URL. Unset or empty, each works as before. These values are written
   into `env-config.js` and the link-preview image tag, where a double quote,
