@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import string
 import subprocess
@@ -510,7 +511,7 @@ def _render_runtime_config(tmp_path, env):
         ("/tmp/index.html.new", tmp_path / "index.html.new"),
     ):
         assert path in section
-        section = section.replace(path, str(local))
+        section = section.replace(path, shlex.quote(str(local)))
     result = subprocess.run(
         ["sh", "-c", section],
         env={"PATH": os.environ["PATH"], **env},
