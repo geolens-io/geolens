@@ -7,19 +7,19 @@ import logging
 import uuid
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 
 from app.core.persistent_config import BASEMAPS
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.authorization import REDACTED_SUMMARY
 from app.modules.catalog.collections.models import Collection
-from app.modules.catalog.maps.icon_slots import visit_icons
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
     RecordDistribution,
 )
-from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.catalog.maps.icon_slots import visit_icons
+from app.modules.catalog.maps.models import Map, MapIconAsset, MapLayer
 from app.modules.catalog.stories.models import Story
 from app.modules.workspace import export_jobs, package as pkg
 from app.modules.workspace.checks import check_package
@@ -38,6 +38,7 @@ from app.modules.workspace.export_request import (
 from app.modules.workspace.models import WorkspaceImport, WorkspaceImportItem
 from app.platform.extensions import WorkspaceTransferRefusal, _extensions
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
+from app.platform.storage.provider import get_storage
 from app.processing.raster.models import DatasetAsset
 from tests.factories import create_dataset, create_raster_dataset
 from tests.test_quota_bulk_usage import _count_queries
@@ -199,6 +200,109 @@ async def test_export_ignores_text_columns_and_match_labels(world, test_db_sessi
 
     [layer] = exported["layers"]
     assert layer["icon_ids"] == sorted(str(icons[slug]["id"]) for slug in references)
+
+
+async def test_export_includes_icons_in_formatted_text(world, test_db_session):
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    made["datasets"].append(dataset.id)
+    map_ = Map(name="Formatted labels", created_by=admin)
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    map_id = map_.id
+    made["maps"].append(map_id)
+    storage = get_storage()
+    assets = {}
+    try:
+        for name, color in (("bus", "red"), ("station", "blue"), ("caption", "gray")):
+            icon_id = uuid.uuid4()
+            slug = f"{name}-{icon_id.hex[:8]}"
+            key = f"maps/icons/{icon_id}.svg"
+            content = (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1">'
+                f'<rect width="1" height="1" fill="{color}"/></svg>'
+            ).encode()
+            assets[name] = (icon_id, slug, key, content)
+            await storage.put(key, content)
+            test_db_session.add(
+                MapIconAsset(
+                    id=icon_id,
+                    name=name,
+                    slug=slug,
+                    media_type="image/svg+xml",
+                    storage_key=key,
+                    size_bytes=len(content),
+                    created_by=admin,
+                )
+            )
+        bus, station, caption = (
+            assets[name][1] for name in ("bus", "station", "caption")
+        )
+        layout = {
+            "text-field": [
+                "format",
+                ["image", f"geolens:{bus}"],
+                {},
+                [
+                    "let",
+                    "station",
+                    ["image", f"geolens:{station}"],
+                    [
+                        "case",
+                        ["has", "express"],
+                        ["var", "station"],
+                        ["image", "marker"],
+                    ],
+                ],
+                {},
+                caption,
+                {"text-font": ["literal", [caption]]},
+            ]
+        }
+        test_db_session.add(
+            MapLayer(
+                map_id=map_id,
+                dataset_id=dataset.id,
+                sort_order=0,
+                paint={},
+                layout=layout,
+            )
+        )
+        ids = await queue(test_db_session, admin, [map_id])
+        await run(ids)
+
+        assert (await state(test_db_session, ids[0])).status == "ready"
+        files = await read_package(test_db_session, ids[0])
+        manifest, objects = check(files)
+        [layer] = objects[f"objects/maps/{map_id}.json"].layers
+        assert layer.layout == layout
+        expected = {assets[name][0]: assets[name][3] for name in ("bus", "station")}
+        assert set(layer.icon_ids) == expected.keys()
+        icons = objects["objects/icons.json"].icons
+        icon_paths = {entry.path for entry in manifest.files if "icon" in entry.roles}
+        assert icon_paths == {icon.file for icon in icons}
+        assert {icon.id: files[icon.file] for icon in icons} == expected
+    finally:
+        await test_db_session.rollback()
+        for icon_id, _, key, _ in assets.values():
+            await storage.delete(key)
+            await test_db_session.execute(
+                delete(MapIconAsset).where(MapIconAsset.id == icon_id)
+            )
+        await test_db_session.commit()
+
+
+@pytest.mark.parametrize(
+    "sections",
+    [
+        [["image", "geolens:bus"]],
+        ["caption", ["image", "geolens:bus"]],
+        [["image", "geolens:bus"], {"stops": [[0, ["image", "option"]]]}],
+    ],
+    ids=["single-image", "caption-then-image", "skip-options"],
+)
+def test_export_accepts_formatted_text_with_optional_options(sections):
+    assert visit_icons({"text-field": ["format", *sections]}, {}, None) == {"bus"}
 
 
 def test_export_follows_only_used_icon_bindings():

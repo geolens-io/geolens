@@ -2,7 +2,7 @@
 
 from collections import ChainMap
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.modules.catalog.maps.sprites import DEFAULT_ICONS
@@ -26,10 +26,10 @@ type _Scope = ChainMap[str, _Binding]
 class _Binding:
     value: Any
     scope: _Scope
-    visited: bool = False
+    visited: set[bool] = field(default_factory=set)
 
 
-def _outputs(expr: list) -> Iterator[int]:
+def _outputs(expr: list, *, names: bool) -> Iterator[int]:
     """Visit result positions only. Inputs, labels and property names are data."""
     n = len(expr)
     match expr[0]:
@@ -43,11 +43,17 @@ def _outputs(expr: list) -> Iterator[int]:
             yield from range(2, n, 2)
         case "interpolate" if n >= 7 and n % 2:
             yield from range(4, n, 2)
-        case "image" | "to-string" if n == 2:
+        case "format" if not names:
+            yield from (i for i in range(1, n) if not isinstance(expr[i], dict))
+        case "image" if n == 2:
             yield 1
-        case "literal" if n == 2 and isinstance(expr[1], str):
+        case "to-string" if names and n == 2:
             yield 1
-        case "coalesce" | "string":
+        case "literal" if names and n == 2 and isinstance(expr[1], str):
+            yield 1
+        case "string" if names:
+            yield from range(1, n)
+        case "coalesce":
             yield from range(1, n)
 
 
@@ -72,16 +78,19 @@ def _slots(layout: dict, paint: dict, style: dict | None) -> Iterator[Any]:
 
 def _references(layout: dict, paint: dict, style: dict | None) -> Iterator[str]:
     root: _Scope = ChainMap()
-    pending = [(value, root) for value in _slots(layout, paint, style)]
+    pending = [(value, root, True) for value in _slots(layout, paint, style)]
+    # Text sections only name a sprite inside an image expression.
+    pending.append((layout.get("text-field"), root, False))
     while pending:
-        value, scope = pending.pop()
+        value, scope, names = pending.pop()
         if isinstance(value, str):
-            yield value
+            if names:
+                yield value
             continue
         if isinstance(value, dict) and isinstance(value.get("stops"), list):
-            pending.append((value.get("default"), scope))
+            pending.append((value.get("default"), scope, names))
             pending.extend(
-                (pair[1], scope)
+                (pair[1], scope, names)
                 for pair in value["stops"]
                 if isinstance(pair, list) and len(pair) == 2
             )
@@ -96,16 +105,19 @@ def _references(layout: dict, paint: dict, style: dict | None) -> Iterator[str]:
                 for i in range(1, len(value) - 1, 2)
                 if isinstance(value[i], str)
             }
-            pending.append((value[-1], scope.new_child(local)))
+            pending.append((value[-1], scope.new_child(local), names))
         elif value[0] == "var" and len(value) == 2 and isinstance(value[1], str):
             bound = scope.get(value[1])
-            if bound is not None and not bound.visited:
-                # Follow a declaration once, only when an icon output uses it.
-                bound.visited = True
+            if bound is not None and names not in bound.visited:
+                # A binding can supply both a text section and an image name.
+                bound.visited.add(names)
                 if isinstance(bound.value, (str, list)):
-                    pending.append((bound.value, bound.scope))
+                    pending.append((bound.value, bound.scope, names))
         else:
-            pending.extend((value[i], scope) for i in _outputs(value))
+            result_names = names or value[0] == "image"
+            pending.extend(
+                (value[i], scope, result_names) for i in _outputs(value, names=names)
+            )
 
 
 def visit_icons(layout: dict, paint: dict, style: dict | None) -> set[str]:
