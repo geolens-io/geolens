@@ -190,7 +190,7 @@ class TestCsvCoordinatesFilters:
                 "csv",
                 schema="data",
                 xy=True,
-                filter_columns=[{"name": "name", "type": "text"}],
+                column_info=[{"name": "name", "type": "text"}],
                 **kw,
             )
             with open(path, newline="", encoding="utf-8") as handle:

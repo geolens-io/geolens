@@ -57,8 +57,8 @@ class ArtifactSelection:
 class ExportSource:
     """What a conversion reads, copied before the session is released.
 
-    ``filter_columns`` are the live columns ``check_selection`` read for a
-    filter; ``column_info`` is stored metadata, which never decides a filter.
+    ``column_info`` holds the table's live columns when the export has a
+    filter, so stored metadata never decides one, else the stored metadata.
     """
 
     title: str
@@ -66,17 +66,15 @@ class ExportSource:
     column_info: list[dict] | None
     has_geometry: bool
     spatial_extent: Any
-    filter_columns: list[dict] | None = None
 
     @classmethod
-    def of(cls, dataset: Any, filter_columns: list[dict] | None = None) -> ExportSource:
+    def of(cls, dataset: Any, live_columns: list[dict] | None) -> ExportSource:
         return cls(
             title=dataset.record.title,
             table_name=dataset.table_name,
-            column_info=dataset.column_info,
+            column_info=dataset.column_info if live_columns is None else live_columns,
             has_geometry=dataset.geometry_type is not None,
             spatial_extent=dataset.record.spatial_extent,
-            filter_columns=filter_columns,
         )
 
 
@@ -101,6 +99,29 @@ def wants_xy(
         and (geometry_type or "").upper() in ("POINT", "MULTIPOINT")
         and not column_names & {"longitude", "latitude"}
     )
+
+
+async def decide_xy(
+    db: AsyncSession,
+    dataset: Any,
+    *,
+    xy: bool,
+    format: ExportFormat,
+    where: str | None,
+    schema: str,
+) -> tuple[bool, list[dict] | None]:
+    """``wants_xy`` for this request, and the live columns if it read them.
+
+    The answer is part of the cache key, so this runs before the cache lookup.
+    Only a filtered CSV asking for ``xy`` reads the live columns here; others
+    leave that to ``check_selection``, which a range slice of a cached file
+    never reaches.
+    """
+    live_columns = None
+    if xy and where is not None and format == ExportFormat.csv:
+        live_columns = await get_column_info(db, dataset.table_name, schema=schema)
+    columns = dataset.column_info if live_columns is None else live_columns
+    return wants_xy(xy, format, dataset.geometry_type, columns), live_columns
 
 
 def artifact_selection(
@@ -216,7 +237,7 @@ async def _kml_needs_repair(
     """
     where_sql, params = _selection_filter(
         where=where,
-        column_info=source.filter_columns,
+        column_info=source.column_info,
         bbox=bbox,
         has_geometry=True,
         exact_bbox=True,
@@ -303,7 +324,7 @@ async def _enforce_feature_cap(
     *,
     bbox: list[float] | None,
     where: str | None,
-    filter_columns: list[dict] | None,
+    live_columns: list[dict] | None,
     schema: str,
 ) -> None:
     """Refuse an ogr2ogr export whose selection is over the cap.
@@ -331,7 +352,7 @@ async def _enforce_feature_cap(
         db,
         table_name=dataset.table_name,
         where=where,
-        column_info=filter_columns,
+        column_info=live_columns,
         bbox=bbox,
         has_geometry=dataset.geometry_type is not None,
         schema=schema,
@@ -358,43 +379,45 @@ async def check_selection(
     bbox: list[float] | None,
     where: str | None,
     schema: str,
+    live_columns: list[dict] | None = None,
 ) -> tuple[ParquetExportPlan | None, list[dict] | None]:
     """Every status-deciding check on what the request selects, producing no file.
 
     Returns the parquet plan for a parquet export, else None, and the live
     columns the filter was checked against for a filtered ogr2ogr export, else
     None. The conversion checks the filter against the same columns.
+    ``live_columns`` are those columns when the caller has already read them.
 
     Raises:
         ValueError: the filter fails validation.
         SelectionTooLargeError: the selection is over the export cap.
     """
     if format != ExportFormat.parquet:
-        filter_columns = None
         if where is not None:
             # The check export_dataset runs, early enough for HEAD to see it.
             # Names are checked against the LIVE columns: one that only the
             # stored dataset.column_info has can still mean something to
             # PostgreSQL, such as a system column.
-            filter_columns = await get_column_info(
-                db, dataset.table_name, schema=schema
-            )
+            if live_columns is None:
+                live_columns = await get_column_info(
+                    db, dataset.table_name, schema=schema
+                )
             await reject_ill_typed_filter(
                 db,
                 table_name=dataset.table_name,
                 schema=schema,
                 where=where,
-                safe_where=validate_where_clause(where, filter_columns),
+                safe_where=validate_where_clause(where, live_columns),
             )
         await _enforce_feature_cap(
             db,
             dataset,
             bbox=bbox,
             where=where,
-            filter_columns=filter_columns,
+            live_columns=live_columns,
             schema=schema,
         )
-        return None, filter_columns
+        return None, live_columns
     # Parquet reads the live columns itself, and owns its own bounded count.
     from app.processing.export.parquet import (
         ExportTooLargeError,
@@ -603,7 +626,6 @@ async def convert(
         column_info=source.column_info,
         pmtiles_maxzoom=pmtiles_maxzoom,
         deadline=deadline,
-        **({"filter_columns": source.filter_columns} if where is not None else {}),
         **({"xy": True} if xy else {}),
         **({"kml_repair": kml_repair} if kml_repair is not None else {}),
     )

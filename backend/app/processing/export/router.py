@@ -600,7 +600,9 @@ async def export_dataset_endpoint(
     bbox_parsed = _validated_bbox(
         dataset, format=format, target_crs=target_crs, bbox=bbox
     )
-    with_xy = selection.wants_xy(xy, format, dataset.geometry_type, dataset.column_info)
+    with_xy, live_columns = await selection.decide_xy(
+        db, dataset, xy=xy, format=format, where=where, schema=data_schema
+    )
 
     # Looked up before the bounded counts and the parquet planner, which would
     # otherwise run on every range slice of an existing artifact. An artifact
@@ -654,13 +656,14 @@ async def export_dataset_endpoint(
         # Remaining status-deciding checks, above the HEAD return so HEAD does not
         # answer 200 for a request the GET refuses.
         try:
-            parquet_plan, filter_columns = await selection.check_selection(
+            parquet_plan, live_columns = await selection.check_selection(
                 db,
                 dataset,
                 format=format,
                 bbox=bbox_parsed,
                 where=where,
                 schema=data_schema,
+                live_columns=live_columns,
             )
         except ValueError as e:
             raise HTTPException(
@@ -676,7 +679,7 @@ async def export_dataset_endpoint(
         # Hand the pooled connection back before conversion. Rollback expires the
         # ORM instances, so every value needed later is copied out first; dropping
         # the name turns a stray read into a NameError rather than MissingGreenlet.
-        source = selection.ExportSource.of(dataset, filter_columns)
+        source = selection.ExportSource.of(dataset, live_columns)
         built_from_version = dataset.tile_cache_version
         bytes_follow_key = selection.bytes_follow_key(
             dataset, where=where, parquet_plan=parquet_plan

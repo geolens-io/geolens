@@ -551,20 +551,6 @@ def _convert(db, format, *, where, **fields):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("format", _OGR_FORMATS)
-async def test_the_conversion_does_not_check_a_filter_against_stored_metadata(
-    processes, format
-):
-    db = _TableDb("pop")
-    refusal = await _refusal(
-        _convert(db, format, where="gone = 1", column_info=[{"name": "gone"}])
-    )
-    assert refusal is not None
-    assert processes == []
-    assert db.statements == []
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("format", _OGR_FORMATS)
 @pytest.mark.parametrize(("stored", "live", "where"), _MISSING_NAMES)
 async def test_the_conversion_refuses_a_name_the_table_lacks(
     processes, format, stored, live, where
@@ -576,8 +562,7 @@ async def test_the_conversion_refuses_a_name_the_table_lacks(
             db,
             format,
             where=where,
-            column_info=[{"name": stored}],
-            filter_columns=[{"name": name} for name in live],
+            column_info=[{"name": name} for name in live],
         )
     )
     assert refusal == f"Unknown column: {stored}"
@@ -587,15 +572,14 @@ async def test_the_conversion_refuses_a_name_the_table_lacks(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("format", _OGR_FORMATS)
-async def test_the_conversion_accepts_a_name_only_the_table_has(processes, format):
+async def test_the_conversion_runs_a_filter_on_the_tables_columns(processes, format):
     db = _TableDb("pop")
     refusal = await _refusal(
         _convert(
             db,
             format,
             where="pop > 1",
-            column_info=None,
-            filter_columns=[{"name": "pop"}],
+            column_info=[{"name": "pop"}],
         )
     )
     assert refusal is None
@@ -792,6 +776,20 @@ async def test_a_filtered_csv_adds_coordinates_the_table_no_longer_has(
     assert len(processes) == (method == "GET")
     for argv in processes:
         assert " AS longitude, " in argv[argv.index("-sql") + 1]
+
+
+@pytest.mark.anyio
+async def test_the_coordinate_decision_reads_the_requests_schema():
+    with_xy, live_columns = await selection.decide_xy(
+        _TableDb("longitude", schema="tenant_a"),
+        _dataset(),
+        xy=True,
+        format=ExportFormat.csv,
+        where="longitude < 0",
+        schema="tenant_a",
+    )
+    assert with_xy is False
+    assert [c["name"] for c in live_columns] == ["longitude"]
 
 
 @pytest.mark.anyio

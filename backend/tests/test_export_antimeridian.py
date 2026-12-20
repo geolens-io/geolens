@@ -416,7 +416,7 @@ class TestAntimeridianExportEndToEnd:
             "geojson",
             bbox=CROSSING_BBOX,
             where="pop > 15",
-            filter_columns=_COLUMN_INFO,
+            column_info=_COLUMN_INFO,
         )
         assert _names_in(out) == ["on_the_seam", "west_of_-170"]
 

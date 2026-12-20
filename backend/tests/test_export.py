@@ -88,7 +88,6 @@ def mock_export_service(monkeypatch):
         target_srs=None,
         bbox=None,
         where=None,
-        filter_columns=None,
         pmtiles_maxzoom=None,
         column_info=None,
         deadline=None,
