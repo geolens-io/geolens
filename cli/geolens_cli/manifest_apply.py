@@ -726,6 +726,7 @@ def wait_for_apply_jobs(
                     credential_kind=credential_kind,
                     credential_provenance=credential_provenance,
                     on_reauthenticated=replace_client,
+                    reraise_parse_errors=True,
                 )
             except _refresh.RefreshRequestError:
                 return None
@@ -739,6 +740,7 @@ def wait_for_apply_jobs(
                 credential_kind=credential_kind,
                 credential_provenance=credential_provenance,
                 on_reauthenticated=replace_client,
+                reraise_parse_errors=True,
             )
             # The job can end before its run exists (a retry racing the original
             # request); a review hold shows only on the run, so look again.

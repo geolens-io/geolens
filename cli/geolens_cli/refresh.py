@@ -301,6 +301,7 @@ def wait_for_refresh(
     credential_kind: str | None = None,
     credential_provenance: str | None = None,
     on_reauthenticated: Callable[[Any], None] | None = None,
+    reraise_parse_errors: bool = False,
 ) -> RefreshPollResult:
     """Poll until terminal, or until an explicitly supplied timeout expires.
 
@@ -328,12 +329,14 @@ def wait_for_refresh(
                 job_id=uuid_arg,
                 client=active_client,
                 reraise_timeout=True,
+                reraise_parse_errors=reraise_parse_errors,
             )
         return call_sdk(
             get_job_status_jobs_job_id_get.sync_detailed,
             job_id=uuid_arg,
             client=active_client,
             reraise_timeout=True,
+            reraise_parse_errors=reraise_parse_errors,
         )
 
     uuid_arg = job_id if isinstance(job_id, UUID) else UUID(str(job_id))
@@ -423,6 +426,7 @@ def wait_for_refresh_run(
     monotonic: Callable[[], float] = time.monotonic,
     ingest_job_id: UUID | None = None,
     on_reauthenticated: Callable[[Any], None] | None = None,
+    reraise_parse_errors: bool = False,
 ) -> RefreshPollResult:
     """Poll until the run is terminal or the optional timeout expires.
 
@@ -472,6 +476,7 @@ def wait_for_refresh_run(
                 limit=50,
                 client=active_client,
                 reraise_timeout=True,
+                reraise_parse_errors=reraise_parse_errors,
             )
         finally:
             for transport, original_timeout in bounded:

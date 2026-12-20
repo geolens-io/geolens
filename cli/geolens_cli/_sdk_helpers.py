@@ -339,6 +339,7 @@ def call_sdk(
     *,
     deadline_expired: Callable[[], bool] | None = None,
     reraise_timeout: bool = False,
+    reraise_parse_errors: bool = False,
     on_timeout: Callable[[], BaseException] | None = None,
     **kwargs: Any,
 ) -> Any:
@@ -369,6 +370,8 @@ def call_sdk(
     an unreadable server response and exits EXIT_NETWORK, like a transport
     failure; the raw body is never printed because it may be an unrelated
     page. ``typer.Exit`` and other exceptions still propagate.
+    ``reraise_parse_errors=True`` re-raises those parse failures instead of
+    reporting them, for callers with their own follow-up contract.
     """
     import httpx  # lazy — only for exception types
 
@@ -396,6 +399,8 @@ def call_sdk(
         _report_error(f"Network error: {type(exc).__name__}")
         raise typer.Exit(EXIT_NETWORK)
     except (ValueError, KeyError, TypeError):
+        if reraise_parse_errors:
+            raise
         # The generated SDK parses the body for every documented status
         # before returning, so a body that is not JSON (JSONDecodeError is a
         # ValueError) or JSON missing required fields (KeyError/TypeError)
@@ -414,6 +419,7 @@ def call_sdk_with_reauth(
     credential_provenance: str | None = None,
     client_kwarg: str = "client",
     deadline_expired: Callable[[], bool] | None = None,
+    reraise_parse_errors: bool = False,
     on_reauthenticated: Callable[[Any], None] | None = None,
     **kwargs: Any,
 ) -> Any:
@@ -426,7 +432,12 @@ def call_sdk_with_reauth(
     """
     from . import auth as _auth  # lazy: avoid an import cycle with main.py
 
-    resp = call_sdk(fn, deadline_expired=deadline_expired, **kwargs)
+    resp = call_sdk(
+        fn,
+        deadline_expired=deadline_expired,
+        reraise_parse_errors=reraise_parse_errors,
+        **kwargs,
+    )
     if int(resp.status_code) == 401 and credential_kind == "bearer":
         if credential_provenance == "stored-bearer":
             new_access = _auth.try_refresh(instance)
@@ -437,7 +448,12 @@ def call_sdk_with_reauth(
                 kwargs[client_kwarg] = retry_sdk.client
                 if on_reauthenticated is not None:
                     on_reauthenticated(retry_sdk.client)
-                resp = call_sdk(fn, deadline_expired=deadline_expired, **kwargs)
+                resp = call_sdk(
+        fn,
+        deadline_expired=deadline_expired,
+        reraise_parse_errors=reraise_parse_errors,
+        **kwargs,
+    )
         elif credential_provenance == "env":
             _report_error(
                 "GEOLENS_TOKEN was rejected by the server (expired or "
