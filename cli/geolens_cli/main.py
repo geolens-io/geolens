@@ -929,10 +929,11 @@ def _verify_credential(
     from geolens.api.auth import me_auth_me_get
     from geolens.models.problem_detail import ProblemDetail
 
-    sdk = make_client(instance, **credential)
-    # The SDK parser's errors on a non-GeoLens body; call_sdk()'s typer.Exit passes.
+    fetch_me = me_auth_me_get.sync_detailed
+    client = make_client(instance, **credential).client
+    # The SDK fails to parse a non-GeoLens body; Exception would catch typer.Exit too.
     try:
-        resp = call_sdk(me_auth_me_get.sync_detailed, client=sdk.client)
+        resp = call_sdk(fetch_me, client=client)
     except (ValueError, KeyError, TypeError, AttributeError):
         output.error(
             f"Network error: {instance} did not answer the credential check like a "
