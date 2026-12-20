@@ -181,6 +181,29 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
     assert "Traceback" not in result.output
 
 
+KIND_NAMES = {"--token": "bearer token", "--api-key": "API key"}
+
+
+@credential
+@output_mode
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_rejection_names_the_credential_and_the_status(
+    runner, fake_geolens, mock_keyring, option, json_mode, status
+):
+    # The user is already running login, so the reply must not send them to it.
+    fake_geolens.routes[ME] = _problem(status)
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
+
+    assert result.exit_code == 3, result.output
+    line = f"The server rejected this {KIND_NAMES[option]} ({status})."
+    assert line in result.output
+    assert "geolens login" not in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output, line)
+
+
 @credential
 @source
 @output_mode
@@ -402,7 +425,7 @@ def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
     assert fake_geolens.seen == [], result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
-    assert "ASCII" in result.output
+    assert f"{option} must contain only ASCII characters" in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, "ASCII")
     assert _stored_state(mock_keyring) == before
