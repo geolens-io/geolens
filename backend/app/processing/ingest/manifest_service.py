@@ -1474,7 +1474,7 @@ async def _reserve_or_settle_entry(
 
     upload = prepared.upload
     credited = None
-    if upload and upload.credit is not None and update_dataset_id is not None:
+    if upload and reserves_update and (request.dry_run or upload.credit is not None):
         from app.modules.quota.service import check_replacement_quota
 
         credited = await check_replacement_quota(

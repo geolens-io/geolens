@@ -537,10 +537,17 @@ async def test_failed_preview_commit_leaves_quota_for_the_next_entry(
         await _cleanup(session, other)
 
 
+@pytest.mark.parametrize("credited", [False, True])
 @pytest.mark.parametrize("create_first", [True, False])
 @pytest.mark.parametrize("growth", [5, 6])
 async def test_preview_and_apply_share_the_budget_for_uploads_and_replacement_growth(
-    client, admin_auth_header, test_db_session, published_raster, create_first, growth
+    client,
+    admin_auth_header,
+    test_db_session,
+    published_raster,
+    create_first,
+    growth,
+    credited,
 ):
     session = test_db_session
     published = published_raster
@@ -550,7 +557,10 @@ async def test_preview_and_apply_share_the_budget_for_uploads_and_replacement_gr
     create_id = await _pending_upload(session, owner.id, published.staged)
     uploads = [create_id]
     try:
-        update_id = await _credited_upload(client, admin_auth_header, published)
+        if credited:
+            update_id = await _credited_upload(client, admin_auth_header, published)
+        else:
+            update_id = await _pending_upload(session, owner.id, published.staged)
         uploads.append(update_id)
         await _counted(session, published.dataset_id, size - growth)
         entries = [
