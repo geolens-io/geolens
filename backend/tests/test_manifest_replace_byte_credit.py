@@ -16,6 +16,7 @@ from app.modules.catalog.datasets.domain.models import Record
 from app.modules.quota.schemas import UserQuotaUsage
 from app.platform.jobs.models import IngestJob
 from app.processing.ingest import manifest_service
+from app.processing.ingest.manifest_schemas import ManifestApplyRequest
 from app.processing.ingest.manifest_service import MANIFEST_KEY_NOT_OWNED
 from tests.test_manifest_raster_replace import (
     _admin,
@@ -23,6 +24,7 @@ from tests.test_manifest_raster_replace import (
     _cleanup,
     _delete_job,
     _entry,
+    _http_request,
     _jobs_for_key,
     _pending_upload,
     _published,
@@ -441,6 +443,66 @@ async def test_an_identical_credited_upload_skips_only_its_owners_active_replace
         await _delete_job(session, again)
         await _cleanup(session, other)
         await _drop_owner(session, other_owner)
+
+
+@pytest.mark.parametrize("action", ["create", "update"])
+async def test_failed_preview_commit_leaves_quota_for_the_next_entry(
+    client, admin_auth_header, test_db_session, published_raster, raster_storage, action
+):
+    session = test_db_session
+    owner = await _admin(session)
+    other = await _published(session, raster_storage, owner)
+    usage = AsyncMock(
+        return_value=UserQuotaUsage(
+            bytes_used=_CAP - 10, storage_cap=_CAP, dataset_count=0, count_cap=1
+        )
+    )
+    commit = session.commit
+    failed = False
+
+    async def fail_first_preview_commit():
+        nonlocal failed
+        # Upload verification may release a connection before admission.
+        if usage.await_count and not failed:
+            failed = True
+            raise RuntimeError("Preview commit failed")
+        await commit()
+
+    entries, uploads = [], []
+    try:
+        for published in (published_raster, other):
+            key, source = f"new-{published.key}", published.uri
+            if action == "update":
+                size = published.staged.stat().st_size
+                await _counted(session, published.dataset_id, size)
+                job_id = await _credited_upload(client, admin_auth_header, published)
+                uploads.append(job_id)
+                key, source = published.key, f"upload:{job_id}"
+                await _counted(session, published.dataset_id, size - 6)
+            entries.append(_entry(key, source, _resurveyed(published)))
+        if action == "create":
+            entries.append({**entries[0], "key": f"third-{published_raster.key}"})
+        request = ManifestApplyRequest.model_validate(_manifest(*entries, dry_run=True))
+        with (
+            patch("app.modules.quota.service.get_user_quota_usage", new=usage),
+            patch.object(session, "commit", new=fail_first_preview_commit),
+        ):
+            response = await manifest_service.apply_manifest(
+                session, request, owner, _http_request()
+            )
+        first, second = response.results[:2]
+        assert (first.action, first.message) == ("error", "Preview commit failed")
+        assert second.action == action, second
+        if action == "create":
+            assert response.results[2].action == "error"
+            assert "Dataset quota exceeded" in response.results[2].message
+        for job_id in uploads:
+            job = await _row(session, job_id)
+            assert (job.status, job.dataset_id) == ("pending", None)
+    finally:
+        for job_id in uploads:
+            await _delete_job(session, job_id)
+        await _cleanup(session, other)
 
 
 @pytest.mark.parametrize(

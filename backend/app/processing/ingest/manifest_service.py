@@ -1476,6 +1476,7 @@ async def _reserve_or_settle_entry(
         raise ManifestSourceError("Manifest dataset could not be classified")
 
     upload = prepared.upload
+    credited = None
     if upload and upload.credit is not None and update_dataset_id is not None:
         from app.modules.quota.service import check_replacement_quota
 
@@ -1488,28 +1489,27 @@ async def _reserve_or_settle_entry(
             owned_by=user.id,
             admitted=quota.bytes_admitted,
         )
-        if request.dry_run:
-            quota.reserve_replacement(upload.size_bytes, credited)
 
     if request.dry_run:
         note_more_visible(dataset, fields, existing_dataset)
         if classification == "create":
             await _preflight_quota(db, user, replaces=None, quota=quota)
+            await db.commit()
             quota.reserve(incoming_bytes=0, creates_dataset=True)
-            result = ManifestApplyEntryResult(
+            return ManifestApplyEntryResult(
                 dataset_key=dataset.key,
                 action="create",
                 message="Manifest dataset would be created.",
             )
-        else:
-            result = ManifestApplyEntryResult(
-                dataset_key=dataset.key,
-                action="update",
-                dataset_id=update_dataset_id,
-                message="Manifest dataset would be updated.",
-            )
         await db.commit()
-        return result
+        if upload and credited is not None:
+            quota.reserve_replacement(upload.size_bytes, credited)
+        return ManifestApplyEntryResult(
+            dataset_key=dataset.key,
+            action="update",
+            dataset_id=update_dataset_id,
+            message="Manifest dataset would be updated.",
+        )
 
     return await _reserve_entry(
         db,
