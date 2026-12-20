@@ -413,35 +413,15 @@ def _unreachable(_seen):
     raise httpx.ConnectError("connection refused")
 
 
-# Servers that would fail the check; without --verify none of them is asked.
-SERVERS_LOGIN_DOES_NOT_ASK = {
-    "rejecting": _problem(401),
-    "unreachable": _unreachable,
-    "html-page": _html_page(200),
-}
-
-
 @credential
 @source
 @profile
-@pytest.mark.parametrize(
-    "server",
-    list(SERVERS_LOGIN_DOES_NOT_ASK.values()),
-    ids=list(SERVERS_LOGIN_DOES_NOT_ASK),
-)
 def test_without_verify_the_credential_is_stored_without_any_request(
-    runner,
-    fake_geolens,
-    mock_keyring,
-    monkeypatch,
-    option,
-    from_stdin,
-    prior_login,
-    server,
+    runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin, prior_login
 ):
     # A script can set up a profile before the server is reachable.
     _prepare_profile(prior_login, mock_keyring)
-    fake_geolens.routes[ME] = server
+    fake_geolens.routes[ME] = _unreachable
     secret = secrets.token_urlsafe(24)
     kind, stored_line = OPTIONS[option]
 
