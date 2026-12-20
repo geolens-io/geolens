@@ -5,11 +5,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import stat
 import tempfile
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -57,16 +54,10 @@ _OAPIF_ITEMS_RE = re.compile(
 
 # Raster conversion scratch: a working directory per ingest, replace or VRT
 # build, and the copy `gdaladdo` adds overviews to, with the `.ovr` sidecar GDAL
-# may write beside it. Workspace exports also use a directory per job.
-# The writers import the prefixes and `tempfile` adds the rest.
+# may write beside it. The writers import the prefixes; `tempfile` adds the rest.
 RASTER_SCRATCH_PREFIX = "geolens_raster_scratch_"
 RASTER_COPY_PREFIX = "geolens_raster_copy_"
-WORKSPACE_SCRATCH_PREFIX = "geolens_workspace_scratch_"
 _TEMPFILE_RANDOM = "[a-z0-9_]{8}"
-_WORKSPACE_MARKER = ".geolens-workspace-scratch-v1"
-_WORKSPACE_DIR_RE = re.compile(
-    rf"{re.escape(WORKSPACE_SCRATCH_PREFIX)}{_TEMPFILE_RANDOM}"
-)
 _RASTER_SCRATCH_DIR_RE = re.compile(
     rf"{re.escape(RASTER_SCRATCH_PREFIX)}{_TEMPFILE_RANDOM}"
 )
@@ -103,136 +94,13 @@ def _tree_latest_mtime(directory: Path) -> float:
     return latest
 
 
-@contextmanager
-def workspace_scratch_lock(directory: Path) -> Iterator[int]:
-    """Exclude concurrent sweeps. A worker can hash objects for hours without
-    touching scratch, but a crash releases the directory lock immediately.
-    """
-    import fcntl
-
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if not os.path.samestat(directory.lstat(), os.fstat(fd)):
-            raise FileNotFoundError(directory)
-        yield fd
-    finally:
-        os.close(fd)
-
-
-def _workspace_marker(directory: Path) -> bytes:
-    return directory.name.encode("ascii") + b"\n"
-
-
-def _write_workspace_marker(directory: Path, fd: int) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    created = None
-    try:
-        with os.fdopen(
-            os.open(_WORKSPACE_MARKER, flags, 0o600, dir_fd=fd), "wb"
-        ) as marker:
-            created = os.fstat(marker.fileno())
-            marker.write(_workspace_marker(directory))
-            os.fchmod(marker.fileno(), 0o644)
-    except OSError:
-        # Backup cannot identify an unmarked private directory after a failed write.
-        with suppress(OSError):
-            if created is not None and os.path.samestat(
-                created, os.lstat(_WORKSPACE_MARKER, dir_fd=fd)
-            ):
-                os.unlink(_WORKSPACE_MARKER, dir_fd=fd)
-        with suppress(OSError):
-            if os.path.samestat(directory.lstat(), os.fstat(fd)):
-                directory.rmdir()
-        raise
-
-
-def _workspace_is_stale(fd: int, cutoff: float) -> bool:
-    def unreadable(error: OSError) -> None:
-        raise error
-
-    for _, dirs, files, parent in os.fwalk(dir_fd=fd, onerror=unreadable):
-        if os.fstat(parent).st_mtime >= cutoff:
-            return False
-        for name in dirs + files:
-            if os.lstat(name, dir_fd=parent).st_mtime >= cutoff:
-                return False
-    return True
-
-
-def _remove_workspace_scratch(
-    directory: Path, fd: int, *, cutoff: float | None = None
-) -> bool:
-    """Remove only the marked directory we locked, keeping the marker until last for retries."""
-    if not stat.S_ISREG(os.lstat(_WORKSPACE_MARKER, dir_fd=fd).st_mode):
-        return False
-    if cutoff is not None and not _workspace_is_stale(fd, cutoff):
-        return False
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    marker = os.open(_WORKSPACE_MARKER, flags, dir_fd=fd)
-    try:
-        expected = _workspace_marker(directory)
-        if (
-            not stat.S_ISREG(os.fstat(marker).st_mode)
-            or os.read(marker, len(expected) + 1) != expected
-        ):
-            return False
-    finally:
-        os.close(marker)
-    if not os.path.samestat(directory.lstat(), os.fstat(fd)):
-        return False
-    # A volume can cache the empty listing on the descriptor opened before
-    # the export wrote its files. Reopen the locked directory for enumeration.
-    fresh = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
-    try:
-        names = os.listdir(fresh)
-    finally:
-        os.close(fresh)
-    if _WORKSPACE_MARKER not in names:
-        return False
-    for name in names:
-        if name == _WORKSPACE_MARKER:
-            continue
-        if stat.S_ISDIR(os.lstat(name, dir_fd=fd).st_mode):
-            shutil.rmtree(name, dir_fd=fd)
-        else:
-            os.unlink(name, dir_fd=fd)
-    if not os.path.samestat(directory.lstat(), os.fstat(fd)):
-        return False
-    os.unlink(_WORKSPACE_MARKER, dir_fd=fd)
-    try:
-        directory.rmdir()
-    except OSError:
-        # A late file can leave the directory nonempty. Keep it eligible for retry.
-        _write_workspace_marker(directory, fd)
-        raise
-    return True
-
-
-@contextmanager
-def workspace_scratch(root: str | Path) -> Iterator[Path]:
-    """Yield a private package directory while holding its parent's sweep lock."""
-    directory = Path(tempfile.mkdtemp(prefix=WORKSPACE_SCRATCH_PREFIX, dir=root))
-    with workspace_scratch_lock(directory) as fd:
-        _write_workspace_marker(directory, fd)
-        try:
-            # Backup runs as another user. It can open the marker by name
-            # without listing this directory or entering the package tree.
-            os.fchmod(fd, 0o711)
-            os.mkdir("work", mode=0o700, dir_fd=fd)
-            if not os.path.samestat(directory.lstat(), os.fstat(fd)):
-                raise FileNotFoundError(directory)
-            yield directory / "work"
-        finally:
-            with suppress(OSError):
-                _remove_workspace_scratch(directory, fd)
-
-
 def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
-    """Reclaim stale raster and idle, unlocked workspace scratch.
+    """Remove raster scratch in ``root`` itself that nothing touched since ``cutoff``.
 
-    Only direct children of the staging root are working directories.
-    The same names deeper in the tree can belong to stored objects.
+    Only ``root``'s own entries are read, because that is the one place the
+    raster paths create scratch: the same name deeper in the tree belongs to
+    something else. A working directory goes as a whole, once the newest
+    mtime in its tree is past the cutoff.
     """
     try:
         entries = list(root.iterdir())
@@ -247,10 +115,6 @@ def _sweep_raster_scratch(root: Path, cutoff: float) -> int:
                 if entry.is_file() and entry.stat().st_mtime < cutoff:
                     entry.unlink(missing_ok=True)
                     removed += 1
-            elif _WORKSPACE_DIR_RE.fullmatch(entry.name):
-                if entry.is_dir() and entry.lstat().st_mtime < cutoff:
-                    with workspace_scratch_lock(entry) as fd:
-                        removed += _remove_workspace_scratch(entry, fd, cutoff=cutoff)
             elif _RASTER_SCRATCH_DIR_RE.fullmatch(entry.name):
                 if entry.is_dir() and _tree_latest_mtime(entry) < cutoff:
                     shutil.rmtree(entry, ignore_errors=True)
@@ -270,9 +134,11 @@ def sweep_orphaned_write_scratch(
 ) -> int:
     """Reclaim orphaned scratch under ``root``. Returns how many entries went.
 
-    Raster and workspace directories live directly under ``root``. The
-    recursive file sweep skips workspace trees, where the lock and marker
-    govern cleanup. A later pass retries locked or unreadable entries.
+    Covers every name in ``_STAGING_SCRATCH_RES`` at any depth, and raster
+    scratch in ``root`` itself. Aged by mtime since these never move and
+    carry no timestamp of their own; the periodic horizon ensures an
+    in-progress multi-GB write is never swept mid-write. Per-entry errors are
+    swallowed — an entry that won't stat/unlink is the next pass's problem.
     """
     if not root.is_dir():
         return 0
@@ -280,8 +146,6 @@ def sweep_orphaned_write_scratch(
     removed = _sweep_raster_scratch(root, cutoff)
     for entry in root.rglob("*"):
         if not _is_staging_scratch(entry.name):
-            continue
-        if _WORKSPACE_DIR_RE.fullmatch(entry.relative_to(root).parts[0]):
             continue
         try:
             if entry.is_file() and entry.stat().st_mtime < cutoff:

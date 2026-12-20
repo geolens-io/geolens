@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import os
@@ -80,13 +81,27 @@ async def test_a_deleted_object_fails_with_file_gone(files):
         )
 
 
-async def test_a_tileset_exported_twice_has_one_checksum(test_db_session, tmp_path):
+async def test_a_tileset_exported_twice_has_one_checksum(
+    test_db_session, tmp_path, monkeypatch
+):
     prefix = f"tilesets/{uuid.uuid4()}/attempt/"
     for name in ("tileset.json", "b/2.b3dm", "a/1.b3dm"):
         await _store(prefix + name, name.encode())
 
     scratch = tmp_path / "scratch"
     scratch.mkdir()
+    streams = []
+    real_open = zipfile.ZipFile.open
+
+    def open_member(archive, name, mode="r", *args, **kwargs):
+        if mode == "w":
+            streams.append(archive.fp)
+            assert not list(scratch.iterdir())
+            info = os.fstat(archive.fp.fileno())
+            assert info.st_dev == scratch.stat().st_dev and info.st_nlink == 0
+        return real_open(archive, name, mode, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", open_member)
     paths = []
     for _ in range(2):
         files = Files(uuid.uuid4(), scratch, AsyncMock())
@@ -94,13 +109,35 @@ async def test_a_tileset_exported_twice_has_one_checksum(test_db_session, tmp_pa
         [entry] = files.entries.values()
         data = await _read(entry.storage_key)
         assert entry.storage_key.startswith(export_prefix(files.export_id))
+        assert entry.sha256 == hashlib.sha256(data).hexdigest()
+        assert entry.size == len(data)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             assert archive.namelist() == ["a/1.b3dm", "b/2.b3dm", "tileset.json"]
             infos = archive.infolist()
             assert {i.date_time for i in infos} == {(1980, 1, 1, 0, 0, 0)}
             assert {i.compress_type for i in infos} == {zipfile.ZIP_STORED}
     assert paths[0] == paths[1]
+    assert streams and all(stream.closed for stream in streams)
     assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [OSError, asyncio.CancelledError])
+async def test_tileset_upload_failure_closes_the_archive(files, monkeypatch, error):
+    entry = f"tilesets/{uuid.uuid4()}/attempt/tileset.json"
+    await _store(entry, b"{}")
+    streams = []
+
+    async def fail_upload(key, source):
+        streams.append(source)
+        assert source.tell() == 0 and source.read(2) == b"PK"
+        assert os.fstat(source.fileno()).st_nlink == 0
+        raise error
+
+    monkeypatch.setattr(get_storage(), "put", fail_upload)
+    with pytest.raises(error):
+        await files.tileset(entry)
+    assert len(streams) == 1 and streams[0].closed
+    assert files.entries == {}
 
 
 async def test_an_owed_archive_is_pending_and_nothing_is_listed(files, monkeypatch):

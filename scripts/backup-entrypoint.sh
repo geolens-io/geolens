@@ -458,13 +458,9 @@ backup_staging() {
     # extract it.
     # Feed tar individual entries so it cannot discover new files under a
     # directory after filtering. A partial listing is fatal even if tar succeeds.
-    # The backup UID can open a marker by name but cannot list a worker
-    # directory. Print each candidate before pruning, then walk only lookalikes.
-    local i workspace=./geolens_workspace_scratch_
-    for ((i = 0; i < 8; i++)); do workspace+='[a-z0-9_]'; done
-    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0 -path "$workspace" -prune) | \
+    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0) | \
         PGHOST="${POSTGRES_HOST:-}" PGUSER="${POSTGRES_USER:-}" PGDATABASE="${POSTGRES_DB:-}" python3 -c '
-import fnmatch, os, re, sqlite3, stat, subprocess, sys
+import re, sqlite3, subprocess, sys
 
 def entries():
     pending = b""
@@ -473,39 +469,6 @@ def entries():
         yield from paths
     if pending:
         sys.exit("Incomplete staging file name")
-
-def scratch(root):
-    marker = root + b"/.geolens-workspace-scratch-v1"
-    try:
-        if not stat.S_ISREG(os.lstat(marker).st_mode):
-            return False
-        with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-            return f.read(len(root) + 2) == root + b"\n"
-    except FileNotFoundError:
-        return False
-
-def descendants(children):
-    for child in children:
-        yield child.path
-        if child.is_dir(follow_symlinks=False):
-            with os.scandir(child.path) as nested:
-                yield from descendants(nested)
-
-def candidate_entries(entry):
-    # A worker can remove its directory while the find output is buffered.
-    # Once opened, any failure to list the contents must fail the archive.
-    try:
-        if not stat.S_ISDIR(os.lstat(entry).st_mode):
-            yield entry
-            return
-        if scratch(entry[2:]):
-            return
-        children = os.scandir(entry)
-    except FileNotFoundError:
-        return
-    with children:
-        yield entry
-        yield from descendants(children)
 
 def workspace_index(inventory):
     if not inventory:
@@ -532,11 +495,7 @@ package = re.compile(
 )
 
 def filtered(db):
-    candidate = re.compile(fnmatch.translate(sys.argv[3]).encode("ascii"))
     for entry in entries():
-        if candidate.match(entry):
-            yield from candidate_entries(entry)
-            continue
         path = entry[2:]
         match = db is not None and package.fullmatch(path)
         if match and not db.execute("SELECT 1 FROM ready WHERE path=?", (path,)).fetchone():
@@ -559,15 +518,14 @@ def filtered(db):
     for (entry,) in db.execute("SELECT path FROM pending"):
         yield entry
 
-db = workspace_index(sys.argv[2])
-os.chdir(sys.argv[1])
+db = workspace_index(sys.argv[1])
 empty = True
 for path in filtered(db):
     sys.stdout.buffer.write(path + b"\0")
     empty = False
 if empty:
     sys.exit(3)
-' "$STAGING_DIR" "${3:-}" "$workspace" | tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - || {
+' "${3:-}" | tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - || {
         local -a status=("${PIPESTATUS[@]}")
         tar_rc="${status[2]}"
         if [ "${status[0]}" -ne 0 ]; then

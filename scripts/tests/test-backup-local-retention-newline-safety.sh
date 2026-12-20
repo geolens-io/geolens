@@ -160,82 +160,27 @@ REMAINING="$(find "$DIR" -maxdepth 1 -type f -print0 | grep -zc . || true)"
     && check "exactly one file was pruned this cycle (veryold only; 3 of 4 remain)" "ok" \
     || check "exactly one file was pruned this cycle — ${REMAINING} of 4 remain" "fail"
 
-# A directory name alone cannot identify worker files in old archives.
+# A workspace-like name and matching file cannot identify disposable data.
 # shellcheck source=/dev/null
 . "$HARNESS"
-DAILY_DIR="$DIR"
 STAGING_DIR="$WORKDIR/staging"
-scratch=geolens_workspace_scratch_a1b2c3_d
-mkdir -p "$STAGING_DIR/$scratch"
+name=geolens_workspace_scratch_a1b2c3_d
 marker=.geolens-workspace-scratch-v1
-printf temporary > "$STAGING_DIR/$scratch/data.parquet"
-COPYFILE_DISABLE=1 tar czf "$DAILY_DIR/legacy.tar.gz" -C "$STAGING_DIR" .
-if [ "$(verify_staging_files "$DAILY_DIR/legacy.tar.gz")" = durable ]; then
-    check "unmarked historical contents count as durable" ok
-else
-    check "legacy operator files counted as scratch" fail
-fi
-printf '%s\n' "$scratch" > "$STAGING_DIR/$scratch/$marker"
-archive="$(backup_staging 20260102_000000)"
-[ -z "$archive" ] \
-    && check "workspace scratch alone produces no archive" ok \
-    || check "workspace scratch alone produced an archive" fail
-
-nested=$'uploaded\nobjects'/"$scratch"
+nested="$name/"$'nested\nfolder'
 mkdir -p "$STAGING_DIR/$nested" "$WORKDIR/restored"
+printf '%s\n' "$name" > "$STAGING_DIR/$name/$marker"
 printf durable > "$STAGING_DIR/$nested/data.parquet"
-printf '%s\n' "$scratch" > "$STAGING_DIR/$nested/$marker"
-archive="$(backup_staging 20260103_000000)"
-tar xzf "$archive" -C "$WORKDIR/restored"
-[ ! -e "$WORKDIR/restored/$scratch" ] \
-    && check "mixed archive omits root workspace scratch" ok \
-    || check "mixed archive contains root workspace scratch" fail
-[ "$(verify_staging_files "$archive")" = durable ] \
-    && cmp -s "$WORKDIR/restored/$nested/data.parquet" "$STAGING_DIR/$nested/data.parquet" \
-    && check "nested upload survives and counts as durable" ok \
-    || check "nested upload missing or counted as scratch" fail
-
-# Preserve unmarked operator directories and lookalike markers.
-for id in unmarked symlink1 badbytes wrongdir; do
-    name="geolens_workspace_scratch_$id"
-    mkdir "$STAGING_DIR/$name"
-    printf durable > "$STAGING_DIR/$name/data.parquet"
-    case "$id" in
-        unmarked)
-            subdir="$name/"$'nested\nfolder'
-            mkdir "$STAGING_DIR/$subdir"
-            printf kept > "$STAGING_DIR/$subdir/data.parquet"
-            ln -s .. "$STAGING_DIR/$subdir/parent" ;;
-        symlink1)
-            printf '%s\n' "$name" > "$WORKDIR/target"
-            ln -s "$WORKDIR/target" "$STAGING_DIR/$name/$marker" ;;
-        badbytes) printf '%s\n\0' "$name" > "$STAGING_DIR/$name/$marker" ;;
-        wrongdir) printf '%s\n' "$scratch" > "$STAGING_DIR/$name/$marker" ;;
-    esac
-done
-# A regular file can have the exact scratch basename.
-upload=geolens_workspace_scratch_abcd1234
-printf upload > "$STAGING_DIR/$upload"
-archive="$(backup_staging 20260104_000000)"
-mkdir "$WORKDIR/operator"
-tar xzf "$archive" -C "$WORKDIR/operator"
-if [ -L "$WORKDIR/operator/$subdir/parent" ] && \
-    cmp -s "$WORKDIR/operator/$subdir/data.parquet" "$STAGING_DIR/$subdir/data.parquet"; then
-    check "operator directory preserves nested files and symlinks" ok
+ln -s .. "$STAGING_DIR/$nested/parent"
+archive="$(DAILY_DIR="$DIR" backup_staging 20260103_000000)"
+if [ -n "$archive" ] && [ "$(verify_staging_files "$archive")" = durable ] && \
+    tar xzf "$archive" -C "$WORKDIR/restored" && \
+    [ -L "$WORKDIR/restored/$nested/parent" ] && \
+    cmp -s "$WORKDIR/restored/$nested/data.parquet" "$STAGING_DIR/$nested/data.parquet" && \
+    cmp -s "$WORKDIR/restored/$name/$marker" "$STAGING_DIR/$name/$marker"; then
+    check "operator files and symlinks survive and count as durable" ok
 else
-    check "operator directory lost nested files or symlinks" fail
+    check "operator files lost or counted as disposable" fail
 fi
-for id in unmarked symlink1 badbytes wrongdir; do
-    name="geolens_workspace_scratch_$id"
-    if [ "$(tar xOzf "$archive" "./$name/data.parquet" 2>/dev/null)" = durable ]; then
-        check "$id directory survives" ok
-    else
-        check "$id directory missing" fail
-    fi
-done
-[ "$(tar xOzf "$archive" "./$upload")" = upload ] \
-    && check "root file with a scratch basename survives" ok \
-    || check "root file with a scratch basename missing" fail
 
 printf "\n%d passed, %d failed\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

@@ -10,9 +10,11 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import os
 import uuid
 import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pyarrow.parquet as pq
@@ -268,13 +270,29 @@ async def audit_actions(session, export_id) -> list[str]:
     )
 
 
-async def test_a_story_alone_exports_a_package_that_checks(world, test_db_session):
+async def test_a_story_alone_exports_a_package_that_checks(
+    world, test_db_session, monkeypatch
+):
     admin, made = world
     dataset, map_, story = await small_workspace(test_db_session, admin, made)
     dataset_id, map_id, story_id = dataset.id, map_.id, story.id
     ids = await queue(test_db_session, admin, [story_id])
+    staging = Path(export_jobs.settings.upload_staging_dir)
+    contents = set(staging.iterdir())
+    real_writer = pq.ParquetWriter
+    streams = []
 
+    def open_writer(target, *args, **kwargs):
+        writer = real_writer(target, *args, **kwargs)
+        streams.append(target)
+        assert set(staging.iterdir()) == contents
+        info = os.fstat(target.fileno())
+        assert info.st_dev == staging.stat().st_dev and info.st_nlink == 0
+        return writer
+
+    monkeypatch.setattr(pq, "ParquetWriter", open_writer)
     await run(ids)
+    assert len(streams) == 1 and streams[0].closed
 
     export = await state(test_db_session, ids[0])
     assert (export.status, export.error_code) == ("ready", None)
@@ -290,7 +308,11 @@ async def test_a_story_alone_exports_a_package_that_checks(world, test_db_sessio
         f"data/{dataset_id}.parquet",
         "report.json",
     }
-    table = pq.read_table(io.BytesIO(files[f"data/{dataset_id}.parquet"]))
+    path = f"data/{dataset_id}.parquet"
+    entry = next(e for e in manifest.files if e.path == path)
+    assert entry.sha256 == hashlib.sha256(files[path]).hexdigest()
+    assert entry.size == len(files[path])
+    table = pq.read_table(io.BytesIO(files[path]))
     assert table.column("gid").to_pylist() == [1, 2, 3]
     assert table.column("name").to_pylist() == ["row 1", "row 2", "row 3"]
     obj = objects[f"objects/datasets/{dataset_id}.json"]
@@ -920,7 +942,7 @@ async def test_a_cancelled_task_leaves_failed_and_nothing_stored(
     calls: list = []
 
     async def shut_down_on_the_second(snapshot_id, plan, checker, path):
-        calls.append(plan.dataset_id)
+        calls.append(path)
         if len(calls) == 2:
             raise asyncio.CancelledError
         return await real(snapshot_id, plan, checker, path)
@@ -929,6 +951,7 @@ async def test_a_cancelled_task_leaves_failed_and_nothing_stored(
 
     with pytest.raises(asyncio.CancelledError):
         await run(ids)
+    assert len(calls) == 2 and all(stream.closed for stream in calls)
 
     export = await state(test_db_session, ids[0])
     assert (export.status, export.error_code) == ("failed", "export_failed")

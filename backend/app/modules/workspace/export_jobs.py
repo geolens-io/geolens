@@ -13,6 +13,7 @@ it through ``task_app.import_paths``.
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
@@ -30,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var, tenant_task
 from app.core.failure_reason import FixedReason
-from app.core.runtime.staging import workspace_scratch
 from app.modules.audit.service import audit_emit_required
 from app.modules.workspace import package as pkg
 from app.modules.workspace.access import transfer_roles
@@ -166,8 +166,7 @@ async def run_workspace_export(export_id: str, job_id: str, attempt_id: str) -> 
                 return
             failure: ExportFailed | None = None
             try:
-                with workspace_scratch(settings.upload_staging_dir) as scratch:
-                    await _run(session, ids, scratch)
+                await _run(session, ids)
             except ExportFailed as exc:
                 failure = exc
             except _Stopped:
@@ -396,7 +395,7 @@ async def _start(
     return True
 
 
-async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
+async def _run(session: AsyncSession, ids: _Ids) -> None:
     from app.core.db import async_session
 
     inputs = await _queued(session, ids)
@@ -419,7 +418,11 @@ async def _run(session: AsyncSession, ids: _Ids, scratch: Path) -> None:
         async with async_session() as setup:
             instance_id = await ensure_instance_id(setup)
             await setup.commit()
-        files = Files(ids.export, scratch, partial(_still_ours, session, ids))
+        files = Files(
+            ids.export,
+            Path(settings.upload_staging_dir),
+            partial(_still_ours, session, ids),
+        )
         report = Report()
         fixed_lines(report, include_originals=include_originals)
         catalog, tables, relationships = await _export(
@@ -469,7 +472,6 @@ async def _export(
             plans,
             files,
             report,
-            files.scratch,
         )
         relationships = await _relationships(
             files.checkpoint, snapshot_id, checker, catalog, plans, tables, report
@@ -519,31 +521,33 @@ async def _write_tables(
     plans: dict[Any, TablePlan],
     files: Files,
     report: Report,
-    scratch: Path,
 ) -> dict[Any, dict]:
     tables: dict[Any, dict] = {}
     for dataset_id, plan in plans.items():
         await checkpoint()
         _within_file_limit(catalog, len(files.entries))
         name = repr(plan.title)
-        path = scratch / f"{dataset_id}.parquet"
-        try:
-            result = await export_table(snapshot_id, plan, checker, path)
-        except TableChanged as exc:
-            code = "table_missing" if exc.missing else "table_changed"
-            raise ExportFailed(code, name=name) from None
-        except MixedSrid:
-            raise ExportFailed("mixed_srid", name=name) from None
-        except ValueChanged as exc:
-            raise ExportFailed(
-                "value_changed", name=name, column=repr(exc.column)
-            ) from None
-        except SnapshotGone:
-            raise ExportFailed("export_failed") from None
-        report.entries += result.report
-        await files.write_local(
-            path, path=f"data/{dataset_id}.parquet", role="features", rows=result.rows
-        )
+        with tempfile.TemporaryFile(dir=files.scratch) as local:
+            try:
+                result = await export_table(snapshot_id, plan, checker, local)
+            except TableChanged as exc:
+                code = "table_missing" if exc.missing else "table_changed"
+                raise ExportFailed(code, name=name) from None
+            except MixedSrid:
+                raise ExportFailed("mixed_srid", name=name) from None
+            except ValueChanged as exc:
+                raise ExportFailed(
+                    "value_changed", name=name, column=repr(exc.column)
+                ) from None
+            except SnapshotGone:
+                raise ExportFailed("export_failed") from None
+            report.entries += result.report
+            await files.write_local(
+                local,
+                path=f"data/{dataset_id}.parquet",
+                role="features",
+                rows=result.rows,
+            )
         tables[dataset_id] = result.table
     return tables
 

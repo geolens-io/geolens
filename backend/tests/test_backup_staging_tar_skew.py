@@ -278,54 +278,25 @@ def _archive_staging(tmp_path: Path) -> subprocess.CompletedProcess:
     )
 
 
-def test_worker_removes_scratch_while_listing_is_buffered(tmp_path: Path):
-    staging = tmp_path / "staging"
-    envelope = staging / "geolens_workspace_scratch_abcdefgh"
-    envelope.mkdir(parents=True)
-    marker = envelope / ".geolens-workspace-scratch-v1"
-    marker.write_text(envelope.name + "\n")
-    (staging / "durable").write_bytes(b"saved")
-    # Keep the output pipe open until cleanup completes, so the short
-    # listing reaches the reader only after the worker directory is gone.
-    listing = tmp_path / "find"
-    listing.write_text(
-        "#!/bin/sh\n"
-        "set -eu\n"
-        '/usr/bin/find "$@"\n'
-        f"unlink {envelope.name}/{marker.name}\n"
-        f"rmdir {envelope.name}\n"
-    )
-    listing.chmod(0o755)
+def test_operator_directory_is_archived_or_fails_if_unreadable(tmp_path: Path):
+    directory = tmp_path / "staging" / "geolens_workspace_scratch_abcdefgh"
+    work = directory / "work"
+    work.mkdir(parents=True)
+    (work / "data.parquet").write_bytes(b"operator rows")
+    marker = directory / ".geolens-workspace-scratch-v1"
+    marker.write_text(directory.name + "\n")
+
+    directory.chmod(0o111)
+    try:
+        if not os.access(directory, os.R_OK):
+            assert _archive_staging(tmp_path).returncode != 0
+            assert not (tmp_path / "staging-20260728_000000.tar.gz").exists()
+    finally:
+        directory.chmod(0o700)
+
     result = _archive_staging(tmp_path)
-    assert not envelope.exists()
     assert result.returncode == 0, result.stderr
     with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
-        assert tar.getnames() == ["./durable"]
-        assert tar.extractfile("./durable").read() == b"saved"
-
-
-def test_unlistable_scratch_is_pruned_only_with_valid_marker(tmp_path: Path):
-    staging = tmp_path / "staging"
-    envelope = staging / "geolens_workspace_scratch_abcdefgh"
-    work = envelope / "work"
-    work.mkdir(parents=True)
-    (work / "data.parquet").write_bytes(b"temporary")
-    marker = envelope / ".geolens-workspace-scratch-v1"
-    marker.write_text(envelope.name + "\n")
-    marker.chmod(0o644)
-    (staging / "durable").touch()
-
-    # Give the owner the access a separate backup UID sees on 0711/0700.
-    envelope.chmod(0o111)
-    work.chmod(0)
-    try:
-        result = _archive_staging(tmp_path)
-        assert result.returncode == 0, result.stderr
-        with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
-            assert tar.getnames() == ["./durable"]
-        if not os.access(envelope, os.R_OK):
-            marker.write_text("wrong\n")
-            assert _archive_staging(tmp_path).returncode != 0
-    finally:
-        envelope.chmod(0o700)
-        work.chmod(0o700)
+        prefix = f"./{directory.name}/"
+        assert tar.extractfile(prefix + marker.name).read() == marker.read_bytes()
+        assert tar.extractfile(prefix + "work/data.parquet").read() == b"operator rows"

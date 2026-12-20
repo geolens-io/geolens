@@ -8,6 +8,7 @@ writer takes the schema as given and raises instead.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import BinaryIO
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -67,7 +68,12 @@ def _encode(
 
 
 async def write_rows(
-    db: AsyncSession, sql: str, schema: pa.Schema, path: Path, *, geometry: str | None
+    db: AsyncSession,
+    sql: str,
+    schema: pa.Schema,
+    path: Path | BinaryIO,
+    *,
+    geometry: str | None,
 ) -> int:
     """Stream ``sql`` into one Parquet file with exactly ``schema`` and return its row count.
 

@@ -11,7 +11,7 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pyarrow as pa
 import structlog
@@ -234,9 +234,9 @@ def _projjson(epsg: object) -> dict | None:
 
 
 async def export_table(
-    snapshot_id: str, plan: TablePlan, checker: AsyncSession, path: Path
+    snapshot_id: str, plan: TablePlan, checker: AsyncSession, path: Path | BinaryIO
 ) -> TableResult:
-    """Write ``plan``'s rows as they were at the snapshot to ``path``.
+    """Write ``plan``'s rows as they were at the snapshot to a path or open binary stream.
 
     Raises ``TableChanged`` when the table differs from the snapshot or is
     gone, ``MixedSrid`` and ``ValueChanged`` for values the package can't
@@ -422,7 +422,7 @@ async def _view_needs_renumbering(reader: AsyncSession, schema: str, name: str) 
 
 
 async def _read(
-    reader: AsyncSession, plan: TablePlan, schema: str, name: str, path: Path
+    reader: AsyncSession, plan: TablePlan, schema: str, name: str, path: Path | BinaryIO
 ) -> TableResult:
     table = qualified_name(schema, name)
     report: list[dict[str, Any]] = []

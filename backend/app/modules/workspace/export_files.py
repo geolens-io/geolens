@@ -9,7 +9,6 @@ is one entry, so a COG identical to a requested original has both roles.
 from __future__ import annotations
 
 import hashlib
-import os
 import tempfile
 import uuid
 import zipfile
@@ -17,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from app.core.async_io import run_in_thread_draining
 from app.platform.storage.provider import get_storage
@@ -69,19 +68,15 @@ def export_prefix(export_id: uuid.UUID) -> str:
     return f"workspace/exports/{export_id}/"
 
 
-def _sha256_file(path: Path) -> tuple[str, int]:
+def _sha256_file(source: BinaryIO) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
-    with open(path, "rb") as source:
-        while chunk := source.read(_CHUNK):
-            digest.update(chunk)
-            size += len(chunk)
+    source.seek(0)
+    while chunk := source.read(_CHUNK):
+        digest.update(chunk)
+        size += len(chunk)
+    source.seek(0)
     return digest.hexdigest(), size
-
-
-async def _put_file(key: str, path: Path) -> None:
-    with open(path, "rb") as source:
-        await get_storage().put(resolve_current_storage_key(key), source)
 
 
 @dataclass
@@ -113,21 +108,18 @@ class Files:
         return file
 
     async def write_local(
-        self, local: Path, *, path: str | None, role: str, rows: int | None = None
+        self, local: BinaryIO, *, path: str | None, role: str, rows: int | None = None
     ) -> PackageFile:
-        """Store a scratch file and delete it; ``path`` None names it by content."""
-        try:
-            await self.checkpoint()
-            sha256, size = await run_in_thread_draining(_sha256_file, local)
-            path = path or f"files/{sha256}"
-            if path not in self.entries:
-                key = export_prefix(self.export_id) + path
-                await _put_file(key, local)
-                self._add(PackageFile(path, {role}, size, sha256, key, rows))
-            else:
-                self.entries[path].roles.add(role)
-        finally:
-            local.unlink(missing_ok=True)
+        """Store an open scratch file, naming it by content when no path is supplied."""
+        await self.checkpoint()
+        sha256, size = await run_in_thread_draining(_sha256_file, local)
+        path = path or f"files/{sha256}"
+        if path not in self.entries:
+            key = export_prefix(self.export_id) + path
+            await get_storage().put(resolve_current_storage_key(key), local)
+            self._add(PackageFile(path, {role}, size, sha256, key, rows))
+        else:
+            self.entries[path].roles.add(role)
         return self.entries[path]
 
     async def reference(self, key: str, *, role: str, sha256: str | None = None) -> str:
@@ -163,10 +155,7 @@ class Files:
             names += [entry.key for entry in page]
         if physical_entry not in names:
             raise FileGone
-        fd, name = tempfile.mkstemp(dir=self.scratch, suffix=".zip")
-        os.close(fd)
-        local = Path(name)
-        try:
+        with tempfile.TemporaryFile(dir=self.scratch) as local:
             with zipfile.ZipFile(local, "w", zipfile.ZIP_STORED) as archive:
                 for key in sorted(names):
                     await self.checkpoint()
@@ -178,10 +167,7 @@ class Files:
                                 member.write(chunk)
                         except FileNotFoundError:
                             raise FileGone from None
-        except BaseException:
-            local.unlink(missing_ok=True)
-            raise
-        return (await self.write_local(local, path=None, role="tileset")).path
+            return (await self.write_local(local, path=None, role="tileset")).path
 
 
 async def _hash_object(physical: str) -> tuple[str, int]:
