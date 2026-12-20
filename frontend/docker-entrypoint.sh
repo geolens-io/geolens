@@ -40,8 +40,9 @@ runtime_url() {
     _amp="&"
     case "$_auth" in *"&"*) _amp="" ;; esac
   fi
+  # busybox ash matches a "" pattern when the value starts with invalid UTF-8.
+  if [ -z "$_value" ]; then return 0; fi
   case "$_value" in
-    "") return 0 ;;
     *[!]A-Za-z0-9:/._~%@${_sub}${_amp}[-]*) ;;
     # A browser refuses an empty host, as in https:/// or https://u@:8443.
     [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*)
