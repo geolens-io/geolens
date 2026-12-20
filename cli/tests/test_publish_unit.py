@@ -2588,3 +2588,54 @@ class TestPublishExtrasCli:
             "hydro,dem",
             "Terrain",
         )
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_unreadable_503_commit_reply_keeps_sanitized_network_error(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    sample_geojson,
+    patch_sdk_for_publish,
+    json_mode,
+):
+    import httpx
+
+    from geolens.api.datasets import commit_import_ingest_commit_job_id_post as commit_endpoint
+    from geolens_cli._sdk_helpers import EXIT_NETWORK
+    from geolens_cli.main import app
+
+    real_sync_detailed = commit_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        503, content=b"<html><body>unreadable</body></html>"
+                    )
+                ),
+            )
+
+    def commit(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login("https://x.example.com", mock_keyring)
+    patch_sdk_for_publish(
+        upload=_ok_upload(), preview=_ok_preview(), commit=_ok_commit()
+    )
+    monkeypatch.setattr(commit_endpoint, "sync_detailed", commit)
+
+    args = ["--json"] if json_mode else []
+    result = runner.invoke(app, [*args, "publish", str(sample_geojson)])
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "Server response could not be read" in result.output
+    assert "<html>" not in result.output
+    assert "Traceback" not in result.output
+    if json_mode:
+        payload = json.loads(result.stderr)
+        assert payload == {"ok": False, "error": "Server response could not be read"}

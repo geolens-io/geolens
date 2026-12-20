@@ -201,6 +201,7 @@ def run_materialize(client: Any, dataset_id: str, request: Any) -> Any:
             dataset_id=dataset_id,
             client=client,
             body=request,
+            reraise_parse_errors=True,
         )
     return unwrap(resp, expected=200)
 

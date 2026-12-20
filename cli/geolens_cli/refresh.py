@@ -155,6 +155,7 @@ def start_refresh(
     credential_kind: str | None = None,
     credential_provenance: str | None = None,
     on_reauthenticated: Callable[[Any], None] | None = None,
+    reraise_parse_errors: bool = False,
 ) -> Any:
     """Dispatch a refresh through the generated SDK.
 
@@ -185,10 +186,15 @@ def start_refresh(
             credential_kind=credential_kind,
             credential_provenance=credential_provenance,
             on_reauthenticated=on_reauthenticated,
+            reraise_parse_errors=reraise_parse_errors,
             **kwargs,
         )
     else:
-        response = call_sdk(refresh_endpoint.sync_detailed, **kwargs)
+        response = call_sdk(
+            refresh_endpoint.sync_detailed,
+            reraise_parse_errors=reraise_parse_errors,
+            **kwargs,
+        )
     if int(response.status_code) != REFRESH_ACCEPTED_STATUS:
         raise _refresh_request_error(response, token=token)
     return unwrap(response, expected=REFRESH_ACCEPTED_STATUS)

@@ -2084,3 +2084,64 @@ class TestCodedFailureReasonsRenderAsSentences:
         assert json.loads(result.output)["error_message"] == (
             FAILURE_REASON_MESSAGES[INTERNAL_FAILURE_REASON]
         )
+
+
+@pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_refresh_202_keeps_dataset_id(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    wait_flag,
+):
+    import httpx
+
+    from geolens.api.datasets_refresh import (
+        refresh_dataset_datasets_dataset_id_refresh_post as refresh_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = refresh_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        202, content=b"<!DOCTYPE html><html>unreadable</html>"
+                    )
+                ),
+            )
+
+    def start(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login(mock_keyring)
+    monkeypatch.setattr(refresh_endpoint, "sync_detailed", start)
+
+    args = (["--json"] if json_mode else []) + [
+        "refresh",
+        str(DATASET_ID),
+        wait_flag,
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "Traceback" not in result.output
+    assert "<html>" not in result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["dataset_id"] == str(DATASET_ID)
+        assert payload["job_id"] is None
+        assert payload["run_id"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["error_message"] == "Server response could not be read."
+    else:
+        assert str(DATASET_ID) in result.output
+        assert "Check whether the refresh started before resubmitting" in result.output

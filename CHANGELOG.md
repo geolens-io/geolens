@@ -220,9 +220,13 @@ and releases use semantic versioning.
   accepted job id visible in text and JSON when a status poll or its follow-up
   read cannot be read. `apply --wait` keeps its accepted report and exit 5.
   An unreadable reply to a publish commit accepted with 202 keeps the upload
-  job id in text and JSON and exits 5, and an unreadable history reply during
-  `refresh --wait` or `replace --wait` keeps the accepted job or run id the
-  same way instead of a retryable exit 4. An empty `--token` or `--api-key`
+  job id in text and JSON and exits 5. So do the initial `replace` and
+  `refresh` 202 replies and the `analysis materialize` 200 reply, keeping any
+  known dataset or job id and telling you to check the job before
+  resubmitting. An unreadable history reply during `refresh --wait` or
+  `replace --wait` keeps the accepted job or run id the same way instead of a
+  retryable exit 4, and other unreadable commit replies keep the sanitized
+  exit 4. An empty `--token` or `--api-key`
   exits 2 instead of prompting.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any

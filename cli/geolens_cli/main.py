@@ -1462,11 +1462,11 @@ def publish(
                 reraise_parse_errors=True,
             )
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            if not (
-                is_response_parse_error(exc)
-                and response_parse_error_status(exc) == _publish.COMMIT_OK_STATUS
-            ):
+            if not is_response_parse_error(exc):
                 raise
+            if response_parse_error_status(exc) != _publish.COMMIT_OK_STATUS:
+                state.output.error("Server response could not be read")
+                raise typer.Exit(EXIT_NETWORK) from None
             commit_unreadable = True
             commit = None
         else:
@@ -1833,10 +1833,35 @@ def refresh(
             credential_kind=sdk.credential_kind,
             credential_provenance=sdk.credential_provenance,
             on_reauthenticated=replace_client,
+            reraise_parse_errors=True,
         )
     except _refresh.RefreshRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not is_response_parse_error(exc):
+            raise
+        if response_parse_error_status(exc) != _refresh.REFRESH_ACCEPTED_STATUS:
+            state.output.error("Server response could not be read")
+            raise typer.Exit(EXIT_NETWORK) from None
+        payload = {
+            "run_id": None,
+            "job_id": None,
+            "dataset_id": str(dataset_uuid),
+            "origin_kind": None,
+            "trigger": None,
+            "status": "unreadable",
+            "error_message": "Server response could not be read.",
+            "stopped_because": "unreadable_reply",
+        }
+        if state.json_mode:
+            state.output.json(payload)
+        else:
+            state.output.error(
+                f"Refresh reply could not be read for dataset {dataset_uuid}. "
+                "Check whether the refresh started before resubmitting."
+            )
+        raise typer.Exit(EXIT_SERVER) from None
 
     poll = None
     if wait:
@@ -1980,6 +2005,7 @@ def replace(
         reupload_preview_datasets_dataset_id_reupload_job_id_preview_post as _rpreview,
     )
 
+    commit_unreadable = False
     try:
         # Stage 0: fetch the dataset so origin and record_type gate the flow before
         # any upload request reaches the server.
@@ -2078,11 +2104,20 @@ def replace(
                 expected_origin_kind=expected_origin_kind,
                 review_fingerprint=review_fingerprint,
             ),
+            reraise_parse_errors=True,
         )
         commit = _replace.unwrap_or_raise(commit_resp, expected=_replace.COMMIT_OK_STATUS)
     except _replace.ReplaceRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not is_response_parse_error(exc):
+            raise
+        if response_parse_error_status(exc) != _replace.COMMIT_OK_STATUS:
+            state.output.error("Server response could not be read")
+            raise typer.Exit(EXIT_NETWORK) from None
+        commit_unreadable = True
+        commit = None
 
     payload: dict[str, Any] = {
         "job_id": str(job_id),
@@ -2090,6 +2125,19 @@ def replace(
         "preview": summary,
         "status": getattr(commit, "status", None),
     }
+
+    if commit_unreadable:
+        payload["status"] = "unreadable"
+        payload["stopped_because"] = "unreadable_reply"
+        payload["error_message"] = "Server response could not be read."
+        if state.json_mode:
+            state.output.json(payload)
+        else:
+            state.output.error(
+                f"Replace reply could not be read for dataset {dataset_uuid} "
+                f"(job {job_id}). Check its status before resubmitting."
+            )
+        raise typer.Exit(EXIT_SERVER)
 
     if not wait:
         if state.json_mode:
@@ -2418,7 +2466,32 @@ def analysis_materialize(
         state.output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from exc
 
-    response = _analysis.run_materialize(sdk.client, dataset_id, request)
+    try:
+        response = _analysis.run_materialize(sdk.client, dataset_id, request)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not is_response_parse_error(exc):
+            raise
+        if response_parse_error_status(exc) != 200:
+            state.output.error("Server response could not be read")
+            raise typer.Exit(EXIT_NETWORK) from None
+        if state.output.json_mode:
+            state.output.json(
+                {
+                    "job_id": "",
+                    "dataset_id": None,
+                    "url": None,
+                    "status": "unreadable",
+                    "stopped_because": "unreadable_reply",
+                    "source_dataset_id": dataset_id,
+                    "error_message": "Server response could not be read.",
+                }
+            )
+        else:
+            state.output.error(
+                f"Analysis materialize reply could not be read for dataset {dataset_id}. "
+                "Check whether the job started before resubmitting."
+            )
+        raise typer.Exit(EXIT_SERVER) from None
     job_id = str(getattr(response, "job_id", "") or "")
 
     if not wait:

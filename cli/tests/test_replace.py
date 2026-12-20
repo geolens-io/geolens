@@ -1692,3 +1692,70 @@ class TestReplaceRendersServerStringsLiterally:
 
         assert result.exit_code == 1, result.output
         assert "Upgrade" in result.output
+
+
+@pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_replace_202_keeps_job_and_dataset(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    sample_geojson,
+    json_mode,
+    wait_flag,
+):
+    import httpx
+
+    from geolens.api.datasets_reupload import (
+        reupload_commit_datasets_dataset_id_reupload_job_id_commit_post as commit_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = commit_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        202, content=b"<html><body>unreadable</body></html>"
+                    )
+                ),
+            )
+
+    def commit(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login(mock_keyring)
+    _patch_dataset(monkeypatch, _ok_dataset())
+    _patch_upload(monkeypatch, _ok_upload())
+    _patch_preview(monkeypatch, _ok_preview())
+    monkeypatch.setattr(commit_endpoint, "sync_detailed", commit)
+
+    args = (["--json"] if json_mode else []) + [
+        "replace",
+        str(DATASET_ID),
+        str(sample_geojson),
+        "--yes",
+        wait_flag,
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "Traceback" not in result.output
+    assert "<html>" not in result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["job_id"] == str(JOB_ID)
+        assert payload["dataset_id"] == str(DATASET_ID)
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["error_message"] == "Server response could not be read."
+    else:
+        assert str(JOB_ID) in result.output
+        assert str(DATASET_ID) in result.output
+        assert "Replace reply could not be read" in result.output

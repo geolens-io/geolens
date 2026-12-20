@@ -1704,3 +1704,70 @@ class TestAnalysisMaterializeCli:
         assert payload["job_id"] == "job-1"
         assert payload["dataset_id"] == "ds-new"
         assert payload["stopped_because"] is None
+
+
+@pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_materialize_200_keeps_source_dataset(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    wait_flag,
+):
+    import httpx
+
+    from geolens.api.datasets_analysis import (
+        analysis_materialize_endpoint_datasets_dataset_id_analysis_materialize_post as materialize_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = materialize_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        200, content=b"<html><body>unreadable</body></html>"
+                    )
+                ),
+            )
+
+    def materialize(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login("https://x.example.com/api", mock_keyring)
+    monkeypatch.setattr(materialize_endpoint, "sync_detailed", materialize)
+
+    args = (["--json"] if json_mode else []) + [
+        "analysis",
+        "materialize",
+        "ds-1",
+        "--operation",
+        "centroid",
+        "--title",
+        "Centroids",
+        wait_flag,
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "Traceback" not in result.output
+    assert "<html>" not in result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["job_id"] == ""
+        assert payload["dataset_id"] is None
+        assert payload["url"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["source_dataset_id"] == "ds-1"
+        assert payload["error_message"] == "Server response could not be read."
+    else:
+        assert "ds-1" in result.output
+        assert "Analysis materialize reply could not be read" in result.output
