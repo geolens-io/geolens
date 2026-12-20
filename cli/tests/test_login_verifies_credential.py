@@ -137,6 +137,7 @@ REJECTIONS = {
         1,
     ),
     "204": (lambda _seen: httpx.Response(204), 1),
+    "429": (_problem(429), 1),
 }
 
 
@@ -184,22 +185,43 @@ def test_a_rejected_credential_leaves_the_existing_login_untouched(
 KIND_NAMES = {"--token": "bearer token", "--api-key": "API key"}
 
 
+CHANGE_PASSWORD = "Change your password before you continue."
+# id: (status, the problem's detail, the reason login must show)
+REJECTION_REASONS = {
+    "401": (401, "Could not validate credentials", "Could not validate credentials"),
+    "403": (403, "Not enough permissions", "Not enough permissions"),
+    "403-coded": (
+        403,
+        {"code": "PASSWORD_CHANGE_REQUIRED", "message": CHANGE_PASSWORD},
+        CHANGE_PASSWORD,
+    ),
+}
+
+
 @credential
 @output_mode
-@pytest.mark.parametrize("status", [401, 403])
-def test_a_rejection_names_the_credential_and_the_status(
-    runner, fake_geolens, mock_keyring, option, json_mode, status
+@pytest.mark.parametrize(
+    ("status", "detail", "reason"),
+    list(REJECTION_REASONS.values()),
+    ids=list(REJECTION_REASONS),
+)
+def test_a_rejection_names_the_credential_the_status_and_the_reason(
+    runner, fake_geolens, mock_keyring, option, json_mode, status, detail, reason
 ):
     # The user is already running login, so the reply must not send them to it.
-    fake_geolens.routes[ME] = _problem(status)
+    fake_geolens.routes[ME] = (
+        status,
+        {"detail": detail, "status": status, "title": "Rejected"},
+    )
     secret = secrets.token_urlsafe(24)
 
     result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
 
     assert result.exit_code == 3, result.output
-    line = f"The server rejected this {KIND_NAMES[option]} ({status})."
+    line = f"The server rejected this {KIND_NAMES[option]} ({status}): {reason}"
     assert line in result.output
     assert "geolens login" not in result.output
+    assert secret not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, line)
 
