@@ -924,12 +924,13 @@ def _verify_credential(
     proxy environment variable it refuses, which raises ``httpx.InvalidURL`` or
     ``ValueError``.
 
-    A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
-    of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
-    like any other undecodable reply. Any other answer but success names only
-    the credential type and the status, never text from the reply, which can
-    repeat the credential; it exits as ``unwrap()`` would: ``EXIT_AUTH`` for
-    401 or 403, ``EXIT_SERVER`` for 5xx, ``EXIT_GENERIC`` otherwise.
+    A reply GeoLens would not send (from a mistyped URL: an HTML page, JSON of
+    another shape, or a redirect to a location httpx cannot parse) is reported
+    on ``output`` and exits ``EXIT_NETWORK``, like any other undecodable reply.
+    Any other answer but success names only the credential type and the status,
+    never text from the reply, which can repeat the credential; it exits as
+    ``unwrap()`` would: ``EXIT_AUTH`` for 401 or 403, ``EXIT_SERVER`` for 5xx,
+    ``EXIT_GENERIC`` otherwise.
     """
     import httpx  # lazy — only for exception types
     from geolens.api.auth import me_auth_me_get
@@ -940,10 +941,10 @@ def _verify_credential(
     except (httpx.InvalidURL, ValueError):
         output.error("Invalid instance URL or proxy environment variable")
         raise typer.Exit(EXIT_USAGE) from None
-    # The SDK fails to parse a non-GeoLens body; Exception would catch typer.Exit too.
+    # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
     try:
         resp = call_sdk(fetch_me, client=client)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError):
         # No URL in the message: its path or query can hold a credential.
         output.error(
             "Network error: the server did not answer the credential check like a "
