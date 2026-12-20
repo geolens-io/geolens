@@ -921,7 +921,8 @@ def _verify_credential(
 
     An instance URL the HTTP client refuses (a mistyped IP address, say) is
     reported on ``output`` and exits ``EXIT_USAGE`` without a request. So is a
-    proxy environment variable it refuses, which raises the same exception.
+    proxy environment variable it refuses, which raises ``httpx.InvalidURL`` or
+    ``ValueError``.
 
     A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
     of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
@@ -936,7 +937,7 @@ def _verify_credential(
     fetch_me = me_auth_me_get.sync_detailed
     try:
         client = make_client(instance, **credential).client
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, ValueError):
         output.error("Invalid instance URL or proxy environment variable")
         raise typer.Exit(EXIT_USAGE) from None
     # The SDK fails to parse a non-GeoLens body; Exception would catch typer.Exit too.
