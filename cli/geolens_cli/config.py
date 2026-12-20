@@ -232,8 +232,6 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
         raise ValueError("Instance URL must not be empty")
     if not allow_credentials and instance_url_has_credentials(url):
         raise InstanceUrlWithCredentials()
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("Instance URL must use http or https scheme.")
 
     from urllib.parse import urlsplit
 
@@ -242,6 +240,8 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
         _ = parts.port
     except ValueError:
         raise InvalidInstanceUrl() from None
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("Instance URL must use http or https scheme.")
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"

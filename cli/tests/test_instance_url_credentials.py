@@ -254,6 +254,8 @@ class TestLogoutWithEmbeddedCredentials:
 INVALID_URLS = [
     "https://[::1",
     "https://geolens.example.org:notaport/api",
+    "HTTPS://[::1",
+    "HTTPS://geolens.example.org:notaport/api",
 ]
 INVALID_MESSAGE = "Instance URL is not valid. Check the URL and its port."
 
