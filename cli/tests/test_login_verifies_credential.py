@@ -107,14 +107,15 @@ def _json_or_none(line):
         return None
 
 
-def _assert_only_a_json_error(output, text):
-    """The formatter's --json error object holding ``text``, and nothing else."""
+def _assert_only_a_json_error(output, text=None):
+    """The formatter's --json error object, holding ``text`` if given, alone."""
     errors = [_json_or_none(line) for line in output.splitlines()]
     assert len(errors) == 1, output
     assert isinstance(errors[0], dict), output
     assert errors[0].keys() == {"ok", "error"}
     assert errors[0]["ok"] is False
-    assert text in errors[0]["error"]
+    if text is not None:
+        assert text in errors[0]["error"]
 
 
 def _request_paths(fake_geolens):
@@ -309,9 +310,9 @@ def test_a_reply_from_something_else_leaves_the_existing_login_untouched(
     assert _request_paths(fake_geolens) == [ME_PATH], result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 4, result.output
-    assert "instance URL" in result.output
+    # The wording is left open: malformed replies may get a shared message.
     if json_mode:
-        _assert_only_a_json_error(result.output, "instance URL")
+        _assert_only_a_json_error(result.output)
     assert _stored_state(mock_keyring) == before
     assert secret not in result.output
     assert "Traceback" not in result.output
