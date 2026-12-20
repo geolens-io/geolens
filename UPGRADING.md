@@ -969,13 +969,17 @@ so a refused value in `.env` stops the frontend whatever the saved setting
 holds. When you correct the path of `PUBLIC_APP_URL`, keep its scheme, host and
 port, so existing domain-locked embeds, which accept requests from that origin,
 keep working. Avoid a literal `*` in the replacement path when you use
-domain-locked embeds, because it can stop them from working. Keep the old path
-working too until you have updated and tested existing share links and iframe
-snippets, which include the path even when the origin stays the same. If the
-API URL is derived from `PUBLIC_APP_URL` because no Public API URL is set, keep
-the previous API address working and set Public API URL to the previous API
-base URL, without the OAuth callback suffix, or update and test the OAuth
-callback before switching.
+domain-locked embeds, because it can stop them from working. Avoid a
+replacement path that ends in `/api` or `/api/`, such as
+`https://maps.example.com/maps/api`: the frontend starts with it, but the API
+and the web app both treat it as the API base rather than the app and do not
+use it for share and embed links. Keep the old path working too until you have
+updated and tested existing share links and iframe snippets, which include the
+path even when the origin stays the same. If the API URL is derived from
+`PUBLIC_APP_URL` because no Public API URL is set, keep the previous API
+address working and set Public API URL to the previous API base URL, without
+the OAuth callback suffix, or update and test the OAuth callback before
+switching.
 
 In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
 since `%26` can reach a different route, and percent-encode any character
