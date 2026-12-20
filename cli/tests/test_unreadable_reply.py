@@ -58,6 +58,7 @@ UNREADABLE_REPLIES = [
     pytest.param(_json(403, {"detail": JSON_MARKER}), id="json-403-wrong-shape"),
     pytest.param(_json(401, {"message": JSON_MARKER}), id="json-401-wrong-shape"),
     pytest.param(_json(200, {"ok": True}), id="json-200-empty-object"),
+    pytest.param(_json(200, {"id": 42}), id="json-200-numeric-id"),
     pytest.param(_json(200, JSON_MARKER), id="json-200-scalar"),
 ]
 
@@ -138,18 +139,20 @@ def test_stored_bearer_401_html_reply_never_reaches_refresh(
         env_token=None,
     )
 
-    def unexpected(**_kwargs):
-        raise AssertionError("refresh must not run for an unreadable 401 reply")
+    refresh_calls = []
 
-    monkeypatch.setattr(
-        "geolens.api.auth.refresh_auth_refresh_post.sync_detailed", unexpected
-    )
+    def spy(instance):
+        refresh_calls.append(instance)
+        return None
+
+    monkeypatch.setattr("geolens_cli.auth.try_refresh", spy)
 
     result = runner.invoke(app, ["whoami"])
 
     assert result.exit_code == EXIT_NETWORK, result.output
     assert "Server response could not be read" in result.output
     assert HTML_MARKER not in result.output
+    assert refresh_calls == []
 
 
 def test_whoami_still_reports_a_well_formed_503_as_exit_server(
@@ -189,6 +192,23 @@ def test_whoami_still_reports_403_as_exit_auth(runner, tmp_xdg_home, monkeypatch
 
     assert result.exit_code == EXIT_AUTH, result.output
     assert "Permission denied" in result.output
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TypeError("bad request value"),
+        ValueError("bad request value"),
+        KeyError("missing request key"),
+        AttributeError("bad request attribute"),
+    ],
+)
+def test_call_sdk_propagates_request_side_errors(error):
+    def broken(**_kwargs):
+        raise error
+
+    with pytest.raises(type(error)):
+        call_sdk(broken)
 
 
 def test_call_sdk_leaves_unexpected_errors_and_exits_alone():

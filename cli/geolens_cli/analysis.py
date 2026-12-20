@@ -23,7 +23,13 @@ from uuid import UUID
 
 import typer
 
-from ._sdk_helpers import EXIT_AUTH, call_sdk, unwrap, long_request_timeout
+from ._sdk_helpers import (
+    EXIT_AUTH,
+    call_sdk,
+    is_response_parse_error,
+    long_request_timeout,
+    unwrap,
+)
 
 #: There is no defensible fixed wait: a fixed bound is a guess about how long
 #: the work takes, and the job queue makes that unanswerable. The server says
@@ -218,11 +224,17 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
         job_uuid = UUID(str(job_id))
     except ValueError:
         return None, None
-    resp = call_sdk(
-        get_job_status_jobs_job_id_get.sync_detailed,
-        job_id=job_uuid,
-        client=client,
-    )
+    try:
+        resp = call_sdk(
+            get_job_status_jobs_job_id_get.sync_detailed,
+            job_id=job_uuid,
+            client=client,
+            reraise_parse_errors=True,
+        )
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        if not is_response_parse_error(exc):
+            raise
+        return None, None
     code = int(resp.status_code)
     if code in (401, 403):
         typer.secho(

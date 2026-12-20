@@ -44,8 +44,10 @@ from ._sdk_helpers import (
     EXIT_SERVER,
     PollDeadlineExceeded,
     call_sdk,
+    is_response_parse_error,
     long_request_timeout,
     poll_until,
+    response_parse_error_status,
 )
 
 #: Upload returns 201 Created (UploadResponse).
@@ -316,11 +318,21 @@ def resolve_dataset_id(
                         job_id=uuid_arg,
                         client=client,
                         reraise_timeout=True,
+                        reraise_parse_errors=True,
                     ),
                     deadline=deadline,
                     interval=interval,
                     sleep=sleep,
                     monotonic=monotonic,
+                )
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                if not is_response_parse_error(exc):
+                    raise
+                return PollOutcome(
+                    status=last_status,
+                    stopped_because="poll_failed",
+                    detail="Server response could not be read",
+                    http_status=response_parse_error_status(exc),
                 )
             except PollDeadlineExceeded:
                 typer.secho(

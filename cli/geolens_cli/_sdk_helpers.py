@@ -334,6 +334,32 @@ def unwrap(resp: Any, *, expected: int = 200) -> Any:
     raise typer.Exit(EXIT_GENERIC)
 
 
+def _parse_error_frame(exc: BaseException) -> Any | None:
+    traceback = exc.__traceback__
+    while traceback is not None:
+        frame = traceback.tb_frame
+        module = frame.f_globals.get("__name__", "")
+        if frame.f_code.co_name == "_parse_response" and module.startswith(
+            "geolens.api."
+        ):
+            return frame
+        traceback = traceback.tb_next
+    return None
+
+
+def is_response_parse_error(exc: BaseException) -> bool:
+    return _parse_error_frame(exc) is not None
+
+
+def response_parse_error_status(exc: BaseException) -> int | None:
+    frame = _parse_error_frame(exc)
+    if frame is None:
+        return None
+    response = frame.f_locals.get("response")
+    status_code = getattr(response, "status_code", None)
+    return int(status_code) if isinstance(status_code, int) else None
+
+
 def call_sdk(
     fn: Callable[..., Any],
     *,
@@ -364,14 +390,15 @@ def call_sdk(
     request finished sending, so they fall through to ``reraise_timeout`` or the
     ordinary network-failure path.
 
-    A reply the generated SDK cannot parse, such as HTML from a wrong host or
-    proxy or JSON of another shape, raises ValueError (JSONDecodeError),
-    KeyError or TypeError before the CLI sees the status. That is reported as
-    an unreadable server response and exits EXIT_NETWORK, like a transport
-    failure; the raw body is never printed because it may be an unrelated
-    page. ``typer.Exit`` and other exceptions still propagate.
-    ``reraise_parse_errors=True`` re-raises those parse failures instead of
-    reporting them, for callers with their own follow-up contract.
+    A reply the generated SDK cannot parse inside its own ``_parse_response``
+    raises ValueError (JSONDecodeError), KeyError, TypeError or AttributeError
+    before the CLI sees the status. That is reported as an unreadable server
+    response and exits EXIT_NETWORK, like a transport failure; the raw body is
+    never printed because it may be an unrelated page. Errors raised while the
+    caller builds its request (before a response exists) still propagate, as
+    do ``typer.Exit`` and other exceptions. ``reraise_parse_errors=True``
+    re-raises response parse failures instead of reporting them, for callers
+    with their own follow-up contract.
     """
     import httpx  # lazy — only for exception types
 
@@ -398,15 +425,20 @@ def call_sdk(
         # or a signed link, so only the exception type is reported.
         _report_error(f"Network error: {type(exc).__name__}")
         raise typer.Exit(EXIT_NETWORK)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        # Only errors raised by the generated parser (it has already received
+        # a response) are unreadable replies. A ValueError or TypeError raised
+        # while building the request must not be blamed on the server.
+        if not is_response_parse_error(exc):
+            raise
         if reraise_parse_errors:
             raise
         # The generated SDK parses the body for every documented status
         # before returning, so a body that is not JSON (JSONDecodeError is a
-        # ValueError) or JSON missing required fields (KeyError/TypeError)
-        # never reaches unwrap(). Report it like an undecodable transport
-        # body: exit 4, without the raw reply, which could be another site's
-        # HTML page. typer.Exit is a RuntimeError and is not caught here.
+        # ValueError) or JSON of another shape (KeyError, TypeError,
+        # AttributeError) never reaches unwrap(). Report it like an undecodable
+        # transport body: exit 4, without the raw reply, which could be another
+        # site's HTML page. typer.Exit is a RuntimeError and is not caught here.
         _report_error("Server response could not be read")
         raise typer.Exit(EXIT_NETWORK)
 
@@ -449,11 +481,11 @@ def call_sdk_with_reauth(
                 if on_reauthenticated is not None:
                     on_reauthenticated(retry_sdk.client)
                 resp = call_sdk(
-        fn,
-        deadline_expired=deadline_expired,
-        reraise_parse_errors=reraise_parse_errors,
-        **kwargs,
-    )
+                    fn,
+                    deadline_expired=deadline_expired,
+                    reraise_parse_errors=reraise_parse_errors,
+                    **kwargs,
+                )
         elif credential_provenance == "env":
             _report_error(
                 "GEOLENS_TOKEN was rejected by the server (expired or "

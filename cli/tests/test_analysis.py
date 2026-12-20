@@ -932,6 +932,60 @@ class TestAnalysisMaterializeCli:
         assert "could not be read" in result.output
         assert "HTTP 503" in result.output
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_null_503_poll_keeps_the_accepted_job_id(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(503, content=b"null")
+                    ),
+                )
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login("https://x.example.com/api", mock_keyring)
+        monkeypatch.setattr(
+            "geolens_cli.analysis.run_materialize",
+            lambda c, d, r: _FakeJob(job_id="00000000-0000-0000-0000-000000000099"),
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app,
+            [
+                *args,
+                "analysis",
+                "materialize",
+                "ds-1",
+                "--operation",
+                "centroid",
+                "--title",
+                "Centroids",
+            ],
+        )
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "00000000-0000-0000-0000-000000000099" in result.output
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == "00000000-0000-0000-0000-000000000099"
+            assert report["stopped_because"] == "poll_failed"
+        else:
+            assert "could not be read" in result.output
+
     def test_404_poll_exits_generic_with_poll_failed_wording(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch
     ) -> None:
