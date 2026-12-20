@@ -1655,6 +1655,138 @@ class TestPublishPollFailedExitCodes:
         else:
             assert "could not be read" in result.output
 
+    @pytest.mark.parametrize("auth_status", [401, 403])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_unreadable_auth_poll_exits_auth_immediately(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        patch_sdk_for_publish,
+        auth_status,
+        json_mode,
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_AUTH
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+        calls = {"n": 0}
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(self._respond),
+                )
+
+            def _respond(self, request):
+                calls["n"] += 1
+                return httpx.Response(
+                    auth_status, content=b"<!DOCTYPE html><html>blocked</html>"
+                )
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        def _must_not_read(*args, **kwargs):  # pragma: no cover - failure path
+            raise AssertionError("auth failure must not trigger a follow-up read")
+
+        _seed_login("https://x.example.com", mock_keyring)
+        patch_sdk_for_publish(
+            upload=_ok_upload(), preview=_ok_preview(), commit=_ok_commit()
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        monkeypatch.setattr("geolens_cli.analysis.job_snapshot", _must_not_read)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(app, [*args, "publish", str(sample_geojson)])
+        job_id = "00000000-0000-0000-0000-000000000001"
+        assert result.exit_code == EXIT_AUTH, result.output
+        assert calls["n"] == 1
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == job_id
+            assert report["dataset_id"] is None
+            assert report["stopped_because"] == "token_expired"
+        else:
+            assert job_id in result.output
+            assert "Authentication failed" in result.output
+            assert "<html>" not in result.output
+
+    @pytest.mark.parametrize("auth_status", [401, 403])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_null_503_then_auth_snapshot_keeps_the_accepted_job_id(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        patch_sdk_for_publish,
+        auth_status,
+        json_mode,
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_AUTH
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+        calls = {"n": 0}
+        responses = iter(
+            [
+                httpx.Response(503, content=b"null"),
+                httpx.Response(
+                    auth_status,
+                    json={
+                        "title": "Unauthorized",
+                        "status": auth_status,
+                        "detail": "Token expired",
+                    },
+                ),
+            ]
+        )
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(self._respond),
+                )
+
+            def _respond(self, request):
+                calls["n"] += 1
+                return next(responses)
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login("https://x.example.com", mock_keyring)
+        patch_sdk_for_publish(
+            upload=_ok_upload(), preview=_ok_preview(), commit=_ok_commit()
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(app, [*args, "publish", str(sample_geojson)])
+        job_id = "00000000-0000-0000-0000-000000000001"
+        assert result.exit_code == EXIT_AUTH, result.output
+        assert calls["n"] == 2
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == job_id
+            assert report["dataset_id"] is None
+            assert report["stopped_because"] == "token_expired"
+        else:
+            assert job_id in result.output
+            assert "Authentication failed" in result.output
+
     def test_404_poll_exits_generic_with_poll_failed_wording(
         self,
         runner,

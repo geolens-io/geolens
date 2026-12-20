@@ -328,11 +328,19 @@ def resolve_dataset_id(
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 if not is_response_parse_error(exc):
                     raise
+                parse_status = response_parse_error_status(exc)
+                if parse_status in (401, 403):
+                    # The status is still known even when the body is not a
+                    # ProblemDetail the SDK can parse; an expired token must
+                    # not become a generic poll failure.
+                    return PollOutcome(
+                        status=last_status, stopped_because="token_expired"
+                    )
                 return PollOutcome(
                     status=last_status,
                     stopped_because="poll_failed",
                     detail="Server response could not be read",
-                    http_status=response_parse_error_status(exc),
+                    http_status=parse_status,
                 )
             except PollDeadlineExceeded:
                 typer.secho(

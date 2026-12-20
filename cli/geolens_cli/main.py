@@ -1474,6 +1474,7 @@ def publish(
             outcome = _publish.resolve_dataset_id(sdk.client, job_id)
             dataset_id = outcome.dataset_id
             late_status: Optional[str] = None
+            snapshot_token_expired = False
             if dataset_id is None and outcome.stopped_because in (
                 "timeout",
                 "poll_failed",
@@ -1510,9 +1511,13 @@ def publish(
                         sdk.client, job_id
                     )
                 except typer.Exit as exc:
-                    if exc.exit_code != EXIT_NETWORK:
+                    if exc.exit_code == EXIT_AUTH:
+                        snapshot_token_expired = True
+                        late_status, late_dataset_id = None, None
+                    elif exc.exit_code == EXIT_NETWORK:
+                        late_status, late_dataset_id = None, None
+                    else:
                         raise
-                    late_status, late_dataset_id = None, None
                 finally:
                     snapshot_transport.timeout = original_timeout
                 if late_dataset_id:
@@ -1527,6 +1532,9 @@ def publish(
                 if late_status in _publish._TERMINAL_NO_DATASET_STATUSES:
                     effective_status = late_status
                     reason = "terminal"
+                elif snapshot_token_expired:
+                    effective_status = outcome.status
+                    reason = "token_expired"
                 else:
                     effective_status = outcome.status
                     reason = outcome.stopped_because
@@ -2378,6 +2386,7 @@ def analysis_materialize(
     materialize_message: Optional[str] = None
     materialize_exit_code = EXIT_GENERIC
     late_status: Optional[str] = None
+    snapshot_token_expired = False
     if resolved is None:
         if outcome.stopped_because in ("timeout", "poll_failed"):
             # resolve_dataset_id reports why it stopped; see publish()'s equivalent
@@ -2399,9 +2408,13 @@ def analysis_materialize(
                     sdk.client, job_id
                 )
             except typer.Exit as exc:
-                if exc.exit_code != EXIT_NETWORK:
+                if exc.exit_code == EXIT_AUTH:
+                    snapshot_token_expired = True
+                    late_status, late_dataset_id = None, None
+                elif exc.exit_code == EXIT_NETWORK:
+                    late_status, late_dataset_id = None, None
+                else:
                     raise
-                late_status, late_dataset_id = None, None
             finally:
                 snapshot_transport.timeout = original_timeout
             if late_dataset_id:
@@ -2417,6 +2430,9 @@ def analysis_materialize(
             if late_status in _publish._TERMINAL_NO_DATASET_STATUSES:
                 effective_status = late_status
                 reason = "terminal"
+            elif snapshot_token_expired:
+                effective_status = outcome.status
+                reason = "token_expired"
             else:
                 effective_status = outcome.status
                 reason = outcome.stopped_because

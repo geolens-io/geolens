@@ -28,6 +28,7 @@ from ._sdk_helpers import (
     call_sdk,
     is_response_parse_error,
     long_request_timeout,
+    response_parse_error_status,
     unwrap,
 )
 
@@ -216,7 +217,8 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
     it would report a completed job as unfinished.
 
     A 401/403 is raised rather than reported, so the exit code matches what
-    actually went wrong instead of collapsing into the generic one.
+    actually went wrong instead of collapsing into the generic one. Callers
+    report it with the accepted job id, which may otherwise be forgotten.
     """
     from geolens.api.admin import get_job_status_jobs_job_id_get
 
@@ -234,15 +236,11 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         if not is_response_parse_error(exc):
             raise
+        if response_parse_error_status(exc) in (401, 403):
+            raise typer.Exit(EXIT_AUTH) from None
         return None, None
     code = int(resp.status_code)
     if code in (401, 403):
-        typer.secho(
-            "Authentication failed while reading the job status. "
-            "Run `geolens login` first.",
-            fg="red",
-            err=True,
-        )
         raise typer.Exit(EXIT_AUTH)
     if code != 200:
         return None, None

@@ -214,9 +214,11 @@ and releases use semantic versioning.
   instead of a traceback. When a command's generated SDK client cannot parse a
   server reply (an HTML error page from a proxy, or JSON with another shape),
   it also exits 4 with "Server response could not be read" in text and JSON
-  modes instead of a traceback, without attempting a token refresh. `publish`
-  and `analysis materialize` keep the accepted job id visible when a status
-  poll cannot be read, and `apply --wait` keeps its accepted report and exit 5.
+  modes instead of a traceback, without attempting a token refresh. An
+  unreadable 401/403 during `publish --wait` or `analysis materialize --wait`
+  still reports the expired token and exits 3, and both commands keep the
+  accepted job id visible in text and JSON when a status poll or its follow-up
+  read cannot be read. `apply --wait` keeps its accepted report and exit 5.
   An empty `--token` or `--api-key` exits 2 instead of prompting.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
