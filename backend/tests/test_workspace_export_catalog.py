@@ -13,7 +13,12 @@ from app.core.persistent_config import BASEMAPS
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.authorization import REDACTED_SUMMARY
 from app.modules.catalog.collections.models import Collection
-from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.maps.icon_slots import visit_icons
+from app.modules.catalog.datasets.domain.models import (
+    Dataset,
+    Record,
+    RecordDistribution,
+)
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.stories.models import Story
 from app.modules.workspace import export_jobs, package as pkg
@@ -34,7 +39,7 @@ from app.modules.workspace.models import WorkspaceImport, WorkspaceImportItem
 from app.platform.extensions import WorkspaceTransferRefusal, _extensions
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
 from app.processing.raster.models import DatasetAsset
-from tests.factories import create_dataset
+from tests.factories import create_dataset, create_raster_dataset
 from tests.test_quota_bulk_usage import _count_queries
 from tests.test_workspace_export_job import (
     check,
@@ -90,6 +95,155 @@ def test_an_authors_address_changes_only_when_it_holds_a_credential():
     )
     assert SECRET not in author_address(f"https://u:{SECRET}@example.org/page")
     assert SECRET not in author_address(f"https://example.org/?api_key={SECRET}")
+
+
+@pytest.mark.parametrize(
+    ("kind", "format_", "asset_uri", "managed"),
+    [
+        ("raster_dataset", "geotiff", "rasters/managed/source.cog.tif", True),
+        ("vrt_dataset", "vrt", "rasters/managed/mosaic.vrt", True),
+        ("raster_dataset", "geotiff", "https://rasters.example/source.tif", False),
+    ],
+)
+async def test_raster_export_keeps_external_downloads(
+    world, test_db_session, kind, format_, asset_uri, managed
+):
+    admin, made = world
+    dataset = await create_raster_dataset(
+        test_db_session,
+        created_by=admin,
+        record_type=kind,
+        create_raster_asset=True,
+        raster_asset_kwargs={
+            "asset_uri": asset_uri,
+            "storage_backend": "local" if managed else "remote",
+        },
+    )
+    made["datasets"].append(dataset.id)
+    mirror = f"https://mirror.example/survey.{format_}"
+    for url in (asset_uri, mirror):
+        test_db_session.add(
+            RecordDistribution(
+                record_id=dataset.record_id,
+                distribution_type="download",
+                format=format_,
+                url=url,
+                auto_generated=False,
+            )
+        )
+    await test_db_session.flush()
+
+    scope = await resolve_scope(test_db_session, [dataset.id])
+    catalog = await read_catalog(test_db_session, scope)
+    [row] = catalog.datasets
+    exported = Objects(catalog, uuid.uuid4(), Report()).dataset(
+        row, table=None, files={}, member_rasters={}
+    )
+    expected = {mirror} if managed else {asset_uri, mirror}
+    assert {d["url"] for d in exported["record"]["distributions"]} == expected
+
+
+async def test_export_ignores_text_columns_and_match_labels(world, test_db_session):
+    admin, made = world
+    dataset = await create_dataset(test_db_session, created_by=admin)
+    made["datasets"].append(dataset.id)
+    map_ = Map(name="Icon references", created_by=admin)
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    made["maps"].append(map_.id)
+    test_db_session.add(
+        MapLayer(
+            map_id=map_.id,
+            dataset_id=dataset.id,
+            sort_order=0,
+            layout={
+                "icon-image": [
+                    "match",
+                    ["get", "column"],
+                    ["label", "other"],
+                    "geolens:bus",
+                    "car",
+                ],
+                "text-field": "caption",
+            },
+            paint={"line-pattern": "stripe", "line-color": "red"},
+            style_config={
+                "builder": {"symbol": {"icon_image": "plane"}},
+                "symbol": {
+                    "iconImage": "boat",
+                    "categoryColumn": "mode",
+                    "categories": [{"value": "bike", "icon": "cycle"}],
+                },
+            },
+            label_config={"column": "district"},
+        )
+    )
+    await test_db_session.flush()
+
+    references = {"bus", "car", "stripe", "plane", "boat", "cycle"}
+    unrelated = {
+        "column",
+        "label",
+        "other",
+        "caption",
+        "red",
+        "mode",
+        "bike",
+        "district",
+    }
+    icons = {slug: {"id": uuid.uuid4()} for slug in references | unrelated}
+    scope = await resolve_scope(test_db_session, [map_.id])
+    catalog = await read_catalog(test_db_session, scope)
+    [row] = catalog.maps
+    exported = Objects(catalog, uuid.uuid4(), Report()).map(row, icons)
+
+    [layer] = exported["layers"]
+    assert layer["icon_ids"] == sorted(str(icons[slug]["id"]) for slug in references)
+
+
+def test_export_follows_only_used_icon_bindings():
+    expression = [
+        "let",
+        "choice",
+        [
+            "case",
+            ["==", ["get", "vehicle"], "label"],
+            ["image", "geolens:train"],
+            ["image", "ferry"],
+        ],
+        "unused",
+        "unused-icon",
+        "input",
+        "input-icon",
+        "hidden",
+        "shadowed-icon",
+        [
+            "let",
+            "first",
+            ["var", "choice"],
+            "hidden",
+            ["get", "dynamic"],
+            [
+                "let",
+                "alias",
+                ["var", "first"],
+                [
+                    "match",
+                    ["var", "input"],
+                    "label",
+                    [
+                        "coalesce",
+                        ["var", "alias"],
+                        ["var", "choice"],
+                        ["var", "hidden"],
+                        ["image", "geolens:marker"],
+                    ],
+                    ["var", "alias"],
+                ],
+            ],
+        ],
+    ]
+    assert visit_icons({"icon-image": expression}, {}, None) == {"train", "ferry"}
 
 
 async def test_large_scope_includes_a_pending_archive(world, test_db_session):
@@ -292,8 +446,6 @@ async def test_a_private_dataset_outside_the_selection_leaves_no_trace(
 async def test_a_story_alone_brings_its_maps_terrain_and_mosaic_members(
     world, test_db_session
 ):
-    from tests.factories import create_raster_dataset
-
     admin, made = world
     layer_data = await vector_dataset(test_db_session, admin)
     member = await create_raster_dataset(test_db_session, created_by=admin)

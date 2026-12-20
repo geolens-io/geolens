@@ -19,8 +19,10 @@ from app.core.url_redaction import (
     redact_url_credentials,
 )
 from app.modules.catalog.authorization import REDACTED_SUMMARY, provenance_within
+from app.modules.catalog.maps.icon_slots import visit_icons
 from app.modules.workspace.export_request import Catalog, as_group_id, as_uuid
 from app.platform.dataset_origin import classify_origin, service_auth_required
+from app.platform.storage.raster_relay import is_remote_asset_uri
 
 # Query parameters that select data. A service address keeps its query only
 # when every name is one of these, so a signed link with a parameter name
@@ -46,7 +48,6 @@ DATA_PARAMETERS = frozenset(
 )
 # More fields than this and the query goes: a data request needs few.
 _MAX_FIELDS = 50
-_SPRITE_PREFIX = "geolens:"
 # Named once in every report: none of these leaves the server.
 NOT_CARRIED = (
     "saved_searches",
@@ -258,21 +259,11 @@ def _same_stamp(item: Any, updated_at: datetime | None) -> bool:
         return False
 
 
-def icon_slugs(*values: Any) -> set[str]:
-    """Every string inside ``values``, with and without the sprite prefix."""
-    found: set[str] = set()
-    pending = list(values)
-    while pending:
-        value = pending.pop()
-        if isinstance(value, dict):
-            pending += value.values()
-        elif isinstance(value, list):
-            pending += value
-        elif isinstance(value, str):
-            found.add(value)
-            if value.startswith(_SPRITE_PREFIX):
-                found.add(value[len(_SPRITE_PREFIX) :])
-    return found
+def icon_slugs(
+    layout: dict, paint: dict, style_config: dict | None, label_config: dict | None
+) -> set[str]:
+    """Labels name columns and text styles only."""
+    return visit_icons(layout, paint, style_config)
 
 
 def _raster_facts(raster: Any, remote_url: str | None) -> dict[str, Any]:
@@ -429,6 +420,20 @@ class Objects(Builder):
     def _record(self, row: Any, addresses: _Addresses) -> dict[str, Any]:
         children = self.catalog.children
         record_id = row["record_id"]
+        distributions = children["record_distributions"].get(record_id, ())
+        raster = self.catalog.rasters.get(row["id"])
+        # Raster publication writes a download for the managed key without
+        # setting auto_generated. Keep separately authored HTTP mirrors.
+        if raster is not None and not is_remote_asset_uri(raster["asset_uri"]):
+            distributions = [
+                d
+                for d in distributions
+                if not (
+                    d["distribution_type"] == "download"
+                    and d["format"] in {"geotiff", "vrt"}
+                    and d["url"] == raster["asset_uri"]
+                )
+            ]
         derived_from, dropped = provenance_within(
             row["derived_from"],
             lambda value: as_uuid(value) in self.catalog.scope.datasets,
@@ -507,9 +512,7 @@ class Objects(Builder):
                     "media_type": d["media_type"],
                     "is_primary": d["is_primary"],
                 }
-                for i, d in enumerate(
-                    children["record_distributions"].get(record_id, ())
-                )
+                for i, d in enumerate(distributions)
             ],
             "derived_from": derived_from,
         }
