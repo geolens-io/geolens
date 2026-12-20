@@ -919,6 +919,10 @@ def _verify_credential(
     plain ``call_sdk()``: a refresh-retry would spend the stored login's
     refresh token on a credential that may be about to be rejected.
 
+    An instance URL the HTTP client refuses (a mistyped IP address, say) is
+    reported on ``output`` and exits ``EXIT_USAGE`` without a request. So is a
+    proxy environment variable it refuses, which raises the same exception.
+
     A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
     of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
     like any other undecodable reply. Any other answer but success names only
@@ -926,10 +930,15 @@ def _verify_credential(
     repeat the credential; it exits as ``unwrap()`` would: ``EXIT_AUTH`` for
     401 or 403, ``EXIT_SERVER`` for 5xx, ``EXIT_GENERIC`` otherwise.
     """
+    import httpx  # lazy — only for exception types
     from geolens.api.auth import me_auth_me_get
 
     fetch_me = me_auth_me_get.sync_detailed
-    client = make_client(instance, **credential).client
+    try:
+        client = make_client(instance, **credential).client
+    except httpx.InvalidURL:
+        output.error("Invalid instance URL or proxy environment variable")
+        raise typer.Exit(EXIT_USAGE) from None
     # The SDK fails to parse a non-GeoLens body; Exception would catch typer.Exit too.
     try:
         resp = call_sdk(fetch_me, client=client)
