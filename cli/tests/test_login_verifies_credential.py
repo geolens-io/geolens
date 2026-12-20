@@ -187,7 +187,7 @@ KIND_NAMES = {"--token": "bearer token", "--api-key": "API key"}
 
 
 CHANGE_PASSWORD = "Change your password before you continue."
-# id: (status, the problem's detail, the reason login must show)
+# id: (status, the problem's detail, the reason login must not repeat)
 REJECTION_REASONS = {
     "401": (401, "Could not validate credentials", "Could not validate credentials"),
     "403": (403, "Not enough permissions", "Not enough permissions"),
@@ -206,7 +206,7 @@ REJECTION_REASONS = {
     list(REJECTION_REASONS.values()),
     ids=list(REJECTION_REASONS),
 )
-def test_a_rejection_names_the_credential_the_status_and_the_reason(
+def test_a_rejection_names_only_the_credential_and_the_status(
     runner, fake_geolens, mock_keyring, option, json_mode, status, detail, reason
 ):
     # The user is already running login, so the reply must not send them to it.
@@ -219,12 +219,57 @@ def test_a_rejection_names_the_credential_the_status_and_the_reason(
     result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
 
     assert result.exit_code == 3, result.output
-    line = f"The server rejected this {KIND_NAMES[option]} ({status}): {reason}"
+    line = f"The server rejected this {KIND_NAMES[option]} ({status})."
     assert line in result.output
+    assert reason not in result.output
     assert "geolens login" not in result.output
     assert secret not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, line)
+
+
+SERVER_TEXT = "text-the-server-wrote"
+# id: (status, exit code, extra response headers); every body is a problem whose
+# detail and title hold SERVER_TEXT and the supplied secret.
+FAILED_CHECKS = {
+    "401": (401, 3, None),
+    "403": (403, 3, None),
+    "404": (404, 1, None),
+    "429": (429, 1, None),
+    "500": (500, 5, None),
+    "302": (302, 1, {"location": "https://sso.example.org/sign-in"}),
+    # A problem body cannot be read as the user, so this is a foreign reply.
+    "200-problem": (200, 4, None),
+}
+
+
+@credential
+@output_mode
+@pytest.mark.parametrize(
+    ("status", "exit_code", "headers"),
+    list(FAILED_CHECKS.values()),
+    ids=list(FAILED_CHECKS),
+)
+def test_a_failed_check_shows_no_text_from_the_reply(
+    runner, fake_geolens, mock_keyring, option, json_mode, status, exit_code, headers
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    secret = secrets.token_urlsafe(24)
+    said = f"{SERVER_TEXT} {secret}"
+    body = {"detail": said, "title": said, "status": status}
+    fake_geolens.routes[ME] = (status, body, headers) if headers else (status, body)
+
+    result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
+
+    assert result.exit_code == exit_code, result.output
+    assert SERVER_TEXT not in result.output
+    assert secret not in result.output
+    if status != 200:
+        assert f"this {KIND_NAMES[option]} ({status})" in result.output
+    assert _stored_state(mock_keyring) == before
+    if json_mode:
+        _assert_only_a_json_error(result.output)
 
 
 @credential
