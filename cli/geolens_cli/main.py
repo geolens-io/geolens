@@ -1041,9 +1041,8 @@ def login(
         try:
             urlsplit(instance).port
         except ValueError:
-            state.output.error(
-                f"Instance URL port must be a number from 0 to 65535: got {instance_url!r}"
-            )
+            # No URL in the message: its userinfo can hold a credential.
+            state.output.error("Instance URL port must be a number from 0 to 65535")
             raise typer.Exit(EXIT_USAGE) from None
         # The check sends the secret in an HTTP header, which carries ASCII only.
         if token is not None and not token.isascii():
