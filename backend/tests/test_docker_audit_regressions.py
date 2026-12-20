@@ -692,6 +692,12 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
                 "HTTPS://:8443/x",
             )
         ),
+        # Invalid UTF-8 first, which busybox ash matches against an empty pattern.
+        *(
+            (name, os.fsdecode(value))
+            for name in _RUNTIME_URL_VARS
+            for value in (b"\x80", b"\xc3", b"\xff", b"\x80maps.example.com")
+        ),
         *(
             (name, value)
             for name in _RUNTIME_URL_VARS
@@ -787,6 +793,27 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     assert not re.search(r"""["']\$\{\w+\}|\$\{\w+\}["']""", arm), (
         f"{arm!r} quotes a variable; quoted inside the bracket, busybox ash "
         "also matches a backslash, so expand it unquoted"
+    )
+
+
+def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
+    """busybox ash, the image's sh, matches an empty ``""`` case pattern
+    against any value that starts with invalid UTF-8, where dash does not, so
+    an arm that accepts on that pattern accepts such a value in the image's
+    shell while the dash properties above see it refused."""
+    function = re.search(
+        r"^runtime_url\(\) \{\n(.*?)^\}$",
+        FRONTEND_ENTRYPOINT.read_text(),
+        re.MULTILINE | re.DOTALL,
+    )
+    assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
+    accepting = re.findall(
+        r'(?:^|[\s|])""\s*(?:\|[^)\n]*)?\)\s*return 0', function[1], re.MULTILINE
+    )
+
+    assert accepting == [], (
+        f"{accepting!r} accepts on an empty case pattern; test the value with "
+        "[ -z ] instead"
     )
 
 
