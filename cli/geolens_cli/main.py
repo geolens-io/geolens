@@ -1015,7 +1015,11 @@ def login(
     try:
         instance = _config.normalize_instance_url(instance_url)
     except ValueError as exc:
-        state.output.error(str(exc))
+        # With --verify, no URL in the message: its userinfo can hold a credential.
+        if verify and (token or api_key):
+            state.output.error("Instance URL must be a valid http or https URL")
+        else:
+            state.output.error(str(exc))
         raise typer.Exit(2)
 
     if token and api_key:
