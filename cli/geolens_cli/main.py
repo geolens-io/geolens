@@ -1052,15 +1052,17 @@ def login(
     from geolens.api.auth import login_auth_login_post
     from geolens.models.body_login_auth_login_post import BodyLoginAuthLoginPost
 
-    username = typer.prompt("Username")
-    password = getpass.getpass("Password: ")
-    # make_client() bounds the request timeout, so `geolens login` cannot hang on
-    # a host that accepts a connection and then stalls.
+    # Build the client before prompting so unusable proxy or CA settings fail
+    # without consuming input, even when stdin is closed. make_client() bounds
+    # the request timeout, so `geolens login` cannot hang on a host that
+    # accepts a connection and then stalls.
     try:
         sdk = make_client(instance)
     except ClientConfigurationError as exc:
         state.output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from None
+    username = typer.prompt("Username")
+    password = getpass.getpass("Password: ")
     body = BodyLoginAuthLoginPost(username=username, password=password)
     resp = call_sdk(login_auth_login_post.sync_detailed, client=sdk.client, body=body)
     token_response = unwrap(resp, expected=200)

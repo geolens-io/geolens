@@ -94,12 +94,16 @@ class ClientConfigurationError(ValueError):
     """The HTTP client could not be built from proxy or CA bundle settings."""
 
 
-def _client_configuration_error(exc: BaseException) -> ClientConfigurationError:
+def _client_configuration_error(
+    exc: BaseException, *, instance: str | None = None
+) -> ClientConfigurationError:
     """Describe a client construction failure without its URL or path.
 
     httpx reads the proxy and CA bundle environment variables while building
     its transport. Its exceptions can echo the proxy URL (which may carry
-    credentials) or the CA path, so name only the setting family.
+    credentials) or the CA path, so name only the setting family. An
+    ``InvalidURL`` can come from either the proxy or the instance URL, so the
+    instance is checked before blaming the proxy.
     """
     if isinstance(exc, ImportError):
         return ClientConfigurationError(
@@ -112,6 +116,20 @@ def _client_configuration_error(exc: BaseException) -> ClientConfigurationError:
             "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY is "
             "not valid. Check the proxy URL."
         )
+    if not isinstance(exc, OSError):
+        import httpx
+
+        if instance is not None:
+            try:
+                httpx.URL(instance)
+            except httpx.InvalidURL:
+                return ClientConfigurationError(
+                    "The instance URL is not valid. Check the URL and its port."
+                )
+            return ClientConfigurationError(
+                "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY "
+                "has an invalid URL or port. Check the proxy URL."
+            )
     return ClientConfigurationError(
         "The CA bundle configured in SSL_CERT_FILE or SSL_CERT_DIR could not "
         "be read. Check that the file or directory exists and is readable."
@@ -299,11 +317,15 @@ def make_client(
     """
     from geolens import GeolensClient  # lazy: keep `geolens --help` snappy
 
+    import httpx
+
     try:
         client = GeolensClient(
             base_url=instance, bearer_token=bearer_token, api_key=api_key
         )
         client.client.get_httpx_client().timeout = DEFAULT_HTTP_TIMEOUT_SECONDS
+    except httpx.InvalidURL as exc:
+        raise _client_configuration_error(exc, instance=instance) from None
     except (ImportError, ValueError, OSError) as exc:
         # The generated client builds its httpx transport here, which reads
         # proxy and CA bundle variables and raises from deep inside httpx.

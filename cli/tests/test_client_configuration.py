@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import certifi
@@ -56,9 +57,22 @@ def _snapshot(root: Path) -> dict[str, bytes]:
 def _configure_failure(monkeypatch, tmp_path: Path, scenario: str):
     if scenario == "socks_proxy":
         monkeypatch.setenv("HTTP_PROXY", "socks5://127.0.0.1:1080")
+        monkeypatch.setitem(sys.modules, "socksio", None)
         return (
             ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SOCKS"),
             ("127.0.0.1", "socks5", "socksio", "ImportError", "Traceback"),
+        )
+    if scenario == "invalid_proxy_port":
+        monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:notaport")
+        return (
+            ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "port"),
+            (
+                "proxy.example.test",
+                "notaport",
+                "Invalid port",
+                "InvalidURL",
+                "Traceback",
+            ),
         )
     if scenario == "unknown_proxy_scheme":
         monkeypatch.setenv("HTTPS_PROXY", "foo://proxy.example.test:1")
@@ -81,7 +95,8 @@ def _configure_failure(monkeypatch, tmp_path: Path, scenario: str):
 
 
 @pytest.mark.parametrize(
-    "scenario", ["socks_proxy", "unknown_proxy_scheme", "missing_ca"]
+    "scenario",
+    ["socks_proxy", "invalid_proxy_port", "unknown_proxy_scheme", "missing_ca"],
 )
 @pytest.mark.parametrize("json_mode", [False, True])
 def test_command_reports_unusable_client_environment(
@@ -126,6 +141,7 @@ def test_login_reports_unusable_client_environment_before_contacting_server(
     json_mode,
 ):
     monkeypatch.setenv("HTTP_PROXY", "socks5://127.0.0.1:1080")
+    monkeypatch.setitem(sys.modules, "socksio", None)
     monkeypatch.setattr(
         "geolens_cli.main.getpass.getpass", lambda *_args, **_kwargs: "secret"
     )
@@ -144,6 +160,46 @@ def test_login_reports_unusable_client_environment_before_contacting_server(
     for bad in ("127.0.0.1", "socks5", "socksio", "traceback"):
         assert bad not in lowered
     assert mock_keyring == {}
+    assert not list(tmp_xdg_home.rglob("*.toml"))
+
+
+def test_interactive_login_with_closed_stdin_reports_one_json_error(
+    runner, tmp_xdg_home, monkeypatch
+):
+    monkeypatch.setenv("HTTP_PROXY", "socks5://127.0.0.1:1080")
+    monkeypatch.setitem(sys.modules, "socksio", None)
+
+    result = runner.invoke(app, ["--json", "login", INSTANCE], input="")
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    assert result.stdout == ""
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(lines) == 1, result.stderr
+    payload = json.loads(lines[0])
+    assert payload["ok"] is False
+    assert "HTTP_PROXY" in payload["error"]
+    assert "traceback" not in result.stderr.lower()
+    assert not list(tmp_xdg_home.rglob("*.toml"))
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_bad_instance_port_is_not_reported_as_a_proxy_problem(
+    runner, tmp_xdg_home, monkeypatch, json_mode
+):
+    monkeypatch.setattr(
+        "geolens_cli.main.getpass.getpass", lambda *_args, **_kwargs: "secret"
+    )
+    bad_instance = "https://geolens.example.org:notaport/api"
+    args = (["--json"] if json_mode else []) + ["login", bad_instance]
+
+    result = runner.invoke(app, args, input="alice\n")
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    lowered = result.output.lower()
+    assert "instance url" in lowered
+    assert "port" in lowered
+    for bad in ("notaport", "invalid port", "invalidurl", "http_proxy", "traceback"):
+        assert bad not in lowered
     assert not list(tmp_xdg_home.rglob("*.toml"))
 
 
