@@ -6,10 +6,12 @@ request."""
 
 from __future__ import annotations
 
+import functools
 import json
 import secrets
 from urllib.parse import urlsplit
 
+import geolens
 import httpx
 import pytest
 
@@ -833,6 +835,83 @@ def test_verify_refuses_an_invalid_url_without_echoing_it(
     for hidden in filter(None, (*url_parts, secret)):
         assert hidden not in result.output
     assert "must be a valid http or https URL" in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output)
+
+
+# URLs urlsplit can parse but the HTTP client cannot use.
+UNUSABLE_URLS = {
+    "ipv4": "https://192.168.1.256/api",
+    "tab": "https://geolens\t.example.org/api",
+    "zero-width-space": "https://geolens\u200b.example.org/api",
+    "ellipsis": "https://geolens\u2026example.org/api",
+    "long-label": f"https://{'a' * 64}\u00e9.example.org/api",
+}
+
+
+@credential
+@output_mode
+@pytest.mark.parametrize(
+    "instance_url", list(UNUSABLE_URLS.values()), ids=list(UNUSABLE_URLS)
+)
+def test_verify_refuses_a_url_the_http_client_cannot_use(
+    runner, fake_geolens, mock_keyring, option, json_mode, instance_url
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = USER
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        json_mode=json_mode,
+        instance_url=instance_url,
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert _stored_state(mock_keyring) == before
+    if json_mode:
+        _assert_only_a_json_error(result.output)
+    # JSON escapes some of these characters, so look in the decoded message.
+    message = json.loads(result.output)["error"] if json_mode else result.output
+    assert "Invalid instance URL or proxy environment variable" in message
+    assert instance_url.split("/")[2] not in message
+    assert secret not in message
+
+
+@credential
+@output_mode
+def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
+    runner, fake_geolens, mock_keyring, monkeypatch, option, json_mode
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = USER
+    # httpx reads the proxy variables only when it is given no transport.
+    mounts = {"all://": httpx.MockTransport(fake_geolens.handle)}
+    monkeypatch.setattr(
+        geolens,
+        "GeolensClient",
+        functools.partial(geolens.GeolensClient, httpx_args={"mounts": mounts}),
+    )
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "fd00::/8")
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
+
+    assert fake_geolens.seen == [], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert _stored_state(mock_keyring) == before
+    assert "Invalid instance URL or proxy environment variable" in result.output
+    assert "fd00" not in result.output
+    assert secret not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output)
 
