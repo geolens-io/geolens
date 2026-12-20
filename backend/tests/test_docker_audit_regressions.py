@@ -649,6 +649,7 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
                 # A browser skips the extra slashes and reads r{char}d as the host.
                 f"http:///r{char}d/api",
                 f"HTTPS:////r{char}d/x",
+                f"http:///{char}",
             )
         ),
         ("PUBLIC_APP_URL", "https://example.com/r&d"),
@@ -732,6 +733,22 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     assert sorted(result.stdout) == sorted(
         set(_ACCEPTED_URL_PUNCTUATION) - set(":/.-_~%@[]")
     )
+    # _amp, which the path branch sets, joins _sub in the same bracket.
+    amp = [
+        line.strip()
+        for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+        if line.strip().startswith("_amp=") and line.strip() != '_amp=""'
+    ]
+    assert len(amp) == 1, "frontend/docker-entrypoint.sh no longer sets _amp once"
+    result = subprocess.run(
+        ["sh", "-c", f'{amp[0]}\nprintf %s "$_amp"'],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert result.stdout == _PATH_ONLY_URL_PUNCTUATION
     arm = next(
         (
             line.strip()
