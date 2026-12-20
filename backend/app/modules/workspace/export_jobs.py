@@ -113,8 +113,10 @@ _MESSAGES = {
     "table_changed": "The table of {name} was replaced or restructured while the "
     "export ran. Run the export again.",
     "table_missing": "The table of {name} was removed while the export ran.",
-    "mixed_srid": "The geometry of {name} holds rows in more than one coordinate "
-    "system, which a package can't record.",
+    "mixed_srid": "The geometry column for {name} uses more than one coordinate "
+    "system or differs from the coordinate system registered in the catalog. Make "
+    "sure the column uses a single coordinate system that matches the catalog, then "
+    "run the export again.",
     "value_changed": "A value in column {column} of {name} doesn't fit the "
     "column's type in a package.",
     "file_gone": "A stored file of {name} is missing from storage.",

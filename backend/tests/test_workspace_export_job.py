@@ -676,6 +676,28 @@ async def test_an_unwritable_started_row_means_nothing_is_read(
     assert export.started_at is None and read == []
 
 
+async def test_rows_with_a_coordinate_system_that_differs_from_the_catalog_fail(
+    world, test_db_session
+):
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin, title="Survey sites")
+    made["datasets"].append(dataset.id)
+    dataset.srid = 3857
+    ids = await queue(test_db_session, admin, [dataset.id])
+
+    await run(ids)
+
+    export = await state(test_db_session, ids[0])
+    assert (export.status, export.error_code) == ("failed", "mixed_srid")
+    assert export.error_message == (
+        "The geometry column for 'Survey sites' uses more than one coordinate system "
+        "or differs from the coordinate system registered in the catalog. Make sure "
+        "the column uses a single coordinate system that matches the catalog, then "
+        "run the export again."
+    )
+    assert await stored_under_prefix(ids[0]) == []
+
+
 async def test_a_deleted_file_fails_with_file_gone(world, test_db_session):
     admin, made = world
     dataset = await vector_dataset(test_db_session, admin)
