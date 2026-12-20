@@ -35,7 +35,7 @@ def _extract_backup_staging() -> str:
 
 
 def _run_cycle(
-    tmp_path: Path, tar_exit: int, verify_exit: int = 0
+    tmp_path: Path, tar_exit: int, verify_exit: int = 0, *, fail_listing: bool = False
 ) -> tuple[subprocess.CompletedProcess, Path]:
     staging = tmp_path / "staging"
     daily = tmp_path / "daily"
@@ -45,15 +45,25 @@ def _run_cycle(
         d.mkdir()
     (staging / "object.bin").write_bytes(b"payload")
 
-    # Stub tar mirrors real tar's exit-1 behavior: the archive IS written.
-    # Invocation shape is `tar czf <archive>.tmp -C <dir> .` for the write and
-    # `tar tzf <archive>.tmp` for the verification step that runs
-    # afterwards — dispatch on $1 so the two calls can be driven independently.
+    if fail_listing:
+        (staging / "omitted.bin").touch()
+        find_stub = bin_dir / "find"
+        find_stub.write_text(
+            "#!/bin/sh\n"
+            'case " $* " in\n'
+            "    *' -print0 '*) printf './object.bin\\0'; exit 1 ;;\n"
+            "esac\n"
+            'exec /usr/bin/find "$@"\n'
+        )
+        find_stub.chmod(0o755)
+
+    # As with tar -T -, consume the entire listing even on exit 1. Closing
+    # the pipe early can turn a successful find into a fatal SIGPIPE.
     tar_stub = bin_dir / "tar"
     tar_stub.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "czf" ]; then\n'
-        '    echo stub-archive > "$2"\n'
+        '    cat > "$2"\n'
         f"    exit {tar_exit}\n"
         "fi\n"
         f"exit {verify_exit}\n"
@@ -85,6 +95,7 @@ class TestBackupStagingTarSkew:
         assert result.returncode == 0, result.stderr
         assert archive.exists()
         assert str(archive) in result.stdout
+        assert archive.read_bytes() == b"./object.bin\0"
 
     def test_tar_live_write_skew_keeps_archive_and_succeeds(self, tmp_path: Path):
         """Exit 1 = files changed mid-archive: warn, keep the archive, continue."""
@@ -100,6 +111,13 @@ class TestBackupStagingTarSkew:
         result, archive = _run_cycle(tmp_path, tar_exit=2)
         assert result.returncode != 0
         assert not archive.exists()
+        assert "ERROR: object-storage archive failed" in result.stderr
+
+    def test_failed_listing_discards_successful_tar_archive(self, tmp_path: Path):
+        result, archive = _run_cycle(tmp_path, tar_exit=0, fail_listing=True)
+        assert result.returncode != 0
+        assert not archive.exists()
+        assert not (archive.parent / (archive.name + ".tmp")).exists()
         assert "ERROR: object-storage archive failed" in result.stderr
 
     def test_tar_writes_to_tmp_name_before_publishing(self, tmp_path: Path):
