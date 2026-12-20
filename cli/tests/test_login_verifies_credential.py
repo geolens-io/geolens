@@ -608,6 +608,7 @@ GOOD_PORT_URLS = {
     "0": "https://geolens.example.org:0/api",
     "65535": "https://geolens.example.org:65535/api",
     "ipv6-8080": "https://[::1]:8080/api",
+    "ipv4-8000": "http://127.0.0.1:8000/api",
     "empty": "https://geolens.example.org:/api",
 }
 
@@ -719,6 +720,79 @@ def test_verify_checks_a_usable_port_there_and_stores_the_credential(
     given = urlsplit(instance_url)
     assert (sent.hostname, sent.port) == (given.hostname, given.port)
     assert f"{stored_line} {instance_url}" in result.output
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    active = _auth.resolve_active_credential(instance_url)
+    assert (active.kind, active.value) == (kind, secret)
+
+
+HOSTLESS_URLS = {
+    "path-only": "https:///api",
+    "scheme-only": "https://",
+    "port-only": "http://:8000",
+    "port-and-path": "https://:443/api",
+    "query-only": "https://?x=1",
+    "fragment-only": "https://#x",
+    "empty-userinfo": "https://@/api",
+}
+
+
+@credential
+@output_mode
+@profile
+@pytest.mark.parametrize(
+    "instance_url", list(HOSTLESS_URLS.values()), ids=list(HOSTLESS_URLS)
+)
+def test_verify_refuses_a_url_without_a_hostname_before_any_request(
+    runner, fake_geolens, mock_keyring, option, json_mode, prior_login, instance_url
+):
+    before = _prepare_profile(prior_login, mock_keyring)
+    fake_geolens.routes[ME] = USER
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        json_mode=json_mode,
+        instance_url=instance_url,
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert "must include a host name" in result.output
+    assert _stored_state(mock_keyring) == before
+    stored_form = _config.normalize_instance_url(instance_url)
+    for hidden in (instance_url, stored_form, secret):
+        assert hidden not in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output, "must include a host name")
+
+
+@credential
+def test_without_verify_a_url_without_a_hostname_is_stored_as_given(
+    runner, fake_geolens, mock_keyring, monkeypatch, option
+):
+    instance_url = HOSTLESS_URLS["port-and-path"]
+    secret = secrets.token_urlsafe(24)
+    kind, stored_line = OPTIONS[option]
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        instance_url=instance_url,
+        verify=False,
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 0, result.output
+    assert f"{stored_line} {instance_url}" in result.output
+    assert (
+        _config.config_path().read_text() == f'[default]\ninstance = "{instance_url}"\n'
+    )
     monkeypatch.delenv("GEOLENS_TOKEN")
     active = _auth.resolve_active_credential(instance_url)
     assert (active.kind, active.value) == (kind, secret)
