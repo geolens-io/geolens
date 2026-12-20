@@ -23,9 +23,24 @@ runtime_url() {
   # RFC 3986 sub-delimiters other than &. Expanded unquoted, the bracket reads
   # them literally; quoted inside it, busybox ash also matches a backslash.
   _sub="!\$'()*+,;="
+  # env-config.js holds a literal & in a base URL path as plain text, and %26
+  # can change the route, so a path may hold it; the scheme and the authority
+  # (userinfo, host, port) may not. A browser skips extra slashes before the
+  # authority, so http:///r&d/api has the host r&d.
+  _amp=""
+  if [ "${2:-}" = path ]; then
+    _amp="&"
+    case "$_value" in
+      [hH][tT][tT][pP]://* | [hH][tT][tT][pP][sS]://*)
+        _rest="${_value#*://}"
+        _rest="${_rest#"${_rest%%[!/]*}"}"
+        case "${_rest%%/*}" in *"&"*) _amp="" ;; esac
+        ;;
+    esac
+  fi
   case "$_value" in
     "") return 0 ;;
-    *[!]A-Za-z0-9:/._~%@${_sub}[-]*) ;;
+    *[!]A-Za-z0-9:/._~%@${_sub}${_amp}[-]*) ;;
     [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*) return 0 ;;
     # A browser reads //api as the host api, not a path on this origin.
     //*) ;;
