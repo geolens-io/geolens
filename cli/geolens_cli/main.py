@@ -987,7 +987,8 @@ def login(
             help=(
                 "Check a --token or --api-key credential with the server's /auth/me "
                 "before storing it. Without it the credential is stored without "
-                "contacting the server."
+                "contacting the server. A dataset-scoped API key can't call "
+                "/auth/me, so store it without --verify."
             ),
         ),
     ] = False,
