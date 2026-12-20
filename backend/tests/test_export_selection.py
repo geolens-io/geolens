@@ -336,19 +336,21 @@ _OGR_FORMATS = [f for f in ExportFormat if f != ExportFormat.parquet]
 
 
 class _TableDb(_RecordingDb):
-    """A table whose live columns are ``columns``; keeps the other statements apart."""
+    """A table of ``schema`` with live ``columns``; keeps the other statements apart."""
 
-    def __init__(self, *columns: str) -> None:
+    def __init__(self, *columns: str, schema: str = "data") -> None:
         super().__init__()
         self.columns = columns
+        self.schema = schema
         self.column_reads = 0
 
     async def execute(self, statement):
         if "information_schema.columns" in str(statement):
             self.column_reads += 1
+            found = statement.compile().params["schema"] == self.schema
             rows = [
                 (name, "integer", "int4", i, True)
-                for i, name in enumerate(self.columns, 1)
+                for i, name in enumerate(self.columns if found else (), 1)
             ]
             return SimpleNamespace(all=lambda: rows)
         return await super().execute(statement)
@@ -419,6 +421,40 @@ async def test_check_selection_accepts_a_name_only_the_table_has(format, stored)
     filtered = [s.text for s in db.statements if '("pop" > 1)' in s.text]
     assert [sql.split()[0] for sql in filtered] == ["EXPLAIN", "SELECT"]
     assert db.column_reads == 1
+
+
+@pytest.mark.anyio
+async def test_check_selection_reads_the_columns_of_the_requests_schema():
+    refusal = await _refusal(
+        selection.check_selection(
+            _TableDb("pop", schema="tenant_a"),
+            _dataset(),
+            format=ExportFormat.geojson,
+            bbox=None,
+            where="pop > 1",
+            schema="tenant_a",
+        )
+    )
+    assert refusal is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["pop", "ctid"])
+async def test_check_selection_refuses_a_filter_on_a_table_with_no_columns(name):
+    """The stored metadata doesn't stand in for an empty live list."""
+    db = _TableDb()
+    refusal = await _refusal(
+        selection.check_selection(
+            db,
+            _dataset(feature_count=None, column_info=[{"name": name}]),
+            format=ExportFormat.geojson,
+            bbox=None,
+            where=f"{name} IS NOT NULL",
+            schema="data",
+        )
+    )
+    assert refusal == "Cannot filter: no column info available"
+    assert db.statements == []
 
 
 @pytest.mark.anyio
@@ -539,6 +575,36 @@ async def test_the_conversion_accepts_a_name_only_the_table_has(processes, forma
     assert len(checks) == (format in (ExportFormat.kml, ExportFormat.kmz))
 
 
+@pytest.mark.anyio
+async def test_a_filtered_csv_takes_its_numeric_columns_from_stored_metadata(
+    processes, monkeypatch
+):
+    """A signed number keeps its sign unescaped only where the metadata says numeric."""
+    from app.processing.export import ogr
+
+    async def _write_rows(*args, **kwargs):
+        with open(args[3], "w") as out:
+            out.write("pop,code\n-5,-7\n")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(ogr.asyncio, "create_subprocess_exec", _write_rows)
+    path, *_ = await _convert(
+        _TableDb(),
+        ExportFormat.csv,
+        where="pop < 0",
+        column_info=[
+            {"name": "pop", "type": "integer"},
+            {"name": "code", "type": "text"},
+        ],
+        filter_columns=[
+            {"name": "pop", "type": "text"},
+            {"name": "code", "type": "integer"},
+        ],
+    )
+    with open(path) as out:
+        assert out.read() == "pop,code\n-5,\t-7\n"
+
+
 @pytest.fixture
 def route_status(monkeypatch, processes):
     """The status of a GET export, with access, artifact storage and audit stubbed."""
@@ -592,21 +658,45 @@ def route_status(monkeypatch, processes):
     return _get
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize("format", _OGR_FORMATS)
-async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
-    route_status, processes, format
-):
-    dataset = _dataset(
+def _route_dataset():
+    return _dataset(
         column_info=[{"name": "gone"}],
         tile_cache_version=1,
         record=SimpleNamespace(
             title="Points", record_type="vector_dataset", spatial_extent=None
         ),
     )
+
+
+@pytest.mark.anyio
+async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
+    route_status, monkeypatch
+):
+    from app.modules.catalog import authorization
+
+    async def _denied(*args, **kwargs):
+        raise HTTPException(status_code=404)
+
+    monkeypatch.setattr(authorization, "check_dataset_access_or_anonymous", _denied)
     db = _TableDb("pop")
+    status = await route_status(
+        db, _route_dataset(), format=ExportFormat.geojson, where="gone = 1"
+    )
+    assert status == 404
+    assert db.column_reads == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("column", ["pop", "Pop"])
+async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
+    route_status, processes, format, column
+):
+    dataset = _route_dataset()
+    db = _TableDb(column)
+    where = f'"{column}" > 1'
     assert await route_status(db, dataset, format=format, where="gone = 1") == 400
     assert processes == []
-    assert await route_status(db, dataset, format=format, where="pop > 1") == 200
+    assert await route_status(db, dataset, format=format, where=where) == 200
     (argv,) = processes
-    assert argv[argv.index("-where") + 1] == '("pop" > 1)'
+    assert argv[argv.index("-where") + 1] == f"({where})"
