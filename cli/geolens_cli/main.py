@@ -927,7 +927,6 @@ def _verify_credential(
     401 or 403, ``EXIT_SERVER`` for 5xx, ``EXIT_GENERIC`` otherwise.
     """
     from geolens.api.auth import me_auth_me_get
-    from geolens.models.problem_detail import ProblemDetail
 
     fetch_me = me_auth_me_get.sync_detailed
     client = make_client(instance, **credential).client
@@ -942,7 +941,7 @@ def _verify_credential(
         )
         raise typer.Exit(EXIT_NETWORK) from None
     status = int(resp.status_code)
-    if status == 200 and not isinstance(resp.parsed, ProblemDetail):
+    if status == 200:
         return
     # Not unwrap(): it prints the server's detail and tells the user to run login.
     kind = "bearer token" if "bearer_token" in credential else "API key"
