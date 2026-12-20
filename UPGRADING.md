@@ -148,11 +148,20 @@ fact two databases, both are migrated, and `GEOLENS_API_RUN_MIGRATIONS=false`
 leaves the migration to the migrate step. The script does not see these variables when a Compose
 override file sets them.
 
-**Rolling upgrades with raster workers.** Pause raster replacements and let
-all old workers finish their jobs, including cleanup. Stop those workers
-before resuming replacements on the new version. An old worker can delete
-an original file that a newer worker has just archived. The standard
-`scripts/upgrade.sh` procedure already stops the worker.
+**Rolling upgrades with raster workers.** Pause raster replacements, including
+local uploads, presigned upload requests and retries for manifest replacements.
+Let existing worker jobs finish, including cleanup, and take all old API
+instances and workers out of service. Before resuming replacements, verify
+that every serving API instance and worker is running the new version. An
+old worker can delete an original file that a newer worker has just archived.
+The standard `scripts/upgrade.sh` procedure already stops the API and worker.
+
+Older API versions cannot tell which raster a pending upload was credited
+against. If you need to roll back, follow the [pre-upgrade restore procedure](#rollback).
+
+Catalog storage quota is separate from temporary staging usage. Concurrent
+retries can use extra staging space until cleanup. See the runbook for
+[abandoned multipart upload cleanup](RUNBOOK.md#abandoned-multipart-uploads-bucket-hygiene).
 
 **Open map drafts.** Before the upgrade, ask editors to finish any open map edits. For drafts
 that span the upgrade, reopen the map after all API instances have upgraded
