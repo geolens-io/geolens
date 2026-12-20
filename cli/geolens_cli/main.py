@@ -51,7 +51,6 @@ from ._sdk_helpers import (
     EXIT_USAGE,
     call_sdk,
     call_sdk_with_reauth,
-    detail_text,
     long_request_timeout,
     make_client,
     reset_error_output,
@@ -922,9 +921,10 @@ def _verify_credential(
 
     A reply GeoLens would not send (from a mistyped URL: an HTML page, or JSON
     of another shape) is reported on ``output`` and exits ``EXIT_NETWORK``,
-    like any other undecodable reply. A 401 or 403 is reported as a rejection
-    of this credential, with the server's reason, and exits ``EXIT_AUTH``;
-    other statuses go through ``unwrap()``.
+    like any other undecodable reply. Any other answer but success names only
+    the credential type and the status, never text from the reply, which can
+    repeat the credential; it exits as ``unwrap()`` would: ``EXIT_AUTH`` for
+    401 or 403, ``EXIT_SERVER`` for 5xx, ``EXIT_GENERIC`` otherwise.
     """
     from geolens.api.auth import me_auth_me_get
     from geolens.models.problem_detail import ProblemDetail
@@ -941,16 +941,16 @@ def _verify_credential(
             "GeoLens server. Check the instance URL."
         )
         raise typer.Exit(EXIT_NETWORK) from None
-    # unwrap()'s 401 line tells the user to run login, which they are doing.
     status = int(resp.status_code)
+    if status == 200 and not isinstance(resp.parsed, ProblemDetail):
+        return
+    # Not unwrap(): it prints the server's detail and tells the user to run login.
+    kind = "bearer token" if "bearer_token" in credential else "API key"
     if status in (401, 403):
-        kind = "bearer token" if "bearer_token" in credential else "API key"
-        reason = "."
-        if isinstance(resp.parsed, ProblemDetail):
-            reason = f": {detail_text(resp.parsed.detail)}"
-        output.error(f"The server rejected this {kind} ({status}){reason}")
+        output.error(f"The server rejected this {kind} ({status}).")
         raise typer.Exit(EXIT_AUTH)
-    unwrap(resp, expected=200)
+    output.error(f"The server could not verify this {kind} ({status}).")
+    raise typer.Exit(EXIT_SERVER if 500 <= status <= 599 else EXIT_GENERIC)
 
 
 @app.command()
