@@ -953,14 +953,16 @@ From 1.38 the frontend container refuses to start when one of
 to anything other than an `http://` or `https://` URL (scheme in any letter
 case) or, for the first two, a path such as `/api`. Unset or empty, each works
 as before. Each may use only letters, digits and
-`: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`. The log names the setting and what
+`: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`; the paths of the first two may also
+hold `&`, but `PUBLIC_APP_URL` may not. The log names the setting and what
 it accepts, but not the value, which can hold a password:
 
 ```bash
 docker compose logs frontend | grep 'ERROR:'
 ```
 
-In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, percent-encode any
+In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
+since `%26` can reach a different route, and percent-encode any
 other character in a path. For share and embed links to work, choose a
 `PUBLIC_APP_URL` whose path needs no percent-encoding. In
 all three, drop a query string or fragment, and remove double quotes or spaces

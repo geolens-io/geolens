@@ -428,11 +428,12 @@ and releases use semantic versioning.
 - The frontend container stops at start when `API_BASE_URL`,
   `TILE_BASE_URL` or `PUBLIC_APP_URL` is set and isn't an `http://` or
   `https://` URL or holds a character other than letters, digits and
-  `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`. Unset or empty, each works as
-  before. These values are written into `env-config.js` and the link-preview
-  image tag, where a double quote, `<`, `|`, `&` or a line break broke the
-  page or added markup to it. The log names the setting, not the value. The
-  two base URLs can still be a path such as the default `/api`. See
+  `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`, plus `&` in the path of either
+  base URL. Unset or empty, each works as before. These values are written
+  into `env-config.js` and the link-preview image tag, where a double quote,
+  `<`, `|`, a line break or, in the link-preview tag, `&` broke the page or
+  added markup to it. The log names the setting, not the value. The two base
+  URLs can still be a path such as the default `/api`. See
   [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
 
 ## [1.37.0] - 2026-12-12
