@@ -287,6 +287,7 @@ FOREIGN_REPLIES = {
     "json-401-gateway": (401, {"message": "Unauthorized"}),
     "json-200-other-shape": (200, {"ok": True}),
     "json-200-number": (200, 5),
+    "json-200-numeric-user-id": (200, {**USER, "id": 5}),
 }
 
 
@@ -530,3 +531,70 @@ def test_verify_with_the_password_login_asks_only_for_the_token(
     monkeypatch.delenv("GEOLENS_TOKEN")
     active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
     assert (active.kind, active.value) == ("bearer", access_token)
+
+
+BAD_PORT_URLS = {
+    "not-a-number": "https://geolens.example.org:abc/api",
+    "out-of-range": "https://geolens.example.org:99999/api",
+}
+
+
+@credential
+@output_mode
+@profile
+@pytest.mark.parametrize(
+    "instance_url", list(BAD_PORT_URLS.values()), ids=list(BAD_PORT_URLS)
+)
+def test_verify_refuses_a_port_that_is_not_a_number_before_any_request(
+    runner, fake_geolens, mock_keyring, option, json_mode, prior_login, instance_url
+):
+    before = _prepare_profile(prior_login, mock_keyring)
+    fake_geolens.routes[ME] = USER
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        json_mode=json_mode,
+        instance_url=instance_url,
+    )
+
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert fake_geolens.seen == [], result.output
+    assert "port" in result.output
+    assert _stored_state(mock_keyring) == before
+    assert secret not in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output, "port")
+
+
+@credential
+def test_without_verify_a_port_that_is_not_a_number_is_stored_as_given(
+    runner, fake_geolens, mock_keyring, monkeypatch, option
+):
+    # Nothing checks the port without --verify; a later command meets it.
+    instance_url = BAD_PORT_URLS["not-a-number"]
+    secret = secrets.token_urlsafe(24)
+    kind, stored_line = OPTIONS[option]
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        instance_url=instance_url,
+        verify=False,
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 0, result.output
+    assert f"{stored_line} {instance_url}" in result.output
+    assert (
+        _config.config_path().read_text() == f'[default]\ninstance = "{instance_url}"\n'
+    )
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    active = _auth.resolve_active_credential(instance_url)
+    assert (active.kind, active.value) == (kind, secret)
