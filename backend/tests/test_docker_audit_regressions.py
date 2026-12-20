@@ -443,20 +443,33 @@ _OG_IMAGE = 'content="/og-image.png"'
 # The punctuation RFC 3986 allows in a URL.
 _RFC3986_URL_PUNCTUATION = "-._~:/?#[]@!$&'()*+,;="
 # The punctuation a runtime URL may hold besides letters and digits: the RFC
-# 3986 set less & (the og:image sed replacement inserts the matched text for
-# it), ? and # (a query or fragment, which the API ignores in PUBLIC_APP_URL
-# and which cuts off every path joined onto a base URL), plus % for
-# percent-encoding. Everything else is refused, among it what ends the
-# JavaScript string in env-config.js, the og:image attribute or the sed
-# replacement.
+# 3986 set less & (see below), ? and # (a query or fragment, which the API
+# ignores in PUBLIC_APP_URL and which cuts off every path joined onto a base
+# URL), plus % for percent-encoding. Everything else is refused, among it what
+# ends the JavaScript string in env-config.js, the og:image attribute or the
+# sed replacement.
 _ACCEPTED_URL_PUNCTUATION = "".join(
     sorted(set(_RFC3986_URL_PUNCTUATION) - set("&?#") | {"%"})
 )
+# The two base URLs also accept & in a path, where env-config.js holds it as
+# plain text and %26 could change the route; never in a scheme or host, nor
+# anywhere in PUBLIC_APP_URL, whose og:image sed replacement inserts the
+# matched text for it.
+_BASE_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL")
+_PATH_ONLY_URL_PUNCTUATION = "&"
 _REFUSED_URL_CHARS = [
     *sorted(set(string.punctuation) - set(_ACCEPTED_URL_PUNCTUATION)),
     *" \t\n\x01\x7f",
     "\u00e9",
 ]
+_REFUSED_PATH_CHARS = {
+    name: [
+        char
+        for char in _REFUSED_URL_CHARS
+        if name not in _BASE_URL_VARS or char not in _PATH_ONLY_URL_PUNCTUATION
+    ]
+    for name in _RUNTIME_URL_VARS
+}
 _ALPHANUMERIC = string.ascii_letters + string.digits
 # The shipped defaults and examples, the root path, a path of every letter and
 # digit and a path with a double slash inside for the two base URLs, and every
@@ -542,6 +555,26 @@ def _expected_runtime_config(env):
                 *_DOCUMENTED_URLS[name],
             ]
         ),
+        *(
+            {name: value}
+            for name in _BASE_URL_VARS
+            for value in [
+                "/r&d/api",
+                "/&",
+                "/a&b&&c/d&",
+                "https://tiles.example.com/r&d/tiles",
+                "HTTP://maps.example.com/&",
+                "https://maps.example.com/a://b&c",
+                *(
+                    value
+                    for char in _ACCEPTED_URL_PUNCTUATION + _PATH_ONLY_URL_PUNCTUATION
+                    for value in (
+                        f"/a{char}&b",
+                        f"https://maps.example.com:8443/a{char}&b",
+                    )
+                ),
+            ]
+        ),
     ],
 )
 @needs_envsubst
@@ -592,8 +625,33 @@ def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
         *(
             (name, f"https://maps.example.com/a{char}b")
             for name in _RUNTIME_URL_VARS
-            for char in _REFUSED_URL_CHARS
+            for char in _REFUSED_PATH_CHARS[name]
         ),
+        *(
+            (name, f"/a{char}&b")
+            for name in _BASE_URL_VARS
+            for char in _REFUSED_PATH_CHARS[name]
+        ),
+        *(
+            (name, value)
+            for name in _RUNTIME_URL_VARS
+            for char in _REFUSED_URL_CHARS
+            for value in (
+                f"http{char}://maps.example.com/api",
+                f"https://maps.exa{char}mple.com/api",
+                f"http://maps.exa{char}mple.com/api",
+                f"HTTPS://maps.exa{char}mple.com/api",
+                f"https://maps.example.com:84{char}43/api",
+                f"https://us{char}er@maps.example.com/api",
+                f"hTtPs://us{char}er@maps.example.com/api",
+                f"https://maps.example.com{char}",
+                f"https://maps.exa{char}mple.com/a://b",
+                # A browser skips the extra slashes and reads r{char}d as the host.
+                f"http:///r{char}d/api",
+                f"HTTPS:////r{char}d/x",
+            )
+        ),
+        ("PUBLIC_APP_URL", "https://example.com/r&d"),
         *(
             (name, value)
             for name in _RUNTIME_URL_VARS
@@ -683,8 +741,8 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
         None,
     )
     assert arm is not None, "no case arm in frontend/docker-entrypoint.sh expands _sub"
-    assert not re.search(r"""["']\$\{_sub\}|\$\{_sub\}["']""", arm), (
-        f"{arm!r} quotes ${{_sub}}; quoted inside the bracket, busybox ash "
+    assert not re.search(r"""["']\$\{\w+\}|\$\{\w+\}["']""", arm), (
+        f"{arm!r} quotes a variable; quoted inside the bracket, busybox ash "
         "also matches a backslash, so expand it unquoted"
     )
 
