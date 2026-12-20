@@ -968,9 +968,13 @@ when the API uses a Public App URL saved under **Admin > Settings > General**,
 so a refused value in `.env` stops the frontend whatever the saved setting
 holds. When you correct the path of `PUBLIC_APP_URL`, keep its scheme, host and
 port, so existing domain-locked embeds, which accept requests from that origin,
-keep working. Keep the old path working too until you have updated and tested
-existing share links and iframe snippets, which include the path even when the
-origin stays the same.
+keep working. Avoid a literal `*` in the replacement path when you use
+domain-locked embeds, because it can stop them from working. Keep the old path
+working too until you have updated and tested existing share links and iframe
+snippets, which include the path even when the origin stays the same. If the
+API URL is derived from `PUBLIC_APP_URL` because no Public API URL is set, keep
+the registered API address working and set it as the Public API URL, or update
+and test the OAuth callback before switching.
 
 In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
 since `%26` can reach a different route, and percent-encode any character
