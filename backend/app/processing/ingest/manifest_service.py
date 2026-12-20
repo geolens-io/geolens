@@ -425,18 +425,16 @@ async def _preflight_quota(
     *,
     replaces: uuid.UUID | None,
     quota: _ManifestQuotaReservation,
+    preview_bytes: int | None = None,
 ) -> int | None:
-    """Refuse an over-quota caller, and derive the streaming byte budget.
+    """Check quota before claiming an upload or reserving a job.
 
-    Runs before the reservation is inserted, so a refused entry leaves no
-    row behind and its upload unclaimed, for the same apply to use once the
-    account has room. The same snapshot supplies a hard byte budget for
-    streaming, so a caller near quota can't force a full download just to
-    discover it can't be admitted. A replacement's budget counts the credit
-    its admission takes. Returns None when uncapped.
+    A create preview can weigh a verified upload now. Otherwise return the
+    streaming budget including replacement credit, or None when uncapped.
     """
     from app.modules.quota.service import (
         check_dataset_count_quota,
+        check_upload_quota,
         get_user_quota_usage,
         replacement_credit_bytes,
     )
@@ -445,6 +443,10 @@ async def _preflight_quota(
         await check_dataset_count_quota(
             db, user.id, None, admitted=quota.datasets_admitted
         )
+        if preview_bytes is not None:
+            incoming = quota.bytes_admitted + preview_bytes
+            await check_upload_quota(db, user.id, incoming, None)
+            return None
     usage = await get_user_quota_usage(db, user.id)
     if usage.storage_cap <= 0:
         return None
@@ -453,10 +455,8 @@ async def _preflight_quota(
         if replaces is None
         else await replacement_credit_bytes(db, replaces, owned_by=user.id)
     )
-    return max(
-        usage.storage_cap - usage.bytes_used - quota.bytes_admitted + credited,
-        0,
-    )
+    remaining = usage.storage_cap - usage.bytes_used - quota.bytes_admitted
+    return max(remaining + credited, 0)
 
 
 async def _admit_staged_source(
@@ -905,10 +905,7 @@ async def _reserve_entry(
     sees `skip_in_flight`. The commit releases the key lock and the connection.
     """
     quota_byte_limit = await _preflight_quota(
-        db,
-        user,
-        replaces=dataset_id,
-        quota=quota,
+        db, user, replaces=dataset_id, quota=quota
     )
     max_size_bytes = await _upload_max_size_bytes(db)
 
@@ -1493,9 +1490,12 @@ async def _reserve_or_settle_entry(
     if request.dry_run:
         note_more_visible(dataset, fields, existing_dataset)
         if classification == "create":
-            await _preflight_quota(db, user, replaces=None, quota=quota)
+            size = upload.size_bytes if upload else None
+            await _preflight_quota(
+                db, user, replaces=None, quota=quota, preview_bytes=size
+            )
             await db.commit()
-            quota.reserve(incoming_bytes=0, creates_dataset=True)
+            quota.reserve(incoming_bytes=size or 0, creates_dataset=True)
             return ManifestApplyEntryResult(
                 dataset_key=dataset.key,
                 action="create",

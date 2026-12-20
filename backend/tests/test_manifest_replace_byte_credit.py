@@ -475,9 +475,10 @@ async def test_failed_preview_commit_leaves_quota_for_the_next_entry(
     session = test_db_session
     owner = await _admin(session)
     other = await _published(session, raster_storage, owner)
+    free = published_raster.staged.stat().st_size if action == "create" else 10
     usage = AsyncMock(
         return_value=UserQuotaUsage(
-            bytes_used=_CAP - 10, storage_cap=_CAP, dataset_count=0, count_cap=1
+            bytes_used=_CAP - free, storage_cap=_CAP, dataset_count=0, count_cap=1
         )
     )
     commit = session.commit
@@ -494,17 +495,25 @@ async def test_failed_preview_commit_leaves_quota_for_the_next_entry(
     entries, uploads = [], []
     try:
         for published in (published_raster, other):
-            key, source = f"new-{published.key}", published.uri
-            if action == "update":
+            if action == "create":
+                job_id = await _pending_upload(session, owner.id, published.staged)
+                key = f"new-{published.key}"
+            else:
                 size = published.staged.stat().st_size
                 await _counted(session, published.dataset_id, size)
                 job_id = await _credited_upload(client, admin_auth_header, published)
-                uploads.append(job_id)
-                key, source = published.key, f"upload:{job_id}"
+                key = published.key
                 await _counted(session, published.dataset_id, size - 6)
-            entries.append(_entry(key, source, _resurveyed(published)))
+            uploads.append(job_id)
+            entries.append(_entry(key, f"upload:{job_id}", _resurveyed(published)))
         if action == "create":
-            entries.append({**entries[0], "key": f"third-{published_raster.key}"})
+            entries.append(
+                _entry(
+                    f"third-{published_raster.key}",
+                    published_raster.uri,
+                    _resurveyed(published_raster),
+                )
+            )
         request = ManifestApplyRequest.model_validate(_manifest(*entries, dry_run=True))
         with (
             patch("app.modules.quota.service.get_user_quota_usage", new=usage),
@@ -526,6 +535,67 @@ async def test_failed_preview_commit_leaves_quota_for_the_next_entry(
         for job_id in uploads:
             await _delete_job(session, job_id)
         await _cleanup(session, other)
+
+
+@pytest.mark.parametrize("create_first", [True, False])
+@pytest.mark.parametrize("growth", [5, 6])
+async def test_preview_and_apply_share_the_budget_for_uploads_and_replacement_growth(
+    client, admin_auth_header, test_db_session, published_raster, create_first, growth
+):
+    session = test_db_session
+    published = published_raster
+    size = published.staged.stat().st_size
+    checksum = _resurveyed(published)
+    owner = await _admin(session)
+    create_id = await _pending_upload(session, owner.id, published.staged)
+    uploads = [create_id]
+    try:
+        update_id = await _credited_upload(client, admin_auth_header, published)
+        uploads.append(update_id)
+        await _counted(session, published.dataset_id, size - growth)
+        entries = [
+            _entry(f"new-{published.key}", f"upload:{create_id}", checksum),
+            _entry(published.key, f"upload:{update_id}", checksum),
+        ]
+        expected = ["create", "update"]
+        if not create_first:
+            entries.reverse()
+            expected.reverse()
+        if growth > 5:
+            expected[1] = "error"
+
+        for dry_run in (True, False):
+            with (
+                _at_the_cap(free=size + 5),
+                patch.object(
+                    manifest_service, "queue_ingest_job", new=AsyncMock()
+                ) as create,
+                patch.object(
+                    manifest_service, "defer_async_with_tenant", new=AsyncMock()
+                ) as update,
+            ):
+                response = await client.post(
+                    "/ingest/manifest/apply",
+                    json=_manifest(*entries, dry_run=dry_run),
+                    headers=admin_auth_header,
+                )
+            assert response.status_code == 200, response.text
+            results = response.json()["results"]
+            assert [result["action"] for result in results] == expected, results
+            if expected[1] == "error":
+                assert "Storage quota exceeded" in results[1]["message"]
+            if dry_run:
+                create.assert_not_awaited()
+                update.assert_not_awaited()
+                for job_id in uploads:
+                    job = await _row(session, job_id)
+                    assert (job.status, job.dataset_id) == ("pending", None)
+            else:
+                assert create.await_count == expected.count("create")
+                assert update.await_count == expected.count("update")
+    finally:
+        for job_id in uploads:
+            await _delete_job(session, job_id)
 
 
 @pytest.mark.parametrize(
