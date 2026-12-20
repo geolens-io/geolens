@@ -660,3 +660,29 @@ def test_verify_checks_a_usable_port_there_and_stores_the_credential(
     monkeypatch.delenv("GEOLENS_TOKEN")
     active = _auth.resolve_active_credential(instance_url)
     assert (active.kind, active.value) == (kind, secret)
+
+
+@credential
+@output_mode
+def test_a_reply_from_something_else_does_not_echo_url_userinfo(
+    runner, fake_geolens, mock_keyring, option, json_mode
+):
+    # URL userinfo can hold a credential, so the error must not repeat the URL.
+    user, password = secrets.token_hex(6), secrets.token_urlsafe(12)
+    instance_url = f"https://{user}:{password}@geolens.example.org/api"
+    fake_geolens.routes[ME] = FOREIGN_REPLIES["json-200-other-shape"]
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        json_mode=json_mode,
+        instance_url=instance_url,
+    )
+
+    assert result.exit_code == 4, result.output
+    assert user not in result.output
+    assert password not in result.output
+    assert secret not in result.output
