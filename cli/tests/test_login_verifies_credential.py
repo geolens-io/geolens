@@ -229,36 +229,50 @@ def test_a_rejection_names_only_the_credential_and_the_status(
 
 
 SERVER_TEXT = "text-the-server-wrote"
-# id: (status, exit code, extra response headers); every body is a problem whose
-# detail and title hold SERVER_TEXT and the supplied secret.
+# id: (status, exit code, extra response headers, plain-text body); a body holds
+# SERVER_TEXT and the supplied secret, in a problem's detail and title unless plain.
 FAILED_CHECKS = {
-    "401": (401, 3, None),
-    "403": (403, 3, None),
-    "404": (404, 1, None),
-    "429": (429, 1, None),
-    "500": (500, 5, None),
-    "302": (302, 1, {"location": "https://sso.example.org/sign-in"}),
+    "401": (401, 3, None, False),
+    "403": (403, 3, None, False),
+    "404": (404, 1, None, False),
+    "429": (429, 1, None, False),
+    "500": (500, 5, None, False),
+    "502-plain": (502, 5, None, True),
+    "503": (503, 5, None, False),
+    "504-plain": (504, 5, None, True),
+    "302": (302, 1, {"location": f"https://sso.example.org/{SERVER_TEXT}"}, False),
     # A problem body cannot be read as the user, so this is a foreign reply.
-    "200-problem": (200, 4, None),
+    "200-problem": (200, 4, None, False),
 }
 
 
 @credential
 @output_mode
 @pytest.mark.parametrize(
-    ("status", "exit_code", "headers"),
+    ("status", "exit_code", "headers", "plain"),
     list(FAILED_CHECKS.values()),
     ids=list(FAILED_CHECKS),
 )
 def test_a_failed_check_shows_no_text_from_the_reply(
-    runner, fake_geolens, mock_keyring, option, json_mode, status, exit_code, headers
+    runner,
+    fake_geolens,
+    mock_keyring,
+    option,
+    json_mode,
+    status,
+    exit_code,
+    headers,
+    plain,
 ):
     _seed_existing_login(mock_keyring)
     before = _stored_state(mock_keyring)
     secret = secrets.token_urlsafe(24)
     said = f"{SERVER_TEXT} {secret}"
-    body = {"detail": said, "title": said, "status": status}
-    fake_geolens.routes[ME] = (status, body, headers) if headers else (status, body)
+    if plain:
+        fake_geolens.routes[ME] = lambda _seen: httpx.Response(status, text=said)
+    else:
+        body = {"detail": said, "title": said, "status": status}
+        fake_geolens.routes[ME] = (status, body, headers) if headers else (status, body)
 
     result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
 
