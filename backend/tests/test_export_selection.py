@@ -497,6 +497,48 @@ async def test_the_conversion_does_not_check_a_filter_against_stored_metadata(
     assert db.statements == []
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize(("stored", "live", "where"), _MISSING_NAMES)
+async def test_the_conversion_refuses_a_name_the_table_lacks(
+    processes, format, stored, live, where
+):
+    """Neither the KML repair check nor ogr2ogr runs the filter."""
+    db = _TableDb(*live)
+    refusal = await _refusal(
+        _convert(
+            db,
+            format,
+            where=where,
+            column_info=[{"name": stored}],
+            filter_columns=[{"name": name} for name in live],
+        )
+    )
+    assert refusal == f"Unknown column: {stored}"
+    assert processes == []
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+async def test_the_conversion_accepts_a_name_only_the_table_has(processes, format):
+    db = _TableDb("pop")
+    refusal = await _refusal(
+        _convert(
+            db,
+            format,
+            where="pop > 1",
+            column_info=None,
+            filter_columns=[{"name": "pop"}],
+        )
+    )
+    assert refusal is None
+    (argv,) = processes
+    assert argv[argv.index("-where") + 1] == '("pop" > 1)'
+    checks = [s.text for s in db.statements if '("pop" > 1)' in s.text]
+    assert len(checks) == (format in (ExportFormat.kml, ExportFormat.kmz))
+
+
 @pytest.fixture
 def route_status(monkeypatch, processes):
     """The status of a GET export, with access, artifact storage and audit stubbed."""
