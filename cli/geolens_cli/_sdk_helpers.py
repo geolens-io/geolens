@@ -90,6 +90,34 @@ class PollDeadlineExceeded(Exception):
     """
 
 
+class ClientConfigurationError(ValueError):
+    """The HTTP client could not be built from proxy or CA bundle settings."""
+
+
+def _client_configuration_error(exc: BaseException) -> ClientConfigurationError:
+    """Describe a client construction failure without its URL or path.
+
+    httpx reads the proxy and CA bundle environment variables while building
+    its transport. Its exceptions can echo the proxy URL (which may carry
+    credentials) or the CA path, so name only the setting family.
+    """
+    if isinstance(exc, ImportError):
+        return ClientConfigurationError(
+            "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY uses "
+            "a scheme this CLI cannot use without optional SOCKS support. Use "
+            "an HTTP or HTTPS proxy or install the SOCKS extra."
+        )
+    if isinstance(exc, ValueError):
+        return ClientConfigurationError(
+            "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY is "
+            "not valid. Check the proxy URL."
+        )
+    return ClientConfigurationError(
+        "The CA bundle configured in SSL_CERT_FILE or SSL_CERT_DIR could not "
+        "be read. Check that the file or directory exists and is readable."
+    )
+
+
 def poll_until(
     fetch: Callable[[], Any],
     *,
@@ -271,8 +299,15 @@ def make_client(
     """
     from geolens import GeolensClient  # lazy: keep `geolens --help` snappy
 
-    client = GeolensClient(base_url=instance, bearer_token=bearer_token, api_key=api_key)
-    client.client.get_httpx_client().timeout = DEFAULT_HTTP_TIMEOUT_SECONDS
+    try:
+        client = GeolensClient(
+            base_url=instance, bearer_token=bearer_token, api_key=api_key
+        )
+        client.client.get_httpx_client().timeout = DEFAULT_HTTP_TIMEOUT_SECONDS
+    except (ImportError, ValueError, OSError) as exc:
+        # The generated client builds its httpx transport here, which reads
+        # proxy and CA bundle variables and raises from deep inside httpx.
+        raise _client_configuration_error(exc) from None
     if bearer_token:
         client.credential_kind = "bearer"
     elif api_key:

@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Unusable proxy and CA bundle settings produce a clear exit 2 error."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import certifi
+import pytest
+
+from geolens_cli import auth as _auth
+from geolens_cli import config as _config
+from geolens_cli._sdk_helpers import (
+    DEFAULT_HTTP_TIMEOUT_SECONDS,
+    EXIT_USAGE,
+    ClientConfigurationError,
+    make_client,
+)
+from geolens_cli.main import app
+
+INSTANCE = "https://geolens.example.org/api"
+ENV_VARS = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_client_env(monkeypatch):
+    for name in ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _seed_login(no_keyring: bool = True) -> None:
+    _config.write_default_instance(INSTANCE, "probe@example.org")
+    _auth.replace_credentials(INSTANCE, "bearer", "ascii-token", no_keyring=no_keyring)
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _configure_failure(monkeypatch, tmp_path: Path, scenario: str):
+    if scenario == "socks_proxy":
+        monkeypatch.setenv("HTTP_PROXY", "socks5://127.0.0.1:1080")
+        return (
+            ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SOCKS"),
+            ("127.0.0.1", "socks5", "socksio", "ImportError", "Traceback"),
+        )
+    if scenario == "unknown_proxy_scheme":
+        monkeypatch.setenv("HTTPS_PROXY", "foo://proxy.example.test:1")
+        return (
+            ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "not valid"),
+            (
+                "foo://",
+                "proxy.example.test",
+                "Unknown scheme",
+                "ValueError",
+                "Traceback",
+            ),
+        )
+    ca_path = tmp_path / "missing-geolens-ca.pem"
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_path))
+    return (
+        ("SSL_CERT_FILE", "SSL_CERT_DIR"),
+        (str(ca_path), "No such file", "Errno", "Traceback"),
+    )
+
+
+@pytest.mark.parametrize(
+    "scenario", ["socks_proxy", "unknown_proxy_scheme", "missing_ca"]
+)
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_command_reports_unusable_client_environment(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    tmp_path,
+    scenario,
+    json_mode,
+):
+    _seed_login()
+    before = _snapshot(tmp_xdg_home)
+    phrases, forbidden = _configure_failure(monkeypatch, tmp_path, scenario)
+
+    args = ["--json", "whoami"] if json_mode else ["whoami"]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["ok"] is False
+        message = payload["error"]
+    else:
+        message = result.output
+        assert "Error:" in message
+    for phrase in phrases:
+        assert phrase in message
+    lowered = result.output.lower()
+    for bad in forbidden:
+        assert bad.lower() not in lowered
+    assert _snapshot(tmp_xdg_home) == before
+    assert mock_keyring == {}
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_login_reports_unusable_client_environment_before_contacting_server(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+):
+    monkeypatch.setenv("HTTP_PROXY", "socks5://127.0.0.1:1080")
+    monkeypatch.setattr(
+        "geolens_cli.main.getpass.getpass", lambda *_args, **_kwargs: "secret"
+    )
+
+    args = (["--json"] if json_mode else []) + ["login", INSTANCE]
+    result = runner.invoke(app, args, input="alice\n")
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    if json_mode:
+        payload = json.loads(result.output.strip().splitlines()[-1])
+        assert payload["ok"] is False
+        assert "HTTP_PROXY" in payload["error"]
+    else:
+        assert "HTTP_PROXY" in result.output
+    lowered = result.output.lower()
+    for bad in ("127.0.0.1", "socks5", "socksio", "traceback"):
+        assert bad not in lowered
+    assert mock_keyring == {}
+    assert not list(tmp_xdg_home.rglob("*.toml"))
+
+
+def test_logout_still_clears_saved_login_when_proxy_setting_is_unusable(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+):
+    _seed_login(no_keyring=False)
+    monkeypatch.setenv("HTTP_PROXY", "foo://proxy.example.test:1")
+
+    result = runner.invoke(app, ["logout"])
+
+    assert result.exit_code == 0, result.output
+    assert "Logged out" in result.output
+    lowered = result.output.lower()
+    for bad in ("foo://", "proxy.example.test", "traceback"):
+        assert bad not in lowered
+    assert mock_keyring == {}
+    assert not _config.config_path().exists()
+
+
+def test_working_proxy_and_ca_settings_still_build_a_client(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+
+    client = make_client(INSTANCE)
+
+    assert client.client.get_httpx_client().timeout.read == DEFAULT_HTTP_TIMEOUT_SECONDS
+
+
+def test_make_client_does_not_echo_proxy_url_or_credentials(monkeypatch):
+    monkeypatch.setenv(
+        "HTTPS_PROXY", "foo://secret-user:secret-pass@proxy.example.test:1"
+    )
+
+    with pytest.raises(ClientConfigurationError) as excinfo:
+        make_client(INSTANCE)
+
+    message = str(excinfo.value)
+    assert "HTTPS_PROXY" in message
+    for leaked in (
+        "secret-user",
+        "secret-pass",
+        "proxy.example.test",
+        "foo://",
+        "Unknown scheme",
+    ):
+        assert leaked not in message

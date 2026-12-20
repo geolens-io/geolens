@@ -48,6 +48,7 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    ClientConfigurationError,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
@@ -163,15 +164,21 @@ class AppState:
             )
             raise typer.Exit(EXIT_AUTH) from exc
 
-        if resolved.kind == "bearer":
-            return make_client(
-                instance, bearer_token=resolved.value, provenance=resolved.provenance
-            )
-        if resolved.kind == "api_key":
-            return make_client(
-                instance, api_key=resolved.value, provenance=resolved.provenance
-            )
-        return make_client(instance)
+        try:
+            if resolved.kind == "bearer":
+                return make_client(
+                    instance,
+                    bearer_token=resolved.value,
+                    provenance=resolved.provenance,
+                )
+            if resolved.kind == "api_key":
+                return make_client(
+                    instance, api_key=resolved.value, provenance=resolved.provenance
+                )
+            return make_client(instance)
+        except ClientConfigurationError as exc:
+            self.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from None
 
 
 def _version_callback(value: bool) -> None:
@@ -1049,7 +1056,11 @@ def login(
     password = getpass.getpass("Password: ")
     # make_client() bounds the request timeout, so `geolens login` cannot hang on
     # a host that accepts a connection and then stalls.
-    sdk = make_client(instance)
+    try:
+        sdk = make_client(instance)
+    except ClientConfigurationError as exc:
+        state.output.error(str(exc))
+        raise typer.Exit(EXIT_USAGE) from None
     body = BodyLoginAuthLoginPost(username=username, password=password)
     resp = call_sdk(login_auth_login_post.sync_detailed, client=sdk.client, body=body)
     token_response = unwrap(resp, expected=200)

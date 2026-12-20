@@ -198,6 +198,12 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The CLI reports an unusable proxy (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`) or CA bundle (`SSL_CERT_FILE`, `SSL_CERT_DIR`) setting with
+  one error line naming the setting family and exit code 2 in text and JSON
+  modes instead of a Python traceback. Proxy URLs, credentials, paths and
+  exception text stay out of the output, the saved login is left unchanged,
+  and `geolens logout` still clears it locally.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
