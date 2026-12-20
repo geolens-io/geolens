@@ -12,6 +12,7 @@ import hashlib
 import io
 import uuid
 import zipfile
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pyarrow.parquet as pq
@@ -474,6 +475,45 @@ async def test_approval_counts_unpublished_datasets_as_private_to_other_owners(
     ids = await queue(test_db_session, admin, made["datasets"])
     await run(ids)
     assert counts == [(3, 2)]
+
+
+async def test_approval_counts_unpublished_stories_as_private_to_other_owners(
+    world, test_db_session, monkeypatch, client, admin_auth_header
+):
+    admin, made = world
+    _, other_id = await create_user(client, admin_auth_header, "editor")
+    other = uuid.UUID(other_id)
+    published_at = datetime.now(UTC)
+    for owner, visibility, stamp in (
+        (other, "public", None),
+        (other, "public", published_at),
+        (other, "private", published_at),
+        (admin, "public", None),
+    ):
+        story = Story(
+            title="Export story",
+            created_by=owner,
+            visibility=visibility,
+            draft={"chapters": []},
+            published={"chapters": []} if stamp else None,
+            published_at=stamp,
+        )
+        test_db_session.add(story)
+        await test_db_session.flush()
+        made["stories"].append(story.id)
+    counts = []
+
+    class Policy:
+        async def review(self, db, request):
+            counts.append((request.owned_by_others, request.private_to_others))
+            return WorkspaceTransferRefusal("not_approved", "Ask first.")
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", Policy())
+    draft, published, private, own = made["stories"]
+    for selection in ([draft, own], [published], [private]):
+        ids = await queue(test_db_session, admin, selection)
+        await run(ids)
+    assert counts == [(1, 1), (1, 0), (1, 1)]
 
 
 async def test_export_uses_the_dataset_snapshot_seen_by_approval(

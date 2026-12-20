@@ -213,8 +213,8 @@ async def estimate(
             scope.maps,
         ),
         (
-            "SELECT created_by, visibility = 'private' FROM catalog.stories "
-            "WHERE id = ANY(:ids)",
+            "SELECT created_by, (visibility = 'private' OR published_at IS NULL) "
+            "FROM catalog.stories WHERE id = ANY(:ids)",
             scope.stories,
         ),
     ):
