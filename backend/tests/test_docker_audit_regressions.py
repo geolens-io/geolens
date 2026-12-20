@@ -809,7 +809,9 @@ def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
     )
     assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
     accepting = re.findall(
-        r'(?:^|[\s|])""\s*(?:\|[^)\n]*)?\)\s*return 0', function[1], re.MULTILINE
+        r'(?:^|[\s|])(?:""|\'\')\s*(?:\|[^)\n]*)?\)\s*return 0',
+        function[1],
+        re.MULTILINE,
     )
 
     assert accepting == [], (
