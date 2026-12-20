@@ -958,13 +958,49 @@ def test_verify_refuses_a_url_the_http_client_cannot_use(
     assert secret not in message
 
 
+PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+# id: (variable, value, the part of the value no output may repeat)
+UNUSABLE_PROXIES = {
+    "no-proxy-ipv6-range": ("NO_PROXY", "fd00::/8", "fd00"),
+    "https-unknown-scheme": (
+        "HTTPS_PROXY",
+        "foo://proxy.example.test:1",
+        "proxy.example.test",
+    ),
+    "http-socks-scheme": (
+        "HTTP_PROXY",
+        "socks://proxy.example.test:1080",
+        "proxy.example.test",
+    ),
+    "all-unknown-scheme": (
+        "ALL_PROXY",
+        "foo://proxy.example.test:1",
+        "proxy.example.test",
+    ),
+}
+
+
 @credential
 @output_mode
+@profile
+@pytest.mark.parametrize(
+    ("variable", "value", "hidden"),
+    list(UNUSABLE_PROXIES.values()),
+    ids=list(UNUSABLE_PROXIES),
+)
 def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
-    runner, fake_geolens, mock_keyring, monkeypatch, option, json_mode
+    runner,
+    fake_geolens,
+    mock_keyring,
+    monkeypatch,
+    option,
+    json_mode,
+    prior_login,
+    variable,
+    value,
+    hidden,
 ):
-    _seed_existing_login(mock_keyring)
-    before = _stored_state(mock_keyring)
+    before = _prepare_profile(prior_login, mock_keyring)
     fake_geolens.routes[ME] = USER
     # httpx reads the proxy variables only when it is given no transport.
     mounts = {"all://": httpx.MockTransport(fake_geolens.handle)}
@@ -973,8 +1009,10 @@ def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
         "GeolensClient",
         functools.partial(geolens.GeolensClient, httpx_args={"mounts": mounts}),
     )
-    monkeypatch.delenv("no_proxy", raising=False)
-    monkeypatch.setenv("NO_PROXY", "fd00::/8")
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv(variable, value)
     secret = secrets.token_urlsafe(24)
 
     result = _login(runner, option, secret, from_stdin=False, json_mode=json_mode)
@@ -984,7 +1022,7 @@ def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
     assert result.exit_code == 2, result.output
     assert _stored_state(mock_keyring) == before
     assert "Invalid instance URL or proxy environment variable" in result.output
-    assert "fd00" not in result.output
+    assert hidden not in result.output
     assert secret not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output)
