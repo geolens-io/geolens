@@ -963,6 +963,13 @@ setting and what it accepts, but not the value, which can hold a password:
 docker compose logs frontend | grep 'ERROR:'
 ```
 
+The frontend reads `PUBLIC_APP_URL` from its own container environment, even
+when the API uses a Public App URL saved under **Admin > Settings > General**,
+so a refused value in `.env` stops the frontend whatever the saved setting
+holds. When you correct the path of `PUBLIC_APP_URL`, keep its scheme, host and
+port, so existing domain-locked embeds, which accept requests from that origin,
+keep working.
+
 In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
 since `%26` can reach a different route, and percent-encode any character
 outside that list in a path. For share and embed links to work, choose a
