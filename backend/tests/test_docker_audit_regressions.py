@@ -797,19 +797,16 @@ def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
     )
 
 
-def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
-    """busybox ash, the image's sh, matches an empty ``""`` case pattern
-    against any value that starts with invalid UTF-8, where dash does not, so
-    the dash properties above cannot see what such an arm does to that value
-    in the image's shell. Whatever the arm runs, no ``case`` on ``$_value`` may
-    have an empty pattern; ``[ -z ]`` tests for emptiness instead."""
-    function = re.search(
-        r"^runtime_url\(\) \{\n(.*?)^\}$",
-        FRONTEND_ENTRYPOINT.read_text(),
-        re.MULTILINE | re.DOTALL,
+def _empty_runtime_url_arms(body: str) -> list[str]:
+    """The arms of every ``case`` on ``$_value`` that have an empty pattern."""
+    # Keep each whole word, quoted parts included, so that only a "#" starting a
+    # word is a comment.
+    body = re.sub(
+        r"""#[^\n]*|((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>'"\\])+)""",
+        r"\1",
+        body,
+        flags=re.DOTALL,
     )
-    assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
-    body = re.sub(r"(?m)^[ \t]*#.*$", "", function[1])
     empty_arms = []
     subjects = []
     # A pattern list follows "in" or ";;", and belongs to the innermost case.
@@ -825,12 +822,72 @@ def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
         )
         if arm and subjects[-1] in ("$_value", "${_value}"):
             empty_arms.append(arm[1])
+    return empty_arms
+
+
+def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
+    """busybox ash, the image's sh, matches an empty ``""`` case pattern
+    against any value that starts with invalid UTF-8, where dash does not, so
+    the dash properties above cannot see what such an arm does to that value
+    in the image's shell. Whatever the arm runs, no ``case`` on ``$_value`` may
+    have an empty pattern; ``[ -z ]`` tests for emptiness instead."""
+    function = re.search(
+        r"^runtime_url\(\) \{\n(.*?)^\}$",
+        FRONTEND_ENTRYPOINT.read_text(),
+        re.MULTILINE | re.DOTALL,
+    )
+    assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
+    empty_arms = _empty_runtime_url_arms(function[1])
 
     assert empty_arms == [], (
         f"{empty_arms!r} has an empty case pattern on $_value, which busybox ash "
         "matches against a value that starts with invalid UTF-8; test for an "
         "empty value with [ -z ] instead"
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "arms"),
+    [
+        pytest.param(
+            '_value="" # esac\ncase "$_value" in\n  "") return 0 ;;\nesac\n',
+            ['"") return 0 ;;'],
+            id="esac-in-trailing-comment",
+        ),
+        pytest.param(
+            'case "$_value" in # it\'s empty\n  "") return 0 ;;\nesac\n',
+            ['"") return 0 ;;'],
+            id="trailing-comment-after-in",
+        ),
+        pytest.param(
+            'case "$_value" in\n  /*) ;; # a path\n  "") return 0 ;;\nesac\n',
+            ['"") return 0 ;;'],
+            id="trailing-comment-after-arm",
+        ),
+        pytest.param(
+            'case "$_value" in\n  " #" | "") return 0 ;;\nesac\n',
+            ['" #" | "") return 0 ;;'],
+            id="hash-in-double-quotes",
+        ),
+        pytest.param(
+            "case \"$_value\" in\n  ' #' | '') return 0 ;;\nesac\n",
+            ["' #' | '') return 0 ;;"],
+            id="hash-in-single-quotes",
+        ),
+        pytest.param(
+            'case "$_value" in\n  /*) ;; # /* | "") return 0 ;;\nesac\n',
+            [],
+            id="empty-pattern-in-trailing-comment",
+        ),
+        pytest.param(
+            '_rest=${_value#*://}; case "$_value" in "") return 0 ;; esac\n',
+            ['"") return 0 ;; esac'],
+            id="hash-inside-a-word",
+        ),
+    ],
+)
+def test_empty_runtime_url_arms_skips_comments_only(body, arms):
+    assert _empty_runtime_url_arms(body) == arms
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():
