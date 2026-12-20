@@ -1059,6 +1059,10 @@ def login(
             # No URL in the message: its userinfo can hold a credential.
             state.output.error("Instance URL port must be a number from 0 to 65535")
             raise typer.Exit(EXIT_USAGE) from None
+        if not urlsplit(instance).hostname:
+            # No URL in the message: its path or query can hold a credential.
+            state.output.error("Instance URL must include a host name")
+            raise typer.Exit(EXIT_USAGE)
         # The check could pass on the URL's credentials instead of the supplied one.
         try:
             _config.reject_userinfo(instance)
