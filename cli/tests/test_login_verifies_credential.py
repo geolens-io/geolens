@@ -566,10 +566,12 @@ def test_without_verify_a_secret_that_is_not_ascii_is_stored_without_any_request
     assert (active.kind, active.value) == (kind, secret)
 
 
+@pytest.mark.parametrize("userinfo", ["", "{u}:{p}@"], ids=["plain-url", "userinfo"])
 def test_verify_with_the_password_login_asks_only_for_the_token(
-    runner, fake_geolens, mock_keyring, monkeypatch
+    runner, fake_geolens, mock_keyring, monkeypatch, userinfo
 ):
     # That login already gets its token from the server, so --verify adds nothing.
+    instance_url, _ = _fill_userinfo(f"https://{userinfo}geolens.example.org/api")
     access_token = secrets.token_urlsafe(24)
     fake_geolens.routes["POST /auth/login"] = {
         "access_token": access_token,
@@ -579,9 +581,7 @@ def test_verify_with_the_password_login_asks_only_for_the_token(
     }
     monkeypatch.setattr("getpass.getpass", lambda _prompt: "pw")
 
-    result = runner.invoke(
-        app, ["login", GEOLENS_INSTANCE, "--verify"], input="operator\n"
-    )
+    result = runner.invoke(app, ["login", instance_url, "--verify"], input="operator\n")
 
     assert _request_paths(fake_geolens) == [
         urlsplit(GEOLENS_INSTANCE).path + "/auth/login"
@@ -589,7 +589,7 @@ def test_verify_with_the_password_login_asks_only_for_the_token(
     assert result.exit_code == 0, result.output
     assert "Logged in to" in result.output
     monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
+    active = _auth.resolve_active_credential(instance_url)
     assert (active.kind, active.value) == ("bearer", access_token)
 
 
@@ -722,24 +722,39 @@ def test_verify_checks_a_usable_port_there_and_stores_the_credential(
     assert (active.kind, active.value) == (kind, secret)
 
 
-# id: (userinfo, host); {u} and {p} stand for random values, {eu} and {ep} for
-# the same values percent-encoded.
+# {u} and {p} stand for random values, {eu} and {ep} for the same values
+# percent-encoded.
 USERINFO_URLS = {
-    "user-and-password": ("{u}:{p}", "geolens.example.org"),
-    "user-only": ("{u}", "geolens.example.org"),
-    "empty-password": ("{u}:", "geolens.example.org"),
-    "password-only": (":{p}", "geolens.example.org"),
-    "percent-encoded": ("{eu}:{ep}", "geolens.example.org"),
-    "blank-user": ("%20", "geolens.example.org"),
-    "encoded-at-sign": ("{u}%40x:{p}", "geolens.example.org"),
-    "two-at-signs": ("{u}@b:{p}", "geolens.example.org"),
-    "accented-user": ("{u}\u00e9", "geolens.example.org"),
-    "ipv6-host": ("{u}:{p}", "[::1]:80"),
+    "user-and-password": "https://{u}:{p}@geolens.example.org/api",
+    "http": "http://{u}:{p}@geolens.example.org/api",
+    "user-only": "https://{u}@geolens.example.org/api",
+    "empty-password": "https://{u}:@geolens.example.org/api",
+    "password-only": "https://:{p}@geolens.example.org/api",
+    "percent-encoded": "https://{eu}:{ep}@geolens.example.org/api",
+    "blank-user": "https://%20@geolens.example.org/api",
+    "encoded-at-sign": "https://{u}%40x:{p}@geolens.example.org/api",
+    "two-at-signs": "https://{u}@b:{p}@geolens.example.org/api",
+    "accented-user": "https://{u}\u00e9@geolens.example.org/api",
+    "ipv6-host": "https://{u}:{p}@[::1]:80/api",
+}
+# URLs login cannot use at all; its usual error for them repeats the URL.
+INVALID_USERINFO_URLS = {
+    "upper-case-scheme": "HTTPS://{u}:{p}@geolens.example.org/api",
+    "no-scheme": "{u}:{p}@geolens.example.org",
+    "ftp": "ftp://{u}:{p}@geolens.example.org",
+    "invalid-host": "https://{u}:{p}@geolens\u2100x.example.org",
 }
 
 
-def _percent_encoded(text):
-    return "".join(f"%{byte:02x}" for byte in text.encode())
+def _fill_userinfo(template):
+    """The URL with random userinfo, and the parts of it no output may repeat."""
+    user, password = secrets.token_hex(6), secrets.token_urlsafe(12)
+    encoded_user, encoded_password = (
+        "".join(f"%{byte:02x}" for byte in text.encode()) for text in (user, password)
+    )
+    url = template.format(u=user, p=password, eu=encoded_user, ep=encoded_password)
+    host = url.rpartition("@")[2].removesuffix("/api")
+    return url, (url, host, user, password, encoded_user, encoded_password)
 
 
 @credential
@@ -747,7 +762,7 @@ def _percent_encoded(text):
 @output_mode
 @profile
 @pytest.mark.parametrize(
-    ("userinfo", "host"), list(USERINFO_URLS.values()), ids=list(USERINFO_URLS)
+    "template", list(USERINFO_URLS.values()), ids=list(USERINFO_URLS)
 )
 def test_verify_refuses_a_url_with_a_username_or_password_before_any_request(
     runner,
@@ -757,16 +772,12 @@ def test_verify_refuses_a_url_with_a_username_or_password_before_any_request(
     from_stdin,
     json_mode,
     prior_login,
-    userinfo,
-    host,
+    template,
 ):
     # The server would accept the URL's credentials, whatever the supplied secret is.
     before = _prepare_profile(prior_login, mock_keyring)
     fake_geolens.routes[ME] = USER
-    user, password = secrets.token_hex(6), secrets.token_urlsafe(12)
-    encoded_user, encoded_password = map(_percent_encoded, (user, password))
-    filled = userinfo.format(u=user, p=password, eu=encoded_user, ep=encoded_password)
-    instance_url = f"https://{filled}@{host}/api"
+    instance_url, url_parts = _fill_userinfo(template)
     secret = secrets.token_urlsafe(24)
 
     result = _login(
@@ -783,18 +794,69 @@ def test_verify_refuses_a_url_with_a_username_or_password_before_any_request(
     assert result.exit_code == 2, result.output
     assert "username or password" in result.output
     assert _stored_state(mock_keyring) == before
-    for hidden in (
-        instance_url,
-        host,
-        user,
-        password,
-        encoded_user,
-        encoded_password,
-        secret,
-    ):
+    for hidden in (*url_parts, secret):
         assert hidden not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, "username or password")
+
+
+@credential
+@output_mode
+@pytest.mark.parametrize(
+    "template",
+    list(INVALID_USERINFO_URLS.values()),
+    ids=list(INVALID_USERINFO_URLS),
+)
+def test_verify_refuses_an_invalid_url_without_echoing_it(
+    runner, fake_geolens, mock_keyring, option, json_mode, template
+):
+    _seed_existing_login(mock_keyring)
+    before = _stored_state(mock_keyring)
+    fake_geolens.routes[ME] = USER
+    instance_url, url_parts = _fill_userinfo(template)
+    secret = secrets.token_urlsafe(24)
+
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=False,
+        json_mode=json_mode,
+        instance_url=instance_url,
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 2, result.output
+    assert _stored_state(mock_keyring) == before
+    for hidden in (*url_parts, secret):
+        assert hidden not in result.output
+    assert "must be a valid http or https URL" in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--token", "{s}"], ["--api-key", "{s}"], ["--verify"]],
+    ids=["token", "api-key", "password-login-with-verify"],
+)
+def test_a_login_that_checks_no_supplied_credential_names_the_invalid_url(
+    runner, fake_geolens, mock_keyring, options
+):
+    instance_url, _ = _fill_userinfo(INVALID_USERINFO_URLS["ftp"])
+    secret = secrets.token_urlsafe(24)
+    args = ["--json", "login", instance_url]
+    args += [option.replace("{s}", secret) for option in options]
+
+    result = runner.invoke(app, args)
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 2, result.output
+    _assert_only_a_json_error(
+        result.output,
+        f"Instance URL must use http or https scheme: got {instance_url!r}",
+    )
 
 
 @credential
