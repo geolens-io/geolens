@@ -802,19 +802,20 @@ def test_verify_refuses_a_url_with_a_username_or_password_before_any_request(
 
 @credential
 @output_mode
+@pytest.mark.parametrize("empty", [False, True], ids=["secret", "empty-secret"])
 @pytest.mark.parametrize(
     "template",
     list(INVALID_USERINFO_URLS.values()),
     ids=list(INVALID_USERINFO_URLS),
 )
 def test_verify_refuses_an_invalid_url_without_echoing_it(
-    runner, fake_geolens, mock_keyring, option, json_mode, template
+    runner, fake_geolens, mock_keyring, option, json_mode, empty, template
 ):
     _seed_existing_login(mock_keyring)
     before = _stored_state(mock_keyring)
     fake_geolens.routes[ME] = USER
     instance_url, url_parts = _fill_userinfo(template)
-    secret = secrets.token_urlsafe(24)
+    secret = "" if empty else secrets.token_urlsafe(24)
 
     result = _login(
         runner,
@@ -829,7 +830,7 @@ def test_verify_refuses_an_invalid_url_without_echoing_it(
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
     assert _stored_state(mock_keyring) == before
-    for hidden in (*url_parts, secret):
+    for hidden in filter(None, (*url_parts, secret)):
         assert hidden not in result.output
     assert "must be a valid http or https URL" in result.output
     if json_mode:
