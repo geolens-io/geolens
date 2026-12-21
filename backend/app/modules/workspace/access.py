@@ -72,7 +72,7 @@ async def transfer_roles(
         return None
     # The session may hold the account from before a change.
     await session.refresh(user)
-    if not user.is_active:
+    if not user.is_active or getattr(user, "status", None) != "active":
         return None
     if api_key_id is not None:
         live_key = await session.scalar(

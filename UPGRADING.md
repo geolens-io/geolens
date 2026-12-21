@@ -61,6 +61,15 @@ the schemas, extensions and roles before restarting the application.
 
 ## Upgrade
 
+Before upgrading, move any operator files, such as manifest sources, out of
+`workspace/exports/<uuid>/` and `tenants/<id>/workspace/exports/<uuid>/`.
+GeoLens reserves these paths for workspace exports. Cleanup of a failed,
+cancelled or refused export can delete the entire directory, including your
+files. When the live catalog identifies the export and tenant, [local
+backups](RUNBOOK.md#what-each-backup-cycle-captures) skip files with generated
+names such as `workspace.json` unless the dump lists them as part of a ready
+export.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
