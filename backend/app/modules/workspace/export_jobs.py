@@ -650,10 +650,12 @@ async def _build(
             _invalid([pkg.PackageError("invalid", type(exc).__name__, path=path)])
         limit = pkg.MAX_MANIFEST_BYTES if kind == "report" else pkg.MAX_OBJECT_BYTES
         total += len(data)
-        values += pkg._values(data)
+        object_values = pkg._values(data)
+        values += object_values
         if (
             len(data) > limit
             or total > pkg.MAX_OBJECTS_BYTES
+            or object_values > pkg.MAX_VALUES
             or values > pkg.MAX_PACKAGE_VALUES
         ):
             raise ExportFailed("too_large")

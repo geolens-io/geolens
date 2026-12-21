@@ -1339,14 +1339,20 @@ async def test_an_oversize_catalog_stops_reading_stories(
 
 @pytest.mark.parametrize(
     ("limit", "size", "built"),
-    [("MAX_OBJECT_BYTES", 6000, 1), ("MAX_OBJECTS_BYTES", 12_000, 2)],
+    [
+        ("MAX_OBJECT_BYTES", 6000, 1),
+        ("MAX_OBJECTS_BYTES", 12_000, 2),
+        ("MAX_VALUES", 6000, 1),
+        ("MAX_PACKAGE_VALUES", 12_000, 2),
+    ],
 )
 async def test_the_first_object_over_budget_stops_construction(
     world, test_db_session, monkeypatch, limit, size, built
 ):
     admin, made = world
+    # The parser's estimate counts commas even inside a string.
     stories = [
-        Story(title="Story", created_by=admin, draft={"text": "x" * 6000})
+        Story(title="Story", created_by=admin, draft={"text": "," * 6000})
         for _ in range(3)
     ]
     test_db_session.add_all(stories)
@@ -1368,6 +1374,30 @@ async def test_the_first_object_over_budget_stops_construction(
     assert (export.status, export.error_code) == ("failed", "too_large")
     assert len(visited) == built
     assert await stored_under_prefix(ids[0]) == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "count"), [("MAX_VALUES", max), ("MAX_PACKAGE_VALUES", sum)]
+)
+async def test_a_package_that_exactly_fits_the_value_limit_exports(
+    world, test_db_session, monkeypatch, limit, count
+):
+    admin, made = world
+    story = Story(title="Story", created_by=admin, draft={"text": "," * 6000})
+    test_db_session.add(story)
+    await test_db_session.flush()
+    made["stories"].append(story.id)
+    ids = await queue(test_db_session, admin, made["stories"])
+    await run(ids)
+
+    _, objects = check(await read_package(test_db_session, ids[0]))
+    boundary = count(obj._values for obj in objects.values())
+    monkeypatch.setattr(pkg, limit, boundary)
+    again = await queue(test_db_session, admin, made["stories"])
+    await run(again)
+
+    _, carried = check(await read_package(test_db_session, again[0]))
+    assert count(obj._values for obj in carried.values()) == boundary
 
 
 async def test_matching_draft_and_published_documents_fit_the_package_once(
