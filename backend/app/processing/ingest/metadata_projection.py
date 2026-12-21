@@ -46,6 +46,7 @@ async def _stage_wgs84_points(
     session: AsyncSession, table_name: str, *, schema: str
 ) -> bool:
     """Fill editable render geometry for a typed 2D WGS84 point table."""
+    # Enforce ingest naming rules even when identifiers are quoted separately.
     _qtable(table_name, schema=schema)
     has_render = await session.scalar(
         text(
