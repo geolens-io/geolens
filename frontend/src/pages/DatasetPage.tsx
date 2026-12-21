@@ -19,6 +19,7 @@ import { useHeroState } from '@/components/dataset/hooks/use-hero-state';
 import { useFeatureFlags } from '@/hooks/use-settings';
 import { useCanMutate } from '@/hooks/use-can-mutate';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useCogDownload } from '@/hooks/cog-download';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDrawingStore } from '@/stores/drawing-store';
 import { DatasetDeleteDialog } from '@/components/dataset/DatasetDeleteDialog';
@@ -78,7 +79,6 @@ import { cn } from '@/lib/utils';
 import { recordTypeCapabilities } from '@/lib/record-types';
 import { visibilityColors } from '@/lib/status-colors';
 import type { DatasetResponse } from '@/types/api';
-import { downloadCog } from '@/api/datasets';
 
 const VALID_TABS = ['overview', 'metadata', 'data', 'structure', 'sources', 'members', 'access'] as const;
 const PUBLISH_TARGET = 'published';
@@ -185,6 +185,7 @@ function TableHero() {
 }
 
 export function DatasetPage() {
+  const downloadCog = useCogDownload();
   const { t } = useTranslation('dataset');
   const { can } = usePermissions();
   const { id } = useParams<{ id: string }>();

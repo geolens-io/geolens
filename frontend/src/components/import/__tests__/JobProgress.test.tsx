@@ -2,6 +2,14 @@ import { render, screen } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { JobProgress } from '../JobProgress';
 import { ApiError } from '@/api/client';
+import { downloadCog } from '@/api/datasets';
+import { CogDownloadContext } from '@/hooks/cog-download';
+import { toast } from 'sonner';
+
+vi.mock('@/api/datasets', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/datasets')>(),
+  downloadCog: vi.fn().mockResolvedValue(undefined),
+}));
 
 const permissions = vi.hoisted(() => ({ editMetadata: false }));
 vi.mock('@/hooks/use-permissions', () => ({
@@ -88,6 +96,26 @@ it.each([true, false])('gates the raster map handoff on effective permission: %s
   expect(screen.getByRole('link', { name: 'View Dataset' })).toHaveAttribute('href', '/datasets/ds-1');
   if (granted) expect(screen.getByRole('link', { name: 'Add to Map' })).toBeInTheDocument();
   else expect(screen.queryByRole('link', { name: 'Add to Map' })).not.toBeInTheDocument();
+});
+
+it('uses the provided COG downloader for the imported dataset and reports failures', async () => {
+  const customDownload = vi.fn<typeof downloadCog>().mockRejectedValue(new Error('Download failed'));
+  mockUseJobStatus.mockReturnValue({
+    data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null }),
+    isLoading: false,
+  });
+  render(
+    <CogDownloadContext.Provider value={customDownload}>
+      <JobProgress jobId="job-1" onReset={vi.fn()} isRasterEntry />
+    </CogDownloadContext.Provider>,
+  );
+
+  expect(customDownload).not.toHaveBeenCalled();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Download COG' }));
+
+  expect(customDownload).toHaveBeenCalledExactlyOnceWith('ds-1');
+  expect(downloadCog).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith('Could not start COG download; try again');
 });
 
 describe('JobProgress source label', () => {

@@ -9,6 +9,8 @@ and releases use semantic versioning.
 
 ### Added
 
+- A host app can provide a COG download handler for the dataset page and
+  import results through `CogDownloadContext`.
 - An integer column can be marked as a Unix timestamp, in seconds or
   milliseconds, on the dataset's Structure tab. Map popups and their titles
   then show it as a date and time with its time zone instead of a plain number.
