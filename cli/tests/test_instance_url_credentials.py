@@ -368,6 +368,28 @@ class TestLogoutWithEmbeddedCredentials:
         assert mock_keyring.get(("geolens", f"{AFFECTED_INSTANCE}:api_key")) is None
         assert not _config.config_path().exists()
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_invalid_utf8_credentials_file_cleans_keyring_then_reports_file_error(
+        self, runner, tmp_xdg_home, mock_keyring, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", AFFECTED_INSTANCE)] = "tok-affected"
+        credentials = _config.credentials_path()
+        credentials.parent.mkdir(parents=True, exist_ok=True)
+        bad_bytes = b"\x81\x8d\x90not-utf8"
+        credentials.write_bytes(bad_bytes)
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 1, result.output
+        output = _all_output(result)
+        assert "Traceback" not in output
+        assert "is corrupt" in output
+        assert credentials.name in output
+        if json_mode:
+            assert "is corrupt" in _json_error(result)["error"]
+        assert mock_keyring.get(("geolens", AFFECTED_INSTANCE)) is None
+        assert credentials.read_bytes() == bad_bytes
+
 
 INVALID_URLS = [
     "https://[::1",

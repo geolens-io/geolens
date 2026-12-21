@@ -117,7 +117,7 @@ def _read_credentials_file() -> dict:
     # way as an unparseable one: neither can be trusted.
     try:
         text = path.read_text()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CredentialsFileCorrupt(path, str(exc)) from exc
     try:
         return tomllib.loads(text)

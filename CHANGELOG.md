@@ -205,8 +205,9 @@ and releases use semantic versioning.
   2 in text and JSON modes, without echoing the URL. `geolens logout` still
   clears such a saved profile locally without contacting the server. Local
   logout of an API-key profile reports the session revoked; malformed or
-  unreadable stored credentials leave it unconfirmed and still clear the
-  profile.
+  unreadable stored credentials leave it unconfirmed while logout attempts
+  local cleanup (an unreadable file can still prevent its own removal until
+  repaired).
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the
