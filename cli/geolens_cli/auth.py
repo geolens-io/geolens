@@ -607,6 +607,35 @@ def load_active_credential_kind(instance: str) -> Optional[str]:
         return None
 
 
+def stored_api_key_profile(instance: str) -> bool:
+    """Return True when the stored profile for ``instance`` is a known API-key login.
+
+    Local-only logout skips the server revoke. API keys do not have a browser
+    session to end, so clearing one still counts as a confirmed session end.
+    """
+    kind = load_active_credential_kind(instance)
+    if kind is not None:
+        return kind == "api_key"
+    data = _read_credentials_section_tolerant(instance)
+    api_key = data.get("api_key")
+    if not api_key:
+        try:
+            api_key = keyring.get_password(
+                SERVICE, _keyring_account_api_key(instance)
+            )
+        except KeyringError:
+            return False
+    if not api_key:
+        return False
+    bearer = data.get("bearer_token")
+    if not bearer:
+        try:
+            bearer = keyring.get_password(SERVICE, _keyring_account_token(instance))
+        except KeyringError:
+            return False
+    return not bearer
+
+
 class ActiveCredentialMissing(Exception):
     """Raised by ``resolve_active_credential()`` when the active_kind marker
     names a kind but a clean read confirms nothing is stored for it: "not

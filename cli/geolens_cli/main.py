@@ -1206,10 +1206,12 @@ def logout(ctx: typer.Context) -> None:
     )
     # A URL with embedded credentials is never sent to the server: httpx
     # would turn its userinfo into Basic auth. Local logout still clears the
-    # saved profile without any network request.
-    session_revoked = (
-        False if embedded_credentials else _revoke_server_session(instance)
-    )
+    # saved profile without any network request. API-key profiles have no
+    # browser session to revoke, so clearing one still counts as revoked.
+    if embedded_credentials:
+        session_revoked = _auth.stored_api_key_profile(instance)
+    else:
+        session_revoked = _revoke_server_session(instance)
     try:
         _auth.delete_credentials(instance)
     except _auth.CredentialsFileCorrupt as exc:

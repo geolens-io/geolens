@@ -250,6 +250,32 @@ class TestLogoutWithEmbeddedCredentials:
         assert _config.load_config().instance == CLEAN_INSTANCE
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", AFFECTED_URLS)
+    def test_logout_of_an_affected_api_key_profile_reports_revoked(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(url, "probe")
+        mock_keyring[("geolens", f"{url}:api_key")] = "key-affected"
+        args = ["logout"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        output = _all_output(result)
+        assert CLEAN_INSTANCE in output
+        assert "Sign out from the web app" not in output
+        assert mock_keyring.get(("geolens", f"{url}:api_key")) is None
+        assert not _config.config_path().exists()
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload == {
+                "message": f"Logged out of {CLEAN_INSTANCE}",
+                "ok": True,
+                "session_revoked": True,
+            }
+
 
 INVALID_URLS = [
     "https://[::1",
@@ -453,3 +479,28 @@ class TestUnparseableInstanceUrls:
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
         assert _config.config_path().is_file()
         assert _config.load_config().instance == CLEAN_INSTANCE
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("url", INVALID_URLS)
+    def test_logout_of_a_saved_api_key_profile_reports_revoked(
+        self, runner, tmp_xdg_home, mock_keyring, url: str, json_mode: bool
+    ) -> None:
+        _config.write_default_instance(url, "probe")
+        mock_keyring[("geolens", f"{url}:api_key")] = "key-affected"
+        args = ["logout"]
+        if json_mode:
+            args.insert(0, "--json")
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        output = _all_output(result)
+        assert "the saved profile" in output
+        assert "Sign out from the web app" not in output
+        assert mock_keyring.get(("geolens", f"{url}:api_key")) is None
+        assert not _config.config_path().exists()
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload == {
+                "message": "Logged out of the saved profile",
+                "ok": True,
+                "session_revoked": True,
+            }
