@@ -810,15 +810,39 @@ the count of expired rows before confirming a save. Rows can accumulate
 while retention is paused.
 
 If an earlier build marked 0114 complete, Alembic skips it on retry.
-Do not rerun 0114. Keep older workers stopped. Before you run
-`scripts/upgrade.sh` or start upgraded workers manually, have a database
-administrator check `catalog.datasets` across all tenants. Record the
-dataset IDs where `retention_column IS NOT NULL` and
-`retention_table_oid IS NULL`.
+Leave the revision in place. Before listing affected datasets, stop every
+older API instance and worker that uses this catalog. Keep them stopped
+until their replacements start. An older API can still save a rule by
+column name, and an older worker can act on it.
 
-The script starts the upgraded workers automatically. They skip deletion
-for rules without a table identity. Once all API instances are up to date,
-review each listed rule in the UI or API and turn it off or save it again.
+Have a database administrator run this transaction on the catalog database
+and record the dataset and tenant IDs it returns.
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL row_security = off;
+SELECT id, tenant_id
+FROM catalog.datasets
+WHERE retention_column IS NOT NULL AND retention_table_oid IS NULL;
+COMMIT;
+```
+
+PostgreSQL refuses the query if row-level security applies to the account,
+including a table owner subject to forced row-level security. If it fails,
+repeat the whole transaction with an authorized account that can read
+every dataset. Continue only after the query succeeds.
+
+For a prebuilt install retrying an open upgrade, follow the
+[recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback).
+The staged upgrade helper recognizes the matching rollback record and can
+run with the API and workers stopped. It starts their replacements after
+migration. Without an open upgrade, use the manual upgrade procedure for
+this recovery. On a fresh attempt the helper can restart the old writers
+if the backup fails.
+
+Upgraded workers skip deletion for rules without a table identity. Once
+all API instances run the new version, review each recorded dataset in the
+UI or API and turn the rule off or save it again.
 
 A managed re-upload or refresh carries an active policy forward only if
 GeoLens can verify the outgoing column and the new table keeps its name
