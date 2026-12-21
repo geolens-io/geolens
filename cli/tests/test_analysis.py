@@ -1771,3 +1771,75 @@ def test_initial_unreadable_materialize_200_keeps_source_dataset(
     else:
         assert "ds-1" in result.output
         assert "Analysis materialize reply could not be read" in result.output
+
+
+@pytest.mark.parametrize("status_code", [502, 503, 504])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_materialize_5xx_reports_unknown_outcome(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    status_code,
+):
+    import httpx
+
+    from geolens.api.datasets_analysis import (
+        analysis_materialize_endpoint_datasets_dataset_id_analysis_materialize_post as materialize_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = materialize_endpoint.sync_detailed
+
+    class _Client:
+        raise_on_unexpected_status = False
+
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        status_code,
+                        content=b"<html><body>SECRET_BODY</body></html>",
+                    )
+                ),
+            )
+
+    def materialize(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login("https://x.example.com/api", mock_keyring)
+    monkeypatch.setattr(materialize_endpoint, "sync_detailed", materialize)
+
+    args = (["--json"] if json_mode else []) + [
+        "analysis",
+        "materialize",
+        "ds-1",
+        "--operation",
+        "centroid",
+        "--title",
+        "Centroids",
+        "--no-wait",
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "ds-1" in result.output
+    assert "outcome is unknown" in result.output
+    assert "before retrying" in result.output
+    assert "SECRET_BODY" not in result.output
+    assert "<html>" not in result.output
+    assert "Traceback" not in result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["job_id"] == ""
+        assert payload["dataset_id"] is None
+        assert payload["url"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["source_dataset_id"] == "ds-1"
+        assert "outcome is unknown" in payload["error_message"]
+        assert "SECRET_BODY" not in payload["error_message"]

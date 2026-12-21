@@ -21,6 +21,7 @@ from ._sdk_helpers import (
     call_sdk,
     call_sdk_with_reauth,
     poll_until,
+    unparsed_server_error_status,
     unwrap,
 )
 
@@ -38,6 +39,7 @@ class RefreshRequestError(Exception):
     message: str
     exit_code: int = EXIT_GENERIC
     code: str | None = None
+    outcome_unknown: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,6 +198,13 @@ def start_refresh(
             **kwargs,
         )
     if int(response.status_code) != REFRESH_ACCEPTED_STATUS:
+        if unparsed_server_error_status(response) is not None:
+            raise RefreshRequestError(
+                "The refresh reply could not be read (server error). The "
+                "outcome is unknown.",
+                exit_code=EXIT_SERVER,
+                outcome_unknown=True,
+            )
         raise _refresh_request_error(response, token=token)
     return unwrap(response, expected=REFRESH_ACCEPTED_STATUS)
 

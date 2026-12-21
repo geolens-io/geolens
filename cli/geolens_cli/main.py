@@ -48,14 +48,17 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    UnreadableServerReply,
     call_sdk,
     call_sdk_with_reauth,
     is_response_parse_error,
+    is_server_error_status,
     long_request_timeout,
     make_client,
     reset_error_output,
     response_parse_error_status,
     set_error_output,
+    unparsed_server_error_status,
     unwrap,
 )
 
@@ -1466,8 +1469,8 @@ def publish(
             if not is_response_parse_error(exc):
                 raise
             parse_status = response_parse_error_status(exc)
-            if parse_status != _publish.COMMIT_OK_STATUS and (
-                parse_status is None or not 500 <= parse_status < 600
+            if parse_status != _publish.COMMIT_OK_STATUS and not (
+                is_server_error_status(parse_status)
             ):
                 state.output.error("Server response could not be read")
                 raise typer.Exit(EXIT_NETWORK) from None
@@ -1477,7 +1480,14 @@ def publish(
         else:
             if _publish.is_duplicate_commit_response(commit_resp):
                 _publish.handle_commit_already_processed(str(job_id), state.output)
-            commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
+            if unparsed_server_error_status(commit_resp) is not None:
+                # A proxy 502/504 has no parsed model. Treat it like an
+                # unreadable 5xx reply so the job id and guidance survive.
+                commit_unreadable = True
+                commit_outcome_unknown = True
+                commit = None
+            else:
+                commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
 
         # Stage 4: resolve the dataset URL.
         progress.add_task("Resolving dataset...", total=None)
@@ -1836,6 +1846,7 @@ def refresh(
         nonlocal active_client
         active_client = replacement
 
+    refresh_unreadable_outcome_unknown: Optional[bool] = None
     try:
         accepted = _refresh.start_refresh(
             active_client,
@@ -1850,14 +1861,25 @@ def refresh(
             reraise_parse_errors=True,
         )
     except _refresh.RefreshRequestError as exc:
-        state.output.error(exc.message)
-        raise typer.Exit(exc.exit_code)
+        if not exc.outcome_unknown:
+            state.output.error(exc.message)
+            raise typer.Exit(exc.exit_code)
+        refresh_unreadable_outcome_unknown = True
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         if not is_response_parse_error(exc):
             raise
-        if response_parse_error_status(exc) != _refresh.REFRESH_ACCEPTED_STATUS:
+        parse_status = response_parse_error_status(exc)
+        if parse_status != _refresh.REFRESH_ACCEPTED_STATUS and not (
+            is_server_error_status(parse_status)
+        ):
             state.output.error("Server response could not be read")
             raise typer.Exit(EXIT_NETWORK) from None
+        refresh_unreadable_outcome_unknown = (
+            parse_status != _refresh.REFRESH_ACCEPTED_STATUS
+        )
+
+    if refresh_unreadable_outcome_unknown is not None:
+        outcome_unknown = refresh_unreadable_outcome_unknown
         payload = {
             "run_id": None,
             "job_id": None,
@@ -1865,11 +1887,23 @@ def refresh(
             "origin_kind": None,
             "trigger": None,
             "status": "unreadable",
-            "error_message": "Server response could not be read.",
+            "error_message": (
+                "The refresh reply could not be read (server error). The "
+                "outcome is unknown. Check whether the refresh started before "
+                "retrying."
+                if outcome_unknown
+                else "Server response could not be read."
+            ),
             "stopped_because": "unreadable_reply",
         }
         if state.json_mode:
             state.output.json(payload)
+        elif outcome_unknown:
+            state.output.error(
+                f"Refresh reply for dataset {dataset_uuid} could not be read "
+                "(server error). The outcome is unknown. Check whether the "
+                "refresh started before retrying."
+            )
         else:
             state.output.error(
                 f"Refresh reply could not be read for dataset {dataset_uuid}. "
@@ -2020,6 +2054,7 @@ def replace(
     )
 
     commit_unreadable = False
+    commit_outcome_unknown = False
     try:
         # Stage 0: fetch the dataset so origin and record_type gate the flow before
         # any upload request reaches the server.
@@ -2120,17 +2155,30 @@ def replace(
             ),
             reraise_parse_errors=True,
         )
-        commit = _replace.unwrap_or_raise(commit_resp, expected=_replace.COMMIT_OK_STATUS)
+        if unparsed_server_error_status(commit_resp) is not None:
+            # A proxy 502/504 has no parsed model. Treat it like an unreadable
+            # 5xx reply so the known job and dataset ids survive.
+            commit_unreadable = True
+            commit_outcome_unknown = True
+            commit = None
+        else:
+            commit = _replace.unwrap_or_raise(
+                commit_resp, expected=_replace.COMMIT_OK_STATUS
+            )
     except _replace.ReplaceRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         if not is_response_parse_error(exc):
             raise
-        if response_parse_error_status(exc) != _replace.COMMIT_OK_STATUS:
+        parse_status = response_parse_error_status(exc)
+        if parse_status != _replace.COMMIT_OK_STATUS and not (
+            is_server_error_status(parse_status)
+        ):
             state.output.error("Server response could not be read")
             raise typer.Exit(EXIT_NETWORK) from None
         commit_unreadable = True
+        commit_outcome_unknown = parse_status != _replace.COMMIT_OK_STATUS
         commit = None
 
     payload: dict[str, Any] = {
@@ -2143,14 +2191,23 @@ def replace(
     if commit_unreadable:
         payload["status"] = "unreadable"
         payload["stopped_because"] = "unreadable_reply"
-        payload["error_message"] = "Server response could not be read."
-        if state.json_mode:
-            state.output.json(payload)
+        if commit_outcome_unknown:
+            message = (
+                f"Replace reply for dataset {dataset_uuid} could not be read "
+                f"(server error). The outcome is unknown. Job {job_id} may "
+                "have been accepted; check its status before retrying."
+            )
+            payload["error_message"] = message
         else:
-            state.output.error(
+            message = (
                 f"Replace reply could not be read for dataset {dataset_uuid} "
                 f"(job {job_id}). Check its status before resubmitting."
             )
+            payload["error_message"] = "Server response could not be read."
+        if state.json_mode:
+            state.output.json(payload)
+        else:
+            state.output.error(message)
         raise typer.Exit(EXIT_SERVER)
 
     if not wait:
@@ -2480,14 +2537,21 @@ def analysis_materialize(
         state.output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from exc
 
+    submit_status: Optional[int] = None
     try:
         response = _analysis.run_materialize(sdk.client, dataset_id, request)
+    except UnreadableServerReply as exc:
+        submit_status = exc.status_code
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         if not is_response_parse_error(exc):
             raise
-        if response_parse_error_status(exc) != 200:
+        submit_status = response_parse_error_status(exc)
+
+    if submit_status is not None:
+        if submit_status != 200 and not is_server_error_status(submit_status):
             state.output.error("Server response could not be read")
             raise typer.Exit(EXIT_NETWORK) from None
+        outcome_unknown = submit_status != 200
         if state.output.json_mode:
             state.output.json(
                 {
@@ -2497,8 +2561,20 @@ def analysis_materialize(
                     "status": "unreadable",
                     "stopped_because": "unreadable_reply",
                     "source_dataset_id": dataset_id,
-                    "error_message": "Server response could not be read.",
+                    "error_message": (
+                        "The analysis materialize reply could not be read "
+                        "(server error). The outcome is unknown. Check whether "
+                        "the job started before retrying."
+                        if outcome_unknown
+                        else "Server response could not be read."
+                    ),
                 }
+            )
+        elif outcome_unknown:
+            state.output.error(
+                f"Analysis materialize reply for dataset {dataset_id} could "
+                "not be read (server error). The outcome is unknown. Check "
+                "whether the job started before retrying."
             )
         else:
             state.output.error(

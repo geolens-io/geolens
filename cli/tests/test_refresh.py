@@ -2145,3 +2145,63 @@ def test_initial_unreadable_refresh_202_keeps_dataset_id(
     else:
         assert str(DATASET_ID) in result.output
         assert "Check whether the refresh started before resubmitting" in result.output
+
+
+@pytest.mark.parametrize("status_code", [502, 503, 504])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_refresh_5xx_reports_unknown_outcome(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    status_code,
+):
+    import httpx
+
+    from geolens.api.datasets_refresh import (
+        refresh_dataset_datasets_dataset_id_refresh_post as refresh_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = refresh_endpoint.sync_detailed
+
+    class _Client:
+        raise_on_unexpected_status = False
+
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        status_code,
+                        content=b"<!DOCTYPE html><html>SECRET_BODY</html>",
+                    )
+                ),
+            )
+
+    def start(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login(mock_keyring)
+    monkeypatch.setattr(refresh_endpoint, "sync_detailed", start)
+
+    args = (["--json"] if json_mode else []) + ["refresh", str(DATASET_ID)]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert str(DATASET_ID) in result.output
+    assert "outcome is unknown" in result.output
+    assert "before retrying" in result.output
+    assert "SECRET_BODY" not in result.output
+    assert "<html>" not in result.output
+    assert "Traceback" not in result.output
+    if json_mode:
+        payload = json.loads(result.output)
+        assert payload["dataset_id"] == str(DATASET_ID)
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert "outcome is unknown" in payload["error_message"]
+        assert "SECRET_BODY" not in payload["error_message"]

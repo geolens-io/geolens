@@ -25,10 +25,12 @@ import typer
 
 from ._sdk_helpers import (
     EXIT_AUTH,
+    UnreadableServerReply,
     call_sdk,
     is_response_parse_error,
     long_request_timeout,
     response_parse_error_status,
+    unparsed_server_error_status,
     unwrap,
 )
 
@@ -203,6 +205,11 @@ def run_materialize(client: Any, dataset_id: str, request: Any) -> Any:
             body=request,
             reraise_parse_errors=True,
         )
+    unparsed_status = unparsed_server_error_status(resp)
+    if unparsed_status is not None:
+        # A proxy 502/504 has no parsed model; main.py reports the unknown
+        # outcome with the source dataset id instead of a bare server error.
+        raise UnreadableServerReply(unparsed_status)
     return unwrap(resp, expected=200)
 
 

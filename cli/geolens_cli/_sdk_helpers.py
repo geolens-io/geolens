@@ -90,6 +90,19 @@ class PollDeadlineExceeded(Exception):
     """
 
 
+class UnreadableServerReply(Exception):
+    """A 5xx reply the generated SDK returned with no parsed model.
+
+    The generated SDK returns ``parsed=None`` for a status it does not
+    document, such as a proxy's 502 or 504. For a non-idempotent request that
+    is an unknown outcome: the server may already have accepted the work.
+    """
+
+    def __init__(self, status_code: int | None = None) -> None:
+        super().__init__("Server response could not be read")
+        self.status_code = status_code
+
+
 def poll_until(
     fetch: Callable[[], Any],
     *,
@@ -358,6 +371,30 @@ def response_parse_error_status(exc: BaseException) -> int | None:
     response = frame.f_locals.get("response")
     status_code = getattr(response, "status_code", None)
     return int(status_code) if isinstance(status_code, int) else None
+
+
+def is_server_error_status(status_code: int | None) -> bool:
+    """True for an HTTP 5xx status code."""
+    return status_code is not None and 500 <= status_code < 600
+
+
+def unparsed_server_error_status(resp: Any) -> int | None:
+    """Return the 5xx status when the SDK returned no parsed model.
+
+    The generated SDK returns ``parsed=None`` for a status it does not
+    document, such as a proxy's 502 or 504. A caller about to retry a
+    non-idempotent request treats that reply as an unreadable outcome, because
+    the server may already have accepted the work.
+    """
+    try:
+        status_code = int(getattr(resp, "status_code", None))
+    except (TypeError, ValueError):
+        return None
+    if not is_server_error_status(status_code):
+        return None
+    if getattr(resp, "parsed", None) is not None:
+        return None
+    return status_code
 
 
 def call_sdk(

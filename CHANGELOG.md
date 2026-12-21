@@ -220,11 +220,13 @@ and releases use semantic versioning.
   accepted job id visible in text and JSON when a status poll or its follow-up
   read cannot be read. `apply --wait` keeps its accepted report and exit 5.
   An unreadable reply to a publish commit accepted with 202 keeps the upload
-  job id in text and JSON and exits 5. An unreadable commit 5xx reply does the
-  same and says the outcome is unknown. The initial `replace` and `refresh`
-  202 replies and the `analysis materialize` 200 reply also exit 5, keeping
-  any known dataset or job id and telling you to check the job before
-  resubmitting. An unreadable history reply during `refresh --wait` or
+  job id in text and JSON and exits 5. An unreadable or unparsed 5xx reply to a
+  publish commit, a `refresh` or `replace` start, or an `analysis materialize`
+  start also exits 5 saying the outcome is unknown, keeping any known job or
+  dataset id and telling you to check the job before retrying. The initial
+  `replace` and `refresh` 202 replies and the `analysis materialize` 200 reply
+  also exit 5, keeping any known dataset or job id and telling you to check the
+  job before resubmitting. An unreadable history reply during `refresh --wait` or
   `replace --wait` keeps the accepted job or run id the same way instead of a
   retryable exit 4, and other unreadable commit replies keep the sanitized
   exit 4. An empty `--token` or `--api-key`
