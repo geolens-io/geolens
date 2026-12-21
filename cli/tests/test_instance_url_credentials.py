@@ -276,6 +276,98 @@ class TestLogoutWithEmbeddedCredentials:
                 "session_revoked": True,
             }
 
+    def _assert_unconfirmed_logout(self, result, json_mode: bool) -> None:
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload["ok"] is True
+            assert payload["session_revoked"] is False
+        else:
+            assert "did not confirm" in _all_output(result)
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_malformed_profile_section_still_clears_locally(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode: bool
+    ) -> None:
+        from geolens_cli import auth as _auth
+
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", AFFECTED_INSTANCE)] = "tok-affected"
+        monkeypatch.setattr(
+            _auth,
+            "_read_credentials_file",
+            lambda: {AFFECTED_INSTANCE: "not-a-table"},
+        )
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        self._assert_unconfirmed_logout(result, json_mode)
+        assert mock_keyring.get(("geolens", AFFECTED_INSTANCE)) is None
+        assert not _config.config_path().exists()
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_keyring_oserror_during_lookup_still_clears_locally(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode: bool
+    ) -> None:
+        import keyring
+
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", AFFECTED_INSTANCE)] = "tok-affected"
+        real_get_password = keyring.get_password
+        calls = []
+
+        def get_password(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise OSError("keyring lookup failed")
+            return real_get_password(*args, **kwargs)
+
+        monkeypatch.setattr("keyring.get_password", get_password)
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        self._assert_unconfirmed_logout(result, json_mode)
+        assert len(calls) > 1
+        assert mock_keyring.get(("geolens", AFFECTED_INSTANCE)) is None
+        assert not _config.config_path().exists()
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_invalid_marker_leaves_the_session_unconfirmed(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode: bool
+    ) -> None:
+        from geolens_cli import auth as _auth
+
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", f"{AFFECTED_INSTANCE}:api_key")] = "key-affected"
+        monkeypatch.setattr(
+            _auth,
+            "_read_credentials_file",
+            lambda: {AFFECTED_INSTANCE: {"active_kind": "unexpected"}},
+        )
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        self._assert_unconfirmed_logout(result, json_mode)
+        assert mock_keyring.get(("geolens", f"{AFFECTED_INSTANCE}:api_key")) is None
+        assert not _config.config_path().exists()
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_unreadable_marker_leaves_the_session_unconfirmed(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode: bool
+    ) -> None:
+        from geolens_cli import auth as _auth
+
+        _config.write_default_instance(AFFECTED_INSTANCE, "probe")
+        mock_keyring[("geolens", f"{AFFECTED_INSTANCE}:api_key")] = "key-affected"
+
+        def unreadable(_instance):
+            raise _auth.KeyringCredentialUnreadable("marker", "corrupt")
+
+        monkeypatch.setattr(_auth, "_read_active_kind_marker", unreadable)
+        args = (["--json"] if json_mode else []) + ["logout"]
+        result = runner.invoke(app, args)
+        self._assert_unconfirmed_logout(result, json_mode)
+        assert mock_keyring.get(("geolens", f"{AFFECTED_INSTANCE}:api_key")) is None
+        assert not _config.config_path().exists()
+
 
 INVALID_URLS = [
     "https://[::1",

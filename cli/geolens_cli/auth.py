@@ -612,28 +612,33 @@ def stored_api_key_profile(instance: str) -> bool:
 
     Local-only logout skips the server revoke. API keys do not have a browser
     session to end, so clearing one still counts as a confirmed session end.
+    Best-effort: malformed or unreadable storage leaves the session unconfirmed
+    instead of raising, so local logout still runs. The legacy lookup applies
+    only when the active_kind marker is genuinely absent.
     """
-    kind = load_active_credential_kind(instance)
-    if kind is not None:
-        return kind == "api_key"
-    data = _read_credentials_section_tolerant(instance)
-    api_key = data.get("api_key")
-    if not api_key:
-        try:
+    try:
+        marker = _read_active_kind_marker(instance)
+    except (KeyringCredentialUnreadable, KeyringError, OSError, AttributeError, TypeError):
+        return False
+    if marker is not None:
+        return marker == "api_key"
+    try:
+        data = _read_credentials_section_tolerant(instance)
+        if not isinstance(data, dict):
+            return False
+        api_key = data.get("api_key")
+        if not api_key:
             api_key = keyring.get_password(
                 SERVICE, _keyring_account_api_key(instance)
             )
-        except KeyringError:
+        if not api_key:
             return False
-    if not api_key:
-        return False
-    bearer = data.get("bearer_token")
-    if not bearer:
-        try:
+        bearer = data.get("bearer_token")
+        if not bearer:
             bearer = keyring.get_password(SERVICE, _keyring_account_token(instance))
-        except KeyringError:
-            return False
-    return not bearer
+        return not bearer
+    except (KeyringError, OSError, AttributeError, TypeError):
+        return False
 
 
 class ActiveCredentialMissing(Exception):
