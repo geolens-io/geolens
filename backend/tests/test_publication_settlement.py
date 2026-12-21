@@ -315,12 +315,12 @@ async def _check_discarded_copy_before_cleanup():
     """Simulate a worker stopping after commit but before best-effort cleanup."""
     from app.processing.ingest import publication
 
-    with patch.object(
-        publication, "_drop_staging_table", new_callable=AsyncMock
-    ) as cleanup:
-        yield
-    table = cleanup.await_args.args[0]
+    cleanup = AsyncMock()
     try:
+        with patch.object(publication, "_drop_staging_table", cleanup):
+            yield
+        cleanup.assert_awaited_once()
+        table = cleanup.await_args.args[0]
         async with db_module.async_session() as session:
             readable = await session.scalar(
                 sa.text(
@@ -330,7 +330,8 @@ async def _check_discarded_copy_before_cleanup():
             )
             assert readable is False
     finally:
-        await publication._drop_staging_table(table)
+        if cleanup.await_args is not None:
+            await publication._drop_staging_table(cleanup.await_args.args[0])
 
 
 @pytest.mark.parametrize(("expected", "status"), [(2, "failed"), (None, "blocked")])
