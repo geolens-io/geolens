@@ -517,6 +517,14 @@ def wait_for_refresh_run(
                 status="timed_out",
                 error_message=f"Refresh run {label} is still {status}; check it later.",
             )
+        if unparsed_server_error_status(response) is not None:
+            # A proxy 502/504 has no parsed model. Keep the accepted run id so
+            # refresh/replace --wait can still show the caller what to check.
+            return RefreshPollResult(
+                status="unreadable",
+                error_message="Server response could not be read.",
+                run_id=str(run_id) if run_id is not None else None,
+            )
         page = unwrap(response, expected=REFRESH_RUNS_STATUS_OK)
         run = next(
             (

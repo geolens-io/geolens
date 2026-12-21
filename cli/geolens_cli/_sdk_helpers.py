@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import contextmanager
+from http import HTTPStatus
 from contextvars import ContextVar, Token
 from typing import Any, Callable, Iterator, Mapping, TypeVar
 
@@ -360,12 +361,46 @@ def _parse_error_frame(exc: BaseException) -> Any | None:
     return None
 
 
+def _status_conversion_error_frame(exc: BaseException) -> Any | None:
+    """Find the generated ``_build_response`` frame when ``HTTPStatus`` rejected
+    the reply's status code (for example a proxy's non-standard 524).
+
+    ``_build_response`` converts ``response.status_code`` before
+    ``_parse_response`` runs, so the reply never becomes a Response with a
+    parsed model. Request-side ValueErrors have no such frame and stay separate.
+    """
+    if not isinstance(exc, ValueError):
+        return None
+    traceback = exc.__traceback__
+    while traceback is not None:
+        frame = traceback.tb_frame
+        module = frame.f_globals.get("__name__", "")
+        if frame.f_code.co_name == "_build_response" and module.startswith(
+            "geolens.api."
+        ):
+            response = frame.f_locals.get("response")
+            status_code = getattr(response, "status_code", None)
+            if isinstance(status_code, int):
+                try:
+                    HTTPStatus(status_code)
+                except ValueError:
+                    return frame
+            return None
+        traceback = traceback.tb_next
+    return None
+
+
 def is_response_parse_error(exc: BaseException) -> bool:
-    return _parse_error_frame(exc) is not None
+    return (
+        _parse_error_frame(exc) is not None
+        or _status_conversion_error_frame(exc) is not None
+    )
 
 
 def response_parse_error_status(exc: BaseException) -> int | None:
     frame = _parse_error_frame(exc)
+    if frame is None:
+        frame = _status_conversion_error_frame(exc)
     if frame is None:
         return None
     response = frame.f_locals.get("response")

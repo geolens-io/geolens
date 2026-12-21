@@ -881,6 +881,62 @@ class TestRefreshWait:
             assert str(JOB_ID) in result.output
             assert str(RUN_ID) in result.output
 
+    @pytest.mark.parametrize("status_code", [502, 504])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_wait_unparsed_proxy_history_keeps_accepted_ids(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode, status_code
+    ) -> None:
+        import httpx
+
+        from geolens.api.datasets import (
+            list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get as history,
+        )
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = history.sync_detailed
+
+        class _Client:
+            raise_on_unexpected_status = False
+
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(
+                            status_code,
+                            content=b"<!DOCTYPE html><html>SECRET_BODY</html>",
+                        )
+                    ),
+                )
+
+        def read_history(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login(mock_keyring)
+        _patch_refresh_endpoint(monkeypatch, _accepted())
+        monkeypatch.setattr(history, "sync_detailed", read_history)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(app, [*args, "refresh", str(DATASET_ID), "--wait"])
+
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "Traceback" not in result.output
+        assert "SECRET_BODY" not in result.output
+        assert "<html>" not in result.output
+        if json_mode:
+            payload = json.loads(result.output)
+            assert payload["status"] == "unreadable"
+            assert payload["error_message"] == "Server response could not be read."
+            assert payload["dataset_id"] == str(DATASET_ID)
+            assert payload["job_id"] == str(JOB_ID)
+            assert payload["run_id"] == str(RUN_ID)
+        else:
+            assert str(DATASET_ID) in result.output
+            assert str(JOB_ID) in result.output
+            assert str(RUN_ID) in result.output
+            assert "Refresh history could not be read" in result.output
+
     def test_wait_reports_blocked_verification(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch
     ) -> None:
