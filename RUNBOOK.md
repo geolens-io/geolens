@@ -926,10 +926,17 @@ restored catalog. This also applies if the database has no export tables.
    newer files and anything of uncertain ownership separately, outside the
    active volume or bucket. Preserve operator data. Before deleting a file,
    confirm the export ID, tenant and file ownership against the saved catalog.
-2. Check the restored catalog's storage references. For each ready export,
-   verify each file's size and SHA-256 against `catalog.workspace_export_files`.
-   Include originals referenced outside the export directory. If files are
-   missing or differ, recover them from the matching backup before proceeding.
+2. Check the files that live catalog items need at the recovery point.
+   Recover missing or damaged files from the matching backup before proceeding.
+3. For each ready export, verify file sizes and SHA-256 checksums against
+   `catalog.workspace_export_files`, including originals outside the export
+   directory. Recover missing or damaged files generated under
+   `workspace/exports/<uuid>/` from the matching backup before proceeding.
+   An export can still reference a file that someone later replaced or
+   deleted. If only the export needs that version and the matching backup
+   lacks it, record the export ID and missing file, treat the export as
+   unusable and continue the restore. Never recover deliberately deleted data
+   or overwrite a live file to repair a stale export.
 
 Return to your restore procedure to start the application. Once you verify
 recovery, resume Compose backups with `docker compose up -d backup` if

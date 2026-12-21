@@ -140,11 +140,14 @@ class Files:
             raise FileGone from None
         return self._add(PackageFile(f"files/{sha256}", {role}, size, sha256, key))
 
-    async def tileset(self, entry_key: str) -> str:
+    async def tileset(
+        self, entry_key: str, *, expected_bytes: int | None = None
+    ) -> str:
         """Archive the tileset whose entry point is ``entry_key`` and list it.
 
         Stored, not compressed, with sorted names and one fixed date, so the
-        same files give the same checksum.
+        same files give the same checksum. The unpacked total catches a
+        child that disappeared before storage listed the attempt.
         """
         await self.checkpoint()
         physical_entry = resolve_current_storage_key(entry_key)
@@ -155,6 +158,7 @@ class Files:
             names += [entry.key for entry in page]
         if physical_entry not in names:
             raise FileGone
+        unpacked_bytes = 0
         with tempfile.TemporaryFile(dir=self.scratch) as local:
             with zipfile.ZipFile(local, "w", zipfile.ZIP_STORED) as archive:
                 for key in sorted(names):
@@ -165,8 +169,11 @@ class Files:
                         try:
                             async for chunk in storage.get_stream(key):
                                 member.write(chunk)
+                                unpacked_bytes += len(chunk)
                         except FileNotFoundError:
                             raise FileGone from None
+            if expected_bytes is not None and unpacked_bytes != expected_bytes:
+                raise FileGone
             return (await self.write_local(local, path=None, role="tileset")).path
 
 
@@ -270,9 +277,12 @@ async def list_dataset_files(
                 raster["asset_uri"], role="raster", sha256=raster["sha256"]
             )
     elif kind == "tiles3d_dataset":
-        if "tileset" not in assets:
+        asset = assets.get("tileset")
+        if asset is None:
             raise FileGone
-        found["data"] = await files.tileset(assets["tileset"]["href"])
+        found["data"] = await files.tileset(
+            asset["href"], expected_bytes=asset["size_bytes"]
+        )
     elif kind == "pointcloud_dataset":
         if "pointcloud" not in assets:
             raise FileGone

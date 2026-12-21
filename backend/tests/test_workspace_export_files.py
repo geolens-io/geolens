@@ -85,7 +85,8 @@ async def test_a_tileset_exported_twice_has_one_checksum(
     test_db_session, tmp_path, monkeypatch
 ):
     prefix = f"tilesets/{uuid.uuid4()}/attempt/"
-    for name in ("tileset.json", "b/2.b3dm", "a/1.b3dm"):
+    names = ("tileset.json", "b/2.b3dm", "a/1.b3dm")
+    for name in names:
         await _store(prefix + name, name.encode())
 
     scratch = tmp_path / "scratch"
@@ -103,9 +104,11 @@ async def test_a_tileset_exported_twice_has_one_checksum(
 
     monkeypatch.setattr(zipfile.ZipFile, "open", open_member)
     paths = []
-    for _ in range(2):
+    for expected_bytes in (sum(len(name.encode()) for name in names), None):
         files = Files(uuid.uuid4(), scratch, AsyncMock())
-        paths.append(await files.tileset(prefix + "tileset.json"))
+        paths.append(
+            await files.tileset(prefix + "tileset.json", expected_bytes=expected_bytes)
+        )
         [entry] = files.entries.values()
         data = await _read(entry.storage_key)
         assert entry.storage_key.startswith(export_prefix(files.export_id))
@@ -119,6 +122,35 @@ async def test_a_tileset_exported_twice_has_one_checksum(
     assert paths[0] == paths[1]
     assert streams and all(stream.closed for stream in streams)
     assert list(scratch.iterdir()) == []
+
+
+async def test_a_tileset_child_deleted_before_listing_fails_the_export(files):
+    from app.core.tiles3d import TILESET_ENTRY_POINT, tileset_attempt_prefix
+    from app.modules.workspace.export_catalog import Report
+    from app.modules.workspace.export_request import Catalog, Scope
+
+    dataset_id = uuid.uuid4()
+    prefix = tileset_attempt_prefix(dataset_id, uuid.uuid4())
+    entry = b'{"root":{"content":{"uri":"child/tile.b3dm"}}}'
+    child = b"tile"
+    await _store(prefix + TILESET_ENTRY_POINT, entry)
+    await _store(prefix + "child/tile.b3dm", child)
+    row = {"id": dataset_id, "record_type": "tiles3d_dataset"}
+    catalog = Catalog(scope=Scope(frozenset({dataset_id}), frozenset(), frozenset()))
+    catalog.assets[dataset_id] = [
+        {
+            "key": "tileset",
+            "href": prefix + TILESET_ENTRY_POINT,
+            "size_bytes": len(entry) + len(child),
+        }
+    ]
+    snapshot_at = datetime.now(timezone.utc)
+    await get_storage().delete(prefix + "child/tile.b3dm")
+
+    with pytest.raises(FileGone):
+        await list_dataset_files(files, row, catalog, False, snapshot_at, Report())
+    assert files.entries == {}
+    assert await get_storage().list(export_prefix(files.export_id)) == []
 
 
 @pytest.mark.parametrize("error", [OSError, asyncio.CancelledError])
