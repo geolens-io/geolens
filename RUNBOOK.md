@@ -3415,17 +3415,25 @@ set the exact version you ran before (the upgrade script prints it): `latest` no
 names the new release.
 Remove the new release's containers with
 `docker compose --project-directory . rm -sf migrate api worker backup`.
-Otherwise `restore.sh` can restart a new-release container and migrate the
-restored data forward again.
+Otherwise a new-release container can migrate the restored data forward
+again. Stop any remaining writers and save separate copies of the current
+catalog and storage before restoring.
 
-For the bundled database use `"$helpers/restore.sh"` with the recorded dump
-(§2). The staged script keeps the upgraded database as
+For the bundled database, set `dump` to the filename after `dump=` and run
+`"${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"`.
+The staged script keeps the upgraded database as
 `<db>_before_restore_<timestamp>` and prints the command to drop it. For an
 external database the record says `revision=external` and `dump=` is empty.
-Stop any remaining writers and restore your own backup from before the first
-attempt. After a successful restore, run
-`docker compose --project-directory . up -d`. `alembic downgrade` is not a
-supported rollback (§7).
+Restore your own backup from before the first attempt. `alembic downgrade`
+is not a supported rollback (§7).
+
+After the restore succeeds,
+[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback)
+before starting the previous release with
+`docker compose --project-directory . up -d --scale backup=0`.
+The backup service takes a dump on startup. Once the checks below pass,
+resume backups with `docker compose --project-directory . up -d backup`
+if previously enabled.
 
 ### Close the upgrade
 

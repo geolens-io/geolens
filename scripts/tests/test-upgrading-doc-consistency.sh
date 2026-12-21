@@ -40,22 +40,35 @@ grep -q './scripts/upgrade.sh' "$DOC" \
   && ok "doc presents ./scripts/upgrade.sh as the primary path" \
   || bad "doc does not present ./scripts/upgrade.sh"
 
-# A database-only rollback uses the single-argument form of restore.sh.
-grep -Fqx '"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"' "$DOC" \
-  && ok "doc invokes restore.sh with a dump-file argument" \
-  || bad "doc does not show restore.sh <backup-file> usage"
+# The database and storage can refer to different recovery points.
+grep -Fqx '"${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"' "$DOC" \
+  && ok "doc restores the recorded dump with writers stopped" \
+  || bad "doc must pass --keep-stopped and the recorded dump to restore.sh"
 
-# restore.sh restarts api/worker, which starts the new release's containers and
-# their migrate dependency, and a scheduled backup could file the upgraded
-# database as the newest dump, so the rollback removes all four, in the
-# install's project, before restoring, in both documents.
+# The next start must not reuse the upgraded containers or take an immediate
+# backup of a database that no longer matches storage.
 for d in "$DOC" "$ROOT/RUNBOOK.md"; do
   _rm="$(grep -n 'project-directory .* rm -sf migrate api worker backup' "$d" | head -n 1 | cut -d: -f1)"
-  _restore="$(grep -n 'restore\.sh' "$d" | awk -F: -v rm="${_rm:-0}" '$1 > rm { print $1; exit }')"
+  _restore="$(awk -v rm="${_rm:-0}" 'NR <= rm { next } /^##/ { exit } /restore\.sh.*--keep-stopped/ { print NR; exit }' "$d")"
   if [ -n "$_rm" ] && [ -n "$_restore" ]; then
     ok "$(basename "$d") removes migrate/api/worker/backup in the install's project before the rollback restore"
   else
     bad "$(basename "$d") does not remove migrate/api/worker/backup in the install's project before the rollback restore"
+  fi
+  if awk -v restore="${_restore:-0}" '
+    NR <= restore { next }
+    /^##/ { exit }
+    /#reconcile-storage-after-restore-or-rollback/ { checked = NR }
+    /docker compose --project-directory \. up -d/ {
+      if (!start) start = NR
+      if (/up -d --scale backup=0/) app = NR
+      if (/up -d backup/) backup = NR
+    }
+    END { exit !(checked && checked < start && start == app && app < backup) }
+  ' "$d"; then
+    ok "$(basename "$d") reconciles rollback storage before starting the app and resumes backup separately"
+  else
+    bad "$(basename "$d") can start backup before rollback verification"
   fi
   if grep -q 'unset COMPOSE_PROJECT_NAME' "$d"; then
     ok "$(basename "$d") clears a project name the upgrade ran without"
