@@ -61,6 +61,10 @@ the schemas, extensions and roles before restarting the application.
 
 ## Upgrade
 
+If an earlier build marked migration 0114 complete,
+[check row retention](#review-paused-row-retention) before running or
+retrying the upgrade.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
@@ -805,11 +809,16 @@ choose **Save** to resume or **Turn off** to discard the setting. Review
 the count of expired rows before confirming a save. Rows can accumulate
 while retention is paused.
 
-If an earlier build already marked 0114 complete, retrying the upgrade
-skips it. Before restarting workers, have a database administrator check
-all tenants for datasets where `retention_column IS NOT NULL` and
-`retention_table_oid IS NULL`. Review each such rule in the updated API
-or UI and turn it off or save it again. Do not rerun 0114.
+If an earlier build marked 0114 complete, Alembic skips it on retry.
+Do not rerun 0114. Keep older workers stopped. Before you run
+`scripts/upgrade.sh` or start upgraded workers manually, have a database
+administrator check `catalog.datasets` across all tenants. Record the
+dataset IDs where `retention_column IS NOT NULL` and
+`retention_table_oid IS NULL`.
+
+The script starts the upgraded workers automatically. They skip deletion
+for rules without a table identity. Once all API instances are up to date,
+review each listed rule in the UI or API and turn it off or save it again.
 
 A managed re-upload or refresh carries an active policy forward only if
 GeoLens can verify the outgoing column and the new table keeps its name
