@@ -19,6 +19,8 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import pytest
+
 from tests.repo_paths import repo_root
 
 REPO_ROOT = repo_root(__file__)
@@ -257,7 +259,9 @@ def test_export_committed_during_listing_is_not_in_dump(tmp_path: Path):
         assert [m.name for m in tar if m.isfile()] == [f"./{prefix}/operator.txt"]
 
 
-def _archive_staging(tmp_path: Path) -> subprocess.CompletedProcess:
+def _archive_staging(
+    tmp_path: Path, inventory: str = ""
+) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
             "bash",
@@ -265,7 +269,9 @@ def _archive_staging(tmp_path: Path) -> subprocess.CompletedProcess:
             "set -euo pipefail\n"
             'log() { echo "$@" >&2; }\n'
             f"{_extract_backup_staging()}\n"
-            "backup_staging 20260728_000000\n",
+            'backup_staging 20260728_000000 staging "$1"\n',
+            "_",
+            inventory,
         ],
         capture_output=True,
         text=True,
@@ -300,3 +306,152 @@ def test_operator_directory_is_archived_or_fails_if_unreadable(tmp_path: Path):
         prefix = f"./{directory.name}/"
         assert tar.extractfile(prefix + marker.name).read() == marker.read_bytes()
         assert tar.extractfile(prefix + "work/data.parquet").read() == b"operator rows"
+
+
+def test_backup_needs_matching_export_and_tenant_to_exclude_files(tmp_path: Path):
+    export_id = "20ee2b34-c948-43c9-87cd-e663ce9fbb21"
+    tenant = "580934d1-c6dc-4328-a663-17f38f7ed37b"
+    prefix = f"workspace/exports/{export_id}"
+    owned = f"tenants/{tenant}/{prefix}"
+    staging = tmp_path / "staging"
+    for directory in (prefix, owned):
+        (staging / directory).mkdir(parents=True)
+    (staging / prefix / "workspace.json").write_bytes(b"operator data")
+    (staging / owned / "workspace.json").write_bytes(b"ready")
+    (staging / owned / "report.json").write_bytes(b"unlisted")
+    inventory = tmp_path / "inventory"
+    ready = f"{owned}/workspace.json"
+    inventory.write_text(f"workspace\n{ready.encode().hex()}\n")
+    psql = tmp_path / "psql"
+    psql.write_text(f"#!/bin/sh\necho '{export_id},{tenant}'\n")
+    psql.chmod(0o755)
+
+    result = _archive_staging(tmp_path, str(inventory))
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
+        assert tar.extractfile(f"./{prefix}/workspace.json").read() == b"operator data"
+        assert tar.extractfile(f"./{ready}").read() == b"ready"
+        assert f"./{owned}/report.json" not in tar.getnames()
+
+
+def _runbook_command(heading: str, index: int = 0) -> str:
+    text = (REPO_ROOT / "RUNBOOK.md").read_text()
+    section = text.split(f"### {heading}\n", 1)[1].split("\n### ", 1)[0]
+    return re.findall(r"```bash\n(.*?)```", section, re.DOTALL)[index]
+
+
+_FULL_RESTORE = "Step-by-step: full restore (DB + object storage)"
+
+
+@pytest.mark.parametrize(
+    "heading", [_FULL_RESTORE, "Step-by-step: full restore (managed DB mode)"]
+)
+@pytest.mark.parametrize("failure", ["copy", "validation"])
+def test_archive_copy_retry_preserves_failed_attempt(
+    tmp_path: Path, heading: str, failure: str
+):
+    copy = _runbook_command(heading)
+    # Substitute a local directory for the backup volume. Run the actual
+    # copy commands and host validation, without a Docker daemon.
+    copy = copy.replace("/backups/daily", "daily").replace(
+        "/out", "../restore" if heading == _FULL_RESTORE else "restore"
+    )
+    docker = """
+    docker() {
+        if [ "$1" = volume ]; then return 0; fi
+        owner="$(id -u):$(id -g)" stamp="$stamp" sh -ec "${!#}"
+    }
+    """
+    daily = tmp_path / "daily"
+    daily.mkdir()
+    archive = daily / "staging-20260728_000000.tar.gz"
+    if failure == "validation":
+        archive.write_bytes(b"truncated")
+    (daily / "globals-20260728_000000.sql").touch()
+    (daily / "geolens_20260728_000000.dump").touch()
+
+    def run(command: str):
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                docker + command.replace("<YYYYmmdd_HHMMSS>", "20260728_000000"),
+            ],
+            cwd=tmp_path,
+            env={"PATH": "/usr/bin:/bin:/usr/sbin"},
+            capture_output=True,
+            text=True,
+        )
+
+    assert run(copy).returncode != 0
+    restore = tmp_path / "restore"
+    assert restore.is_dir()
+    (restore / ".note").write_text("keep")
+    with tarfile.open(archive, "w:gz"):
+        pass
+    assert run(copy).returncode != 0
+    result = run(_runbook_command("Retry a failed archive copy"))
+    assert result.returncode == 0, result.stderr
+    result = run(copy)
+    assert result.returncode == 0, result.stderr
+    assert (restore / archive.name).read_bytes() == archive.read_bytes()
+    assert not (restore / ".note").exists()
+    (saved,) = tmp_path.glob("restore-attempt.*/restore")
+    if failure == "validation":
+        assert (saved / archive.name).read_bytes() == b"truncated"
+    else:
+        assert not (saved / archive.name).exists()
+    assert (saved / ".note").read_text() == "keep"
+
+
+@pytest.mark.parametrize(
+    "inventory", ["", "workspace\n"], ids=["pre-export", "empty-exports"]
+)
+def test_matching_restore_keeps_newer_files_out_of_next_backup(
+    tmp_path: Path, inventory: str
+):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    newer = (
+        staging
+        / "workspace/exports/20ee2b34-c948-43c9-87cd-e663ce9fbb21/workspace.json"
+    )
+    newer.parent.mkdir(parents=True)
+    newer.write_bytes(b"unfinished")
+    archive = tmp_path / "restore/staging-20260728_000000.tar.gz"
+    archive.parent.mkdir()
+    source = tmp_path / "seed.csv"
+    source.write_bytes(b"operator data")
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source, arcname="seed.csv")
+
+    def extract():
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                "project=test; stamp=20260728_000000\n"
+                'docker() { (cd staging && sh -ec "${!#}"); }\n'
+                + _runbook_command(_FULL_RESTORE, 2),
+            ],
+            cwd=tmp_path,
+            env={"PATH": "/usr/bin:/bin", "COPYFILE_DISABLE": "1"},
+            capture_output=True,
+            text=True,
+        )
+
+    assert extract().returncode != 0
+    assert not (staging / "seed.csv").exists()
+    saved = tmp_path / "saved"
+    staging.rename(saved)
+    staging.mkdir()
+    result = extract()
+    assert result.returncode == 0, result.stderr
+    assert (saved / newer.relative_to(staging)).read_bytes() == b"unfinished"
+    keys = tmp_path / "inventory"
+    keys.write_text(inventory)
+    result = _archive_staging(tmp_path, str(keys))
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / archive.name) as tar:
+        assert [m.name for m in tar if m.isfile()] == ["./seed.csv"]
+        assert tar.extractfile("./seed.csv").read() == source.read_bytes()
