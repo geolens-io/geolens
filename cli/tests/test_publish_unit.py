@@ -2591,7 +2591,7 @@ class TestPublishExtrasCli:
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
-def test_unreadable_503_commit_reply_keeps_sanitized_network_error(
+def test_unreadable_503_commit_reply_keeps_job_id_and_unknown_outcome(
     runner,
     tmp_xdg_home,
     mock_keyring,
@@ -2603,10 +2603,11 @@ def test_unreadable_503_commit_reply_keeps_sanitized_network_error(
     import httpx
 
     from geolens.api.datasets import commit_import_ingest_commit_job_id_post as commit_endpoint
-    from geolens_cli._sdk_helpers import EXIT_NETWORK
+    from geolens_cli._sdk_helpers import EXIT_SERVER
     from geolens_cli.main import app
 
     real_sync_detailed = commit_endpoint.sync_detailed
+    job_id = "00000000-0000-0000-0000-000000000001"
 
     class _Client:
         def get_httpx_client(self):
@@ -2614,7 +2615,7 @@ def test_unreadable_503_commit_reply_keeps_sanitized_network_error(
                 base_url="https://x.example.com",
                 transport=httpx.MockTransport(
                     lambda request: httpx.Response(
-                        503, content=b"<html><body>unreadable</body></html>"
+                        503, content=b"<html><body>SECRET_BODY</body></html>"
                     )
                 ),
             )
@@ -2632,10 +2633,18 @@ def test_unreadable_503_commit_reply_keeps_sanitized_network_error(
     args = ["--json"] if json_mode else []
     result = runner.invoke(app, [*args, "publish", str(sample_geojson)])
 
-    assert result.exit_code == EXIT_NETWORK, result.output
-    assert "Server response could not be read" in result.output
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert job_id in result.output
+    assert "outcome is unknown" in result.output
+    assert "check its status" in result.output
+    assert "SECRET_BODY" not in result.output
     assert "<html>" not in result.output
     assert "Traceback" not in result.output
     if json_mode:
-        payload = json.loads(result.stderr)
-        assert payload == {"ok": False, "error": "Server response could not be read"}
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] == job_id
+        assert payload["dataset_id"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert "outcome is unknown" in payload["error_message"]
+        assert "SECRET_BODY" not in payload["error_message"]

@@ -1453,6 +1453,7 @@ def publish(
             title=title, description=description
         )
         commit_unreadable = False
+        commit_outcome_unknown = False
         try:
             commit_resp = call_sdk(
                 _commit.sync_detailed,
@@ -1464,10 +1465,14 @@ def publish(
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             if not is_response_parse_error(exc):
                 raise
-            if response_parse_error_status(exc) != _publish.COMMIT_OK_STATUS:
+            parse_status = response_parse_error_status(exc)
+            if parse_status != _publish.COMMIT_OK_STATUS and (
+                parse_status is None or not 500 <= parse_status < 600
+            ):
                 state.output.error("Server response could not be read")
                 raise typer.Exit(EXIT_NETWORK) from None
             commit_unreadable = True
+            commit_outcome_unknown = parse_status != _publish.COMMIT_OK_STATUS
             commit = None
         else:
             if _publish.is_duplicate_commit_response(commit_resp):
@@ -1485,15 +1490,22 @@ def publish(
         publish_extras_skipped: list[str] = []
         wait_outcome_known = False
         if commit_unreadable:
-            # The commit was accepted (202) but its reply could not be read.
-            # Report the accepted job without a retryable exit code, so a
-            # rerun does not create a second dataset.
+            # The commit may have been accepted (202) or the server may have
+            # failed (5xx) after accepting it. Report the known job without a
+            # retryable exit code, so a rerun does not create a second dataset.
             publish_status = "unreadable"
             publish_stopped_because = "unreadable_reply"
-            publish_failure = (
-                f"The commit reply could not be read. Job {job_id} was accepted; "
-                "check its status before retrying."
-            )
+            if commit_outcome_unknown:
+                publish_failure = (
+                    f"The commit reply could not be read (server error). The "
+                    f"outcome is unknown. Job {job_id} may have been accepted; "
+                    "check its status before retrying."
+                )
+            else:
+                publish_failure = (
+                    f"The commit reply could not be read. Job {job_id} was "
+                    "accepted; check its status before retrying."
+                )
             publish_exit_code = EXIT_SERVER
             wait_outcome_known = True
         if wait and not commit_unreadable:
@@ -1670,6 +1682,8 @@ def publish(
         "status": publish_status if wait_outcome_known else commit_status,
         "stopped_because": publish_stopped_because,
     }
+    if commit_unreadable and publish_failure:
+        payload["error_message"] = publish_failure
     if tags or collection:
         payload["extras_failures"] = extras_failures
 
