@@ -198,6 +198,14 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- In `multi_tenant` mode, streamed reads use the tenant role for every
+  batch. Refreshes can compare incoming rows with live data and skip a
+  new version when the data is unchanged.
+- In `multi_tenant` mode, vector imports can detect geometry before the
+  reader has access to the table. Replacements can record the previous
+  version without giving the data writer access to the catalog.
+- When a vector replacement keeps the live table, the reader loses access
+  to the discarded copy before the job commits.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below

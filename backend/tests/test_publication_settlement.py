@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from functools import partial
 from unittest.mock import AsyncMock, patch
 
@@ -308,6 +308,40 @@ async def test_rejected_refresh_settles_without_swapping_live_data(
     assert (run.status, run.error_code) == ("failed", "source_count_mismatch")
     assert await _live(dataset) == "original"
     assert _sent(quiet) == ["ingest_failed"]
+
+
+@asynccontextmanager
+async def _check_discarded_copy_before_cleanup():
+    """Simulate a worker stopping after commit but before best-effort cleanup."""
+    from app.processing.ingest import publication
+
+    with patch.object(
+        publication, "_drop_staging_table", new_callable=AsyncMock
+    ) as cleanup:
+        yield
+    table = cleanup.await_args.args[0]
+    try:
+        async with db_module.async_session() as session:
+            readable = await session.scalar(
+                sa.text(
+                    "SELECT has_table_privilege('geolens_reader', to_regclass(:table), 'SELECT')"
+                ),
+                {"table": f"data.{table}"},
+            )
+            assert readable is False
+    finally:
+        await publication._drop_staging_table(table)
+
+
+@pytest.mark.parametrize(("expected", "status"), [(2, "failed"), (None, "blocked")])
+async def test_discarded_refresh_does_not_publish_a_readable_copy(
+    test_db_session, expected, status
+):
+    dataset, job, admin_id = await _candidate(test_db_session, refresh=True)
+    async with _check_discarded_copy_before_cleanup():
+        await _reupload(dataset, job, admin_id, expected=expected)
+    assert (await _run(job.id)).status == status
+    assert await _live(dataset) == "original"
 
 
 async def test_verified_refresh_publishes_and_settles_its_run(test_db_session):
