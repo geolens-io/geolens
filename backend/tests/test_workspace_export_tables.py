@@ -550,11 +550,12 @@ async def test_names_arrive_unchanged(test_db_session, tables, tmp_path):
     assert pq.read_table(path).to_pylist() == [{"gid": 1, **{c: c for c in odd}}]
 
 
-async def test_gid_gaps_and_the_sequence_stay(test_db_session, tables, tmp_path):
+@pytest.mark.parametrize("gid", ["serial", "integer GENERATED ALWAYS AS IDENTITY"])
+async def test_gid_gaps_and_the_sequence_stay(test_db_session, tables, tmp_path, gid):
     name = _name()
     tables.append(name)
     await test_db_session.execute(
-        text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, n integer)")
+        text(f"CREATE TABLE data.{name} (gid {gid} PRIMARY KEY, n integer)")
     )
     await test_db_session.execute(
         text(f"INSERT INTO data.{name} (n) SELECT g FROM generate_series(1, 5) g")
@@ -567,6 +568,33 @@ async def test_gid_gaps_and_the_sequence_stay(test_db_session, tables, tmp_path)
 
     assert pq.read_table(path).column("gid").to_pylist() == [1, 3, 4]
     assert (result.table["key"], result.table["sequence"]) == ("gid", 5)
+    assert result.report == []
+
+
+async def test_gid_follows_the_replacement_default(test_db_session, tables, tmp_path):
+    name = _name()
+    tables.append(name)
+    await test_db_session.execute(
+        text(f"CREATE TABLE data.{name} (gid serial PRIMARY KEY, n integer)")
+    )
+    await test_db_session.execute(text(f"INSERT INTO data.{name} (n) VALUES (1)"))
+    await test_db_session.execute(
+        text(f"CREATE SEQUENCE data.{name}_ids START 100 OWNED BY data.{name}.n")
+    )
+    await test_db_session.execute(
+        text(
+            f"ALTER TABLE data.{name} ALTER gid SET DEFAULT nextval('data.{name}_ids')"
+        )
+    )
+    await test_db_session.execute(text(f"INSERT INTO data.{name} (n) VALUES (2), (3)"))
+    await test_db_session.execute(text(f"DELETE FROM data.{name} WHERE gid = 101"))
+    await test_db_session.commit()
+    path = tmp_path / "rows.parquet"
+
+    result = await export(name, path, srid=None, geometry_type=None)
+
+    assert pq.read_table(path).column("gid").to_pylist() == [1, 100]
+    assert result.table["sequence"] == 101
     assert result.report == []
 
 

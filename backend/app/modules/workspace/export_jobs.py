@@ -52,6 +52,7 @@ from app.modules.workspace.export_files import (
 )
 from app.modules.workspace.export_request import (
     Catalog,
+    CatalogTooLarge,
     Estimate,
     Scope,
     UnknownSelection,
@@ -119,7 +120,7 @@ _MESSAGES = {
     "column's type in a package.",
     "file_gone": "A stored file of {name} is missing from storage.",
     "package_invalid": "The package failed its own checks. See the server log.",
-    "too_large": "The package's object files would pass the size an importer accepts.",
+    "too_large": "The workspace export is too large. Try a smaller selection.",
     "export_failed": "The export stopped unexpectedly. See the server log.",
 }
 
@@ -415,6 +416,9 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
             cost = await estimate(reader, scope, include_originals=include_originals)
         if not await _start(session, ids, inputs, cost):
             return
+        # Stored assets can share one file by digest. Only object and
+        # Parquet paths are guaranteed distinct before reading content.
+        _within_file_limit(scope, cost.tables)
         async with async_session() as setup:
             instance_id = await ensure_instance_id(setup)
             await setup.commit()
@@ -431,14 +435,14 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
     objects = Objects(catalog, instance_id, report)
     dataset_files = {}
     for row in catalog.datasets:
-        _within_file_limit(catalog, len(files.entries))
+        _within_file_limit(catalog.scope, len(files.entries))
         try:
             dataset_files[row["id"]] = await list_dataset_files(
                 files, row, catalog, include_originals, snapshot_at, report
             )
         except FileGone:
             raise ExportFailed("file_gone", name=repr(row["title"])) from None
-    built = await _build(
+    built, encoded = await _build(
         objects, catalog, files, tables, dataset_files, relationships, report
     )
     unaccounted = files_not_accounted(
@@ -452,7 +456,8 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
             ]
         )
     manifest = _manifest(catalog, built, files, selection, instance_id, snapshot_at)
-    data = await _finish_package(files, built, manifest, report)
+    del catalog, objects, built, tables, dataset_files, relationships
+    data = await _finish_package(files, encoded, manifest)
     await _complete(session, ids, files, data, report, inputs.requested_by)
 
 
@@ -489,10 +494,13 @@ async def _read_catalog(
     schema = _current_tenant_schema()
     async with async_session() as reader:
         await adopt(reader, snapshot_id)
-        catalog = await read_catalog(reader, scope)
+        try:
+            catalog = await read_catalog(reader, scope)
+        except CatalogTooLarge:
+            raise ExportFailed("too_large") from None
         await reader.rollback()
     table_rows = [row for row in catalog.datasets if row["record_type"] in TABLE_KINDS]
-    _within_file_limit(catalog, len(table_rows))
+    _within_file_limit(scope, len(table_rows))
     async with async_session() as reader:
         await adopt(reader, snapshot_id)
         plans: dict[Any, TablePlan] = {}
@@ -525,7 +533,7 @@ async def _write_tables(
     tables: dict[Any, dict] = {}
     for dataset_id, plan in plans.items():
         await checkpoint()
-        _within_file_limit(catalog, len(files.entries))
+        _within_file_limit(catalog.scope, len(files.entries))
         name = repr(plan.title)
         with tempfile.TemporaryFile(dir=files.scratch) as local:
             try:
@@ -552,9 +560,9 @@ async def _write_tables(
     return tables
 
 
-def _within_file_limit(catalog: Catalog, data_files: int) -> None:
+def _within_file_limit(scope: Scope, data_files: int) -> None:
     """Reserve space for every object alongside the planned or written data files."""
-    objects = len(catalog.datasets) + len(catalog.maps) + len(catalog.stories)
+    objects = len(scope.datasets) + len(scope.maps) + len(scope.stories)
     if data_files + objects + _FIXED_OBJECTS > pkg.MAX_FILES:
         raise ExportFailed("too_large")
 
@@ -626,20 +634,46 @@ async def _build(
     dataset_files: dict[Any, dict],
     relationships: list[dict[str, Any]],
     report: Report,
-) -> dict[str, Any]:
-    """Every object file's content, by path."""
-    rasters = catalog.rasters
+) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """Encode one object at a time, keeping the references needed for final checks."""
     built: dict[str, Any] = {}
+    encoded: dict[str, bytes] = {}
+    total = values = 0
+
+    def add(path: str, content: dict[str, Any]) -> None:
+        nonlocal total, values
+        kind = pkg.check_path(path)
+        model = pkg._OBJECT_MODELS[kind]
+        try:
+            data = pkg.dump(model.model_validate(content))
+        except ValueError as exc:
+            _invalid([pkg.PackageError("invalid", type(exc).__name__, path=path)])
+        limit = pkg.MAX_MANIFEST_BYTES if kind == "report" else pkg.MAX_OBJECT_BYTES
+        total += len(data)
+        values += pkg._values(data)
+        if (
+            len(data) > limit
+            or total > pkg.MAX_OBJECTS_BYTES
+            or values > pkg.MAX_PACKAGE_VALUES
+        ):
+            raise ExportFailed("too_large")
+        encoded[path] = data
+        if kind in ("maps", "icons", "collections", "relationships"):
+            built[path] = content
+
     for row in catalog.datasets:
-        built[f"objects/datasets/{row['id']}.json"] = objects.dataset(
-            row,
-            table=tables.get(row["id"]),
-            files=dataset_files[row["id"]],
-            member_rasters=rasters,
+        add(
+            f"objects/datasets/{row['id']}.json",
+            objects.dataset(
+                row,
+                table=tables.get(row["id"]),
+                files=dataset_files[row["id"]],
+                member_rasters=catalog.rasters,
+            ),
         )
     icons = {icon["slug"]: icon for icon in catalog.icons}
     for row in catalog.maps:
-        built[f"objects/maps/{row['id']}.json"] = objects.map(row, icons)
+        add(f"objects/maps/{row['id']}.json", objects.map(row, icons))
     images: dict[Any, str] = {}
     for story_images in catalog.images.values():
         for image in story_images:
@@ -650,7 +684,7 @@ async def _build(
             except FileGone:
                 raise ExportFailed("file_gone", name="a story image") from None
     for row in catalog.stories:
-        built[f"objects/stories/{row['id']}.json"] = objects.story(row, images)
+        add(f"objects/stories/{row['id']}.json", objects.story(row, images))
     used = {
         icon_id
         for path, obj in built.items()
@@ -676,29 +710,32 @@ async def _build(
                 "lineage": objects.lineage(icon["id"]),
             }
         )
-    built["objects/collections.json"] = {"collections": objects.collections()}
-    built["objects/relationships.json"] = {
-        "relationships": [
-            {
-                "id": str(rel["row"]["id"]),
-                "source_record_id": str(rel["row"]["source_dataset_id"]),
-                "target_record_id": str(rel["row"]["target_dataset_id"]),
-                "source_column": rel["row"]["source_column"],
-                "target_column": rel["row"]["target_column"],
-                "type": rel["row"]["relationship_type"],
-                "label": rel["row"]["label"],
-                "matched": rel["matched"],
-                "unmatched": rel["unmatched"],
-                "lineage": objects.lineage(rel["row"]["id"]),
-            }
-            for rel in relationships
-        ]
-    }
-    built["objects/icons.json"] = {"icons": icon_objects}
-    built["objects/groups.json"] = {"groups": objects.groups()}
-    built["objects/users.json"] = {"users": objects.users()}
-    built["report.json"] = {"entries": report.entries}
-    return built
+    add("objects/collections.json", {"collections": objects.collections()})
+    add(
+        "objects/relationships.json",
+        {
+            "relationships": [
+                {
+                    "id": str(rel["row"]["id"]),
+                    "source_record_id": str(rel["row"]["source_dataset_id"]),
+                    "target_record_id": str(rel["row"]["target_dataset_id"]),
+                    "source_column": rel["row"]["source_column"],
+                    "target_column": rel["row"]["target_column"],
+                    "type": rel["row"]["relationship_type"],
+                    "label": rel["row"]["label"],
+                    "matched": rel["matched"],
+                    "unmatched": rel["unmatched"],
+                    "lineage": objects.lineage(rel["row"]["id"]),
+                }
+                for rel in relationships
+            ]
+        },
+    )
+    add("objects/icons.json", {"icons": icon_objects})
+    add("objects/groups.json", {"groups": objects.groups()})
+    add("objects/users.json", {"users": objects.users()})
+    add("report.json", {"entries": report.entries})
+    return built, encoded
 
 
 def _manifest(
@@ -751,23 +788,14 @@ def _manifest(
 
 
 async def _finish_package(
-    files: Files, built: dict[str, Any], manifest: dict[str, Any], report: Report
+    files: Files, encoded: dict[str, bytes], manifest: dict[str, Any]
 ) -> bytes:
     """Write every object file, check the whole package, and return ``workspace.json``."""
     provisional = pkg.Manifest.model_construct(format_version=pkg.FORMAT_VERSION)
     parsed: dict[str, Any] = {}
-    total = 0
-    for path, content in built.items():
+    for path in list(encoded):
+        data = encoded.pop(path)
         kind = pkg.check_path(path)
-        model = pkg._OBJECT_MODELS[kind]
-        try:
-            data = pkg.dump(model.model_validate(content))
-        except ValueError as exc:
-            _invalid([pkg.PackageError("invalid", type(exc).__name__, path=path)])
-        limit = pkg.MAX_MANIFEST_BYTES if kind == "report" else pkg.MAX_OBJECT_BYTES
-        total += len(data)
-        if len(data) > limit or total > pkg.MAX_OBJECTS_BYTES:
-            raise ExportFailed("too_large")
         role = "report" if kind == "report" else "object"
         file = await files.write_bytes(path, data, role)
         entry = pkg.FileEntry(

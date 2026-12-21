@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 import pyarrow.parquet as pq
 import pytest
 from sqlalchemy import delete, select, text, update
+from sqlalchemy.ext.asyncio import AsyncMappingResult
 
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.core.tiles3d import TILESET_ENTRY_POINT, tileset_attempt_prefix
@@ -1283,6 +1284,8 @@ async def test_a_package_past_a_limit_fails_and_stores_nothing(
         )
     else:
         monkeypatch.setattr(pkg, name, value)
+    read = AsyncMock(wraps=export_jobs.read_catalog)
+    monkeypatch.setattr(export_jobs, "read_catalog", read)
     exported = []
     real_export_table = export_jobs.export_table
 
@@ -1298,8 +1301,97 @@ async def test_a_package_past_a_limit_fails_and_stores_nothing(
     export = await state(test_db_session, ids[0])
     assert (export.status, export.error_code) == ("failed", code)
     assert await stored_under_prefix(ids[0]) == []
-    # Too many files is known from the catalog, before any table is read.
+    if name == "MAX_FILES":
+        read.assert_not_awaited()
     assert exported == ([] if name == "MAX_FILES" else [1])
+
+
+async def test_an_oversize_catalog_stops_reading_stories(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    stories = [
+        Story(title="Story", created_by=admin, draft={"text": "x" * 6000})
+        for _ in range(20)
+    ]
+    test_db_session.add_all(stories)
+    await test_db_session.flush()
+    made["stories"].extend(story.id for story in stories)
+    ids = await queue(test_db_session, admin, made["stories"])
+    monkeypatch.setattr(pkg, "MAX_OBJECTS_BYTES", 12_000)
+    read = []
+    next_row = AsyncMappingResult.__anext__
+
+    async def count_stories(result):
+        row = await next_row(result)
+        if "draft" in row:
+            read.append(row["id"])
+        return row
+
+    monkeypatch.setattr(AsyncMappingResult, "__anext__", count_stories)
+    await run(ids)
+
+    export = await state(test_db_session, ids[0])
+    assert (export.status, export.error_code) == ("failed", "too_large")
+    assert 0 < len(read) < len(stories)
+    assert await stored_under_prefix(ids[0]) == []
+
+
+@pytest.mark.parametrize(
+    ("limit", "size", "built"),
+    [("MAX_OBJECT_BYTES", 6000, 1), ("MAX_OBJECTS_BYTES", 12_000, 2)],
+)
+async def test_the_first_object_over_budget_stops_construction(
+    world, test_db_session, monkeypatch, limit, size, built
+):
+    admin, made = world
+    stories = [
+        Story(title="Story", created_by=admin, draft={"text": "x" * 6000})
+        for _ in range(3)
+    ]
+    test_db_session.add_all(stories)
+    await test_db_session.flush()
+    made["stories"].extend(story.id for story in stories)
+    ids = await queue(test_db_session, admin, made["stories"])
+    monkeypatch.setattr(pkg, limit, size)
+    visited = []
+    story = export_jobs.Objects.story
+
+    def count_stories(objects, row, images):
+        visited.append(row["id"])
+        return story(objects, row, images)
+
+    monkeypatch.setattr(export_jobs.Objects, "story", count_stories)
+    await run(ids)
+
+    export = await state(test_db_session, ids[0])
+    assert (export.status, export.error_code) == ("failed", "too_large")
+    assert len(visited) == built
+    assert await stored_under_prefix(ids[0]) == []
+
+
+async def test_matching_draft_and_published_documents_fit_the_package_once(
+    world, test_db_session, monkeypatch
+):
+    admin, made = world
+    document = {"text": "x" * 32_000}
+    story = Story(
+        title="Story",
+        created_by=admin,
+        draft=document,
+        published=document,
+        published_at=datetime.now(UTC),
+    )
+    test_db_session.add(story)
+    await test_db_session.flush()
+    made["stories"].append(story.id)
+    ids = await queue(test_db_session, admin, made["stories"])
+    monkeypatch.setattr(pkg, "MAX_OBJECTS_BYTES", 40_000)
+    await run(ids)
+
+    _, objects = check(await read_package(test_db_session, ids[0]))
+    carried = objects[f"objects/stories/{made['stories'][0]}.json"]
+    assert carried.draft == document and carried.published is None
 
 
 async def test_a_table_that_exactly_fits_the_file_limit_exports(
@@ -1317,7 +1409,7 @@ async def test_a_table_that_exactly_fits_the_file_limit_exports(
     assert len(manifest.files) == pkg.MAX_FILES
 
 
-async def test_a_map_without_datasets_checks_the_limit_before_building_objects(
+async def test_a_map_without_datasets_checks_the_limit_before_reading_content(
     world, test_db_session, monkeypatch
 ):
     admin, made = world
@@ -1328,6 +1420,8 @@ async def test_a_map_without_datasets_checks_the_limit_before_building_objects(
     monkeypatch.setattr(pkg, "MAX_FILES", 6)
     build = AsyncMock(wraps=export_jobs._build)
     monkeypatch.setattr(export_jobs, "_build", build)
+    read = AsyncMock(wraps=export_jobs.read_catalog)
+    monkeypatch.setattr(export_jobs, "read_catalog", read)
     ids = await queue(test_db_session, admin, [map_.id])
 
     await run(ids)
@@ -1335,6 +1429,7 @@ async def test_a_map_without_datasets_checks_the_limit_before_building_objects(
     export = await state(test_db_session, ids[0])
     assert (export.status, export.error_code) == ("failed", "too_large")
     assert await stored_under_prefix(ids[0]) == []
+    read.assert_not_awaited()
     build.assert_not_awaited()
 
 

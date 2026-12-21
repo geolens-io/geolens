@@ -12,18 +12,21 @@ alone would also find rows whose parent isn't in the package.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from itertools import batched
 from typing import Any
 
-from sqlalchemy import ARRAY, Uuid, any_, literal, or_, select, text, update
+from sqlalchemy import ARRAY, Select, Uuid, any_, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.failure_reason import FixedReason
 from app.core.persistent_config import BASEMAPS
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.workspace import package as pkg
 from app.modules.workspace.models import ACTIVE_EXPORT_STATUSES, WorkspaceExport
 from app.modules.workspace.server import last_export
 from app.platform.extensions import (
@@ -73,6 +76,7 @@ class Estimate:
     stories: int
     files: int
     estimated_bytes: int
+    tables: int
     owners: tuple[tuple[uuid.UUID | None, bool], ...]
 
 
@@ -187,7 +191,7 @@ async def estimate(
     one file each. Originals count only where a stored asset row names one.
     """
     owners: list[tuple[uuid.UUID | None, bool]] = []
-    files = total = 0
+    files = total = tables = 0
     rows = (
         await session.execute(
             text(_DATASET_COSTS),
@@ -204,6 +208,7 @@ async def estimate(
         # PostgreSQL returns numeric for sum(bigint).
         total += int(row.asset_bytes)
         if row.table_bytes is not None:
+            tables += 1
             files += 1
             total += row.table_bytes
     for sql, ids in (
@@ -235,6 +240,7 @@ async def estimate(
         maps=len(scope.maps),
         stories=len(scope.stories),
         files=files + images[0],
+        tables=tables,
         estimated_bytes=total + images[1],
         owners=tuple(owners),
     )
@@ -360,8 +366,51 @@ async def settle_refused_export(
 _RECEIPT_HOURS = 24
 
 
-async def _rows(session: AsyncSession, sql: str, **params: Any) -> list[Any]:
-    return list((await session.execute(text(sql), params)).mappings())
+class CatalogTooLarge(Exception):
+    """The catalog exceeds the worker's input budget."""
+
+
+@dataclass
+class _CatalogReader:
+    session: AsyncSession
+    size: int = 0
+    values: int = 0
+
+    async def rows(
+        self,
+        sql: str | Select,
+        *,
+        keep: Callable[[Any], bool] | None = None,
+        **params: Any,
+    ) -> list[Any]:
+        statement = text(sql) if isinstance(sql, str) else sql
+        result = await self.session.stream(
+            statement.execution_options(yield_per=32), params
+        )
+        rows = []
+        try:
+            async for row in result.mappings():
+                if keep is not None and not keep(row):
+                    continue
+                # Allow for source-only columns and stories whose identical
+                # draft and published documents become one in the package.
+                data = json.dumps(
+                    tuple(row.values()),
+                    default=str,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode()
+                self.size += len(data)
+                self.values += pkg._values(data)
+                if (
+                    self.size > 2 * pkg.MAX_OBJECTS_BYTES
+                    or self.values > 2 * pkg.MAX_PACKAGE_VALUES
+                ):
+                    raise CatalogTooLarge
+                rows.append(row)
+        finally:
+            await result.close()
+        return rows
 
 
 _DATASETS = """
@@ -424,20 +473,20 @@ def _grouped(rows: list[Any], key: str) -> dict[Any, list[Any]]:
 async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
     """Every row the package draws on, reached from the objects in ``scope``."""
     catalog = Catalog(scope=scope)
+    reader = _CatalogReader(session)
     ids = list(scope.datasets)
     # By attribute: only the origin module names that column in text.
-    refs = dict(
-        (
-            await session.execute(
-                select(Dataset.id, Dataset.origin_ref).where(
-                    Dataset.id == any_(literal(ids, ARRAY(Uuid)))
-                )
+    refs = {
+        row["id"]: row["ref"]
+        for row in await reader.rows(
+            select(Dataset.id, Dataset.origin_ref.label("ref")).where(
+                Dataset.id == any_(literal(ids, ARRAY(Uuid)))
             )
-        ).all()
-    )
+        )
+    }
     catalog.datasets = [
         {**row, "ref": refs.get(row["id"])}
-        for row in await _rows(session, _DATASETS, ids=ids)
+        for row in await reader.rows(_DATASETS, ids=ids)
     ]
     for table, extra in (
         ("record_contacts", " ORDER BY c.sort_order, c.id"),
@@ -445,15 +494,13 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
         ("record_translations", " ORDER BY c.language"),
         ("record_distributions", " AND NOT c.auto_generated ORDER BY c.id"),
     ):
-        rows = await _rows(
-            session,
+        rows = await reader.rows(
             f"SELECT c.* FROM catalog.{table} c {_BY_DATASET_RECORD}{extra}",
             ids=ids,
         )
         catalog.children[table] = _grouped(rows, "record_id")
     catalog.children["attribute_metadata"] = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT a.* FROM catalog.attribute_metadata a "
             "JOIN catalog.datasets d ON d.id = a.dataset_id "
             "WHERE d.id = ANY(:ids) AND a.is_current "
@@ -464,16 +511,17 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
     )
     catalog.rasters = {
         row["dataset_id"]: row
-        for row in await _rows(
-            session,
-            "SELECT ra.* FROM catalog.raster_assets ra "
+        for row in await reader.rows(
+            "SELECT ra.dataset_id, ra.asset_uri, ra.sha256, ra.source_sha256, "
+            "ra.is_dem, ra.width, ra.height, ra.band_count, ra.dtype, ra.nodata, "
+            "ra.epsg, ra.band_info, ra.vrt_type, ra.resolution_strategy, ra.built_from "
+            "FROM catalog.raster_assets ra "
             "JOIN catalog.datasets d ON d.id = ra.dataset_id WHERE d.id = ANY(:ids)",
             ids=ids,
         )
     }
     catalog.assets = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT a.dataset_id, a.key, a.href, a.size_bytes "
             "FROM catalog.dataset_assets a JOIN catalog.datasets d "
             "ON d.id = a.dataset_id WHERE d.id = ANY(:ids) AND (a.key IN "
@@ -483,8 +531,7 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
         "dataset_id",
     )
     catalog.members = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT l.vrt_dataset_id, l.source_dataset_id FROM catalog.vrt_source_links l "
             "JOIN catalog.datasets d ON d.id = l.vrt_dataset_id "
             "WHERE d.id = ANY(:ids) ORDER BY l.position, l.id",
@@ -492,50 +539,52 @@ async def read_catalog(session: AsyncSession, scope: Scope) -> Catalog:
         ),
         "vrt_dataset_id",
     )
-    catalog.relationships = await _rows(
-        session,
+    catalog.relationships = await reader.rows(
         "SELECT DISTINCT rel.* FROM catalog.dataset_relationships rel "
         "JOIN catalog.datasets d ON d.record_id IN "
         "(rel.source_dataset_id, rel.target_dataset_id) "
         "WHERE d.id = ANY(:ids) ORDER BY rel.id",
         ids=ids,
     )
-    await _read_collections(session, catalog, ids)
-    await _read_grants(session, catalog, ids)
-    await _read_maps(session, catalog)
-    await _read_stories(session, catalog)
-    await _read_server_rows(session, catalog, ids)
-    await _read_people(session, catalog)
+    await _read_collections(reader, catalog, ids)
+    await _read_grants(reader, catalog, ids)
+    await _read_maps(reader, catalog)
+    await _read_stories(reader, catalog)
+    await _read_server_rows(reader, catalog, ids)
+    await _read_people(reader, catalog)
     return catalog
 
 
-async def _read_collections(session: AsyncSession, catalog: Catalog, ids: list) -> None:
-    catalog.collections = await _rows(
-        session,
+async def _read_collections(
+    reader: _CatalogReader, catalog: Catalog, ids: list
+) -> None:
+    catalog.collections = await reader.rows(
         "SELECT c.id, c.name, c.description, c.created_by, c.created_at, "
-        "c.updated_at FROM catalog.collections c WHERE :whole OR c.id IN ("
+        "c.updated_at, count(m.dataset_id) AS member_count FROM catalog.collections c "
+        "LEFT JOIN catalog.collection_datasets m ON m.collection_id = c.id "
+        "WHERE :whole OR c.id IN ("
         "SELECT cd.collection_id FROM catalog.collection_datasets cd "
         "JOIN catalog.datasets d ON d.id = cd.dataset_id WHERE d.id = ANY(:ids)) "
-        "ORDER BY c.id",
+        "GROUP BY c.id ORDER BY c.id",
         whole=catalog.scope.whole_workspace,
         ids=ids,
     )
     catalog.collection_members = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT cd.collection_id, cd.dataset_id FROM catalog.collection_datasets cd "
             "JOIN catalog.collections c ON c.id = cd.collection_id "
-            "WHERE c.id = ANY(:cids) ORDER BY cd.sort_order, cd.added_at, cd.dataset_id",
+            "WHERE c.id = ANY(:cids) AND cd.dataset_id = ANY(:ids) "
+            "ORDER BY cd.sort_order, cd.added_at, cd.dataset_id",
             cids=[row["id"] for row in catalog.collections],
+            ids=ids,
         ),
         "collection_id",
     )
 
 
-async def _read_grants(session: AsyncSession, catalog: Catalog, ids: list) -> None:
+async def _read_grants(reader: _CatalogReader, catalog: Catalog, ids: list) -> None:
     catalog.roles = defaultdict(list)
-    for row in await _rows(
-        session,
+    for row in await reader.rows(
         "SELECT g.dataset_id, ro.name FROM catalog.dataset_grants g "
         "JOIN catalog.datasets d ON d.id = g.dataset_id "
         "JOIN catalog.roles ro ON ro.id = g.role_id WHERE d.id = ANY(:ids) "
@@ -554,8 +603,7 @@ async def _read_grants(session: AsyncSession, catalog: Catalog, ids: list) -> No
             list(catalog.scope.stories),
         ),
     ):
-        rows = await _rows(
-            session,
+        rows = await reader.rows(
             f"SELECT g.{column} AS owner_id, g.group_id FROM catalog.{table} g "
             f"JOIN catalog.{parent} p ON p.id = g.{column} WHERE p.id = ANY(:ids) "
             "ORDER BY g.group_id",
@@ -567,10 +615,11 @@ async def _read_grants(session: AsyncSession, catalog: Catalog, ids: list) -> No
         catalog.grants[kind] = grouped
 
 
-async def _read_maps(session: AsyncSession, catalog: Catalog) -> None:
+async def _read_maps(reader: _CatalogReader, catalog: Catalog) -> None:
+    if not catalog.scope.maps:
+        return
     ids = list(catalog.scope.maps)
-    catalog.maps = await _rows(
-        session,
+    catalog.maps = await reader.rows(
         "SELECT id, name, description, notes, center_lng, center_lat, zoom, "
         "bearing, pitch, basemap_style, show_basemap_labels, basemap_config, "
         "plugins, legend_title, terrain_config, dashboard_config, bookmarks, "
@@ -579,8 +628,7 @@ async def _read_maps(session: AsyncSession, catalog: Catalog) -> None:
         ids=ids,
     )
     catalog.layers = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT l.id, l.map_id, l.dataset_id, l.sort_order, l.visible, l.opacity, "
             "l.paint, l.layout, l.layer_type, l.display_name, l.filter, "
             "l.label_config, l.popup_config, l.style_config, l.show_in_legend, "
@@ -591,30 +639,32 @@ async def _read_maps(session: AsyncSession, catalog: Catalog) -> None:
         ),
         "map_id",
     )
-    catalog.icons = await _rows(
-        session,
+    catalog.icons = await reader.rows(
         "SELECT id, name, slug, media_type, storage_key FROM catalog.map_icon_assets "
         "ORDER BY id",
     )
     catalog.basemaps = [
         entry
-        for entry in await BASEMAPS.get_uncached(session)
+        for entry in await BASEMAPS.get_uncached(reader.session)
         if isinstance(entry, dict)
     ]
 
 
-async def _read_stories(session: AsyncSession, catalog: Catalog) -> None:
+async def _read_stories(reader: _CatalogReader, catalog: Catalog) -> None:
     ids = list(catalog.scope.stories)
-    catalog.stories = await _rows(
-        session,
-        "SELECT id, title, summary, visibility, draft, published, published_at, "
-        "cover_asset_id, created_by, created_at, updated_at FROM catalog.stories "
-        "WHERE id = ANY(:ids) ORDER BY id",
-        ids=ids,
-    )
+    # The driver can prefetch 50 rows even for a smaller cursor batch.
+    # Each row can carry two 2 MiB documents.
+    for batch in batched(sorted(ids), 8):
+        catalog.stories.extend(
+            await reader.rows(
+                "SELECT id, title, summary, visibility, draft, published, published_at, "
+                "cover_asset_id, created_by, created_at, updated_at FROM catalog.stories "
+                "WHERE id = ANY(:ids) ORDER BY id",
+                ids=list(batch),
+            )
+        )
     catalog.images = _grouped(
-        await _rows(
-            session,
+        await reader.rows(
             "SELECT a.id, a.story_id, a.storage_key, a.width, a.height "
             "FROM catalog.story_assets a JOIN catalog.stories s ON s.id = a.story_id "
             "WHERE s.id = ANY(:ids) ORDER BY a.id",
@@ -624,14 +674,15 @@ async def _read_stories(session: AsyncSession, catalog: Catalog) -> None:
     )
 
 
-async def _read_server_rows(session: AsyncSession, catalog: Catalog, ids: list) -> None:
+async def _read_server_rows(
+    reader: _CatalogReader, catalog: Catalog, ids: list
+) -> None:
     objects = [*ids, *catalog.scope.maps, *catalog.scope.stories]
     objects += [row["id"] for row in catalog.collections]
     objects += [row["id"] for row in (*catalog.icons, *catalog.relationships)]
     catalog.items = {
         row["target_id"]: row
-        for row in await _rows(
-            session,
+        for row in await reader.rows(
             "SELECT i.kind, i.target_id, i.intended, i.lineage, i.authorship, "
             "i.target_stamp FROM catalog.workspace_import_items i "
             "WHERE i.creates AND i.status = 'done' AND i.target_id = ANY(:ids) "
@@ -640,26 +691,23 @@ async def _read_server_rows(session: AsyncSession, catalog: Catalog, ids: list) 
             ids=objects,
         )
     }
-    held = await _rows(
-        session,
-        "SELECT i.target_id, i.name, i.intended, i.lineage, i.authorship "
-        "FROM catalog.workspace_import_items i WHERE i.kind = 'collection' "
-        "AND i.status = 'held' AND i.target_id IS NOT NULL ORDER BY i.target_id",
-    )
-    catalog.held = [
-        row
-        for row in held
-        if isinstance(row["intended"], dict)
-        and (
+
+    def in_scope(row: Any) -> bool:
+        return isinstance(row["intended"], dict) and (
             catalog.scope.whole_workspace
             or any(
                 as_uuid(member) in catalog.scope.datasets
                 for member in row["intended"].get("datasets") or ()
             )
         )
-    ]
-    for row in await _rows(
-        session,
+
+    catalog.held = await reader.rows(
+        "SELECT i.target_id, i.name, i.intended, i.lineage, i.authorship "
+        "FROM catalog.workspace_import_items i WHERE i.kind = 'collection' "
+        "AND i.status = 'held' AND i.target_id IS NOT NULL ORDER BY i.target_id",
+        keep=in_scope,
+    )
+    for row in await reader.rows(
         "SELECT DISTINCT ON (j.dataset_id) j.dataset_id, "
         "j.user_metadata ->> 'manifest_key' AS key FROM catalog.ingest_jobs j "
         "JOIN catalog.datasets d ON d.id = j.dataset_id WHERE d.id = ANY(:ids) "
@@ -674,7 +722,7 @@ async def _read_server_rows(session: AsyncSession, catalog: Catalog, ids: list) 
         IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD].has_key("archive_key"),
     )
     catalog.owed = set(
-        await session.scalars(
+        await reader.session.scalars(
             select(IngestJob.dataset_id)
             .where(
                 IngestJob.dataset_id == any_(literal(ids, ARRAY(Uuid))), owes_archive
@@ -684,8 +732,7 @@ async def _read_server_rows(session: AsyncSession, catalog: Catalog, ids: list) 
     )
     catalog.receipts = {
         row["dataset_id"]: row["count"]
-        for row in await _rows(
-            session,
+        for row in await reader.rows(
             "SELECT k.dataset_id, count(*) AS count FROM catalog.feature_create_keys k "
             "JOIN catalog.datasets d ON d.id = k.dataset_id WHERE d.id = ANY(:ids) "
             f"AND k.created_at > now() - interval '{_RECEIPT_HOURS} hours' "
@@ -695,22 +742,20 @@ async def _read_server_rows(session: AsyncSession, catalog: Catalog, ids: list) 
     }
 
 
-async def _read_people(session: AsyncSession, catalog: Catalog) -> None:
+async def _read_people(reader: _CatalogReader, catalog: Catalog) -> None:
     groups = {g for kind in catalog.grants.values() for gs in kind.values() for g in gs}
     for row in catalog.items.values():
         intended = row["intended"] if isinstance(row["intended"], dict) else {}
         groups |= {as_group_id(g) for g in intended.get("groups") or ()} - {None}
     catalog.groups = {
         row["id"]: row
-        for row in await _rows(
-            session,
+        for row in await reader.rows(
             "SELECT id, name FROM catalog.groups WHERE id = ANY(:ids)",
             ids=list(groups),
         )
     }
     catalog.group_members = defaultdict(list)
-    for row in await _rows(
-        session,
+    for row in await reader.rows(
         "SELECT gm.group_id, gm.user_id FROM catalog.group_members gm "
         "JOIN catalog.groups g ON g.id = gm.group_id WHERE g.id = ANY(:ids) "
         "ORDER BY gm.user_id",
@@ -726,8 +771,7 @@ async def _read_people(session: AsyncSession, catalog: Catalog) -> None:
         people.add(as_uuid(row["intended"].get("owner")))
     catalog.users = {
         row["id"]: row
-        for row in await _rows(
-            session,
+        for row in await reader.rows(
             "SELECT id, username, email FROM catalog.users WHERE id = ANY(:ids)",
             ids=[p for p in people if p is not None],
         )

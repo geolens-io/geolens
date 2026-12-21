@@ -12,7 +12,7 @@ from sqlalchemy import delete, select, text, update
 from app.core.persistent_config import BASEMAPS
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.authorization import REDACTED_SUMMARY
-from app.modules.catalog.collections.models import Collection
+from app.modules.catalog.collections.models import Collection, CollectionDataset
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     Record,
@@ -471,6 +471,40 @@ async def test_only_whole_workspace_includes_empty_collections(world, test_db_se
         collections = Objects(catalog, uuid.uuid4(), Report()).collections()
         assert {c["id"] for c in collections if c["id"] in empty} == expected
         assert all(c["members"] == [] for c in collections if c["id"] in empty)
+
+
+async def test_excluded_collection_members_do_not_use_the_catalog_budget(
+    test_db_session, monkeypatch
+):
+    records = [Record(title="Member") for _ in range(128)]
+    test_db_session.add_all(records)
+    await test_db_session.flush()
+    datasets = [Dataset(record_id=r.id, table_name=table_name()) for r in records]
+    collections = [Collection(name=str(uuid.uuid4())) for _ in range(3)]
+    test_db_session.add_all([*datasets, *collections])
+    await test_db_session.flush()
+    for i, collection in enumerate(collections):
+        test_db_session.add_all(
+            CollectionDataset(
+                collection_id=collection.id, dataset_id=dataset.id, sort_order=-position
+            )
+            for position, dataset in enumerate(datasets[i:])
+        )
+    await test_db_session.flush()
+
+    chosen = [datasets[-2].id, datasets[-1].id]
+    scope = await resolve_scope(test_db_session, chosen)
+    monkeypatch.setattr(pkg, "MAX_OBJECTS_BYTES", 10_000)
+    catalog = await read_catalog(test_db_session, scope)
+    report = Report()
+    carried = Objects(catalog, uuid.uuid4(), report).collections()
+
+    assert len(carried) == len(collections)
+    for item in carried:
+        assert item["members"] == [str(chosen[1]), str(chosen[0])]
+    assert {
+        e["id"]: e["count"] for e in report.entries if e["code"] == "members_left_out"
+    } == {str(c.id): len(datasets) - i - len(chosen) for i, c in enumerate(collections)}
 
 
 async def _child_rows(session, record_id, dataset_id, marker: str) -> None:

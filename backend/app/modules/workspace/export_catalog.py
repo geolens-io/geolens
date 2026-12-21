@@ -676,17 +676,23 @@ class Objects(Builder):
         }
 
     def _collection_members(
-        self, collection_id: uuid.UUID, name: str, members: list[uuid.UUID | None]
+        self,
+        collection_id: uuid.UUID,
+        name: str,
+        members: list[uuid.UUID | None],
+        *,
+        total: int | None = None,
     ) -> list[str]:
         kept = [str(m) for m in members if m in self.catalog.scope.datasets]
-        if len(kept) < len(members):
+        omitted = (len(members) if total is None else total) - len(kept)
+        if omitted:
             # Naming omitted members would reveal private datasets.
             self.report.add(
                 "collection",
                 collection_id,
                 name,
                 "members_left_out",
-                count=len(members) - len(kept),
+                count=omitted,
             )
         return kept
 
@@ -704,7 +710,7 @@ class Objects(Builder):
                     "description": row["description"],
                     "owner": self.owner(row["created_by"]),
                     "members": self._collection_members(
-                        row["id"], row["name"], members
+                        row["id"], row["name"], members, total=row["member_count"]
                     ),
                     "authorship": self.authorship(
                         row["id"],

@@ -376,8 +376,9 @@ async def _sequence(
     """The last value of the sequence ``gid``'s default uses, and whether it was readable.
 
     Without the privilege PostgreSQL shows null, which looks like "never used",
-    so the privilege is asked first. A registered table's default may call a
-    sequence the column doesn't own, so the default's own dependency counts too.
+    so the privilege is asked first. Replacing a serial default leaves the old
+    sequence owned by the column. Prefer the default's dependency and fall back
+    to ownership for identity columns.
     """
     row = (
         await reader.execute(
@@ -387,13 +388,13 @@ async def _sequence(
                 "SELECT s.oid::regclass::text AS name, "
                 "has_sequence_privilege(s.oid, 'SELECT') AS readable "
                 "FROM pg_class s, t WHERE s.oid = COALESCE("
-                "to_regclass(pg_get_serial_sequence(t.oid::text, 'gid')), "
                 "(SELECT d.refobjid FROM pg_attrdef ad "
                 "JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum "
                 "JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass "
                 "AND d.objid = ad.oid AND d.refclassid = 'pg_class'::regclass "
                 "JOIN pg_class q ON q.oid = d.refobjid AND q.relkind = 'S' "
-                "WHERE ad.adrelid = t.oid AND a.attname = 'gid' LIMIT 1))"
+                "WHERE ad.adrelid = t.oid AND a.attname = 'gid' LIMIT 1), "
+                "to_regclass(pg_get_serial_sequence(t.oid::text, 'gid')))"
             ),
             {"schema": schema, "name": name},
         )
