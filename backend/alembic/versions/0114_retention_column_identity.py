@@ -31,6 +31,9 @@ def upgrade() -> None:
         "ADD COLUMN retention_column_type varchar(63), "
         "ADD COLUMN paused_retention jsonb"
     )
+    # Refuse a filtered UPDATE before Alembic can stamp a partial pause.
+    # PostgreSQL still enforces the policies and raises if they apply.
+    op.execute("SET LOCAL row_security = off")
     op.execute(
         "UPDATE catalog.datasets SET paused_retention = "
         "jsonb_build_object('column', retention_column, 'days', retention_days), "

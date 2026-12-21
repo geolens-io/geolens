@@ -792,6 +792,11 @@ column name alone. Keep them stopped until you replace them, and wait until
 all API instances run the new version before saving retention settings.
 `scripts/upgrade.sh` already stops the API and worker.
 
+Run 0114 with a migration role that can update all of `catalog.datasets`.
+If row-level security applies to that role, PostgreSQL stops the migration
+before Alembic marks it complete. Keep workers stopped and retry with the
+authorized migration account. Leave the row security policies in place.
+
 Migration 0114 pauses every existing row retention policy. The old setting
 names a date column but cannot identify which table and column the owner
 chose. On each affected dataset, an owner or admin with `edit_metadata`
@@ -799,6 +804,12 @@ can check the date column and days under **Structure → Retention**, then
 choose **Save** to resume or **Turn off** to discard the setting. Review
 the count of expired rows before confirming a save. Rows can accumulate
 while retention is paused.
+
+If an earlier build already marked 0114 complete, retrying the upgrade
+skips it. Before restarting workers, have a database administrator check
+all tenants for datasets where `retention_column IS NOT NULL` and
+`retention_table_oid IS NULL`. Review each such rule in the updated API
+or UI and turn it off or save it again. Do not rerun 0114.
 
 A managed re-upload or refresh carries an active policy forward only if
 GeoLens can verify the outgoing column and the new table keeps its name

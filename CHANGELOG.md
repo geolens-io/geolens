@@ -145,6 +145,8 @@ and releases use semantic versioning.
   Managed re-uploads verify the original column before transferring a rule.
   Migration 0114, restoring a previous version and restoring a logical
   database dump with the updated restore script also pause retention.
+  Migration 0114 stops if row-level security applies to the migration
+  role on `catalog.datasets`.
   Dataset responses show the old setting to owners and admins in
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
