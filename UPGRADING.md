@@ -787,10 +787,37 @@ fixes in this release. If you also take incremental backups with
 
 ## Lineage of analysis outputs
 
-Before migration 0119, stop all workers. Migration 0119 removes the account
-name from the lineage sentence of each existing analysis output, and an older
-worker still running afterwards writes the name into the outputs it finishes.
-`scripts/upgrade.sh` already stops the API and worker.
+Stop all workers before migration 0119 and keep them stopped until you
+replace them. Older workers still write the account name into new lineage
+sentences. `scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0119 removes the account name only from lineage sentences that
+still match the generated text. It must see every row, so PostgreSQL stops it
+if row security applies to the migration role on `catalog.records`, even when
+the policies would allow every row. Keep the policies in place and migrate as
+a superuser, a role with `BYPASSRLS`, or the table owner if the table doesn't
+force row security. The role must also be able to alter the table, because the
+migration pauses the `updated_at` trigger. To check first, run this as the
+migration role. It must return `f`:
+
+```sql
+SELECT row_security_active('catalog.records');
+```
+
+Sentences that someone edited by hand keep the name. To find them after the
+upgrade, run this with a role that can read every row, and correct any that
+still name an account. A dataset title containing the same words also matches.
+
+```sql
+SELECT id, title, lineage_summary
+FROM catalog.records
+WHERE derived_from IS NOT NULL AND lineage_summary LIKE '%, created by %';
+```
+
+If an earlier development build ran 0119 while row security applied to its
+migration role, some generated sentences may still name the account. Alembic
+won't run 0119 again, so use the same query. Do not downgrade or edit
+`catalog.alembic_version` to rerun the migration.
 
 ## Review paused row retention
 
