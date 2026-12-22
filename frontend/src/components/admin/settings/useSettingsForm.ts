@@ -44,11 +44,13 @@ function supersedeResets(resets: Map<string, Reset>, submitted: Record<string, u
 }
 
 /** Stops protecting edits made before the given save started, so a value the
- *  server normalizes reads as saved. Returns whether any were released. */
+ *  server normalizes reads as saved. The server may still apply a pending reset
+ *  after that save, so its edits stay protected. Returns whether any were
+ *  released. */
 function releaseSubmitted(resets: Map<string, Reset>, owner: () => void, save: number) {
   let released = false;
   for (const reset of resets.values()) {
-    if (reset.editedBy === owner && reset.editTag! < save) {
+    if (reset.succeeded && reset.editedBy === owner && reset.editTag! < save) {
       delete reset.editedBy;
       released = true;
     }
@@ -292,6 +294,7 @@ export function useSettingsForm<K extends string>(
         // A second reset before the refresh discards the interim draft.
         delete existing.editedBy;
         editMarkersRef.current.delete(key);
+        refreshDirty();
       }
       // Only the original caller should trigger follow-up work such as
       // regenerating embeddings.
@@ -312,7 +315,7 @@ export function useSettingsForm<K extends string>(
         reset.editedBy?.();
       }
     }
-  }, [resets, retryRefresh]);
+  }, [resets, retryRefresh, refreshDirty]);
 
   return { values, setters, dirty, hasDirty, discard: syncFromSettings, onReset };
 }

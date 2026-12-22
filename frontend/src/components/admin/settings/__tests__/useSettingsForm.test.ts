@@ -537,6 +537,35 @@ describe('useSettingsForm', () => {
       expect(result.current.hasDirty).toBe(when === 'after');
     });
 
+    it('keeps saved text as a draft when the server applies a pending reset last', async () => {
+      const initial = [makeSetting('name', 'Alice')];
+      const { result, rerender } = renderWithSettings(initial);
+      let finishReset!: (ok: boolean) => void;
+      submitReset = () => new Promise<boolean>((resolve) => { finishReset = resolve; });
+      act(() => { void result.current.onReset('name'); });
+      act(() => result.current.setters.name('New'));
+      rerender({ s: initial, saving: true });
+      rerender({ s: initial, saving: false });
+      await act(async () => finishReset(true));
+      rerender({ s: [makeSetting('name', 'Default', 'default')], u: 1 });
+
+      expect(result.current.values.name).toBe('New');
+      expect(result.current.hasDirty).toBe(true);
+    });
+
+    it('clears the unsaved flag when a repeated reset fails with nothing changed', async () => {
+      const { result } = renderWithSettings([makeSetting('name', 'Alice')]);
+      let finishReset!: (ok: boolean) => void;
+      submitReset = () => new Promise<boolean>((resolve) => { finishReset = resolve; });
+      act(() => { void result.current.onReset('name'); });
+      act(() => result.current.setters.name('Bob'));
+      act(() => result.current.setters.name('Alice'));
+      act(() => { void result.current.onReset('name'); });
+      await act(async () => finishReset(false));
+
+      expect(result.current.hasDirty).toBe(false);
+    });
+
     it.each(['failure', 'unchanged refresh'])('releases the reset guard after %s', async (outcome) => {
       const initial = [makeSetting('name', 'Alice')];
       const { result, rerender } = renderWithSettings(initial);
