@@ -329,6 +329,8 @@ and releases use semantic versioning.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
+- In Admin settings, resetting a field no longer erases text you type while
+  the reset finishes, even if you switch tabs and come back.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
