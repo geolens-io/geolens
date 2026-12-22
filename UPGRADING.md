@@ -67,6 +67,13 @@ If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
 
+Before upgrading to 1.38 with the bundled production Valkey, pause new
+credentialed service imports, re-uploads and manual refreshes. Let those jobs
+finish before starting the upgrade. Recreating Valkey clears the one-time
+credentials still waiting for workers, even though the queued jobs survive in
+PostgreSQL. If a job reports that its credential expired or a refresh records
+`credential_expired`, start the operation again with a valid service credential.
+
 ### Stage the upgrade helpers
 
 Before the first attempt on an older install, including 1.35 and 1.36,
