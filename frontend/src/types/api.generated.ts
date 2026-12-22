@@ -10675,8 +10675,6 @@ export interface components {
             tile_columns?: string[] | null;
             /** @description How long rows are kept; null keeps every row. */
             retention?: components["schemas"]["DatasetRetention"] | null;
-            /** @description Inactive setting awaiting owner or admin review. */
-            paused_retention?: components["schemas"]["DatasetRetention"] | null;
             /**
              * Original Srid
              * @description EPSG SRID of the uploaded source file
@@ -10860,11 +10858,6 @@ export interface components {
              */
             language?: string | null;
             /**
-             * Links
-             * @description Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
-             */
-            links?: components["schemas"]["OGCLink"][] | null;
-            /**
              * Metadata Warnings
              * @description Advisory warnings produced by a metadata update — e.g. a visibility or status change exposing keywords inherited from an analysis source the new audience cannot open. Only ever set on the PATCH response; the change has already applied.
              */
@@ -10881,6 +10874,13 @@ export interface components {
              * @description The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.
              */
             groups?: components["schemas"]["GroupRef"][] | null;
+            /** @description Inactive setting awaiting owner or admin review. */
+            paused_retention?: components["schemas"]["DatasetRetention"] | null;
+            /**
+             * Links
+             * @description Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
+             */
+            links?: components["schemas"]["OGCLink"][] | null;
         };
         /**
          * DatasetRetention
@@ -10898,8 +10898,6 @@ export interface components {
         /** DatasetRetentionResponse */
         DatasetRetentionResponse: {
             retention: components["schemas"]["DatasetRetention"] | null;
-            /** Binding Token */
-            binding_token?: string | null;
             /**
              * Rows Past Cutoff
              * @description On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -10910,6 +10908,8 @@ export interface components {
              * @description Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.
              */
             cutoff?: string | null;
+            /** Binding Token */
+            binding_token?: string | null;
         };
         /**
          * DatasetRetentionUpdate
@@ -15079,11 +15079,6 @@ export interface components {
              */
             description?: string | null;
             /**
-             * License
-             * @description The dataset's license, as its catalog record gives it.
-             */
-            license?: string | null;
-            /**
              * Extent
              * @description Spatial and temporal extent (OGC API Features extent object).
              */
@@ -15109,6 +15104,11 @@ export interface components {
              * @description Collection navigation links (self, items, queryables, etc.).
              */
             links: components["schemas"]["OGCLink"][];
+            /**
+             * License
+             * @description The dataset's license, as its catalog record gives it.
+             */
+            license?: string | null;
         };
         /**
          * OGCCollectionMetadataResponse
@@ -15358,11 +15358,6 @@ export interface components {
              */
             source_health: string;
             /**
-             * Attention Reasons
-             * @description Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
-             */
-            attention_reasons?: ("source_missing" | "source_inaccessible" | "source_overdue" | "refresh_failed" | "refresh_blocked")[] | null;
-            /**
              * Last Checked At
              * @description Last time GeoLens contacted the origin, whether the attempt succeeded or failed.
              */
@@ -15421,6 +15416,11 @@ export interface components {
             ] | null;
             /** Raster:Bands */
             "raster:bands"?: components["schemas"]["OGCRasterBand"][] | null;
+            /**
+             * Attention Reasons
+             * @description Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
+             */
+            attention_reasons?: ("source_missing" | "source_inaccessible" | "source_overdue" | "refresh_failed" | "refresh_blocked")[] | null;
         };
         /**
          * OGCRecordResponse

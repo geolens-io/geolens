@@ -8616,17 +8616,6 @@
             ],
             "description": "How long rows are kept; null keeps every row."
           },
-          "paused_retention": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DatasetRetention"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Inactive setting awaiting owner or admin review."
-          },
           "original_srid": {
             "anyOf": [
               {
@@ -9065,21 +9054,6 @@
             "description": "ISO 639-1 language code, e.g. en, fr",
             "title": "Language"
           },
-          "links": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/OGCLink"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.",
-            "title": "Links"
-          },
           "metadata_warnings": {
             "anyOf": [
               {
@@ -9135,6 +9109,32 @@
             ],
             "description": "The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.",
             "title": "Groups"
+          },
+          "paused_retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRetention"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inactive setting awaiting owner or admin review."
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OGCLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.",
+            "title": "Links"
           }
         },
         "required": [
@@ -9189,18 +9189,6 @@
               }
             ]
           },
-          "binding_token": {
-            "anyOf": [
-              {
-                "pattern": "^[a-f0-9]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Binding Token"
-          },
           "rows_past_cutoff": {
             "anyOf": [
               {
@@ -9225,6 +9213,18 @@
             ],
             "description": "Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.",
             "title": "Cutoff"
+          },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
           }
         },
         "required": [
@@ -19047,18 +19047,6 @@
             "description": "Collection description.",
             "title": "Description"
           },
-          "license": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The dataset's license, as its catalog record gives it.",
-            "title": "License"
-          },
           "extent": {
             "anyOf": [
               {
@@ -19096,6 +19084,18 @@
             },
             "title": "Links",
             "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The dataset's license, as its catalog record gives it.",
+            "title": "License"
           }
         },
         "required": [
@@ -19695,28 +19695,6 @@
             "title": "Source Health",
             "type": "string"
           },
-          "attention_reasons": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "source_missing",
-                    "source_inaccessible",
-                    "source_overdue",
-                    "refresh_failed",
-                    "refresh_blocked"
-                  ],
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.",
-            "title": "Attention Reasons"
-          },
           "last_checked_at": {
             "anyOf": [
               {
@@ -19922,6 +19900,28 @@
               }
             ],
             "title": "Raster:Bands"
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "source_missing",
+                    "source_inaccessible",
+                    "source_overdue",
+                    "refresh_failed",
+                    "refresh_blocked"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.",
+            "title": "Attention Reasons"
           }
         },
         "required": [
