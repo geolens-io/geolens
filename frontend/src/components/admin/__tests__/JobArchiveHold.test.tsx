@@ -72,6 +72,7 @@ async function openRelease(
 describe('JobArchiveHold', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRelease.mockReset();
     datasetState.failed = false;
     datasetState.title = 'Roads';
     releaseState.pending = false;
@@ -237,7 +238,8 @@ describe('JobArchiveHold', () => {
     expect(screen.getByText(/A coming cleanup pass deletes this file/)).toBeInTheDocument();
     expect(screen.getByText(/No cleanup pass is sure to delete this file/)).toBeInTheDocument();
     expect(input).toHaveValue('');
-    await user.type(input, 'Roads');
+    expect(input).toHaveFocus();
+    await user.keyboard('Roads');
     await user.click(screen.getByRole('button', { name: 'Release and delete upload' }));
 
     expect(mockRelease).toHaveBeenLastCalledWith({
@@ -286,6 +288,10 @@ describe('JobArchiveHold', () => {
 
     expect(await screen.findByText('staging/job-1/client/routes.gpkg')).toBeInTheDocument();
     expect(input).toHaveValue('');
+    expect(input).toHaveAccessibleName('Type the dataset ID to confirm:');
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
     expect(confirm).toBeDisabled();
     await user.click(confirm);
     expect(mockRelease).toHaveBeenCalledTimes(2);
@@ -308,20 +314,32 @@ describe('JobArchiveHold', () => {
     const user = userEvent.setup();
     render(<JobArchiveHold job={heldJob()} />);
 
-    await user.type(await openRelease(user), 'Roads');
+    const input = await openRelease(user);
+    await user.type(input, 'Roads');
     await user.click(screen.getByRole('button', { name: 'Release upload' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent("The name doesn't match the dataset's title.");
+    expect(input).toHaveFocus();
     expect(mockRefetch).toHaveBeenCalled();
   });
 
   it('stays open while a release is running, so its answer reaches only this dialog', async () => {
-    releaseState.pending = true;
+    mockRelease.mockImplementationOnce(() => new Promise(() => {}));
     const user = userEvent.setup();
-    render(<JobArchiveHold job={heldJob()} />);
+    const { rerender } = render(<JobArchiveHold job={heldJob()} />);
 
     const input = await openRelease(user);
+    await user.type(input, 'Roads');
+    await user.tab();
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    releaseState.pending = true;
+    rerender(<JobArchiveHold job={heldJob()} />);
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(input).toHaveFocus();
     await user.keyboard('{Escape}');
 
     expect(input).toBeInTheDocument();

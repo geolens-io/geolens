@@ -214,6 +214,7 @@ function ArchiveReleaseDialog({
   const [confirmName, setConfirmName] = useState('');
   const [readable, setReadable] = useState<{ token: string; copies: ReadableCopy[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const confirmation = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   const release = useReleaseJobArchive();
   const { data: dataset, isError: datasetFailed, refetch } = useDataset(open ? datasetId : '');
@@ -233,6 +234,8 @@ function ArchiveReleaseDialog({
   }, [open]);
 
   async function handleRelease() {
+    // Disabling the focused action would leave keyboard focus outside the dialog.
+    confirmation.current?.focus();
     setError(null);
     try {
       const result = await release.mutateAsync({
@@ -323,6 +326,7 @@ function ArchiveReleaseDialog({
             {t(confirmWithId ? 'jobs.archive.release.confirmIdPrompt' : 'jobs.archive.release.confirmPrompt')}
           </p>
           <Input
+            ref={confirmation}
             value={confirmName}
             onChange={(e) => setConfirmName(e.target.value)}
             placeholder={title}
