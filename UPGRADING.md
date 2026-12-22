@@ -1023,6 +1023,49 @@ after 2027-02-10 refuses to start with it. An unset value, or one equal to
 Signed tile URLs issued under the old key stop verifying until the page reloads
 them.
 
+## Check the frontend URL settings
+
+From 1.38 the frontend container refuses to start when one of
+`FRONTEND_API_BASE_URL`, `FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env`
+(the container's `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) fails a
+check of its scheme, host and characters. Each must start with `http://` or
+`https://` (in any letter case) and have a host or, for the first two, be a
+path that starts with a single `/`, such as `/api`. Unset or empty, each works
+as before. Each may use only letters, digits and
+`: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`; the paths of the first two may also
+hold `&`, but `PUBLIC_APP_URL` may not. Nothing else is checked: a malformed
+port, as in `https://maps.example.com:port`, still passes. The log names the
+setting and what it accepts, but not the value, which can hold a password:
+
+```bash
+docker compose logs frontend | grep 'ERROR:'
+```
+
+The frontend reads `PUBLIC_APP_URL` from its own container environment, even
+when the API uses a Public App URL saved under **Admin > Settings > General**,
+so a refused value in `.env` stops the frontend whatever the saved setting
+holds. When you correct the path of `PUBLIC_APP_URL`, keep its scheme, host and
+port, so existing domain-locked embeds, which accept requests from that origin,
+keep working. Avoid a literal `*` in the replacement path when you use
+domain-locked embeds, because it can stop them from working. Avoid a
+replacement path that ends in `/api` or `/api/`, such as
+`https://maps.example.com/maps/api`: the frontend starts with it, but the API
+and the web app both treat it as the API base rather than the app and do not
+use it for share and embed links. Keep the old path working too until you have
+updated and tested existing share links and iframe snippets, which include the
+path even when the origin stays the same. If the API URL is derived from
+`PUBLIC_APP_URL` because no Public API URL is set, keep the previous API
+address working and set Public API URL to the previous API base URL, without
+the OAuth callback suffix, or update and test the OAuth callback before
+switching.
+
+In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
+since `%26` can reach a different route, and percent-encode any character
+outside that list in a path. For share and embed links to work, choose a
+`PUBLIC_APP_URL` whose path needs no percent-encoding. In
+all three, drop a query string or fragment, and remove double quotes or spaces
+that ended up inside the value. Then run `docker compose up -d frontend`.
+
 ## Rollback
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
