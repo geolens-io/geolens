@@ -419,6 +419,9 @@ and releases use semantic versioning.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+  Upgrading the bundled production Valkey clears service credentials that
+  queued imports and refreshes still need; [let those jobs finish
+  first](UPGRADING.md#upgrade).
 - The bundled database moves to PostgreSQL 18.7, and a build that would
   install an older server fails. An upgrade restarts the database once; see
   [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the

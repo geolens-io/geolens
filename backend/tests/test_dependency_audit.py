@@ -54,6 +54,7 @@ case "${0##*/}" in
   pip-audit)
     case "$*" in *"--strict"*"--require-hashes"*"-r production.txt"*) ;; *) exit 17 ;; esac
     grep -Fx 'fixture==1.2.3' production.txt
+    echo "audited with $*"
     if [ "$FAIL" = pip-audit ]; then exit 21; fi ;;
   pip-licenses)
     case "$*" in *"--fail-on="*"AGPL-3.0"*) ;; *) exit 18 ;; esac
@@ -71,8 +72,17 @@ esac
             else '[[package]]\nname="geolens"\nsource={ editable = "." }\n'
         ).encode()
     )
+    # One exception that is still open and one that has expired.
+    script, replaced = re.subn(
+        r"(?s)^EXCEPTIONS = \{.*?^\}",
+        'EXCEPTIONS = {"GHSA-open": "9999-12-31", "GHSA-expired": "2000-01-01"}',
+        (ROOT / "scripts/audit_python.py").read_text(),
+        flags=re.MULTILINE,
+    )
+    assert replaced == 1
+    (tmp_path / "audit_python.py").write_text(script)
     result = subprocess.run(
-        [sys.executable, ROOT / "scripts/audit_python.py", project],
+        [sys.executable, tmp_path / "audit_python.py", project],
         cwd=tmp_path,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "FAIL": failure},
         capture_output=True,
@@ -81,6 +91,9 @@ esac
     if failure == "clean":
         assert result.returncode == 0, result
         assert result.stdout.count("fixture==1.2.3") == 2
+        assert re.findall(r"--ignore-vuln \S+", result.stdout) == [
+            "--ignore-vuln GHSA-open"
+        ]
         return
     assert result.returncode != 0, result
     if failure == "editable":
