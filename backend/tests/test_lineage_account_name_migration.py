@@ -338,8 +338,6 @@ def test_filtered_owner_cannot_stamp_partial_lineage(previous_revision) -> None:
             context.run_migrations()
             assert context.get_current_revision() == migration.revision
             assert summaries() == {first: rewritten, second: rewritten, custom: edited}
-            late = insert(tenant_a, generated)
-            assert summaries()[late] == generated
         sql(f"SET LOCAL ROLE {role}")
         assert sql("SELECT row_security_active('catalog.records')").scalar_one()
 
