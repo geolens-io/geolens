@@ -348,6 +348,92 @@ describe('inline cell editor', () => {
       expect(server.sent).toEqual(['v1', 'v2']);
     });
 
+    // Rows without an xmin are versioned by their content, so versions can repeat.
+    it.each([
+      ['the save leaves the content unchanged', ['h1', 'h2'], ['h1', 'h1']],
+      ['the old content comes back', ['h2', 'h1', 'h3'], ['h1', 'h2', 'h1']],
+    ])('keeps saving a row when %s', async (_case, returned, sent) => {
+      for (const version of returned) {
+        apiFetch.mockResolvedValueOnce({ id: 1, properties: {}, feature_version: version });
+      }
+      showTwoCells('h1');
+      const user = userEvent.setup();
+      render(<AttributeTable datasetId="ds" canEdit />);
+
+      for (const text of returned) {
+        await user.click(screen.getByRole('button', { name: 'ay' }));
+        await user.keyboard(`${text}{Enter}`);
+        await screen.findByRole('button', { name: 'ay' });
+      }
+
+      expect(apiFetch.mock.calls.map(([url]) => (
+        new URL(url, 'http://localhost').searchParams.get('expected_feature_version')
+      ))).toEqual(sent);
+    });
+
+    it('sends the version on screen again once a save was refused', async () => {
+      apiFetch.mockResolvedValueOnce({ id: 1, properties: {}, feature_version: 'h2' });
+      apiFetch.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
+      apiFetch.mockResolvedValueOnce({ id: 1, properties: {}, feature_version: 'h3' });
+      showTwoCells('h1');
+      const user = userEvent.setup();
+      render(<AttributeTable datasetId="ds" canEdit />);
+
+      for (const text of ['one', 'two', 'three']) {
+        await user.click(screen.getByRole('button', { name: 'ay' }));
+        await user.keyboard(`${text}{Enter}`);
+        if (text === 'two') await user.click(await screen.findByRole('button', { name: 'Discard draft and refresh' }));
+        await screen.findByRole('button', { name: 'ay' });
+      }
+
+      expect(apiFetch.mock.calls.map(([url]) => (
+        new URL(url, 'http://localhost').searchParams.get('expected_feature_version')
+      ))).toEqual(['h1', 'h2', 'h1']);
+    });
+
+    it('locks a cell whose save is waiting for an earlier one', async () => {
+      const server = serveRow();
+      showTwoCells('v1');
+      const user = userEvent.setup();
+      const rows = vi.mocked(useDatasetRows)('ds', 1, 0);
+      rows.data!.rows.push({ gid: 2, a: 'other', b: 'row' });
+      rows.data!.feature_versions!.push('v1');
+      vi.mocked(useDatasetRows).mockReturnValue(rows);
+      render(<AttributeTable datasetId="ds" canEdit />);
+
+      await editBothCells(user);
+      await user.click(screen.getByRole('button', { name: 'other' }));
+      apiFetch.mockResolvedValueOnce({ id: 2, properties: {}, feature_version: 'v9' });
+      await user.keyboard('x{Enter}');
+      await screen.findByRole('button', { name: 'other' });
+      expect(server.sent).toEqual(['v1']);
+      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.keyboard('late{Enter}');
+
+      expect(screen.queryByRole('textbox', { name: 'Edit a for feature 1' })).not.toBeInTheDocument();
+      await act(async () => server.release());
+    });
+
+    it('waits for the save of a checked row before deleting it', async () => {
+      const server = serveRow();
+      showTwoCells('v1');
+      const user = userEvent.setup();
+      render(<AttributeTable datasetId="ds" canEdit />);
+      const deleted = () => apiFetch.mock.calls.find(([, init]) => init?.method === 'POST');
+
+      await user.click(screen.getByRole('checkbox', { name: /1/ }));
+      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.keyboard('one');
+      await user.click(screen.getByRole('button', { name: /Delete/ }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /Delete/ }));
+      expect(server.sent).toEqual(['v1']);
+      expect(deleted()).toBeUndefined();
+      await act(async () => server.release());
+
+      await waitFor(() => expect(deleted()).toBeDefined());
+      expect(JSON.parse(deleted()![1].body)).toMatchObject({ gids: [1], expected_feature_versions: ['v2'] });
+    });
+
     it('keeps the row checked and deletes it with the version the save returned', async () => {
       const server = serveRow();
       server.release();

@@ -33,7 +33,7 @@ interface AttributeMetadataTableProps {
 type EditableField = 'title' | 'description' | 'units';
 
 type SaveResult = 'saved' | 'failed' | 'changed';
-type Retain = (base: AttributeMetadataResponse) => () => void;
+type Retain = (base: AttributeMetadataResponse, unsaved: boolean) => () => void;
 
 interface EditorProps {
   attr: AttributeMetadataResponse;
@@ -49,15 +49,19 @@ interface ReviewProps {
   retry?: () => void;
   apply?: () => void;
   discard: () => void;
+  /** The control that takes focus once an answer removes these buttons. */
+  control?: 'button' | 'select';
 }
 
-function Review({ id, attr, value, retry, apply, discard }: ReviewProps) {
+function Review({ id, attr, value, retry, apply, discard, control = 'button' }: ReviewProps) {
   const { t } = useTranslation('dataset');
-  // Both buttons go away with the review, so focus moves to the control left in the cell.
   const close = (action: () => void) => (event: React.MouseEvent<HTMLButtonElement>) => {
     const cell = event.currentTarget.closest('td');
+    const table = event.currentTarget.closest('table');
     flushSync(action);
-    cell?.querySelector<HTMLElement>('button, select, input')?.focus();
+    // Discarding a removed field's draft removes its row too.
+    const next = cell?.isConnected && cell.querySelector<HTMLElement>(control);
+    (next || table)?.focus();
   };
   return (
     <div className="space-y-1 text-xs whitespace-normal">
@@ -112,10 +116,13 @@ function EditableCell({ attr, retain, retry, field, value, label, onSave, hideBu
   const { confirmed, draft, pending } = cell;
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const focusOnOpen = useRef(false);
   const base = draft?.base ?? pending?.base;
   const review = !!draft?.changed || !attr.is_current;
-  useLayoutEffect(() => base && retain(base), [base, retain]);
+  const unsaved = !!pending || (!!draft
+    && (draft.changed || draft.failed || draft.text.trim() !== confirmed.text.trim()));
+  useLayoutEffect(() => base && retain(base, unsaved), [base, unsaved, retain]);
 
   useLayoutEffect(() => {
     // Restoring or reviving an editor must not blur another unfinished field.
@@ -138,6 +145,10 @@ function EditableCell({ attr, retain, retry, field, value, label, onSave, hideBu
     const submitted = ++revision.current;
     setCell({ confirmed, pending: edit });
     const result = await onSave(edit.base, { [field]: trimmed || null }, label);
+    // A refusal replaces the focused button with the reopened editor.
+    if (result !== 'saved' && buttonRef.current && document.activeElement === buttonRef.current) {
+      focusOnOpen.current = true;
+    }
     setCell((current) => {
       // An earlier success still establishes the baseline if a newer save fails.
       if (result === 'saved') {
@@ -209,6 +220,7 @@ function EditableCell({ attr, retain, retry, field, value, label, onSave, hideBu
   const initial = pending?.text.trim() ?? value;
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={() => {
         focusOnOpen.current = true;
@@ -250,7 +262,7 @@ function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }:
   const errorId = useId();
   const base = pending?.base;
   const review = !!pending && (pending.changed || !attr.is_current || format === null);
-  useLayoutEffect(() => base && retain(base), [base, retain]);
+  useLayoutEffect(() => base && retain(base, true), [base, retain]);
 
   async function saveUnits(base: AttributeMetadataResponse, data: AttributeMetadataUpdate) {
     setPending((choice) => choice?.changed ? choice : undefined);
@@ -319,6 +331,7 @@ function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }:
           value={value}
           apply={format === null ? undefined : () => setPending({ base: attr, value: pending.value })}
           discard={() => setPending(undefined)}
+          control="select"
         />
       )}
     </>
@@ -361,15 +374,15 @@ export function AttributeMetadataTable({ datasetId, canEdit, active = true, onDi
   const scope = `${datasetId}:${sessionEpoch}:${userId ?? ''}:${canEdit}`;
   // Retain an editor even when a refetch removes its row, including the last
   // field in a dataset. Each cell releases its own snapshot independently.
-  const [held, setHeld] = useState<{ scope: string; base: AttributeMetadataResponse }[]>([]);
-  useTableDraft(held.some((entry) => entry.scope === scope), onDirtyChange);
+  const [held, setHeld] = useState<{ scope: string; base: AttributeMetadataResponse; unsaved: boolean }[]>([]);
+  useTableDraft(held.some((entry) => entry.scope === scope && entry.unsaved), onDirtyChange);
   const activeScope = useRef<{
     key: string; pathname: string; mounted: boolean;
     versionOf: ReturnType<typeof trackFieldVersions>;
   } | null>(null);
-  const retain = useCallback((base: AttributeMetadataResponse) => {
+  const retain = useCallback((base: AttributeMetadataResponse, unsaved: boolean) => {
     activeScope.current?.versionOf(base);
-    const entry = { scope, base };
+    const entry = { scope, base, unsaved };
     setHeld((rows) => [...rows, entry]);
     return () => setHeld((rows) => rows.filter((row) => row !== entry));
   }, [scope]);
@@ -512,6 +525,7 @@ export function AttributeMetadataTable({ datasetId, canEdit, active = true, onDi
   return (
     <div className="@container rounded-md border">
       <Table
+        tabIndex={-1}
         aria-label={t('attributeMetadata.title')}
         onFocus={(event) => {
           if (event.target.matches(':focus-visible')) {

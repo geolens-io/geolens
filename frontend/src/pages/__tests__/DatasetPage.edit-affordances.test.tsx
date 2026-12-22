@@ -757,6 +757,26 @@ describe('DatasetPage editable affordance integration', () => {
       expect(await screen.findByText('Arrived')).toBeVisible();
     });
 
+    it.each(['before', 'after'])('stays on the page when Stay is chosen just %s the save finishes', async (order) => {
+      const user = enableTableEditing();
+      let finishSave!: () => void;
+      table.saveRow.mockReturnValue(new Promise((resolve) => { finishSave = () => resolve({}); }));
+      await openDataTab(user);
+      await user.click(screen.getByText('Elsewhere'));
+      const stay = await screen.findByRole('button', { name: 'Stay' });
+
+      // Nothing renders until act ends, so the page sees both at once.
+      await act(async () => {
+        if (order === 'before') stay.click();
+        finishSave();
+        for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+        if (order === 'after') stay.click();
+      });
+
+      expect(screen.getByRole('tab', { name: 'Data' })).toBeVisible();
+      expect(screen.queryByText('Arrived')).not.toBeInTheDocument();
+    });
+
     it('lets a sign-out leave a refused draft behind', async () => {
       const user = enableTableEditing();
       table.saveRow.mockRejectedValue(new ApiError('Conflict', 409, { code: 'feature_changed' }));

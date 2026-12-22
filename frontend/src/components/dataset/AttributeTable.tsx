@@ -379,9 +379,9 @@ export function AttributeTable({
   const editorRef = useRef<HTMLInputElement>(null);
   const caretRef = useRef<EditCaret>(null);
   const savingCellRef = useRef<EditingCell | null>(null);
-  // The version each of this person's saves replaced, mapped to the one it
-  // returned, so their next edit or delete of the row isn't taken for a conflict.
-  const savedVersions = useRef(new Map<string, string>());
+  // Per row, the versions this person's saves replaced and the last one returned,
+  // so their next edit or delete of the row isn't taken for a conflict.
+  const ownSaves = useRef(new Map<number, { replaced: Set<string>; latest: string }>());
   const rowSaves = useRef(new Map<number, Promise<void>>());
   if (
     requestScopeRef.current.datasetId !== datasetId
@@ -390,7 +390,7 @@ export function AttributeTable({
     requestScopeRef.current = { datasetId, authIdentity };
     draftRef.current = '';
     savingCellRef.current = null;
-    savedVersions.current = new Map();
+    ownSaves.current = new Map();
     rowSaves.current = new Map();
     setConflicts([]);
     setPendingSaves(0);
@@ -400,9 +400,8 @@ export function AttributeTable({
   const editingCellRef = useRef(editingCell);
   editingCellRef.current = editingCell;
   const latestVersion = useCallback((gid: number, version: string | undefined) => {
-    let latest = version;
-    for (let next = latest; next !== undefined; next = savedVersions.current.get(`${gid}:${next}`)) latest = next;
-    return latest;
+    const own = ownSaves.current.get(gid);
+    return own && version !== undefined && own.replaced.has(version) ? own.latest : version;
   }, []);
   // Leaving an editor normally saves it. A rejected edit, or one kept while its
   // tab was hidden, has no blur left to do that, so nothing else may replace it.
@@ -552,6 +551,12 @@ export function AttributeTable({
       || selectionRef.current !== selection
       || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
     ) return;
+    // Confirming takes focus from an open cell, which saves it first.
+    const saves = gids.flatMap((gid) => rowSaves.current.get(gid) ?? []);
+    if (saves.length) {
+      await Promise.all(saves);
+      if (requestScopeRef.current !== submittedScope || selectionRef.current !== selection) return;
+    }
     try {
       const result = await deleteFeatures.mutateAsync({
         datasetId,
@@ -569,6 +574,7 @@ export function AttributeTable({
       if (requestScopeRef.current !== submittedScope || selectionRef.current !== selection) return;
       const code = refusalCode(err);
       if (code === 'feature_changed' || code === 'feature_ids_repeat') {
+        for (const gid of gids) ownSaves.current.delete(gid);
         setSelection(new Map());
         toast.error(t('attributes.rowsChanged'));
       } else if (code === 'dataset_replaced') toast.error(t('map.featureDatasetReplaced'));
@@ -643,7 +649,9 @@ export function AttributeTable({
         properties: { [submittedCell.column]: coerced.value },
       });
       if (requestScopeRef.current === submittedScope && featureVersion && saved.feature_version) {
-        savedVersions.current.set(`${gid}:${featureVersion}`, saved.feature_version);
+        const own = ownSaves.current.get(gid);
+        const replaced = new Set(own?.latest === featureVersion ? own.replaced : []).add(featureVersion);
+        ownSaves.current.set(gid, { replaced, latest: saved.feature_version });
       }
       if (
         requestScopeRef.current !== submittedScope
@@ -658,6 +666,7 @@ export function AttributeTable({
       ) return;
       const code = refusalCode(err);
       if (code === 'feature_changed' || code === 'feature_ids_repeat') {
+        ownSaves.current.delete(gid);
         // A late refresh can mark the old version fresh again. Stop refreshes
         // without interrupting the first load of a page the user just opened.
         const queryKey = queryKeys.datasets.rowsPrefix(datasetId);
@@ -707,7 +716,7 @@ export function AttributeTable({
   const cellRenderState = {
     editingCell,
     editError,
-    isSaving: updateFeature.isPending && savingCellRef.current === editingCell,
+    isSaving: pendingSaves > 0 && !!editingCell && savingCellRef.current === editingCell,
     tableId,
     page,
     canEdit: canEdit && !isPlaceholderData,

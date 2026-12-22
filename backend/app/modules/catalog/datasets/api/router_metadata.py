@@ -148,6 +148,17 @@ def _attribute_response(
     return response
 
 
+async def _attribute_or_404(
+    db: AsyncSession, dataset_id: uuid.UUID, attribute_id: uuid.UUID
+) -> AttributeMetadata:
+    attr = await get_attribute(db, attribute_id)
+    if attr is None or attr.dataset_id != dataset_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
+        )
+    return attr
+
+
 async def _attribute_for_write(
     db: AsyncSession,
     dataset_id: uuid.UUID,
@@ -222,11 +233,7 @@ async def get_attribute_endpoint(
         )
     await check_dataset_access(db, dataset, dataset_id, user)
 
-    attr = await get_attribute(db, attribute_id)
-    if attr is None or attr.dataset_id != dataset.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
-        )
+    attr = await _attribute_or_404(db, dataset_id, attribute_id)
     return _attribute_response(
         attr, await attribute_versions(db, dataset_id, attribute_id)
     )
@@ -260,6 +267,13 @@ async def update_attribute_endpoint(
     )
     from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
+    # exclude_unset, not exclude_none, so an explicit null clears the field
+    updates = body.model_dump(exclude_unset=True)
+    if not updates and expected_attribute_version is None:
+        attr = await _attribute_or_404(db, dataset_id, attribute_id)
+        return _attribute_response(
+            attr, await attribute_versions(db, dataset_id, attribute_id)
+        )
     if expected_attribute_version is not None:
         await hold_attribute_table(db, dataset)
     await lock_catalog_rows_for_write(db, dataset)
@@ -267,8 +281,6 @@ async def update_attribute_endpoint(
         db, dataset_id, attribute_id, expected_attribute_version
     )
     try:
-        # exclude_unset, not exclude_none, so an explicit null clears the field
-        updates = body.model_dump(exclude_unset=True)
         if updates:
             if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
                 attr.data_type,
@@ -339,11 +351,7 @@ async def reset_attribute_endpoint(
     )
     from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
-    attr = await get_attribute(db, attribute_id)
-    if attr is None or attr.dataset_id != dataset.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
-        )
+    attr = await _attribute_or_404(db, dataset_id, attribute_id)
     if expected_attribute_version is not None:
         await hold_attribute_table(db, dataset)
     try:

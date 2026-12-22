@@ -35,11 +35,11 @@ beforeEach(() => {
   });
 });
 
-async function openEditor() {
+async function openEditor(onDirtyChange?: (dirty: boolean) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <AttributeMetadataTable datasetId="ds" canEdit />
+      <AttributeMetadataTable datasetId="ds" canEdit onDirtyChange={onDirtyChange} />
     </QueryClientProvider>,
   );
   await screen.findByRole('button', { name: 'Depth' });
@@ -99,6 +99,63 @@ describe('attribute versions', () => {
 
     await waitFor(() => expect(screen.queryByRole('button', { name })).not.toBeInTheDocument());
     expect(cell).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it.each([
+    ['fails', new ApiError('Unavailable', 503)],
+    ['is refused again', new ApiError('Changed', 409, { code: 'attribute_changed' })],
+  ])('returns focus to the draft when applying it %s', async (_case, refusal) => {
+    const refresh = await openEditor();
+    await userEvent.click(screen.getByText('Below surface'));
+    await userEvent.keyboard('{End} draft');
+    await refresh({ ...field('v2'), description: 'Peer edit' });
+    await userEvent.tab();
+    patch.mockRejectedValueOnce(refusal);
+    (await screen.findByRole('button', { name: 'Apply draft' })).focus();
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus());
+    expect(screen.getByRole('textbox')).toHaveValue('Below surface draft');
+  });
+
+  it('moves focus to the table after discarding the draft of a removed field', async () => {
+    vi.mocked(listAttributes).mockImplementation(async () => ({
+      attributes: [...list().attributes, { ...field('v1'), id: 'b', field_name: 'width', title: 'Width' }], total: 2,
+    }));
+    const refresh = await openEditor();
+    await userEvent.click(screen.getByText('Depth'));
+    await userEvent.keyboard('{End} draft');
+    await refresh(null);
+    (await screen.findByRole('button', { name: 'Discard draft' })).focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('table')).toHaveFocus();
+  });
+
+  it('counts an open field as unsaved only once its text differs', async () => {
+    const onDirtyChange = vi.fn();
+    await openEditor(onDirtyChange);
+    await userEvent.click(screen.getByText('Depth'));
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+    await userEvent.keyboard('{End}!');
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    await userEvent.keyboard('{Backspace}');
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps focus on the format control after applying it', async () => {
+    stored = { ...field('v1'), units: null };
+    const refresh = await openEditor();
+    patch.mockRejectedValueOnce(new ApiError('Changed', 409, { code: 'attribute_changed' }));
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'epoch_seconds');
+    const apply = await screen.findByRole('button', { name: 'Apply draft' });
+    await refresh({ ...field('v2'), units: null });
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(stored?.units).toBe('epoch_seconds'));
+    expect(screen.getByRole('combobox')).toHaveFocus();
   });
 
   it('does not bind an open draft to the refetched version even for identical values', async () => {

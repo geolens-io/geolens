@@ -335,16 +335,16 @@ export function DatasetPage() {
   const hasUnsavedChanges = metadataPendingCount > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
   const blocker = useUnsavedGuard(hasUnsavedChanges);
   // A save can finish, or a sign-out drop the draft, while the dialog is asking.
-  const left = useRef<typeof blocker>(null);
-  const leave = useCallback(() => {
-    // The router rejects a second call before it has rendered the first.
-    if (blocker.state !== 'blocked' || left.current === blocker) return;
-    left.current = blocker;
-    blocker.proceed();
+  const answered = useRef<typeof blocker>(null);
+  const answer = useCallback((choice: 'proceed' | 'reset') => {
+    // The router throws on a second answer given before it renders the first.
+    if (blocker.state !== 'blocked' || answered.current === blocker) return;
+    answered.current = blocker;
+    blocker[choice]();
   }, [blocker]);
   useEffect(() => {
-    if (!hasUnsavedChanges) leave();
-  }, [hasUnsavedChanges, leave]);
+    if (!hasUnsavedChanges) answer('proceed');
+  }, [hasUnsavedChanges, answer]);
 
   const handleSaveName = useCallback(
     async (newName: string) => {
@@ -903,7 +903,7 @@ export function DatasetPage() {
       </div>
       {footer}
 
-      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={() => blocker.reset?.()}>
+      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={() => answer('reset')}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('unsaved.title', { defaultValue: 'Unsaved Changes' })}</AlertDialogTitle>
@@ -912,7 +912,7 @@ export function DatasetPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => blocker.reset?.()}>
+            <AlertDialogCancel onClick={() => answer('reset')}>
               {t('unsaved.stay', { defaultValue: 'Stay' })}
             </AlertDialogCancel>
             <AlertDialogAction
@@ -921,7 +921,7 @@ export function DatasetPage() {
                 // Leaving must discard, or the staged drafts reappear (and
                 // could PATCH) on whatever mounts next.
                 discardPendingDrafts();
-                leave();
+                answer('proceed');
               }}
             >
               {t('unsaved.leave', { defaultValue: 'Leave' })}

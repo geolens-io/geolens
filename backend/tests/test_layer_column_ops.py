@@ -296,7 +296,10 @@ async def test_late_description_save_does_not_follow_a_readded_column(
     dropped = await client.delete(f"{columns}value", headers=headers)
     assert dropped.status_code == 200
 
-    late = await client.patch(path, json={"description": "Late"}, headers=headers)
+    old_version = {"expected_attribute_version": saved.json()["attribute_version"]}
+    late = await client.patch(
+        path, json={"description": "Late"}, params=old_version, headers=headers
+    )
     assert late.status_code == 404
     history = await client.get(attrs, params={"include_removed": True}, headers=headers)
     assert {
@@ -304,13 +307,11 @@ async def test_late_description_save_does_not_follow_a_readded_column(
         "is_current": False,
         "attribute_version": None,
     } in history.json()["attributes"]
-    old_version = {"expected_attribute_version": saved.json()["attribute_version"]}
-    for params in ({}, old_version):
-        for rejected in (
-            await client.patch(path, json={}, params=params, headers=headers),
-            await client.post(f"{path}reset/", params=params, headers=headers),
-        ):
-            assert rejected.status_code == 404
+    for rejected in (
+        await client.patch(path, json={}, params=old_version, headers=headers),
+        await client.post(f"{path}reset/", params=old_version, headers=headers),
+    ):
+        assert rejected.status_code == 404
 
     added = await client.post(
         columns, json={"column": {"name": "value", "type": "text"}}, headers=headers

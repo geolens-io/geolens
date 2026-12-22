@@ -1178,6 +1178,32 @@ class TestAttributeVersion:
         assert current["title"] == before["title"]
         assert current["attribute_version"] != before["attribute_version"]
 
+    async def test_an_empty_edit_without_a_version_waits_for_no_lock(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        session = test_db_session
+        headers = admin_auth_header
+        ds = await _create_dataset_with_attributes(
+            session, created_by=await get_user_id(session, "admin")
+        )
+        await session.commit()
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        before = listed.json()["attributes"][0]
+        await session.execute(
+            text("SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE"),
+            {"id": ds.id},
+        )
+
+        response = await client.patch(
+            f"/datasets/{ds.id}/attributes/{before['id']}/", json={}, headers=headers
+        )
+
+        assert response.status_code == 200
+        assert response.json() == before
+
     async def test_list_batches_versions_for_fields_without_a_physical_column(
         self, test_db_session: AsyncSession
     ):
