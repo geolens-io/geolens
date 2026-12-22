@@ -529,7 +529,7 @@ if empty:
         # A listed file that is gone when tar reaches it exits 2, like a fatal
         # error. The archive still holds every other file, and the catalog check
         # that follows finds a missing file the database needs.
-        if [ "$tar_rc" -eq 2 ] && [ -s "$tar_errors" ] && ! LC_ALL=C grep -qvE \
+        if [ "$tar_rc" -eq 2 ] && LC_ALL=C grep -q ': No such file or directory$' "$tar_errors" && ! LC_ALL=C grep -qvE \
             '^([^ ]*/)?tar: (.+: (Cannot (stat|open): No such file or directory|[Ff]ile (changed as we read it|removed before we read it|shrank by [0-9]+ bytes?; padding with zeros))|Exiting with failure status due to previous errors)$' \
             "$tar_errors"; then
             tar_rc=1

@@ -137,6 +137,7 @@ class TestBackupStagingTarSkew:
                 False,
             ),
             ("gzip: stdout: No space left on device\n", False),
+            ("", False),
         ],
     )
     def test_only_a_vanished_file_excuses_a_fatal_exit(
