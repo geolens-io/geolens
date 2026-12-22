@@ -81,11 +81,18 @@ async def read_feature_versions(
 ) -> list[str | None]:
     """Read versions in request order on the page's snapshot or under row locks.
 
-    No version can identify a missing or ambiguous row. A batch locks in gid
-    order even when the editor selected its rows in a different order.
+    No version can identify a missing or ambiguous row, or one in a table this
+    role can read only in part. A batch locks in gid order even when the editor
+    selected its rows in a different order.
     """
     valid = [gid for gid in gids if INT8_MIN <= gid <= INT8_MAX]
     if table_oid is None or not valid:
+        return [None] * len(gids)
+    # The version reads the whole row, which column grants alone don't allow.
+    if not await db.scalar(
+        text("SELECT has_table_privilege(CAST(:oid AS oid), 'SELECT')"),
+        {"oid": table_oid},
+    ):
         return [None] * len(gids)
     quoted = get_catalog_port().quote_table(table_name)
     expr = await row_version_expression(db, table_name)

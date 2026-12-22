@@ -270,10 +270,11 @@ async def update_attribute_endpoint(
     # exclude_unset, not exclude_none, so an explicit null clears the field
     updates = body.model_dump(exclude_unset=True)
     if not updates and expected_attribute_version is None:
+        # Read the version first. If a competing edit commits in between, the
+        # version is the older of the two and the next save gets a 409.
+        versions = await attribute_versions(db, dataset_id, attribute_id)
         attr = await _attribute_or_404(db, dataset_id, attribute_id)
-        return _attribute_response(
-            attr, await attribute_versions(db, dataset_id, attribute_id)
-        )
+        return _attribute_response(attr, versions)
     if expected_attribute_version is not None:
         await hold_attribute_table(db, dataset)
     await lock_catalog_rows_for_write(db, dataset)

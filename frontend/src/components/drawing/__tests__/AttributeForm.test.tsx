@@ -64,6 +64,27 @@ describe('AttributeForm submission', () => {
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('sends a value restored after a save whose outcome is unknown', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <AttributeForm
+        open
+        onOpenChange={vi.fn()}
+        columns={columns}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        initialValues={{ site: 'North', crew: 'A' }}
+      />,
+    );
+    const save = screen.getByRole('button', { name: 'common:save' });
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    await act(async () => fireEvent.click(save));
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    await act(async () => fireEvent.click(save));
+
+    expect(onSubmit.mock.calls).toEqual([[{ site: 'South' }], [{ site: 'North' }]]);
+  });
+
   it('distinguishes clearing a value and explicitly unchecking a nullable boolean', () => {
     const props = formProps();
     render(<AttributeForm {...props} initialValues={{ site: 'North', verified: null }} />);

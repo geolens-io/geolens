@@ -7,6 +7,8 @@ import pytest
 from sqlalchemy import text
 
 import app.core.db as db_module
+from app.modules.catalog.features.idempotency import current_table_oid
+from app.modules.catalog.features.versions import current_feature_version
 from tests.lock_wait import await_lock_wait_query
 from tests.test_features_batch_delete import (
     POINTS,
@@ -159,6 +161,26 @@ async def test_versions_require_an_editable_read(
     assert (await _read(client, editor_auth_header, dataset, gids[0]))[
         "feature_version"
     ] is None
+
+
+async def test_a_role_with_column_grants_alone_reads_no_version(test_db_session, layer):
+    dataset, gids = layer
+    session = test_db_session
+    table = f'data."{dataset.table_name}"'
+    oid = await current_table_oid(session, dataset.table_name)
+    await session.execute(text(f"REVOKE ALL ON {table} FROM geolens_reader"))
+    await session.execute(
+        text(f"GRANT SELECT (gid, name) ON {table} TO geolens_reader")
+    )
+    await session.execute(text("SET LOCAL ROLE geolens_reader"))
+    await session.execute(text(f"SELECT gid, name FROM {table}"))
+    assert await current_feature_version(session, dataset, oid, gids[0]) is None
+
+    await session.execute(text("RESET ROLE"))
+    await session.execute(text(f"GRANT SELECT ON {table} TO geolens_reader"))
+    await session.execute(text("SET LOCAL ROLE geolens_reader"))
+    assert await current_feature_version(session, dataset, oid, gids[0])
+    await session.execute(text("RESET ROLE"))
 
 
 @pytest.mark.parametrize(

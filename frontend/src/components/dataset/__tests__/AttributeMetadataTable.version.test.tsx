@@ -181,6 +181,24 @@ describe('attribute versions', () => {
     await waitFor(() => expect(stored?.units).toBe('epoch_milliseconds'));
   });
 
+  it('keeps an applied format in review after a transient failure', async () => {
+    stored = { ...field('v1'), units: null };
+    const refresh = await openEditor();
+    patch.mockRejectedValueOnce(new ApiError('Changed', 409, { code: 'attribute_changed' }));
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'epoch_seconds');
+    await screen.findByRole('button', { name: 'Apply draft' });
+    await refresh({ ...field('v2'), units: null });
+    patch.mockRejectedValueOnce(new ApiError('Unavailable', 503));
+    await userEvent.click(screen.getByRole('button', { name: 'Apply draft' }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    const apply = await screen.findByRole('button', { name: 'Apply draft' });
+    expect(screen.getByRole('combobox')).toHaveValue('epoch_seconds');
+    expect(patch).toHaveBeenCalledTimes(2);
+    await userEvent.click(apply);
+    await waitFor(() => expect(stored?.units).toBe('epoch_seconds'));
+  });
+
   it('leaves focus alone when an older save fails while a newer one is pending', async () => {
     await openEditor();
     const fail: (() => void)[] = [];

@@ -253,6 +253,8 @@ interface FormatChoice {
   base: AttributeMetadataResponse;
   value: string;
   changed?: boolean;
+  /** Chosen over someone else's edit, so a failed save goes back to review. */
+  applied?: boolean;
 }
 
 function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }: UnitsCellProps) {
@@ -291,7 +293,7 @@ function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }:
     const data = units ? { units, semantic_role: 'temporal' as const } : { units: null };
     void onSave(pending.base, data, label).then((result) => {
       setPending((choice) => {
-        if (choice && result === 'changed') return { ...choice, changed: true };
+        if (choice && (result === 'changed' || (result === 'failed' && choice.applied))) return { ...choice, changed: true };
         return choice === pending ? undefined : choice;
       });
       setSaving((count) => count - 1);
@@ -329,7 +331,7 @@ function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }:
           retry={retry}
           attr={attr}
           value={value}
-          apply={format === null ? undefined : () => setPending({ base: attr, value: pending.value })}
+          apply={format === null ? undefined : () => setPending({ base: attr, value: pending.value, applied: true })}
           discard={() => setPending(undefined)}
           control="select"
         />

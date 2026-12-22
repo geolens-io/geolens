@@ -1204,6 +1204,43 @@ class TestAttributeVersion:
         assert response.status_code == 200
         assert response.json() == before
 
+    async def test_an_empty_edit_never_pairs_old_values_with_a_newer_version(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        monkeypatch,
+    ):
+        from app.modules.catalog.datasets.api import router_metadata
+
+        session = test_db_session
+        headers = admin_auth_header
+        ds = await _create_dataset_with_attributes(
+            session, created_by=await get_user_id(session, "admin")
+        )
+        await session.commit()
+        read_versions = router_metadata.attribute_versions
+
+        async def after_a_competing_edit(*args):
+            await _set_attribute(session, ds.id, "name", title="Confirmed")
+            await session.commit()
+            return await read_versions(*args)
+
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"/datasets/{ds.id}/attributes/{before['id']}/"
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                router_metadata, "attribute_versions", after_a_competing_edit
+            )
+            response = await client.patch(path, json={}, headers=headers)
+
+        assert response.status_code == 200
+        assert response.json() == (await client.get(path, headers=headers)).json()
+        assert response.json()["title"] == "Confirmed"
+
     async def test_list_batches_versions_for_fields_without_a_physical_column(
         self, test_db_session: AsyncSession
     ):

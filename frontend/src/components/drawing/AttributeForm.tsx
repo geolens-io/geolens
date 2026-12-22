@@ -128,9 +128,9 @@ export function AttributeForm({
       onOpenChange(false);
       return;
     }
-    // A lost create response can turn the next Save into a partial update.
-    // Clearing a previously submitted field must still send an explicit null.
-    if (!isEditing) setDraft({ ...draft, submitted: new Set(Object.keys(properties)) });
+    // The server may have stored these even if the response is lost, so
+    // clearing or restoring one of them must still be sent.
+    setDraft({ ...draft, submitted: new Set(Object.keys(properties)) });
     void submit(properties);
   }
 
