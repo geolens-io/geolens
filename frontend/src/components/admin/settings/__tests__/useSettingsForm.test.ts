@@ -492,6 +492,51 @@ describe('useSettingsForm', () => {
       expect(result.current.hasDirty).toBe(false);
     });
 
+    it('sends a new reset after a later save of that field', async () => {
+      const initial = [makeSetting('name', 'Alice')];
+      const { result, rerender } = renderWithSettings(initial);
+      submitReset = vi.fn().mockResolvedValue(true);
+      await act(async () => result.current.onReset('name'));
+      act(() => result.current.setters.name('New'));
+      rerender({ s: initial, saving: true });
+      rerender({ s: initial, saving: false });
+
+      await act(async () => result.current.onReset('name'));
+
+      expect(submitReset).toHaveBeenCalledTimes(2);
+    });
+
+    it('discards text typed before a repeated reset while the first is pending', async () => {
+      const { result, rerender } = renderWithSettings([makeSetting('name', 'Alice')]);
+      let finishReset!: (ok: boolean) => void;
+      submitReset = () => new Promise<boolean>((resolve) => { finishReset = resolve; });
+      act(() => { void result.current.onReset('name'); });
+      act(() => result.current.setters.name('Bob'));
+      act(() => { void result.current.onReset('name'); });
+      await act(async () => finishReset(true));
+      rerender({ s: [makeSetting('name', 'Default', 'default')], u: 1 });
+
+      expect(result.current.values.name).toBe('Default');
+      expect(result.current.hasDirty).toBe(false);
+    });
+
+    it.each([
+      ['before', 'New'],
+      ['after', 'Newer'],
+    ])('reconciles a normalized save with an edit made %s it started', async (when, expected) => {
+      const initial = [makeSetting('name', 'Alice')];
+      const { result, rerender } = renderWithSettings(initial);
+      await act(async () => result.current.onReset('name'));
+      act(() => result.current.setters.name('New '));
+      rerender({ s: initial, saving: true });
+      if (when === 'after') act(() => result.current.setters.name('Newer'));
+      rerender({ s: initial, saving: false });
+      rerender({ s: [makeSetting('name', 'New')], u: 1 });
+
+      expect(result.current.values.name).toBe(expected);
+      expect(result.current.hasDirty).toBe(when === 'after');
+    });
+
     it.each(['failure', 'unchanged refresh'])('releases the reset guard after %s', async (outcome) => {
       const initial = [makeSetting('name', 'Alice')];
       const { result, rerender } = renderWithSettings(initial);

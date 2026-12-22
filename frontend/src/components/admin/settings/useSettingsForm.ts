@@ -15,7 +15,14 @@ type FieldDef = {
 /** Starts a reset. A returned promise resolves true once the reset succeeded. */
 export type ResetHandler = (key: string) => void | Promise<boolean>;
 
-type Reset = { succeeded: boolean; editedBy?: () => void };
+type Reset = {
+  succeeded: boolean;
+  editedBy?: () => void;
+  /** Number of the latest save started when the field was last edited. */
+  editTag?: number;
+  /** A save submitted the field, so another reset has to be sent. */
+  superseded?: boolean;
+};
 export const SettingsResets = createContext<ReturnType<typeof usePageResets> | null>(null);
 
 export function usePageResets(settings: unknown, updatedAt: number, retryRefresh?: () => void) {
@@ -28,6 +35,25 @@ export function usePageResets(settings: unknown, updatedAt: number, retryRefresh
     }
   }, [resets, settings, updatedAt]);
   return { resets, retryRefresh };
+}
+
+function supersedeResets(resets: Map<string, Reset>, submitted: Record<string, unknown>) {
+  for (const [key, reset] of resets) {
+    if (key in submitted) reset.superseded = true;
+  }
+}
+
+/** Stops protecting edits made before the given save started, so a value the
+ *  server normalizes reads as saved. Returns whether any were released. */
+function releaseSubmitted(resets: Map<string, Reset>, owner: () => void, save: number) {
+  let released = false;
+  for (const reset of resets.values()) {
+    if (reset.editedBy === owner && reset.editTag! < save) {
+      delete reset.editedBy;
+      released = true;
+    }
+  }
+  return released;
 }
 
 function isEqual(a: unknown, b: unknown, mode: 'strict' | 'json' = 'strict'): boolean {
@@ -112,10 +138,16 @@ export function useSettingsForm<K extends string>(
   const refreshDirty = useCallback(() => setValues((prev) => ({ ...prev })), []);
   const saveFailedRef = useRef(saveFailed);
   saveFailedRef.current = saveFailed;
+  const dirtyRef = useRef<Record<string, unknown>>({});
   useEffect(() => {
-    if (isSaving) startedSaveRef.current += 1;
-    else if (!saveFailedRef.current) settledSaveRef.current = startedSaveRef.current;
-  }, [isSaving]);
+    if (isSaving) {
+      startedSaveRef.current += 1;
+      supersedeResets(resets, dirtyRef.current);
+    } else if (!saveFailedRef.current) {
+      settledSaveRef.current = startedSaveRef.current;
+      if (releaseSubmitted(resets, refreshDirty, startedSaveRef.current)) refreshDirty();
+    }
+  }, [isSaving, resets, refreshDirty]);
 
   // Discarding drops the draft, so edits recorded so far must not pin the
   // discarded value over the persisted one. Recording stays armed, because a
@@ -206,7 +238,10 @@ export function useSettingsForm<K extends string>(
     for (const f of fields) {
       s[f.key] = (v: unknown) => {
         const reset = resets.get(f.key);
-        if (reset) reset.editedBy = refreshDirty;
+        if (reset) {
+          reset.editedBy = refreshDirty;
+          reset.editTag = startedSaveRef.current;
+        }
         if (startedSaveRef.current > reflectedSaveRef.current) {
           editMarkersRef.current.set(f.key, startedSaveRef.current);
         }
@@ -237,6 +272,7 @@ export function useSettingsForm<K extends string>(
     }
     return changes;
   }, [fields, settings, values, resets, refreshDirty]);
+  dirtyRef.current = dirty;
 
   const hasDirty = Object.keys(dirty).length > 0;
 
@@ -247,12 +283,12 @@ export function useSettingsForm<K extends string>(
   submitResetRef.current = submitReset;
   const onReset = useCallback(async (key: string) => {
     const existing = resets.get(key);
-    if (existing) {
+    if (existing && !existing.superseded) {
       // A failed read leaves the old override on screen. Retry just the read
       // and preserve edits made since the successful reset.
       if (existing.succeeded && retryRefresh) {
         retryRefresh();
-      } else if (existing.succeeded) {
+      } else {
         // A second reset before the refresh discards the interim draft.
         delete existing.editedBy;
         editMarkersRef.current.delete(key);
