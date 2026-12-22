@@ -158,6 +158,50 @@ describe('attribute versions', () => {
     expect(screen.getByRole('combobox')).toHaveFocus();
   });
 
+  it('keeps focus and the choice in the format control when applying it is refused again', async () => {
+    stored = { ...field('v1'), units: null };
+    const refresh = await openEditor();
+    const refusal = new ApiError('Changed', 409, { code: 'attribute_changed' });
+    patch.mockRejectedValueOnce(refusal);
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'epoch_seconds');
+    const apply = await screen.findByRole('button', { name: 'Apply draft' });
+    await refresh({ ...field('v2'), units: null });
+    patch.mockRejectedValueOnce(refusal);
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    const format = screen.getByRole('combobox');
+    expect(await screen.findByRole('button', { name: 'Apply draft' })).toBeInTheDocument();
+    expect(format).toBeEnabled();
+    expect(format).toHaveFocus();
+    await userEvent.selectOptions(format, 'epoch_milliseconds');
+    expect(patch).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole('button', { name: 'Apply draft' }));
+    await waitFor(() => expect(stored?.units).toBe('epoch_milliseconds'));
+  });
+
+  it('leaves focus alone when an older save fails while a newer one is pending', async () => {
+    await openEditor();
+    const fail: (() => void)[] = [];
+    patch.mockImplementation(() => new Promise((_, reject) => {
+      fail.push(() => reject(new ApiError('Unavailable', 503)));
+    }));
+    for (const text of ['one', 'two']) {
+      await userEvent.click(screen.getByRole('button', { name: /Depth/ }));
+      await userEvent.keyboard(`{End} ${text}{Enter}`);
+    }
+    screen.getByRole('button', { name: /Depth/ }).focus();
+    await act(async () => fail[0]());
+    await userEvent.click(screen.getByText('Below surface'));
+    await userEvent.keyboard('{End} half');
+    await waitFor(() => expect(fail).toHaveLength(2));
+    await act(async () => fail[1]());
+
+    await screen.findByDisplayValue('Depth one two');
+    expect(screen.getByDisplayValue('Below surface half')).toHaveFocus();
+  });
+
   it('does not bind an open draft to the refetched version even for identical values', async () => {
     const refresh = await openEditor();
     await userEvent.click(screen.getByText('Depth'));

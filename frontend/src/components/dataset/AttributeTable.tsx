@@ -551,12 +551,6 @@ export function AttributeTable({
       || selectionRef.current !== selection
       || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
     ) return;
-    // Confirming takes focus from an open cell, which saves it first.
-    const saves = gids.flatMap((gid) => rowSaves.current.get(gid) ?? []);
-    if (saves.length) {
-      await Promise.all(saves);
-      if (requestScopeRef.current !== submittedScope || selectionRef.current !== selection) return;
-    }
     try {
       const result = await deleteFeatures.mutateAsync({
         datasetId,
@@ -1400,7 +1394,8 @@ export function AttributeTable({
             <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={!deleteConfirmOpen || deleteFeatures.isPending}
+              // Opening this saves an open cell, whose row may be one of these.
+              disabled={!deleteConfirmOpen || deleteFeatures.isPending || pendingSaves > 0}
               onClick={() => {
                 deleteConfirmedRef.current = true;
                 handleDeleteRows();

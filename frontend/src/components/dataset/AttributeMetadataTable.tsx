@@ -146,7 +146,8 @@ function EditableCell({ attr, retain, retry, field, value, label, onSave, hideBu
     setCell({ confirmed, pending: edit });
     const result = await onSave(edit.base, { [field]: trimmed || null }, label);
     // A refusal replaces the focused button with the reopened editor.
-    if (result !== 'saved' && buttonRef.current && document.activeElement === buttonRef.current) {
+    if (result !== 'saved' && submitted === revision.current
+      && buttonRef.current && document.activeElement === buttonRef.current) {
       focusOnOpen.current = true;
     }
     setCell((current) => {
@@ -313,9 +314,8 @@ function UnitsCell({ attr, retain, retry, format, value, storedFormat, onSave }:
         <select
           aria-label={t('attributeMetadata.displayAs', { field: attr.field_name })}
           aria-describedby={review ? errorId : undefined}
-          disabled={review}
           value={pending?.value ?? format ?? ''}
-          onChange={(e) => setPending({ base: pending?.base ?? attr, value: e.target.value })}
+          onChange={(e) => setPending({ ...pending, base: pending?.base ?? attr, value: e.target.value })}
           className="mt-1 h-7 min-w-full rounded-md border border-input bg-transparent px-1 text-xs"
         >
           <option value="">{t('attributeMetadata.displayNumber')}</option>

@@ -414,7 +414,7 @@ describe('inline cell editor', () => {
       await act(async () => server.release());
     });
 
-    it('waits for the save of a checked row before deleting it', async () => {
+    it('confirms a delete only after the save of a checked row returns', async () => {
       const server = serveRow();
       showTwoCells('v1');
       const user = userEvent.setup();
@@ -425,10 +425,11 @@ describe('inline cell editor', () => {
       await user.click(screen.getByRole('button', { name: 'ay' }));
       await user.keyboard('one');
       await user.click(screen.getByRole('button', { name: /Delete/ }));
-      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /Delete/ }));
+      const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: /Delete/ });
       expect(server.sent).toEqual(['v1']);
-      expect(deleted()).toBeUndefined();
+      expect(confirm).toBeDisabled();
       await act(async () => server.release());
+      await user.click(confirm);
 
       await waitFor(() => expect(deleted()).toBeDefined());
       expect(JSON.parse(deleted()![1].body)).toMatchObject({ gids: [1], expected_feature_versions: ['v2'] });
