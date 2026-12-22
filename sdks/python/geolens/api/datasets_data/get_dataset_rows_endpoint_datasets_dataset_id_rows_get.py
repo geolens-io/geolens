@@ -27,6 +27,7 @@ def _get_kwargs(
     filter_: None | str | Unset = UNSET,
     gid: int | None | Unset = UNSET,
     with_bbox: bool | Unset = False,
+    with_feature_versions: bool | Unset = False,
     x_embed_token: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -67,6 +68,8 @@ def _get_kwargs(
     params["gid"] = json_gid
 
     params["with_bbox"] = with_bbox
+
+    params["with_feature_versions"] = with_feature_versions
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -163,6 +166,7 @@ def sync_detailed(
     filter_: None | str | Unset = UNSET,
     gid: int | None | Unset = UNSET,
     with_bbox: bool | Unset = False,
+    with_feature_versions: bool | Unset = False,
     x_embed_token: None | str | Unset = UNSET,
 ) -> Response[DatasetRowsResponse | ProblemDetail]:
     """List dataset rows
@@ -204,6 +208,8 @@ def sync_detailed(
             the `filter[column]` filters. The total counts it like a filter.
         with_bbox (bool | Unset): Also return `bboxes`, each row's bounding box in EPSG:4326.
             Default: False.
+        with_feature_versions (bool | Unset): Include feature versions for an editor's conditional
+            writes. Default: False.
         x_embed_token (None | str | Unset): Optional embed token. This route answers it for
             datasets in the token's scope while the token's map has `show_attribute_table` on. A
             caller who can read the dataset is served by their own permissions whatever the token
@@ -226,6 +232,7 @@ def sync_detailed(
         filter_=filter_,
         gid=gid,
         with_bbox=with_bbox,
+        with_feature_versions=with_feature_versions,
         x_embed_token=x_embed_token,
     )
 
@@ -247,6 +254,7 @@ def sync(
     filter_: None | str | Unset = UNSET,
     gid: int | None | Unset = UNSET,
     with_bbox: bool | Unset = False,
+    with_feature_versions: bool | Unset = False,
     x_embed_token: None | str | Unset = UNSET,
 ) -> DatasetRowsResponse | ProblemDetail | None:
     """List dataset rows
@@ -288,6 +296,8 @@ def sync(
             the `filter[column]` filters. The total counts it like a filter.
         with_bbox (bool | Unset): Also return `bboxes`, each row's bounding box in EPSG:4326.
             Default: False.
+        with_feature_versions (bool | Unset): Include feature versions for an editor's conditional
+            writes. Default: False.
         x_embed_token (None | str | Unset): Optional embed token. This route answers it for
             datasets in the token's scope while the token's map has `show_attribute_table` on. A
             caller who can read the dataset is served by their own permissions whatever the token
@@ -311,6 +321,7 @@ def sync(
         filter_=filter_,
         gid=gid,
         with_bbox=with_bbox,
+        with_feature_versions=with_feature_versions,
         x_embed_token=x_embed_token,
     ).parsed
 
@@ -326,6 +337,7 @@ async def asyncio_detailed(
     filter_: None | str | Unset = UNSET,
     gid: int | None | Unset = UNSET,
     with_bbox: bool | Unset = False,
+    with_feature_versions: bool | Unset = False,
     x_embed_token: None | str | Unset = UNSET,
 ) -> Response[DatasetRowsResponse | ProblemDetail]:
     """List dataset rows
@@ -367,6 +379,8 @@ async def asyncio_detailed(
             the `filter[column]` filters. The total counts it like a filter.
         with_bbox (bool | Unset): Also return `bboxes`, each row's bounding box in EPSG:4326.
             Default: False.
+        with_feature_versions (bool | Unset): Include feature versions for an editor's conditional
+            writes. Default: False.
         x_embed_token (None | str | Unset): Optional embed token. This route answers it for
             datasets in the token's scope while the token's map has `show_attribute_table` on. A
             caller who can read the dataset is served by their own permissions whatever the token
@@ -389,6 +403,7 @@ async def asyncio_detailed(
         filter_=filter_,
         gid=gid,
         with_bbox=with_bbox,
+        with_feature_versions=with_feature_versions,
         x_embed_token=x_embed_token,
     )
 
@@ -408,6 +423,7 @@ async def asyncio(
     filter_: None | str | Unset = UNSET,
     gid: int | None | Unset = UNSET,
     with_bbox: bool | Unset = False,
+    with_feature_versions: bool | Unset = False,
     x_embed_token: None | str | Unset = UNSET,
 ) -> DatasetRowsResponse | ProblemDetail | None:
     """List dataset rows
@@ -449,6 +465,8 @@ async def asyncio(
             the `filter[column]` filters. The total counts it like a filter.
         with_bbox (bool | Unset): Also return `bboxes`, each row's bounding box in EPSG:4326.
             Default: False.
+        with_feature_versions (bool | Unset): Include feature versions for an editor's conditional
+            writes. Default: False.
         x_embed_token (None | str | Unset): Optional embed token. This route answers it for
             datasets in the token's scope while the token's map has `show_attribute_table` on. A
             caller who can read the dataset is served by their own permissions whatever the token
@@ -473,6 +491,7 @@ async def asyncio(
             filter_=filter_,
             gid=gid,
             with_bbox=with_bbox,
+            with_feature_versions=with_feature_versions,
             x_embed_token=x_embed_token,
         )
     ).parsed

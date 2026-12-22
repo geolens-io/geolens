@@ -2404,6 +2404,18 @@
             ],
             "title": "Is Nullable"
           },
+          "attribute_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque version for conditional edits and resets. Null for removed fields.",
+            "title": "Attribute Version"
+          },
           "is_current": {
             "description": "False if column was removed in a later version",
             "title": "Is Current",
@@ -5586,12 +5598,24 @@
         "type": "object"
       },
       "ColumnReferencesResponse": {
-        "description": "How many saved maps reference a column in their layer config.",
+        "description": "A preview of the column and the saved maps that reference it.",
         "properties": {
           "map_count": {
             "description": "Distinct saved maps whose styles/filters/labels/popups reference this column",
             "title": "Map Count",
             "type": "integer"
+          },
+          "column_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.",
+            "title": "Column Version"
           }
         },
         "required": [
@@ -9355,6 +9379,28 @@
             ],
             "description": "Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.",
             "title": "Table Id"
+          },
+          "feature_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.",
+            "title": "Feature Versions"
           }
         },
         "required": [
@@ -11113,6 +11159,24 @@
             "minItems": 1,
             "title": "Gids",
             "type": "array"
+          },
+          "expected_feature_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One feature version per gid, in the same order. A mismatch refuses the entire delete.",
+            "title": "Expected Feature Versions"
           }
         },
         "required": [
@@ -46886,6 +46950,24 @@
               "title": "Attribute Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+            "in": "query",
+            "name": "expected_attribute_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+              "title": "Expected Attribute Version"
+            }
           }
         ],
         "requestBody": {
@@ -47049,6 +47131,24 @@
               "format": "uuid",
               "title": "Attribute Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+            "in": "query",
+            "name": "expected_attribute_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+              "title": "Expected Attribute Version"
             }
           }
         ],
@@ -49725,7 +49825,7 @@
     },
     "/datasets/{dataset_id}/features/delete/": {
       "post": {
-        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. If any gid does not\nexist, the request is refused with 404, `detail.code` `feature_not_found`\nand the missing ids in `detail.gids`. Otherwise, if any gid names more\nthan one row, as a view's can, nothing is deleted and the request is\nrefused with 409, `detail.code` `feature_ids_repeat` and those ids in\n`detail.gids`. A gid listed twice is deleted once.\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
+        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. Send\n`expected_feature_versions` with distinct gids to refuse the whole batch\nwith 409 and code `feature_changed` if a row changed, disappeared or no\nlonger has a unique gid.\n\nWithout versions, a repeated gid in the request is deleted once. A missing\ngid returns 404 with `detail.code` `feature_not_found` and the missing ids\nin `detail.gids`. Otherwise a gid matching several rows returns 409 with\n`detail.code` `feature_ids_repeat` and those ids in `detail.gids`.\n\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
         "operationId": "delete_features_batch_datasets__dataset_id__features_delete__post",
         "parameters": [
           {
@@ -50332,6 +50432,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -50491,7 +50604,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A GeoJSON Feature, plus the id of the table it was read from.",
+                  "description": "A single feature and, for editors, its version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -50603,6 +50716,18 @@
                       ],
                       "description": "Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.",
                       "title": "Table Id"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -50760,6 +50885,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -50777,7 +50915,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A written GeoJSON Feature, plus the dataset's committed tile version.",
+                  "description": "A saved edit with its new feature version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -50901,6 +51039,18 @@
                       ],
                       "description": "The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.",
                       "title": "Tile Cache Version"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -51068,6 +51218,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -51085,7 +51248,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A written GeoJSON Feature, plus the dataset's committed tile version.",
+                  "description": "A saved edit with its new feature version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -51209,6 +51372,18 @@
                       ],
                       "description": "The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.",
                       "title": "Tile Cache Version"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -55131,6 +55306,18 @@
               "default": false,
               "description": "Also return `bboxes`, each row's bounding box in EPSG:4326.",
               "title": "With Bbox",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Include feature versions for an editor's conditional writes.",
+            "in": "query",
+            "name": "with_feature_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include feature versions for an editor's conditional writes.",
+              "title": "With Feature Versions",
               "type": "boolean"
             }
           },
@@ -60633,6 +60820,17 @@
             "required": true,
             "schema": {
               "title": "Column Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.",
+            "in": "query",
+            "name": "expected_column_version",
+            "required": false,
+            "schema": {
+              "description": "The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.",
+              "title": "Expected Column Version",
               "type": "string"
             }
           }

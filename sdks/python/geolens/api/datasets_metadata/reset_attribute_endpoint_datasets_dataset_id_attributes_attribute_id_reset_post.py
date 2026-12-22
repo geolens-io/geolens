@@ -5,18 +5,32 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.attribute_metadata_response import AttributeMetadataResponse
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
 
 
 def _get_kwargs(
     dataset_id: UUID,
     attribute_id: UUID,
+    *,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    json_expected_attribute_version: None | str | Unset
+    if isinstance(expected_attribute_version, Unset):
+        json_expected_attribute_version = UNSET
+    else:
+        json_expected_attribute_version = expected_attribute_version
+    params["expected_attribute_version"] = json_expected_attribute_version
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -24,6 +38,7 @@ def _get_kwargs(
             dataset_id=quote(str(dataset_id), safe=""),
             attribute_id=quote(str(attribute_id), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -104,6 +119,7 @@ def sync_detailed(
     attribute_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> Response[AttributeMetadataResponse | ProblemDetail]:
     """Reset an attribute to its detected values
 
@@ -112,6 +128,9 @@ def sync_detailed(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,6 +143,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         attribute_id=attribute_id,
+        expected_attribute_version=expected_attribute_version,
     )
 
     response = client.get_httpx_client().request(
@@ -138,6 +158,7 @@ def sync(
     attribute_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> AttributeMetadataResponse | ProblemDetail | None:
     """Reset an attribute to its detected values
 
@@ -146,6 +167,9 @@ def sync(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +183,7 @@ def sync(
         dataset_id=dataset_id,
         attribute_id=attribute_id,
         client=client,
+        expected_attribute_version=expected_attribute_version,
     ).parsed
 
 
@@ -167,6 +192,7 @@ async def asyncio_detailed(
     attribute_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> Response[AttributeMetadataResponse | ProblemDetail]:
     """Reset an attribute to its detected values
 
@@ -175,6 +201,9 @@ async def asyncio_detailed(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,6 +216,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         attribute_id=attribute_id,
+        expected_attribute_version=expected_attribute_version,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -199,6 +229,7 @@ async def asyncio(
     attribute_id: UUID,
     *,
     client: AuthenticatedClient,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> AttributeMetadataResponse | ProblemDetail | None:
     """Reset an attribute to its detected values
 
@@ -207,6 +238,9 @@ async def asyncio(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -221,5 +255,6 @@ async def asyncio(
             dataset_id=dataset_id,
             attribute_id=attribute_id,
             client=client,
+            expected_attribute_version=expected_attribute_version,
         )
     ).parsed

@@ -238,6 +238,71 @@ async def test_a_flagged_dataset_is_refused_before_its_relation_is_read(
     assert resp.json()["detail"]["code"] == FEATURE_IDS_REPEAT
 
 
+async def test_a_repeated_gid_cannot_supply_the_surviving_rows_version(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, repeating
+):
+    url = _url(repeating, "1")
+    read = await client.get(url, headers=admin_auth_header)
+    assert read.status_code == 200, read.text
+    displayed = read.json()
+    await test_db_session.execute(
+        text(f"DELETE FROM data.{repeating.base_table} WHERE name = :name"),  # noqa: S608
+        {"name": displayed["properties"]["name"]},
+    )
+    await test_db_session.commit()
+    survivor = await client.get(url, headers=admin_auth_header)
+    assert survivor.status_code == 200, survivor.text
+    assert survivor.json()["properties"] != displayed["properties"]
+    assert survivor.json()["feature_version"]
+    assert displayed["feature_version"] is None
+
+
+@pytest.mark.parametrize("limit", [3, 4])
+async def test_only_unique_rows_get_versions_even_when_a_twin_is_off_page(
+    client: AsyncClient, admin_auth_header: dict, repeating, limit
+):
+    response = await client.get(
+        f"/datasets/{repeating.id}/rows/",
+        headers=admin_auth_header,
+        params={
+            "sort": "name",
+            "order": "desc",
+            "limit": limit,
+            "with_feature_versions": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert [row["gid"] for row in page["rows"]] == [2, 3, 1, 1][:limit]
+    versions = []
+    for gid in ("2", "3"):
+        read = await client.get(_url(repeating, gid), headers=admin_auth_header)
+        assert read.status_code == 200, read.text
+        versions.append(read.json()["feature_version"])
+    assert all(versions) and versions[0] != versions[1]
+    assert page["feature_versions"] == versions + [None] * (limit - 2)
+
+
+async def test_a_view_versions_geometry_changes(
+    client: AsyncClient, admin_auth_header: dict, unique
+):
+    url = _url(unique, "1")
+    read = await client.get(url, headers=admin_auth_header)
+    assert read.status_code == 200, read.text
+    version = read.json()["feature_version"]
+    assert version
+    params = {"expected_feature_version": version}
+
+    edit = await client.patch(
+        url, headers=admin_auth_header, params=params, json={"geometry": _POINT}
+    )
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["feature_version"] != version
+    stale = await client.delete(url, headers=admin_auth_header, params=params)
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "feature_changed"
+
+
 async def test_a_view_with_unique_gids_accepts_feature_writes(
     client: AsyncClient, admin_auth_header: dict, test_db_session, unique
 ):
@@ -303,8 +368,9 @@ async def loose_table(client: AsyncClient, test_db_session):
     await test_db_session.commit()
 
 
+@pytest.mark.parametrize("edited", [False, True])
 async def test_a_keyed_create_sent_again_onto_a_repeated_gid_changes_nothing(
-    client: AsyncClient, admin_auth_header: dict, test_db_session, loose_table
+    client: AsyncClient, admin_auth_header: dict, test_db_session, loose_table, edited
 ):
     def keyed(attempt: int):
         return client.post(
@@ -320,6 +386,13 @@ async def test_a_keyed_create_sent_again_onto_a_repeated_gid_changes_nothing(
     first = await keyed(1)
     assert first.status_code == 201, first.text
     assert first.json()["id"] == 100
+    if edited:
+        changed = await client.patch(
+            _url(loose_table, "100"),
+            headers=admin_auth_header,
+            json={"properties": {"name": "Edited"}},
+        )
+        assert changed.status_code == 200, changed.text
     await test_db_session.execute(
         text(
             f"INSERT INTO data.{loose_table.table_name} "  # noqa: S608

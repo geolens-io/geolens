@@ -1504,8 +1504,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
-    # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2103,
+    # Dataset requests and responses share the public contract, including the
+    # field version returned by reads, edits and resets.
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2111,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
@@ -1522,10 +1523,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map version layer writes check and return, each passing the caller
     # whose session decides whether the creator is named.
     "backend/app/modules/catalog/maps/router.py": 1450,
-    # Feature writes, single and batch, share the dataset guards, the database
-    # error mapping and the catalog refresh; create also carries idempotent
-    # repeats and the dry run.
-    "backend/app/modules/catalog/features/router.py": 1810,
+    # Single and batch feature writes share the dataset guards, error mapping
+    # and catalog refresh. Edits and deletes check optional row versions, and
+    # creates handle idempotent repeats and dry runs.
+    "backend/app/modules/catalog/features/router.py": 1856,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,
@@ -1566,7 +1567,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # when every function the expression depends on is built in or an
     # extension's. Updates read the old values of the columns they write
     # under the same row lock as the prior envelope, compared and cut in SQL.
-    "backend/app/modules/catalog/features/service.py": 2167,
+    # The row browser imports version checks through this service.
+    "backend/app/modules/catalog/features/service.py": 2171,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

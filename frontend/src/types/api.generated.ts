@@ -2689,12 +2689,16 @@ export interface paths {
          * Delete several features
          * @description Delete up to 1,000 features by gid in one transaction (hard delete).
          *
-         *     Either every listed feature is deleted or none is. If any gid does not
-         *     exist, the request is refused with 404, `detail.code` `feature_not_found`
-         *     and the missing ids in `detail.gids`. Otherwise, if any gid names more
-         *     than one row, as a view's can, nothing is deleted and the request is
-         *     refused with 409, `detail.code` `feature_ids_repeat` and those ids in
-         *     `detail.gids`. A gid listed twice is deleted once.
+         *     Either every listed feature is deleted or none is. Send
+         *     `expected_feature_versions` with distinct gids to refuse the whole batch
+         *     with 409 and code `feature_changed` if a row changed, disappeared or no
+         *     longer has a unique gid.
+         *
+         *     Without versions, a repeated gid in the request is deleted once. A missing
+         *     gid returns 404 with `detail.code` `feature_not_found` and the missing ids
+         *     in `detail.gids`. Otherwise a gid matching several rows returns 409 with
+         *     `detail.code` `feature_ids_repeat` and those ids in `detail.gids`.
+         *
          *     Takes the checks and the `table_id` a single delete takes, and writes one
          *     `feature.bulk_delete` audit entry.
          */
@@ -7930,6 +7934,11 @@ export interface components {
             /** Is Nullable */
             is_nullable?: boolean | null;
             /**
+             * Attribute Version
+             * @description Opaque version for conditional edits and resets. Null for removed fields.
+             */
+            attribute_version?: string | null;
+            /**
              * Is Current
              * @description False if column was removed in a later version
              */
@@ -9308,7 +9317,7 @@ export interface components {
         };
         /**
          * ColumnReferencesResponse
-         * @description How many saved maps reference a column in their layer config.
+         * @description A preview of the column and the saved maps that reference it.
          */
         ColumnReferencesResponse: {
             /**
@@ -9316,6 +9325,11 @@ export interface components {
              * @description Distinct saved maps whose styles/filters/labels/popups reference this column
              */
             map_count: number;
+            /**
+             * Column Version
+             * @description Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.
+             */
+            column_version?: string | null;
         };
         /** ColumnStatsResponse */
         ColumnStatsResponse: {
@@ -10960,6 +10974,11 @@ export interface components {
              * @description Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.
              */
             table_id?: string | null;
+            /**
+             * Feature Versions
+             * @description With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.
+             */
+            feature_versions?: (string | null)[] | null;
         };
         /** DatasetVersionListResponse */
         DatasetVersionListResponse: {
@@ -11724,6 +11743,11 @@ export interface components {
              * @description Ids of the features to delete, at most 1000. If any does not exist, none is deleted.
              */
             gids: number[];
+            /**
+             * Expected Feature Versions
+             * @description One feature version per gid, in the same order. A mismatch refuses the entire delete.
+             */
+            expected_feature_versions?: string[] | null;
         };
         /**
          * FeatureBatchDeleted
@@ -31221,7 +31245,10 @@ export interface operations {
     };
     update_attribute_endpoint_datasets__dataset_id__attributes__attribute_id___patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version. */
+                expected_attribute_version?: string | null;
+            };
             header?: never;
             path: {
                 dataset_id: string;
@@ -31331,7 +31358,10 @@ export interface operations {
     };
     reset_attribute_endpoint_datasets__dataset_id__attributes__attribute_id__reset__post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version. */
+                expected_attribute_version?: string | null;
+            };
             header?: never;
             path: {
                 dataset_id: string;
@@ -33265,6 +33295,11 @@ export interface operations {
                          * @description Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.
                          */
                         table_id?: string | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -33350,6 +33385,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33419,6 +33456,11 @@ export interface operations {
                          * @description The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
                          */
                         tile_cache_version?: number | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -33513,6 +33555,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33622,6 +33666,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33691,6 +33737,11 @@ export interface operations {
                          * @description The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
                          */
                         tile_cache_version?: number | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -36285,6 +36336,8 @@ export interface operations {
                 gid?: number | null;
                 /** @description Also return `bboxes`, each row's bounding box in EPSG:4326. */
                 with_bbox?: boolean;
+                /** @description Include feature versions for an editor's conditional writes. */
+                with_feature_versions?: boolean;
             };
             header?: {
                 /** @description Optional embed token. This route answers it for datasets in the token's scope while the token's map has `show_attribute_table` on. A caller who can read the dataset is served by their own permissions whatever the token covers. */
@@ -40201,7 +40254,10 @@ export interface operations {
     };
     drop_column_endpoint_layers__dataset_id__columns__column_name__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version. */
+                expected_column_version?: string;
+            };
             header?: never;
             path: {
                 dataset_id: string;

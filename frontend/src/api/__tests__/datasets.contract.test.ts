@@ -1,5 +1,5 @@
 import { apiFetch } from '@/api/client';
-import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setDatasetRetention, setTargetStatus } from '@/api/datasets';
+import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setDatasetRetention, setTargetStatus, updateAttribute } from '@/api/datasets';
 import type {
   ReuploadCommitResponse,
   ReuploadResponse,
@@ -12,6 +12,17 @@ vi.mock('@/api/client', () => ({
 }));
 
 const mockApiFetch = vi.mocked(apiFetch);
+
+it.each([
+  [undefined, ''],
+  ['v +/?=', '?expected_attribute_version=v%20%2B%2F%3F%3D'],
+])('sends the optional attribute version %s separately from edited fields', async (version, suffix) => {
+  await updateAttribute('dataset-1', 'field-1', { description: null }, version);
+  expect(mockApiFetch).toHaveBeenCalledWith(`/datasets/dataset-1/attributes/field-1/${suffix}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ description: null }),
+  });
+});
 
 it('sends the preview binding with the retention save', async () => {
   const retention = { column: 'seen_at', days: 30 };
@@ -145,6 +156,13 @@ describe('reuploadCommit review fingerprint', () => {
 
 describe('dataset rows request', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('requests versioned rows only when asked', async () => {
+    await getDatasetRows('ds', { withFeatureVersions: true });
+    await getDatasetRows('ds');
+    expect(mockApiFetch.mock.calls[0][0]).toBe('/datasets/ds/rows/?with_feature_versions=true');
+    expect(mockApiFetch.mock.calls[1][0]).toBe('/datasets/ds/rows/');
+  });
 
   it('sends gid beside the other filters, and nothing when it is unset', async () => {
     mockApiFetch.mockResolvedValue({});

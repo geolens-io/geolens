@@ -281,6 +281,79 @@ async def test_column_ddl_invalidates_tile_cache(
 
 
 @pytest.mark.anyio
+async def test_late_description_save_does_not_follow_a_readded_column(
+    client: AsyncClient, admin_auth_header: dict
+):
+    headers = admin_auth_header
+    dataset_id = await _create_layer(client, headers, title="Retained description")
+    attrs = f"/datasets/{dataset_id}/attributes/"
+    columns = f"/layers/{dataset_id}/columns/"
+    listed = await client.get(attrs, headers=headers)
+    attr = next(a for a in listed.json()["attributes"] if a["field_name"] == "value")
+    path = f"{attrs}{attr['id']}/"
+    saved = await client.patch(path, json={"description": "Confirmed"}, headers=headers)
+    assert saved.status_code == 200
+    dropped = await client.delete(f"{columns}value", headers=headers)
+    assert dropped.status_code == 200
+
+    late = await client.patch(path, json={"description": "Late"}, headers=headers)
+    assert late.status_code == 404
+    history = await client.get(attrs, params={"include_removed": True}, headers=headers)
+    assert {
+        **saved.json(),
+        "is_current": False,
+        "attribute_version": None,
+    } in history.json()["attributes"]
+    old_version = {"expected_attribute_version": saved.json()["attribute_version"]}
+    for params in ({}, old_version):
+        for rejected in (
+            await client.patch(path, json={}, params=params, headers=headers),
+            await client.post(f"{path}reset/", params=params, headers=headers),
+        ):
+            assert rejected.status_code == 404
+
+    added = await client.post(
+        columns, json={"column": {"name": "value", "type": "text"}}, headers=headers
+    )
+    assert added.status_code == 201
+    current = await client.get(attrs, headers=headers)
+    revived = next(
+        a for a in current.json()["attributes"] if a["field_name"] == "value"
+    )
+    assert revived["id"] == attr["id"]
+    assert revived["description"] == "Confirmed"
+    assert revived["attribute_version"] != saved.json()["attribute_version"]
+    for rejected in (
+        await client.patch(
+            path, json={"description": "Late"}, params=old_version, headers=headers
+        ),
+        await client.post(f"{path}reset/", params=old_version, headers=headers),
+    ):
+        assert rejected.status_code == 409
+        assert rejected.json()["detail"]["code"] == "attribute_changed"
+    assert (await client.get(path, headers=headers)).json() == revived
+
+    retry = await client.patch(
+        path,
+        json={"description": "Updated"},
+        params={"expected_attribute_version": revived["attribute_version"]},
+        headers=headers,
+    )
+    assert retry.status_code == 200
+    assert retry.json()["description"] == "Updated"
+    assert retry.json()["attribute_version"] != revived["attribute_version"]
+    reset = await client.post(
+        f"{path}reset/",
+        params={"expected_attribute_version": retry.json()["attribute_version"]},
+        headers=headers,
+    )
+    assert reset.status_code == 200
+    assert reset.json()["description"] is None
+    assert reset.json()["attribute_version"] != retry.json()["attribute_version"]
+    assert (await client.get(path, headers=headers)).json() == reset.json()
+
+
+@pytest.mark.anyio
 async def test_drop_readd_drop_same_column(
     client: AsyncClient, admin_auth_header: dict
 ):
@@ -933,10 +1006,53 @@ async def test_column_references_counts_dashboard_widgets(
 
 
 @pytest.mark.anyio
-async def test_column_references_underscore_is_not_a_wildcard(
-    client: AsyncClient, admin_auth_header: dict, test_db_session
+@pytest.mark.parametrize(
+    ("popup", "layout"),
+    [
+        pytest.param(
+            {"enabled": True, "expression": "Site {name}", "visible_fields": None},
+            {},
+            id="popup-title",
+        ),
+        pytest.param(None, {"text-field": "Site {name}"}, id="text-field"),
+        pytest.param(None, {"icon-image": "marker-{name}"}, id="icon-image"),
+    ],
+)
+async def test_column_references_counts_template_maps_once_per_dataset(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, popup, layout
 ):
-    """A column named ``tag_1`` does not match a map that uses ``tagx1``."""
+    from app.modules.catalog.maps.models import MapLayer
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="Template Refs")
+    other_id = await _create_layer(client, admin_auth_header, title="Other Sites")
+    saved_map, layer = await _map_with_layer(test_db_session, dataset_id)
+    layer.popup_config = popup
+    layer.layout = layout
+    test_db_session.add(
+        MapLayer(
+            map_id=saved_map.id,
+            dataset_id=layer.dataset_id,
+            sort_order=1,
+            popup_config=popup,
+            layout=layout,
+        )
+    )
+    await test_db_session.commit()
+
+    for target, expected in ((dataset_id, 1), (other_id, 0)):
+        preview = await client.get(
+            f"/layers/{target}/columns/name/references", headers=admin_auth_header
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["map_count"] == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("source", ["style", "template"])
+async def test_column_references_underscore_is_not_a_wildcard(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, source: str
+):
+    """Only exact field names count, including inside templates."""
     resp = await client.post(
         "/layers/",
         json={
@@ -945,14 +1061,19 @@ async def test_column_references_underscore_is_not_a_wildcard(
             "columns": [
                 {"name": "tag_1", "type": "text"},
                 {"name": "tagx1", "type": "text"},
+                {"name": "tag_10", "type": "text"},
             ],
         },
         headers=admin_auth_header,
     )
     assert resp.status_code == 201, resp.text
     dataset_id = resp.json()["id"]
-    map_obj, layer = await _map_with_layer(test_db_session, dataset_id)
-    layer.style_config = {"column": "tagx1"}
+    _, layer = await _map_with_layer(test_db_session, dataset_id)
+    if source == "style":
+        layer.style_config = {"column": "tagx1"}
+    else:
+        layer.popup_config = {"enabled": True, "expression": "{tagx1} ({tag_10})"}
+        layer.layout = {"text-field": "{tag_10}", "icon-image": "marker-{tagx1}"}
     await test_db_session.commit()
 
     sibling = await client.get(
@@ -995,3 +1116,222 @@ async def test_retype_keeps_an_edited_domain_type_and_follows_an_unedited_one(
     domains = {a["field_name"]: a["domain_type"] for a in listed.json()["attributes"]}
     assert domains["name"] == "categorical"
     assert domains["value"] == "discrete"
+
+
+async def _drop_params(client: AsyncClient, headers: dict, url: str) -> dict:
+    preview = await client.get(f"{url}/references", headers=headers)
+    assert preview.status_code == 200, preview.text
+    version = preview.json()["column_version"]
+    assert isinstance(version, str) and version
+    return {"expected_column_version": version}
+
+
+@pytest.mark.anyio
+async def test_tenant_column_preview_and_drop_without_reader_catalog_access(
+    test_db_session, monkeypatch: pytest.MonkeyPatch
+):
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import app.core.db as db_module
+    from app.core.db.tenant_schema import (
+        provision_tenant_data_schema,
+        tenant_data_schema,
+        tenant_reader_role,
+    )
+    from app.core.db.tenant_session import (
+        install_tenant_session_hook,
+        tenant_job_context,
+    )
+    from app.modules.auth.models import User
+    from app.modules.catalog.layers.router import (
+        column_references_endpoint,
+        drop_column_endpoint,
+    )
+    from app.modules.catalog.layers.schemas import ColumnDef
+    from app.modules.catalog.layers.service import create_layer
+    from tests.factories import get_user_id
+
+    tenant = str(uuid.uuid4())
+    admin_id = await get_user_id(test_db_session, "admin")
+    await test_db_session.rollback()
+    install_tenant_session_hook(db_module.engine)
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+    with tenant_job_context(tenant):
+        # Keep the endpoint's commit inside the fixture transaction so the
+        # tenant schema and both cluster-wide roles roll back with the test.
+        async with AsyncSession(
+            await test_db_session.connection(),
+            join_transaction_mode="create_savepoint",
+            expire_on_commit=False,
+        ) as session:
+            await session.execute(
+                text(
+                    "INSERT INTO catalog.tenants (id, slug, name) "
+                    "VALUES (:id, :slug, 'Column preview')"
+                ),
+                {"id": tenant, "slug": f"columns-{tenant[:8]}"},
+            )
+            await provision_tenant_data_schema(session, tenant)
+            role, catalog = (
+                await session.execute(
+                    text(
+                        "SELECT current_user, has_schema_privilege('catalog', 'USAGE') "
+                        "FROM pg_namespace WHERE nspname = :schema"
+                    ),
+                    {"schema": tenant_data_schema(tenant)},
+                )
+            ).one()
+            assert role == tenant_reader_role(tenant)
+            assert not catalog
+
+            user = await session.get(User, admin_id)
+            layer = await create_layer(
+                session,
+                "Tenant layer",
+                "Point",
+                admin_id,
+                columns=[
+                    ColumnDef(name=name, type="text") for name in ("name", "value")
+                ],
+            )
+            preview = await column_references_endpoint(
+                layer.id, "value", user=user, db=session
+            )
+            assert preview.map_count == 0
+            assert preview.column_version
+            dropped = await drop_column_endpoint(
+                layer.id,
+                "value",
+                expected_column_version=preview.column_version,
+                user=user,
+                db=session,
+            )
+            assert [column["name"] for column in dropped.columns] == ["name"]
+
+
+@pytest.mark.anyio
+async def test_drop_requires_a_new_preview_after_a_feature_edit(
+    client: AsyncClient, admin_auth_header: dict
+):
+    dataset_id = await _create_layer(client, admin_auth_header, title="Edited layer")
+    url = f"/layers/{dataset_id}/columns/value"
+    features = f"/datasets/{dataset_id}/features/"
+    created = await client.post(
+        features,
+        json={
+            "geometry": {"type": "Point", "coordinates": [1, 2]},
+            "properties": {"value": "first"},
+        },
+        headers=admin_auth_header,
+    )
+    assert created.status_code == 201, created.text
+    feature_url = f"{features}{created.json()['id']}"
+    params = await _drop_params(client, admin_auth_header, url)
+    edited = await client.patch(
+        feature_url, json={"properties": {"value": "second"}}, headers=admin_auth_header
+    )
+    assert edited.status_code == 200, edited.text
+    refused = await client.delete(url, params=params, headers=admin_auth_header)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "column_changed"
+    persisted = await client.get(feature_url, headers=admin_auth_header)
+    assert persisted.json()["properties"]["value"] == "second"
+
+    reviewed = await _drop_params(client, admin_auth_header, url)
+    dropped = await client.delete(url, params=reviewed, headers=admin_auth_header)
+    assert dropped.status_code == 200, dropped.text
+    assert "value" not in {c["name"] for c in dropped.json()["columns"]}
+    repeat = await client.delete(url, params=reviewed, headers=admin_auth_header)
+    assert repeat.status_code == 409, repeat.text
+    assert repeat.json()["detail"]["code"] == "column_changed"
+    legacy = await client.delete(url, headers=admin_auth_header)
+    assert legacy.status_code == 400, legacy.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "change", ["recreate", "retype", "domain", "scale", "replace", "edit"]
+)
+async def test_drop_checks_the_live_column_after_waiting_for_the_table(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, change: str
+):
+    """DDL outside the API can replace the column without a revision bump."""
+    import asyncio
+    from decimal import Decimal
+
+    from sqlalchemy import select, text
+
+    from app.modules.catalog.datasets.domain.models import Dataset
+    from app.platform.extensions import get_catalog_port
+    from tests.lock_wait import await_lock_wait_query
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="Concurrent drop")
+    url = f"/layers/{dataset_id}/columns/value"
+    table_name = await test_db_session.scalar(
+        select(Dataset.table_name).where(Dataset.id == dataset_id)
+    )
+    table = get_catalog_port().quote_table(table_name)
+    if change == "scale":
+        await test_db_session.execute(
+            text(
+                f"ALTER TABLE {table} ALTER COLUMN value TYPE numeric(12,4) USING value::numeric"
+            )
+        )
+        await test_db_session.execute(
+            text(f"INSERT INTO {table} (gid, value) VALUES (1, 12.3456)")
+        )
+        await test_db_session.commit()
+    params = await _drop_params(client, admin_auth_header, url)
+    pid = await test_db_session.scalar(text("SELECT pg_backend_pid()"))
+    if change == "recreate":
+        await test_db_session.execute(text(f"ALTER TABLE {table} DROP COLUMN value"))
+        await test_db_session.execute(
+            text(f"ALTER TABLE {table} ADD COLUMN value text")
+        )
+    elif change == "retype":
+        await test_db_session.execute(
+            text(f"ALTER TABLE {table} ALTER COLUMN value TYPE varchar")
+        )
+    elif change == "domain":
+        domain = get_catalog_port().quote_table(f"{table_name}_label")
+        await test_db_session.execute(text(f"CREATE DOMAIN {domain} AS text"))
+        await test_db_session.execute(
+            text(f"ALTER TABLE {table} ALTER COLUMN value TYPE {domain}")
+        )
+    elif change == "scale":
+        await test_db_session.execute(
+            text(f"ALTER TABLE {table} ALTER COLUMN value TYPE numeric(12,2)")
+        )
+    elif change == "replace":
+        await test_db_session.execute(
+            text(f"CREATE TEMP TABLE layout (LIKE {table}) ON COMMIT DROP")
+        )
+        await test_db_session.execute(text(f"DROP TABLE {table}"))
+        await test_db_session.execute(text(f"CREATE TABLE {table} (LIKE layout)"))
+    if change != "scale":
+        await test_db_session.execute(
+            text(f"INSERT INTO {table} (gid, value) VALUES (1, 'second shift')")
+        )
+    if change == "edit":
+        await test_db_session.execute(
+            text(
+                "UPDATE catalog.datasets SET data_revision = data_revision + 1 WHERE id = :id"
+            ),
+            {"id": dataset_id},
+        )
+    request = asyncio.create_task(
+        client.delete(url, params=params, headers=admin_auth_header)
+    )
+    try:
+        await await_lock_wait_query(blocked_by=pid)
+    finally:
+        await test_db_session.commit()
+        response = await request
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "column_changed"
+    expected = Decimal("12.35") if change == "scale" else "second shift"
+    assert await test_db_session.scalar(text(f"SELECT value FROM {table}")) == expected
