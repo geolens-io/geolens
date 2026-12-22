@@ -81,9 +81,9 @@ async def read_feature_versions(
 ) -> list[str | None]:
     """Read versions in request order on the page's snapshot or under row locks.
 
-    No version can identify a missing or ambiguous row, or one in a table this
-    role can read only in part. A batch locks in gid order even when the editor
-    selected its rows in a different order.
+    No version can identify a missing or ambiguous row, or one in a table where
+    this role has no table-wide SELECT. A batch locks in gid order even when the
+    editor selected its rows in a different order.
     """
     valid = [gid for gid in gids if INT8_MIN <= gid <= INT8_MAX]
     if table_oid is None or not valid:
