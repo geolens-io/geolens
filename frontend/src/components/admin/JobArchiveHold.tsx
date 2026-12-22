@@ -302,6 +302,10 @@ function ArchiveReleaseDialog({
               : t('jobs.archive.release.description', { name: title, reason })}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {/* Focus stays in the field when the second step appears, so announce the new title. */}
+        <p role="status" className="sr-only">
+          {readable ? t('jobs.archive.release.readableTitle') : ''}
+        </p>
 
         {readable ? (
           <div className="space-y-1">

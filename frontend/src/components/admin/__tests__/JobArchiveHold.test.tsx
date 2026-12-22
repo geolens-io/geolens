@@ -280,9 +280,12 @@ describe('JobArchiveHold', () => {
     render(<JobArchiveHold job={heldJob({ archive_review: 'archive_unknown' })} />);
 
     const input = await openRelease(user, 'Type the dataset ID to confirm:');
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
     await user.type(input, 'dataset-1');
     await user.click(screen.getByRole('button', { name: 'Release upload' }));
     const confirm = await screen.findByRole('button', { name: 'Release and delete upload' });
+    expect(status).toHaveTextContent('The upload still exists');
     await user.type(input, 'dataset-1');
     await user.click(confirm);
 
