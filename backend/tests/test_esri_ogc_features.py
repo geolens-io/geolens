@@ -1025,11 +1025,7 @@ class TestThePagingProbe:
         assert await self._probe() is False
 
 
-class TestTheStagedCountIsReadAfterTheGrant:
-    """A multi_tenant SELECT runs as the tenant reader, which can't read the
-    table ogr2ogr just created until it is granted. Both staged counts, the
-    ArcGIS WFS check and the FeatureServer page guard, grant first."""
-
+class TestTheStagedCountDoesNotPublish:
     def _record(self, monkeypatch, count: int) -> list[str]:
         statements: list[str] = []
 
@@ -1052,17 +1048,12 @@ class TestTheStagedCountIsReadAfterTheGrant:
                 statements.append("COMMIT")
 
         monkeypatch.setattr("app.core.db.async_session", _Session)
-        monkeypatch.setattr(
-            "app.processing.ingest.tasks_common._current_tenant_role",
-            lambda: "tenant_reader_x",
-        )
         return statements
 
     @staticmethod
-    def _granted_then_counted(statements: list[str]) -> None:
-        assert statements[0] == 'GRANT SELECT ON "data"."staged_t" TO tenant_reader_x'
-        assert statements[1].startswith("SELECT COUNT(*)")
-        assert statements[2] == "COMMIT"
+    def _only_counted(statements: list[str]) -> None:
+        assert len(statements) == 1
+        assert statements[0].startswith("SELECT COUNT(*)")
 
     async def test_the_wfs_count(self, monkeypatch) -> None:
         from app.processing.ingest import ogr
@@ -1071,7 +1062,7 @@ class TestTheStagedCountIsReadAfterTheGrant:
 
         assert await ogr.staged_row_count("staged_t", "data") == 25
 
-        self._granted_then_counted(statements)
+        self._only_counted(statements)
 
     async def test_the_replacement_and_database_copy_count(self, monkeypatch) -> None:
         """A file replacement or database refresh compares its staging table
@@ -1082,7 +1073,7 @@ class TestTheStagedCountIsReadAfterTheGrant:
 
         assert await _table_row_count("staged_t", schema="data") == 7
 
-        self._granted_then_counted(statements)
+        self._only_counted(statements)
 
     async def test_the_featureserver_page_guard(self, monkeypatch) -> None:
         from app.processing.ingest import ogr
@@ -1108,7 +1099,7 @@ class TestTheStagedCountIsReadAfterTheGrant:
             order_field="OBJECTID",
         )
 
-        self._granted_then_counted(statements)
+        self._only_counted(statements)
 
 
 class TestOneClassifierNamesTheArcGISServices:
