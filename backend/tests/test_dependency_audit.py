@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
+from datetime import date, timedelta
 
 import pytest
 import yaml
@@ -87,6 +89,32 @@ esac
         assert failure in result.stderr
         assert f"exit status {21 if failure == 'pip-audit' else 22}" in result.stderr
         assert "fixture==1.2.3" in result.stdout
+
+
+def test_audit_exceptions_expire_and_reach_both_scans():
+    script = runpy.run_path(str(ROOT / "scripts/audit_python.py"))
+    for name, last_day in script["EXCEPTIONS"].items():
+        assert re.fullmatch(r"GHSA(-[0-9a-z]{4}){3}", name)
+        assert name in script["exceptions"](last_day)
+        day_after = (date.fromisoformat(last_day) + timedelta(days=1)).isoformat()
+        assert name not in script["exceptions"](day_after)
+    steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["security-scan"][
+        "steps"
+    ]
+    assert [step["run"] for step in steps if "pip-audit" in step.get("run", "")] == [
+        "uv run pip-audit --strict --desc "
+        "$(python ../scripts/audit_python.py exceptions)"
+    ]
+
+
+def test_app_never_uses_pillow_imagemath():
+    # The Pillow entry in EXCEPTIONS rests on this. Remove both together.
+    users = [
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "backend/app").rglob("*.py")
+        if re.search(r"imagemath", path.read_text(), re.IGNORECASE)
+    ]
+    assert users == []
 
 
 def test_license_tool_is_locked_and_never_resolved_by_npx():
