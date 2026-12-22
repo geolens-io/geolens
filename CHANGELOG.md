@@ -198,8 +198,6 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- The Python SDK keeps the 1.37 positional argument order for dataset,
-  retention, OGC collection and record responses.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
@@ -225,6 +223,8 @@ and releases use semantic versioning.
   may have been made, and what to check before trying again, after a non-JSON
   success, a 500, 502 or 504, an undecodable reply or redirect loop, or a
   timeout or dropped connection once the request was sent.
+- The Python SDK keeps the 1.37 positional argument order for dataset,
+  retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
