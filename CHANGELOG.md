@@ -198,14 +198,6 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- In `multi_tenant` mode, streamed reads use the tenant role for every
-  batch. Refreshes can compare incoming rows with live data and skip a
-  new version when the data is unchanged.
-- In `multi_tenant` mode, vector imports can detect geometry before the
-  reader has access to the table. Replacements can record the previous
-  version without giving the data writer access to the catalog.
-- When a vector replacement keeps the live table, the reader loses access
-  to the discarded copy before the job commits.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
@@ -393,6 +385,14 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- In `multi_tenant` mode, streamed reads use the tenant role for every
+  batch. Refreshes can compare incoming rows with live data and skip a
+  new version when the data is unchanged.
+- In `multi_tenant` mode, vector imports can detect geometry before the
+  reader has access to the table. Replacements can record the previous
+  version without giving the data writer access to the catalog.
+- When a vector replacement keeps the live table, the reader loses access
+  to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
