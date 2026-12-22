@@ -446,11 +446,9 @@ backup_staging() {
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
         return 0
     fi
-    # tar's own stderr is left attached so its diagnostic (e.g. "file changed
-    # as we read it" when api/worker write temp files mid-archive) reaches the
-    # container log instead of vanishing.
     log "Archiving object storage: $(basename "$archive")" >&2
-    local tar_rc=0
+    local tar_rc=0 tar_errors
+    tar_errors="$(mktemp)" || return 1
     # Write to .tmp and rename on success, same as the dump — a
     # container killed mid-tar (OOM, `compose stop`, disk full) would
     # otherwise leave a truncated archive under the final name, unverified
@@ -525,32 +523,42 @@ for path in filtered(db):
     empty = False
 if empty:
     sys.exit(3)
-' "${3:-}" | tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - || {
+' "${3:-}" | LC_ALL=C.UTF-8 tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - 2> "$tar_errors" || {
         local -a status=("${PIPESTATUS[@]}")
         tar_rc="${status[2]}"
+        # A listed file that is gone when tar reaches it exits 2, like a fatal
+        # error. The archive still holds every other file, and the catalog check
+        # that follows finds a missing file the database needs.
+        if [ "$tar_rc" -eq 2 ] && [ -s "$tar_errors" ] && ! LC_ALL=C grep -qvE \
+            '^([^ ]*/)?tar: (.+: (Cannot (stat|open): No such file or directory|[Ff]ile (changed as we read it|removed before we read it|shrank by [0-9]+ bytes?; padding with zeros))|Exiting with failure status due to previous errors)$' \
+            "$tar_errors"; then
+            tar_rc=1
+        fi
         if [ "${status[0]}" -ne 0 ]; then
             tar_rc=2
         elif [ "${status[1]}" -eq 3 ] && [ "$tar_rc" -eq 0 ]; then
-            rm -f "${archive}.tmp"
+            rm -f "${archive}.tmp" "$tar_errors"
             log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
             return 0
         elif [ "${status[1]}" -ne 0 ]; then
             tar_rc=2
         fi
     }
-    # GNU tar exit 1 means "some files differ": api/worker wrote to
-    # staging mid-archive. The archive is written and every quiescent file
+    cat "$tar_errors" >&2
+    rm -f "$tar_errors"
+    # Exit 1 means "some files differ": api/worker wrote to staging
+    # mid-archive. The archive is written and every quiescent file
     # in it is sound; files caught mid-write are re-archived next cycle.
-    # Failing the cycle on exit 1 would leave the freshness healthcheck
-    # unhealthy indefinitely on a busy install, so only exit >= 2 (fatal
-    # tar error) fails it.
+    # Failing the cycle on that would leave the freshness healthcheck
+    # unhealthy indefinitely on a busy install, so only a fatal tar error
+    # fails it.
     if [ "$tar_rc" -ge 2 ]; then
         log "ERROR: object-storage archive failed — this cycle will be reported as failed" >&2
         rm -f "${archive}.tmp"
         return 1
     fi
     if [ "$tar_rc" -eq 1 ]; then
-        log "WARNING: staging changed during archiving (tar exit 1) — archive kept; changed files re-archive next cycle" >&2
+        log "WARNING: staging changed during archiving — archive kept; changed files re-archive next cycle" >&2
     fi
     # Verify the archive is a well-formed, fully readable tar stream
     # before publishing it under its final name, the tar-side analogue of

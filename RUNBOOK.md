@@ -113,8 +113,8 @@ restore point.
 With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
 PostgreSQL snapshot. The backup checks the archive for each key the catalog
 stores for datasets, rasters, map images and icons, and story assets. If a
-replacement removes an old key before the archive captures it, the cycle
-fails. Retry after writes settle. The check covers only the paths recorded
+replacement or a deletion removes a key before the archive captures it, the
+cycle fails. Retry after writes settle. The check covers only the paths recorded
 directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
 dataset. You still need to verify the tiles it links to, the contents of
 files replaced in place and any temporary ingest files.

@@ -1,14 +1,12 @@
-"""backup_staging must tolerate tar's live-write-skew exit (1).
+"""backup_staging keeps an archive when files change or vanish while tar runs.
 
-GNU tar exits 1 ("some files differ", e.g. "file changed as we read it") when
-api/worker write to the staging volume mid-archive; the archive is still fully
-written and every quiescent file in it is sound. Only exit >= 2 is a fatal tar
-error. Before the fix, exit 1 deleted the archive and failed the cycle, so the
-freshness healthcheck sat unhealthy on any busy install.
+api and worker write to the staging volume during a backup. GNU tar exits 1 for
+a file that changed and 2 for a listed file that is gone. Every other file in
+the archive is sound, and failing the cycle would leave the freshness check
+unhealthy on a busy install. Any other error is fatal.
 
-These tests run the REAL backup_staging function — extracted from
-scripts/backup-entrypoint.sh at test time so the harness cannot drift — against
-a stub tar forced to each exit code.
+These tests extract backup_staging from scripts/backup-entrypoint.sh, so they
+can't drift from it, and run it against a stub or the system's tar.
 """
 
 from __future__ import annotations
@@ -38,7 +36,12 @@ def _extract_backup_staging() -> str:
 
 
 def _run_cycle(
-    tmp_path: Path, tar_exit: int, verify_exit: int = 0, *, fail_listing: bool = False
+    tmp_path: Path,
+    tar_exit: int,
+    verify_exit: int = 0,
+    *,
+    fail_listing: bool = False,
+    tar_errors: str = "",
 ) -> tuple[subprocess.CompletedProcess, Path]:
     staging = tmp_path / "staging"
     daily = tmp_path / "daily"
@@ -67,6 +70,7 @@ def _run_cycle(
         "#!/bin/sh\n"
         'if [ "$1" = "czf" ]; then\n'
         '    cat > "$2"\n'
+        f"    printf '%s' '{tar_errors}' >&2\n"
         f"    exit {tar_exit}\n"
         "fi\n"
         f"exit {verify_exit}\n"
@@ -115,6 +119,38 @@ class TestBackupStagingTarSkew:
         assert result.returncode != 0
         assert not archive.exists()
         assert "ERROR: object-storage archive failed" in result.stderr
+
+    @pytest.mark.parametrize(
+        ("errors", "kept"),
+        [
+            ("tar: ./gone: Cannot stat: No such file or directory\n", True),
+            ("tar: ./gone: Cannot open: No such file or directory\n", True),
+            (
+                "tar: ./a: file changed as we read it\n"
+                "tar: ./gone: Cannot stat: No such file or directory\n",
+                True,
+            ),
+            ("tar: ./locked: Cannot open: Permission denied\n", False),
+            (
+                "tar: ./gone: Cannot stat: No such file or directory\n"
+                "tar: ./locked: Cannot open: Permission denied\n",
+                False,
+            ),
+            ("gzip: stdout: No space left on device\n", False),
+        ],
+    )
+    def test_only_a_vanished_file_excuses_a_fatal_exit(
+        self, tmp_path: Path, errors: str, kept: bool
+    ):
+        result, archive = _run_cycle(
+            tmp_path,
+            tar_exit=2,
+            tar_errors=errors
+            + "tar: Exiting with failure status due to previous errors\n",
+        )
+        assert (result.returncode == 0) is kept, result.stderr
+        assert archive.exists() is kept
+        assert errors in result.stderr
 
     def test_failed_listing_discards_successful_tar_archive(self, tmp_path: Path):
         result, archive = _run_cycle(tmp_path, tar_exit=0, fail_listing=True)
@@ -282,6 +318,30 @@ def _archive_staging(
             "DAILY_DIR": str(tmp_path),
         },
     )
+
+
+def test_archive_survives_a_file_deleted_after_the_listing(tmp_path: Path):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "gone.bin").write_bytes(b"gone")
+    (staging / "kept.bin").write_bytes(b"kept")
+    # Read the whole listing first, then delete one listed file and run the real tar.
+    stub = tmp_path / "tar"
+    stub.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = czf ] || exec /usr/bin/tar "$@"\n'
+        f'cat > "{tmp_path}/names"\n'
+        f'rm -f "{staging}/gone.bin"\n'
+        f'exec /usr/bin/tar "$@" < "{tmp_path}/names"\n'
+    )
+    stub.chmod(0o755)
+
+    result = _archive_staging(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "No such file or directory" in result.stderr
+    with tarfile.open(tmp_path / "staging-20260728_000000.tar.gz") as tar:
+        assert tar.getnames() == ["./kept.bin"]
 
 
 def test_operator_directory_is_archived_or_fails_if_unreadable(tmp_path: Path):
