@@ -12,6 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationStep
+from alembic.script import ScriptDirectory
 
 from app.core.config import settings
 from app.processing.analysis.provenance import (
@@ -252,6 +256,92 @@ async def test_only_the_generated_clause_loses_the_account(test_db_session) -> N
 
     await _migrate()
     assert (await _state(generated, name)).lineage_summary == after.lineage_summary
+
+
+@pytest.fixture
+def previous_revision():
+    try:
+        down = run_alembic("downgrade", _DOWN)
+        assert down.returncode == 0, down.stderr
+        yield
+    finally:
+        up = run_alembic("upgrade", "head")
+        assert up.returncode == 0, up.stderr
+
+
+@_round_trip
+@pytest.mark.rls
+def test_filtered_owner_cannot_stamp_partial_lineage(previous_revision) -> None:
+    tenant_a, tenant_b = uuid.uuid4(), uuid.uuid4()
+    generated = 'Buffered from "Roads", created by Lee on 2026-07-31.'
+    edited = f"{generated} Checked by hand."
+    rewritten = 'Buffered from "Roads", created on 2026-07-31.'
+    scripts = ScriptDirectory("alembic")
+    revision = scripts.get_revision(migration.revision)
+    step = MigrationStep.upgrade_from_script(scripts.revision_map, revision)
+    role = f"m0119_{uuid.uuid4().hex}"
+    # Keep the records, role and forced policies inside one rollback.
+    engine = sqlalchemy.create_engine(
+        settings.test_database_url_sync, poolclass=sqlalchemy.pool.NullPool
+    )
+    with engine.connect() as conn:
+        sql = conn.exec_driver_sql
+
+        def insert(tenant, lineage):
+            return conn.execute(
+                sqlalchemy.text(
+                    "INSERT INTO catalog.records "
+                    "(title, visibility, record_status, tenant_id, lineage_summary, derived_from) "
+                    "VALUES ('Roads', 'private', 'draft', :tenant, :lineage, "
+                    "jsonb_build_object('operation', 'buffer', 'created_at', '2026-07-31')) "
+                    "RETURNING id"
+                ),
+                {"tenant": tenant, "lineage": lineage},
+            ).scalar_one()
+
+        def summaries():
+            return dict(
+                conn.execute(
+                    sqlalchemy.text(
+                        "SELECT id, lineage_summary FROM catalog.records "
+                        "WHERE tenant_id IN (:a, :b)"
+                    ),
+                    {"a": tenant_a, "b": tenant_b},
+                ).all()
+            )
+
+        first = insert(tenant_a, generated)
+        second = insert(tenant_b, generated)
+        custom = insert(tenant_b, edited)
+        sql(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS")
+        sql(f"GRANT USAGE ON SCHEMA catalog TO {role}")
+        sql(f"ALTER TABLE catalog.records OWNER TO {role}")
+        sql(f"ALTER TABLE catalog.alembic_version OWNER TO {role}")
+        sql("ALTER TABLE catalog.records ENABLE ROW LEVEL SECURITY")
+        sql("ALTER TABLE catalog.records FORCE ROW LEVEL SECURITY")
+        sql(f"SET LOCAL app.current_tenant = '{tenant_a}'")
+        sql(f"SET LOCAL ROLE {role}")
+        assert summaries() == {first: generated}
+
+        context = MigrationContext.configure(
+            conn, opts={"version_table_schema": "catalog", "fn": lambda *_: [step]}
+        )
+        with Operations.context(context):
+            with pytest.raises(
+                sqlalchemy.exc.ProgrammingError, match="row-level security"
+            ):
+                with conn.begin_nested():
+                    context.run_migrations()
+            assert context.get_current_revision() == _DOWN
+            sql("RESET ROLE")
+            assert summaries() == {first: generated, second: generated, custom: edited}
+            context.run_migrations()
+            assert context.get_current_revision() == migration.revision
+            assert summaries() == {first: rewritten, second: rewritten, custom: edited}
+            late = insert(tenant_a, generated)
+            assert summaries()[late] == generated
+        sql(f"SET LOCAL ROLE {role}")
+        assert sql("SELECT row_security_active('catalog.records')").scalar_one()
 
 
 @pytest.mark.anyio

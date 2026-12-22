@@ -787,10 +787,21 @@ fixes in this release. If you also take incremental backups with
 
 ## Lineage of analysis outputs
 
-Before migration 0119, stop all workers. Migration 0119 removes the account
-name from the lineage sentence of each existing analysis output, and an older
-worker still running afterwards writes the name into the outputs it finishes.
-`scripts/upgrade.sh` already stops the API and worker.
+Stop all workers before migration 0119 and keep them stopped until you
+replace them. Older workers still write the account name into new lineage
+sentences. `scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0119 removes the account name only from lineage sentences that
+still match the generated text. Keep row security policies in place. Use a
+migration role already authorized to read and update every row in
+`catalog.records` and to alter the table so the migration can temporarily
+disable the `updated_at` trigger. PostgreSQL rejects the scan whenever row
+security applies to that role, even if the policies would allow every row.
+
+If an earlier development build already marked 0119 complete, Alembic skips
+it on retry. With authorized access, review the generated lineage of existing
+outputs and correct any records that still name the account. Do not downgrade
+or edit `catalog.alembic_version` to rerun the migration.
 
 ## Review paused row retention
 

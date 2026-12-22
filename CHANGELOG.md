@@ -112,10 +112,12 @@ and releases use semantic versioning.
   maps (shared links and embeds included) and stories, and
   `created_by_display` never gives a name (`Restricted user`, or `Unknown` or
   `System` as before). Lineage sentences that analysis tools write no longer
-  name the account (`..., created on <date>.`), and migration 0119 removes the
-  name from existing ones that still read as generated. Signed-in users and API
-  keys see the fields as before. Contacts, attribution and organizations typed
-  into the metadata are unchanged.
+  name the account (`..., created on <date>.`). Migration 0119 removes the name
+  from unchanged generated sentences. It stops if row security applies to the
+  migration role on `catalog.records`, even if policies allow every row. The
+  role must also be able to alter the table to pause the `updated_at` trigger.
+  Signed-in users and API keys see the fields as before. Contacts, attribution
+  and organizations typed into the metadata are unchanged.
 - GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
   already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
   so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
