@@ -304,6 +304,12 @@ and releases use semantic versioning.
   and records the change in the audit log. Renaming a collection to an
   existing name returns HTTP 409.
 - A collection's date range stays open when a visible dataset is ongoing.
+- `geolens apply` can replace a raster from a local file when its owner is at
+  the storage limit. For a version 2 manifest, the CLI sends the dataset key
+  with the upload. The two upload endpoints accept it as the optional query
+  parameter `manifest_dataset_key`. An upload that receives credit for the
+  existing raster can only replace that raster through the manifest.
+  The file size limit and the storage check on the converted raster still apply.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.

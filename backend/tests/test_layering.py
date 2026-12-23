@@ -1358,7 +1358,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Reservation, quota and staging share the apply transaction boundaries.
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes a sharing change.
-    "backend/app/processing/ingest/manifest_service.py": 1601,
+    "backend/app/processing/ingest/manifest_service.py": 1599,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
@@ -1414,7 +1414,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1708,
+    "backend/app/processing/ingest/router.py": 1707,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1496,7 +1496,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # refuses a view whose gid repeats, with a code a client can localize, or
     # that lacks a gid or geom_4326, which only a table can be given, or an
     # analysis output its job still records, which only the analysis registers.
-    "backend/app/processing/ingest/service.py": 1839,
+    "backend/app/processing/ingest/service.py": 1836,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.

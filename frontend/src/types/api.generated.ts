@@ -3919,8 +3919,8 @@ export interface paths {
          * Upload a file for staging
          * @description Upload a geospatial file for staging.
          *
-         *     Validates the file extension, creates an ingest job, and saves the file
-         *     to staging. Does NOT auto-queue ingestion -- use preview then commit.
+         *     Preview and commit to import a new dataset. If the upload receives byte
+         *     credit for replacing a raster, only its manifest entry can claim it.
          */
         post: operations["upload_file_ingest_upload_post"];
         delete?: never;
@@ -39187,7 +39187,10 @@ export interface operations {
     };
     upload_file_ingest_upload_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this manifest entry can use a credited raster upload. */
+                manifest_dataset_key?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -39406,7 +39409,10 @@ export interface operations {
     };
     request_presigned_upload_ingest_upload_presigned_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this manifest entry can use a credited raster upload. */
+                manifest_dataset_key?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;

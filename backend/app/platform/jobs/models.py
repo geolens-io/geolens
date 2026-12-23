@@ -143,6 +143,11 @@ STAGING_REAPED_FINAL_MARKER = "s3_key_reaped_final"
 # Set by that sweep's first pass; the re-check pass adds the final marker.
 STAGING_REAPED_MARKER = "s3_key_reaped"
 
+# An upload credited against this key and dataset is still unclaimed. Only
+# the manifest claim sets manifest_key and dataset_id, ending cancellation.
+MANIFEST_UPLOAD_CREDIT_FIELD = "manifest_upload_credit"
+MANIFEST_UPLOAD_ONLY = "Apply the manifest to use this replacement upload."
+
 # The pre-queue stage a manifest job is in. The manifest reservation's exits
 # clear it; a settled row that keeps it is inert, since the in-flight read
 # filters on status.
