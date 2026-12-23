@@ -571,10 +571,11 @@ if empty:
             tar_rc=1
         fi
         # A worker can remove a scratch folder after find has read its name.
-        if [ "${status[0]}" -ne 0 ] && {
+        # find exits 1 for that. A higher status means it stopped early.
+        if [ "${status[0]}" -gt 1 ] || { [ "${status[0]}" -eq 1 ] && {
             [ ! -s "$find_errors" ] || LC_ALL=C grep -qvE \
                 '^([^ ]*/)?find: .+: No such file or directory$' "$find_errors"
-        }; then
+        }; }; then
             tar_rc=2
         elif [ "${status[1]}" -eq 3 ] && [ "$tar_rc" -eq 0 ]; then
             rm -f "${archive}.tmp" "$tar_errors" "$find_errors"

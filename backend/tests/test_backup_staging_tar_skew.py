@@ -42,6 +42,7 @@ def _run_cycle(
     *,
     fail_listing: bool = False,
     find_errors: str = "",
+    find_exit: int = 1,
     tar_errors: str = "",
 ) -> tuple[subprocess.CompletedProcess, Path]:
     staging = tmp_path / "staging"
@@ -59,7 +60,7 @@ def _run_cycle(
             "#!/bin/sh\n"
             'case " $* " in\n'
             "    *' -print0 '*) printf './object.bin\\0'\n"
-            f'    printf "%s" "{find_errors}" >&2; exit 1 ;;\n'
+            f'    printf "%s" "{find_errors}" >&2; exit {find_exit} ;;\n'
             "esac\n"
             'exec /usr/bin/find "$@"\n'
         )
@@ -163,22 +164,28 @@ class TestBackupStagingTarSkew:
         assert "ERROR: object-storage archive failed" in result.stderr
 
     @pytest.mark.parametrize(
-        ("errors", "kept"),
+        ("errors", "find_exit", "kept"),
         [
-            ("find: './scratch_1': No such file or directory\n", True),
-            ("find: './locked': Permission denied\n", False),
+            ("find: './scratch_1': No such file or directory\n", 1, True),
+            ("find: './scratch_1': No such file or directory\n", 137, False),
+            ("find: './locked': Permission denied\n", 1, False),
             (
                 "find: './scratch_1': No such file or directory\n"
                 "find: './locked': Permission denied\n",
+                1,
                 False,
             ),
         ],
     )
     def test_only_a_vanished_folder_excuses_a_partial_listing(
-        self, tmp_path: Path, errors: str, kept: bool
+        self, tmp_path: Path, errors: str, find_exit: int, kept: bool
     ):
         result, archive = _run_cycle(
-            tmp_path, tar_exit=0, fail_listing=True, find_errors=errors
+            tmp_path,
+            tar_exit=0,
+            fail_listing=True,
+            find_errors=errors,
+            find_exit=find_exit,
         )
         assert (result.returncode == 0) is kept, result.stderr
         assert archive.exists() is kept
