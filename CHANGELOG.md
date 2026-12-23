@@ -208,6 +208,11 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The attribute table no longer offers editing on a dataset registered from a
+  view that PostgreSQL can't update or delete through, such as a join view or
+  a materialized view. Pages of such a view also load faster for editors,
+  because GeoLens no longer computes row versions for them. An edit sent
+  through the API anyway answers 400 instead of 500.
 - A newly built filtered export checks the table's current columns, not the
   stored metadata, in every format, as GeoParquet already did. A filter on a
   column the table no longer has answers 400, and a filter on a column that the
