@@ -258,3 +258,55 @@ async def readable_map_history(
                 }
         responses[index] = response.model_copy(update={"details": details})
     return responses
+
+
+def _style_config_mentions_symbol(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    stack: list[object] = [value]
+    symbol_keys = {"symbol", "icon", "icon_id", "iconColor", "sprite_id"}
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, item in current.items():
+                key_text = str(key)
+                if key_text in symbol_keys or key_text.lower() in {
+                    "symbol",
+                    "icon",
+                    "icon_id",
+                    "sprite_id",
+                    "render_mode",
+                }:
+                    return True
+                if isinstance(item, str) and item.lower() == "symbol":
+                    return True
+                stack.append(item)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
+
+
+def _layer_patch_history_actions(patch: dict) -> list[tuple[str, str]]:
+    actions: list[tuple[str, str]] = []
+    if "display_name" in patch:
+        actions.append(("layer.rename", "Renamed layer"))
+    if "visible" in patch:
+        state = "shown" if patch["visible"] else "hidden"
+        actions.append(("layer.visibility_update", f"Layer {state}"))
+    if "opacity" in patch:
+        actions.append(("layer.opacity_update", "Changed layer opacity"))
+    if "filter" in patch:
+        actions.append(("layer.filter_update", "Updated layer filter"))
+    if "label_config" in patch:
+        actions.append(("layer.label_update", "Updated layer labels"))
+    if "popup_config" in patch:
+        actions.append(("layer.popup_update", "Updated layer popup"))
+    if "style_config" in patch and _style_config_mentions_symbol(patch["style_config"]):
+        actions.append(("layer.symbol_update", "Updated symbol styling"))
+
+    style_fields = {"paint", "layout", "style_config", "layer_type", "show_in_legend"}
+    if style_fields & set(patch):
+        actions.append(("layer.style_update", "Updated layer style"))
+    if "sort_order" in patch:
+        actions.append(("layer.reorder", "Reordered layer"))
+    return actions

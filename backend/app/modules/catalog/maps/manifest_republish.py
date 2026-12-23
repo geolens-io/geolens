@@ -30,6 +30,7 @@ from app.modules.catalog.maps.manifest_messages import (
     message,
 )
 from app.modules.catalog.maps.models import MapEditHistoryEvent, MapLayer
+from app.modules.catalog.maps.service import store_map_image
 from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.service_update import CAMERA_FIELDS
 from app.modules.catalog.maps.style_import import BUILDER_MAX_ZOOM, BUILDER_MIN_ZOOM
@@ -503,8 +504,6 @@ async def store_manifest_thumbnail(
     ``published_at`` is the map's ``updated_at`` as this publish committed
     it; a map written since keeps the thumbnail it has.
     """
-    from app.modules.catalog.maps.router import store_map_image
-
     try:
         await store_map_image(
             session,

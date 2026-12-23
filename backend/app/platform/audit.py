@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from asyncio import CancelledError
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
 
+import anyio
 import structlog
 from prometheus_client import Counter
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from app.core.db.read_snapshot import (
     run_when_released,
     side_session,
 )
+from app.core.db.tenant_session import tenant_job_context
 from app.core.logging_config import redact_nested
 from app.platform.extensions import get_audit_sinks
 from app.platform.extensions.defaults_extensions import DefaultAuditSink
@@ -34,6 +36,8 @@ _sink_failures = Counter(
 # Export a zero baseline before the first failure so increase() can see it.
 _sink_failures.labels("primary")
 _sink_failures.labels("secondary")
+
+_STREAM_OUTCOME_TIMEOUT_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -255,3 +259,42 @@ async def _emit_isolated(
         report_audit_failure(event, exc, sink=sink)
         return False
     return True
+
+
+async def record_stream_outcome(
+    event: AuditEvent,
+    outcome: Literal["completed", "failed"],
+    selected_rows: int,
+    *,
+    emit: Callable[[AuditEvent], Awaitable[None]],
+    tenant_id: str | None,
+    log: structlog.stdlib.BoundLogger,
+) -> None:
+    """Record how a streamed export ended. A failed emit is logged, never raised.
+
+    ``event`` carries the export's base details, and its ``resource_id`` is
+    the operation id. ``emit`` must open its own session: the request's is
+    gone by now. ``log`` is the caller's logger, so a failure is logged under
+    the route's own name.
+    """
+    details: dict[str, object] = {
+        **(event.details or {}),
+        "outcome": outcome,
+        "selected_rows": selected_rows,
+    }
+    if outcome == "failed":
+        details["error_code"] = "stream_failed"
+    # AnyIO cancellation is level-triggered: an unshielded await after a client
+    # disconnect is cancelled immediately. The shield is bounded so a broken
+    # audit store cannot retain the response task indefinitely.
+    with tenant_job_context(tenant_id):
+        with anyio.move_on_after(_STREAM_OUTCOME_TIMEOUT_SECONDS, shield=True):
+            try:
+                await emit(replace(event, details=details))
+            except Exception as exc:  # broad: stream may have sent bytes
+                log.error(
+                    f"Failed to persist {event.action.replace('.', ' ')} stream outcome",
+                    error_type=type(exc).__name__,
+                    operation_id=str(event.resource_id),
+                    outcome=outcome,
+                )

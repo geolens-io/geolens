@@ -1221,7 +1221,7 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 148,
+        "backend/app/modules/catalog/maps/service.py": 154,
         "backend/app/modules/catalog/search/service.py": 80,
         "backend/app/modules/catalog/datasets/domain/service.py": 155,
         "backend/app/processing/ai/chat_service.py": 487,
@@ -1243,8 +1243,9 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
-        # stated grants, without writing them.
-        "backend/app/modules/catalog/maps/service_public.py": 1191,
+        # stated grants, without writing them. A public map's layer changes meet
+        # the same public-dataset check as publishing it.
+        "backend/app/modules/catalog/maps/service_public.py": 1213,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 654,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1256,13 +1257,14 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_diff.py": 562,
         # A layer write takes the map row, checks the version its caller read,
         # then takes the datasets it adds layers on or moves them from, before
-        # any layer row, refusing a move when a layer went during that wait.
-        "backend/app/modules/catalog/maps/service_layers.py": 445,
+        # any layer row, refusing a move when a layer went during that wait. A
+        # terrain binding is refused by the same dataset access check.
+        "backend/app/modules/catalog/maps/service_layers.py": 486,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
         # beyond the builder's rounding.
-        "backend/app/modules/catalog/maps/service_update.py": 496,
+        "backend/app/modules/catalog/maps/service_update.py": 494,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
         "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
@@ -1514,11 +1516,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # per-account preview slot every preview route holds.
     "backend/app/modules/auth/dependencies.py": 1130,
     # Map endpoints share response assembly, visibility and ownership checks,
-    # the map_author key's limits on the routes it may write, the image
-    # upload's recheck of its stamp and clearing of a stale legacy sibling, and
-    # the map version layer writes check and return, each passing the caller
-    # whose session decides whether the creator is named.
-    "backend/app/modules/catalog/maps/router.py": 1450,
+    # the map_author key's limits on the routes it may write, and the map
+    # version layer writes check and return, each passing the caller whose
+    # session decides whether the creator is named.
+    "backend/app/modules/catalog/maps/router.py": 1237,
     # Single and batch feature writes share the dataset guards, error mapping
     # and catalog refresh. Edits and deletes check optional row versions, and
     # creates handle idempotent repeats and dry runs.
@@ -2815,10 +2816,8 @@ def test_private_module_import_allowlist_is_current() -> None:
 # Platform defaults may delegate into processing through deferred imports.
 # These existing module-scope exceptions are shrink only.
 _PLATFORM_PROCESSING_IMPORT_BURNDOWN: dict[str, set[str]] = {
-    # Upload/config API composition: these platform routers queue ingest work and
-    # reuse the export Content-Disposition sanitizer. Resolvable by moving the
-    # routers under processing/ or crossing via a core port.
-    "config_ops/router.py": {"app.processing.export.service"},
+    # Upload API composition: this platform router queues ingest work. Resolvable
+    # by moving it under processing/ or crossing via a core port.
     "jobs/router.py": {
         "app.processing.ingest.schemas",
         "app.processing.ingest.service",

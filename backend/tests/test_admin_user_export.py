@@ -206,6 +206,7 @@ async def test_export_stream_failure_records_actual_emitted_rows_without_content
 
     import app.core.db as db_module
     import app.modules.admin.router as admin_router
+    import app.platform.audit as platform_audit
 
     secret_path = "/tmp/private/customer-secret.csv"
     actor_id = uuid.uuid4()
@@ -271,6 +272,7 @@ async def test_export_stream_failure_records_actual_emitted_rows_without_content
     monkeypatch.setattr(admin_router, "audit_emit", record_request)
     monkeypatch.setattr(admin_router, "audit_emit_durable", record_outcome)
     monkeypatch.setattr(admin_router, "tenant_job_context", record_tenant_context)
+    monkeypatch.setattr(platform_audit, "tenant_job_context", record_tenant_context)
 
     response = await admin_router.export_users_csv(
         SimpleNamespace(

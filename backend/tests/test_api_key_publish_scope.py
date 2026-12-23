@@ -1281,7 +1281,8 @@ def test_the_preview_image_refusal_is_rechecked_under_the_asset_lock():
     """A preview uploaded while the request waited is still not replaced."""
     import inspect
 
-    from app.modules.catalog.maps.router import store_map_image, upload_og_image
+    from app.modules.catalog.maps.router import upload_og_image
+    from app.modules.catalog.maps.service_images import store_map_image
 
     assert "store_map_image(" in inspect.getsource(upload_og_image)
     assert '"og_image",' in inspect.getsource(upload_og_image)
@@ -1686,7 +1687,8 @@ def test_the_thumbnail_refusal_is_rechecked_under_the_asset_lock():
     """A thumbnail uploaded while the request waited is still not replaced."""
     import inspect
 
-    from app.modules.catalog.maps.router import store_map_image, upload_thumbnail
+    from app.modules.catalog.maps.router import upload_thumbnail
+    from app.modules.catalog.maps.service_images import store_map_image
 
     assert "store_map_image(" in inspect.getsource(upload_thumbnail)
     assert '"thumbnail",' in inspect.getsource(upload_thumbnail)

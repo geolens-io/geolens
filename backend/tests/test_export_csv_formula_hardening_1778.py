@@ -219,7 +219,7 @@ def test_all_three_csv_writers_share_one_rule() -> None:
     from app.modules.admin import router as admin_router
     from app.modules.audit import router as audit_router
 
-    assert audit_router._safe_csv_cell is escape_csv_formula
+    assert audit_router.escape_csv_formula is escape_csv_formula
     assert admin_router.escape_csv_formula is escape_csv_formula
 
 

@@ -40,7 +40,7 @@ from app.modules.catalog.datasets.domain.models import (
 from app.modules.catalog.authorization import lock_dataset_rows_for_write
 from app.modules.catalog.datasets.domain.service import get_dataset
 from app.modules.catalog.maps import manifest_apply, service_crud
-from app.modules.catalog.maps._router_helpers import _readable_terrain
+from app.modules.catalog.maps.service_layers import _readable_terrain
 from app.modules.catalog.maps.models import Map, MapGroupGrant
 from app.modules.catalog.write_recheck import ACCOUNT_BUSY
 from app.modules.embed_tokens.models import EmbedToken

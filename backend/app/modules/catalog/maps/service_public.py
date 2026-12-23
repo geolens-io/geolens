@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from fastapi import HTTPException, status
 from sqlalchemy import (
     ColumnElement,
     Text,
@@ -117,6 +118,27 @@ async def validate_public_visibility(
     rows = (await session.execute(stmt)).all()
     readable = await readable_dataset_ids(session, {row[1] for row in rows}, reader)
     return [row[0] for row in rows if row[1] in readable]
+
+
+async def _reject_non_public_datasets(
+    db: AsyncSession, map_obj: Map, reader: Identity
+) -> None:
+    """Raise 400 when a public map has a non-public dataset ``reader`` can read.
+
+    Publishing runs the same check, but a map that is already public only
+    meets it again when its layers change.
+    """
+    if map_obj.visibility != "public":
+        return
+    non_public = await validate_public_visibility(db, map_obj.id, reader)
+    if non_public:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "A public map can't contain non-public datasets",
+                "datasets": ", ".join(non_public),
+            },
+        )
 
 
 async def _lost_readers(

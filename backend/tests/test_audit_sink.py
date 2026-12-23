@@ -44,6 +44,71 @@ def test_audit_sink_protocol_shape() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("action", "message"),
+    [
+        ("user.export", "Failed to persist user export stream outcome"),
+        ("audit.export", "Failed to persist audit export stream outcome"),
+    ],
+)
+async def test_stream_outcome_details_and_emit_failure(
+    action: str, message: str
+) -> None:
+    """The outcome row extends the export's base details; a failed emit is logged."""
+    from structlog.testing import capture_logs
+
+    from app.platform.audit import AuditEvent, logger, record_stream_outcome
+
+    event = AuditEvent(
+        user_id=uuid.uuid4(),
+        action=action,
+        resource_type="user",
+        resource_id=uuid.uuid4(),
+        details={"format": "csv"},
+        ip_address="127.0.0.1",
+    )
+    emitted: list[AuditEvent] = []
+
+    async def emit(outcome_event: AuditEvent) -> None:
+        emitted.append(outcome_event)
+
+    async def broken_emit(_event: AuditEvent) -> None:
+        raise RuntimeError("audit store down")
+
+    await record_stream_outcome(
+        event, "completed", 3, emit=emit, tenant_id=None, log=logger
+    )
+    await record_stream_outcome(
+        event, "failed", 1, emit=emit, tenant_id=None, log=logger
+    )
+    with capture_logs() as logs:
+        await record_stream_outcome(
+            event, "failed", 1, emit=broken_emit, tenant_id=None, log=logger
+        )
+
+    completed = {"format": "csv", "outcome": "completed", "selected_rows": 3}
+    failed = {
+        "format": "csv",
+        "outcome": "failed",
+        "selected_rows": 1,
+        "error_code": "stream_failed",
+    }
+    assert emitted == [
+        dataclasses.replace(event, details=completed),
+        dataclasses.replace(event, details=failed),
+    ]
+    assert logs == [
+        {
+            "event": message,
+            "log_level": "error",
+            "error_type": "RuntimeError",
+            "operation_id": str(event.resource_id),
+            "outcome": "failed",
+        }
+    ]
+
+
+@pytest.mark.anyio
 async def test_raising_sink_does_not_break_business_op(test_db_session, caplog) -> None:
     """A failed extension is logged and leaves the primary audit row intact."""
     from app.platform.audit import AuditEvent

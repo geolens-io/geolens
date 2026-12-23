@@ -134,7 +134,7 @@ def test_managed_storage_fails_closed_without_tenant_context(monkeypatch):
 
 def test_map_assets_use_physical_tenant_namespace(monkeypatch):
     from app.core.db.tenant_session import current_tenant_var
-    from app.modules.catalog.maps.router import _map_asset_storage_key
+    from app.modules.catalog.maps.service_images import _map_asset_storage_key
 
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
     token = current_tenant_var.set("tenant-a")
@@ -151,7 +151,7 @@ def test_map_assets_use_physical_tenant_namespace(monkeypatch):
 
 def test_map_assets_fail_closed_without_hosted_tenant(monkeypatch):
     from app.core.db.tenant_session import current_tenant_var
-    from app.modules.catalog.maps.router import _map_asset_storage_key
+    from app.modules.catalog.maps.service_images import _map_asset_storage_key
 
     monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
     token = current_tenant_var.set(None)
