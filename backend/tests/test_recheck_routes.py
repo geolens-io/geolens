@@ -384,16 +384,20 @@ async def test_an_embed_token_write_is_judged_after_it_waits_on_a_row_it_changes
     assert await _catalog() == before
 
 
+@pytest.mark.parametrize(
+    "route", ["create_embed_token_endpoint", "rotate_map_share_endpoint"]
+)
 async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
     client: AsyncClient,
     people: dict,  # noqa: F811
     stage: dict,
     monkeypatch: pytest.MonkeyPatch,
+    route: str,
 ) -> None:
     """Every embed token revocation advances one generation row, so a mint
     holds it only once it has nothing else to wait for."""
     admin_headers, admin_id = people["admin"]
-    method, url, body = _EMBED_WRITES["create_embed_token_endpoint"](stage)
+    method, url, body = _EMBED_WRITES[route](stage)
     # The test holds the account for as long as it looks at the generation.
     monkeypatch.setattr(write_recheck, "REQUEST_LOCK_TIMEOUT", "60s")
 
@@ -414,7 +418,7 @@ async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
             await holder.commit()
         response = await mint
 
-    assert response.status_code == 201, response.text
+    assert response.status_code in (200, 201), response.text
 
 
 async def _active_tokens(map_id: str) -> list:

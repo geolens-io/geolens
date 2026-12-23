@@ -14,6 +14,7 @@ from app.platform.cache.provider import get_cache
 from app.modules.auth.models import Role, UserRole
 from app.modules.catalog.maps.models import Map
 from app.modules.catalog.write_recheck import PUBLIC_VISIBILITY_DENIED
+from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.router import RESTRICTED_MAP_EMBED_REFUSED
 from app.modules.embed_tokens.service import (
     resolve_embed_scope_for_map,
@@ -222,6 +223,31 @@ async def test_a_rotation_is_refused_where_a_mint_is_and_leaves_its_token_alone(
     assert await validate_embed_token_access(
         minted.json()["raw_token"], dataset_id, test_db_session
     )
+
+
+async def test_a_token_revoked_by_a_group_share_is_not_found_by_a_rotation(
+    client: AsyncClient, admin_auth_header, test_db_session, editor
+):
+    map_id, _ = await _map_with_layer(
+        client, test_db_session, editor["headers"], editor["id"], "private"
+    )
+    minted = await _mint(client, map_id, editor["headers"])
+    assert minted.status_code == 201, minted.text
+    token_id = minted.json()["id"]
+    await _share_with_new_group(client, admin_auth_header, map_id, editor)
+
+    missing = await client.post(
+        f"/maps/{map_id}/embed-tokens/{token_id}/rotate/", headers=editor["headers"]
+    )
+
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"] == "Embed token not found"
+    stored = await test_db_session.execute(
+        select(EmbedToken.id, EmbedToken.is_active).where(
+            EmbedToken.map_id == uuid.UUID(map_id)
+        )
+    )
+    assert stored.all() == [(uuid.UUID(token_id), False)]
 
 
 async def test_a_token_stops_serving_once_its_map_is_restricted(

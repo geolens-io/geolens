@@ -349,6 +349,14 @@ async def rotate_embed_token_endpoint(
         )
     await check_map_ownership(map_obj, user, db)
 
+    # Before the audience is judged, so a stale or revoked token id gets the
+    # real 404. Read again under the map row, for one revoked meanwhile.
+    if await get_active_embed_token(db, token_id, map_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Embed token not found",
+        )
+
     await _hold_map_for_mint(db, map_obj, user)
     with mint_refusals():
         rotated = await rotate_embed_token(

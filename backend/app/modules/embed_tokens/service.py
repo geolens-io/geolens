@@ -456,7 +456,8 @@ class EmbedScopeNotVisibleError(Exception):
 
 @contextmanager
 def mint_refusals() -> Iterator[None]:
-    """Answer what the block's mint of an embed token raises as an HTTP refusal."""
+    """Answer what the block's mint of an embed token or share link raises as
+    an HTTP refusal."""
     try:
         yield
     except DomainLockNotEnforceableError as e:
