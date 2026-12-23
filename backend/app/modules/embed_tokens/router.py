@@ -12,6 +12,7 @@ carry different revocation semantics and audit categories.
 """
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,12 +35,13 @@ from app.modules.embed_tokens.schemas import (
 )
 from app.modules.embed_tokens.service import (
     DomainLockNotEnforceableError,
-    EmbedScopeNotVisibleError,
     assert_domain_lock_is_enforceable,
     create_embed_token,
     get_active_embed_token,
     list_embed_tokens,
+    mint_refusals,
     revoke_embed_token,
+    rotate_embed_token,
     update_embed_token,
 )
 from app.modules.catalog.maps.service import (
@@ -82,6 +84,23 @@ async def _refuse_embed_beyond_map_audience(
         await check_public_visibility_allowed(db, user, "public")
 
 
+async def _hold_map_for_mint(db: AsyncSession, map_obj: Any, user: Identity) -> None:
+    """Take the rows a mint for this map waits on, then refuse one its
+    audience forbids."""
+    # Before the scope read, so the token freezes the layers the map has now.
+    await lock_map_layers(db, map_obj.id)
+    # Waits out a change to the layers' datasets, so the scope leaves out a
+    # dataset deleted meanwhile.
+    await lock_layer_datasets(db, map_obj.id)
+    # The token row references its minter's account.
+    expect_caller_row(db, user)
+    # Read under the lock that sharing with groups and visibility changes also
+    # take, so a map going restricted can't gain a token after that revoked its
+    # others.
+    await db.refresh(map_obj, ["visibility"])
+    await _refuse_embed_beyond_map_audience(db, user, map_obj.visibility)
+
+
 # Trailing slash is canonical (in OpenAPI); the no-slash form is a hidden alias
 # because api/main.py sets redirect_slashes=False.
 @router.post(
@@ -121,27 +140,11 @@ async def create_embed_token_endpoint(
 
     # Refuse a lock this deployment can't enforce at mint time rather than
     # failing silently later.
-    try:
+    with mint_refusals():
         await assert_domain_lock_is_enforceable(db, request, body.allowed_origins)
-    except DomainLockNotEnforceableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(e),
-        )
 
-    # Before the scope read, so the token freezes the layers the map has now.
-    await lock_map_layers(db, map_id)
-    # Waits out a change to the layers' datasets, so the scope leaves out a
-    # dataset deleted meanwhile.
-    await lock_layer_datasets(db, map_id)
-    # The token row references its minter's account.
-    expect_caller_row(db, user)
-    # Read under the lock that sharing with groups and visibility changes also
-    # take, so a map going restricted can't gain a token after that revoked its
-    # others.
-    await db.refresh(map_obj, ["visibility"])
-    await _refuse_embed_beyond_map_audience(db, user, map_obj.visibility)
-    try:
+    await _hold_map_for_mint(db, map_obj, user)
+    with mint_refusals():
         token, raw_token = await create_embed_token(
             db,
             map_id,
@@ -149,29 +152,6 @@ async def create_embed_token_endpoint(
             expires_in_days=body.expires_in_days,
             name=body.name,
             allowed_origins=body.allowed_origins,
-        )
-    # The map's layers reach a dataset this caller can no longer see, so there
-    # is no scope they may freeze into an anonymous tile capability. Same 403
-    # shape as the maps router's sibling refusals, and distinct from the 400
-    # licensing refusal below so a client can tell the two apart.
-    except EmbedScopeNotVisibleError:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": (
-                    "Cannot create an embed token: map contains datasets you "
-                    "cannot access"
-                ),
-                # Deliberately empty (shape parity with siblings): naming
-                # the datasets here would disclose ids the caller was never
-                # told about.
-                "datasets": [],
-            },
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
         )
 
     await audit_emit(
@@ -340,3 +320,52 @@ async def revoke_embed_token_endpoint(
     await db.commit()
 
     return EmbedTokenResponse.model_validate(token)
+
+
+@router.post(
+    "/{token_id}/rotate/",
+    response_model=EmbedTokenCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Rotate an embed token",
+)
+async def rotate_embed_token_endpoint(
+    request: Request,
+    map_id: uuid.UUID,
+    token_id: uuid.UUID,
+    user: Identity = Depends(require_permission("edit_metadata")),
+    db: AsyncSession = Depends(get_db),
+) -> EmbedTokenCreatedResponse:
+    """Replace an active embed token with one that keeps its name and allowed origins.
+
+    The new token covers the map's current layers and lasts 30 days. The old
+    one stops working in the same transaction, and a refused rotation leaves it
+    as it was.
+    """
+    map_obj = await get_map(db, map_id)
+    if map_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Map not found",
+        )
+    await check_map_ownership(map_obj, user, db)
+
+    # Before the audience is judged, so a stale or revoked token id gets the
+    # real 404. Read again under the map row, for one revoked meanwhile.
+    if await get_active_embed_token(db, token_id, map_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Embed token not found",
+        )
+
+    await _hold_map_for_mint(db, map_obj, user)
+    with mint_refusals():
+        rotated = await rotate_embed_token(
+            db, request, map_id, user.id, token_id=token_id
+        )
+    if rotated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Embed token not found",
+        )
+    await db.commit()
+    return rotated

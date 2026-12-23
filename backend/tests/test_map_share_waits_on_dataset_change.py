@@ -356,7 +356,7 @@ async def test_a_map_made_internal_after_a_narrowing_keeps_the_hidden_layer(
     assert read.json()["layers"] == []
 
 
-@pytest.mark.parametrize("prior", [None, "expired", "revoked"])
+@pytest.mark.parametrize("prior", [None, "expired", "revoked", "linked"])
 async def test_an_embed_token_mint_waits_for_a_delete_and_leaves_its_dataset_out(
     client: AsyncClient,
     admin_auth_header: dict,
@@ -364,6 +364,8 @@ async def test_an_embed_token_mint_waits_for_a_delete_and_leaves_its_dataset_out
     children,
     prior: str | None,
 ):
+    """``linked`` mints by rotating the map's share link, which replaces the
+    embed token beside it."""
     owner, owner_id = await create_user(client, admin_auth_header, "editor")
     deleted, kept = [
         await create_dataset(
@@ -389,6 +391,10 @@ async def test_an_embed_token_mint_waits_for_a_delete_and_leaves_its_dataset_out
             )
         )
         await test_db_session.commit()
+    if prior == "linked":
+        shared = await client.post(f"/maps/{map_id}/share/", headers=owner)
+        assert shared.status_code == 200, shared.text
+        mint_url = f"/maps/{map_id}/share/rotate/"
 
     async with db_module.async_session() as holder:
         await _hold_dataset_change(holder, deleted, "deleted")
@@ -398,8 +404,9 @@ async def test_an_embed_token_mint_waits_for_a_delete_and_leaves_its_dataset_out
         await holder.commit()
         minted = await minting
 
-    assert minted.status_code == 201, minted.text
-    assert minted.json()["scoped_dataset_ids"] == [str(kept_id)]
+    assert minted.status_code == (200 if prior == "linked" else 201), minted.text
+    token = minted.json()["embed_token"] if prior == "linked" else minted.json()
+    assert token["scoped_dataset_ids"] == [str(kept_id)]
 
 
 @pytest.mark.parametrize(

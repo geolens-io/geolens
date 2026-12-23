@@ -20,6 +20,7 @@ import {
   nonPublicDatasetsFromError,
   createShareToken,
   revokeShareToken,
+  rotateShareToken,
   duplicateMap,
   fetchColumnValues,
   fetchColumnStats,
@@ -500,6 +501,18 @@ export function useRevokeShareToken() {
       qc.invalidateQueries({ queryKey: queryKeys.maps.all });
     },
     onError: () => { toast.error(i18n.t('builder:toasts.revokeFailed')); },
+  });
+}
+
+export function useRotateShareToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mapId: string) => rotateShareToken(mapId),
+    // Settled, not success: after a 404 or a lost answer the cached link is gone.
+    onSettled: (_data, _error, mapId) => {
+      qc.invalidateQueries({ queryKey: queryKeys.maps.shareToken(mapId) });
+      qc.invalidateQueries({ queryKey: queryKeys.maps.embedTokens(mapId) });
+    },
   });
 }
 

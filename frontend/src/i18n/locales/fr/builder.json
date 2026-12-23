@@ -659,7 +659,7 @@
     "revokeShareLink": "Révoquer le lien de partage",
     "restrictToDomains": "Restreindre aux domaines",
     "visibilityLabel": "Visibilité de la carte: {{status}}",
-    "embedTokenFailed": "Échec de la création du jeton d'intégration. La restriction de domaine peut ne pas être appliquée.",
+    "embedTokenFailed": "Échec de la création du jeton d'intégration.",
     "openShareLink": "Ouvrir dans un nouvel onglet",
     "summaryExpires": "Expire",
     "summaryNever": "Jamais",

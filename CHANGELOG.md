@@ -310,6 +310,14 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- In the map builder's share dialog, Regenerate on an embed token and Regenerate
+  link replace the tokens in one request, so a failure or a page reload no longer
+  loses the embed token's allowed domains, nor a domain another tab adds
+  meanwhile. On an all-public map, Regenerate link now replaces an unrestricted
+  embed token instead of only revoking it. The new routes return the raw tokens
+  they create and change nothing if they refuse: `POST /api/maps/{id}/share/rotate/`
+  and `POST /api/maps/{id}/embed-tokens/{token_id}/rotate/`.
+  (thanks @Nitjsefnie, #4692)
 - Newly built CSV exports, and newly built filtered exports in every format, go
   by the table's current columns, not the stored metadata, as GeoParquet already
   did. A filter on a column the table no longer has answers 400, and a filter on

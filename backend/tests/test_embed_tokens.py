@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select, text, update
+from starlette.requests import Request
 
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var
@@ -397,18 +398,24 @@ class TestEmbedScopeVisibility:
             json={"name": "After revocation"},
             headers=owner_header,
         )
-        # 403, matching the maps-router siblings this shape is copied from, and
-        # distinct from the 400 the licensing refusal on this same handler uses.
-        assert second.status_code == 403, second.text
-        detail = second.json()["detail"]
-        assert "cannot access" in detail["message"]
-        assert detail["datasets"] == []
-        # The refusal must not become the disclosure: GET /maps/{id} already
-        # drops layers this caller cannot see, so the id is not something they
-        # have been told.
-        assert str(dataset.id) not in second.text
+        rotated = await client.post(
+            f"/maps/{map_obj.id}/embed-tokens/{first.json()['id']}/rotate/",
+            headers=owner_header,
+        )
+        for refused in (second, rotated):
+            # 403, matching the maps-router siblings this shape is copied from,
+            # and distinct from the 400 the licensing refusal on the same
+            # handlers uses.
+            assert refused.status_code == 403, refused.text
+            detail = refused.json()["detail"]
+            assert "cannot access" in detail["message"]
+            assert detail["datasets"] == []
+            # The refusal must not become the disclosure: GET /maps/{id} already
+            # drops layers this caller cannot see, so the id is not something
+            # they have been told.
+            assert str(dataset.id) not in refused.text
 
-        # A refused mint changes nothing: the existing token is not revoked.
+        # A refused mint or rotation changes nothing: the existing token is not revoked.
         # The token still serves what its minter can read, and no longer the
         # dataset whose grant was revoked.
         assert (
@@ -1963,6 +1970,198 @@ class TestUpdateEmbedToken:
         )
         assert after.status_code == 403, after.text
         await _drain_embed_token_usage_bump_tasks()
+
+
+def _request_from(origin: str) -> Request:
+    return Request({"type": "http", "headers": [(b"origin", origin.encode())]})
+
+
+class TestRotateEmbedToken:
+    """POST .../rotate/ replaces an active token in one transaction."""
+
+    pytestmark = pytest.mark.usefixtures("enterprise_edition")
+
+    async def _map_with_token(
+        self, session, client: AsyncClient, headers: dict, **body
+    ) -> tuple[uuid.UUID, uuid.UUID, dict]:
+        """An admin's map with one layer and an embed token: the map's id, the
+        dataset's id and the token as created."""
+        user_id = await get_user_id(session, settings.geolens_admin_username)
+        dataset = await _create_private_dataset(session, created_by=user_id)
+        map_obj, _ = await _create_map_with_layer(
+            session, client, headers, dataset, created_by=user_id
+        )
+        created = await client.post(
+            f"/maps/{map_obj.id}/embed-tokens/", json=body, headers=headers
+        )
+        assert created.status_code == 201, created.text
+        return map_obj.id, dataset.id, created.json()
+
+    async def _stored(self, session, map_id: uuid.UUID) -> list:
+        """Each of the map's tokens as committed, oldest first."""
+        return (
+            await session.execute(
+                select(EmbedToken.id, EmbedToken.is_active, EmbedToken.allowed_origins)
+                .where(EmbedToken.map_id == map_id)
+                .order_by(EmbedToken.created_at)
+            )
+        ).all()
+
+    @pytest.mark.parametrize(
+        "origins", [None, ["https://a.example", "https://b.example"]]
+    )
+    async def test_the_replacement_keeps_the_name_and_origins(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        origins: list[str] | None,
+    ):
+        from app.modules.audit.models import AuditLog
+
+        map_id, dataset_id, old = await self._map_with_token(
+            test_db_session,
+            client,
+            admin_auth_header,
+            name="Partner site",
+            allowed_origins=origins,
+            expires_in_days=365,
+        )
+        request = _request_from("https://b.example")
+        assert await validate_embed_token_access(
+            old["raw_token"], dataset_id, test_db_session, request
+        )
+
+        before = datetime.now(timezone.utc)
+        resp = await client.post(
+            f"/maps/{map_id}/embed-tokens/{old['id']}/rotate/",
+            headers=admin_auth_header,
+        )
+
+        assert resp.status_code == 201, resp.text
+        new = resp.json()
+        assert new["id"] != old["id"]
+        assert new["name"] == "Partner site"
+        assert new["allowed_origins"] == origins
+        assert new["scoped_dataset_ids"] == [str(dataset_id)]
+        lifetime = datetime.fromisoformat(new["expires_at"]) - before
+        assert timedelta(days=29, hours=23) < lifetime < timedelta(days=30, hours=1)
+        assert await self._stored(test_db_session, map_id) == [
+            (uuid.UUID(old["id"]), False, origins),
+            (uuid.UUID(new["id"]), True, origins),
+        ]
+        assert not await validate_embed_token_access(
+            old["raw_token"], dataset_id, test_db_session, request
+        )
+        assert await validate_embed_token_access(
+            new["raw_token"], dataset_id, test_db_session, request
+        )
+        audited = (
+            await test_db_session.execute(
+                select(AuditLog.action, AuditLog.resource_id).where(
+                    AuditLog.resource_id.in_(
+                        [uuid.UUID(old["id"]), uuid.UUID(new["id"])]
+                    )
+                )
+            )
+        ).all()
+        assert sorted(audited) == sorted(
+            [
+                ("embed_token.create", uuid.UUID(old["id"])),
+                ("embed_token.revoke", uuid.UUID(old["id"])),
+                ("embed_token.create", uuid.UUID(new["id"])),
+            ]
+        )
+
+    async def test_an_expired_token_rotates_to_a_working_one(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        map_id, dataset_id, old = await self._map_with_token(
+            test_db_session,
+            client,
+            admin_auth_header,
+            allowed_origins=["https://a.example"],
+        )
+        await test_db_session.execute(
+            update(EmbedToken)
+            .where(EmbedToken.id == uuid.UUID(old["id"]))
+            .values(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+        )
+        await test_db_session.commit()
+
+        resp = await client.post(
+            f"/maps/{map_id}/embed-tokens/{old['id']}/rotate/",
+            headers=admin_auth_header,
+        )
+
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["allowed_origins"] == ["https://a.example"]
+        assert await validate_embed_token_access(
+            resp.json()["raw_token"],
+            dataset_id,
+            test_db_session,
+            _request_from("https://a.example"),
+        )
+
+    async def test_a_revoked_or_another_maps_token_is_not_found(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        """Neither mints a token, on the map asked for or the token's own."""
+        map_id, _, revoked = await self._map_with_token(
+            test_db_session, client, admin_auth_header
+        )
+        gone = await client.delete(
+            f"/maps/{map_id}/embed-tokens/{revoked['id']}/", headers=admin_auth_header
+        )
+        assert gone.status_code == 200, gone.text
+        other_map_id, _, elsewhere = await self._map_with_token(
+            test_db_session, client, admin_auth_header
+        )
+
+        for token in (revoked, elsewhere):
+            resp = await client.post(
+                f"/maps/{map_id}/embed-tokens/{token['id']}/rotate/",
+                headers=admin_auth_header,
+            )
+            assert resp.status_code == 404, resp.text
+            assert resp.json()["detail"] == "Embed token not found"
+
+        assert await self._stored(test_db_session, map_id) == [
+            (uuid.UUID(revoked["id"]), False, None)
+        ]
+        assert await self._stored(test_db_session, other_map_id) == [
+            (uuid.UUID(elsewhere["id"]), True, None)
+        ]
+
+    async def test_a_lock_the_edition_no_longer_allows_is_refused_not_dropped(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session
+    ):
+        from app.core.edition import init_edition
+
+        map_id, dataset_id, old = await self._map_with_token(
+            test_db_session,
+            client,
+            admin_auth_header,
+            allowed_origins=["https://a.example"],
+        )
+        init_edition([])
+
+        resp = await client.post(
+            f"/maps/{map_id}/embed-tokens/{old['id']}/rotate/",
+            headers=admin_auth_header,
+        )
+
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == ADVANCED_SHARING_ERROR
+        assert await self._stored(test_db_session, map_id) == [
+            (uuid.UUID(old["id"]), True, ["https://a.example"])
+        ]
+        assert await validate_embed_token_access(
+            old["raw_token"],
+            dataset_id,
+            test_db_session,
+            _request_from("https://a.example"),
+        )
 
 
 # ---------------------------------------------------------------------------

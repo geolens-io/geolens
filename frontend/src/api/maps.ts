@@ -15,6 +15,7 @@ import type {
   MapHistoryListResponse,
   SharedMapResponse,
   ShareTokenResponse,
+  ShareTokenRotatedResponse,
   MapGenerateRequest,
   ColumnValuesResponse,
   ColumnStatsResponse,
@@ -428,6 +429,11 @@ export async function createShareToken(
 
 export async function revokeShareToken(mapId: string): Promise<void> {
   await apiFetch(`/maps/${encodeURIComponent(mapId)}/share/`, { method: 'DELETE' });
+}
+
+/** Replaces the active share link and, if the map has one, its active embed token. */
+export async function rotateShareToken(mapId: string): Promise<ShareTokenRotatedResponse> {
+  return apiFetch<ShareTokenRotatedResponse>(`/maps/${encodeURIComponent(mapId)}/share/rotate/`, { method: 'POST' });
 }
 
 export async function updateShareTokenExpiration(

@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import type { ComponentProps } from 'react';
 import userEvent from '@testing-library/user-event';
-import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 // React only double-invokes an effect's setup/cleanup on mount when
 // StrictMode is the render root itself; the project's render() always
 // wraps a `wrapper` around it, which defeats that. Used bare below.
@@ -13,7 +13,7 @@ import { ShareDialog, generateEmbedCode, buildEmbedSrc } from '@/components/buil
 import {
   useCreateEmbedToken,
   useMapEmbedTokens,
-  useRevokeEmbedToken,
+  useRotateEmbedToken,
   useUpdateEmbedToken,
 } from '@/components/builder/hooks/use-embed-tokens';
 import { useEdition } from '@/hooks/use-edition';
@@ -24,6 +24,7 @@ import {
   useMapShareToken,
   usePublishMap,
   useRevokeShareToken,
+  useRotateShareToken,
   useUpdateShareToken,
   useLayersHiddenFromMapGroups,
 } from '@/hooks/use-maps';
@@ -69,6 +70,7 @@ vi.mock('@/hooks/use-maps', () => ({
   useMapAudienceBusy: vi.fn(() => false),
   useCreateShareToken: vi.fn(),
   useRevokeShareToken: vi.fn(),
+  useRotateShareToken: vi.fn(),
   useMapShareToken: vi.fn(),
   useUpdateShareToken: vi.fn(),
   useLayersHiddenFromMapGroups: vi.fn(),
@@ -87,7 +89,7 @@ vi.mock('@/components/builder/hooks/use-embed-tokens', () => ({
   useCreateEmbedToken: vi.fn(),
   useMapEmbedTokens: vi.fn(),
   useUpdateEmbedToken: vi.fn(),
-  useRevokeEmbedToken: vi.fn(),
+  useRotateEmbedToken: vi.fn(),
 }));
 
 const mockedUseTileConfig = vi.mocked(useTileConfig);
@@ -97,13 +99,14 @@ const mockedCheckMapVisibility = vi.mocked(checkMapVisibility);
 const mockedUsePublishMap = vi.mocked(usePublishMap);
 const mockedUseCreateShareToken = vi.mocked(useCreateShareToken);
 const mockedUseRevokeShareToken = vi.mocked(useRevokeShareToken);
+const mockedUseRotateShareToken = vi.mocked(useRotateShareToken);
 const mockedUseMapShareToken = vi.mocked(useMapShareToken);
 const mockedUseUpdateShareToken = vi.mocked(useUpdateShareToken);
 const mockedUseLayersHiddenFromMapGroups = vi.mocked(useLayersHiddenFromMapGroups);
 const mockedUseCreateEmbedToken = vi.mocked(useCreateEmbedToken);
 const mockedUseMapEmbedTokens = vi.mocked(useMapEmbedTokens);
 const mockedUseUpdateEmbedToken = vi.mocked(useUpdateEmbedToken);
-const mockedUseRevokeEmbedToken = vi.mocked(useRevokeEmbedToken);
+const mockedUseRotateEmbedToken = vi.mocked(useRotateEmbedToken);
 
 function mutationResult(mutateAsync = vi.fn()) {
   return {
@@ -120,6 +123,14 @@ function mutationResult(mutateAsync = vi.fn()) {
 const FUTURE_EMBED_EXPIRES_AT = new Date(
   Date.now() + 365 * 24 * 60 * 60 * 1000,
 ).toISOString();
+
+const ROTATED_LINK = {
+  token: 'rotated-share',
+  share_url: '/m/rotated-share',
+  expires_at: null,
+  is_active: true,
+  embed_token: { id: 'embed-2', raw_token: 'rotated-embed', expires_at: FUTURE_EMBED_EXPIRES_AT, is_active: true },
+};
 
 function setup({
   enterprise = false,
@@ -146,9 +157,7 @@ function setup({
   groupHiddenIds = [],
   hasDashboard = false,
   onOpenChange = vi.fn(),
-  refetchedOrigins,
-  refetchedExpiresAt,
-  refetchFails = false,
+  rotateSharePending = false,
 }: {
   enterprise?: boolean;
   hasShareToken?: boolean;
@@ -194,12 +203,8 @@ function setup({
   /** Whether the saved map has a dashboard. */
   hasDashboard?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** The active token's origins when the dialog reads the list again, as if another tab changed them. */
-  refetchedOrigins?: string[];
-  /** The active token's expiry when the dialog reads the list again. */
-  refetchedExpiresAt?: string;
-  /** Reading the token list again fails. */
-  refetchFails?: boolean;
+  /** A share link rotation is running. */
+  rotateSharePending?: boolean;
 } = {}) {
   const createShareToken = vi.fn().mockResolvedValue({
     token: 'share-token',
@@ -207,6 +212,9 @@ function setup({
     expires_at: null,
     is_active: true,
   });
+  const revokeShareToken = vi.fn();
+  const rotateShareToken = vi.fn().mockResolvedValue(ROTATED_LINK);
+  const rotateEmbedToken = vi.fn().mockResolvedValue(ROTATED_LINK.embed_token);
   let embedTokenCreated = false;
   const createEmbedToken = createEmbedTokenFn ?? vi.fn().mockImplementation(async () => {
     embedTokenCreated = true;
@@ -244,14 +252,15 @@ function setup({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mockedUsePublishMap.mockReturnValue(mutationResult(publishMapFn as any));
   mockedUseCreateShareToken.mockReturnValue(mutationResult(createShareToken));
-  mockedUseRevokeShareToken.mockReturnValue(mutationResult());
+  mockedUseRevokeShareToken.mockReturnValue(mutationResult(revokeShareToken));
+  mockedUseRotateShareToken.mockReturnValue({ mutateAsync: rotateShareToken, isPending: rotateSharePending } as never);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mockedUseUpdateShareToken.mockReturnValue(mutationResult(updateShareTokenFn as any));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mockedUseCreateEmbedToken.mockReturnValue(mutationResult(createEmbedToken as any));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mockedUseUpdateEmbedToken.mockReturnValue(mutationResult(updateEmbedTokenFn as any));
-  mockedUseRevokeEmbedToken.mockReturnValue(mutationResult());
+  mockedUseRotateEmbedToken.mockReturnValue(mutationResult(rotateEmbedToken));
   mockedUseMapShareToken.mockReturnValue({
     data: hasShareToken
       ? {
@@ -275,24 +284,7 @@ function setup({
     use_count: 0,
     created_at: '2026-05-01T00:00:00Z',
   });
-  const withRefetch = <T extends { data?: { tokens: ReturnType<typeof embedTokenRow>[]; total: number } }>(result: T) => ({
-    ...result,
-    refetch: async () => {
-      if (refetchFails) throw new Error('list failed');
-      if ((!refetchedOrigins && !refetchedExpiresAt) || !result.data) return { data: result.data };
-      return {
-        data: {
-          ...result.data,
-          tokens: result.data.tokens.map((token) => ({
-            ...token,
-            allowed_origins: refetchedOrigins ?? token.allowed_origins,
-            expires_at: refetchedExpiresAt ?? token.expires_at,
-          })),
-        },
-      };
-    },
-  });
-  mockedUseMapEmbedTokens.mockImplementation(((id?: string) => withRefetch(embedTokensFor(id))) as never);
+  mockedUseMapEmbedTokens.mockImplementation(embedTokensFor as never);
   function embedTokensFor(id?: string) {
     // Mirrors the real query, which fetches nothing without a map id.
     if (gateEmbedTokens && !id) return { data: undefined, isLoading: false, isError: false };
@@ -357,7 +349,7 @@ function setup({
     ? renderUnderStrictMode(<StrictMode>{dialog}</StrictMode>)
     : render(dialog);
 
-  return { createShareToken, createEmbedToken: createEmbedToken as ReturnType<typeof vi.fn>, updateEmbedTokenFn, updateShareTokenFn, publishMapFn, rerender };
+  return { createShareToken, revokeShareToken, rotateShareToken, rotateEmbedToken, createEmbedToken: createEmbedToken as ReturnType<typeof vi.fn>, updateEmbedTokenFn, updateShareTokenFn, publishMapFn, rerender };
 }
 
 describe('ShareDialog edition gates', () => {
@@ -1418,10 +1410,13 @@ describe('P2-01 explicit create-embed-token for public-only embeds', () => {
       vi.fn().mockResolvedValue({ token: 'share-token', share_url: '/m/share-token', expires_at: null, is_active: true }),
     ));
     mockedUseRevokeShareToken.mockReturnValue(mutationResult());
+    mockedUseRotateShareToken.mockReturnValue(mutationResult(
+      vi.fn().mockResolvedValue({ ...ROTATED_LINK, embed_token: null }),
+    ));
     mockedUseUpdateShareToken.mockReturnValue(mutationResult());
     mockedUseCreateEmbedToken.mockReturnValue(mutationResult(createEmbedToken));
     mockedUseUpdateEmbedToken.mockReturnValue(mutationResult());
-    mockedUseRevokeEmbedToken.mockReturnValue(mutationResult());
+    mockedUseRotateEmbedToken.mockReturnValue(mutationResult());
     // Share token exists (so rawShareToken hint present), but there are NO embed tokens.
     mockedUseMapShareToken.mockReturnValue({
       data: { token: 'share-token', share_url: 'http://test/m/share-token', expires_at: null, is_active: true },
@@ -1432,7 +1427,6 @@ describe('P2-01 explicit create-embed-token for public-only embeds', () => {
       data: { tokens: [], total: 0 },
       isLoading: false,
       isError: false,
-      refetch: async () => ({ data: { tokens: [], total: 0 } }),
     } as never);
     mockedCheckMapVisibility.mockResolvedValue({ has_non_public: false, non_public_datasets: [] });
 
@@ -1452,378 +1446,108 @@ describe('P2-01 explicit create-embed-token for public-only embeds', () => {
   });
 });
 
-describe('a replacement embed token keeps the domains of the one it replaces', () => {
+describe('Regenerate replaces tokens in one request', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('Regenerate mints the new embed token with the old token\'s allowed origins', async () => {
+  const embedCode = () => (screen.getByRole('textbox') as HTMLTextAreaElement).value;
+
+  it('Regenerate link shows both raw tokens of the answer', async () => {
     const user = userEvent.setup();
-    const { createEmbedToken } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-
-    await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
-  });
-
-  it('Regenerate link recreates a domain-locked embed token on an all-public map', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: false,
-      allowedOrigins: ['https://allowed.example'],
-    });
+    const { rotateShareToken, revokeShareToken, createShareToken, createEmbedToken } = setup({ hasNonPublic: true });
 
     await user.click(screen.getByRole('button', { name: /regenerate link/i }));
 
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
-  });
-
-  it('Regenerate link revokes nothing when the embed token list cannot be read again', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, createShareToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: true,
-      refetchFails: true,
-    });
-    const revokeShareToken = vi.fn().mockResolvedValue(undefined);
-    mockedUseRevokeShareToken.mockReturnValue(mutationResult(revokeShareToken));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(toast.success).mock.calls).toEqual([['Share link created']]));
+    expect(rotateShareToken.mock.calls).toEqual([['map-1']]);
     expect(revokeShareToken).not.toHaveBeenCalled();
     expect(createShareToken).not.toHaveBeenCalled();
     expect(createEmbedToken).not.toHaveBeenCalled();
+    expect(embedCode()).toContain('/m/rotated-share?');
+    expect(embedCode()).toContain('et=rotated-embed');
   });
 
-  it('Regenerate revokes nothing when the embed token list cannot be read again', async () => {
+  it('Regenerate shows the raw token of the answer', async () => {
     const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      refetchFails: true,
-    });
-    const revokeEmbedToken = vi.fn().mockResolvedValue({});
-    mockedUseRevokeEmbedToken.mockReturnValue(mutationResult(revokeEmbedToken));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
+    const { rotateEmbedToken, createEmbedToken } = setup({ hasShareToken: false, forceActiveEmbedToken: true });
 
     await user.click(screen.getByRole('button', { name: /generate share link/i }));
     await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
 
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-    expect(revokeEmbedToken).not.toHaveBeenCalled();
+    await waitFor(() => expect(vi.mocked(toast.success).mock.calls).toEqual([['Embed token regenerated']]));
+    expect(rotateEmbedToken.mock.calls).toEqual([[{ mapId: 'map-1', tokenId: 'embed-1' }]]);
     expect(createEmbedToken).not.toHaveBeenCalled();
+    expect(embedCode()).toContain('/m/share-token?');
+    expect(embedCode()).toContain('et=rotated-embed');
   });
 
-  it('Regenerate says it failed, and revokes and creates nothing, when the list read again has no active token', async () => {
+  it('Regenerate link says once that it failed, and works on a second try', async () => {
     const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    const revokeEmbedToken = vi.fn().mockResolvedValue({});
-    mockedUseRevokeEmbedToken.mockReturnValue(mutationResult(revokeEmbedToken));
-    // Another tab revoked the token after this one loaded the list.
-    const loaded = mockedUseMapEmbedTokens.getMockImplementation();
-    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => ({
-      ...(loaded as (...a: unknown[]) => object)(...args),
-      refetch: async () => ({ data: { tokens: [], total: 0 } }),
-    })) as never);
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
+    const { rotateShareToken, createShareToken, createEmbedToken } = setup({ hasNonPublic: true });
+    rotateShareToken.mockRejectedValueOnce(new Error('network'));
 
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
+    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
 
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalledWith('Failed to create embed token.'));
-    expect(revokeEmbedToken).not.toHaveBeenCalled();
+    await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([['Failed to generate share link']]));
+    expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
+    expect(createShareToken).not.toHaveBeenCalled();
     expect(createEmbedToken).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+
+    await waitFor(() => expect(embedCode()).toContain('et=rotated-embed'));
+    expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
   });
 
-  it('Regenerate uses domains another tab added after the list loaded', async () => {
+  it('Regenerate says once that it failed, and works on a second try', async () => {
     const user = userEvent.setup();
-    const { createEmbedToken } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      allowedOrigins: [],
-      refetchedOrigins: ['https://added-elsewhere.example'],
-    });
+    const { rotateEmbedToken, createEmbedToken } = setup({ hasShareToken: false, forceActiveEmbedToken: true });
+    rotateEmbedToken.mockRejectedValueOnce(new Error('network'));
 
     await user.click(screen.getByRole('button', { name: /generate share link/i }));
     await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
 
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://added-elsewhere.example'],
-      });
-    });
-  });
-
-  it('Regenerate link uses domains another tab added after the list loaded', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: false,
-      allowedOrigins: [],
-      refetchedOrigins: ['https://added-elsewhere.example'],
-    });
-
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://added-elsewhere.example'],
-      });
-    });
-  });
-
-  it('Regenerate link keeps the lock of a token the browser clock already thinks expired', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: false,
-      allowedOrigins: ['https://allowed.example'],
-      refetchedExpiresAt: new Date(Date.now() - 60_000).toISOString(),
-    });
-
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
-  });
-
-  /** From the revoke on, the server lists no share link and no embed token; the revoke's own answer is lost. */
-  function revokeCommitsButAnswerIsLost(mocked: typeof mockedUseRevokeShareToken | typeof mockedUseRevokeEmbedToken, keepShareLink: boolean) {
-    let revoked = false;
-    mocked.mockReturnValue(mutationResult(vi.fn().mockImplementation(async () => {
-      revoked = true;
-      throw new Error('connection reset');
-    })));
-    if (!keepShareLink) {
-      const listed = mockedUseMapShareToken(undefined);
-      mockedUseMapShareToken.mockImplementation((() =>
-        revoked ? { data: null, isLoading: false, isError: false } : listed
-      ) as never);
-    }
-    const tokens = mockedUseMapEmbedTokens.getMockImplementation();
-    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => {
-      if (!revoked) return (tokens as (...a: unknown[]) => unknown)(...args);
-      const empty = { tokens: [], total: 0 };
-      return { data: empty, isLoading: false, isError: false, refetch: async () => ({ data: empty }) };
-    }) as never);
-  }
-
-  it('a retry after a share-link revoke whose answer was lost still locks the new embed token', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: false,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    revokeCommitsButAnswerIsLost(mockedUseRevokeShareToken, false);
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /generate share link/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
-  });
-
-  it('a retry after an embed-token revoke whose answer was lost still locks the new embed token', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    revokeCommitsButAnswerIsLost(mockedUseRevokeEmbedToken, true);
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /create embed token/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
-  });
-
-  /** The active token's domains are the given ones from the next read of the list on. */
-  function domainsNowRead(origins: string[]) {
-    const loaded = mockedUseMapEmbedTokens.getMockImplementation();
-    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => {
-      const result = (loaded as (...a: unknown[]) => { data?: { tokens: { allowed_origins?: string[] }[]; total: number } })(...args);
-      const data = result.data && {
-        ...result.data,
-        tokens: result.data.tokens.map((token) => ({ ...token, allowed_origins: origins })),
-      };
-      return { ...result, data, refetch: async () => ({ data }) };
-    }) as never);
-  }
-
-  it('Regenerate after a revoke that never committed uses the domains the owner left on the token', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: false,
-      forceActiveEmbedToken: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    const revokeEmbedToken = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue({});
-    mockedUseRevokeEmbedToken.mockReturnValue(mutationResult(revokeEmbedToken));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-
-    // The owner removes every domain from the token, which is still active.
-    domainsNowRead([]);
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
-
-    await waitFor(() => expect(createEmbedToken).toHaveBeenCalledTimes(1));
-    expect(createEmbedToken.mock.calls[0][0].allowedOrigins).toBeUndefined();
-  });
-
-  it('Regenerate link after a revoke that never committed uses the domains the owner left on the token', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    const revokeShareToken = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue(undefined);
-    mockedUseRevokeShareToken.mockReturnValue(mutationResult(revokeShareToken));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-
-    domainsNowRead([]);
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-
-    await waitFor(() => expect(createEmbedToken).toHaveBeenCalledTimes(1));
-    expect(createEmbedToken.mock.calls[0][0].allowedOrigins).toBeUndefined();
-  });
-
-  it('leaving public after a failed rotation ends its domain lock', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, createShareToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: true,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    let revoked = false;
-    mockedUseRevokeShareToken.mockReturnValue(mutationResult(vi.fn().mockImplementation(async () => { revoked = true; })));
-    const listed = mockedUseMapShareToken(undefined);
-    mockedUseMapShareToken.mockImplementation((() =>
-      revoked ? { data: null, isLoading: false, isError: false } : listed
-    ) as never);
-    const tokens = mockedUseMapEmbedTokens.getMockImplementation();
-    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => {
-      if (!revoked) return (tokens as (...a: unknown[]) => unknown)(...args);
-      const empty = { tokens: [], total: 0 };
-      return { data: empty, isLoading: false, isError: false, refetch: async () => ({ data: empty }) };
-    }) as never);
-    createShareToken.mockRejectedValueOnce(new Error('network'));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
-
-    await user.click(screen.getByRole('radio', { name: /only you/i }));
-    await user.click(await screen.findByRole('button', { name: /stop public sharing/i }));
-    await waitFor(() => expect(vi.mocked(toast.success)).toHaveBeenCalled());
-    await user.click(await screen.findByRole('button', { name: /generate share link/i }));
-
-    await waitFor(() => expect(createEmbedToken).toHaveBeenCalledTimes(1));
-    expect(createEmbedToken.mock.calls[0][0].allowedOrigins).toBeUndefined();
-  });
-
-  it('a retry after Regenerate link failed past the revoke still locks the new embed token', async () => {
-    const user = userEvent.setup();
-    const { createEmbedToken, createShareToken, rerender } = setup({
-      enterprise: true,
-      hasShareToken: true,
-      hasNonPublic: false,
-      allowedOrigins: ['https://allowed.example'],
-    });
-    // The revoke commits: from then on the server lists no share link and no embed token.
-    let revoked = false;
-    mockedUseRevokeShareToken.mockReturnValue(mutationResult(vi.fn().mockImplementation(async () => { revoked = true; })));
-    const listed = mockedUseMapShareToken(undefined);
-    mockedUseMapShareToken.mockImplementation((() =>
-      revoked ? { data: null, isLoading: false, isError: false } : listed
-    ) as never);
-    const tokens = mockedUseMapEmbedTokens.getMockImplementation();
-    mockedUseMapEmbedTokens.mockImplementation(((...args: unknown[]) => {
-      if (!revoked) return (tokens as (...a: unknown[]) => unknown)(...args);
-      const empty = { tokens: [], total: 0 };
-      return { data: empty, isLoading: false, isError: false, refetch: async () => ({ data: empty }) };
-    }) as never);
-    createShareToken.mockRejectedValueOnce(new Error('network'));
-    rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
-
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
-    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled());
+    await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([['Failed to create embed token.']]));
+    expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
     expect(createEmbedToken).not.toHaveBeenCalled();
-    // The share-token query refetches after the revoke.
+    expect(embedCode()).not.toContain('et=');
+
+    await user.click(screen.getByRole('button', { name: /^regenerate$/i }));
+
+    await waitFor(() => expect(embedCode()).toContain('et=rotated-embed'));
+    expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
+  });
+
+  it('Regenerate link creates an embed token for a non-public layer when the map had none to replace', async () => {
+    const user = userEvent.setup();
+    // The cached list still names a token, as after another tab revoked it.
+    const { rotateShareToken, createEmbedToken } = setup({ hasNonPublic: true });
+    rotateShareToken.mockResolvedValueOnce({ ...ROTATED_LINK, embed_token: null });
+
+    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+
+    await waitFor(() => expect(embedCode()).toContain('et=raw-token'));
+    expect(embedCode()).toContain('/m/rotated-share?');
+    expect(createEmbedToken.mock.calls).toEqual([[{ mapId: 'map-1' }]]);
+    expect(vi.mocked(toast.success).mock.calls).toEqual([['Share link created']]);
+  });
+
+  it('disables each button while its request runs', async () => {
+    const user = userEvent.setup();
+    const { rerender } = setup({ hasShareToken: false, forceActiveEmbedToken: true });
+    await user.click(screen.getByRole('button', { name: /generate share link/i }));
+    expect(await screen.findByRole('button', { name: /^regenerate$/i })).toBeEnabled();
+    mockedUseRotateEmbedToken.mockReturnValue({ mutateAsync: vi.fn(), isPending: true } as never);
     rerender(<ShareDialog key="map-1" mapId="map-1" visibility="public" open onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /^regenerate$/i })).toBeDisabled();
+    cleanup();
 
-    await user.click(await screen.findByRole('button', { name: /generate share link/i }));
-
-    await waitFor(() => {
-      expect(createEmbedToken).toHaveBeenCalledWith({
-        mapId: 'map-1',
-        allowedOrigins: ['https://allowed.example'],
-      });
-    });
+    setup();
+    expect(screen.getByRole('button', { name: /regenerate link/i })).toBeEnabled();
+    cleanup();
+    setup({ rotateSharePending: true });
+    expect(screen.getByRole('button', { name: /regenerate link/i })).toBeDisabled();
   });
 });
 

@@ -1344,7 +1344,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_import.py": 604,
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 190,
-    "backend/app/modules/catalog/maps/router_sharing.py": 513,
+    "backend/app/modules/catalog/maps/router_sharing.py": 581,
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     "backend/app/modules/admin/router_operations.py": 348,
@@ -1405,7 +1405,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Map requests and responses share visibility rules. Full saves can name
     # the readable layers on which the client based its changes, and the
     # creator fields say when an anonymous caller gets null.
-    "backend/app/modules/catalog/maps/schemas.py": 1676,
+    "backend/app/modules/catalog/maps/schemas.py": 1686,
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
@@ -1547,7 +1547,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/export/artifact_cache.py": 602,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
-    "backend/app/modules/embed_tokens/service.py": 1239,
+    "backend/app/modules/embed_tokens/service.py": 1336,
     # Feature reads/writes share schema typing, safe SQL and geometry/metadata
     # invariants; temporal writes reuse the validated filter parsers, batch
     # inserts reuse the single-insert validation, batch deletes the prior-envelope

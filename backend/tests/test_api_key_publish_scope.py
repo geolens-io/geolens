@@ -97,6 +97,8 @@ _REFUSED_ROUTES: dict[tuple[str, str], str] = {
             ("POST", "/maps/{map_id}/embed-tokens/"),
             ("PATCH", "/maps/{map_id}/embed-tokens/{token_id}"),
             ("PATCH", "/maps/{map_id}/embed-tokens/{token_id}/"),
+            ("POST", "/maps/{map_id}/embed-tokens/{token_id}/rotate"),
+            ("POST", "/maps/{map_id}/embed-tokens/{token_id}/rotate/"),
             ("POST", "/datasets/{dataset_id}/api-keys"),
         ],
         "mints or changes a credential",
@@ -119,6 +121,13 @@ _REFUSED_ROUTES: dict[tuple[str, str], str] = {
         "PATCH",
         "/maps/{map_id}/share/",
     ): "changes a share link's expiry, which can end it",
+    **dict.fromkeys(
+        [
+            ("POST", "/maps/{map_id}/share/rotate"),
+            ("POST", "/maps/{map_id}/share/rotate/"),
+        ],
+        "ends a live share link and the map's embed token",
+    ),
     **dict.fromkeys(
         [
             ("POST", "/records/{record_id}/contacts"),
