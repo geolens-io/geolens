@@ -795,7 +795,6 @@ async def test_the_coordinate_decision_reads_the_requests_schema():
         _dataset(),
         xy=True,
         format=ExportFormat.csv,
-        where=None,
         schema="tenant_a",
     )
     assert with_xy is False
