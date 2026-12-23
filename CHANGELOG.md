@@ -265,6 +265,8 @@ and releases use semantic versioning.
   `geolens login` refuses to replace the file. Before, invalid TOML was read as
   no config (exit 2 or 3, and `login` replaced it), most other cases ended in a
   traceback, and a non-string `username` was ignored.
+- Opening a public page while signed out no longer checks an earlier
+  analysis job for a new thumbnail. The check resumes after sign-in.
 - Network errors such as an undecodable body or too many redirects exit 4
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
