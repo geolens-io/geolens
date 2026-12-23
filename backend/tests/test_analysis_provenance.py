@@ -670,6 +670,35 @@ class TestDerivedFromParamsVisibility:
             "join_fields hangs off join_dataset_id)."
         )
 
+    def test_provenance_within_drops_every_dataset_id_param(self):
+        """Every stored id param, outside what is kept, goes with its dependents.
+
+        A row added to _DATASET_ID_PARAMS that the helper didn't apply, or a
+        stored id param with no row, would leave an id or its fields behind.
+        """
+        from app.modules.catalog.authorization import (
+            _DATASET_ID_PARAMS,
+            provenance_within,
+        )
+        from app.processing.analysis.provenance import PARAM_KEYS
+
+        source, outside = str(uuid.uuid4()), str(uuid.uuid4())
+        stored_ids = {k for k in PARAM_KEYS if k.endswith("_dataset_id")}
+        for id_param in sorted(stored_ids | set(_DATASET_ID_PARAMS)):
+            dependents = _DATASET_ID_PARAMS.get(id_param, ())
+            params = {id_param: outside, "other": 1}
+            params |= {dependent: "describes it" for dependent in dependents}
+            derived = {"dataset_id": source, "operation": "op", "params": params}
+
+            kept, dropped = provenance_within(derived, lambda v: v == source)
+
+            assert dropped, id_param
+            assert kept == {**derived, "params": {"other": 1}}, id_param
+            assert derived["params"] == params, "the input was changed"
+        assert provenance_within(
+            {"dataset_id": outside, "params": {}}, lambda v: v == source
+        ) == (None, True)
+
 
 class TestStacDerivedFromLink:
     """The STAC half.

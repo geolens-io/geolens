@@ -1479,6 +1479,12 @@ export type AttributeMetadataResponse = {
      */
     is_nullable?: boolean | null;
     /**
+     * Attribute Version
+     *
+     * Opaque version for conditional edits and resets. Null for removed fields.
+     */
+    attribute_version?: string | null;
+    /**
      * Is Current
      *
      * False if column was removed in a later version
@@ -3339,7 +3345,7 @@ export type ColumnPreview = {
 /**
  * ColumnReferencesResponse
  *
- * How many saved maps reference a column in their layer config.
+ * A preview of the column and the saved maps that reference it.
  */
 export type ColumnReferencesResponse = {
     /**
@@ -3348,6 +3354,12 @@ export type ColumnReferencesResponse = {
      * Distinct saved maps whose styles/filters/labels/popups reference this column
      */
     map_count: number;
+    /**
+     * Column Version
+     *
+     * Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.
+     */
+    column_version?: string | null;
 };
 
 /**
@@ -5117,10 +5129,6 @@ export type DatasetResponse = {
      */
     retention?: DatasetRetention | null;
     /**
-     * Inactive setting awaiting owner or admin review.
-     */
-    paused_retention?: DatasetRetention | null;
-    /**
      * Original Srid
      *
      * EPSG SRID of the uploaded source file
@@ -5345,12 +5353,6 @@ export type DatasetResponse = {
      */
     language?: string | null;
     /**
-     * Links
-     *
-     * Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
-     */
-    links?: Array<OgcLink> | null;
-    /**
      * Metadata Warnings
      *
      * Advisory warnings produced by a metadata update — e.g. a visibility or status change exposing keywords inherited from an analysis source the new audience cannot open. Only ever set on the PATCH response; the change has already applied.
@@ -5372,6 +5374,16 @@ export type DatasetResponse = {
      * The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.
      */
     groups?: Array<GroupRef> | null;
+    /**
+     * Inactive setting awaiting owner or admin review.
+     */
+    paused_retention?: DatasetRetention | null;
+    /**
+     * Links
+     *
+     * Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
+     */
+    links?: Array<OgcLink> | null;
 };
 
 /**
@@ -5398,10 +5410,6 @@ export type DatasetRetention = {
 export type DatasetRetentionResponse = {
     retention: DatasetRetention | null;
     /**
-     * Binding Token
-     */
-    binding_token?: string | null;
-    /**
      * Rows Past Cutoff
      *
      * On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -5413,6 +5421,10 @@ export type DatasetRetentionResponse = {
      * Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.
      */
     cutoff?: string | null;
+    /**
+     * Binding Token
+     */
+    binding_token?: string | null;
 };
 
 /**
@@ -5478,6 +5490,12 @@ export type DatasetRowsResponse = {
      * Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.
      */
     table_id?: string | null;
+    /**
+     * Feature Versions
+     *
+     * With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.
+     */
+    feature_versions?: Array<string | null> | null;
 };
 
 /**
@@ -6487,6 +6505,12 @@ export type FeatureBatchDelete = {
      * Ids of the features to delete, at most 1000. If any does not exist, none is deleted.
      */
     gids: Array<number>;
+    /**
+     * Expected Feature Versions
+     *
+     * One feature version per gid, in the same order. A mismatch refuses the entire delete.
+     */
+    expected_feature_versions?: Array<string> | null;
 };
 
 /**
@@ -10901,12 +10925,6 @@ export type OgcCollectionMetadata = {
      */
     description?: string | null;
     /**
-     * License
-     *
-     * The dataset's license, as its catalog record gives it.
-     */
-    license?: string | null;
-    /**
      * Extent
      *
      * Spatial and temporal extent (OGC API Features extent object).
@@ -10932,6 +10950,12 @@ export type OgcCollectionMetadata = {
      * Collection navigation links (self, items, queryables, etc.).
      */
     links: Array<OgcLink>;
+    /**
+     * License
+     *
+     * The dataset's license, as its catalog record gives it.
+     */
+    license?: string | null;
 };
 
 /**
@@ -11280,12 +11304,6 @@ export type OgcRecordProperties = {
      */
     source_health?: string;
     /**
-     * Attention Reasons
-     *
-     * Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
-     */
-    attention_reasons?: Array<'source_missing' | 'source_inaccessible' | 'source_overdue' | 'refresh_failed' | 'refresh_blocked'> | null;
-    /**
      * Last Checked At
      *
      * Last time GeoLens contacted the origin, whether the attempt succeeded or failed.
@@ -11370,6 +11388,12 @@ export type OgcRecordProperties = {
      * Raster:Bands
      */
     'raster:bands'?: Array<OgcRasterBand> | null;
+    /**
+     * Attention Reasons
+     *
+     * Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
+     */
+    attention_reasons?: Array<'source_missing' | 'source_inaccessible' | 'source_overdue' | 'refresh_failed' | 'refresh_blocked'> | null;
 };
 
 /**
@@ -12685,6 +12709,50 @@ export type RenameColumnRequest = {
      * New column name (lowercase identifier).
      */
     new_name: string;
+};
+
+/**
+ * ReportEntry
+ */
+export type ReportEntry = {
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Id
+     */
+    id: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Field
+     */
+    field: string | null;
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Count
+     */
+    count: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * ReportObject
+ *
+ * ``report.json``: what the export left out or changed, and why.
+ */
+export type ReportObject = {
+    /**
+     * Entries
+     */
+    entries: Array<ReportEntry>;
+    [key: string]: unknown;
 };
 
 /**
@@ -17074,6 +17142,202 @@ export type VrtStatusResponse = {
 };
 
 /**
+ * WorkspaceExportCounts
+ */
+export type WorkspaceExportCounts = {
+    /**
+     * Datasets
+     */
+    datasets: number;
+    /**
+     * Maps
+     */
+    maps: number;
+    /**
+     * Stories
+     */
+    stories: number;
+    /**
+     * Files
+     */
+    files: number;
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Owned By Others
+     */
+    owned_by_others: number;
+    /**
+     * Private To Others
+     */
+    private_to_others: number;
+};
+
+/**
+ * WorkspaceExportError
+ */
+export type WorkspaceExportError = {
+    /**
+     * Code
+     */
+    code: string | null;
+    /**
+     * Message
+     */
+    message: string | null;
+};
+
+/**
+ * WorkspaceExportEstimate
+ */
+export type WorkspaceExportEstimate = {
+    estimate: WorkspaceExportCounts;
+};
+
+/**
+ * WorkspaceExportJob
+ */
+export type WorkspaceExportJob = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Progress
+     */
+    progress: number | null;
+    /**
+     * Current Step
+     */
+    current_step: string | null;
+};
+
+/**
+ * WorkspaceExportRefusal
+ */
+export type WorkspaceExportRefusal = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Retry At
+     */
+    retry_at: string | null;
+};
+
+/**
+ * WorkspaceExportResult
+ */
+export type WorkspaceExportResult = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued' | 'running' | 'ready' | 'failed' | 'cancelled' | 'refused' | 'expired';
+};
+
+/**
+ * WorkspaceExportStarted
+ */
+export type WorkspaceExportStarted = {
+    estimate: WorkspaceExportCounts;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued';
+    /**
+     * Job Id
+     */
+    job_id: string;
+};
+
+/**
+ * WorkspaceExportStatus
+ */
+export type WorkspaceExportStatus = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued' | 'running' | 'ready' | 'failed' | 'cancelled' | 'refused' | 'expired';
+    /**
+     * Requested By
+     */
+    requested_by: string | null;
+    /**
+     * Selection
+     */
+    selection: Array<string> | null;
+    /**
+     * Include Originals
+     */
+    include_originals: boolean;
+    /**
+     * Requested At
+     */
+    requested_at: string;
+    /**
+     * Started At
+     */
+    started_at: string | null;
+    /**
+     * Finished At
+     */
+    finished_at: string | null;
+    /**
+     * Failed At
+     */
+    failed_at: string | null;
+    /**
+     * Downloaded At
+     *
+     * Time the server first accepted a file or byte range (HTTP 200 or 206). Recorded before sending bytes, even if delivery later fails.
+     */
+    downloaded_at: string | null;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+    job: WorkspaceExportJob | null;
+    error: WorkspaceExportError | null;
+    refusal: WorkspaceExportRefusal | null;
+    report: ReportObject | null;
+    /**
+     * Files
+     */
+    files: number;
+    /**
+     * Manifest Position
+     */
+    manifest_position: number | null;
+    /**
+     * Package Id
+     */
+    package_id: string | null;
+};
+
+/**
  * ZmDroppedDetail
  *
  * How many source features had Z or M values that the copy doesn't keep.
@@ -19496,6 +19760,303 @@ export type ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses = {
 };
 
 export type ResetUserPasswordAdminUsersUserIdResetPasswordPostResponse = ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses[keyof ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses];
+
+export type StartExportAdminWorkspaceExportsPostData = {
+    /**
+     * WorkspaceExportRequest
+     */
+    body?: {
+        /**
+         * Selection
+         */
+        selection?: Array<string> | null;
+        /**
+         * Include Originals
+         */
+        include_originals?: boolean;
+        /**
+         * Dry Run
+         */
+        dry_run?: boolean;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/workspace/exports';
+};
+
+export type StartExportAdminWorkspaceExportsPostErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * An export is queued or running (detail.code is workspace_export_active). When known, detail.export_id identifies that export.
+     */
+    409: ProblemDetail;
+    /**
+     * The request body exceeds 1 MiB.
+     */
+    413: ProblemDetail;
+    /**
+     * Invalid body (detail.code is workspace_body_invalid) or unknown selection (workspace_selection_unknown). For an unknown selection, detail.ids lists the missing IDs.
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * The database or job queue is unavailable. A queue failure sets detail.code to queue_unavailable.
+     */
+    503: ProblemDetail;
+};
+
+export type StartExportAdminWorkspaceExportsPostError = StartExportAdminWorkspaceExportsPostErrors[keyof StartExportAdminWorkspaceExportsPostErrors];
+
+export type StartExportAdminWorkspaceExportsPostResponses = {
+    /**
+     * Dry run estimate
+     */
+    200: WorkspaceExportEstimate;
+    /**
+     * Export queued
+     */
+    202: WorkspaceExportStarted;
+};
+
+export type StartExportAdminWorkspaceExportsPostResponse = StartExportAdminWorkspaceExportsPostResponses[keyof StartExportAdminWorkspaceExportsPostResponses];
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}';
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Cancellation failed. See detail.status for the current state.
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Storage could not delete all the files. Retry the request.
+     */
+    502: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteError = DeleteExportAdminWorkspaceExportsExportIdDeleteErrors[keyof DeleteExportAdminWorkspaceExportsExportIdDeleteErrors];
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: WorkspaceExportResult;
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteResponse = DeleteExportAdminWorkspaceExportsExportIdDeleteResponses[keyof DeleteExportAdminWorkspaceExportsExportIdDeleteResponses];
+
+export type GetExportAdminWorkspaceExportsExportIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}';
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetError = GetExportAdminWorkspaceExportsExportIdGetErrors[keyof GetExportAdminWorkspaceExportsExportIdGetErrors];
+
+export type GetExportAdminWorkspaceExportsExportIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WorkspaceExportStatus;
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetResponse = GetExportAdminWorkspaceExportsExportIdGetResponses[keyof GetExportAdminWorkspaceExportsExportIdGetResponses];
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetData = {
+    body?: never;
+    headers?: {
+        Range?: string;
+        'If-Range'?: string;
+        'If-Match'?: string;
+        'If-None-Match'?: string;
+    };
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+        /**
+         * Position
+         */
+        position: number;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}/files/{position}';
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * The export is not ready. See detail.status for its state.
+     */
+    409: ProblemDetail;
+    /**
+     * Run the export again. The export expired (detail.code is workspace_export_expired) or a file or its download metadata is missing (workspace_file_gone).
+     */
+    410: ProblemDetail;
+    /**
+     * Precondition failed — the caller's If-Match no longer matches the current representation
+     */
+    412: ProblemDetail;
+    /**
+     * Invalid or unsatisfiable byte range.
+     */
+    416: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Storage could not read the file.
+     */
+    502: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetError = DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors[keyof DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors];
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses = {
+    /**
+     * Complete file
+     */
+    200: Blob | File;
+    /**
+     * Requested byte range
+     */
+    206: Blob | File;
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponse = DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses[keyof DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses];
 
 export type AiAvailabilityEndpointAiAvailabilityGetData = {
     body?: never;
@@ -24315,7 +24876,14 @@ export type UpdateAttributeEndpointDatasetsDatasetIdAttributesAttributeIdPatchDa
          */
         attribute_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Attribute Version
+         *
+         * The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.
+         */
+        expected_attribute_version?: string | null;
+    };
     url: '/datasets/{dataset_id}/attributes/{attribute_id}/';
 };
 
@@ -24381,7 +24949,14 @@ export type ResetAttributeEndpointDatasetsDatasetIdAttributesAttributeIdResetPos
          */
         attribute_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Attribute Version
+         *
+         * The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.
+         */
+        expected_attribute_version?: string | null;
+    };
     url: '/datasets/{dataset_id}/attributes/{attribute_id}/reset/';
 };
 
@@ -25721,6 +26296,12 @@ export type DeleteSingleFeatureDatasetsDatasetIdFeaturesGidDeleteData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -25832,7 +26413,7 @@ export type GetSingleFeatureDatasetsDatasetIdFeaturesGidGetResponses = {
     /**
      * GeoJSONFeature
      *
-     * A GeoJSON Feature, plus the id of the table it was read from.
+     * A single feature and, for editors, its version.
      */
     200: {
         /**
@@ -25886,6 +26467,12 @@ export type GetSingleFeatureDatasetsDatasetIdFeaturesGidGetResponses = {
          * Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.
          */
         table_id?: string | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -25910,6 +26497,12 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -25959,7 +26552,7 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchResponses = {
     /**
      * GeoJSONFeature
      *
-     * A written GeoJSON Feature, plus the dataset's committed tile version.
+     * A saved edit with its new feature version.
      */
     200: {
         /**
@@ -26019,6 +26612,12 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchResponses = {
          * The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
          */
         tile_cache_version?: number | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -26043,6 +26642,12 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -26092,7 +26697,7 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutResponses = {
     /**
      * GeoJSONFeature
      *
-     * A written GeoJSON Feature, plus the dataset's committed tile version.
+     * A saved edit with its new feature version.
      */
     200: {
         /**
@@ -26152,6 +26757,12 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutResponses = {
          * The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
          */
         tile_cache_version?: number | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -27744,6 +28355,12 @@ export type GetDatasetRowsEndpointDatasetsDatasetIdRowsGetData = {
          * Also return `bboxes`, each row's bounding box in EPSG:4326.
          */
         with_bbox?: boolean;
+        /**
+         * With Feature Versions
+         *
+         * Include feature versions for an editor's conditional writes.
+         */
+        with_feature_versions?: boolean;
     };
     url: '/datasets/{dataset_id}/rows/';
 };
@@ -30022,7 +30639,14 @@ export type DropColumnEndpointLayersDatasetIdColumnsColumnNameDeleteData = {
          */
         column_name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Column Version
+         *
+         * The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.
+         */
+        expected_column_version?: string;
+    };
     url: '/layers/{dataset_id}/columns/{column_name}';
 };
 

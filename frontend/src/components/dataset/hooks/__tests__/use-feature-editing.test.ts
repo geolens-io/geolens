@@ -286,7 +286,7 @@ describe('useFeatureEditing — post-mutation cleanup skipped after a stale iden
   });
 
   it('handleSaveEdit skips cleanup when the identity changed while the update was in flight', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const update = deferred<unknown>();
     updateMutateAsync.mockReturnValueOnce(update.promise);
 
@@ -316,7 +316,7 @@ describe('useFeatureEditing — post-mutation cleanup skipped after a stale iden
   });
 
   it('handleSaveEdit skips cleanup when another dataset is opened while the update is in flight', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const update = deferred<unknown>();
     updateMutateAsync.mockReturnValueOnce(update.promise);
 
@@ -357,6 +357,7 @@ describe('useFeatureEditing — post-mutation cleanup skipped after a stale iden
       { gid: 7, tdId: 'td-7', properties: {} },
       useDrawingStore.getState().sessionEpoch,
     );
+    useDrawingStore.getState().setEditDirty(true);
     const update = deferred<unknown>();
     updateMutateAsync.mockReturnValueOnce(update.promise);
 
@@ -390,7 +391,7 @@ describe('useFeatureEditing — post-mutation cleanup skipped after a stale iden
   });
 
   it('handleSaveEdit still cleans up normally when the identity has not changed', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const removeFeatures = vi.fn();
     const getSnapshotFeature = vi.fn(() => ({
       type: 'Feature' as const,
@@ -460,7 +461,7 @@ describe('useFeatureEditing — undo history reset on settle, not on finish (fix
   });
 
   it('handleSaveEdit resets the undo history once the update settles normally', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const resetHistory = vi.fn();
     const getSnapshotFeature = vi.fn(() => ({
       type: 'Feature' as const,
@@ -478,7 +479,7 @@ describe('useFeatureEditing — undo history reset on settle, not on finish (fix
   });
 
   it('handleSaveEdit does NOT reset the undo history when cleanup is skipped for a stale identity', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const update = deferred<unknown>();
     updateMutateAsync.mockReturnValueOnce(update.promise);
     const resetHistory = vi.fn();
@@ -582,6 +583,27 @@ describe('useFeatureEditing — handleHistoryBaseline clears isEditDirty (fix ro
 
   beforeEach(() => {
     useDrawingStore.setState(baseAuth, true);
+  });
+
+  it.each(['untouched', 'undone'])('keeps an %s selection without writing or reloading tiles', async (state) => {
+    const sf = { gid: 7, tdId: 'td-7', properties: {} };
+    useDrawingStore.setState({ selectedFeature: sf });
+    const point: Feature = { type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: {} };
+    const setTiles = vi.fn();
+    const { result } = renderEditing(makeMapWithVectorSource(setTiles), { getSnapshotFeature: () => point });
+    updateMutateAsync.mockClear();
+    if (state === 'undone') {
+      act(() => {
+        result.current.handleEditFinish(sf.tdId, { ...point, geometry: { type: 'Point', coordinates: [1, 1] } });
+        result.current.handleHistoryBaseline();
+      });
+    }
+    await act(async () => {
+      await result.current.handleSaveEdit();
+    });
+    expect(updateMutateAsync).not.toHaveBeenCalled();
+    expect(setTiles).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature).toBe(sf);
   });
 
   it('clears isEditDirty when the undo ring reports it reached baseline', () => {
@@ -919,7 +941,7 @@ describe('useFeatureEditing — stale-failure feedback suppressed (fix #1761 rev
   });
 
   it('handleSaveEdit (geometry update) suppresses the error toast when the identity changed before the request rejected', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const update = deferred<unknown>();
     updateMutateAsync.mockReturnValueOnce(update.promise);
 
@@ -944,7 +966,7 @@ describe('useFeatureEditing — stale-failure feedback suppressed (fix #1761 rev
   });
 
   it('handleSaveEdit (geometry update) still reports a real failure when the identity has not changed', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     updateMutateAsync.mockRejectedValueOnce(new Error('boom'));
     const getSnapshotFeature = vi.fn(() => ({
       type: 'Feature' as const,
@@ -959,6 +981,13 @@ describe('useFeatureEditing — stale-failure feedback suppressed (fix #1761 rev
     });
 
     expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(useDrawingStore.getState().isEditDirty).toBe(true);
+    updateMutateAsync.mockResolvedValueOnce({});
+    await act(async () => {
+      await result.current.handleSaveEdit();
+    });
+    expect(updateMutateAsync).toHaveBeenCalledTimes(2);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
   });
 
   it('handleDeleteFeature (delete) suppresses the error toast when the identity changed before the request rejected', async () => {
@@ -1140,6 +1169,7 @@ describe('useFeatureEditing — mutation entry points refuse a session for a dif
 
   it('handleSaveEdit refuses a geometry update for a different dataset\'s selection', async () => {
     adoptOtherDatasetSelection();
+    useDrawingStore.getState().setEditDirty(true);
     const getSnapshotFeature = vi.fn(() => ({
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [0, 0] },
@@ -1600,10 +1630,10 @@ describe('useFeatureEditing — dataset replaced since the edit began', () => {
     vi.mocked(getFeature).mockImplementation(actual.getFeature);
     updateMutateAsync.mockReset();
     updateMutateAsync.mockImplementation((v) =>
-      actual.updateFeature(v.datasetId, v.gid, v.geometry, v.properties, v.tableId),
+      actual.updateFeature(v.datasetId, v.gid, v.geometry, v.properties, v.tableId, v.featureVersion),
     );
     deleteMutateAsync.mockReset();
-    deleteMutateAsync.mockImplementation((v) => actual.deleteFeature(v.datasetId, v.gid, v.tableId));
+    deleteMutateAsync.mockImplementation((v) => actual.deleteFeature(v.datasetId, v.gid, v.tableId, v.featureVersion));
     createMutateAsync.mockReset();
     createMutateAsync.mockImplementation((v) =>
       actual.createFeature(v.datasetId, v.geometry, v.properties, v.idempotencyKey, v.attempt),
@@ -1618,9 +1648,126 @@ describe('useFeatureEditing — dataset replaced since the edit began', () => {
 
   const EDITS = [
     ['attribute edit', (r: ReturnType<typeof useFeatureEditing>) => r.handleEditAttributeSubmit({ name: 'mine' }), 'PATCH'],
-    ['geometry edit', (r: ReturnType<typeof useFeatureEditing>) => r.handleSaveEdit(), 'PATCH'],
+    ['geometry edit', (r: ReturnType<typeof useFeatureEditing>) => {
+      useDrawingStore.getState().setEditDirty(true);
+      return r.handleSaveEdit();
+    }, 'PATCH'],
     ['delete', (r: ReturnType<typeof useFeatureEditing>) => r.handleDeleteFeature(), 'DELETE'],
   ] as const;
+
+  it.each(EDITS)('%s keeps its original version and draft on a concurrent edit', async (_name, save, method) => {
+    const fetchMock = respondWith(
+      reply(200, { ...OPENED, feature_version: 'original+1' }),
+      reply(409, { detail: { code: 'feature_changed', message: 'conflict' } }),
+    );
+    const map = makeEditableMap(vi.fn());
+    const { result } = renderEditing(map, {
+      addFeatures: () => [{ id: 'td-1', valid: true }],
+      getSnapshotFeature: () => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [2, 2] }, properties: {} }),
+    });
+
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      await save(result.current);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sent(fetchMock, 1)).toEqual({
+      url: expect.stringContaining('/features/99?table_id=111&expected_feature_version=original%2B1'),
+      method,
+    });
+    expect(toast.error).toHaveBeenCalledWith('map.featureChanged');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature).toMatchObject({
+      gid: 99, properties: OPENED.properties, featureVersion: 'original+1',
+    });
+
+    await act(async () => {
+      for (const [, retry] of EDITS) await retry(result.current);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockResolvedValueOnce(reply(200, { ...OPENED, feature_version: 'new' }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await act(async () => {
+      result.current.performDeselect();
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      await result.current.handleDeleteFeature();
+    });
+    expect(sent(fetchMock, 3).url).toContain('expected_feature_version=new');
+  });
+
+  it('does not start a map edit for an explicit null version', async () => {
+    const fetchMock = respondWith(reply(200, { ...OPENED, feature_version: null }));
+    const map = makeEditableMap(vi.fn());
+    const { result } = renderEditing(map, { addFeatures: () => [{ id: 'td-1', valid: true }] });
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      await result.current.handleDeleteFeature();
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+    expect(map.setFilter).not.toHaveBeenCalled();
+  });
+
+  it('blocks further writes if the successful update can no longer identify one row', async () => {
+    const fetchMock = respondWith(
+      reply(200, { ...OPENED, feature_version: 'original' }),
+      reply(200, { ...OPENED, feature_version: null }),
+    );
+    const map = makeEditableMap(vi.fn());
+    const { result } = renderEditing(map, { addFeatures: () => [{ id: 'td-1', valid: true }] });
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      await result.current.handleEditAttributeSubmit({ name: 'mine' });
+      await result.current.handleDeleteFeature();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
+
+  it('never retries a conflicted create as an unconditional update on a null version', async () => {
+    const fetchMock = respondWith(reply(409, {
+      detail: { code: 'feature_changed', feature: { ...OPENED, feature_version: null } },
+    }));
+    const sketch = { type: 'Point' as const, coordinates: [0, 0] };
+    const { result } = renderEditing(makeMapWithVectorSource(vi.fn()));
+    await act(async () => {
+      await result.current.saveAndRefresh(sketch, { name: 'draft' });
+      await result.current.saveAndRefresh(sketch, { name: 'draft' });
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('uses its own successful attribute version on the next write to the selection', async () => {
+    const fetchMock = respondWith(
+      reply(200, { ...OPENED, feature_version: 'first' }),
+      reply(200, { ...OPENED, properties: { name: 'mine' }, feature_version: 'second' }),
+      new Response(null, { status: 204 }),
+    );
+    const map = makeEditableMap(vi.fn());
+    const { result } = renderEditing(map, { addFeatures: () => [{ id: 'td-1', valid: true }] });
+
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      await result.current.handleEditAttributeSubmit({ name: 'mine' });
+      await result.current.handleDeleteFeature();
+    });
+
+    expect(sent(fetchMock, 1).url).toContain('expected_feature_version=first');
+    expect(sent(fetchMock, 2).url).toContain('expected_feature_version=second');
+  });
+
+  it('does not open an editor for a rounded tile id', async () => {
+    const map = makeEditableMap(vi.fn());
+    vi.mocked(map.queryRenderedFeatures).mockReturnValue([{ id: 2 ** 53 }] as ReturnType<typeof map.queryRenderedFeatures>);
+    const { result } = renderEditing(map);
+
+    await act(async () => result.current.selectFeatureFromMap(map, FAKE_POINT));
+
+    expect(getFeature).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
 
   it.each(EDITS)('%s: begun before a replacement, it sends its table_id, writes nothing and closes', async (_name, save, method) => {
     const fetchMock = respondWith(reply(200, OPENED), reply(409, REPLACED_BODY));
@@ -1675,6 +1822,29 @@ describe('useFeatureEditing — dataset replaced since the edit began', () => {
     expect(outcomes[1]).toEqual({ saved: false, refused: true });
     expect(toast.error).toHaveBeenCalledWith('map.featureSavedThenRemoved');
     expect(setTiles.mock.calls.at(-1)?.[0][0]).toMatch(/cb=61$/);
+  });
+
+  it.each([
+    { code: 'feature_changed' },
+    { code: 'feature_changed', feature: { ...OPENED, feature_version: 'second' } },
+  ])('stops retrying a keyed sketch after the guarded update returns %j', async (detail) => {
+    const fetchMock = respondWith(
+      reply(409, { detail: { code: 'feature_changed', feature: { ...OPENED, feature_version: 'first' } } }),
+      reply(409, { detail }),
+    );
+    const sketch = { type: 'Point' as const, coordinates: [0, 0] };
+    const { result } = renderEditing(makeMapWithVectorSource(vi.fn()));
+
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        expect(await result.current.saveAndRefresh(sketch, { name: 'draft' })).toEqual({ saved: false, refused: true });
+      });
+    }
+
+    expect(sent(fetchMock, 1).url).toContain('expected_feature_version=first');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.hasCreateConflict(sketch)).toBe(true);
+    expect(toast.error).toHaveBeenCalledWith('map.featureChanged');
   });
 
   it('the save after a create refused as changed sends that feature table_id, and a replacement starts the sketch over', async () => {
@@ -1735,7 +1905,7 @@ describe('useFeatureEditing — tile reload carries the mutation response tile_c
   });
 
   it('handleSaveEdit (geometry update) sends the response tile_cache_version as the tile _v', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     updateMutateAsync.mockResolvedValueOnce({ id: 7, tile_cache_version: 43 });
     const getSnapshotFeature = vi.fn(() => ({
       type: 'Feature' as const,

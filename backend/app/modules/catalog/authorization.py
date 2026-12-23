@@ -314,6 +314,36 @@ async def visible_derived_from(
 # this constant, never a byte of it.
 _REDACTED_SUMMARY = "Derived from another dataset."
 
+# Public for code that copies provenance out of the catalog, such as a
+# workspace export, where "may see" means "is in the package".
+REDACTED_SUMMARY = _REDACTED_SUMMARY
+
+
+def provenance_within(
+    derived_from: Any, kept: Callable[[Any], bool]
+) -> tuple[Any, bool]:
+    """``derived_from`` without the dataset ids ``kept`` refuses, and whether
+    anything went. Pure: ``kept`` decides, this applies the drop rule.
+
+    A refused source drops all of it. A refused id in ``_DATASET_ID_PARAMS``
+    drops with the params that describe its dataset. Never changes its input.
+    """
+    if not isinstance(derived_from, dict):
+        return derived_from, False
+    if not kept(derived_from.get("dataset_id")):
+        return None, True
+    params = derived_from.get("params")
+    if not isinstance(params, dict):
+        return derived_from, False
+    left = dict(params)
+    for id_param, dependent_params in _DATASET_ID_PARAMS.items():
+        if left.get(id_param) is not None and not kept(left[id_param]):
+            for key in (id_param, *dependent_params):
+                left.pop(key, None)
+    if left == params:
+        return derived_from, False
+    return {**derived_from, "params": left}, True
+
 
 def _provenance_dataset_ids(derived_from: dict) -> list[uuid.UUID | None]:
     """The datasets a lineage sentence can name, in the order it names them.

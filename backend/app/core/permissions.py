@@ -2,13 +2,6 @@
 
 from __future__ import annotations
 
-# Off until a package can be exported and imported end to end. While it is off
-# the routes aren't mounted and no worker takes transfer jobs, so the
-# capability does nothing. A saved or imported matrix may already grant it to
-# ``admin``, the only role the matrix accepts it for, and a permission
-# extension may grant it to anyone.
-WORKSPACE_TRANSFER_ENABLED: bool = False
-
 UPLOAD = "upload"
 CREATE_LAYERS = "create_layers"
 EXPORT = "export"
@@ -33,6 +26,7 @@ ALL_CAPABILITIES: list[str] = [
     MANAGE_USERS,
     MANAGE_SETTINGS,
     MANAGE_TENANTS,
+    TRANSFER_WORKSPACE,
 ]
 
 DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
@@ -46,6 +40,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_USERS: False,
         MANAGE_SETTINGS: False,
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: False,
     },
     "editor": {
         UPLOAD: True,
@@ -57,6 +52,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_USERS: False,
         MANAGE_SETTINGS: False,
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: False,
     },
     "admin": {
         UPLOAD: True,
@@ -69,5 +65,6 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_SETTINGS: True,
         # Fleet-superadmin only, never a per-tenant admin (IDOR risk).
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: True,
     },
 }

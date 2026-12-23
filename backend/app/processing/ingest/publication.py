@@ -70,6 +70,7 @@ from app.processing.ingest.publish_followups import (
     run_publish_followups,
 )
 from app.processing.ingest.tasks_common import (
+    _current_tenant_role,
     _current_tenant_schema,
     cleanup_step,
 )
@@ -584,6 +585,18 @@ async def _publish(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
         if verdict.verify is not None:
             verdict = await verdict.verify(session, dataset)
 
+        keeps_relation = getattr(strategy, "keeps_relation", False)
+        if attempt.staging_table and (not verdict.publish or keeps_relation):
+            # The staged reader grant must not survive a verdict that leaves
+            # the live table in place. The digest cursor can keep the table
+            # open until commit, and final cleanup runs in another transaction.
+            table = _qualified(attempt.staging_table)
+            reader = _current_tenant_role()
+            await session.execute(
+                # codeql[py/sql-injection]
+                text(f"REVOKE SELECT ON {table} FROM {reader}")
+            )
+
         if not verdict.publish:
             await _take_catalog_rows(session, strategy, dataset)
             landed = await _fail(
@@ -621,7 +634,7 @@ async def _publish(strategy: ReplacementStrategy, attempt: _Attempt) -> bool:
         # The flag describes the relation being replaced. A strategy that
         # publishes the relation it already served keeps it, and one whose
         # relation can be a view stores its own check's verdict.
-        if not getattr(strategy, "keeps_relation", False):
+        if not keeps_relation:
             await store_feature_id_issue(session, dataset, None)
         published = await strategy.write(session, dataset)
         if published.tiles_changed:

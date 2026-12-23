@@ -12,6 +12,7 @@ from app.modules.catalog.collections.models import DatasetVersion
 from app.platform.refresh.models import DatasetRefreshRun
 from tests.factories import get_user_id
 from tests.test_previous_version_2590 import _cleanup, _replace, _seed
+from tests.test_publication_settlement import _check_discarded_copy_before_cleanup
 from tests.test_refresh_gate_1269 import _runs_ordered
 from tests.test_service_reupload_3d import (
     _FLAT_WELLS,
@@ -86,7 +87,8 @@ async def test_a_refresh_of_unchanged_data_publishes_no_version(
     before = await _state(test_db_session, dataset_id)
     await _forget_last_writer(test_db_session, dataset_id)
 
-    await _refresh(client, admin_auth_header, monkeypatch, dataset_id, _FLAT_WELLS)
+    async with _check_discarded_copy_before_cleanup():
+        await _refresh(client, admin_auth_header, monkeypatch, dataset_id, _FLAT_WELLS)
 
     [run] = await _runs_ordered(test_db_session, dataset_id)
     assert run.status == "succeeded", run.verification

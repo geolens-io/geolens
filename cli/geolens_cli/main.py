@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
+from urllib.parse import urlsplit
 
 import typer
 from keyring.errors import KeyringError
@@ -41,6 +42,7 @@ from . import publish as _publish
 from . import refresh as _refresh
 from . import replace as _replace
 from . import scan as _scan
+from . import workspace_export as _workspace_export
 from ._sdk_helpers import (
     EXIT_AUTH,
     EXIT_BLOCKED,
@@ -70,6 +72,7 @@ admin_app = typer.Typer(no_args_is_help=True, help="Administration commands")
 app.add_typer(admin_app, name="admin")
 admin_users_app = typer.Typer(no_args_is_help=True, help="GeoLens user commands")
 admin_app.add_typer(admin_users_app, name="users")
+app.add_typer(_workspace_export.app, name="workspace")
 
 
 @dataclass
@@ -939,6 +942,60 @@ def _read_secret_from_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
+def _verify_credential(
+    output: _output.Formatter, instance: str, **credential: str
+) -> None:
+    """Exit non-zero unless ``/auth/me`` on ``instance`` accepts ``credential``.
+
+    ``credential`` is one ``make_client()`` keyword (``bearer_token=`` or
+    ``api_key=``). The check uses a client holding only that credential and
+    plain ``call_sdk()``: a refresh-retry would spend the stored login's
+    refresh token on a credential that may be about to be rejected.
+
+    An instance URL the HTTP client refuses (a mistyped IP address, say) is
+    reported on ``output`` and exits ``EXIT_USAGE`` without a request. So is a
+    proxy environment variable it refuses, which raises ``httpx.InvalidURL`` or
+    ``ValueError``.
+
+    A reply GeoLens would not send (from a mistyped URL: an HTML page, JSON of
+    another shape, or a redirect to a location httpx cannot parse) is reported
+    on ``output`` and exits ``EXIT_NETWORK``, like any other undecodable reply.
+    Any other answer but success names only the credential type and the status,
+    never text from the reply, which can repeat the credential; it exits as
+    ``unwrap()`` would: ``EXIT_AUTH`` for 401 or 403, ``EXIT_SERVER`` for 5xx,
+    ``EXIT_GENERIC`` otherwise.
+    """
+    import httpx  # lazy — only for exception types
+    from geolens.api.auth import me_auth_me_get
+
+    fetch_me = me_auth_me_get.sync_detailed
+    try:
+        client = make_client(instance, **credential).client
+    except (httpx.InvalidURL, ValueError):
+        output.error("Invalid instance URL or proxy environment variable")
+        raise typer.Exit(EXIT_USAGE) from None
+    # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
+    try:
+        resp = call_sdk(fetch_me, client=client)
+    except (httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError):
+        # No URL in the message: its path or query can hold a credential.
+        output.error(
+            "Network error: the server did not answer the credential check like a "
+            "GeoLens server. Check the instance URL."
+        )
+        raise typer.Exit(EXIT_NETWORK) from None
+    status = int(resp.status_code)
+    if status == 200:
+        return
+    # Not unwrap(): it prints the server's detail and tells the user to run login.
+    kind = "bearer token" if "bearer_token" in credential else "API key"
+    if status in (401, 403):
+        output.error(f"The server rejected this {kind} ({status}).")
+        raise typer.Exit(EXIT_AUTH)
+    output.error(f"The server could not verify this {kind} ({status}).")
+    raise typer.Exit(EXIT_SERVER if 500 <= status <= 599 else EXIT_GENERIC)
+
+
 @app.command()
 def login(
     ctx: typer.Context,
@@ -967,6 +1024,18 @@ def login(
         bool,
         typer.Option("--no-keyring", help="Use credentials.toml instead of OS keyring"),
     ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify",
+            help=(
+                "Check a --token or --api-key credential with the server's /auth/me "
+                "before storing it. Without it the credential is stored without "
+                "contacting the server. A dataset-scoped API key can't call "
+                "/auth/me, so store it without --verify."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Log in to a GeoLens instance and store credentials.
 
@@ -990,7 +1059,11 @@ def login(
     try:
         instance = _config.normalize_instance_url(instance_url)
     except ValueError as exc:
-        state.output.error(str(exc))
+        # With --verify, no URL in the message: its userinfo can hold a credential.
+        if verify and (token is not None or api_key is not None):
+            state.output.error("Instance URL must be a valid http or https URL")
+        else:
+            state.output.error(str(exc))
         raise typer.Exit(2)
 
     if token and api_key:
@@ -1013,8 +1086,35 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
+    if verify and (token or api_key):
+        # No request can use this port; httpx raises InvalidURL on a non-number.
+        try:
+            urlsplit(instance).port
+        except ValueError:
+            # No URL in the message: its userinfo can hold a credential.
+            state.output.error("Instance URL port must be a number from 0 to 65535")
+            raise typer.Exit(EXIT_USAGE) from None
+        if not urlsplit(instance).hostname:
+            # No URL in the message: its path or query can hold a credential.
+            state.output.error("Instance URL must include a host name")
+            raise typer.Exit(EXIT_USAGE)
+        # The check could pass on the URL's credentials instead of the supplied one.
+        try:
+            _config.reject_userinfo(instance)
+        except ValueError as exc:
+            state.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from exc
+        # The check sends the secret in an HTTP header, which carries ASCII only.
+        if token is not None and not token.isascii():
+            state.output.error("--token must contain only ASCII characters")
+            raise typer.Exit(EXIT_USAGE)
+        if api_key is not None and not api_key.isascii():
+            state.output.error("--api-key must contain only ASCII characters")
+            raise typer.Exit(EXIT_USAGE)
 
     if api_key:
+        if verify:
+            _verify_credential(state.output, instance, api_key=api_key)
         # A stale JWT from an earlier login must not outrank the API key this
         # call stores, so replace_credentials() marks the key as the active kind and
         # evicts the other stored credential types for this instance.
@@ -1051,6 +1151,8 @@ def login(
         return
 
     if token:
+        if verify:
+            _verify_credential(state.output, instance, bearer_token=token)
         try:
             backend = _auth.replace_credentials(
                 instance, "bearer", token, no_keyring=no_keyring

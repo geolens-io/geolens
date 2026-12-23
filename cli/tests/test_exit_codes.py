@@ -316,10 +316,11 @@ class TestInteractiveLoginIsBounded:
             stalled_login,
         )
 
+        monkeypatch.setattr("geolens_cli.main.getpass.getpass", lambda prompt: "secret")
         result = runner.invoke(
             app,
             ["login", "https://x.example.com"],
-            input="alice\nsecret\n",
+            input="alice\n",
         )
 
         assert result.exit_code == EXIT_NETWORK, result.output
@@ -1173,13 +1174,15 @@ class TestInteractiveLoginRefreshTokenIsTransactional:
 
         monkeypatch.setattr(_auth, "store_refresh_token", raising_store_refresh_token)
 
+        monkeypatch.setattr("geolens_cli.main.getpass.getpass", lambda prompt: "secret")
         result = runner.invoke(
             app,
             ["login", instance],
-            input="alice\nsecret\n",
+            input="alice\n",
         )
 
-        assert result.exit_code != 0, result.output
+        assert result.exit_code == EXIT_GENERIC, result.output
+        assert "refresh keyring entry rejected" in result.output
 
         # Counterfactual proof this is a FULL rollback, not a partial
         # one: the NEW access token must not have been left in place

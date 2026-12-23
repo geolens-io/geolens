@@ -2404,6 +2404,18 @@
             ],
             "title": "Is Nullable"
           },
+          "attribute_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque version for conditional edits and resets. Null for removed fields.",
+            "title": "Attribute Version"
+          },
           "is_current": {
             "description": "False if column was removed in a later version",
             "title": "Is Current",
@@ -5586,12 +5598,24 @@
         "type": "object"
       },
       "ColumnReferencesResponse": {
-        "description": "How many saved maps reference a column in their layer config.",
+        "description": "A preview of the column and the saved maps that reference it.",
         "properties": {
           "map_count": {
             "description": "Distinct saved maps whose styles/filters/labels/popups reference this column",
             "title": "Map Count",
             "type": "integer"
+          },
+          "column_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.",
+            "title": "Column Version"
           }
         },
         "required": [
@@ -8616,17 +8640,6 @@
             ],
             "description": "How long rows are kept; null keeps every row."
           },
-          "paused_retention": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DatasetRetention"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Inactive setting awaiting owner or admin review."
-          },
           "original_srid": {
             "anyOf": [
               {
@@ -9065,21 +9078,6 @@
             "description": "ISO 639-1 language code, e.g. en, fr",
             "title": "Language"
           },
-          "links": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/OGCLink"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.",
-            "title": "Links"
-          },
           "metadata_warnings": {
             "anyOf": [
               {
@@ -9135,6 +9133,32 @@
             ],
             "description": "The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.",
             "title": "Groups"
+          },
+          "paused_retention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetRetention"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Inactive setting awaiting owner or admin review."
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OGCLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.",
+            "title": "Links"
           }
         },
         "required": [
@@ -9189,18 +9213,6 @@
               }
             ]
           },
-          "binding_token": {
-            "anyOf": [
-              {
-                "pattern": "^[a-f0-9]{64}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Binding Token"
-          },
           "rows_past_cutoff": {
             "anyOf": [
               {
@@ -9225,6 +9237,18 @@
             ],
             "description": "Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.",
             "title": "Cutoff"
+          },
+          "binding_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Token"
           }
         },
         "required": [
@@ -9355,6 +9379,28 @@
             ],
             "description": "Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.",
             "title": "Table Id"
+          },
+          "feature_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.",
+            "title": "Feature Versions"
           }
         },
         "required": [
@@ -11113,6 +11159,24 @@
             "minItems": 1,
             "title": "Gids",
             "type": "array"
+          },
+          "expected_feature_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One feature version per gid, in the same order. A mismatch refuses the entire delete.",
+            "title": "Expected Feature Versions"
           }
         },
         "required": [
@@ -19047,18 +19111,6 @@
             "description": "Collection description.",
             "title": "Description"
           },
-          "license": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The dataset's license, as its catalog record gives it.",
-            "title": "License"
-          },
           "extent": {
             "anyOf": [
               {
@@ -19096,6 +19148,18 @@
             },
             "title": "Links",
             "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The dataset's license, as its catalog record gives it.",
+            "title": "License"
           }
         },
         "required": [
@@ -19695,28 +19759,6 @@
             "title": "Source Health",
             "type": "string"
           },
-          "attention_reasons": {
-            "anyOf": [
-              {
-                "items": {
-                  "enum": [
-                    "source_missing",
-                    "source_inaccessible",
-                    "source_overdue",
-                    "refresh_failed",
-                    "refresh_blocked"
-                  ],
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.",
-            "title": "Attention Reasons"
-          },
           "last_checked_at": {
             "anyOf": [
               {
@@ -19922,6 +19964,28 @@
               }
             ],
             "title": "Raster:Bands"
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "source_missing",
+                    "source_inaccessible",
+                    "source_overdue",
+                    "refresh_failed",
+                    "refresh_blocked"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.",
+            "title": "Attention Reasons"
           }
         },
         "required": [
@@ -22143,6 +22207,94 @@
           "new_name"
         ],
         "title": "RenameColumnRequest",
+        "type": "object"
+      },
+      "ReportEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Kind",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "maxLength": 100000,
+            "minLength": 0,
+            "title": "Name",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 0,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "code": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "field",
+          "code",
+          "count"
+        ],
+        "title": "ReportEntry",
+        "type": "object"
+      },
+      "ReportObject": {
+        "additionalProperties": true,
+        "description": "``report.json``: what the export left out or changed, and why.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ReportEntry"
+            },
+            "maxItems": 200000,
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "ReportObject",
         "type": "object"
       },
       "ResendVerificationRequest": {
@@ -29538,6 +29690,432 @@
         "title": "VrtStatusResponse",
         "type": "object"
       },
+      "WorkspaceExportCounts": {
+        "properties": {
+          "datasets": {
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "maps": {
+            "title": "Maps",
+            "type": "integer"
+          },
+          "stories": {
+            "title": "Stories",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "owned_by_others": {
+            "title": "Owned By Others",
+            "type": "integer"
+          },
+          "private_to_others": {
+            "title": "Private To Others",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasets",
+          "maps",
+          "stories",
+          "files",
+          "bytes",
+          "owned_by_others",
+          "private_to_others"
+        ],
+        "title": "WorkspaceExportCounts",
+        "type": "object"
+      },
+      "WorkspaceExportError": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WorkspaceExportError",
+        "type": "object"
+      },
+      "WorkspaceExportEstimate": {
+        "properties": {
+          "estimate": {
+            "$ref": "#/components/schemas/WorkspaceExportCounts"
+          }
+        },
+        "required": [
+          "estimate"
+        ],
+        "title": "WorkspaceExportEstimate",
+        "type": "object"
+      },
+      "WorkspaceExportJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "current_step"
+        ],
+        "title": "WorkspaceExportJob",
+        "type": "object"
+      },
+      "WorkspaceExportRefusal": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retry_at"
+        ],
+        "title": "WorkspaceExportRefusal",
+        "type": "object"
+      },
+      "WorkspaceExportResult": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed",
+              "cancelled",
+              "refused",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "WorkspaceExportResult",
+        "type": "object"
+      },
+      "WorkspaceExportStarted": {
+        "properties": {
+          "estimate": {
+            "$ref": "#/components/schemas/WorkspaceExportCounts"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "queued",
+            "title": "Status",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "estimate",
+          "id",
+          "status",
+          "job_id"
+        ],
+        "title": "WorkspaceExportStarted",
+        "type": "object"
+      },
+      "WorkspaceExportStatus": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "ready",
+              "failed",
+              "cancelled",
+              "refused",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          },
+          "include_originals": {
+            "title": "Include Originals",
+            "type": "boolean"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "downloaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time the server first accepted a file or byte range (HTTP 200 or 206). Recorded before sending bytes, even if delivery later fails.",
+            "title": "Downloaded At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceExportJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceExportError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceExportRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportObject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "manifest_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Position"
+          },
+          "package_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Id"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "requested_by",
+          "selection",
+          "include_originals",
+          "requested_at",
+          "started_at",
+          "finished_at",
+          "failed_at",
+          "downloaded_at",
+          "expires_at",
+          "job",
+          "error",
+          "refusal",
+          "report",
+          "files",
+          "manifest_position",
+          "package_id"
+        ],
+        "title": "WorkspaceExportStatus",
+        "type": "object"
+      },
       "ZmDroppedDetail": {
         "additionalProperties": false,
         "description": "How many source features had Z or M values that the copy doesn't keep.\n\nZ and M are dropped when the source mixes dimensions or holds curves that\nlose them when linearized, and M alone when measured features cross the\nWeb Mercator latitude limit; X and Y are unchanged. The count is taken on\nthe source just before and after the copy, so a row written during the\ncopy can be counted.",
@@ -35446,6 +36024,820 @@
         "summary": "Reset a user's password",
         "tags": [
           "Admin"
+        ]
+      }
+    },
+    "/admin/workspace/exports": {
+      "post": {
+        "description": "Start an export of the chosen datasets, maps and stories, or of the\nwhole workspace when ``selection`` is left out. ``dry_run`` answers with\nthe estimate alone and starts nothing. The optional JSON body may be\nup to 1 MiB. An empty body requests a full export with originals.\n\nAll workspace operations require an administrator with\n``transfer_workspace``. API keys must have full scope and be sent in\n``X-Api-Key``.",
+        "operationId": "start_export_admin_workspace_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "selection": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "maxItems": 10000,
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Selection"
+                  },
+                  "include_originals": {
+                    "default": true,
+                    "title": "Include Originals",
+                    "type": "boolean"
+                  },
+                  "dry_run": {
+                    "default": false,
+                    "title": "Dry Run",
+                    "type": "boolean"
+                  }
+                },
+                "title": "WorkspaceExportRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExportEstimate"
+                }
+              }
+            },
+            "description": "Dry run estimate"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExportStarted"
+                }
+              }
+            },
+            "description": "Export queued"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Inactive user"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "An export is queued or running (detail.code is workspace_export_active). When known, detail.export_id identifies that export."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The request body exceeds 1 MiB."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Invalid body (detail.code is workspace_body_invalid) or unknown selection (workspace_selection_unknown). For an unknown selection, detail.ids lists the missing IDs."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The database or job queue is unavailable. A queue failure sets detail.code to queue_unavailable."
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "summary": "Estimate or start a workspace export",
+        "tags": [
+          "Workspace"
+        ]
+      }
+    },
+    "/admin/workspace/exports/{export_id}": {
+      "delete": {
+        "description": "Cancel a queued or running export, or delete a finished one's files.\nThe export's row stays, so its status and report remain readable.",
+        "operationId": "delete_export_admin_workspace_exports__export_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Inactive user"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Forbidden \u2014 caller lacks access to this resource"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Cancellation failed. See detail.status for the current state."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Storage could not delete all the files. Retry the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "summary": "Cancel a workspace export or delete its files",
+        "tags": [
+          "Workspace"
+        ]
+      },
+      "get": {
+        "description": "Status, the job's progress, the report, and how many files there are.\n``workspace.json`` is the last file, at ``manifest_position``, and its\nSHA-256 is ``package_id``.",
+        "operationId": "get_export_admin_workspace_exports__export_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Inactive user"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Forbidden \u2014 caller lacks access to this resource"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "summary": "Get the status of a workspace export",
+        "tags": [
+          "Workspace"
+        ]
+      }
+    },
+    "/admin/workspace/exports/{export_id}/files/{position}": {
+      "get": {
+        "description": "One file of a ready export, by its position in ``workspace.json``'s\n``files``. Only the administrator who asked for the export may download\nit. The approval rule is asked before every request, ranges included.\nComplete files and byte ranges use ``application/octet-stream``, including\nJSON files. The ETag is the file's SHA-256. Use ``Range`` and ``If-Range``\nto resume a download.",
+        "operationId": "download_file_admin_workspace_exports__export_id__files__position__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Position",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Complete file",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "enum": [
+                    "bytes"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Requested byte range",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "enum": [
+                    "bytes"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "Content-Range": {
+                "example": "bytes 0-9/20",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match matches the current file.",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "enum": [
+                    "bytes"
+                  ],
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Inactive user"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized \u2014 missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The export is not ready. See detail.status for its state."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Run the export again. The export expired (detail.code is workspace_export_expired) or a file or its download metadata is missing (workspace_file_gone)."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Precondition failed \u2014 the caller's If-Match no longer matches the current representation",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Invalid or unsatisfiable byte range.",
+            "headers": {
+              "Accept-Ranges": {
+                "schema": {
+                  "enum": [
+                    "bytes"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "example": "bytes */20",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests \u2014 retry after the advertised interval",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request may be retried",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Storage could not read the file."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Service unavailable \u2014 the database could not serve the request"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiKeyHeader": []
+          }
+        ],
+        "summary": "Download a file from a workspace export",
+        "tags": [
+          "Workspace"
         ]
       }
     },
@@ -46886,6 +48278,24 @@
               "title": "Attribute Id",
               "type": "string"
             }
+          },
+          {
+            "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+            "in": "query",
+            "name": "expected_attribute_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+              "title": "Expected Attribute Version"
+            }
           }
         ],
         "requestBody": {
@@ -47049,6 +48459,24 @@
               "format": "uuid",
               "title": "Attribute Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+            "in": "query",
+            "name": "expected_attribute_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.",
+              "title": "Expected Attribute Version"
             }
           }
         ],
@@ -49725,7 +51153,7 @@
     },
     "/datasets/{dataset_id}/features/delete/": {
       "post": {
-        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. If any gid does not\nexist, the request is refused with 404, `detail.code` `feature_not_found`\nand the missing ids in `detail.gids`. Otherwise, if any gid names more\nthan one row, as a view's can, nothing is deleted and the request is\nrefused with 409, `detail.code` `feature_ids_repeat` and those ids in\n`detail.gids`. A gid listed twice is deleted once.\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
+        "description": "Delete up to 1,000 features by gid in one transaction (hard delete).\n\nEither every listed feature is deleted or none is. Send\n`expected_feature_versions` with distinct gids to refuse the whole batch\nwith 409 and code `feature_changed` if a row changed, disappeared or no\nlonger has a unique gid.\n\nWithout versions, a repeated gid in the request is deleted once. A missing\ngid returns 404 with `detail.code` `feature_not_found` and the missing ids\nin `detail.gids`. Otherwise a gid matching several rows returns 409 with\n`detail.code` `feature_ids_repeat` and those ids in `detail.gids`.\n\nTakes the checks and the `table_id` a single delete takes, and writes one\n`feature.bulk_delete` audit entry.",
         "operationId": "delete_features_batch_datasets__dataset_id__features_delete__post",
         "parameters": [
           {
@@ -50332,6 +51760,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -50491,7 +51932,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A GeoJSON Feature, plus the id of the table it was read from.",
+                  "description": "A single feature and, for editors, its version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -50603,6 +52044,18 @@
                       ],
                       "description": "Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.",
                       "title": "Table Id"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -50760,6 +52213,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -50777,7 +52243,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A written GeoJSON Feature, plus the dataset's committed tile version.",
+                  "description": "A saved edit with its new feature version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -50901,6 +52367,18 @@
                       ],
                       "description": "The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.",
                       "title": "Tile Cache Version"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -51068,6 +52546,19 @@
               "title": "Table Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+            "in": "query",
+            "name": "expected_feature_version",
+            "required": false,
+            "schema": {
+              "description": "Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Expected Feature Version",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -51085,7 +52576,7 @@
             "content": {
               "application/geo+json": {
                 "schema": {
-                  "description": "A written GeoJSON Feature, plus the dataset's committed tile version.",
+                  "description": "A saved edit with its new feature version.",
                   "properties": {
                     "type": {
                       "const": "Feature",
@@ -51209,6 +52700,18 @@
                       ],
                       "description": "The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.",
                       "title": "Tile Cache Version"
+                    },
+                    "feature_version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Opaque row version to send as expected_feature_version with a later edit or delete.",
+                      "title": "Feature Version"
                     }
                   },
                   "required": [
@@ -55131,6 +56634,18 @@
               "default": false,
               "description": "Also return `bboxes`, each row's bounding box in EPSG:4326.",
               "title": "With Bbox",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Include feature versions for an editor's conditional writes.",
+            "in": "query",
+            "name": "with_feature_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include feature versions for an editor's conditional writes.",
+              "title": "With Feature Versions",
               "type": "boolean"
             }
           },
@@ -60633,6 +62148,17 @@
             "required": true,
             "schema": {
               "title": "Column Name",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.",
+            "in": "query",
+            "name": "expected_column_version",
+            "required": false,
+            "schema": {
+              "description": "The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.",
+              "title": "Expected Column Version",
               "type": "string"
             }
           }

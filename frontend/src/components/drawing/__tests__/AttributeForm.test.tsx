@@ -31,6 +31,112 @@ function deferred() {
 }
 
 describe('AttributeForm submission', () => {
+  const columns = [
+    { name: 'site', type: 'text' },
+    { name: 'crew', type: 'text' },
+    { name: 'verified', type: 'boolean' },
+    { name: 'serial', type: 'bigint' },
+  ];
+
+  function formProps() {
+    return { open: true, columns, onSubmit: vi.fn(), onOpenChange: vi.fn(), onCancel: vi.fn() };
+  }
+
+  it('patches only the changed field even after the form rerenders', () => {
+    const props = formProps();
+    const initialValues = { site: 'North', crew: 'A', verified: null, serial: '9007199254740993' };
+    const { rerender } = render(<AttributeForm {...props} initialValues={initialValues} />);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    rerender(<AttributeForm {...props} columns={[...columns]} initialValues={{ ...initialValues }} />);
+    expect(screen.getByLabelText('site')).toHaveValue('South');
+    expect(screen.getByRole('checkbox')).toBePartiallyChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).toHaveBeenCalledWith({ site: 'South' });
+  });
+
+  it('does not patch a reverted edit or an untouched empty string', () => {
+    const props = formProps();
+    render(<AttributeForm {...props} initialValues={{ site: 'North', crew: '' }} />);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('sends a value restored after a save whose outcome is unknown', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <AttributeForm
+        open
+        onOpenChange={vi.fn()}
+        columns={columns}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        initialValues={{ site: 'North', crew: 'A' }}
+      />,
+    );
+    const save = screen.getByRole('button', { name: 'common:save' });
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    await act(async () => fireEvent.click(save));
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    await act(async () => fireEvent.click(save));
+
+    expect(onSubmit.mock.calls).toEqual([[{ site: 'South' }], [{ site: 'North' }]]);
+  });
+
+  it('distinguishes clearing a value and explicitly unchecking a nullable boolean', () => {
+    const props = formProps();
+    render(<AttributeForm {...props} initialValues={{ site: 'North', verified: null }} />);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).toHaveBeenCalledWith({ site: null, verified: false });
+  });
+
+  it('keeps the draft until an unsafe integer has been corrected', () => {
+    const props = formProps();
+    render(<AttributeForm {...props} initialValues={{ serial: 7 }} />);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    const serial = screen.getByLabelText('serial');
+    fireEvent.change(serial, { target: { value: '9007199254740993' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    expect(serial).toBeInvalid();
+    expect(serial).toHaveFocus();
+    expect(serial).toHaveAccessibleDescription('dataset:attributes.editInvalidValue');
+    fireEvent.change(serial, { target: { value: '23' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).toHaveBeenCalledWith({ site: 'North', serial: 23 });
+  });
+
+  it('drops validation errors when another sketch replaces an open draft', () => {
+    const props = formProps();
+    const { rerender } = render(<AttributeForm {...props} session="first" />);
+    fireEvent.change(screen.getByLabelText('serial'), { target: { value: '9007199254740993' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(screen.getByLabelText('serial')).toBeInvalid();
+    rerender(<AttributeForm {...props} session="second" />);
+    expect(screen.getByLabelText('serial')).toBeValid();
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).toHaveBeenCalledWith({});
+  });
+
+  it('starts each sketch empty and still lets Skip omit all attributes', async () => {
+    const props = formProps();
+    const { rerender } = render(<AttributeForm {...props} />);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    await userEvent.click(screen.getByRole('button', { name: 'common:save' }));
+    expect(props.onSubmit).toHaveBeenCalledWith({ site: 'North' });
+    rerender(<AttributeForm {...props} open={false} />);
+    rerender(<AttributeForm {...props} />);
+    expect(screen.getByLabelText('site')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    fireEvent.click(screen.getByRole('button', { name: 'attributeForm.skip' }));
+    expect(props.onSubmit).toHaveBeenLastCalledWith({});
+  });
+
   it.each([
     ['America/New_York', '0001-01-01T00:00:00Z'],
     ['Asia/Tokyo', '9999-12-31T23:59:59Z'],
@@ -41,7 +147,10 @@ describe('AttributeForm submission', () => {
       <AttributeForm
         open
         onOpenChange={vi.fn()}
-        columns={[{ name: 'observed_at', type: 'timestamp with time zone' }]}
+        columns={[
+          { name: 'site', type: 'text' },
+          { name: 'observed_at', type: 'timestamp with time zone' },
+        ]}
         initialValues={{ observed_at: original }}
         onSubmit={onSubmit}
         onCancel={vi.fn()}
@@ -51,8 +160,9 @@ describe('AttributeForm submission', () => {
     const input = screen.getByLabelText('observed_at');
     expect(input).toHaveAttribute('type', 'text');
     expect(input).toHaveValue(original);
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
-    expect(onSubmit).toHaveBeenCalledWith({ observed_at: original });
+    expect(onSubmit).toHaveBeenCalledWith({ site: 'North' });
   });
 
   it('hydrates and preserves an unchanged timezone-aware instant', () => {
@@ -61,7 +171,10 @@ describe('AttributeForm submission', () => {
       <AttributeForm
         open
         onOpenChange={vi.fn()}
-        columns={[{ name: 'observed_at', type: 'timestamp with time zone' }]}
+        columns={[
+          { name: 'site', type: 'text' },
+          { name: 'observed_at', type: 'timestamp with time zone' },
+        ]}
         initialValues={{ observed_at: '2026-11-01T06:30:00Z' }}
         onSubmit={onSubmit}
         onCancel={vi.fn()}
@@ -69,8 +182,9 @@ describe('AttributeForm submission', () => {
     );
 
     expect(screen.getByLabelText('observed_at')).toHaveValue('2026-11-01T01:30');
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
-    expect(onSubmit).toHaveBeenCalledWith({ observed_at: '2026-11-01T06:30:00Z' });
+    expect(onSubmit).toHaveBeenCalledWith({ site: 'North' });
   });
 
   it('hydrates API precision into valid DOM values and preserves full unchanged values', () => {
@@ -80,6 +194,7 @@ describe('AttributeForm submission', () => {
         open
         onOpenChange={vi.fn()}
         columns={[
+          { name: 'site', type: 'text' },
           { name: 'aware_at', type: 'timestamp with time zone' },
           { name: 'local_at', type: 'timestamp without time zone' },
         ]}
@@ -94,11 +209,9 @@ describe('AttributeForm submission', () => {
 
     expect(screen.getByLabelText('aware_at')).toHaveValue('2026-07-11T10:30:00.123');
     expect(screen.getByLabelText('local_at')).toHaveValue('2026-07-11T10:30:00.123');
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
     fireEvent.click(screen.getByRole('button', { name: 'common:save' }));
-    expect(onSubmit).toHaveBeenCalledWith({
-      aware_at: '2026-07-11T14:30:00.123456Z',
-      local_at: '2026-07-11T10:30:00.123456',
-    });
+    expect(onSubmit).toHaveBeenCalledWith({ site: 'North' });
   });
 
   it('converts a new local timestamp to an explicit instant but preserves a naive wall clock', () => {
