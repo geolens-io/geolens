@@ -51,17 +51,17 @@ from ._sdk_helpers import (
     EXIT_SERVER,
     EXIT_USAGE,
     ClientConfigurationError,
-    UnreadableServerReply,
+    UnreadableReply,
+    WorkOutcomeUnknown,
     call_sdk,
     call_sdk_with_reauth,
-    is_response_parse_error,
-    is_server_error_status,
+    connect_failed,
     long_request_timeout,
     make_client,
+    request_was_sent,
     reset_error_output,
-    response_parse_error_status,
     set_error_output,
-    unparsed_server_error_status,
+    submit_work,
     unwrap,
 )
 
@@ -618,20 +618,6 @@ def _fail_manifest_apply(
     raise typer.Exit(exit_code)
 
 
-def _request_was_sent(exc: typer.Exit) -> bool:
-    """True unless the error proves the request never left: only a failed
-    connect does. Other request errors can come after it went out."""
-    import httpx
-
-    return isinstance(exc.__context__, httpx.RequestError) and not _connect_failed(exc)
-
-
-def _connect_failed(exc: typer.Exit) -> bool:
-    import httpx
-
-    return isinstance(exc.__context__, (httpx.ConnectError, httpx.ConnectTimeout))
-
-
 def _warn_kept_uploads(state: "AppState", kept: Sequence[Any]) -> None:
     if kept and not state.json_mode:
         state.output.warn(
@@ -870,7 +856,7 @@ def apply_manifest_command(
             state, exc.message, exc.exit_code, cancelled, failed, kept=kept_here
         )
     except typer.Exit as exc:
-        if created_uploads and _request_was_sent(exc):
+        if created_uploads and request_was_sent(exc):
             # The request may have reached the server.
             _fail_manifest_apply(
                 state,
@@ -881,7 +867,7 @@ def apply_manifest_command(
                 printed=True,
                 kept=list(created_uploads),
             )
-        if created_uploads and _connect_failed(exc):
+        if created_uploads and connect_failed(exc):
             # The server never saw the request, so the uploads are spare. One
             # failed cancel ends the attempt: the host is likely still down.
             cancelled: list[Any] = []
@@ -939,6 +925,8 @@ def apply_manifest_command(
                         response,
                         timeout=resolved_timeout,
                     )
+        except _manifest_apply.ApplyWaitFailed as exc:
+            response, followup_failure = exc.response, exc.exit_code
         except typer.Exit as exc:
             followup_failure = int(exc.exit_code or EXIT_GENERIC)
         except Exception:  # broad: an SDK decode failure must not discard an accepted share link
@@ -1076,8 +1064,8 @@ def _verify_credential(
         raise typer.Exit(EXIT_USAGE) from None
     # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
     try:
-        resp = call_sdk(fetch_me, client=client)
-    except (httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError):
+        resp = call_sdk(fetch_me, client=client, raise_unreadable=True)
+    except (httpx.InvalidURL, UnreadableReply):
         # No URL in the message: its path or query can hold a credential.
         output.error(
             "Network error: the server did not answer the credential check like a "
@@ -1688,39 +1676,22 @@ def publish(
         commit_body = _publish.build_commit_request(
             title=title, description=description
         )
-        commit_unreadable = False
-        commit_outcome_unknown = False
+        commit = None
+        commit_unknown: Optional[WorkOutcomeUnknown] = None
         try:
-            commit_resp = call_sdk(
+            commit_resp = submit_work(
                 _commit.sync_detailed,
+                accepted_status=_publish.COMMIT_OK_STATUS,
                 job_id=job_id,
                 client=sdk.client,
                 body=commit_body,
-                reraise_parse_errors=True,
             )
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            if not is_response_parse_error(exc):
-                raise
-            parse_status = response_parse_error_status(exc)
-            if parse_status != _publish.COMMIT_OK_STATUS and not (
-                is_server_error_status(parse_status)
-            ):
-                state.output.error("Server response could not be read")
-                raise typer.Exit(EXIT_NETWORK) from None
-            commit_unreadable = True
-            commit_outcome_unknown = parse_status != _publish.COMMIT_OK_STATUS
-            commit = None
+        except WorkOutcomeUnknown as exc:
+            commit_unknown = exc
         else:
             if _publish.is_duplicate_commit_response(commit_resp):
                 _publish.handle_commit_already_processed(str(job_id), state.output)
-            if unparsed_server_error_status(commit_resp) is not None:
-                # A proxy 502/504 has no parsed model. Treat it like an
-                # unreadable 5xx reply so the job id and guidance survive.
-                commit_unreadable = True
-                commit_outcome_unknown = True
-                commit = None
-            else:
-                commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
+            commit = unwrap(commit_resp, expected=_publish.COMMIT_OK_STATUS)
 
         # Stage 4: resolve the dataset URL.
         progress.add_task("Resolving dataset...", total=None)
@@ -1732,27 +1703,18 @@ def publish(
         publish_exit_code = EXIT_GENERIC
         publish_extras_skipped: list[str] = []
         wait_outcome_known = False
-        if commit_unreadable:
-            # The commit may have been accepted (202) or the server may have
-            # failed (5xx) after accepting it. Report the known job without a
-            # retryable exit code, so a rerun does not create a second dataset.
+        if commit_unknown is not None:
             publish_status = "unreadable"
-            publish_stopped_because = "unreadable_reply"
-            if commit_outcome_unknown:
-                publish_failure = (
-                    f"The commit reply could not be read (server error). The "
-                    f"outcome is unknown. Job {job_id} may have been accepted; "
-                    "check its status before retrying."
-                )
-            else:
-                publish_failure = (
-                    f"The commit reply could not be read. Job {job_id} was "
-                    "accepted; check its status before retrying."
-                )
-            publish_exit_code = EXIT_SERVER
+            publish_stopped_because = commit_unknown.stopped_because
+            verb = "was" if commit_unknown.accepted else "may have been"
+            publish_failure = (
+                f"{commit_unknown.describe('The commit reply')} Job {job_id} {verb} "
+                "accepted; check its status before retrying."
+            )
+            publish_exit_code = commit_unknown.exit_code
             wait_outcome_known = True
-        if wait and not commit_unreadable:
-            outcome = _publish.resolve_dataset_id(sdk.client, job_id)
+        elif wait:
+            outcome = _publish.follow_accepted_job(sdk.client, job_id)
             dataset_id = outcome.dataset_id
             late_status: Optional[str] = None
             snapshot_token_expired = False
@@ -1875,12 +1837,17 @@ def publish(
                     # Don't collapse every non-200 into the generic exit code,
                     # which would hide a 5xx outage from scripts; use the status
                     # matrix unwrap() uses.
-                    publish_exit_code = _publish.poll_failed_exit_code(
-                        outcome.http_status
-                    )
+                    publish_exit_code = outcome.poll_failed_exit_code
                     publish_failure = (
                         f"Publish job {job_id}'s status could not be read "
                         f"({outcome.detail}). Check GET /jobs/{job_id}."
+                    )
+                elif reason == "network_error":
+                    publish_exit_code = EXIT_NETWORK
+                    publish_failure = (
+                        f"Publish job {job_id} was accepted, but its status "
+                        "could not be read. Check it before retrying: "
+                        f"GET /jobs/{job_id}."
                     )
                 else:  # "timeout"
                     publish_failure = (
@@ -1925,7 +1892,7 @@ def publish(
         "status": publish_status if wait_outcome_known else commit_status,
         "stopped_because": publish_stopped_because,
     }
-    if commit_unreadable and publish_failure:
+    if commit_unknown is not None:
         payload["error_message"] = publish_failure
     if tags or collection:
         payload["extras_failures"] = extras_failures
@@ -2079,7 +2046,6 @@ def refresh(
         nonlocal active_client
         active_client = replacement
 
-    refresh_unreadable_outcome_unknown: Optional[bool] = None
     try:
         accepted = _refresh.start_refresh(
             active_client,
@@ -2091,58 +2057,31 @@ def refresh(
             credential_kind=sdk.credential_kind,
             credential_provenance=sdk.credential_provenance,
             on_reauthenticated=replace_client,
-            reraise_parse_errors=True,
         )
     except _refresh.RefreshRequestError as exc:
-        if not exc.outcome_unknown:
-            state.output.error(exc.message)
-            raise typer.Exit(exc.exit_code)
-        refresh_unreadable_outcome_unknown = True
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        if not is_response_parse_error(exc):
-            raise
-        parse_status = response_parse_error_status(exc)
-        if parse_status != _refresh.REFRESH_ACCEPTED_STATUS and not (
-            is_server_error_status(parse_status)
-        ):
-            state.output.error("Server response could not be read")
-            raise typer.Exit(EXIT_NETWORK) from None
-        refresh_unreadable_outcome_unknown = (
-            parse_status != _refresh.REFRESH_ACCEPTED_STATUS
+        state.output.error(exc.message)
+        raise typer.Exit(exc.exit_code)
+    except WorkOutcomeUnknown as exc:
+        message = (
+            f"{exc.describe('The refresh reply')} Check whether the refresh of "
+            f"dataset {dataset_uuid} started before retrying."
         )
-
-    if refresh_unreadable_outcome_unknown is not None:
-        outcome_unknown = refresh_unreadable_outcome_unknown
-        payload = {
-            "run_id": None,
-            "job_id": None,
-            "dataset_id": str(dataset_uuid),
-            "origin_kind": None,
-            "trigger": None,
-            "status": "unreadable",
-            "error_message": (
-                "The refresh reply could not be read (server error). The "
-                "outcome is unknown. Check whether the refresh started before "
-                "retrying."
-                if outcome_unknown
-                else "Server response could not be read."
-            ),
-            "stopped_because": "unreadable_reply",
-        }
         if state.json_mode:
-            state.output.json(payload)
-        elif outcome_unknown:
-            state.output.error(
-                f"Refresh reply for dataset {dataset_uuid} could not be read "
-                "(server error). The outcome is unknown. Check whether the "
-                "refresh started before retrying."
+            state.output.json(
+                {
+                    "run_id": None,
+                    "job_id": None,
+                    "dataset_id": str(dataset_uuid),
+                    "origin_kind": None,
+                    "trigger": None,
+                    "status": "unreadable",
+                    "error_message": message,
+                    "stopped_because": exc.stopped_because,
+                }
             )
         else:
-            state.output.error(
-                f"Refresh reply could not be read for dataset {dataset_uuid}. "
-                "Check whether the refresh started before resubmitting."
-            )
-        raise typer.Exit(EXIT_SERVER) from None
+            state.output.error(message)
+        raise typer.Exit(exc.exit_code) from None
 
     poll = None
     if wait:
@@ -2156,21 +2095,18 @@ def refresh(
                 credential_provenance=sdk.credential_provenance,
                 token=token,
                 timeout=timeout,
-                reraise_parse_errors=True,
             )
         except _refresh.RefreshRequestError as exc:
             state.output.error(exc.message)
             raise typer.Exit(exc.exit_code)
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            if not is_response_parse_error(exc):
-                raise
-            poll = _refresh.RefreshPollResult(
-                status="unreadable",
-                error_message="Server response could not be read.",
-                run_id=accepted.run_id,
-            )
 
     payload = _refresh.refresh_payload(accepted, poll)
+    if poll is not None and poll.status == "unreadable":
+        payload["error_message"] = (
+            f"Refresh history could not be read for dataset {payload['dataset_id']} "
+            f"(job {payload['job_id']}, run {payload['run_id']}). "
+            f"{_check_accepted_work(poll)}"
+        )
     if state.json_mode:
         state.output.json(payload)
     elif poll is None:
@@ -2187,11 +2123,7 @@ def refresh(
             f"(job {payload['job_id']}, run {payload['run_id']})"
         )
     elif poll.status == "unreadable":
-        state.output.error(
-            f"Refresh history could not be read for dataset {payload['dataset_id']} "
-            f"(job {payload['job_id']}, run {payload['run_id']}). "
-            "Check its status before retrying."
-        )
+        state.output.error(payload["error_message"])
     elif poll.status == "blocked":
         state.output.error("Refresh is blocked for review; nothing was published.")
         for line in _refresh.blocked_guidance(dataset_uuid, poll):
@@ -2203,9 +2135,14 @@ def refresh(
     if poll is not None and not poll.succeeded:
         if poll.status == "blocked":
             raise typer.Exit(EXIT_BLOCKED)
-        if poll.status == "unreadable":
-            raise typer.Exit(EXIT_SERVER)
-        raise typer.Exit(EXIT_GENERIC)
+        raise typer.Exit(poll.exit_code or EXIT_GENERIC)
+
+
+def _check_accepted_work(poll: _refresh.RefreshPollResult) -> str:
+    """What to do about accepted work whose outcome a wait could not read."""
+    if poll.exit_code == EXIT_AUTH:
+        return "Run `geolens login`, then check its status before retrying."
+    return "Check its status before retrying."
 
 
 @app.command()
@@ -2286,8 +2223,8 @@ def replace(
         reupload_preview_datasets_dataset_id_reupload_job_id_preview_post as _rpreview,
     )
 
-    commit_unreadable = False
-    commit_outcome_unknown = False
+    commit = None
+    commit_unknown: Optional[WorkOutcomeUnknown] = None
     try:
         # Stage 0: fetch the dataset so origin and record_type gate the flow before
         # any upload request reaches the server.
@@ -2375,8 +2312,9 @@ def replace(
                 review_fingerprint = _replace.preview_review_fingerprint(preview)
 
         # Stage 3: Commit.
-        commit_resp = call_sdk(
+        commit_resp = submit_work(
             _rcommit.sync_detailed,
+            accepted_status=_replace.COMMIT_OK_STATUS,
             dataset_id=dataset_uuid,
             job_id=job_id,
             client=sdk.client,
@@ -2386,33 +2324,15 @@ def replace(
                 expected_origin_kind=expected_origin_kind,
                 review_fingerprint=review_fingerprint,
             ),
-            reraise_parse_errors=True,
         )
-        if unparsed_server_error_status(commit_resp) is not None:
-            # A proxy 502/504 has no parsed model. Treat it like an unreadable
-            # 5xx reply so the known job and dataset ids survive.
-            commit_unreadable = True
-            commit_outcome_unknown = True
-            commit = None
-        else:
-            commit = _replace.unwrap_or_raise(
-                commit_resp, expected=_replace.COMMIT_OK_STATUS
-            )
+        commit = _replace.unwrap_or_raise(
+            commit_resp, expected=_replace.COMMIT_OK_STATUS
+        )
+    except WorkOutcomeUnknown as exc:
+        commit_unknown = exc
     except _replace.ReplaceRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        if not is_response_parse_error(exc):
-            raise
-        parse_status = response_parse_error_status(exc)
-        if parse_status != _replace.COMMIT_OK_STATUS and not (
-            is_server_error_status(parse_status)
-        ):
-            state.output.error("Server response could not be read")
-            raise typer.Exit(EXIT_NETWORK) from None
-        commit_unreadable = True
-        commit_outcome_unknown = parse_status != _replace.COMMIT_OK_STATUS
-        commit = None
 
     payload: dict[str, Any] = {
         "job_id": str(job_id),
@@ -2421,27 +2341,21 @@ def replace(
         "status": getattr(commit, "status", None),
     }
 
-    if commit_unreadable:
+    if commit_unknown is not None:
+        verb = "was" if commit_unknown.accepted else "may have been"
+        message = (
+            f"{commit_unknown.describe('The replace reply')} Job {job_id} for "
+            f"dataset {dataset_uuid} {verb} accepted; check its status before "
+            "retrying."
+        )
         payload["status"] = "unreadable"
-        payload["stopped_because"] = "unreadable_reply"
-        if commit_outcome_unknown:
-            message = (
-                f"Replace reply for dataset {dataset_uuid} could not be read "
-                f"(server error). The outcome is unknown. Job {job_id} may "
-                "have been accepted; check its status before retrying."
-            )
-            payload["error_message"] = message
-        else:
-            message = (
-                f"Replace reply could not be read for dataset {dataset_uuid} "
-                f"(job {job_id}). Check its status before resubmitting."
-            )
-            payload["error_message"] = "Server response could not be read."
+        payload["stopped_because"] = commit_unknown.stopped_because
+        payload["error_message"] = message
         if state.json_mode:
             state.output.json(payload)
         else:
             state.output.error(message)
-        raise typer.Exit(EXIT_SERVER)
+        raise typer.Exit(commit_unknown.exit_code)
 
     if not wait:
         if state.json_mode:
@@ -2459,23 +2373,22 @@ def replace(
             instance=state.active_instance(),
             credential_kind=sdk.credential_kind,
             credential_provenance=sdk.credential_provenance,
-            reraise_parse_errors=True,
         )
     except _refresh.RefreshRequestError as exc:
         state.output.error(exc.message)
         raise typer.Exit(exc.exit_code)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        if not is_response_parse_error(exc):
-            raise
-        poll = _refresh.RefreshPollResult(
-            status="unreadable",
-            error_message="Server response could not be read.",
-        )
     payload["status"] = poll.status
     if poll.run_id is not None:
         payload["run_id"] = poll.run_id
     if poll.error_message:
         payload["error_message"] = poll.error_message
+    if poll.status == "unreadable":
+        run = f", run {poll.run_id}" if poll.run_id is not None else ""
+        payload["stopped_because"] = poll.stopped_because
+        payload["error_message"] = (
+            f"Replace run history could not be read for dataset {dataset_uuid} "
+            f"(job {job_id}{run}). {_check_accepted_work(poll)}"
+        )
     blocked = poll.status == "blocked"
     if blocked:
         payload["review_reasons"] = _refresh.blocked_review_reasons(poll)
@@ -2487,10 +2400,7 @@ def replace(
             f"Replace complete for dataset {dataset_uuid} (job {job_id})"
         )
     elif poll.status == "unreadable":
-        state.output.error(
-            f"Replace run history could not be read for dataset {dataset_uuid} "
-            f"(job {job_id}). Check its status before retrying."
-        )
+        state.output.error(payload["error_message"])
     elif blocked:
         state.output.error("Replace is blocked for review; nothing was published.")
         for line in _refresh.blocked_guidance(dataset_uuid, poll):
@@ -2503,9 +2413,7 @@ def replace(
     if not poll.succeeded:
         if blocked:
             raise typer.Exit(EXIT_BLOCKED)
-        if poll.status == "unreadable":
-            raise typer.Exit(EXIT_SERVER)
-        raise typer.Exit(EXIT_GENERIC)
+        raise typer.Exit(poll.exit_code or EXIT_GENERIC)
 
 
 @export_app.command("stac")
@@ -2770,21 +2678,13 @@ def analysis_materialize(
         state.output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from exc
 
-    submit_status: Optional[int] = None
     try:
         response = _analysis.run_materialize(sdk.client, dataset_id, request)
-    except UnreadableServerReply as exc:
-        submit_status = exc.status_code
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        if not is_response_parse_error(exc):
-            raise
-        submit_status = response_parse_error_status(exc)
-
-    if submit_status is not None:
-        if submit_status != 200 and not is_server_error_status(submit_status):
-            state.output.error("Server response could not be read")
-            raise typer.Exit(EXIT_NETWORK) from None
-        outcome_unknown = submit_status != 200
+    except WorkOutcomeUnknown as exc:
+        message = (
+            f"{exc.describe('The analysis materialize reply')} Check whether the "
+            f"job for dataset {dataset_id} started before retrying."
+        )
         if state.output.json_mode:
             state.output.json(
                 {
@@ -2792,29 +2692,14 @@ def analysis_materialize(
                     "dataset_id": None,
                     "url": None,
                     "status": "unreadable",
-                    "stopped_because": "unreadable_reply",
+                    "stopped_because": exc.stopped_because,
                     "source_dataset_id": dataset_id,
-                    "error_message": (
-                        "The analysis materialize reply could not be read "
-                        "(server error). The outcome is unknown. Check whether "
-                        "the job started before retrying."
-                        if outcome_unknown
-                        else "Server response could not be read."
-                    ),
+                    "error_message": message,
                 }
             )
-        elif outcome_unknown:
-            state.output.error(
-                f"Analysis materialize reply for dataset {dataset_id} could "
-                "not be read (server error). The outcome is unknown. Check "
-                "whether the job started before retrying."
-            )
         else:
-            state.output.error(
-                f"Analysis materialize reply could not be read for dataset {dataset_id}. "
-                "Check whether the job started before resubmitting."
-            )
-        raise typer.Exit(EXIT_SERVER) from None
+            state.output.error(message)
+        raise typer.Exit(exc.exit_code) from None
     job_id = str(getattr(response, "job_id", "") or "")
 
     if not wait:
@@ -2832,7 +2717,7 @@ def analysis_materialize(
     # rather than an httpx.Timeout keeps httpx imports in _sdk_helpers.py; httpx
     # accepts either.
     poll_client = sdk.client if timeout is None else sdk.client.with_timeout(timeout)
-    outcome = _publish.resolve_dataset_id(
+    outcome = _publish.follow_accepted_job(
         poll_client,
         job_id,
         timeout=_analysis.POLL_FOREVER if timeout is None else timeout,
@@ -2933,12 +2818,16 @@ def analysis_materialize(
             elif reason == "poll_failed":
                 # Don't collapse every non-200 into the generic exit code, which would
                 # hide a 5xx outage from scripts; use the status matrix unwrap() uses.
-                materialize_exit_code = _publish.poll_failed_exit_code(
-                    outcome.http_status
-                )
+                materialize_exit_code = outcome.poll_failed_exit_code
                 materialize_failure = (
                     f"Analysis job {job_id}'s status could not be read "
                     f"({outcome.detail}). Check GET /jobs/{job_id}."
+                )
+            elif reason == "network_error":
+                materialize_exit_code = EXIT_NETWORK
+                materialize_failure = (
+                    f"Analysis job {job_id} was accepted, but its status could "
+                    f"not be read. Check it before retrying: GET /jobs/{job_id}."
                 )
             else:
                 # Only reachable with an explicit --timeout: the default

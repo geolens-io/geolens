@@ -1242,9 +1242,7 @@ def test_wait_for_apply_jobs_reports_a_refreshed_client(monkeypatch) -> None:
 
     def fake_run(client, dataset_id, run, **kw):
         kw["on_reauthenticated"](replacement)
-        return SimpleNamespace(
-            succeeded=True, status="complete", run_id=None, error_message=None
-        )
+        return refresh.RefreshPollResult(status="complete")
 
     monkeypatch.setattr(refresh, "wait_for_refresh_run", fake_run)
     seen: list[Any] = []

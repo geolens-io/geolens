@@ -641,7 +641,7 @@ class TestReplaceSingleLayerHappyPath:
         if json_mode:
             payload = json.loads(result.output)
             assert payload["status"] == "unreadable"
-            assert payload["error_message"] == "Server response could not be read."
+            assert "before retrying" in payload["error_message"]
             assert payload["job_id"] == str(JOB_ID)
             assert payload["dataset_id"] == str(DATASET_ID)
         else:
@@ -706,7 +706,7 @@ class TestReplaceSingleLayerHappyPath:
         if json_mode:
             payload = json.loads(result.output)
             assert payload["status"] == "unreadable"
-            assert payload["error_message"] == "Server response could not be read."
+            assert "before retrying" in payload["error_message"]
             assert payload["job_id"] == str(JOB_ID)
             assert payload["dataset_id"] == str(DATASET_ID)
         else:
@@ -1820,11 +1820,11 @@ def test_initial_unreadable_replace_202_keeps_job_and_dataset(
         assert payload["dataset_id"] == str(DATASET_ID)
         assert payload["status"] == "unreadable"
         assert payload["stopped_because"] == "unreadable_reply"
-        assert payload["error_message"] == "Server response could not be read."
+        assert "before retrying" in payload["error_message"]
     else:
         assert str(JOB_ID) in result.output
         assert str(DATASET_ID) in result.output
-        assert "Replace reply could not be read" in result.output
+        assert "replace reply could not be read" in result.output
 
 
 @pytest.mark.parametrize("status_code", [502, 503, 504])

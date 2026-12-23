@@ -26,6 +26,7 @@ from ._sdk_helpers import (
     EXTENDED_REQUEST_TIMEOUT_SECONDS,
     call_sdk,
     long_request_timeout,
+    may_have_started_work,
 )
 
 APPLY_ENDPOINT = "/ingest/manifest/apply"
@@ -269,7 +270,9 @@ def build_apply_payload(
     return payload
 
 
-def _detail_from_response(response: Any) -> str:
+def _detail_from_response(response: Any) -> str | None:
+    """The error detail GeoLens sent, or None for a reply that isn't one, whose
+    text may be an unrelated page."""
     try:
         body = response.json()
     except ValueError:
@@ -281,11 +284,17 @@ def _detail_from_response(response: Any) -> str:
             if isinstance(detail, str):
                 return detail
             return json.dumps(detail, sort_keys=True, default=str)
+    return None
 
-    text = getattr(response, "text", "")
-    if isinstance(text, str) and text.strip():
-        return text.strip()
-    return "No response detail returned."
+
+def _unreadable_apply_reply(status_code: int, *, dry_run: bool) -> str:
+    message = f"Manifest apply reply could not be read ({status_code})."
+    if dry_run or not may_have_started_work(status_code):
+        return message
+    return (
+        f"{message} The server may have applied some entries. Run "
+        "`geolens apply --dry-run <path>` to check them before retrying."
+    )
 
 
 def _exit_code_for_status(status_code: int) -> int:
@@ -343,26 +352,24 @@ def post_manifest_apply(
             ),
         )
     status_code = int(response.status_code)
+    unreadable = _unreadable_apply_reply(
+        status_code, dry_run=payload.get("dry_run") is True
+    )
     if status_code != 200:
         detail = _detail_from_response(response)
         raise ManifestApplyRequestError(
-            f"Manifest apply request failed ({status_code}): {detail}",
+            unreadable
+            if detail is None
+            else f"Manifest apply request failed ({status_code}): {detail}",
             exit_code=_exit_code_for_status(status_code),
         )
 
     try:
         parsed = response.json()
-    except ValueError as exc:
-        raise ManifestApplyRequestError(
-            "Manifest apply response was not valid JSON.",
-            exit_code=EXIT_SERVER,
-        ) from exc
-
+    except ValueError:
+        parsed = None
     if not isinstance(parsed, Mapping):
-        raise ManifestApplyRequestError(
-            "Manifest apply response root was not a mapping.",
-            exit_code=EXIT_SERVER,
-        )
+        raise ManifestApplyRequestError(unreadable, exit_code=EXIT_SERVER)
     return dict(parsed)
 
 
@@ -673,6 +680,18 @@ def _with_retry_outcome(
     return fallback
 
 
+class ApplyWaitFailed(Exception):
+    """The wait ended because a job's status could not be read.
+
+    ``response`` is the accepted response with what the wait learned.
+    """
+
+    def __init__(self, response: dict[str, Any], exit_code: int) -> None:
+        super().__init__("A queued job's status could not be read")
+        self.response = response
+        self.exit_code = exit_code
+
+
 def wait_for_apply_jobs(
     client: Any,
     response: Mapping[str, Any],
@@ -688,6 +707,9 @@ def wait_for_apply_jobs(
     so its job is followed too. An update runs under a refresh run, found through
     the job that queued it. A job with no run (a first import) is followed through the job itself.
     ``final_status`` is one of complete, failed, blocked or cancelled.
+
+    ``ApplyWaitFailed`` when a job's status can't be read, with the outcomes and
+    run ids known by then.
     """
     from uuid import UUID
 
@@ -713,6 +735,7 @@ def wait_for_apply_jobs(
         ):
             continue
         job_id = UUID(str(result["job_id"]))
+
         def follow_run(job_id=job_id, result=result):
             if not result.get("dataset_id"):
                 return None
@@ -726,10 +749,21 @@ def wait_for_apply_jobs(
                     credential_kind=credential_kind,
                     credential_provenance=credential_provenance,
                     on_reauthenticated=replace_client,
-                    reraise_parse_errors=True,
                 )
             except _refresh.RefreshRequestError:
                 return None
+
+        def stamp(poll, result=result):
+            if poll.run_id is not None:
+                result["run_id"] = poll.run_id
+            if poll.exit_code is not None:
+                raise ApplyWaitFailed(waited, poll.exit_code)
+            result["final_status"] = "complete" if poll.succeeded else poll.status
+            result["run_id"] = poll.run_id
+            if poll.error_message:
+                result["error_message"] = poll.error_message
+            if poll.status == "blocked":
+                result["review_reasons"] = _refresh.blocked_review_reasons(poll)
 
         poll = follow_run()
         if poll is None:
@@ -740,17 +774,16 @@ def wait_for_apply_jobs(
                 credential_kind=credential_kind,
                 credential_provenance=credential_provenance,
                 on_reauthenticated=replace_client,
-                reraise_parse_errors=True,
             )
-            # The job can end before its run exists (a retry racing the original
-            # request); a review hold shows only on the run, so look again.
-            poll = follow_run() or poll
-        result["final_status"] = "complete" if poll.succeeded else poll.status
-        result["run_id"] = poll.run_id
-        if poll.error_message:
-            result["error_message"] = poll.error_message
-        if poll.status == "blocked":
-            result["review_reasons"] = _refresh.blocked_review_reasons(poll)
+            if poll.exit_code is None:
+                # The job can end before its run exists (a retry racing the
+                # original request); a review hold shows only on the run, so
+                # look again. A job that failed stays failed if that read does.
+                late = follow_run()
+                if late is not None and late.exit_code is not None and not poll.succeeded:
+                    stamp(poll)
+                poll = late or poll
+        stamp(poll)
     return waited
 
 

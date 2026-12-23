@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import logging
 from contextlib import contextmanager
-from http import HTTPStatus
 from contextvars import ContextVar, Token
+from http import HTTPStatus
 from typing import Any, Callable, Iterator, Mapping, TypeVar
 
 import typer
@@ -91,17 +91,44 @@ class PollDeadlineExceeded(Exception):
     """
 
 
-class UnreadableServerReply(Exception):
-    """A 5xx reply the generated SDK returned with no parsed model.
+class UnreadableReply(Exception):
+    """The server answered, but the generated SDK could not read the reply.
 
-    The generated SDK returns ``parsed=None`` for a status it does not
-    document, such as a proxy's 502 or 504. For a non-idempotent request that
-    is an unknown outcome: the server may already have accepted the work.
+    ``status_code`` is the reply's HTTP status.
     """
 
     def __init__(self, status_code: int | None = None) -> None:
         super().__init__("Server response could not be read")
         self.status_code = status_code
+
+
+class WorkOutcomeUnknown(Exception):
+    """A request that starts work on the server got no readable reply.
+
+    The work may be running, so the caller reports every id it holds and tells
+    the user to check before retrying. ``accepted`` is True when the status
+    alone says the server took the work. ``exit_code`` is ``EXIT_SERVER`` for a
+    reply that could not be read and ``EXIT_NETWORK`` when none arrived.
+    """
+
+    def __init__(self, status_code: int | None, *, accepted: bool, exit_code: int) -> None:
+        super().__init__("The outcome of the request is unknown")
+        self.status_code = status_code
+        self.accepted = accepted
+        self.exit_code = exit_code
+
+    @property
+    def stopped_because(self) -> str:
+        return "network_error" if self.exit_code == EXIT_NETWORK else "unreadable_reply"
+
+    def describe(self, reply: str) -> str:
+        """Say what happened to ``reply``, for example "The commit reply"."""
+        if self.accepted:
+            return f"{reply} could not be read."
+        if self.exit_code == EXIT_NETWORK:
+            return f"{reply} did not arrive. The outcome is unknown."
+        reason = " (server error)" if is_server_error_status(self.status_code) else ""
+        return f"{reply} could not be read{reason}. The outcome is unknown."
 
 
 class ClientConfigurationError(ValueError):
@@ -405,64 +432,35 @@ def unwrap(resp: Any, *, expected: int = 200) -> Any:
     raise typer.Exit(EXIT_GENERIC)
 
 
-def _parse_error_frame(exc: BaseException) -> Any | None:
-    traceback = exc.__traceback__
-    while traceback is not None:
-        frame = traceback.tb_frame
-        module = frame.f_globals.get("__name__", "")
-        if frame.f_code.co_name == "_parse_response" and module.startswith(
-            "geolens.api."
-        ):
-            return frame
-        traceback = traceback.tb_next
-    return None
+def _unreadable_reply(exc: BaseException) -> UnreadableReply | None:
+    """The reply behind *exc* when generated response handling raised it.
 
-
-def _status_conversion_error_frame(exc: BaseException) -> Any | None:
-    """Find the generated ``_build_response`` frame when ``HTTPStatus`` rejected
-    the reply's status code (for example a proxy's non-standard 524).
-
-    ``_build_response`` converts ``response.status_code`` before
-    ``_parse_response`` runs, so the reply never becomes a Response with a
-    parsed model. Request-side ValueErrors have no such frame and stay separate.
+    ``_parse_response`` raises on a body that is not the documented JSON, and
+    ``_build_response`` raises ValueError on a status ``HTTPStatus`` does not
+    know, such as a proxy's 524. An exception from anywhere else, such as
+    building the request, is not the server's and returns None.
     """
-    if not isinstance(exc, ValueError):
-        return None
     traceback = exc.__traceback__
     while traceback is not None:
         frame = traceback.tb_frame
-        module = frame.f_globals.get("__name__", "")
-        if frame.f_code.co_name == "_build_response" and module.startswith(
-            "geolens.api."
-        ):
-            response = frame.f_locals.get("response")
-            status_code = getattr(response, "status_code", None)
-            if isinstance(status_code, int):
-                try:
-                    HTTPStatus(status_code)
-                except ValueError:
-                    return frame
-            return None
         traceback = traceback.tb_next
+        if not frame.f_globals.get("__name__", "").startswith("geolens.api."):
+            continue
+        name = frame.f_code.co_name
+        if name not in ("_build_response", "_parse_response"):
+            continue
+        status = getattr(frame.f_locals.get("response"), "status_code", None)
+        if name == "_parse_response" or not _is_standard_status(status):
+            return UnreadableReply(status)
     return None
 
 
-def is_response_parse_error(exc: BaseException) -> bool:
-    return (
-        _parse_error_frame(exc) is not None
-        or _status_conversion_error_frame(exc) is not None
-    )
-
-
-def response_parse_error_status(exc: BaseException) -> int | None:
-    frame = _parse_error_frame(exc)
-    if frame is None:
-        frame = _status_conversion_error_frame(exc)
-    if frame is None:
-        return None
-    response = frame.f_locals.get("response")
-    status_code = getattr(response, "status_code", None)
-    return int(status_code) if isinstance(status_code, int) else None
+def _is_standard_status(status: Any) -> bool:
+    try:
+        HTTPStatus(status)
+    except ValueError:
+        return False
+    return True
 
 
 def is_server_error_status(status_code: int | None) -> bool:
@@ -470,23 +468,24 @@ def is_server_error_status(status_code: int | None) -> bool:
     return status_code is not None and 500 <= status_code < 600
 
 
-def unparsed_server_error_status(resp: Any) -> int | None:
-    """Return the 5xx status when the SDK returned no parsed model.
+def require_parsed_error(response: Any) -> None:
+    """Raise ``UnreadableReply`` for a 5xx the SDK returned with no parsed model.
 
-    The generated SDK returns ``parsed=None`` for a status it does not
-    document, such as a proxy's 502 or 504. A caller about to retry a
-    non-idempotent request treats that reply as an unreadable outcome, because
-    the server may already have accepted the work.
+    It does that for a status the endpoint doesn't document, such as a proxy's
+    502 or 504.
     """
-    try:
-        status_code = int(getattr(resp, "status_code", None))
-    except (TypeError, ValueError):
-        return None
-    if not is_server_error_status(status_code):
-        return None
-    if getattr(resp, "parsed", None) is not None:
-        return None
-    return status_code
+    status_code = int(response.status_code)
+    if response.parsed is None and is_server_error_status(status_code):
+        raise UnreadableReply(status_code)
+
+
+def may_have_started_work(status_code: int | None) -> bool:
+    """Whether the server may have taken the work an unreadable reply answers.
+
+    A 2xx says it did. A 5xx can come from the server after it queued the work,
+    or from a proxy that lost the answer.
+    """
+    return status_code is None or 200 <= status_code < 300 or is_server_error_status(status_code)
 
 
 def call_sdk(
@@ -494,7 +493,7 @@ def call_sdk(
     *,
     deadline_expired: Callable[[], bool] | None = None,
     reraise_timeout: bool = False,
-    reraise_parse_errors: bool = False,
+    raise_unreadable: bool = False,
     on_timeout: Callable[[], BaseException] | None = None,
     **kwargs: Any,
 ) -> Any:
@@ -519,15 +518,12 @@ def call_sdk(
     request finished sending, so they fall through to ``reraise_timeout`` or the
     ordinary network-failure path.
 
-    A reply the generated SDK cannot parse inside its own ``_parse_response``
-    raises ValueError (JSONDecodeError), KeyError, TypeError or AttributeError
-    before the CLI sees the status. That is reported as an unreadable server
-    response and exits EXIT_NETWORK, like a transport failure; the raw body is
-    never printed because it may be an unrelated page. Errors raised while the
-    caller builds its request (before a response exists) still propagate, as
-    do ``typer.Exit`` and other exceptions. ``reraise_parse_errors=True``
-    re-raises response parse failures instead of reporting them, for callers
-    with their own follow-up contract.
+    A reply the generated SDK cannot read exits ``EXIT_NETWORK``, like an
+    undecodable body. The body is never printed, because it may be an unrelated
+    page. ``raise_unreadable=True`` raises ``UnreadableReply`` instead, for a
+    caller that reports work the server already accepted. A request that starts
+    work goes through ``submit_work()``. Errors raised while building the
+    request propagate.
     """
     import httpx  # lazy — only for exception types
 
@@ -554,22 +550,75 @@ def call_sdk(
         # or a signed link, so only the exception type is reported.
         _report_error(f"Network error: {type(exc).__name__}")
         raise typer.Exit(EXIT_NETWORK)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        # Only errors raised by the generated parser (it has already received
-        # a response) are unreadable replies. A ValueError or TypeError raised
-        # while building the request must not be blamed on the server.
-        if not is_response_parse_error(exc):
+    except Exception as exc:  # broad: a reply can fail to parse in any way; the rest re-raise
+        unreadable = _unreadable_reply(exc)
+        if unreadable is None:
             raise
-        if reraise_parse_errors:
+        if raise_unreadable:
+            raise unreadable from None
+        _report_error(str(unreadable))
+        raise typer.Exit(EXIT_NETWORK) from None
+
+
+def request_was_sent(exc: typer.Exit) -> bool:
+    """Whether the request behind a ``call_sdk`` network exit may have arrived.
+
+    Only a failed connect proves it never left. Other request errors can come
+    after it went out.
+    """
+    import httpx
+
+    return isinstance(exc.__context__, httpx.RequestError) and not connect_failed(exc)
+
+
+def connect_failed(exc: typer.Exit) -> bool:
+    """Whether a ``call_sdk`` network exit came from a connection never made."""
+    import httpx
+
+    return isinstance(exc.__context__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def submit_work(
+    fn: Callable[..., Any],
+    *,
+    accepted_status: int,
+    send: Callable[..., Any] = call_sdk,
+    **kwargs: Any,
+) -> Any:
+    """Send a request that starts work on the server and return its response.
+
+    Raises ``WorkOutcomeUnknown`` when the server may have started the work but
+    no readable reply says so. An unreadable refusal exits ``EXIT_NETWORK``, as
+    it does from ``call_sdk``. ``send`` is ``call_sdk`` or
+    ``call_sdk_with_reauth``.
+    """
+    import httpx
+
+    try:
+        response = send(fn, raise_unreadable=True, **kwargs)
+        require_parsed_error(response)
+        status_code = int(response.status_code)
+        if status_code != accepted_status and 200 <= status_code < 300:
+            raise UnreadableReply(status_code)
+    except UnreadableReply as exc:
+        if not may_have_started_work(exc.status_code):
+            _report_error(str(exc))
+            raise typer.Exit(EXIT_NETWORK) from None
+        raise WorkOutcomeUnknown(
+            exc.status_code,
+            accepted=exc.status_code == accepted_status,
+            exit_code=EXIT_SERVER,
+        ) from None
+    except typer.Exit as exc:
+        if not request_was_sent(exc):
             raise
-        # The generated SDK parses the body for every documented status
-        # before returning, so a body that is not JSON (JSONDecodeError is a
-        # ValueError) or JSON of another shape (KeyError, TypeError,
-        # AttributeError) never reaches unwrap(). Report it like an undecodable
-        # transport body: exit 4, without the raw reply, which could be another
-        # site's HTML page. typer.Exit is a RuntimeError and is not caught here.
-        _report_error("Server response could not be read")
-        raise typer.Exit(EXIT_NETWORK)
+        undecodable = isinstance(exc.__context__, httpx.DecodingError)
+        raise WorkOutcomeUnknown(
+            None,
+            accepted=False,
+            exit_code=EXIT_SERVER if undecodable else EXIT_NETWORK,
+        ) from None
+    return response
 
 
 def call_sdk_with_reauth(
@@ -580,7 +629,7 @@ def call_sdk_with_reauth(
     credential_provenance: str | None = None,
     client_kwarg: str = "client",
     deadline_expired: Callable[[], bool] | None = None,
-    reraise_parse_errors: bool = False,
+    raise_unreadable: bool = False,
     on_reauthenticated: Callable[[Any], None] | None = None,
     **kwargs: Any,
 ) -> Any:
@@ -596,7 +645,7 @@ def call_sdk_with_reauth(
     resp = call_sdk(
         fn,
         deadline_expired=deadline_expired,
-        reraise_parse_errors=reraise_parse_errors,
+        raise_unreadable=raise_unreadable,
         **kwargs,
     )
     if int(resp.status_code) == 401 and credential_kind == "bearer":
@@ -612,7 +661,7 @@ def call_sdk_with_reauth(
                 resp = call_sdk(
                     fn,
                     deadline_expired=deadline_expired,
-                    reraise_parse_errors=reraise_parse_errors,
+                    raise_unreadable=raise_unreadable,
                     **kwargs,
                 )
         elif credential_provenance == "env":

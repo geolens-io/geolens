@@ -872,7 +872,7 @@ class TestRefreshWait:
         if json_mode:
             payload = json.loads(result.output)
             assert payload["status"] == "unreadable"
-            assert payload["error_message"] == "Server response could not be read."
+            assert "before retrying" in payload["error_message"]
             assert payload["dataset_id"] == str(DATASET_ID)
             assert payload["job_id"] == str(JOB_ID)
             assert payload["run_id"] == str(RUN_ID)
@@ -927,7 +927,7 @@ class TestRefreshWait:
         if json_mode:
             payload = json.loads(result.output)
             assert payload["status"] == "unreadable"
-            assert payload["error_message"] == "Server response could not be read."
+            assert "before retrying" in payload["error_message"]
             assert payload["dataset_id"] == str(DATASET_ID)
             assert payload["job_id"] == str(JOB_ID)
             assert payload["run_id"] == str(RUN_ID)
@@ -2197,10 +2197,10 @@ def test_initial_unreadable_refresh_202_keeps_dataset_id(
         assert payload["run_id"] is None
         assert payload["status"] == "unreadable"
         assert payload["stopped_because"] == "unreadable_reply"
-        assert payload["error_message"] == "Server response could not be read."
+        assert "before retrying" in payload["error_message"]
     else:
         assert str(DATASET_ID) in result.output
-        assert "Check whether the refresh started before resubmitting" in result.output
+        assert "started before retrying" in result.output
 
 
 @pytest.mark.parametrize("status_code", [502, 503, 504])

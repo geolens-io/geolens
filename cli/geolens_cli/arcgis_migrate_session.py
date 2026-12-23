@@ -15,7 +15,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ._sdk_helpers import call_sdk_with_reauth, detail_text
+import typer
+
+from ._sdk_helpers import (
+    EXIT_NETWORK,
+    EXIT_SERVER,
+    UnreadableReply,
+    _report_error,
+    call_sdk_with_reauth,
+    detail_text,
+    may_have_started_work,
+)
 from . import arcgis_migrate_shared as _shared
 from .arcgis_migrate_state import DONE
 from .arcgis_portal import (
@@ -151,15 +161,19 @@ class GeoLens:
 
         try:
             for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
-                resp = call_sdk_with_reauth(
-                    fn,
-                    instance=self._instance,
-                    credential_kind=self._sdk.credential_kind,
-                    credential_provenance=self._sdk.credential_provenance,
-                    on_reauthenticated=replace_client,
-                    client=self.client,
-                    **kwargs,
-                )
+                try:
+                    resp = call_sdk_with_reauth(
+                        fn,
+                        instance=self._instance,
+                        credential_kind=self._sdk.credential_kind,
+                        credential_provenance=self._sdk.credential_provenance,
+                        on_reauthenticated=replace_client,
+                        client=self.client,
+                        raise_unreadable=True,
+                        **kwargs,
+                    )
+                except UnreadableReply as exc:
+                    raise self._unreadable(fn, kwargs, expected, exc) from None
                 status = int(resp.status_code)
                 if status != 429 or attempt == RATE_LIMIT_ATTEMPTS:
                     break
@@ -188,6 +202,29 @@ class GeoLens:
                     "shared_maps": problem.get("shared_maps") or [],
                 }
         raise GeoLensError(f"HTTP {status}: {text}", status, detail)
+
+    def _unreadable(
+        self,
+        fn: Callable[..., Any],
+        kwargs: Mapping[str, Any],
+        expected: int,
+        exc: UnreadableReply,
+    ) -> typer.Exit:
+        """Report a reply that can't be read, and the exit it ends the run with.
+
+        Not a ``GeoLensError``, whose handlers take a status under 500 as a
+        refusal and would drop what the state recorded about the request.
+        """
+        message = f"The reply to {_request_path(fn, kwargs)} could not be read"
+        # 201 and 202 mark the requests that create something or queue a job.
+        if expected in (201, 202) and may_have_started_work(exc.status_code):
+            _report_error(
+                f"{message}. The request may have gone through; check in GeoLens "
+                "before retrying."
+            )
+            return typer.Exit(EXIT_SERVER)
+        _report_error(message)
+        return typer.Exit(EXIT_NETWORK)
 
 
 class PortalAuth:

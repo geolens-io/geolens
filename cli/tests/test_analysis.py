@@ -1767,10 +1767,10 @@ def test_initial_unreadable_materialize_200_keeps_source_dataset(
         assert payload["status"] == "unreadable"
         assert payload["stopped_because"] == "unreadable_reply"
         assert payload["source_dataset_id"] == "ds-1"
-        assert payload["error_message"] == "Server response could not be read."
+        assert "before retrying" in payload["error_message"]
     else:
         assert "ds-1" in result.output
-        assert "Analysis materialize reply could not be read" in result.output
+        assert "analysis materialize reply could not be read" in result.output
 
 
 @pytest.mark.parametrize("status_code", [502, 503, 504])

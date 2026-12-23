@@ -363,6 +363,76 @@ def test_start_timeout_reports_json_on_stderr(runner, server, args):
     assert human.stderr == "Error: Request timed out\n"
 
 
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(202, text="<html>reply-marker</html>"),
+        httpx.Response(202, json=["reply-marker"]),
+        httpx.Response(202, json={"status": "reply-marker"}),
+        httpx.Response(200, text="<html>reply-marker</html>"),
+        httpx.Response(502, text="<html>reply-marker</html>"),
+        httpx.Response(524, text="<html>reply-marker</html>"),
+    ],
+    ids=["html-202", "list-202", "no-id-202", "html-200", "html-502", "html-524"],
+)
+def test_a_start_with_an_unreadable_reply_says_it_may_have_started(
+    runner, server, reply, json_mode
+):
+    server.fake.routes[f"POST {EXPORTS}"] = reply
+    result = _run(runner, "pkg", "--yes", *(["--json"] if json_mode else []))
+
+    assert result.exit_code == 5, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "may have started" in result.stderr
+    assert "before retrying" in result.stderr
+    assert "reply-marker" not in result.output
+    assert len(server.fake.seen) == 1
+
+
+def _dropped(_request):
+    raise httpx.ReadError("no reply")
+
+
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (httpx.Response(200, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(502, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(401, text="<html>reply-marker</html>"), 3),
+        (_dropped, 4),
+    ],
+    ids=["200", "502", "401", "dropped"],
+)
+def test_an_unreadable_status_names_the_export_and_a_rerun_resumes_it(
+    runner, server, reply, code, json_mode
+):
+    route = f"GET {EXPORTS}/{ID}"
+    server.fake.routes[route] = reply
+    # The first run reads the status while waiting, the second while resuming.
+    for _ in range(2):
+        result = _run(runner, "pkg", "--yes", *(["--json"] if json_mode else []))
+
+        assert result.exit_code == code, result.output
+        assert isinstance(result.exception, SystemExit)
+        error = json.loads(result.stderr)["error"] if json_mode else result.stderr
+        assert ID in error
+        assert "reply-marker" not in result.output
+
+    server.fake.routes[route] = server._state
+    assert _run(runner, "pkg", "--yes").exit_code == 0
+    assert len(server.starts) == 1
+
+
+def test_an_unreadable_estimate_starts_nothing(runner, server):
+    server.fake.routes[f"POST {EXPORTS}"] = httpx.Response(200, text="<html></html>")
+    result = _run(runner, "pkg", input="y\n")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "Nothing was exported" in result.stderr
+
+
 def test_zip_packs_the_checked_files_without_folder_entries(runner, server, tmp_path):
     sibling = tmp_path / ".pkg.zip.tmp"
     sibling.write_bytes(b"unrelated archive")

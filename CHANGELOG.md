@@ -297,27 +297,19 @@ and releases use semantic versioning.
 - Opening a public page while signed out no longer checks an earlier
   analysis job for a new thumbnail. The check resumes after sign-in.
 - Network errors such as an undecodable body or too many redirects exit 4
-  instead of a traceback. When a command's generated SDK client cannot parse a
-  server reply (an HTML error page from a proxy, or JSON with another shape),
-  it also exits 4 with "Server response could not be read" in text and JSON
-  modes instead of a traceback, without attempting a token refresh. An
-  unreadable 401/403 during `publish --wait` or `analysis materialize --wait`
-  still reports the expired token and exits 3, and both commands keep the
-  accepted job id visible in text and JSON when a status poll or its follow-up
-  read cannot be read. `apply --wait` keeps its accepted report and exit 5.
-  An unreadable reply to a publish commit accepted with 202 keeps the upload
-  job id in text and JSON and exits 5. An unreadable or unparsed 5xx reply
-  (including a non-standard status such as 524 that the SDK cannot wrap) to a
-  publish commit, a `refresh` or `replace` start, or an `analysis materialize`
-  start also exits 5 saying the outcome is unknown, keeping any known job or
-  dataset id and telling you to check the job before retrying. The initial
-  `replace` and `refresh` 202 replies and the `analysis materialize` 200 reply
-  also exit 5, keeping any known dataset or job id and telling you to check the
-  job before resubmitting. An unreadable or unparsed proxy 5xx history reply
-  during `refresh --wait` or `replace --wait` keeps the accepted job or run id
-  the same way instead of a retryable exit 4, and other unreadable commit
-  replies keep the sanitized exit 4. An empty `--token` or `--api-key`
-  exits 2 instead of prompting.
+  instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
+  prompting.
+- The CLI reports a server reply it can't read, such as a proxy's HTML error
+  page, with one error in text and JSON modes instead of a traceback, and never
+  prints the reply's body. The exit code is 4, or 5 when the unreadable reply
+  answers a request that may have started work (`publish`, `refresh`,
+  `replace`, `apply`, `analysis materialize`, `workspace export`, `arcgis
+  migrate` and `admin users import`). The error then says to check before
+  retrying. A command that waits for its work keeps the job, run, dataset or
+  export ID when a status read fails: exit 5 for an unreadable reply, 3 for a
+  401 or 403 and 4 for a network error. A network error after a `publish`,
+  `refresh`, `replace` or `analysis materialize` request was sent still exits
+  4, now with the known IDs and the same advice.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
   network error other than a failed connection, instead of `uncancelled_uploads`.

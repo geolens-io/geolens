@@ -25,12 +25,10 @@ import typer
 
 from ._sdk_helpers import (
     EXIT_AUTH,
-    UnreadableServerReply,
+    UnreadableReply,
     call_sdk,
-    is_response_parse_error,
     long_request_timeout,
-    response_parse_error_status,
-    unparsed_server_error_status,
+    submit_work,
     unwrap,
 )
 
@@ -198,18 +196,13 @@ def run_materialize(client: Any, dataset_id: str, request: Any) -> Any:
     )
 
     with long_request_timeout(client):
-        resp = call_sdk(
+        resp = submit_work(
             _materialize.sync_detailed,
+            accepted_status=200,
             dataset_id=dataset_id,
             client=client,
             body=request,
-            reraise_parse_errors=True,
         )
-    unparsed_status = unparsed_server_error_status(resp)
-    if unparsed_status is not None:
-        # A proxy 502/504 has no parsed model; main.py reports the unknown
-        # outcome with the source dataset id instead of a bare server error.
-        raise UnreadableServerReply(unparsed_status)
     return unwrap(resp, expected=200)
 
 
@@ -239,12 +232,10 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
             get_job_status_jobs_job_id_get.sync_detailed,
             job_id=job_uuid,
             client=client,
-            reraise_parse_errors=True,
+            raise_unreadable=True,
         )
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        if not is_response_parse_error(exc):
-            raise
-        if response_parse_error_status(exc) in (401, 403):
+    except UnreadableReply as exc:
+        if exc.status_code in (401, 403):
             raise typer.Exit(EXIT_AUTH) from None
         return None, None
     code = int(resp.status_code)

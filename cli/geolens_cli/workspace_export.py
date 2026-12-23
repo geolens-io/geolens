@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from types import FrameType
+from types import FrameType, SimpleNamespace
 from typing import Annotated, Any, BinaryIO, Optional
 
 import typer
@@ -52,6 +52,8 @@ from ._sdk_helpers import (
     EXIT_USAGE,
     EXTENDED_REQUEST_TIMEOUT_SECONDS,
     call_sdk_with_reauth,
+    reset_error_output,
+    set_error_output,
 )
 from .arcgis_migrate_state import _lock_exclusive
 from .arcgis_portal import MAX_RETRY_AFTER, _retry_after
@@ -127,6 +129,17 @@ def _retry_guidance(response: Any) -> str:
     if wait.isdigit():
         return f" Try again in {wait} seconds."
     return f" Try again after {wait}." if wait else ""
+
+
+def _json(response: Any, about: str, code: int = EXIT_SERVER) -> dict[str, Any]:
+    """The reply's JSON object; ``about`` says what to do when there is none."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise Stop(code, f"The server's reply could not be read. {about}")
+    return body
 
 
 def _refused(response: Any) -> Stop:
@@ -812,7 +825,8 @@ def _resume(server: Server, export_id: str | None) -> str | None:
         return None
     if response.status_code != 200:
         raise Stop(EXIT_GENERIC, _message(response))
-    if response.json().get("status") in ("queued", "running", "ready"):
+    state = _json(response, f"Check export {export_id} before retrying.")
+    if state.get("status") in ("queued", "running", "ready"):
         return export_id
     return None
 
@@ -835,13 +849,33 @@ def _confirm(server: Server, request: Request, ask: Callable[[str], bool]) -> No
         raise Stop(EXIT_GENERIC, "Nothing was exported.")
 
 
+_MAY_HAVE_STARTED = (
+    "An export may have started. Check the server's exports before retrying; "
+    "while one is queued or running, a new start is refused and names it."
+)
+
+
 def _post(server: Server, request: Request, *, dry_run: bool = False) -> dict[str, Any]:
     body = request.body(dry_run=True) if dry_run else request.body()
-    response = server.request(
-        "POST", EXPORTS, json=body, timeout=EXTENDED_REQUEST_TIMEOUT_SECONDS
-    )
-    if response.status_code == (200 if dry_run else 202):
-        return response.json()
+    try:
+        response = server.request(
+            "POST", EXPORTS, json=body, timeout=EXTENDED_REQUEST_TIMEOUT_SECONDS
+        )
+    except Stop as stop:
+        if dry_run or stop.code != EXIT_SERVER:
+            raise
+        raise Stop(
+            EXIT_SERVER, f"{str(stop).rstrip('.')}. {_MAY_HAVE_STARTED}"
+        ) from None
+    if dry_run and response.status_code == 200:
+        return _json(response, "Nothing was exported.", EXIT_NETWORK)
+    if 200 <= response.status_code < 300:
+        started = _json(response, _MAY_HAVE_STARTED)
+        if not isinstance(started.get("id"), str):
+            raise Stop(
+                EXIT_SERVER, f"The server's reply names no export. {_MAY_HAVE_STARTED}"
+            )
+        return started
     detail = _detail(response)
     if response.status_code == 404:
         raise Stop(EXIT_GENERIC, "This server has no workspace export routes.")
@@ -869,7 +903,7 @@ def _wait(
         response = server.request("GET", f"{EXPORTS}/{export_id}")
         if response.status_code != 200:
             raise Stop(EXIT_GENERIC, _message(response))
-        state = response.json()
+        state = _json(response, f"Check export {export_id} before retrying.")
         status = state.get("status")
         if status == "ready":
             return state
@@ -1137,6 +1171,19 @@ def run_export(
         server = Server(sdk(), instance, sleep)
 
         finishing = False
+
+        def follow(message: str) -> str:
+            """The message, naming the export while a rerun would resume it."""
+            if export_id is None or finishing or export_id in message:
+                return message
+            return (
+                f"{message.rstrip('.')}. Run the same command again to follow "
+                f"export {export_id}."
+            )
+
+        errors = set_error_output(
+            SimpleNamespace(error=lambda message: out.error(follow(message)))
+        )
         try:
             _check_disk(output.parent, zip_output)
             export_id = _resume(server, export_id)
@@ -1147,7 +1194,7 @@ def run_export(
                     _confirm(server, request, ask)
                 if saved is not None:
                     saved.check()
-                export_id = str(_post(server, request)["id"])
+                export_id = _post(server, request)["id"]
                 try:
                     saved = _record_start(partial, instance, request, saved, export_id)
                 except (OSError, Stop) as exc:
@@ -1189,9 +1236,15 @@ def run_export(
             saved.check()
             _save(partial, instance, request, export_id, restart=True)
             raise
+        except Stop as stop:
+            if stop.code not in (EXIT_AUTH, EXIT_SERVER):
+                raise
+            raise Stop(stop.code, follow(str(stop))) from None
         except KeyboardInterrupt:
             out.error(_interrupted(export_id, output, finishing))
             return EXIT_INTERRUPTED
+        finally:
+            reset_error_output(errors)
 
     total = sum(entry.size for entry in entries)
     if out.json_mode:
