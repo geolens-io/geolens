@@ -30,13 +30,13 @@ import functools
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Generator, TypeVar
 
 import structlog
 from sqlalchemy import text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, ExceptionContext
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -210,8 +210,40 @@ def _statement_requires_writer(statement: str) -> bool:
     return False
 
 
+class _TenantStreamCursor:
+    """Run each server-side fetch under the role that opened the portal."""
+
+    def __init__(self, conn: Connection, cursor: Any, command: str, tenant_id: str):
+        self.conn = conn
+        self.cursor = cursor
+        self.command = command
+        self.tenant_id = tenant_id
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.cursor, name)
+
+    def _fetch(self, fetch: Callable[..., Any], *args: Any) -> Any:
+        if current_tenant_var.get() != self.tenant_id:
+            raise RuntimeError("Cannot fetch a stream outside the active tenant")
+        with closing(self.conn.connection.cursor()) as control:
+            control.execute(self.command)
+        try:
+            return fetch(*args)
+        finally:
+            _reset_tenant_role(self.conn)
+
+    def fetchone(self) -> Any:
+        return self._fetch(self.cursor.fetchone)
+
+    def fetchmany(self, *args: Any) -> Any:
+        return self._fetch(self.cursor.fetchmany, *args)
+
+    def fetchall(self) -> Any:
+        return self._fetch(self.cursor.fetchall)
+
+
 def _before_tenant_cursor_execute(
-    _conn: object,
+    conn: Connection,
     cursor: object,
     statement: str,
     parameters: object,
@@ -258,14 +290,29 @@ def _before_tenant_cursor_execute(
             f"expected {expected_schema!r}, found {sorted(referenced_schemas)!r}"
         )
 
+    # A writer may need to inspect its table before granting SELECT. This
+    # statement option cannot name a role or bypass the schema checks above.
+    options = getattr(context, "execution_options", {})
+    writer_read = options.get("geolens_writer_read")
     role = (
         tenant_writer_role(tenant_id)
-        if _statement_requires_writer(statement)
+        if writer_read is True or _statement_requires_writer(statement)
         else tenant_reader_role(tenant_id)
     )
     # role is a UUID validated by tenant_schema.py; still quoted so it can
     # only ever be read as an identifier, never as executable SQL.
-    cursor.execute(f'SET LOCAL ROLE "{role}"')  # type: ignore[attr-defined]
+    command = f'SET LOCAL ROLE "{role}"'
+    if options.get("stream_results"):
+        # asyncpg binds a server-side cursor without executing it until fetch.
+        # Run SET on a buffered cursor before the stream opens.
+        with closing(conn.connection.cursor()) as role_cursor:
+            role_cursor.execute(command)
+        # The after-hook resets the login before SQLAlchemy starts fetching.
+        setattr(
+            context, "cursor", _TenantStreamCursor(conn, cursor, command, tenant_id)
+        )
+    else:
+        cursor.execute(command)  # type: ignore[attr-defined]
     setattr(context, "_geolens_tenant_role_bound", True)
 
 
@@ -280,14 +327,32 @@ def _after_tenant_cursor_execute(
     """Return to the session login after a tenant data-plane statement."""
     if not getattr(context, "_geolens_tenant_role_bound", False):
         return
-    # A reset on the statement's own cursor would clobber pending result rows
-    # with the SET response before SQLAlchemy reads them; use a sibling cursor.
-    reset_cursor = conn.connection.cursor()
-    try:
-        reset_cursor.execute("SET LOCAL ROLE NONE")
-    finally:
-        reset_cursor.close()
-        setattr(context, "_geolens_tenant_role_bound", False)
+    setattr(context, "_geolens_tenant_role_bound", False)
+    _reset_tenant_role(conn)
+
+
+def _on_tenant_statement_error(error: ExceptionContext) -> None:
+    # Driver-side bind failures skip after_cursor_execute and can leave the
+    # transaction usable, including the SET LOCAL ROLE that preceded binding.
+    context = error.execution_context
+    if (
+        not error.is_disconnect
+        and error.connection is not None
+        and getattr(context, "_geolens_tenant_role_bound", False)
+    ):
+        _reset_tenant_role(error.connection)
+
+
+def _reset_tenant_role(conn: Connection) -> None:
+    # A reset on the statement cursor would clobber pending result rows.
+    with closing(conn.connection.cursor()) as control:
+        try:
+            control.execute("SET LOCAL ROLE NONE")
+        except Exception as exc:  # broad: raw DBAPI exceptions depend on the driver
+            # Aborted transactions allow only rollback, which restores the
+            # login. Preserve the statement's original SQLSTATE.
+            if getattr(exc, "sqlstate", None) != "25P02":
+                raise
 
 
 def _normalize_context_tenant_id(tenant_id: str, *, operation: str) -> str:
@@ -353,6 +418,7 @@ def install_tenant_session_hook(engine: object) -> None:
     if getattr(sync_engine, _HOOK_ATTR, False):
         return
     event.listen(sync_engine, "begin", _on_begin)
+    event.listen(sync_engine, "handle_error", _on_tenant_statement_error)
     event.listen(
         sync_engine,
         "before_cursor_execute",

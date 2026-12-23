@@ -5129,10 +5129,6 @@ export type DatasetResponse = {
      */
     retention?: DatasetRetention | null;
     /**
-     * Inactive setting awaiting owner or admin review.
-     */
-    paused_retention?: DatasetRetention | null;
-    /**
      * Original Srid
      *
      * EPSG SRID of the uploaded source file
@@ -5357,12 +5353,6 @@ export type DatasetResponse = {
      */
     language?: string | null;
     /**
-     * Links
-     *
-     * Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
-     */
-    links?: Array<OgcLink> | null;
-    /**
      * Metadata Warnings
      *
      * Advisory warnings produced by a metadata update — e.g. a visibility or status change exposing keywords inherited from an analysis source the new audience cannot open. Only ever set on the PATCH response; the change has already applied.
@@ -5384,6 +5374,16 @@ export type DatasetResponse = {
      * The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.
      */
     groups?: Array<GroupRef> | null;
+    /**
+     * Inactive setting awaiting owner or admin review.
+     */
+    paused_retention?: DatasetRetention | null;
+    /**
+     * Links
+     *
+     * Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
+     */
+    links?: Array<OgcLink> | null;
 };
 
 /**
@@ -5410,10 +5410,6 @@ export type DatasetRetention = {
 export type DatasetRetentionResponse = {
     retention: DatasetRetention | null;
     /**
-     * Binding Token
-     */
-    binding_token?: string | null;
-    /**
      * Rows Past Cutoff
      *
      * On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -5425,6 +5421,10 @@ export type DatasetRetentionResponse = {
      * Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.
      */
     cutoff?: string | null;
+    /**
+     * Binding Token
+     */
+    binding_token?: string | null;
 };
 
 /**
@@ -10925,12 +10925,6 @@ export type OgcCollectionMetadata = {
      */
     description?: string | null;
     /**
-     * License
-     *
-     * The dataset's license, as its catalog record gives it.
-     */
-    license?: string | null;
-    /**
      * Extent
      *
      * Spatial and temporal extent (OGC API Features extent object).
@@ -10956,6 +10950,12 @@ export type OgcCollectionMetadata = {
      * Collection navigation links (self, items, queryables, etc.).
      */
     links: Array<OgcLink>;
+    /**
+     * License
+     *
+     * The dataset's license, as its catalog record gives it.
+     */
+    license?: string | null;
 };
 
 /**
@@ -11304,12 +11304,6 @@ export type OgcRecordProperties = {
      */
     source_health?: string;
     /**
-     * Attention Reasons
-     *
-     * Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
-     */
-    attention_reasons?: Array<'source_missing' | 'source_inaccessible' | 'source_overdue' | 'refresh_failed' | 'refresh_blocked'> | null;
-    /**
      * Last Checked At
      *
      * Last time GeoLens contacted the origin, whether the attempt succeeded or failed.
@@ -11394,6 +11388,12 @@ export type OgcRecordProperties = {
      * Raster:Bands
      */
     'raster:bands'?: Array<OgcRasterBand> | null;
+    /**
+     * Attention Reasons
+     *
+     * Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
+     */
+    attention_reasons?: Array<'source_missing' | 'source_inaccessible' | 'source_overdue' | 'refresh_failed' | 'refresh_blocked'> | null;
 };
 
 /**

@@ -61,6 +61,10 @@ the schemas, extensions and roles before restarting the application.
 
 ## Upgrade
 
+If an earlier build marked migration 0114 complete,
+[check row retention](#review-paused-row-retention) before running or
+retrying the upgrade.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
@@ -787,10 +791,37 @@ fixes in this release. If you also take incremental backups with
 
 ## Lineage of analysis outputs
 
-Before migration 0119, stop all workers. Migration 0119 removes the account
-name from the lineage sentence of each existing analysis output, and an older
-worker still running afterwards writes the name into the outputs it finishes.
-`scripts/upgrade.sh` already stops the API and worker.
+Stop all workers before migration 0119 and keep them stopped until you
+replace them. Older workers still write the account name into new lineage
+sentences. `scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0119 removes the account name only from lineage sentences that
+still match the generated text. It must see every row, so PostgreSQL stops it
+if row security applies to the migration role on `catalog.records`, even when
+the policies would allow every row. Keep the policies in place and migrate as
+a superuser, a role with `BYPASSRLS`, or the table owner if the table doesn't
+force row security. The role must also be able to alter the table, because the
+migration pauses the `updated_at` trigger. To check first, run this as the
+migration role. It must return `f`:
+
+```sql
+SELECT row_security_active('catalog.records');
+```
+
+Sentences that someone edited by hand keep the name. To find them after the
+upgrade, run this with a role that can read every row, and correct any that
+still name an account. A dataset title containing the same words also matches.
+
+```sql
+SELECT id, title, lineage_summary
+FROM catalog.records
+WHERE derived_from IS NOT NULL AND lineage_summary LIKE '%, created by %';
+```
+
+If an earlier development build ran 0119 while row security applied to its
+migration role, some generated sentences may still name the account. Alembic
+won't run 0119 again, so use the same query. Do not downgrade or edit
+`catalog.alembic_version` to rerun the migration.
 
 ## Review paused row retention
 
@@ -799,6 +830,11 @@ column name alone. Keep them stopped until you replace them, and wait until
 all API instances run the new version before saving retention settings.
 `scripts/upgrade.sh` already stops the API and worker.
 
+Run 0114 with a migration role that can update all of `catalog.datasets`.
+If row-level security applies to that role, PostgreSQL stops the migration
+before Alembic marks it complete. Keep workers stopped and retry with the
+authorized migration account. Leave the row security policies in place.
+
 Migration 0114 pauses every existing row retention policy. The old setting
 names a date column but cannot identify which table and column the owner
 chose. On each affected dataset, an owner or admin with `edit_metadata`
@@ -806,6 +842,41 @@ can check the date column and days under **Structure → Retention**, then
 choose **Save** to resume or **Turn off** to discard the setting. Review
 the count of expired rows before confirming a save. Rows can accumulate
 while retention is paused.
+
+If an earlier build marked 0114 complete, Alembic skips it on retry.
+Leave the revision in place. Before listing affected datasets, stop every
+older API instance and worker that uses this catalog. Keep them stopped
+until their replacements start. An older API can still save a rule by
+column name, and an older worker can act on it.
+
+Have a database administrator run this transaction on the catalog database
+and record the dataset and tenant IDs it returns.
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL row_security = off;
+SELECT id, tenant_id
+FROM catalog.datasets
+WHERE retention_column IS NOT NULL AND retention_table_oid IS NULL;
+COMMIT;
+```
+
+PostgreSQL refuses the query if row-level security applies to the account,
+including a table owner subject to forced row-level security. If it fails,
+repeat the whole transaction with an authorized account that can read
+every dataset. Continue only after the query succeeds.
+
+For a prebuilt install retrying an open upgrade, follow the
+[recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback).
+The staged upgrade helper recognizes the matching rollback record and can
+run with the API and workers stopped. It starts their replacements after
+migration. Without an open upgrade, use the manual upgrade procedure for
+this recovery. On a fresh attempt the helper can restart the old writers
+if the backup fails.
+
+Upgraded workers skip deletion for rules without a table identity. Once
+all API instances run the new version, review each recorded dataset in the
+UI or API and turn the rule off or save it again.
 
 A managed re-upload or refresh carries an active policy forward only if
 GeoLens can verify the outgoing column and the new table keeps its name

@@ -55,7 +55,9 @@ async def apply_arcgis_column_casts(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_schema = :schema AND table_name = :t "
                 "AND data_type IN ('text', 'character varying')"
-            ).bindparams(schema=schema, t=table_name)
+            )
+            .execution_options(geolens_writer_read=True)
+            .bindparams(schema=schema, t=table_name)
         )
     }
     for column, esri_type in casts.items():

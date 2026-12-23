@@ -249,6 +249,7 @@
         "description": "L'original de « {{name}} » n'est pas archivé. {{reason}} La libération ne supprime rien maintenant et ne change rien d'autre au jeu de données. Elle permet au nettoyage, qui s'exécute toutes les cinq minutes, de supprimer le fichier téléversé de cette tâche à partir de son prochain passage, et à la purge de rétention de retirer la tâche plus tard. Ce qui est déjà archivé reste avec le jeu de données.",
         "mountCheck": "Avant de libérer une tâche dont GeoLens n'a pas trouvé le fichier téléversé, vérifiez que le volume de préparation des téléversements est monté et lisible. Un volume non monté paraît vide.",
         "confirmPrompt": "Saisissez le nom du jeu de données pour confirmer :",
+        "confirmIdPrompt": "Saisissez l’identifiant du jeu de données pour confirmer :",
         "confirm": "Libérer le fichier téléversé",
         "releasing": "Libération...",
         "readableTitle": "Le fichier téléversé existe encore",
@@ -269,7 +270,8 @@
         "archive_storage_unavailable": "Le stockage n'a pas pu dire si le fichier téléversé ou l'archive existent. Rien n'a changé ; réessayez plus tard.",
         "failed": "Impossible de libérer le fichier téléversé.",
         "datasetLoad": "Impossible de charger le nom du jeu de données. Fermez cette boîte de dialogue et réessayez.",
-        "upload_changed": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau le nom."
+        "upload_changed": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau le nom.",
+        "upload_changed_id": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau l’identifiant du jeu de données."
       },
       "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes."
     }

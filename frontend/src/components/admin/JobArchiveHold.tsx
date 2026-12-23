@@ -214,12 +214,14 @@ function ArchiveReleaseDialog({
   const [confirmName, setConfirmName] = useState('');
   const [readable, setReadable] = useState<{ token: string; copies: ReadableCopy[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const confirmation = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   const release = useReleaseJobArchive();
   const { data: dataset, isError: datasetFailed, refetch } = useDataset(open ? datasetId : '');
   // A text field drops line breaks, so a blank title or one with a line break is confirmed by
   // the dataset's id, as the server asks.
-  const title = dataset ? (dataset.title && !/[\r\n]/.test(dataset.title) ? dataset.title : datasetId) : '';
+  const confirmWithId = dataset != null && (!dataset.title || /[\r\n]/.test(dataset.title));
+  const title = confirmWithId ? datasetId : (dataset?.title ?? '');
   const promptId = `archive-release-prompt-${jobId}`;
 
   useEffect(() => {
@@ -232,6 +234,8 @@ function ArchiveReleaseDialog({
   }, [open]);
 
   async function handleRelease() {
+    // Disabling the focused action would leave keyboard focus outside the dialog.
+    confirmation.current?.focus();
     setError(null);
     try {
       const result = await release.mutateAsync({
@@ -257,7 +261,11 @@ function ArchiveReleaseDialog({
       if (copies) {
         // A second step must be confirmed afresh, so a repeated click can't confirm it.
         setConfirmName('');
-        if (readable) setError(t('jobs.archive.errors.upload_changed'));
+        if (readable) {
+          setError(
+            t(confirmWithId ? 'jobs.archive.errors.upload_changed_id' : 'jobs.archive.errors.upload_changed'),
+          );
+        }
         setReadable(copies);
         return;
       }
@@ -294,6 +302,10 @@ function ArchiveReleaseDialog({
               : t('jobs.archive.release.description', { name: title, reason })}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {/* Focus stays in the field when the second step appears, so announce the new title. */}
+        <p role="status" className="sr-only">
+          {readable ? t('jobs.archive.release.readableTitle') : ''}
+        </p>
 
         {readable ? (
           <div className="space-y-1">
@@ -315,9 +327,10 @@ function ArchiveReleaseDialog({
 
         <div className="space-y-2">
           <p id={promptId} className="text-sm font-medium">
-            {t('jobs.archive.release.confirmPrompt')}
+            {t(confirmWithId ? 'jobs.archive.release.confirmIdPrompt' : 'jobs.archive.release.confirmPrompt')}
           </p>
           <Input
+            ref={confirmation}
             value={confirmName}
             onChange={(e) => setConfirmName(e.target.value)}
             placeholder={title}
