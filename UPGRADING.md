@@ -946,8 +946,11 @@ before you retry.
 Let running imports and analyses finish before you upgrade. The 1.37
 containers are still killed at once when they stop, which leaves their jobs
 marked as running until recovery finds them. From 1.38, `docker compose stop`
-and `restart` give the API and worker up to 30 seconds to finish, and Compose
-waits 35 before it kills them. The API, worker and migrate containers have the
+and `docker compose restart api worker` give the API and worker up to 30 seconds
+to finish, and Compose waits 35 before it kills them. `docker compose restart`
+without service names stops the database at the same moment, so a running job can
+still fail. Use `docker compose stop` and then `docker compose start` for the
+whole stack. The API, worker and migrate containers have the
 `KILL` capability for this. If your override file starts the API or worker with
 its own `sh -c`, begin that command with `exec`.
 

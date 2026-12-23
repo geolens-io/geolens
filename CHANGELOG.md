@@ -42,8 +42,8 @@ longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. `docker compose
-stop` and `restart` let the API and worker finish their work, though not on the
-stop that replaces the 1.37 containers.
+stop` lets the API and worker finish their work, though not on the stop that
+replaces the 1.37 containers.
 
 Read `UPGRADING.md` before you start. It covers running jobs, service imports
 that hold credentials, the reserved export directories, the PostgreSQL 18.7
@@ -431,10 +431,12 @@ restart and what to do when an upgrade fails partway.
   files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Dev stack checks start faster with long `.env` files, especially on macOS.
-- `docker compose stop` and `docker compose restart` give the API and worker up
-  to 30 seconds to finish requests and jobs. Both used to be killed at once,
-  because the stop signal never reached them. Their containers, and the migrate
-  container, now also have the `KILL` capability. If you override the API or
+- `docker compose stop` and `docker compose restart api worker` give the API and
+  worker up to 30 seconds to finish requests and jobs. Both services used to be
+  killed at once, because the stop signal never reached them. `docker compose
+  restart` without service names stops the database at the same moment, so use
+  `stop` and then `start` for the whole stack. The API, worker and migrate
+  containers now also have the `KILL` capability. If you override the API or
   worker command with `sh -c`, start it with `exec`.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
