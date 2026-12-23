@@ -1364,13 +1364,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held.
     "backend/app/processing/ingest/manifest_dataset_fields.py": 1364,
-    # One map's check, plan and write: the styling decision, layer matching, the
-    # history event, the share link and the result's visibility, groups and
-    # removed layers share the row lock the apply holds, which is also where its
-    # groups are planned, its moved layers are judged or wait for their
-    # source's job, and a dry run judges a layer, or a move, on a dataset the
-    # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1268,
+    # Dry run and apply share a plan for the view, layers and sharing.
+    # An apply holds the map lock from that decision through the write,
+    # history event and share link.
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1259,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1110,

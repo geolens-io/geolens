@@ -244,6 +244,11 @@ and releases use semantic versioning.
 - Changing an integer field’s timestamp format twice in quick succession
   now keeps your last choice. An earlier format change can no longer clear
   units you entered while it was saving.
+- When a version 2 publish manifest sets a map's view, GeoLens limits zoom
+  to 22 and pitch to 60 degrees. The dry run and the publish both report
+  warning `A076` with the values that changed. Views kept from an earlier
+  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
+  which saves the view on screen.
 - On the Structure tab, if someone changes or replaces a field while you
   edit it, you can review the current value and keep or discard your draft.
   Attribute responses now include `attribute_version`. Pass it as the optional
