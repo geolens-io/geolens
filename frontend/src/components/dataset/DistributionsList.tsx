@@ -20,9 +20,11 @@ import {
   isAbsoluteUrl,
   isSameOriginAbsoluteUrl,
   isFetchableDistributionUrl,
+  isStorageKeyUrl,
   vectorTileUrlForClients,
 } from '@/lib/dataset-access';
 import { authenticatedDownload } from '@/api/datasets';
+import { useCogDownload } from '@/hooks/cog-download';
 import { API_BASE } from '@/lib/constants';
 import type { DatasetVisibility, DistributionResponse } from '@/types/api';
 
@@ -36,6 +38,8 @@ interface DistributionsListProps {
   datasetTitle?: string;
   /** A non-public dataset's own vector tile URL is listed with an API key placeholder. */
   visibility?: DatasetVisibility;
+  /** The raster whose COG download route stands in for a stored file's key. Without it that row is left out. */
+  cogDatasetId?: string;
 }
 
 const TYPE_ORDER = ['download', 'api', 'tiles', 'other'] as const;
@@ -129,16 +133,20 @@ function CopyableUrl({
   distribution,
   publicApiUrl,
   datasetTitle,
+  cogDatasetId,
   className,
 }: {
   /** Names this row's buttons for assistive technology. */
   name: string;
   distribution: DistributionResponse;
   datasetTitle?: string;
+  /** Set on the row that downloads this raster's COG. */
+  cogDatasetId?: string;
   publicApiUrl: string | null | undefined;
   className?: string;
 }) {
   const { t } = useTranslation('dataset');
+  const downloadCog = useCogDownload();
   const [downloading, setDownloading] = useState(false);
   const downloadLabel = t('distributions.downloadNamed', { name });
   const resolvedUrl = resolveDistributionUrl(distribution.url, publicApiUrl);
@@ -148,10 +156,8 @@ function CopyableUrl({
   const isSameOriginApiResource =
     !isAbsoluteUrl(distribution.url) || isSameOriginAbsoluteUrl(distribution.url);
   // A vector-tile row's url is a template (/tiles/data.<table>/{z}/{x}/{y}.pbf,
-  // no literal resource at that path) and a raster/VRT row's url is a bare
-  // object-storage key (rasters/<id>/<sha>/source.cog.tif, not the token-gated
-  // COG download route). Neither resolves with a single fetch, so ONLY an
-  // actually-fetchable url gets a download action; the rest stay copy-only.
+  // no literal resource at that path). It doesn't resolve with a single fetch,
+  // so ONLY an actually-fetchable url gets a download action.
   const isFetchable = isFetchableDistributionUrl(distribution.url);
   // One of this instance's own API rows (an OGC endpoint) answers with one page
   // of items, so a save button would not deliver the dataset.
@@ -166,6 +172,10 @@ function CopyableUrl({
     if (downloading) return;
     setDownloading(true);
     try {
+      if (cogDatasetId) {
+        await downloadCog(cogDatasetId);
+        return;
+      }
       // A relative url is fetched through this app's own API base: the public
       // API URL can name another origin (a different host, or a dev server),
       // which would make the fetch cross-origin.
@@ -193,8 +203,7 @@ function CopyableUrl({
           resources download through the authenticated fetch flow (needed for
           private/unpublished datasets); an external URL from a manual
           distribution is a plain link instead — it is not ours to attach a
-          bearer token to. A tile-template or bare-storage-key row (see
-          isFetchable above) gets no download action at all, and neither does
+          bearer token to. A tile-template row (see isFetchable above) gets no download action at all, and neither does
           one of this instance's own API rows: copy remains the only way to
           get the value, since a single fetch would not return the dataset. */}
       {isFetchable &&
@@ -310,7 +319,7 @@ function groupByType(
   return groups;
 }
 
-export function DistributionsList({ recordId, canEdit = false, visibility = 'public', datasetTitle }: DistributionsListProps) {
+export function DistributionsList({ recordId, canEdit = false, visibility = 'public', datasetTitle, cogDatasetId }: DistributionsListProps) {
   const { t } = useTranslation('dataset');
   const { data, isLoading, error } = useDistributions(recordId);
   const { data: tileConfig } = useTileConfig();
@@ -329,11 +338,17 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
     );
   }
 
-  const distributions = (data?.distributions ?? []).map((d) =>
-    d.distribution_type === 'vector_tiles'
-      ? { ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl) }
-      : d,
-  );
+  const cogRowIds = new Set<string>();
+  const distributions = (data?.distributions ?? []).flatMap((d) => {
+    if (isStorageKeyUrl(d.url)) {
+      if (!cogDatasetId) return [];
+      cogRowIds.add(d.id);
+      return [{ ...d, url: `/datasets/${cogDatasetId}/download/cog` }];
+    }
+    return d.distribution_type === 'vector_tiles'
+      ? [{ ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl) }]
+      : [d];
+  });
 
   if (distributions.length === 0) {
     return (
@@ -386,6 +401,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                     distribution={dist}
                     publicApiUrl={publicApiBaseUrl}
                     datasetTitle={datasetTitle}
+                    cogDatasetId={cogRowIds.has(dist.id) ? cogDatasetId : undefined}
                     className="min-w-56 flex-1 basis-56"
                   />
                 </div>

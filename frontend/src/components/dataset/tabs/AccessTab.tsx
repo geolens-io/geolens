@@ -444,6 +444,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
                 canEdit={canEdit}
                 visibility={dataset.visibility}
                 datasetTitle={dataset.title}
+                cogDatasetId={dataset.record_type === 'raster_dataset' && dataset.raster?.connect ? dataset.id : undefined}
               />
             ) : (
               <p className="text-sm text-muted-foreground">

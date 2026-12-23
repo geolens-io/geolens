@@ -181,6 +181,8 @@
 
 /* ── Dark Mode Tokens ─────────────────────────────── */
 .dark {
+  color-scheme: dark;
+
   /* ─ Primary scale (blue, hue ~250, dark mode adjusted) ─ */
   --primary-50:  oklch(0.25 0.04 250);
   --primary-100: oklch(0.30 0.07 250);
@@ -506,6 +508,11 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+  }
+  /* A frame whose color-scheme differs from its page's gets an opaque backdrop,
+     so frames don't inherit the theme's. */
+  iframe {
+    color-scheme: normal;
   }
 }
 

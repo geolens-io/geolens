@@ -143,14 +143,14 @@ function StoryCard({ story, canEdit, onDuplicate, duplicating, onDelete }: Story
     <Card
       data-testid="story-card"
       density="flush"
-      className="flex-row items-start gap-4 p-4 transition-[color,background-color,box-shadow,border-color] duration-200 ease-out hover:border-primary/20 hover:bg-accent/50 hover:shadow-md"
+      className="flex-row flex-wrap items-start gap-4 p-4 sm:flex-nowrap transition-[color,background-color,box-shadow,border-color] duration-200 ease-out hover:border-primary/20 hover:bg-accent/50 hover:shadow-md"
     >
       <StoryCardCover story={story} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to={`/stories/${story.id}`}
-            className="truncate text-base font-semibold text-foreground transition-colors hover:text-primary"
+            className="line-clamp-2 break-words text-base font-semibold text-foreground transition-colors hover:text-primary"
           >
             {story.title}
           </Link>
@@ -169,7 +169,7 @@ function StoryCard({ story, canEdit, onDuplicate, duplicating, onDelete }: Story
           {t('list.updated', { date: formatDate(story.updated_at) })}
         </span>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex w-full shrink-0 items-center justify-end gap-1 empty:hidden sm:w-auto">
         {canEdit && (
           <Tooltip>
             <TooltipTrigger asChild>

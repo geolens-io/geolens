@@ -166,7 +166,7 @@ export function MapsPage() {
 
           <Select value={sortBy} onValueChange={handleSortChange}>
             <SelectTrigger
-              className="w-[160px]"
+              className="w-auto min-w-[160px]"
               aria-label={t('maps.sortBy')}
             >
               <SelectValue placeholder={t('maps.sortBy')} />
@@ -181,7 +181,7 @@ export function MapsPage() {
           {user && (
             <Select value={visibility} onValueChange={setVisibility}>
               <SelectTrigger
-                className="w-[140px]"
+                className="w-auto min-w-[140px]"
                 aria-label={t('maps.visibility')}
               >
                 <SelectValue placeholder={t('maps.visibility')} />

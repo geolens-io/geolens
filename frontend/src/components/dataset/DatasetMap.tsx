@@ -1203,7 +1203,7 @@ export const DatasetMap = memo(function DatasetMap({
       />
 
       {/* Zoom-to-extent and fullscreen controls */}
-      <div className="absolute z-10 flex flex-col gap-1 right-[10px] top-[120px]">
+      <div className="absolute z-10 flex flex-col gap-1 right-[10px] top-[120px] pointer-coarse:top-[152px]">
         {hasBbox && (
           <button
             type="button"

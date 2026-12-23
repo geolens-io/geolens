@@ -58,7 +58,7 @@ describe('MapTitleBar', () => {
   it('keeps a minimum width for the description beside a long map name', () => {
     render(<MapTitleBar {...defaultProps({ onDescriptionChange: vi.fn() })} />);
 
-    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveClass('grow', 'shrink-0', 'basis-0', 'min-w-32');
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveClass('grow', 'shrink-0', 'basis-0', 'min-w-12', 'focus:min-w-32', 'sm:min-w-32');
   });
 
   it('typing into the name input fires onNameChange and onMarkDirty', () => {

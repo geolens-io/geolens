@@ -7,7 +7,7 @@ import { paginationRange } from '@/lib/pagination';
 import type { GroupResponse } from '@/types/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, STICKY_END_CELL, STICKY_END_ROW } from '@/components/ui/table';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   DropdownMenu,
@@ -69,11 +69,11 @@ export function GroupList() {
         <CardContent>
           <Table aria-label={t('groups.title')}>
             <TableHeader>
-              <TableRow>
+              <TableRow className={STICKY_END_ROW}>
                 <TableHead>{t('groups.table.name')}</TableHead>
                 <TableHead>{t('groups.table.members')}</TableHead>
                 <TableHead className="hidden sm:table-cell">{t('groups.table.created')}</TableHead>
-                <TableHead>{t('groups.table.actions')}</TableHead>
+                <TableHead className={STICKY_END_CELL}>{t('groups.table.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -99,11 +99,11 @@ export function GroupList() {
                 </TableRow>
               ) : (
                 (data?.groups ?? []).map((group) => (
-                  <TableRow key={group.id}>
+                  <TableRow key={group.id} className={STICKY_END_ROW}>
                     <TableCell className="whitespace-normal break-words font-medium sm:whitespace-nowrap">{group.name}</TableCell>
                     <TableCell>{t('groups.table.memberCount', { count: group.member_count })}</TableCell>
                     <TableCell className="hidden text-muted-foreground sm:table-cell">{formatDate(group.created_at)}</TableCell>
-                    <TableCell>
+                    <TableCell className={STICKY_END_CELL}>
                       <div className="flex items-center gap-1">
                         <Button
                           variant="outline"

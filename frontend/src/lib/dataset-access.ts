@@ -23,17 +23,20 @@ const TILE_TEMPLATE_RE = /\{[^{}]+\}/;
 
 /**
  * A URL a single fetch can resolve to a resource, as opposed to a tile URL
- * template or a bare object-storage key. Raster/VRT distributions store the
- * latter as their `url` (e.g. `rasters/<dataset_id>/<sha256>/source.cog.tif`,
- * not the real `/datasets/{id}/download/cog` route, which needs a download
- * token from `mintDownloadToken`). Every GeoLens-generated same-origin API
- * path is written with a leading slash (backend `_DISTRIBUTION_TEMPLATES`), so
- * that is the signal used to exclude a raw storage key.
+ * template or a bare object-storage key.
  */
 export function isFetchableDistributionUrl(value: string): boolean {
   if (TILE_TEMPLATE_RE.test(value)) return false;
-  if (isAbsoluteUrl(value)) return true;
-  return value.startsWith('/');
+  return !isStorageKeyUrl(value);
+}
+
+/**
+ * A bare object-storage key, which raster and VRT distributions store as their
+ * `url` (`rasters/<dataset_id>/<sha256>/source.cog.tif`). No route serves it.
+ * Every GeoLens API path starts with a slash and a manual url is absolute.
+ */
+export function isStorageKeyUrl(value: string): boolean {
+  return !isAbsoluteUrl(value) && !value.startsWith('/');
 }
 
 function normalizeApiBasePath(value: string): string {
