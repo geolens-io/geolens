@@ -624,6 +624,9 @@ restart and what to do when an upgrade fails partway.
   may not open. Map history and the DuckDB snippet scroll with the keyboard.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
+- The Collections and Maps pages use the same sizes and spacing for their
+  buttons, counts, search fields and card titles. Collection cards show when a
+  collection was last updated, which matches the default sort order.
 - A raster dataset's Access tab lists its GeoTIFF with a download link that
   works. It used to show the file's storage key, which no address serves.
 - Dark mode now covers the browser's own controls, such as scroll bars and date

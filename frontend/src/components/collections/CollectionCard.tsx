@@ -52,7 +52,7 @@ export function CollectionCard({ collection }: CollectionCardProps) {
         <div className="flex items-start justify-between gap-3">
           <Link
             to={`/collections/${collection.id}`}
-            className="line-clamp-1 text-lg font-semibold text-foreground transition-colors hover:text-primary"
+            className="line-clamp-1 text-base font-semibold text-foreground transition-colors hover:text-primary"
           >
             {collection.name}
           </Link>
@@ -78,14 +78,14 @@ export function CollectionCard({ collection }: CollectionCardProps) {
         )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="text-xs">
+          <Badge variant="secondary" className="text-xs font-mono tracking-wide">
             {t('card.datasetCount', { count: collection.dataset_count })}
           </Badge>
           {temporal && (
             <span className="text-xs text-muted-foreground">{temporal}</span>
           )}
           <span className="text-xs text-muted-foreground">
-            {t('card.created', { date: formatDate(collection.created_at) })}
+            {t('card.updated', { date: formatDate(collection.updated_at) })}
           </span>
         </div>
       </div>

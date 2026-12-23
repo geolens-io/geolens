@@ -34,7 +34,7 @@
   "card": {
     "datasetCount_one": "{{count}} 个数据集",
     "datasetCount_other": "{{count}} 个数据集",
-    "created": "创建于 {{date}}",
+    "updated": "更新于 {{date}}",
     "temporalPresent": "至今",
     "emptyBadge": "空",
     "emptyHint": "该集合还没有数据集。",

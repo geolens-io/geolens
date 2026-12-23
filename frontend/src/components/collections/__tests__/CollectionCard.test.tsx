@@ -11,10 +11,19 @@ const collection = {
   dataset_count: 0,
   created_by: 'owner-1',
   created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-03-15T12:00:00Z',
   extent_bbox: null,
   temporal_start: null,
   temporal_end: null,
 } as CollectionResponse;
+
+describe('CollectionCard date', () => {
+  it('shows when the collection was last updated, which is the default sort order', () => {
+    render(<CollectionCard collection={collection} />);
+
+    expect(screen.getByText(/^Updated .*2026$/)).toHaveTextContent('Mar 15');
+  });
+});
 
 describe('CollectionCard with no countable datasets', () => {
   beforeEach(() => useAuthStore.setState({ token: null, user: null }));

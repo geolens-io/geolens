@@ -34,7 +34,7 @@
   "card": {
     "datasetCount_one": "{{count}} conjunto de datos",
     "datasetCount_other": "{{count}} conjuntos de datos",
-    "created": "Creado {{date}}",
+    "updated": "Actualizada {{date}}",
     "temporalPresent": "presente",
     "emptyBadge": "Vacía",
     "emptyHint": "Esta colección aún no tiene conjuntos de datos.",

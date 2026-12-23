@@ -34,7 +34,7 @@
   "card": {
     "datasetCount_one": "{{count}} jeu de données",
     "datasetCount_other": "{{count}} jeux de données",
-    "created": "Créé le {{date}}",
+    "updated": "Mise à jour le {{date}}",
     "temporalPresent": "présent",
     "emptyBadge": "Vide",
     "emptyHint": "Cette collection n'a pas encore de jeux de données.",
