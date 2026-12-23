@@ -279,8 +279,8 @@ class RequestFilter(str):
 
     The route wraps the caller's text once, so every step of that request
     shares one parse. Wrapping checks nothing: only ``canonical_where`` adds a
-    render. A string made from this one, or equal to it, holds none and is
-    checked in full.
+    render. A plain ``str``, even one sliced from this or equal to it, holds
+    none and is checked in full.
     """
 
     def __init__(self, text: str) -> None:
