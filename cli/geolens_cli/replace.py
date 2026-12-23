@@ -18,7 +18,6 @@ stored origin and takes no file.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
@@ -68,19 +67,12 @@ def upload_file(client: Any, dataset_id: UUID, path: Path) -> Any:
     from geolens.api.datasets_reupload import (
         reupload_dataset_datasets_dataset_id_reupload_post as _reupload,
     )
-    from geolens.types import Response
 
     with long_request_timeout(client) as httpx_client:
         with path.open("rb") as fh:
             files = {"file": (path.name, fh, _publish.guess_mime(path))}
             raw = httpx_client.post(f"/datasets/{dataset_id}/reupload", files=files)
-    parsed = _reupload._parse_response(client=client, response=raw)
-    return Response(
-        status_code=HTTPStatus(raw.status_code),
-        content=raw.content,
-        headers=raw.headers,
-        parsed=parsed,
-    )
+    return _reupload._build_response(client=client, response=raw)
 
 
 def fetch_dataset(client: Any, dataset_id: UUID) -> Any:

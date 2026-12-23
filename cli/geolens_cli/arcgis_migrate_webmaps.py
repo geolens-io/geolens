@@ -1444,6 +1444,12 @@ def import_map(
                 import_webmap.sync_detailed,
                 expected=201,
                 body=body,
+                uncertain=(
+                    f"Web map {item['id']} may have been imported as a new map, "
+                    f'"{body.name}", which this command could not record. Look for '
+                    "it in GeoLens and delete it before running again, because a "
+                    "rerun imports the web map again."
+                ),
             )
     except GeoLensError as exc:
         raise ItemFailed(f"the web map import failed, {exc}") from None

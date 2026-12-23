@@ -23,7 +23,14 @@ from uuid import UUID
 
 import typer
 
-from ._sdk_helpers import EXIT_AUTH, call_sdk, unwrap, long_request_timeout
+from ._sdk_helpers import (
+    EXIT_AUTH,
+    UnreadableReply,
+    call_sdk,
+    long_request_timeout,
+    submit_work,
+    unwrap,
+)
 
 #: There is no defensible fixed wait: a fixed bound is a guess about how long
 #: the work takes, and the job queue makes that unanswerable. The server says
@@ -189,8 +196,9 @@ def run_materialize(client: Any, dataset_id: str, request: Any) -> Any:
     )
 
     with long_request_timeout(client):
-        resp = call_sdk(
+        resp = submit_work(
             _materialize.sync_detailed,
+            accepted_status=200,
             dataset_id=dataset_id,
             client=client,
             body=request,
@@ -210,7 +218,8 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
     it would report a completed job as unfinished.
 
     A 401/403 is raised rather than reported, so the exit code matches what
-    actually went wrong instead of collapsing into the generic one.
+    actually went wrong instead of collapsing into the generic one. Callers
+    report it with the accepted job id, which may otherwise be forgotten.
     """
     from geolens.api.admin import get_job_status_jobs_job_id_get
 
@@ -218,19 +227,19 @@ def job_snapshot(client: Any, job_id: str) -> tuple[Optional[str], Optional[str]
         job_uuid = UUID(str(job_id))
     except ValueError:
         return None, None
-    resp = call_sdk(
-        get_job_status_jobs_job_id_get.sync_detailed,
-        job_id=job_uuid,
-        client=client,
-    )
+    try:
+        resp = call_sdk(
+            get_job_status_jobs_job_id_get.sync_detailed,
+            job_id=job_uuid,
+            client=client,
+            raise_unreadable=True,
+        )
+    except UnreadableReply as exc:
+        if exc.status_code in (401, 403):
+            raise typer.Exit(EXIT_AUTH) from None
+        return None, None
     code = int(resp.status_code)
     if code in (401, 403):
-        typer.secho(
-            "Authentication failed while reading the job status. "
-            "Run `geolens login` first.",
-            fg="red",
-            err=True,
-        )
         raise typer.Exit(EXIT_AUTH)
     if code != 200:
         return None, None

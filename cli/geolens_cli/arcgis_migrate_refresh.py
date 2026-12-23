@@ -443,6 +443,10 @@ def _start_refresh(
             body=DatasetRefreshRequest(expected_data_revision=revision),
             dataset_id=UUID(dataset_id),
             expected=202,
+            uncertain=(
+                f"A refresh of dataset {dataset_id} may have started. Check its "
+                "refresh history, or run the same command again, which follows it."
+            ),
         )
     except GeoLensError as exc:
         if exc.status >= 500:
@@ -648,6 +652,11 @@ def _start_replace(
                 expected_data_revision=revision,
             ),
             expected=_replace.COMMIT_OK_STATUS,
+            uncertain=(
+                f"The replacement of dataset {dataset_id} may have started as job "
+                f"{upload.job_id}. Check that job in GeoLens, or run the same "
+                "command again, which follows it."
+            ),
         )
     except GeoLensError as exc:
         return f"GeoLens refused the replacement, {exc}"

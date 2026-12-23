@@ -932,6 +932,203 @@ class TestAnalysisMaterializeCli:
         assert "could not be read" in result.output
         assert "HTTP 503" in result.output
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_null_503_poll_keeps_the_accepted_job_id(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(503, content=b"null")
+                    ),
+                )
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login("https://x.example.com/api", mock_keyring)
+        monkeypatch.setattr(
+            "geolens_cli.analysis.run_materialize",
+            lambda c, d, r: _FakeJob(job_id="00000000-0000-0000-0000-000000000099"),
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app,
+            [
+                *args,
+                "analysis",
+                "materialize",
+                "ds-1",
+                "--operation",
+                "centroid",
+                "--title",
+                "Centroids",
+            ],
+        )
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "00000000-0000-0000-0000-000000000099" in result.output
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == "00000000-0000-0000-0000-000000000099"
+            assert report["stopped_because"] == "poll_failed"
+        else:
+            assert "could not be read" in result.output
+
+    @pytest.mark.parametrize("auth_status", [401, 403])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_unreadable_auth_poll_exits_auth_immediately(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, auth_status, json_mode
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_AUTH
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+        calls = {"n": 0}
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(self._respond),
+                )
+
+            def _respond(self, request):
+                calls["n"] += 1
+                return httpx.Response(
+                    auth_status, content=b"<!DOCTYPE html><html>blocked</html>"
+                )
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        def _must_not_read(*args, **kwargs):  # pragma: no cover - failure path
+            raise AssertionError("auth failure must not trigger a follow-up read")
+
+        _seed_login("https://x.example.com/api", mock_keyring)
+        monkeypatch.setattr(
+            "geolens_cli.analysis.run_materialize",
+            lambda c, d, r: _FakeJob(job_id="00000000-0000-0000-0000-000000000099"),
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        monkeypatch.setattr("geolens_cli.analysis.job_snapshot", _must_not_read)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app,
+            [
+                *args,
+                "analysis",
+                "materialize",
+                "ds-1",
+                "--operation",
+                "centroid",
+                "--title",
+                "Centroids",
+            ],
+        )
+        job_id = "00000000-0000-0000-0000-000000000099"
+        assert result.exit_code == EXIT_AUTH, result.output
+        assert calls["n"] == 1
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == job_id
+            assert report["dataset_id"] is None
+            assert report["stopped_because"] == "token_expired"
+        else:
+            assert job_id in result.output
+            assert "Authentication failed" in result.output
+            assert "<html>" not in result.output
+
+    @pytest.mark.parametrize("auth_status", [401, 403])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_null_503_then_auth_snapshot_keeps_the_accepted_job_id(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, auth_status, json_mode
+    ) -> None:
+        import httpx
+
+        from geolens.api.admin import get_job_status_jobs_job_id_get as status
+        from geolens_cli._sdk_helpers import EXIT_AUTH
+        from geolens_cli.main import app
+
+        real_sync_detailed = status.sync_detailed
+        calls = {"n": 0}
+        responses = iter(
+            [
+                httpx.Response(503, content=b"null"),
+                httpx.Response(
+                    auth_status,
+                    json={
+                        "title": "Unauthorized",
+                        "status": auth_status,
+                        "detail": "Token expired",
+                    },
+                ),
+            ]
+        )
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(self._respond),
+                )
+
+            def _respond(self, request):
+                calls["n"] += 1
+                return next(responses)
+
+        def poll(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login("https://x.example.com/api", mock_keyring)
+        monkeypatch.setattr(
+            "geolens_cli.analysis.run_materialize",
+            lambda c, d, r: _FakeJob(job_id="00000000-0000-0000-0000-000000000099"),
+        )
+        monkeypatch.setattr(status, "sync_detailed", poll)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app,
+            [
+                *args,
+                "analysis",
+                "materialize",
+                "ds-1",
+                "--operation",
+                "centroid",
+                "--title",
+                "Centroids",
+            ],
+        )
+        job_id = "00000000-0000-0000-0000-000000000099"
+        assert result.exit_code == EXIT_AUTH, result.output
+        assert calls["n"] == 2
+        if json_mode:
+            report = json.loads(result.stdout)
+            assert report["job_id"] == job_id
+            assert report["dataset_id"] is None
+            assert report["stopped_because"] == "token_expired"
+        else:
+            assert job_id in result.output
+            assert "Authentication failed" in result.output
+            assert "<html>" not in result.output
+
     def test_404_poll_exits_generic_with_poll_failed_wording(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch
     ) -> None:
@@ -1507,3 +1704,142 @@ class TestAnalysisMaterializeCli:
         assert payload["job_id"] == "job-1"
         assert payload["dataset_id"] == "ds-new"
         assert payload["stopped_because"] is None
+
+
+@pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_materialize_200_keeps_source_dataset(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    wait_flag,
+):
+    import httpx
+
+    from geolens.api.datasets_analysis import (
+        analysis_materialize_endpoint_datasets_dataset_id_analysis_materialize_post as materialize_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = materialize_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        200, content=b"<html><body>unreadable</body></html>"
+                    )
+                ),
+            )
+
+    def materialize(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login("https://x.example.com/api", mock_keyring)
+    monkeypatch.setattr(materialize_endpoint, "sync_detailed", materialize)
+
+    args = (["--json"] if json_mode else []) + [
+        "analysis",
+        "materialize",
+        "ds-1",
+        "--operation",
+        "centroid",
+        "--title",
+        "Centroids",
+        wait_flag,
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "Traceback" not in result.output
+    assert "<html>" not in result.output
+    if json_mode:
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] is None
+        assert payload["dataset_id"] is None
+        assert payload["url"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["source_dataset_id"] == "ds-1"
+        assert "before retrying" in payload["error_message"]
+    else:
+        assert "ds-1" in result.output
+        assert "analysis materialize reply could not be read" in result.output
+
+
+@pytest.mark.parametrize("status_code", [502, 503, 504])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_materialize_5xx_reports_unknown_outcome(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    json_mode,
+    status_code,
+):
+    import httpx
+
+    from geolens.api.datasets_analysis import (
+        analysis_materialize_endpoint_datasets_dataset_id_analysis_materialize_post as materialize_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = materialize_endpoint.sync_detailed
+
+    class _Client:
+        raise_on_unexpected_status = False
+
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        status_code,
+                        content=b"<html><body>SECRET_BODY</body></html>",
+                    )
+                ),
+            )
+
+    def materialize(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login("https://x.example.com/api", mock_keyring)
+    monkeypatch.setattr(materialize_endpoint, "sync_detailed", materialize)
+
+    args = (["--json"] if json_mode else []) + [
+        "analysis",
+        "materialize",
+        "ds-1",
+        "--operation",
+        "centroid",
+        "--title",
+        "Centroids",
+        "--no-wait",
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "ds-1" in result.output
+    assert "outcome is unknown" in result.output
+    assert "before retrying" in result.output
+    assert "SECRET_BODY" not in result.output
+    assert "<html>" not in result.output
+    assert "Traceback" not in result.output
+    if json_mode:
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] is None
+        assert payload["dataset_id"] is None
+        assert payload["url"] is None
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert payload["source_dataset_id"] == "ds-1"
+        assert "outcome is unknown" in payload["error_message"]
+        assert "SECRET_BODY" not in payload["error_message"]

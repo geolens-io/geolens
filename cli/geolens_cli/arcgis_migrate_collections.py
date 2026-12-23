@@ -120,7 +120,14 @@ def _create(ctx: MigrationContext, name: str) -> str:
     from geolens.models.collection_create import CollectionCreate
 
     created = ctx.geolens.call(
-        create.sync_detailed, body=CollectionCreate(name=name), expected=201
+        create.sync_detailed,
+        body=CollectionCreate(name=name),
+        expected=201,
+        uncertain=(
+            f'The collection "{name}" may have been created. If GeoLens has it and '
+            "it is empty, delete it before running again, or the rerun files the "
+            "items under another name."
+        ),
     )
     return str(created.id)
 

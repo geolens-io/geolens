@@ -11,16 +11,22 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 from uuid import UUID
 
+import typer
 from rich.table import Table
 
 from ._sdk_helpers import (
     EXIT_AUTH,
     EXIT_GENERIC,
+    EXIT_NETWORK,
     EXIT_SERVER,
     PollDeadlineExceeded,
+    UnreadableReply,
+    WorkOutcomeUnknown,
     call_sdk,
     call_sdk_with_reauth,
     poll_until,
+    require_parsed_error,
+    submit_work,
     unwrap,
 )
 
@@ -42,16 +48,46 @@ class RefreshRequestError(Exception):
 
 @dataclass(frozen=True)
 class RefreshPollResult:
-    """Terminal (or timed-out) state observed through ``GET /jobs/{id}``."""
+    """Terminal (or timed-out) state observed through ``GET /jobs/{id}``.
+
+    ``status`` is ``"unreadable"`` when a status read failed and ended the wait
+    while the accepted work may go on. Then ``exit_code`` is the command's exit
+    code and ``stopped_because`` says why, in ``publish.PollOutcome``'s terms.
+    ``error_printed`` means the failed read already printed an error.
+    """
 
     status: str
     error_message: str | None = None
     verification: dict[str, Any] | None = None
     run_id: str | None = None
+    exit_code: int | None = None
+    stopped_because: str | None = None
+    error_printed: bool = False
 
     @property
     def succeeded(self) -> bool:
         return self.status in {"complete", "succeeded"}
+
+
+def _unreadable_poll(
+    exc: UnreadableReply | typer.Exit, run_id: str | None = None
+) -> RefreshPollResult:
+    """The result of a wait that a failed status read ended."""
+    if isinstance(exc, UnreadableReply):
+        code = EXIT_AUTH if exc.status_code in (401, 403) else EXIT_SERVER
+        reason = "unreadable_reply"
+    else:
+        code = exc.exit_code
+        reason = "network_error" if code == EXIT_NETWORK else "poll_failed"
+    if code == EXIT_AUTH:
+        reason = "token_expired"
+    return RefreshPollResult(
+        status="unreadable",
+        run_id=run_id,
+        exit_code=code,
+        stopped_because=reason,
+        error_printed=isinstance(exc, typer.Exit),
+    )
 
 
 REVIEW_REASON_SENTENCES: dict[str, str] = {
@@ -160,6 +196,7 @@ def start_refresh(
 
     The request may carry one transient credential and an exact blocked-run
     acceptance. The source pointer and trigger remain server-owned.
+    ``WorkOutcomeUnknown`` means the refresh may have started.
     """
     from geolens.api.datasets_refresh import (
         refresh_dataset_datasets_dataset_id_refresh_post as refresh_endpoint,
@@ -179,16 +216,24 @@ def start_refresh(
         kwargs["body"] = DatasetRefreshRequest(**body_kwargs)
 
     if instance is not None and credential_kind is not None:
-        response = call_sdk_with_reauth(
-            refresh_endpoint.sync_detailed,
+        kwargs.update(
+            send=call_sdk_with_reauth,
             instance=instance,
             credential_kind=credential_kind,
             credential_provenance=credential_provenance,
             on_reauthenticated=on_reauthenticated,
+        )
+    try:
+        response = submit_work(
+            refresh_endpoint.sync_detailed,
+            accepted_status=REFRESH_ACCEPTED_STATUS,
+            refused=lambda resp: _problem_detail(resp.parsed)[0] in _REFUSAL_MESSAGES,
             **kwargs,
         )
-    else:
-        response = call_sdk(refresh_endpoint.sync_detailed, **kwargs)
+    except WorkOutcomeUnknown as exc:
+        if exc.server_error is not None:
+            exc.server_error = _redact_secret(exc.server_error, token)
+        raise
     if int(response.status_code) != REFRESH_ACCEPTED_STATUS:
         raise _refresh_request_error(response, token=token)
     return unwrap(response, expected=REFRESH_ACCEPTED_STATUS)
@@ -306,6 +351,7 @@ def wait_for_refresh(
 
     With ``instance`` and ``credential_kind`` a stored bearer that expires
     mid-wait is refreshed once; ``on_reauthenticated`` receives the new client.
+    A failed status read ends the wait with an ``"unreadable"`` result.
     """
     from geolens.api.admin import get_job_status_jobs_job_id_get
 
@@ -328,12 +374,14 @@ def wait_for_refresh(
                 job_id=uuid_arg,
                 client=active_client,
                 reraise_timeout=True,
+                raise_unreadable=True,
             )
         return call_sdk(
             get_job_status_jobs_job_id_get.sync_detailed,
             job_id=uuid_arg,
             client=active_client,
             reraise_timeout=True,
+            raise_unreadable=True,
         )
 
     uuid_arg = job_id if isinstance(job_id, UUID) else UUID(str(job_id))
@@ -365,6 +413,8 @@ def wait_for_refresh(
                     sleep=sleep,
                     monotonic=monotonic,
                 )
+                require_parsed_error(response)
+                job = unwrap(response, expected=JOB_STATUS_OK)
             except PollDeadlineExceeded:
                 return RefreshPollResult(
                     status="timed_out",
@@ -373,10 +423,8 @@ def wait_for_refresh(
                         "check its status later."
                     ),
                 )
-            if int(response.status_code) != JOB_STATUS_OK:
-                # ``unwrap`` preserves the CLI's standard auth/server exit mapping.
-                unwrap(response, expected=JOB_STATUS_OK)
-            job = unwrap(response, expected=JOB_STATUS_OK)
+            except (UnreadableReply, typer.Exit) as exc:
+                return _unreadable_poll(exc)
             status = str(getattr(job, "status", "unknown"))
             if status == "complete":
                 return RefreshPollResult(status=status)
@@ -427,7 +475,9 @@ def wait_for_refresh_run(
     """Poll until the run is terminal or the optional timeout expires.
 
     The run is found by ``run_id``, or by the ``ingest_job_id`` that queued it
-    when the caller only holds the job (replace and manifest apply).
+    when the caller only holds the job (replace and manifest apply). A failed
+    history read ends the wait with an ``"unreadable"`` result that keeps the
+    run id an earlier read found.
     """
     from geolens.api.datasets import (
         list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get,
@@ -437,6 +487,7 @@ def wait_for_refresh_run(
     deadline = monotonic() + timeout if timeout is not None else None
     status = "pending"
     label = run_id if run_id is not None else f"for job {ingest_job_id}"
+    found_run_id = str(run_id) if run_id is not None else None
 
     def replace_client(replacement: Any) -> None:
         nonlocal active_client
@@ -472,6 +523,7 @@ def wait_for_refresh_run(
                 limit=50,
                 client=active_client,
                 reraise_timeout=True,
+                raise_unreadable=True,
             )
         finally:
             for transport, original_timeout in bounded:
@@ -482,6 +534,7 @@ def wait_for_refresh_run(
             return RefreshPollResult(
                 status="timed_out",
                 error_message=f"Refresh run {label} is still {status}; check it later.",
+                run_id=found_run_id,
             )
         poll_deadline = deadline if deadline is not None else float("inf")
         try:
@@ -492,12 +545,16 @@ def wait_for_refresh_run(
                 sleep=sleep,
                 monotonic=monotonic,
             )
+            require_parsed_error(response)
+            page = unwrap(response, expected=REFRESH_RUNS_STATUS_OK)
         except PollDeadlineExceeded:
             return RefreshPollResult(
                 status="timed_out",
                 error_message=f"Refresh run {label} is still {status}; check it later.",
+                run_id=found_run_id,
             )
-        page = unwrap(response, expected=REFRESH_RUNS_STATUS_OK)
+        except (UnreadableReply, typer.Exit) as exc:
+            return _unreadable_poll(exc, found_run_id)
         run = next(
             (
                 candidate
@@ -548,6 +605,7 @@ def wait_for_refresh_run(
             return RefreshPollResult(
                 status="timed_out",
                 error_message=f"Refresh run {label} is still {status}; check it later.",
+                run_id=found_run_id,
             )
         sleep(min(interval, remaining))
 
@@ -586,6 +644,8 @@ def refresh_payload(response: Any, poll: RefreshPollResult | None = None) -> dic
         payload["status"] = poll.status
         if poll.error_message:
             payload["error_message"] = poll.error_message
+        if poll.stopped_because:
+            payload["stopped_because"] = poll.stopped_because
         if poll.verification is not None:
             payload["verification"] = poll.verification
     return payload

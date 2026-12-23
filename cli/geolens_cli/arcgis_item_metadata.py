@@ -387,6 +387,11 @@ def _add_keywords(
                 record_id=UUID(str(record_id)),
                 body=KeywordCreate(keyword=keyword),
                 expected=201,
+                uncertain=(
+                    f'The keyword "{keyword}" may have been added to record '
+                    f"{record_id}. Check its keywords, or run the same command "
+                    "again, which doesn't add it twice."
+                ),
             )
         except GeoLensError as exc:
             if exc.status != 409:

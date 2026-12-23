@@ -1242,9 +1242,7 @@ def test_wait_for_apply_jobs_reports_a_refreshed_client(monkeypatch) -> None:
 
     def fake_run(client, dataset_id, run, **kw):
         kw["on_reauthenticated"](replacement)
-        return SimpleNamespace(
-            succeeded=True, status="complete", run_id=None, error_message=None
-        )
+        return refresh.RefreshPollResult(status="complete")
 
     monkeypatch.setattr(refresh, "wait_for_refresh_run", fake_run)
     seen: list[Any] = []
@@ -1605,7 +1603,6 @@ def test_a_read_timeout_on_apply_reports_the_kept_uploads(
     [
         "ReadError",
         "RemoteProtocolError",
-        "DecodingError",
         "TooManyRedirects",
         "WriteError",
         "PoolTimeout",
@@ -1631,6 +1628,34 @@ def test_a_request_error_other_than_connect_reports_the_kept_uploads(
         assert json.loads(result.stdout)["kept_uploads"] == [str(JOB_ID)]
     else:
         assert "Kept upload(s)" in result.output
+
+
+@pytest.mark.parametrize("json_mode", [True, False])
+@pytest.mark.parametrize("error", ["ReadError", "DecodingError"])
+def test_a_lost_dry_run_reply_reports_the_kept_uploads(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, error, json_mode
+) -> None:
+    import httpx
+
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, getattr(httpx, error)("down"))
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(
+        app, [*(["--json"] if json_mode else []), "apply", "--dry-run", str(path)]
+    )
+
+    assert result.exit_code == 4
+    assert cancels == []
+    assert "may have applied" not in result.output
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["kept_uploads"] == [str(JOB_ID)]
+        assert report["error"] == f"Network error: {error}"
+        assert "status" not in report
+    else:
+        assert "Kept upload(s)" in result.output and str(JOB_ID) in result.output
 
 
 @pytest.mark.parametrize("cancel_ok", [True, False])

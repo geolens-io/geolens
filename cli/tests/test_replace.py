@@ -589,6 +589,131 @@ class TestReplaceSingleLayerHappyPath:
 
         assert result.exit_code == 0, result.output
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_wait_unreadable_history_keeps_job_and_dataset(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        json_mode,
+    ) -> None:
+        import httpx
+
+        from geolens.api.datasets import (
+            list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get as history,
+        )
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = history.sync_detailed
+
+        class _Client:
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(
+                            200, content=b"<!DOCTYPE html><html>unreadable</html>"
+                        )
+                    ),
+                )
+
+        def read_history(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        _patch_preview(monkeypatch, _ok_preview())
+        _patch_commit(monkeypatch, _ok_commit())
+        monkeypatch.setattr(history, "sync_detailed", read_history)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app, [*args, "replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "Traceback" not in result.output
+        assert "<html>" not in result.output
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload["status"] == "unreadable"
+            assert "before retrying" in payload["error_message"]
+            assert payload["job_id"] == str(JOB_ID)
+            assert payload["dataset_id"] == str(DATASET_ID)
+        else:
+            assert str(JOB_ID) in result.output
+            assert str(DATASET_ID) in result.output
+
+    @pytest.mark.parametrize("status_code", [502, 504])
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_wait_unparsed_proxy_history_keeps_job_and_dataset(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        json_mode,
+        status_code,
+    ) -> None:
+        import httpx
+
+        from geolens.api.datasets import (
+            list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get as history,
+        )
+        from geolens_cli._sdk_helpers import EXIT_SERVER
+        from geolens_cli.main import app
+
+        real_sync_detailed = history.sync_detailed
+
+        class _Client:
+            raise_on_unexpected_status = False
+
+            def get_httpx_client(self):
+                return httpx.Client(
+                    base_url="https://x.example.com",
+                    transport=httpx.MockTransport(
+                        lambda request: httpx.Response(
+                            status_code,
+                            content=b"<!DOCTYPE html><html>SECRET_BODY</html>",
+                        )
+                    ),
+                )
+
+        def read_history(**kwargs):
+            kwargs["client"] = _Client()
+            return real_sync_detailed(**kwargs)
+
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        _patch_preview(monkeypatch, _ok_preview())
+        _patch_commit(monkeypatch, _ok_commit())
+        monkeypatch.setattr(history, "sync_detailed", read_history)
+        args = ["--json"] if json_mode else []
+        result = runner.invoke(
+            app, [*args, "replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == EXIT_SERVER, result.output
+        assert "Traceback" not in result.output
+        assert "SECRET_BODY" not in result.output
+        assert "<html>" not in result.output
+        if json_mode:
+            payload = json.loads(result.stdout)
+            assert payload["status"] == "unreadable"
+            assert "before retrying" in payload["error_message"]
+            assert payload["job_id"] == str(JOB_ID)
+            assert payload["dataset_id"] == str(DATASET_ID)
+        else:
+            assert str(JOB_ID) in result.output
+            assert str(DATASET_ID) in result.output
+            assert "Replace run history could not be read" in result.output
+
 
 class TestReplaceStage2PreviewIsBounded:
     """The Stage 2 preview step runs the
@@ -1633,3 +1758,142 @@ class TestReplaceRendersServerStringsLiterally:
 
         assert result.exit_code == 1, result.output
         assert "Upgrade" in result.output
+
+
+@pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_replace_202_keeps_job_and_dataset(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    sample_geojson,
+    json_mode,
+    wait_flag,
+):
+    import httpx
+
+    from geolens.api.datasets_reupload import (
+        reupload_commit_datasets_dataset_id_reupload_job_id_commit_post as commit_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = commit_endpoint.sync_detailed
+
+    class _Client:
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        202, content=b"<html><body>unreadable</body></html>"
+                    )
+                ),
+            )
+
+    def commit(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login(mock_keyring)
+    _patch_dataset(monkeypatch, _ok_dataset())
+    _patch_upload(monkeypatch, _ok_upload())
+    _patch_preview(monkeypatch, _ok_preview())
+    monkeypatch.setattr(commit_endpoint, "sync_detailed", commit)
+
+    args = (["--json"] if json_mode else []) + [
+        "replace",
+        str(DATASET_ID),
+        str(sample_geojson),
+        "--yes",
+        wait_flag,
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert "Traceback" not in result.output
+    assert "<html>" not in result.output
+    if json_mode:
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] == str(JOB_ID)
+        assert payload["dataset_id"] == str(DATASET_ID)
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert "before retrying" in payload["error_message"]
+    else:
+        assert str(JOB_ID) in result.output
+        assert str(DATASET_ID) in result.output
+        assert "replace reply could not be read" in result.output
+
+
+@pytest.mark.parametrize("status_code", [502, 503, 504])
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_initial_unreadable_replace_5xx_reports_unknown_outcome(
+    runner,
+    tmp_xdg_home,
+    mock_keyring,
+    monkeypatch,
+    sample_geojson,
+    json_mode,
+    status_code,
+):
+    import httpx
+
+    from geolens.api.datasets_reupload import (
+        reupload_commit_datasets_dataset_id_reupload_job_id_commit_post as commit_endpoint,
+    )
+    from geolens_cli._sdk_helpers import EXIT_SERVER
+    from geolens_cli.main import app
+
+    real_sync_detailed = commit_endpoint.sync_detailed
+
+    class _Client:
+        raise_on_unexpected_status = False
+
+        def get_httpx_client(self):
+            return httpx.Client(
+                base_url="https://x.example.com",
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        status_code,
+                        content=b"<html><body>SECRET_BODY</body></html>",
+                    )
+                ),
+            )
+
+    def commit(**kwargs):
+        kwargs["client"] = _Client()
+        return real_sync_detailed(**kwargs)
+
+    _seed_login(mock_keyring)
+    _patch_dataset(monkeypatch, _ok_dataset())
+    _patch_upload(monkeypatch, _ok_upload())
+    _patch_preview(monkeypatch, _ok_preview())
+    monkeypatch.setattr(commit_endpoint, "sync_detailed", commit)
+
+    args = (["--json"] if json_mode else []) + [
+        "replace",
+        str(DATASET_ID),
+        str(sample_geojson),
+        "--yes",
+    ]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == EXIT_SERVER, result.output
+    assert str(JOB_ID) in result.output
+    assert str(DATASET_ID) in result.output
+    assert "outcome is unknown" in result.output
+    assert "check its status" in result.output
+    assert "SECRET_BODY" not in result.output
+    assert "<html>" not in result.output
+    assert "Traceback" not in result.output
+    if json_mode:
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] == str(JOB_ID)
+        assert payload["dataset_id"] == str(DATASET_ID)
+        assert payload["status"] == "unreadable"
+        assert payload["stopped_because"] == "unreadable_reply"
+        assert "outcome is unknown" in payload["error_message"]
+        assert "check its status" in payload["error_message"]
+        assert "SECRET_BODY" not in payload["error_message"]

@@ -488,9 +488,85 @@ def test_a_transport_failure_still_shows_the_passwords_already_made(
 
     assert result.exit_code != 0
     assert payload["stopped"] == "stopped by a failed request"
+    assert payload["unconfirmed"] is None
     [made] = payload["created"]
     assert made["username"] == "bob" and made["password"] == users.passwords[0]
     assert users.passwords[1] not in result.output
+
+
+def _html(status: int) -> httpx.Response:
+    return httpx.Response(status, text="<html>reply-marker</html>")
+
+
+def _lost(_request):
+    raise httpx.ReadTimeout("lost")
+
+
+@pytest.mark.parametrize("json_mode", [True, False], ids=["json", "text"])
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [(_html(201), 5), (_html(502), 5), (_html(504), 5), (_lost, 4)],
+    ids=["201", "502", "504", "lost"],
+)
+def test_a_create_without_a_readable_reply_names_the_user_who_may_exist(
+    runner, tmp_path, fake_geolens, monkeypatch, reply, code, json_mode
+):
+    Users(fake_geolens)
+    monkeypatch.setattr(admin_users, "generate_password", lambda: "unconfirmed-secret")
+    fake_geolens.routes["POST /admin/users/"] = reply
+    flags = ["--json"] if json_mode else []
+    path = str(_csv(tmp_path, ROWS))
+
+    result = runner.invoke(
+        app, [*flags, "admin", "users", "import", path, "--print-passwords"]
+    )
+
+    assert result.exit_code == code, result.output
+    message = " ".join(result.stderr.split())
+    assert message.count("User bob may have been created.") == 1
+    assert message.count("set a new password through the admin password reset") == 1
+    assert "carol" not in message
+    assert "reply-marker" not in result.output
+    assert "unconfirmed-secret" not in result.output
+    if json_mode:
+        payload = json.loads(result.stdout)
+        assert payload["unconfirmed"] == "bob" and payload["created"] == []
+        assert "User bob may have been created." in payload["stopped"]
+
+
+def test_ctrl_c_during_a_create_names_the_user_who_may_exist(
+    runner, tmp_path, fake_geolens
+):
+    users = Users(fake_geolens)
+    create = users.create
+
+    def interrupted(request):
+        create(request)
+        raise KeyboardInterrupt
+
+    fake_geolens.routes["POST /admin/users/"] = interrupted
+    result, payload = _run(runner, str(_csv(tmp_path, ROWS)), "--print-passwords")
+
+    assert result.exit_code == 130
+    assert payload["unconfirmed"] == "bob"
+    assert "User bob may have been created." in " ".join(result.stderr.split())
+    assert users.passwords[0] not in result.output
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["password", "link-by-email"])
+def test_a_server_error_on_a_create_says_the_user_may_exist(
+    runner, tmp_path, fake_geolens, link
+):
+    users = Users(fake_geolens, methods=OIDC if link else None)
+    users.refuse["bob"] = (503, {"title": "Error", "status": 503, "detail": "Busy."})
+    flags = ["--link-by-email"] if link else []
+    result, payload = _run(runner, str(_csv(tmp_path, ROWS)), *flags)
+
+    assert result.exit_code == 1
+    [failed] = payload["failed"]
+    assert "Busy. User bob may have been created." in failed["error"]
+    assert ("set a new password" in failed["error"]) != link
+    assert payload["unconfirmed"] is None and payload["stopped"] is None
 
 
 def test_an_extra_field_is_refused_with_its_line(runner, tmp_path, fake_geolens):

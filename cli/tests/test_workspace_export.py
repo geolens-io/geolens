@@ -336,6 +336,7 @@ def test_json_needs_yes(runner, server):
     result = _run(runner, "pkg", "--json")
 
     assert result.exit_code == 2
+    assert result.stdout == ""
     assert server.fake.seen == []
 
 
@@ -355,12 +356,193 @@ def test_start_timeout_reports_json_on_stderr(runner, server, args):
     result = runner.invoke(main.app, args)
 
     assert result.exit_code == EXIT_NETWORK
-    assert result.stdout == ""
-    assert json.loads(result.stderr) == {"ok": False, "error": "Request timed out"}
+    assert json.loads(result.stdout)["status"] == "unreadable"
+    error = json.loads(result.stderr)
+    assert error["ok"] is False
+    assert error["error"].startswith("Request timed out. An export may have started")
 
     human = _run(runner, "pkg", "--yes")
     assert human.exit_code == EXIT_NETWORK
-    assert human.stderr == "Error: Request timed out\n"
+    assert human.stderr == f"Error: {error['error']}\n"
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "uncertain"),
+    [
+        (httpx.ReadError, 4, True),
+        (httpx.RemoteProtocolError, 4, True),
+        (httpx.DecodingError, 5, True),
+        (httpx.ConnectError, 4, False),
+    ],
+)
+def test_a_lost_start_says_an_export_may_exist_unless_it_never_left(
+    runner, server, error, code, uncertain
+):
+    def lost(_request):
+        raise error("lost")
+
+    server.fake.routes[f"POST {EXPORTS}"] = lost
+    result = _run(runner, "pkg", "--yes", "--json")
+
+    assert result.exit_code == code, result.output
+    assert ("may have started" in json.loads(result.stderr)["error"]) == uncertain
+    if uncertain:
+        assert json.loads(result.stdout)["status"] == "unreadable"
+    else:
+        assert result.stdout == ""
+        human = _run(runner, "pkg", "--yes")
+        assert human.exit_code == EXIT_NETWORK
+        assert human.stderr == f"Error: Network error: {error.__name__}\n"
+
+
+@pytest.mark.parametrize(
+    "estimate",
+    [{}, {"estimate": {}}, {"estimate": "x"}, {"estimate": {**ESTIMATE, "maps": None}}],
+    ids=["none", "empty", "text", "null-count"],
+)
+def test_a_misshapen_estimate_starts_nothing(runner, server, estimate):
+    server.fake.routes[f"POST {EXPORTS}"] = (200, estimate)
+    result = _run(runner, "pkg", input="y\n")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "Nothing was exported" in result.stderr
+
+
+@pytest.mark.parametrize("status", [200, 201, 202])
+def test_an_unreadable_estimate_does_not_say_an_export_started(runner, server, status):
+    server.fake.routes[f"POST {EXPORTS}"] = httpx.Response(
+        status, text="<html>reply-marker</html>"
+    )
+    result = _run(runner, "pkg", input="y\n")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "could not be read. Nothing was exported." in result.stderr
+    assert "may have started" not in result.output
+    assert len(server.fake.seen) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": None},
+        {"status": "ready", "files": None},
+        {"status": "failed", "error": "x"},
+        {"status": "refused", "refusal": ["x"]},
+        {"status": "running", "job": "x"},
+    ],
+    ids=["status", "files", "error", "refusal", "job"],
+)
+def test_a_misshapen_status_names_the_export(runner, server, change):
+    server.fake.routes[f"GET {EXPORTS}/{ID}"] = lambda request: {
+        **server._state(request),
+        **change,
+    }
+    result = _run(runner, "pkg", "--yes")
+
+    assert result.exit_code == 5, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "could not be read" in result.stderr and ID in result.stderr
+
+
+def test_a_download_that_cannot_be_decoded_is_not_a_traceback(runner, server):
+    @raw
+    def corrupt(_request):
+        data = server.served[0]
+        return httpx.Response(
+            200,
+            headers={"etag": f'"{_sha(data)}"', "content-encoding": "gzip"},
+            stream=httpx.ByteStream(b"not gzip"),
+        )
+
+    server.fake.routes[f"GET {EXPORTS}/{ID}/files/0"] = corrupt
+    result = _run(runner, "pkg", "--yes")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert ID in result.stderr
+
+
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(202, text="<html>reply-marker</html>"),
+        httpx.Response(202, json=["reply-marker"]),
+        httpx.Response(202, json={"status": "reply-marker"}),
+        httpx.Response(200, text="<html>reply-marker</html>"),
+        httpx.Response(502, text="<html>reply-marker</html>"),
+        httpx.Response(524, text="<html>reply-marker</html>"),
+    ],
+    ids=["html-202", "list-202", "no-id-202", "html-200", "html-502", "html-524"],
+)
+def test_a_start_with_an_unreadable_reply_says_it_may_have_started(
+    runner, server, reply, json_mode
+):
+    server.fake.routes[f"POST {EXPORTS}"] = reply
+    result = _run(runner, "pkg", "--yes", *(["--json"] if json_mode else []))
+
+    assert result.exit_code == 5, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "may have started" in result.stderr
+    assert "before retrying" in result.stderr
+    assert "reply-marker" not in result.output
+    assert len(server.fake.seen) == 1
+
+
+def _dropped(_request):
+    raise httpx.ReadError("no reply")
+
+
+def _undecodable(_request):
+    raise httpx.DecodingError("bad body")
+
+
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (httpx.Response(200, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(502, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(400, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(404, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(404, json={"message": "reply-marker"}), 5),
+        (httpx.Response(409, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(401, text="<html>reply-marker</html>"), 3),
+        (_dropped, 4),
+        (_undecodable, 5),
+    ],
+    ids=[
+        *("200", "502", "400", "404", "gateway-404", "409", "401"),
+        *("dropped", "undecodable"),
+    ],
+)
+def test_an_unreadable_status_names_the_export_and_a_rerun_resumes_it(
+    runner, server, reply, code, json_mode
+):
+    route = f"GET {EXPORTS}/{ID}"
+    server.fake.routes[route] = reply
+    # The first run reads the status while waiting, the second while resuming.
+    for _ in range(2):
+        result = _run(runner, "pkg", "--yes", *(["--json"] if json_mode else []))
+
+        assert result.exit_code == code, result.output
+        assert isinstance(result.exception, SystemExit)
+        error = json.loads(result.stderr)["error"] if json_mode else result.stderr
+        assert ID in error
+        assert "reply-marker" not in result.output
+
+    server.fake.routes[route] = server._state
+    assert _run(runner, "pkg", "--yes").exit_code == 0
+    assert len(server.starts) == 1
+
+
+def test_an_unreadable_estimate_starts_nothing(runner, server):
+    server.fake.routes[f"POST {EXPORTS}"] = httpx.Response(200, text="<html></html>")
+    result = _run(runner, "pkg", input="y\n")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "Nothing was exported" in result.stderr
 
 
 def test_zip_packs_the_checked_files_without_folder_entries(runner, server, tmp_path):

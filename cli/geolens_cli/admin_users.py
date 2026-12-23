@@ -40,7 +40,7 @@ import typer
 from . import arcgis_plan as _plan
 from . import output as _output
 from ._sdk_helpers import EXIT_AUTH, EXIT_GENERIC, EXIT_OK, EXIT_SERVER, EXIT_USAGE
-from .arcgis_migrate_session import GeoLens, GeoLensError
+from .arcgis_migrate_session import GeoLens, GeoLensError, OutcomeUnknown
 from .arcgis_portal import Redactor
 
 ROLES = ("admin", "editor", "viewer")
@@ -221,6 +221,21 @@ def _identity_providers(geolens: GeoLens) -> list[str]:
     return [method for method in methods if method != "password"]
 
 
+def _may_exist(username: str) -> str:
+    return f"User {username} may have been created."
+
+
+def _check_user(opts: ImportOptions) -> str:
+    """What to do about a user no reply confirmed."""
+    if opts.link_by_email:
+        return "Check the user list, or run again, which skips an existing user."
+    return (
+        "The password was not shown. If the user list has them, set a new password "
+        "through the admin password reset (Admin, Users), because a rerun skips an "
+        "existing user."
+    )
+
+
 def _create(geolens: GeoLens, row: Row, password: str) -> Any:
     from geolens.api.admin import create_user_admin_users_post as create
     from geolens.models.admin_user_create import AdminUserCreate
@@ -229,7 +244,11 @@ def _create(geolens: GeoLens, row: Row, password: str) -> Any:
     if row.email:
         body.email = row.email
     return geolens.call(
-        create.sync_detailed, body=body, expected=201, sends=("body.password",)
+        create.sync_detailed,
+        body=body,
+        expected=201,
+        sends=("body.password",),
+        uncertain=_may_exist(row.username),
     )
 
 
@@ -270,7 +289,8 @@ def _pending_reason(row: Row, opts: ImportOptions, provider: bool) -> str | None
 
 
 def new_result() -> dict[str, Any]:
-    """What an import did, filled in as it goes."""
+    """What an import did, filled in as it goes. ``unconfirmed`` is the user
+    being created when it stopped, who may exist without the password shown."""
     return {
         "identity_providers": None,
         "created": [],
@@ -278,6 +298,7 @@ def new_result() -> dict[str, Any]:
         "conflicts": [],
         "pending": [],
         "failed": [],
+        "unconfirmed": None,
         "stopped": None,
     }
 
@@ -357,17 +378,38 @@ def _import_row(
         return
     password = generate_password()
     redact.add(password)
+    result["unconfirmed"] = row.username
     try:
         created = _create(geolens, row, password)
     except GeoLensError as exc:
+        result["unconfirmed"] = None
+        error = redact(str(exc))
         if exc.status == 409:
-            result["conflicts"].append({**entry, "reason": redact(str(exc))})
+            result["conflicts"].append({**entry, "reason": error})
         else:
-            result["failed"].append({**entry, "error": redact(str(exc))})
+            if exc.status >= 500:
+                error = (
+                    f"{error.rstrip('.')}. {_may_exist(row.username)} "
+                    f"{_check_user(opts)}"
+                )
+            result["failed"].append({**entry, "error": error})
         return
+    except (typer.Exit, typer.BadParameter) as exc:
+        if not isinstance(exc, OutcomeUnknown):
+            result["unconfirmed"] = None
+        raise
     accounts.add(created)
     shown = {"password": password} if opts.print_passwords else {}
     result["created"].append({**entry, "id": str(created.id), **shown})
+    result["unconfirmed"] = None
+
+
+def _stopped(result: Mapping[str, Any], opts: ImportOptions) -> str:
+    """Why the import stopped, naming a user it may have left behind."""
+    stopped, username = str(result["stopped"]), result["unconfirmed"]
+    if username is None or _may_exist(username) in stopped:
+        return stopped
+    return f"{stopped.rstrip('.')}. {_may_exist(username)} {_check_user(opts)}"
 
 
 def _print(
@@ -392,10 +434,7 @@ def _print(
     for user in result["failed"]:
         fmt.error(f"{user['username']}: {user['error']}")
     if result["stopped"]:
-        fmt.error(
-            f"{result['stopped']}; a user being created when it stopped may exist "
-            "without its password shown, so set one through the admin password reset"
-        )
+        fmt.error(_stopped(result, opts))
     if result["created"] and not opts.dry_run and not opts.print_passwords:
         if opts.link_by_email:
             fmt.info(
@@ -438,8 +477,12 @@ def run_cli(
     except KeyboardInterrupt:
         result["stopped"], code = "interrupted", EXIT_INTERRUPTED
     except typer.Exit as exc:
-        # The failed request was reported where it failed.
-        result["stopped"] = "stopped by a failed request"
+        # Any other failed request was reported where it failed.
+        result["stopped"] = (
+            f"{exc.message} {_check_user(opts)}"
+            if isinstance(exc, OutcomeUnknown)
+            else "stopped by a failed request"
+        )
         code = exc.exit_code or EXIT_GENERIC
     except typer.BadParameter as exc:
         result["stopped"], code = redact(exc.format_message()), exc.exit_code
@@ -462,7 +505,7 @@ def run_cli(
     elif fmt.json_mode:
         fmt.json({"dry_run": opts.dry_run, **result})
         if result["stopped"]:
-            fmt.error(str(result["stopped"]))
+            fmt.error(_stopped(result, opts))
     else:
         _print(fmt, result, opts)
     return code

@@ -724,6 +724,11 @@ def _commit(
             job_id=job_id,
             body=body,
             expected=202,
+            uncertain=(
+                f'The import of "{body.title}" may have started as job {job_id}. '
+                "Check that job in GeoLens, or run the same command again, which "
+                "follows it."
+            ),
         )
     except GeoLensError as exc:
         if exc.status in (400, 409) and _ALREADY_COMMITTED in str(exc):

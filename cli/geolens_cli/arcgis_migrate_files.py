@@ -201,7 +201,16 @@ def _commit(
     for name, value in extra.items():
         setattr(body, name, value)
     try:
-        ctx.geolens.call(commit.sync_detailed, job_id=job_id, body=body, expected=202)
+        ctx.geolens.call(
+            commit.sync_detailed,
+            job_id=job_id,
+            body=body,
+            expected=202,
+            uncertain=(
+                f'The import of "{title}" may have started as job {job_id}. Check '
+                "that job in GeoLens, or run the same command again, which follows it."
+            ),
+        )
     except GeoLensError as exc:
         if exc.status in (400, 409) and _ALREADY_COMMITTED in str(exc):
             return
@@ -245,7 +254,15 @@ def _fan_out(
     try:
         with long_request_timeout(ctx.geolens.client):
             result = ctx.geolens.call(
-                fan_out.sync_detailed, job_id=job_id, body=request, expected=202
+                fan_out.sync_detailed,
+                job_id=job_id,
+                body=request,
+                expected=202,
+                uncertain=(
+                    f'The layers of "{base}" may be importing from upload {job_id}. '
+                    "Check GeoLens for their datasets before running again; a rerun "
+                    "looks for them and doesn't upload the file again."
+                ),
             )
     except GeoLensError as exc:
         raise ItemFailed(f"{base}: commit failed, {exc}") from None

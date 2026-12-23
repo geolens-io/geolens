@@ -296,6 +296,25 @@ restart and what to do when an upgrade fails partway.
   network error other than a failed connection, instead of `uncancelled_uploads`.
   The server may still be using them, so they are not cancelled. If the
   connection never opened, the uploads are cancelled as after a refusal.
+- The CLI handles a server reply it can't read, such as a proxy's HTML page or a
+  body it can't decode, without a traceback, and the exit codes change.
+  (thanks @chrishimm, #4660)
+  - 5 instead of 1 or 4 when the reply answers a request that may have started
+    work, in `publish`, `replace`, `refresh`, `analysis materialize`, `apply`,
+    `workspace export`, `arcgis migrate` and `admin users import`. The error
+    gives the IDs the CLI knows.
+  - 5 instead of 1 or 4 when `publish`, `replace`, `refresh`,
+    `analysis materialize`, `apply` or `workspace export` reads the status of
+    work the server accepted, or 3 for an unreadable 401 or 403.
+  - 4 instead of 1 on most other requests.
+  - A lost reply and a refused connection still exit 4.
+- `geolens arcgis migrate` and `geolens admin users import` now stop when they
+  can't read the reply to a create. They used to go on to the next item or user.
+- With `--json`, the commands above set `"status": "unreadable"` when the work
+  may have started, so check it before retrying on 4 or 5. There are two
+  exceptions. `admin users import` names the user who may exist under
+  `unconfirmed`. `workspace export` and `arcgis migrate` don't set it when they
+  can't read the status of work they are following, and a rerun follows that work.
 - `POST /api/ingest/manifest/apply` identifies a spare upload by
   `unused_upload_id` when a dataset is unchanged or only its sharing changes.
   The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only

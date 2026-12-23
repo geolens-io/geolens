@@ -30,7 +30,6 @@ from __future__ import annotations
 import mimetypes
 import time
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
@@ -43,6 +42,7 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     PollDeadlineExceeded,
+    UnreadableReply,
     call_sdk,
     long_request_timeout,
     poll_until,
@@ -129,7 +129,6 @@ def upload_file(
     """
     # Lazy SDK imports to keep ``geolens --help`` snappy.
     from geolens.api.datasets import upload_file_ingest_upload_post
-    from geolens.types import Response
 
     params = (
         {"manifest_dataset_key": manifest_dataset_key}
@@ -143,13 +142,7 @@ def upload_file(
         with path.open("rb") as fh:
             files = {"file": (path.name, fh, guess_mime(path))}
             raw = httpx_client.post("/ingest/upload", files=files, params=params)
-    parsed = upload_file_ingest_upload_post._parse_response(client=client, response=raw)
-    return Response(
-        status_code=HTTPStatus(raw.status_code),
-        content=raw.content,
-        headers=raw.headers,
-        parsed=parsed,
-    )
+    return upload_file_ingest_upload_post._build_response(client=client, response=raw)
 
 
 def build_commit_request(
@@ -211,6 +204,17 @@ def _web_origin(instance: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
+def reported_status(status: str | None, reason: str | None) -> str:
+    """The ``status`` to report for a wait that ended without a dataset.
+
+    ``unreadable`` when a failed read ended it, even after earlier reads
+    succeeded: the job may have moved on from the last status seen.
+    """
+    if status is None or reason in ("network_error", "poll_failed", "token_expired"):
+        return "unreadable"
+    return status
+
+
 @dataclass(frozen=True)
 class PollOutcome:
     """Result of a ``resolve_dataset_id`` poll.
@@ -229,6 +233,7 @@ class PollOutcome:
       ``status`` carries which one.
     - ``"timeout"``: the deadline was reached while the job was still
       pending/running — ``status`` carries the last status read.
+    - ``"network_error"``: ``follow_accepted_job()`` could not reach the server.
     - ``"token_expired"``: a job-status request came back 401/403.
     - ``"poll_failed"``: a job-status request failed some other way (a
       non-200/401/403 status, or a response body that could not be parsed)
@@ -237,7 +242,7 @@ class PollOutcome:
       real HTTP response, so a caller can pick EXIT_SERVER for a 5xx over
       EXIT_GENERIC (see ``_sdk_helpers.unwrap()``) and scripts can see a server
       outage. ``None`` when there was no real response to classify (an invalid
-      job id, or a 200 with an unparseable body).
+      job id). ``unreadable`` marks a reply the SDK could not parse.
     """
 
     dataset_id: Optional[str] = None
@@ -245,6 +250,16 @@ class PollOutcome:
     stopped_because: Optional[str] = None
     detail: Optional[str] = None
     http_status: Optional[int] = None
+    unreadable: bool = False
+
+    @property
+    def poll_failed_exit_code(self) -> int:
+        """Exit code for a "poll_failed" outcome, as ``_sdk_helpers.unwrap()``
+        maps statuses. An unreadable reply about an accepted job is a server
+        error whatever its status."""
+        if self.unreadable:
+            return EXIT_SERVER
+        return poll_failed_exit_code(self.http_status)
 
 
 def poll_failed_exit_code(http_status: Optional[int]) -> int:
@@ -254,8 +269,8 @@ def poll_failed_exit_code(http_status: Optional[int]) -> int:
     uses for every other SDK response in this CLI: 5xx maps to EXIT_SERVER,
     anything else to EXIT_GENERIC. 401/403 never reach here — the poll
     reports those as "token_expired", not "poll_failed" — and a missing
-    ``http_status`` (an invalid job id, or a 200 with an unparseable body)
-    has no server-error signal to preserve, so it falls back to generic.
+    ``http_status`` (an invalid job id) has no server-error signal to
+    preserve, so it falls back to generic.
     """
     if http_status is not None and 500 <= http_status <= 599:
         return EXIT_SERVER
@@ -324,11 +339,28 @@ def resolve_dataset_id(
                         job_id=uuid_arg,
                         client=client,
                         reraise_timeout=True,
+                        raise_unreadable=True,
                     ),
                     deadline=deadline,
                     interval=interval,
                     sleep=sleep,
                     monotonic=monotonic,
+                )
+            except UnreadableReply as exc:
+                if exc.status_code in (401, 403):
+                    return PollOutcome(
+                        status=last_status, stopped_because="token_expired"
+                    )
+                return PollOutcome(
+                    status=last_status,
+                    stopped_because="poll_failed",
+                    detail=(
+                        "unreadable reply"
+                        if exc.status_code is None
+                        else f"HTTP {exc.status_code}, unreadable reply"
+                    ),
+                    http_status=exc.status_code,
+                    unreadable=True,
                 )
             except PollDeadlineExceeded:
                 typer.secho(
@@ -374,6 +406,20 @@ def resolve_dataset_id(
         return PollOutcome(status=last_status, stopped_because="timeout")
     finally:
         transport.timeout = original_timeout
+
+
+def follow_accepted_job(client: Any, job_id: str | UUID, **kwargs: Any) -> PollOutcome:
+    """``resolve_dataset_id()`` for a job the server accepted.
+
+    A network failure becomes a ``"network_error"`` outcome, so the caller still
+    reports the job id. The error itself is already printed.
+    """
+    try:
+        return resolve_dataset_id(client, job_id, **kwargs)
+    except typer.Exit as exc:
+        if exc.exit_code != EXIT_NETWORK:
+            raise
+        return PollOutcome(stopped_because="network_error")
 
 
 def is_duplicate_commit_response(resp: Any) -> bool:

@@ -15,7 +15,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ._sdk_helpers import call_sdk_with_reauth, detail_text
+import typer
+
+from ._sdk_helpers import (
+    EXIT_NETWORK,
+    UnreadableReply,
+    WorkOutcomeUnknown,
+    _report_error,
+    call_sdk_with_reauth,
+    detail_text,
+    submit_work,
+)
 from . import arcgis_migrate_shared as _shared
 from .arcgis_migrate_state import DONE
 from .arcgis_portal import (
@@ -58,6 +68,21 @@ class CredentialRefused(ItemFailed):
 
 class WriteRaced(ItemFailed):
     """GeoLens refused a write because its object changed after it was read."""
+
+
+class OutcomeUnknown(typer.Exit):
+    """A request that creates or queues something may have gone through, but no
+    readable reply says so.
+
+    Ends the run. ``message`` says what may exist in GeoLens and what to do
+    about it before another run; the command prints it. Not a ``GeoLensError``,
+    whose handlers take a status under 500 as a refusal and would drop what the
+    state recorded about the request.
+    """
+
+    def __init__(self, message: str, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.message = message
 
 
 class StopRun(Exception):
@@ -124,9 +149,16 @@ class GeoLens:
         *,
         expected: int = 200,
         sends: tuple[str, ...] = (),
+        uncertain: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Send one request. ``CredentialRefused`` before sending when a
+        """Send one request.
+
+        A request that creates or queues something passes *uncertain*: what may
+        exist in GeoLens when no readable reply arrives, and what to do before
+        another run. That outcome raises ``OutcomeUnknown``.
+
+        ``CredentialRefused`` before sending when a
         parameter or body field holds a secret the redactor knows, except the
         fields *sends* names, which carry one by design (a new user's
         password); see ``outgoing_secret`` for what else is exempt."""
@@ -151,15 +183,38 @@ class GeoLens:
 
         try:
             for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
-                resp = call_sdk_with_reauth(
-                    fn,
-                    instance=self._instance,
-                    credential_kind=self._sdk.credential_kind,
-                    credential_provenance=self._sdk.credential_provenance,
-                    on_reauthenticated=replace_client,
-                    client=self.client,
+                request = {
+                    "instance": self._instance,
+                    "credential_kind": self._sdk.credential_kind,
+                    "credential_provenance": self._sdk.credential_provenance,
+                    "on_reauthenticated": replace_client,
+                    "client": self.client,
                     **kwargs,
-                )
+                }
+                try:
+                    if uncertain is None:
+                        resp = call_sdk_with_reauth(
+                            fn, raise_unreadable=True, **request
+                        )
+                    else:
+                        # The callers judge a readable server error themselves.
+                        resp = submit_work(
+                            fn,
+                            accepted_status=expected,
+                            send=call_sdk_with_reauth,
+                            refused=lambda _response: True,
+                            **request,
+                        )
+                except UnreadableReply:
+                    _report_error(
+                        f"The reply to {_request_path(fn, kwargs)} could not be read"
+                    )
+                    raise typer.Exit(EXIT_NETWORK) from None
+                except WorkOutcomeUnknown as exc:
+                    reply = f"The reply to {_request_path(fn, kwargs)}"
+                    raise OutcomeUnknown(
+                        f"{exc.describe(reply)} {uncertain}", exc.exit_code
+                    ) from None
                 status = int(resp.status_code)
                 if status != 429 or attempt == RATE_LIMIT_ATTEMPTS:
                     break
