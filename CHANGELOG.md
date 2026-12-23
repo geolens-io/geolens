@@ -347,11 +347,20 @@ and releases use semantic versioning.
   are unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
-  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
-  verifying the upgrade or rollback.
+  stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
+  after verifying a successful upgrade, or before starting any writer after a
+  rollback.
 - Fresh installs and upgrades from the official repository now default to
   the latest stable GitHub Release. Re-running the installer keeps the saved
   image version and Compose project. It stops if an upgrade is still open.
+  If the installed upgrade helper is missing or incompatible, the installer
+  directs you to [stage the upgrade helpers](UPGRADING.md#stage-the-upgrade-helpers).
+- `scripts/upgrade.sh` no longer retries an open upgrade while the API or worker
+  may be running, and asks on a terminal whether anything has written since the
+  failed attempt. After a rollback, [archive the record](RUNBOOK.md#archive-the-rollback-record)
+  so the next attempt takes a new dump that includes later edits. The printed
+  rollback steps now start the old worker only after you check
+  [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

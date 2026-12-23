@@ -1,4 +1,5 @@
 # shellcheck shell=sh
+# GeoLens installer handoff: rollback record and restore --keep-stopped
 # GeoLens shared shell helpers, sourced by scripts/upgrade.sh (and any future
 # operator script). Not sourced by scripts/install.sh: install.sh is a
 # self-contained single file streamed over `curl ... | sh` and byte-synced to
