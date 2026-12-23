@@ -155,7 +155,6 @@ export function OAuthButtons({ belowPasswordForm = true }: { belowPasswordForm?:
               key={provider.slug}
               variant="outline"
               className="h-10 w-full"
-              data-testid={`oauth-provider-${provider.slug}`}
               title={compact ? label : undefined}
               aria-label={compact ? label : undefined}
               onClick={async () => {

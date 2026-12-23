@@ -1,20 +1,28 @@
 """An SSO callback hands the SPA a one-time code; only its exchange sets the session cookie."""
 
 import asyncio
+import base64
+import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from unittest.mock import AsyncMock, MagicMock, patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+import httpx
+import httpx2
 import jwt
 import pytest
 from sqlalchemy import select, update
 
 from app.modules.auth.cookies import sso_exchange_cookie_name
 from app.modules.auth.models import RefreshToken, User
+from app.modules.auth.oauth.models import OAuthAccount, OAuthProvider
+from app.modules.auth.oauth.schemas import OAuthProviderCreate
+from app.modules.auth.oauth.service import create_provider
 from app.modules.auth.service import AuthService
+from app.platform import security
 from tests.factories import create_user
 
 COOKIE_MODE = {"X-GeoLens-Auth-Mode": "cookie"}
@@ -463,3 +471,232 @@ async def test_the_sign_in_redirect_refuses_a_malformed_nonce(nonce):
             frontend_url="http://test",
             sign_in_nonce=nonce,
         )
+
+
+class GitHubStandIn:
+    """An in-process GitHub: authorize, token, user and emails endpoints.
+
+    It answers below both HTTP clients the callback uses, so the app's own
+    token exchange and identity lookup run. Like GitHub it refuses a wrong
+    client secret, PKCE verifier or redirect URI, a spent code, and an API
+    call without the token it issued.
+    """
+
+    BASE = "https://github.example"
+
+    def __init__(self):
+        self.client_id = secrets.token_hex(10)
+        self.client_secret = secrets.token_urlsafe(32)
+        self.user_id = secrets.randbelow(10**9) + 1
+        self.email = f"octo-{secrets.token_hex(6)}@example.com"
+        self.requests: list[str] = []
+        self._grants: dict[str, dict[str, str]] = {}
+        self._access_tokens: set[str] = set()
+
+    def authorize(self, url: str) -> str:
+        """Approve the sign-in *url* asks for; return the callback's query string."""
+        assert url.startswith(f"{self.BASE}/login/oauth/authorize?"), url
+        query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        assert query["client_id"] == self.client_id
+        assert query["code_challenge_method"] == "S256"
+        code = secrets.token_urlsafe(16)
+        self._grants[code] = query
+        return urlencode({"code": code, "state": query["state"]})
+
+    def respond(self, request) -> tuple[int, object]:
+        self.requests.append(f"{request.method} {request.url}")
+        route = (request.method, str(request.url).removeprefix(self.BASE))
+        if route == ("POST", "/login/oauth/access_token"):
+            return self._token(parse_qs(request.content.decode()))
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme != "Bearer" or token not in self._access_tokens:
+            return 401, {"message": "Bad credentials"}
+        if route == ("GET", "/api/v3/user"):
+            return 200, {"id": self.user_id, "login": "octo", "email": None}
+        if route == ("GET", "/api/v3/user/emails"):
+            other = f"other-{self.email}"
+            return 200, [
+                {"email": other, "primary": False, "verified": True},
+                {"email": self.email, "primary": True, "verified": True},
+            ]
+        return 404, {"message": "Not Found"}
+
+    def _token(self, form: dict[str, list[str]]) -> tuple[int, object]:
+        sent = {k: v[0] for k, v in form.items()}
+        grant = self._grants.pop(sent.get("code", ""), None)
+        digest = hashlib.sha256(sent.get("code_verifier", "").encode()).digest()
+        challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+        if (
+            grant is None
+            or sent.get("client_id") != self.client_id
+            or sent.get("client_secret") != self.client_secret
+            or sent.get("redirect_uri") != grant["redirect_uri"]
+            or challenge != grant["code_challenge"]
+        ):
+            return 400, {"error": "bad_verification_code"}
+        token = secrets.token_urlsafe(32)
+        self._access_tokens.add(token)
+        return 200, {"access_token": token, "token_type": "bearer"}
+
+
+@pytest.fixture
+def github(monkeypatch) -> GitHubStandIn:
+    """Answer the app's outbound sign-in requests from a stand-in GitHub.
+
+    Its hostname doesn't resolve, so the address check on the provider row is
+    stubbed too; ``test_oauth_destination_security.py`` covers that check.
+    """
+    from app.modules.auth.oauth import service as oauth_service
+
+    idp = GitHubStandIn()
+
+    def transport(http):
+        def handle(request):
+            status, body = idp.respond(request)
+            return http.Response(status, json=body)
+
+        return http.MockTransport(handle)
+
+    monkeypatch.setattr(
+        security, "make_safe_httpx2_transport", lambda: transport(httpx2)
+    )
+    monkeypatch.setattr(security, "make_safe_transport", lambda: transport(httpx))
+    monkeypatch.setattr(security, "validate_url_for_ssrf", AsyncMock())
+    monkeypatch.setattr(
+        oauth_service.REGISTRATION_ENABLED,
+        "get_uncached",
+        AsyncMock(return_value=True),
+    )
+    return idp
+
+
+async def _github_provider(db, idp: GitHubStandIn) -> OAuthProvider:
+    provider = await create_provider(
+        db,
+        OAuthProviderCreate(
+            slug=f"github-{uuid.uuid4().hex[:8]}",
+            display_name="GitHub",
+            provider_type="github",
+            client_id=idp.client_id,
+            client_secret=idp.client_secret,
+            authorize_url=f"{idp.BASE}/login/oauth/authorize",
+            token_url=f"{idp.BASE}/login/oauth/access_token",
+            userinfo_url=f"{idp.BASE}/api/v3/user",
+        ),
+    )
+    await db.commit()
+    return provider
+
+
+async def _start_github(browser, idp, slug: str, nonce: str) -> str:
+    """Start sign-in and approve it at GitHub; return the callback path."""
+    started = await browser.request(
+        "GET", f"/auth/oauth/{slug}/login?nonce={nonce}", follow_redirects=False
+    )
+    assert started.status_code == 302, started.text
+    query = idp.authorize(started.headers["location"])
+    return f"/auth/oauth/{slug}/callback?{query}"
+
+
+async def _github_sign_in(browser, idp, slug: str) -> uuid.UUID:
+    """Sign in through *slug* up to the session cookie; return the user's id."""
+    nonce = secrets.token_urlsafe(32)
+    callback = await _start_github(browser, idp, slug, nonce)
+    code = _code(await browser.request("GET", callback, follow_redirects=False))
+    session = await browser.exchange(code, nonce=nonce)
+    assert session.status_code == 200, session.text
+    assert {"geolens_refresh", "geolens_csrf"} <= set(browser.jar)
+    return _subject(session.json()["access_token"])
+
+
+async def _rows(db, model, *where) -> list[dict]:
+    """Every stored column of the matching rows, read past the session's cache."""
+    table = model.__table__
+    result = await db.execute(select(table).where(*where).order_by(table.c.id))
+    return [dict(row) for row in result.mappings()]
+
+
+@pytest.mark.anyio
+async def test_github_sign_in_creates_one_linked_user_and_a_session(
+    browser, github, test_db_session, same_origin_urls
+):
+    provider = await _github_provider(test_db_session, github)
+
+    user_id = await _github_sign_in(browser, github, provider.slug)
+
+    assert github.requests == [
+        f"POST {github.BASE}/login/oauth/access_token",
+        f"GET {github.BASE}/api/v3/user",
+        f"GET {github.BASE}/api/v3/user/emails",
+    ]
+    [user] = await _rows(test_db_session, User, User.email == github.email)
+    assert user["id"] == user_id
+    assert user["auth_provider"] == "oauth"
+    links = await _rows(
+        test_db_session, OAuthAccount, OAuthAccount.provider_id == provider.id
+    )
+    assert [(link["user_id"], link["subject"]) for link in links] == [
+        (user_id, str(github.user_id))
+    ]
+    refreshed = await browser.refresh()
+    assert refreshed.status_code == 200, refreshed.text
+    assert _subject(refreshed.json()["access_token"]) == user_id
+
+    again = await _github_sign_in(Browser(browser.client), github, provider.slug)
+
+    assert again == user_id
+    assert links == await _rows(
+        test_db_session, OAuthAccount, OAuthAccount.provider_id == provider.id
+    )
+
+
+@pytest.mark.anyio
+async def test_github_callback_is_refused_in_a_browser_that_did_not_start_it(
+    client, github, test_db_session, same_origin_urls
+):
+    provider = await _github_provider(test_db_session, github)
+    own, other = Browser(client), Browser(client)
+    callback = await _start_github(
+        own, github, provider.slug, secrets.token_urlsafe(32)
+    )
+
+    refused = await other.request("GET", callback, follow_redirects=False)
+
+    assert refused.status_code == 302
+    fragment = parse_qs(urlsplit(refused.headers["location"]).fragment)
+    assert fragment["error"] == ["oauth_failed"]
+    assert github.requests == []
+    assert await _rows(test_db_session, User, User.email == github.email) == []
+
+    _code(await own.request("GET", callback, follow_redirects=False))
+
+
+@pytest.mark.anyio
+async def test_github_sign_in_leaves_another_github_provider_and_its_links_alone(
+    browser, github, test_db_session, viewer_id, same_origin_urls
+):
+    """Both providers know the same GitHub id, linked to different accounts."""
+    existing = await _github_provider(test_db_session, GitHubStandIn())
+    test_db_session.add(
+        OAuthAccount(
+            provider_id=existing.id, user_id=viewer_id, subject=str(github.user_id)
+        )
+    )
+    await test_db_session.commit()
+    provider = await _github_provider(test_db_session, github)
+
+    async def stored():
+        db = test_db_session
+        return (
+            await _rows(db, OAuthProvider, OAuthProvider.id == existing.id),
+            await _rows(db, OAuthAccount, OAuthAccount.provider_id == existing.id),
+            await _rows(db, OAuthAccount, OAuthAccount.user_id == viewer_id),
+        )
+
+    before = await stored()
+
+    user_id = await _github_sign_in(browser, github, provider.slug)
+
+    assert user_id != viewer_id
+    assert await stored() == before
+    assert [len(rows) for rows in before] == [1, 1, 1]

@@ -1,7 +1,6 @@
 """CRUD service for OAuth provider configuration and user account linking."""
 
 import ipaddress
-import os
 import secrets
 import uuid
 from collections.abc import Mapping
@@ -86,15 +85,6 @@ def _reject_obvious_internal_endpoint(url: str | None) -> None:
     management while still refusing unambiguous loopback/private destinations at
     submission time.
     """
-    # E2E uses a per-run provider inside the test compose network. Keep this
-    # escape hatch unavailable to production deployments.
-    from app.core.config import settings as app_settings
-
-    if (
-        not app_settings.is_production
-        and os.getenv("GEOLENS_E2E_ALLOW_PRIVATE_OAUTH_ENDPOINTS") == "true"
-    ):
-        return
     origin = _url_origin(url)
     if origin is None:
         return
