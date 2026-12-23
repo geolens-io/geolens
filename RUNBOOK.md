@@ -563,6 +563,11 @@ before the first migration: migration `0001_baseline` verifies `postgis`,
 `pg_trgm`, `vector` and `unaccent` and aborts if any is missing rather than
 creating them.
 
+The bundled database runs with `jit = off`. Other PostgreSQL servers have JIT on
+by default, and compiling a large catalog search can then take seconds. Turn it
+off for the GeoLens database with `ALTER DATABASE geolens SET jit = off;`, which
+applies to new connections.
+
 A deployment that only pulls images, such as an ECS task, has no checkout to run
 the script from. The `geolens-backup` image has `psql` and carries `init-db.sh`
 and the role reconciler at `/scripts`. Its entrypoint is the backup loop, so
@@ -1068,7 +1073,9 @@ writers stopped. Use the matching archive from a complete backup set.
 
 After [reconciling storage](#reconcile-storage-after-restore-or-rollback),
 run the `docker compose start` command printed by
-`restore.sh`. It lists only services that were running before the restore.
+`restore.sh`. It lists only services that were running before the restore, and
+prints no command if you had already stopped them; then run
+`docker compose start` with the ones you normally run, such as `api worker`.
 If Compose could not report the previous state, start only the services
 you confirmed were running. On a fresh installation, bring up the stack with
 `docker compose up -d api worker frontend`.

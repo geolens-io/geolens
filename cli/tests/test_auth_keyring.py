@@ -1,7 +1,9 @@
 """Auth module — keyring + file fallback + refresh-retry."""
 from __future__ import annotations
 
+import io
 import os
+import secrets
 import stat
 from pathlib import Path
 
@@ -63,6 +65,18 @@ class TestNoKeyringFallback:
         tok = _auth.load_bearer_token(INSTANCE)
         assert tok is not None
         assert tok.value == "tok-5"
+
+    def test_the_file_is_read_as_utf8_when_the_locale_default_is_cp1252(
+        self, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(
+            io, "text_encoding", lambda encoding, _stacklevel=2: encoding or "cp1252"
+        )
+        instance = "https://g\u00e9o.example.org/api"
+        token = secrets.token_urlsafe(24)
+        _auth.store_bearer_token(instance, token, no_keyring=True)
+        assert "\u00e9".encode() in _config.credentials_path().read_bytes()
+        assert _auth.load_bearer_token(instance).value == token
 
 
 class TestKeyringErrorAutoFallback:

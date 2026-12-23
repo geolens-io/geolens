@@ -7,7 +7,14 @@ import { render, screen, within } from '@/test/test-utils';
 import { useDataset, useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import { useAuthStore } from '@/stores/auth-store';
 import { DatasetPage } from '@/pages/DatasetPage';
+import { downloadCog } from '@/api/datasets';
+import { CogDownloadContext } from '@/hooks/cog-download';
 import type { DatasetResponse, RecordType, UserResponse } from '@/types/api';
+
+vi.mock('@/api/datasets', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/datasets')>(),
+  downloadCog: vi.fn().mockResolvedValue(undefined),
+}));
 
 const permissions = vi.hoisted(() => ({ editMetadata: true }));
 vi.mock('@/hooks/use-permissions', () => ({
@@ -370,6 +377,36 @@ describe('DatasetPage actions by record type', () => {
 
     expect(await screen.findByRole('button', { name: 'Download COG' })).toBeInTheDocument();
     expect(screen.queryByTestId('dataset-header-download')).not.toBeInTheDocument();
+  });
+
+  it.each(['custom', 'default', 'null'] as const)('uses the %s COG download handler on click', async (mode) => {
+    const defaultDownload = vi.mocked(downloadCog);
+    defaultDownload.mockClear();
+    const customDownload = vi.fn<typeof downloadCog>().mockResolvedValue(undefined);
+    vi.mocked(useDataset).mockReturnValue({
+      data: { ...makeDataset('raster_dataset'), raster: { connect: {} } },
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useDataset>);
+
+    render(
+      mode === 'default' ? <DatasetPage /> : (
+        <CogDownloadContext.Provider value={mode === 'custom' ? customDownload : null}>
+          <DatasetPage />
+        </CogDownloadContext.Provider>
+      ),
+      { route: '/datasets/dataset-1' },
+    );
+
+    const button = await screen.findByRole('button', { name: 'Download COG' });
+    expect(defaultDownload).not.toHaveBeenCalled();
+    expect(customDownload).not.toHaveBeenCalled();
+    await userEvent.setup().click(button);
+
+    const expectedDownload = mode === 'custom' ? customDownload : defaultDownload;
+    const otherDownload = mode === 'custom' ? defaultDownload : customDownload;
+    expect(expectedDownload).toHaveBeenCalledExactlyOnceWith('dataset-1');
+    expect(otherDownload).not.toHaveBeenCalled();
   });
 
   it('truncates a long table name in the readout and keeps its copy button visible', async () => {

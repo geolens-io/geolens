@@ -438,6 +438,27 @@ describe('DatasetMap interaction state', () => {
     expect(screen.getByTestId('nav-control')).toBeInTheDocument();
   });
 
+  it('queues local raster preview tiles without changing the basemap', () => {
+    const id = '706a0cf4-b2a0-4bb5-8681-6c75c5862452';
+    const path = '/raster-tiles/' + id + '/tiles/';
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName={null}
+        geometryType={null}
+        datasetId={id}
+        recordType="raster_dataset"
+        rasterTileUrl={path + '{z}/{x}/{y}.png'}
+      />,
+    );
+    act(() => mapSpy.onLoad!({ target: fakeMap }));
+    const transform = (fakeMap.setTransformRequest as ReturnType<typeof vi.fn>).mock.lastCall![0];
+    const tile = window.location.origin + path + '3/2/1.png?v=1';
+    expect(transform(tile).url).toBe('geolens-tile://' + tile);
+    const basemap = 'https://basemap.example' + path + '3/2/1.png';
+    expect(transform(basemap)).toEqual({ url: basemap });
+  });
+
   it('shows zoom-to-extent for raster dataset', () => {
     render(
       <DatasetMap
