@@ -713,9 +713,7 @@ async def _detect_and_override_geometry(
     loader stored it; one the table lacks raises the coded
     ``geometry_columns_not_found`` refusal.
 
-    Callers are responsible for importing the file as non-spatial (see the
-    ``ogr_geometry_type = None if user_wants_geom else ...`` branch in
-    ``ingest_file``) before invoking this helper.
+    Callers must load the file as non-spatial before applying overrides.
     """
     from sqlalchemy import text as _text
 
@@ -736,14 +734,16 @@ async def _detect_and_override_geometry(
     if not (x_column and y_column) and not geom_column:
         return None
     used = ("x_column", "y_column") if x_column and y_column else ("geom_column",)
+    schema = _current_tenant_schema()
+    tref = _qtable(table_name, schema=schema)
     stored = set(
         (
             await session.execute(
                 _text(
-                    "SELECT attname FROM pg_attribute WHERE attrelid = "
-                    "to_regclass(:table) AND attnum > 0 AND NOT attisdropped"
-                ),
-                {"table": _qtable(table_name, schema=_current_tenant_schema())},
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = :schema AND table_name = :table"
+                ).execution_options(geolens_writer_read=True),
+                {"schema": schema, "table": table_name},
             )
         ).scalars()
     )
@@ -760,7 +760,7 @@ async def _detect_and_override_geometry(
             x_column,
             y_column,
             effective_srid,
-            schema=_current_tenant_schema(),
+            schema=schema,
         )
         return "Point"
 
@@ -772,15 +772,12 @@ async def _detect_and_override_geometry(
             table_name,
             geom_column,
             effective_srid,
-            schema=_current_tenant_schema(),
+            schema=schema,
         )
-        # Re-detect geometry type from the constructed column so downstream
-        # metadata reflects what was actually built (lines/polygons/etc).
         result = await session.execute(
             _text(
-                f"SELECT GeometryType(geom) FROM {_qtable(table_name, schema=_current_tenant_schema())} "
-                f"WHERE geom IS NOT NULL LIMIT 1"
-            )
+                f"SELECT GeometryType(geom) FROM {tref} WHERE geom IS NOT NULL LIMIT 1"
+            ).execution_options(geolens_writer_read=True)
         )
         geometry_type = result.scalar_one_or_none() or "Geometry"
         return geometry_type

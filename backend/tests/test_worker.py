@@ -368,7 +368,9 @@ async def _run_worker_main(*extra_patches) -> MagicMock:
 @pytest.mark.asyncio
 async def test_main_passes_install_signal_handlers_true():
     """main() should pass install_signal_handlers=True to run_worker_async."""
-    mock_task_app = await _run_worker_main()
+    mock_task_app = await _run_worker_main(
+        patch("app.platform.jobs.worker.WORKSPACE_TRANSFER_ENABLED", False)
+    )
 
     call_kwargs = mock_task_app.run_worker_async.call_args
     assert call_kwargs.kwargs.get("install_signal_handlers") is True

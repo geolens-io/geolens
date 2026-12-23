@@ -427,8 +427,7 @@ async def _live_content_digest(
 
 
 async def _table_row_count(table_name: str, *, schema: str) -> int | None:
-    """A staging table's row count, read on a connection of its own after
-    granting the tenant reader; None when unreadable."""
+    """Count the staged rows on a separate connection, or return None on failure."""
     from app.processing.ingest.ogr import staged_row_count
 
     try:

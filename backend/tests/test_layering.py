@@ -1430,7 +1430,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1284,
+    "backend/app/processing/ingest/tasks_common.py": 1281,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1440,7 +1440,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # task names that keep earlier workers off newer replacements, and the
     # refusal of a replacement over a registered table, and the source check that
     # follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2124,
+    "backend/app/processing/ingest/tasks_reupload.py": 2123,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1483,7 +1483,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
-    "backend/app/processing/ingest/ogr.py": 1981,
+    "backend/app/processing/ingest/ogr.py": 1972,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
@@ -1505,7 +1505,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2103,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2102,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,

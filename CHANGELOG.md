@@ -54,14 +54,15 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
-- An administrator can retry or release, from **Admin > Jobs**, an import whose
-  original GeoLens couldn't archive and kept for review. Retry archives the
-  upload once it is back. Release, after typing the dataset's title, stops
-  keeping the upload, so the cleanup sweeps delete it; it is audited, refused
-  while a retry could still archive the upload, and asks a second time, listing
-  every copy storage can still read, when there is one. A dataset with a blank
-  title is released by typing its id. An upload that changes while its archive is
-  kept is archived again. New routes:
+- In **Admin > Jobs**, administrators can retry or release an upload that
+  GeoLens couldn't archive. Retry archives the original once it's back.
+  Release lets the next cleanup sweep delete the upload. To confirm, enter
+  the dataset title. If the title is empty or spans multiple lines, the
+  dialog asks for the dataset ID instead. GeoLens records the release in
+  the audit log and refuses it while a retry could still archive the upload.
+  If any copies remain readable, the dialog lists them and asks again.
+  GeoLens archives the upload again if it changes during copying.
+  The new routes are
   `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 - `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
   a service copy restored from a version kept before 1.27, as `--as-upload`
@@ -117,10 +118,12 @@ and releases use semantic versioning.
   maps (shared links and embeds included) and stories, and
   `created_by_display` never gives a name (`Restricted user`, or `Unknown` or
   `System` as before). Lineage sentences that analysis tools write no longer
-  name the account (`..., created on <date>.`), and migration 0119 removes the
-  name from existing ones that still read as generated. Signed-in users and API
-  keys see the fields as before. Contacts, attribution and organizations typed
-  into the metadata are unchanged.
+  name the account (`..., created on <date>.`). Migration 0119 removes the name
+  from unchanged generated sentences. It stops if row security applies to the
+  migration role on `catalog.records`, even if policies allow every row. The
+  role must also be able to alter the table to pause the `updated_at` trigger.
+  Signed-in users and API keys see the fields as before. Contacts, attribution
+  and organizations typed into the metadata are unchanged.
 - GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
   already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
   so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
@@ -150,6 +153,8 @@ and releases use semantic versioning.
   Managed re-uploads verify the original column before transferring a rule.
   Migration 0114, restoring a previous version and restoring a logical
   database dump with the updated restore script also pause retention.
+  Migration 0114 stops if row-level security applies to the migration
+  role on `catalog.datasets`.
   Dataset responses show the old setting to owners and admins in
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
@@ -228,6 +233,8 @@ and releases use semantic versioning.
   may have been made, and what to check before trying again, after a non-JSON
   success, a 500, 502 or 504, an undecodable reply or redirect loop, or a
   timeout or dropped connection once the request was sent.
+- The Python SDK keeps the 1.37 positional argument order for dataset,
+  retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
@@ -392,6 +399,14 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- In `multi_tenant` mode, streamed reads use the tenant role for every
+  batch. Refreshes can compare incoming rows with live data and skip a
+  new version when the data is unchanged.
+- In `multi_tenant` mode, vector imports can detect geometry before the
+  reader has access to the table. Replacements can record the previous
+  version without giving the data writer access to the catalog.
+- When a vector replacement keeps the live table, the reader loses access
+  to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
@@ -426,6 +441,9 @@ and releases use semantic versioning.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+  Upgrading the bundled production Valkey clears service credentials that
+  queued imports and refreshes still need; [let those jobs finish
+  first](UPGRADING.md#upgrade).
 - The bundled database moves to PostgreSQL 18.7, and a build that would
   install an older server fails. An upgrade restarts the database once; see
   [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the
