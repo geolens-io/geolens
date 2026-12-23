@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AJAXError } from 'maplibre-gl';
 import { tileRetryProtocol } from '../tile-retry-protocol';
 import { buildTileTransformRequest } from '../tile-utils';
+import { useAuthStore } from '@/stores/auth-store';
 import { isTileSampled } from '../tile-sampling';
 
 vi.unmock('maplibre-gl');
@@ -100,6 +101,34 @@ it.each(['', 'clusters/'])('transforms first-party %s tiles with embed credentia
     url: `geolens-tile://${window.location.origin}${path}`,
     headers: { 'X-Embed-Token': 'token' },
   });
+});
+
+it('retries a busy raster preview with its session header and preserves empty tiles', async () => {
+  const path = '/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/1.png?v=1';
+  const tile = window.location.origin + path;
+  const token = useAuthStore.getState().token;
+  useAuthStore.setState({ token: 'preview' });
+  try {
+    const preview = buildTileTransformRequest({ retryRasterPreview: true })(path);
+    expect(preview.url).toBe('geolens-tile://' + tile);
+    expect(buildTileTransformRequest()(path).url).toBe(tile);
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '2' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetcher);
+    const result = tileRetryProtocol(preview, new AbortController());
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await result).data).toHaveProperty('byteLength', 0);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetcher.mock.calls) {
+      expect(url).toBe(tile);
+      expect(init.headers).toEqual({ Authorization: 'Bearer preview' });
+    }
+  } finally {
+    useAuthStore.setState({ token });
+  }
 });
 
 it('leaves third-party tiles and unrelated resources alone', () => {
