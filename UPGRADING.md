@@ -100,6 +100,11 @@ If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
 
+If you moved every file to object storage, or deleted the last one, and an older
+staging archive is still kept, backups fail until you confirm it. Verify the new
+storage and its backups, then run
+`docker compose exec backup touch /backups/.allow-empty-staging`.
+
 ### Workspace exports
 
 Before stopping services or running migrations, [cancel any queued or
@@ -920,6 +925,46 @@ no glibc arena cap. Remove it from `.env`. To keep a cap, set
 `MALLOC_ARENA_MAX` on the `titiler` service in a Compose override file. When
 `.env` sets `COMPOSE_FILE`, as a prebuilt install's does, add the override to
 that list after the base file, separated by a colon, or Compose ignores it.
+
+1.38 runs eight migrations, 0114 to 0121. 0114 pauses
+[row retention](#review-paused-row-retention) and 0119 removes account names
+from [analysis lineage](#lineage-of-analysis-outputs). The others add tables and
+indexes, and 0115 replaces two search indexes.
+
+In a rolling upgrade, stop every 1.37 worker before the migrations. Running
+instances of the 1.37 API can keep serving during them, but don't restart one:
+by default it runs Alembic first and won't start on the newer schema. Replace
+them all before you resume raster replacements, dataset edits or retention
+changes.
+
+If a migration stops, earlier ones may already have been applied. Keep the
+workers stopped, fix the cause and retry the same version. If you used
+`scripts/upgrade.sh`, keep the API stopped too and follow the
+[recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before you retry.
+
+Let running imports and analyses finish before you upgrade. The 1.37
+containers are still killed at once when they stop, which leaves their jobs
+marked as running until recovery finds them. From 1.38, `docker compose stop`
+and `docker compose restart api worker` give the API and worker up to 30 seconds
+to finish, and Compose waits 35 before it kills them. `docker compose restart`
+without service names stops the database at the same moment, so a running job can
+still fail. Use `docker compose stop` and then `docker compose start` for the
+whole stack. The API, worker and migrate containers have the
+`KILL` capability for this. If your override file starts the API or worker with
+its own `sh -c`, begin that command with `exec`.
+
+The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
+JIT off for the GeoLens database, because compiling a large catalog search can
+take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
+name. It applies to new connections.
+
+The 1.38 CLI refuses an instance URL that contains a username, a password or an
+unusable port, and a token or API key with surrounding whitespace or non-ASCII
+characters. An empty `--token` or `--api-key` is refused too, where it used to
+prompt. A `config.toml` that isn't valid stops commands that need the saved
+instance, and `geolens login` no longer replaces it. The MCP server refuses the
+same addresses in `GEOLENS_INSTANCE`. Check scripts and saved logins.
 
 ## PostgreSQL 18.7 in the bundled database
 

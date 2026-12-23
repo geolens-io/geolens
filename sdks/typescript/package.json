@@ -1,6 +1,6 @@
 {
   "name": "@geolens/sdk",
-  "version": "1.37.0",
+  "version": "1.38.0",
   "description": "Auto-generated TypeScript SDK for the GeoLens API. Typed clients with Bearer + API-key auth helpers.",
   "license": "Apache-2.0",
   "author": "GeoLens contributors",
@@ -43,7 +43,8 @@
   },
   "overrides": {
     "cross-spawn": "^7.1.0",
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "semver": "^7.8.6"
   },
   "publishConfig": {
     "access": "public"

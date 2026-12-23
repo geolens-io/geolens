@@ -7,6 +7,48 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+## [1.38.0] - 2026-12-23
+
+1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
+0114 pauses every row retention rule until an owner or admin saves it again.
+0119 removes account names from the lineage sentences that analysis tools
+wrote. Each stops if row-level security applies to the migration role on its
+table, without changing that table's rows. If 0119 stops, the migrations
+before it have already run, so retention stays paused: fix the role, then
+follow the [recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before you retry. The others add tables and indexes, and 0115 replaces two
+search indexes. In a rolling upgrade, 1.37.0 API instances keep serving while
+the migrations run, but stop every 1.37.0 worker first. `scripts/upgrade.sh`
+stops the API and the worker, as before. `EXTENSION_API_VERSION` stays at 31.
+Publish manifest version 2 is still a preview and may change in any release;
+version 1 is stable.
+
+REST contract changes, each described below: callers with no session or API
+key get null for the account fields on datasets, records, collections, maps and
+stories; saving a rate limit, page size or upload limit refuses booleans and
+fractions; export requests answer 429 with `Retry-After` when every export slot
+is busy, and so do tile requests past the render limit; a filter on a column
+that a table no longer has answers 400 on export; `POST
+/api/services/stac/import` rolls back the whole batch when its caller loses
+access; `POST /api/ingest/register/` answers 409 when the caller's account is
+busy; `GET /api/maps/{id}` can answer a retryable 409, `catalog_lock_conflict`;
+a map write that resends a layer whose dataset the caller can no longer read
+answers 403, and one that could remove a layer its draft never showed answers
+409; renaming a collection to a name in use answers 409, and
+`"description": null` in a collection PATCH now clears the description; an edit the database
+refuses, such as one through a read-only view, answers 400; a record
+distribution with an unsupported type answers 422; and the settings 422 no
+longer repeats the refused value.
+
+The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
+the MCP server refuses the same URLs, both described below. `docker compose
+stop` lets the API and worker finish their work, though not on the stop that
+replaces the 1.37 containers.
+
+Read `UPGRADING.md` before you start. It covers running jobs, service imports
+that hold credentials, the reserved export directories, the PostgreSQL 18.7
+restart and what to do when an upgrade fails partway.
+
 ### Added
 
 - A host app can provide a COG download handler for the dataset page and
@@ -14,9 +56,9 @@ and releases use semantic versioning.
 - On a single-tenant server, administrators with `transfer_workspace` can
   export the whole workspace or selected datasets, maps and stories with
   `geolens workspace export`. The package can include other people's private
-  content. The API adds `POST /admin/workspace/exports`, `GET` and `DELETE`
-  on `/admin/workspace/exports/{export_id}`, and
-  `GET /admin/workspace/exports/{export_id}/files/{position}`. Only the
+  content. The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
+  on `/api/admin/workspace/exports/{export_id}`, and
+  `GET /api/admin/workspace/exports/{export_id}/files/{position}`. Only the
   requester can download files. Workspace import remains disabled.
   See [Workspace exports](RUNBOOK.md#13-workspace-exports).
 - An integer column can be marked as a Unix timestamp, in seconds or
@@ -32,7 +74,7 @@ and releases use semantic versioning.
   Images and Videos"). By default it asks first, with a button that names the
   host, on public share links and embeds even for signed-in viewers, and
   whenever the viewer is signed out; signed-in people in the app see images
-  at once as before. `GET /settings/feature-flags/`
+  at once as before. `GET /api/settings/feature-flags/`
   gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
@@ -40,6 +82,11 @@ and releases use semantic versioning.
   isn't a storage provider. The provider it returns must implement every
   provider method itself and keep the configured bucket or base path and object
   keys, because raster reads address storage directly.
+- An extension can register a `workspace_transfer_policy` that can refuse a
+  workspace export when it is requested, when it starts and on each file
+  download. With none registered, administrators with `transfer_workspace` can
+  export. An export is also refused when the policy raises, takes longer than 10
+  seconds or gives an invalid answer.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
@@ -102,11 +149,11 @@ and releases use semantic versioning.
   nothing and keeps the existing login: a rejected credential exits 3, an
   unreachable server or a reply not from a GeoLens server (such as a 500 or 503
   whose body is not GeoLens's) exits 4, any other server error exits 5 and any
-  other answer but success exits 1. An instance URL that is not valid, has no
-  host name or contains a username or password, or whose port is not a number
-  from 0 to 65535, exits 2 before any request. A dataset-scoped API key is
+  other answer but success exits 1. An instance URL that is not valid or has no
+  host name exits 2 before any request. A dataset-scoped API key is
   refused by `/auth/me`, so store it without `--verify`. Without `--verify`,
   login stores the credential without contacting the server, as before.
+  (thanks @Nitjsefnie, #4651)
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -120,9 +167,31 @@ and releases use semantic versioning.
   refresh, or whose latest refresh failed or was blocked, says why for each,
   and links to the dataset's Source tab. `GET /api/search/datasets/` takes
   `needs_attention=true` and then gives each result `attention_reasons`.
+- Releases now include `image-digests.json` so operators can check which
+  images passed the production smoke test. A retry can no longer replace
+  numbered image tags after an interrupted release or move stable aliases
+  backward.
+- MCP can now estimate up to nine Jenks classes from column quantiles.
+  `add_layer` and `update_layer_style` report the requested and effective
+  counts and explain any reduction. The column stats endpoint accepts an
+  optional `class_count` from 1 to 9 and still defaults to 5.
+- A dry run of `PUT /api/datasets/{id}/retention/` returns a `binding_token`
+  for the previewed rule. Pass it back on save to check the requested rule
+  and the physical column. An invalid rule still returns 422. A valid rule
+  that no longer matches the preview returns 409. The dataset page sends
+  the token automatically.
+  Direct saves without a token still use the current column.
+- The dataset download menu lets you cancel an export. Browsers with a file
+  picker that supports streaming write the download directly to the chosen file.
 
 ### Changed
 
+- The CLI refuses an instance URL that contains a username or password, or
+  whose port isn't a number from 0 to 65535, from `geolens login`,
+  `--instance`, `GEOLENS_INSTANCE` and the saved login. It exits 2 in text and
+  JSON modes without printing the URL. If your saved URL is one of these, run
+  `geolens logout`, which removes it without sending the URL's credentials to
+  the server, then log in with a clean URL. (thanks @chrishimm, #4661)
 - Before upgrading, move your files out of the [directories reserved for
   workspace exports](UPGRADING.md#upgrade). Cleanup can delete them, and
   local backups can skip files whose names match generated export files.
@@ -178,12 +247,6 @@ and releases use semantic versioning.
   Dataset responses show the old setting to owners and admins in
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
-- A dry run of `PUT /api/datasets/{id}/retention/` returns a `binding_token`
-  for the previewed rule. Pass it back on save to check the requested rule
-  and the physical column. An invalid rule still returns 422. A valid rule
-  that no longer matches the preview returns 409. The dataset page sends
-  the token automatically.
-  Direct saves without a token still use the current column.
 - Importing 2D WGS84 points uses less PostgreSQL storage and writes less to
   the transaction log. Multi-layer S3 imports can now copy a verified upload
   within the bucket for each dataset's original, saving a worker upload per layer.
@@ -193,8 +256,6 @@ and releases use semantic versioning.
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.
-- The dataset download menu lets you cancel an export. Browsers with a file
-  picker that supports streaming write the download directly to the chosen file.
 - Fresh cached exports remain available when all export slots are busy.
   GET and HEAD requests for missing or expired exports return 429 with
   `Retry-After` before counting rows or planning a GeoParquet export.
@@ -224,7 +285,38 @@ and releases use semantic versioning.
   changes visibility. Excess requests receive 429 with `Retry-After`.
   At low zooms, the renderer estimates how many features fall in each tile
   so it can sort fewer rows in dense areas and keep the same sample.
-- `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON, manifest or CLI form keeps working: the later of the next minor release and 90 days.
+- `GOVERNANCE.md` states how long a deprecated REST, map or dashboard JSON,
+  manifest or CLI form keeps working: the later of the next minor release and
+  90 days.
+- `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
+  report and as a warning in text mode, after a server error, a timeout or any
+  network error other than a failed connection, instead of `uncancelled_uploads`.
+  The server may still be using them, so they are not cancelled. If the
+  connection never opened, the uploads are cancelled as after a refusal.
+- The CLI's exit code changes when it can't read a server reply, such as a
+  proxy's HTML page or a body it can't decode. It is now 5 instead of 1 or 4
+  when the reply answers a request that may have started work, in `publish`,
+  `replace`, `refresh`, `analysis materialize`, `apply`, `workspace export`,
+  `arcgis migrate` and `admin users import`, or a status read of accepted work.
+  On most other requests it is now 4 instead of 1, and 3 when a status read
+  gets an unreadable 401 or 403. `arcgis migrate` and `admin users import` now stop at
+  such a reply to a create; they used to go on to the next item or user. A lost
+  reply still exits 4, as does a refused connection. With `--json`, all of
+  these but `admin users import` set `"status": "unreadable"` when work may
+  have started, so check it before retrying on 4 or 5. `admin users import`
+  names the user who may exist under `unconfirmed`. Errors give the known IDs
+  instead of a traceback. (thanks @chrishimm, #4660)
+- `POST /api/ingest/manifest/apply` identifies a spare upload by
+  `unused_upload_id` when a dataset is unchanged or only its sharing changes.
+  The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
+  while it remains unclaimed. Older servers leave the upload in place.
+  After a refusal or an interruption, check `uncancelled_uploads` and
+  `kept_uploads`.
+- Fresh installs and upgrades from the official repository now default to
+  the latest stable GitHub Release. Re-running the installer keeps the saved
+  image version and Compose project. It stops if an upgrade is still open.
+  If the installed upgrade helper is missing or incompatible, the installer
+  directs you to [stage the upgrade helpers](UPGRADING.md#stage-the-upgrade-helpers).
 
 ### Fixed
 
@@ -236,41 +328,33 @@ and releases use semantic versioning.
   adds them when only the metadata still names one. Negative numbers in a
   numeric column that the metadata missed are written unchanged. If a column
   changes outside GeoLens, an identical GET or HEAD can still use the cached
-  file for up to 60 seconds.
-- The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
-  value that contains a character outside ASCII, naming the input to replace
-  with exit code 2 in text and JSON modes instead of failing with a traceback
-  when a request header is built. Existing stored settings stay in place, and
-  logout still removes the affected profile locally.
-- The CLI rejects a token or API key with surrounding whitespace or
-  non-ASCII characters at login before storing it, with or without `--verify`,
-  and keeps the previous login. A saved value or `GEOLENS_TOKEN` with
-  surrounding whitespace, or a saved value that is not a string, gets a usage
-  error too (exit code 2 in text and JSON modes). The offending value is not
-  printed, and local logout still works.
+  file for up to 60 seconds. (thanks @Nitjsefnie, #4654, #4688)
+- The CLI refuses a token or API key that has surrounding whitespace or
+  non-ASCII characters. `geolens login` stores nothing and keeps the previous
+  login. A saved value or `GEOLENS_TOKEN` like that, or a saved value that isn't
+  a string, gets a usage error that names the input, where a non-ASCII value
+  used to end in a traceback. All exit 2 in text and JSON modes, the value isn't
+  printed, and `geolens logout` still clears the saved login.
+  (thanks @chrishimm, #4662, #4664)
 - The CLI reports an unusable proxy (`HTTP_PROXY`, `HTTPS_PROXY`,
   `ALL_PROXY`, `NO_PROXY`) or CA bundle (`SSL_CERT_FILE`) setting with one
   error line naming the setting family and exit code 2 in text and JSON modes
   instead of a Python traceback. Proxy URLs, credentials, paths and exception
   text stay out of the output, the saved login is left unchanged, and
-  `geolens logout` still clears it locally.
+  `geolens logout` still clears it locally. (thanks @chrishimm, #4663)
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
-- Instance URLs that embed a username or password are refused by `geolens
-  login`, stored settings, `--instance` and `GEOLENS_INSTANCE` with exit code
-  2 in text and JSON modes, without echoing the URL. An unusable port is
-  refused the same way, with or without `--verify`. `geolens logout` still
-  clears such a saved profile locally without contacting the server. Local
-  logout of an API-key profile reports the session revoked; malformed or
-  unreadable stored credentials leave it unconfirmed while logout attempts
-  local cleanup (an unreadable file can still prevent its own removal until
-  repaired).
+  (thanks @swastiktawate, #4604)
 - On the Structure tab, tabbing through a field description without changing
   it no longer overwrites someone else’s edit. If a save fails, you can retry
   without retyping your changes.
-- Changing an integer field’s timestamp format twice in quick succession
-  now keeps your last choice. An earlier format change can no longer clear
-  units you entered while it was saving.
+- The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
+  or password, or whose port isn't a number from 0 to 65535, without repeating
+  the address. Before, it sent the username and password as Basic auth,
+  replacing a configured `GEOLENS_TOKEN`, and wrote them to its log. Remove them
+  from the address, set `GEOLENS_API_KEY` or `GEOLENS_TOKEN`, and change the
+  password if those logs are shared or kept. If you used them to pass a proxy
+  that asks for Basic auth, the MCP server has no other setting for that.
 - When a version 2 publish manifest sets a map's view, GeoLens limits zoom
   to 22 and pitch to 60 degrees. The dry run and the publish both report
   warning `A076` with the values that changed. Views kept from an earlier
@@ -291,6 +375,7 @@ and releases use semantic versioning.
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the
   fade masks at the strip ends still show there are more chapters.
+  (thanks @chrishimm, #4612)
 - A `config.toml` that isn't valid TOML, has the wrong shape or can't be read
   now stops any command that needs the stored default instance with exit code
   1 and names the file. `--instance` and `GEOLENS_INSTANCE` still work, and
@@ -302,31 +387,6 @@ and releases use semantic versioning.
 - Network errors such as an undecodable body or too many redirects exit 4
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
-- The CLI reports a server reply it can't read, such as a proxy's HTML error
-  page, with one error in text and JSON modes instead of a traceback, and never
-  prints the reply's body. The exit code is 4, or 5 when the unreadable reply
-  answers a request that may have started work (`publish`, `refresh`,
-  `replace`, `apply`, `analysis materialize`, `workspace export`, `arcgis
-  migrate` and `admin users import`). The error then gives the known IDs and
-  says to check before retrying. When no reply arrives at all, such a request
-  still exits 4, now with the same IDs and advice. A 5xx from GeoLens to a
-  `publish`, `refresh`, `replace` or `analysis materialize` request gives them
-  too, with exit 5. A command that waits for its work keeps the job, run,
-  dataset or export ID when a status read fails: exit 5 for an unreadable
-  reply, 3 for a 401 or 403 and 4 for a network error.
-- With `--json`, `publish`, `replace`, `refresh`, `analysis materialize`,
-  `workspace export`, `arcgis migrate` and `apply` have `"status":
-  "unreadable"` when a lost or unreadable reply leaves open whether work
-  started. A refused connection also exits 4 but doesn't set it, so scripts
-  should check it before retrying.
-- `geolens admin users import` names a user who may have been created when it
-  stops, and says how to set a new password. The JSON report has the username
-  under `unconfirmed`.
-- `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
-  report and as a warning in text mode, after a server error, a timeout or any
-  network error other than a failed connection, instead of `uncancelled_uploads`.
-  The server may still be using them, so they are not cancelled. If the
-  connection never opened, the uploads are cancelled as after a refusal.
 - MCP tools report a success status whose body isn't JSON as an error naming
   the API path, instead of a JSON decode error. Map tools also say the change
   may have been made, and what to check before trying again, after a non-JSON
@@ -384,10 +444,12 @@ and releases use semantic versioning.
   files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Dev stack checks start faster with long `.env` files, especially on macOS.
-- `docker compose stop` and `docker compose restart` give the API and worker up
-  to 30 seconds to finish requests and jobs. Both used to be killed at once,
-  because the stop signal never reached them. Their containers, and the migrate
-  container, now also have the `KILL` capability. If you override the API or
+- `docker compose stop` and `docker compose restart api worker` give the API and
+  worker up to 30 seconds to finish requests and jobs. Both services used to be
+  killed at once, because the stop signal never reached them. `docker compose
+  restart` without service names stops the database at the same moment, so use
+  `stop` and then `start` for the whole stack. The API, worker and migrate
+  containers now also have the `KILL` capability. If you override the API or
   worker command with `sh -c`, start it with `exec`.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
@@ -402,11 +464,6 @@ and releases use semantic versioning.
   stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
   after verifying a successful upgrade, or before starting any writer after a
   rollback.
-- Fresh installs and upgrades from the official repository now default to
-  the latest stable GitHub Release. Re-running the installer keeps the saved
-  image version and Compose project. It stops if an upgrade is still open.
-  If the installed upgrade helper is missing or incompatible, the installer
-  directs you to [stage the upgrade helpers](UPGRADING.md#stage-the-upgrade-helpers).
 - `scripts/upgrade.sh` no longer retries an open upgrade while the API or worker
   may be running, and asks on a terminal whether anything has written since the
   failed attempt. After a rollback, [archive the record](RUNBOOK.md#archive-the-rollback-record)
@@ -416,10 +473,6 @@ and releases use semantic versioning.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
-- Releases now include `image-digests.json` so operators can check which
-  images passed the production smoke test. A retry can no longer replace
-  numbered image tags after an interrupted release or move stable aliases
-  backward.
 - `PUT /api/maps/{id}` accepts `expected_layer_ids` from the last map read.
   Resending a layer whose dataset you can no longer read returns 403. If
   access checks pass and the readable layers have changed, a layer or
@@ -460,7 +513,6 @@ and releases use semantic versioning.
   to its original position, even if the first refresh is still pending.
 - If a story publishes but its draft fails to refresh, the editor confirms
   publication and lets you retry the refresh without publishing again.
-
 - OGC Records identifies Shapefile downloads as `application/zip`. Tables
   list CSV as their only bulk download. OGC API Features still serves table
   rows as GeoJSON.
@@ -476,6 +528,9 @@ and releases use semantic versioning.
   Custom basemaps keep their fill patterns.
 - Dataset previews wait for a signed URL before requesting vector tiles.
   If the token request fails, readers can retry the preview.
+- A raster dataset's page is much less likely to leave gaps in its map preview
+  when the server is busy. A tab loads at most six preview tiles at a time and
+  retries a 429 answer up to twice.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
@@ -515,8 +570,9 @@ and releases use semantic versioning.
 - A clip preview stops processing features once it has enough matches.
   Saved clips can use the source's spatial index for each mask piece.
   Overlapping masks still return one feature per matching source row.
-- Analysis jobs stop writing rows when the output exceeds 2 GiB. The worker
-  checks the size again after it builds the indexes.
+- Analysis jobs now stop while writing rows once the output exceeds 2 GiB,
+  instead of only after building it. The worker checks the size again after it
+  builds the indexes.
 - OGC API Features reports an exact `numberMatched`, even for filters that
   match more than 20,000 rows. The MCP `get_features` tool labels estimates
   from older servers as `numberMatchedEstimate`. REST and OGC feature totals
@@ -565,17 +621,16 @@ and releases use semantic versioning.
   new share links. Save those links before retrying. The server only returns
   them once. If a later step fails, the JSON report identifies the step
   in `failed_stage` and includes the CLI exit code in `exit_code`.
-- `POST /api/ingest/manifest/apply` identifies a spare upload by
-  `unused_upload_id` when a dataset is unchanged or only its sharing changes.
-  The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
-  while it remains unclaimed. Older servers leave the upload in place.
-  Check `uncancelled_uploads` after a refusal, an error or an interruption.
-- MCP can now estimate up to nine Jenks classes from column quantiles.
-  `add_layer` and `update_layer_style` report the requested and effective
-  counts and explain any reduction. The column stats endpoint accepts an
-  optional `class_count` from 1 to 9 and still defaults to 5.
 - Import workers send failure notices only after recording the failure.
   A late error after cancellation no longer triggers a false alarm.
+- A `SECRET_ENCRYPTION_KEY` or `SECRET_ENCRYPTION_KEY_PREVIOUS` that holds a
+  non-ASCII character now works at SSO sign-in. Before, GeoLens started with it
+  and failed at the first sign-in. Keys that already worked are unchanged.
+- Opening a search link applies its filters before the first request, so
+  results from an earlier search no longer show first.
+- Paging with the keyboard keeps focus when Previous or Next becomes disabled.
+- When part of a shared map or the map builder fails to download, the page
+  offers a reload instead of staying incomplete.
 
 ### Security
 
@@ -606,6 +661,7 @@ and releases use semantic versioning.
   added markup to it. The log names the setting, not the value. The two base
   URLs can still be a path such as the default `/api`. See
   [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
+  (thanks @Nitjsefnie, #4643)
 
 ## [1.37.0] - 2026-12-12
 
@@ -8735,7 +8791,8 @@ regression-covered fixes:
 - Initial public release of the GeoLens catalog, API, map builder, CLI, SDKs,
   Docker development stack, and public documentation entrypoints.
 
-[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.37.0...HEAD
+[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.38.0...HEAD
+[1.38.0]: https://github.com/geolens-io/geolens/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/geolens-io/geolens/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/geolens-io/geolens/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/geolens-io/geolens/compare/v1.34.0...v1.35.0
