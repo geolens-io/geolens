@@ -61,14 +61,18 @@ const readableRefusal = refused('upload_readable', {
   token: 'token-1',
 });
 
-async function openRelease(user: ReturnType<typeof userEvent.setup>) {
+async function openRelease(
+  user: ReturnType<typeof userEvent.setup>,
+  prompt = 'Type the dataset name to confirm:',
+) {
   await user.click(screen.getByRole('button', { name: 'Release upload...' }));
-  return screen.getByRole('textbox', { name: 'Type the dataset name to confirm:' });
+  return screen.getByRole('textbox', { name: prompt });
 }
 
 describe('JobArchiveHold', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRelease.mockReset();
     datasetState.failed = false;
     datasetState.title = 'Roads';
     releaseState.pending = false;
@@ -198,9 +202,13 @@ describe('JobArchiveHold', () => {
     const user = userEvent.setup();
     render(<JobArchiveHold job={heldJob()} />);
 
-    const input = await openRelease(user);
+    const input = await openRelease(user, 'Type the dataset ID to confirm:');
     const confirm = screen.getByRole('button', { name: 'Release upload' });
+    expect(input).toHaveAttribute('placeholder', 'dataset-1');
     expect(confirm).toBeDisabled();
+    await user.type(input, 'Dataset-1');
+    expect(confirm).toBeDisabled();
+    await user.clear(input);
     await user.type(input, 'dataset-1');
     await user.click(confirm);
 
@@ -230,7 +238,8 @@ describe('JobArchiveHold', () => {
     expect(screen.getByText(/A coming cleanup pass deletes this file/)).toBeInTheDocument();
     expect(screen.getByText(/No cleanup pass is sure to delete this file/)).toBeInTheDocument();
     expect(input).toHaveValue('');
-    await user.type(input, 'Roads');
+    expect(input).toHaveFocus();
+    await user.keyboard('Roads');
     await user.click(screen.getByRole('button', { name: 'Release and delete upload' }));
 
     expect(mockRelease).toHaveBeenLastCalledWith({
@@ -257,25 +266,83 @@ describe('JobArchiveHold', () => {
     expect(mockRelease).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for a fresh dataset ID when the file list changes for a multiline title', async () => {
+    datasetState.title = 'North\nSouth';
+    mockRelease
+      .mockRejectedValueOnce(readableRefusal)
+      .mockRejectedValueOnce(
+        refused('upload_readable', {
+          locations: [{ location: 'staging/job-1/client/routes.gpkg', deleted_by_cleanup: true }],
+          token: 'token-2',
+        }),
+      );
+    const user = userEvent.setup();
+    render(<JobArchiveHold job={heldJob({ archive_review: 'archive_unknown' })} />);
+
+    const input = await openRelease(user, 'Type the dataset ID to confirm:');
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    await user.type(input, 'dataset-1');
+    await user.click(screen.getByRole('button', { name: 'Release upload' }));
+    const confirm = await screen.findByRole('button', { name: 'Release and delete upload' });
+    expect(status).toHaveTextContent('The upload still exists');
+    await user.type(input, 'dataset-1');
+    await user.click(confirm);
+
+    expect(await screen.findByText('staging/job-1/client/routes.gpkg')).toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(input).toHaveAccessibleName('Type the dataset ID to confirm:');
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(confirm).toBeDisabled();
+    await user.click(confirm);
+    expect(mockRelease).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The files changed since they were listed. Check the list and type the dataset ID again.',
+    );
+
+    mockRelease.mockResolvedValueOnce({ id: 'job-1', state: 'released', upload_readable: true });
+    await user.type(input, 'dataset-1');
+    await user.click(confirm);
+    expect(mockRelease).toHaveBeenNthCalledWith(3, {
+      jobId: 'job-1',
+      confirmTitle: 'dataset-1',
+      readableUploadToken: 'token-2',
+    });
+  });
+
   it('shows a refusal and reloads the title when it no longer matches', async () => {
     mockRelease.mockRejectedValue(refused('title_mismatch'));
     const user = userEvent.setup();
     render(<JobArchiveHold job={heldJob()} />);
 
-    await user.type(await openRelease(user), 'Roads');
+    const input = await openRelease(user);
+    await user.type(input, 'Roads');
     await user.click(screen.getByRole('button', { name: 'Release upload' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent("The name doesn't match the dataset's title.");
+    expect(input).toHaveFocus();
     expect(mockRefetch).toHaveBeenCalled();
   });
 
   it('stays open while a release is running, so its answer reaches only this dialog', async () => {
-    releaseState.pending = true;
+    mockRelease.mockImplementationOnce(() => new Promise(() => {}));
     const user = userEvent.setup();
-    render(<JobArchiveHold job={heldJob()} />);
+    const { rerender } = render(<JobArchiveHold job={heldJob()} />);
 
     const input = await openRelease(user);
+    await user.type(input, 'Roads');
+    await user.tab();
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    releaseState.pending = true;
+    rerender(<JobArchiveHold job={heldJob()} />);
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(input).toHaveFocus();
     await user.keyboard('{Escape}');
 
     expect(input).toBeInTheDocument();

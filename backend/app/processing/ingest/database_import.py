@@ -185,7 +185,6 @@ async def copy_database_table(
             )
         raise DatabaseImportError.from_source(error)
     after = await _dimensions(connection_name, schema_name, table_name, column)
-    await _grant_reader(target_schema, target_table)
     kept = dim is not None and after.shared_dimension() == dim
     if dim is not None and not kept:
         await _store_2d(target_schema, target_table, srid)
@@ -211,20 +210,6 @@ async def _dimensions(
         )
     except DatabaseSourceError as exc:
         raise DatabaseImportError.from_source(exc) from None
-
-
-async def _grant_reader(target_schema: str, target_table: str) -> None:
-    """Let the reader role read the copy, as the reads of it that follow do
-    in multi_tenant mode, where a tenant schema grants its reader nothing."""
-    from app.core.db import async_session
-    from app.processing.ingest.metadata import grant_reader_access
-    from app.processing.ingest.tasks_common import _current_tenant_role
-
-    async with async_session() as session:
-        await grant_reader_access(
-            session, target_table, schema=target_schema, role=_current_tenant_role()
-        )
-        await session.commit()
 
 
 async def _store_2d(
@@ -303,7 +288,7 @@ async def _store_single_points_as_point(target_schema: str, target_table: str) -
                     "max(ST_Zmflag(_geolens_geom)) AS max_zm, "
                     "max(ST_SRID(_geolens_geom)) AS srid "
                     f"FROM {table} WHERE _geolens_geom IS NOT NULL"  # noqa: S608
-                )
+                ).execution_options(geolens_writer_read=True)
             )
         ).one()
         if row.single and row.zm == row.max_zm:

@@ -807,7 +807,11 @@ class TestExportParameters:
         async def _no_probe(*args, **kwargs):
             return None
 
-        # The dataset has no table behind it to plan the filter against.
+        async def _columns(*args, **kwargs):
+            return [{"name": "pop", "type": "integer"}]
+
+        # The dataset has no table behind it to check the filter against.
+        monkeypatch.setattr("app.processing.export.selection.get_column_info", _columns)
         monkeypatch.setattr(
             "app.processing.export.selection.reject_ill_typed_filter", _no_probe
         )

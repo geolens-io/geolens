@@ -28,7 +28,7 @@ T = TypeVar("T", bound="GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFe
 
 @_attrs_define
 class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
-    """A GeoJSON Feature, plus the id of the table it was read from.
+    """A single feature and, for editors, its version.
 
     Attributes:
         id (int):
@@ -40,6 +40,8 @@ class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
             or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it
             back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have
             the write refused if the table was replaced since.
+        feature_version (None | str | Unset): Opaque row version to send as expected_feature_version with a later edit
+            or delete.
     """
 
     id: int
@@ -52,6 +54,7 @@ class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
         | Unset
     ) = UNSET
     table_id: None | str | Unset = UNSET
+    feature_version: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,6 +93,12 @@ class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
         else:
             table_id = self.table_id
 
+        feature_version: None | str | Unset
+        if isinstance(self.feature_version, Unset):
+            feature_version = UNSET
+        else:
+            feature_version = self.feature_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -104,6 +113,8 @@ class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
             field_dict["geometry"] = geometry
         if table_id is not UNSET:
             field_dict["table_id"] = table_id
+        if feature_version is not UNSET:
+            field_dict["feature_version"] = feature_version
 
         return field_dict
 
@@ -181,12 +192,22 @@ class GetSingleFeatureDatasetsDatasetIdFeaturesGidGetGeoJSONFeature:
 
         table_id = _parse_table_id(d.pop("table_id", UNSET))
 
+        def _parse_feature_version(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        feature_version = _parse_feature_version(d.pop("feature_version", UNSET))
+
         get_single_feature_datasets_dataset_id_features_gid_get_geo_json_feature = cls(
             id=id,
             properties=properties,
             type_=type_,
             geometry=geometry,
             table_id=table_id,
+            feature_version=feature_version,
         )
 
         get_single_feature_datasets_dataset_id_features_gid_get_geo_json_feature.additional_properties = d

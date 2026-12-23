@@ -240,9 +240,10 @@ describe('useUpdateFeature', () => {
       gid: 1,
       geometry: { type: 'Point', coordinates: [1, 1] },
       tableId: '111',
+      featureVersion: 'current',
     });
 
-    expect(mockUpdateFeature).toHaveBeenCalledWith('ds-1', 1, { type: 'Point', coordinates: [1, 1] }, undefined, '111');
+    expect(mockUpdateFeature).toHaveBeenCalledWith('ds-1', 1, { type: 'Point', coordinates: [1, 1] }, undefined, '111', 'current');
   });
 });
 
@@ -254,9 +255,9 @@ describe('useDeleteFeature', () => {
 
     const { result } = renderHook(() => useDeleteFeature());
 
-    await result.current.mutateAsync({ datasetId: 'ds-1', gid: 1, tableId: '111' });
+    await result.current.mutateAsync({ datasetId: 'ds-1', gid: 1, tableId: '111', featureVersion: 'current' });
 
-    expect(mockDeleteFeature).toHaveBeenCalledWith('ds-1', 1, '111');
+    expect(mockDeleteFeature).toHaveBeenCalledWith('ds-1', 1, '111', 'current');
   });
 
   it('returns error state on failure', async () => {
@@ -300,9 +301,9 @@ describe('useDeleteFeatures', () => {
     mockDeleteFeatures.mockResolvedValueOnce({ deleted: 2, tile_cache_version: 3 });
 
     const { result } = renderHook(() => useDeleteFeatures());
-    await result.current.mutateAsync({ datasetId: 'ds-9', gids: [1, 2], tableId: '77' });
+    await result.current.mutateAsync({ datasetId: 'ds-9', gids: [1, 2], tableId: '77', featureVersions: ['a', 'b'] });
 
-    expect(mockDeleteFeatures).toHaveBeenCalledWith('ds-9', [1, 2], '77');
+    expect(mockDeleteFeatures).toHaveBeenCalledWith('ds-9', [1, 2], '77', ['a', 'b']);
     const keys = invalidatedKeys(spy);
     expect(keys).toContainEqual(queryKeys.datasets.detail('ds-9'));
     expect(keys).toContainEqual(queryKeys.datasets.rowsPrefix('ds-9'));

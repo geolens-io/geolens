@@ -9,6 +9,7 @@ const TENANT_ADMIN_CAPABILITIES = [
   'use_ai_chat',
   'manage_users',
   'manage_settings',
+  'transfer_workspace',
 ] as const;
 
 const ALL_CAPABILITIES = [
@@ -30,7 +31,6 @@ test.describe('Permissions', () => {
       timeout: 10_000,
     });
 
-    // Verify all 8 capability labels render
     await expect(page.getByText('Upload Datasets', { exact: true })).toBeVisible();
     await expect(page.getByText('Create Layers', { exact: true })).toBeVisible();
     await expect(page.getByText('Export Data', { exact: true })).toBeVisible();
@@ -39,6 +39,15 @@ test.describe('Permissions', () => {
     await expect(page.getByText('AI Chat', { exact: true })).toBeVisible();
     await expect(page.getByText('Manage Users', { exact: true })).toBeVisible();
     await expect(page.getByText('Manage Settings', { exact: true })).toBeVisible();
+    await expect(page.getByText('Export workspace', { exact: true })).toBeVisible();
+    const exportAdmin = page.getByRole('checkbox', { name: 'Export workspace for Admin', exact: true });
+    await expect(exportAdmin).toBeChecked();
+    await expect(exportAdmin).toBeEnabled();
+    for (const role of ['Viewer', 'Editor']) {
+      const checkbox = page.getByRole('checkbox', { name: `Export workspace for ${role}`, exact: true });
+      await expect(checkbox).not.toBeChecked();
+      await expect(checkbox).toBeDisabled();
+    }
 
     // Verify role column headers
     await expect(page.getByRole('columnheader', { name: 'viewer' })).toBeVisible();

@@ -260,7 +260,11 @@ def test_release_reports_a_missing_attestation_without_uploading(tmp_path):
 
 
 def _verify(
-    tmp_path: Path, assets: str, verify_body: str = "exit 0", *, evidence="legacy"
+    tmp_path: Path,
+    assets: str | None,
+    verify_body: str = "exit 0",
+    *,
+    evidence="legacy",
 ):
     _require_jq()
     step = _named_step(
@@ -273,8 +277,12 @@ def _verify(
     assert step["env"]["EVIDENCE"] == "${{ steps.images.outputs.evidence }}"
     (tmp_path / "release.json").write_text(
         json.dumps({"assets": [{"name": name} for name in assets.split()]})
+        if assets is not None
+        else ""
     )
     stubs = {
+        # A failed text search must not turn an attached bundle into a warning.
+        "grep": "exit 2",
         "gh": f"""case "$1 $2" in
   "release download") echo "$@" >> "{tmp_path}/download-args" ;;
   "attestation verify")
@@ -333,7 +341,20 @@ def test_provenance_requires_the_advertised_commit(tmp_path, evidence, record):
     proc = _verify(
         tmp_path, "install.sh.intoto.jsonl image-digests.json", evidence=evidence
     )
-    assert proc.returncode != 0
+    status = proc.returncode
+    missing = (tmp_path / "output").exists()
+    verified = (tmp_path / "verify-args").exists()
+    assert status != 0, f"{missing=}, {verified=}"
+    assert not missing
+    assert not verified
+
+
+def test_provenance_rejects_empty_release_metadata(tmp_path):
+    proc = _verify(tmp_path, None)
+
+    status = proc.returncode
+    assert status != 0
+    assert not (tmp_path / "output").exists()
     assert not (tmp_path / "verify-args").exists()
 
 

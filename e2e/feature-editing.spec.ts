@@ -134,6 +134,50 @@ test.describe('Feature editing round-trips', () => {
     });
   }
 
+  test('field description draft and conflict actions stay readable on a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/datasets/${datasetId}#structure`);
+    const region = page.getByRole('region', { name: 'Attribute Metadata' });
+    const row = region.getByRole('row').filter({ has: page.getByRole('cell', { name: /^population/i }) });
+    await row.getByRole('cell').nth(2).getByRole('button').press('Enter');
+    const editor = row.getByRole('textbox', { name: 'population Description' });
+    await expect(editor).toBeFocused();
+    const draft = 'Residents in 2020';
+    await page.keyboard.type(draft);
+    expect.soft(await editor.evaluate((input) => input.scrollWidth - input.clientWidth)).toBeLessThanOrEqual(1);
+
+    const url = `${BASE_URL}/api/datasets/${datasetId}/attributes/`;
+    const response = await fetch(url, { headers });
+    expect(response.ok).toBe(true);
+    const { attributes } = await response.json() as { attributes: { field_name: string; id: string }[] };
+    const field = attributes.find((item) => item.field_name === 'population')!;
+    const peer = await fetch(`${url}${field.id}/`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ description: 'Census estimate' }),
+    });
+    expect(peer.ok).toBe(true);
+    await page.keyboard.press('Enter');
+    const warning = row.getByRole('alert');
+    await expect(warning).toContainText('Census estimate');
+    await expect(editor).toHaveValue(draft);
+    const available = await region.evaluate((el) => el.clientWidth);
+    expect.soft(await warning.evaluate((el) => el.clientWidth)).toBeGreaterThan(available * 0.7);
+
+    await editor.focus();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.keyboard.press('Tab');
+    const apply = row.getByRole('button', { name: 'Apply draft' });
+    await expect(apply).toBeFocused();
+    await expect(apply).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Tab');
+    const discard = row.getByRole('button', { name: 'Discard draft' });
+    await expect(discard).toBeFocused();
+    await expect(discard).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Enter');
+    await expect(row.getByRole('button', { name: 'Census estimate' })).toBeVisible();
+  });
+
   test('text cell edit persists across reload', async ({ page }) => {
     await openDataTab(page);
     await editCell(page, 'alpha', 'bravo');
