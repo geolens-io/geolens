@@ -39,7 +39,6 @@ from pathlib import Path
 from types import FrameType
 from typing import Annotated, Any, BinaryIO, Optional
 
-import httpx
 import typer
 from rich.markup import escape
 
@@ -159,6 +158,8 @@ class Server:
         kwargs: dict[str, Any],
         before_send: Callable[[], None] | None,
     ) -> Any:
+        import httpx  # lazy, only for exception types
+
         def send(client: Any) -> Any:
             http = client.get_httpx_client()
             # Rate limits and reauthentication can delay a delete.
@@ -404,6 +405,8 @@ def fetch(
     Keep a matching local copy and resume a shorter one. Return whether
     anything was downloaded.
     """
+    import httpx  # lazy, only for exception types
+
     partial.check()
     root = partial.root
     target = inside(root, entry.path)
