@@ -21,17 +21,33 @@ from fastapi import HTTPException, Request
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_db(bytes_used: int = 0, dataset_count: int = 0) -> AsyncMock:
-    """Return a mock AsyncSession whose execute() returns the given aggregate."""
-    row = MagicMock()
-    row.bytes_used = bytes_used
-    row.dataset_count = dataset_count
+def _make_mock_db(
+    bytes_used: int = 0,
+    dataset_count: int = 0,
+    expected_user_id: uuid.UUID | None = None,
+) -> AsyncMock:
+    """Return a mock AsyncSession whose execute() returns the given aggregate.
 
-    result = MagicMock()
-    result.one.return_value = row
+    The aggregate parameters must name ``expected_user_id``; querying any
+    other owner fails the test instead of returning the configured usage
+    for the wrong user.
+    """
+
+    def execute(_statement, params):
+        result = MagicMock()
+        assert params["user_ids"] == [str(expected_user_id)]
+        if bytes_used or dataset_count:
+            row = MagicMock()
+            row.user_id = expected_user_id
+            row.bytes_used = bytes_used
+            row.dataset_count = dataset_count
+            result.all.return_value = [row]
+        else:
+            result.all.return_value = []
+        return result
 
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=execute)
     return db
 
 
@@ -50,8 +66,13 @@ def _make_request() -> Request:
 class TestGetUserQuotaUsage:
     async def test_returns_correct_usage(self) -> None:
         """get_user_quota_usage returns bytes_used and dataset_count from SQL."""
-        db = _make_mock_db(bytes_used=1_000_000, dataset_count=3)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(
+            bytes_used=1_000_000,
+            dataset_count=3,
+            expected_user_id=user_id,
+        )
 
         with (
             patch(
@@ -73,22 +94,26 @@ class TestGetUserQuotaUsage:
         assert usage.dataset_count == 3
         assert usage.storage_cap == 10_000_000
         assert usage.count_cap == 10
+        db.execute.assert_awaited_once()
+        assert db.execute.await_args.args[1]["user_ids"] == [str(user_id)]
+        assert "GROUP BY r.created_by" in str(db.execute.await_args.args[0])
 
     async def test_no_uploads_returns_zeros(self) -> None:
         """A user with no uploads returns bytes_used=0, dataset_count=0."""
-        db = _make_mock_db(bytes_used=0, dataset_count=0)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(bytes_used=0, dataset_count=0, expected_user_id=user_id)
 
         with (
             patch(
                 "app.modules.quota.service.MAX_STORAGE_BYTES_PER_USER.get",
                 new_callable=AsyncMock,
-                return_value=0,
+                return_value=500,
             ),
             patch(
                 "app.modules.quota.service.MAX_DATASETS_PER_USER.get",
                 new_callable=AsyncMock,
-                return_value=0,
+                return_value=7,
             ),
         ):
             from app.modules.quota.service import get_user_quota_usage
@@ -97,6 +122,32 @@ class TestGetUserQuotaUsage:
 
         assert usage.bytes_used == 0
         assert usage.dataset_count == 0
+        assert usage.storage_cap == 500
+        assert usage.count_cap == 7
+
+    async def test_ownerless_usage_preserves_caps_without_an_aggregate(self) -> None:
+        db = _make_mock_db()
+        with (
+            patch(
+                "app.modules.quota.service.MAX_STORAGE_BYTES_PER_USER.get",
+                new_callable=AsyncMock,
+                return_value=500,
+            ),
+            patch(
+                "app.modules.quota.service.MAX_DATASETS_PER_USER.get",
+                new_callable=AsyncMock,
+                return_value=7,
+            ),
+        ):
+            from app.modules.quota.service import get_user_quota_usage
+
+            usage = await get_user_quota_usage(db, None)
+
+        assert usage.bytes_used == 0
+        assert usage.dataset_count == 0
+        assert usage.storage_cap == 500
+        assert usage.count_cap == 7
+        db.execute.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -107,8 +158,13 @@ class TestGetUserQuotaUsage:
 class TestCheckUploadQuota:
     async def test_under_cap_does_not_raise(self) -> None:
         """under_cap: bytes=5MB, cap=10MB → no raise."""
-        db = _make_mock_db(bytes_used=5_000_000, dataset_count=2)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(
+            bytes_used=5_000_000,
+            dataset_count=2,
+            expected_user_id=user_id,
+        )
         request = _make_request()
 
         with (
@@ -134,8 +190,13 @@ class TestCheckUploadQuota:
 
     async def test_byte_cap_exceeded_raises_413(self) -> None:
         """byte_cap_exceeded: bytes=9MB, incoming=2MB, cap=10MB → HTTP 413."""
-        db = _make_mock_db(bytes_used=9_000_000, dataset_count=2)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(
+            bytes_used=9_000_000,
+            dataset_count=2,
+            expected_user_id=user_id,
+        )
         request = _make_request()
 
         with (
@@ -164,8 +225,9 @@ class TestCheckUploadQuota:
 
     async def test_count_cap_is_not_an_upload_refusal(self) -> None:
         """count=5, cap=5 → the upload check passes and charges bytes only."""
-        db = _make_mock_db(bytes_used=1_000, dataset_count=5)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(bytes_used=1_000, dataset_count=5, expected_user_id=user_id)
         request = _make_request()
 
         with (
@@ -195,8 +257,13 @@ class TestCheckUploadQuota:
 
         Default 0 = unlimited, zero change for existing self-hosters.
         """
-        db = _make_mock_db(bytes_used=500_000_000, dataset_count=99_999)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(
+            bytes_used=500_000_000,
+            dataset_count=99_999,
+            expected_user_id=user_id,
+        )
         request = _make_request()
 
         with (
@@ -227,8 +294,9 @@ class TestCheckUploadQuota:
         upload and reupload routes.  This test verifies the byte cap is
         applied regardless of the call site.
         """
-        db = _make_mock_db(bytes_used=0, dataset_count=0)
         user_id = uuid.uuid4()
+
+        db = _make_mock_db(bytes_used=0, dataset_count=0, expected_user_id=user_id)
         request = _make_request()
 
         with (
@@ -266,7 +334,12 @@ class TestCheckDatasetCountQuota:
     async def _check(
         self, *, dataset_count: int, cap: int, admitted: int = 0
     ) -> AsyncMock:
-        db = _make_mock_db(bytes_used=9_000_000, dataset_count=dataset_count)
+        user_id = uuid.uuid4()
+        db = _make_mock_db(
+            bytes_used=9_000_000,
+            dataset_count=dataset_count,
+            expected_user_id=user_id,
+        )
         request = _make_request()
         with (
             patch(
@@ -286,9 +359,7 @@ class TestCheckDatasetCountQuota:
         ):
             from app.modules.quota.service import check_dataset_count_quota
 
-            await check_dataset_count_quota(
-                db, uuid.uuid4(), request, admitted=admitted
-            )
+            await check_dataset_count_quota(db, user_id, request, admitted=admitted)
         assert enforce.await_args.args[0] is request
         return enforce
 
