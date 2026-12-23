@@ -194,6 +194,7 @@ if [ "$1" = "compose" ]; then
       done
       case "$*" in
         *"-aq api"*|*"-aq worker"*)
+          [ "${DOCKER_LEFT_STATE:-}" != unlisted ] || exit 1
           # The running api container, whose image label carries the release.
           [ -n "${DOCKER_API_LABEL:-}${DOCKER_API_RUNNING:-}" ] || exit 0
           # A one-off `compose run` container is listed first and must be skipped.
@@ -280,6 +281,11 @@ if [ "$1" = "inspect" ]; then
         row=$(printf '%s\n' "${DOCKER_PS_STATUS:-}" | grep "^$svc|" || true)
         echo "${row:-$svc|running|healthy|0|False}"
       done
+      exit 0 ;;
+    *state=*State.Status*)
+      for a in "$@"; do cid="$a"; done
+      [ "${DOCKER_LEFT_STATE:-exited}" != unreadable ] || exit 1
+      case "$cid" in "${DOCKER_LEFT_WRITER:-none}") echo "state=${DOCKER_LEFT_STATE:-exited}" ;; *) echo state=exited ;; esac
       exit 0 ;;
     *oneoff*State.Status*)
       # A successful start command can still leave either writer unhealthy.
@@ -481,6 +487,11 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       [ -f "$_d" ] && [ ! -L "$_d" ] && rm -f "$_d"
     done
   fi
+  # A retry asks whether anything was written. CONFIRM is the operator's answer.
+  if [ "${RETRY:-0}" = 1 ] && [ "${CONFIRM-yes}" != no-terminal ]; then
+    printf '%s\n' "${CONFIRM-yes}" > "$WORK/confirm"
+    UPGRADE_TTY="$WORK/confirm"
+  fi
   ( env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="file:///fake" \
       DOCKER_LOG="$CALLLOG" DOCKER_MIGRATE_MODE="$_mode" GIT_LOG="$GITLOG" \
       DOCKER_STOP_MODE="${STOP_MODE:-ok}" \
@@ -507,7 +518,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_DB_BUILT_IMAGE_ID="${DB_BUILT_IMAGE_ID:-}" \
       DOCKER_DB_BUILT_IMAGE_MISSING="${DB_BUILT_IMAGE_MISSING:-0}" \
       DOCKER_MIGRATE_CID_MISSING="${MIGRATE_CID_MISSING:-0}" \
-      DOCKER_UNREADY="${UNREADY:-}" \
+      DOCKER_UNREADY="${UNREADY:-}" DOCKER_LEFT_WRITER="${LEFT_WRITER:-}" DOCKER_LEFT_STATE="${LEFT_STATE:-}" \
       sh "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "$WORK/out.txt" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
@@ -519,22 +530,28 @@ check_rollback_storage() {
   if awk '
     /^=+ ROLLBACK / { recipe = 1 }
     !recipe { next }
+    /geolens\/blob\/v1\.2\.4\/RUNBOOK\.md$/ { runbook = NR }
     /rm -sf migrate api worker backup/ { removed = NR }
     /current catalog and storage/ { saved = NR }
     /^3\. Restore/ { restore = NR }
+    /lacks everything written since/ { lacks = NR }
     /Reconcile storage after restore or rollback/ { reconcile = NR }
+    /Check both .*Start the old worker last/ { queue = NR }
+    /mv -i .*rollback\.txt.*rollback_/ { archive = NR }
     /Verify the application/ { verify = NR }
     /docker compose .* up -d/ {
       if (!start) start = NR
+      if (/up -d --scale backup=0 --scale worker=0$/) api = NR
       if (/up -d --scale backup=0$/) app = NR
       if (/up -d backup$/) backup = NR
     }
-    END { exit !(removed && removed < saved && saved < restore && restore < reconcile &&
-                 reconcile < start && start == app && app < verify && verify < backup) }
+    END { exit !(runbook && runbook < removed && removed < saved && saved < restore && restore < lacks && lacks < reconcile &&
+                 reconcile < archive && archive < start && start == api && api < queue && queue < app &&
+                 app < verify && verify < backup) }
   ' "$WORK/out.txt"; then
-    ok "$1 rollback preserves storage and defers backup until after app verification"
+    ok "$1 rollback archives the record before any writer starts, and starts backup last"
   else
-    bad "$1 rollback can start backup before storage and app verification"
+    bad "$1 rollback can start a writer or backup before the steps they need"
   fi
 }
 
@@ -949,6 +966,53 @@ if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of migrate_up)" ] && [ -z "
   ok "failed verification on a retry cannot restart old writers"
 else
   bad "failed retry verification did not leave writers stopped"
+fi
+# After a finished rollback the old release runs again. Reusing the first dump
+# would drop the edits made since, so only a run with both writers down retries.
+cp "$record" "$WORK/open-record"
+for left in "cid-runapi running" "cid-runworker running" "cid-oneoffworker running" \
+    "cid-runapi restarting" "cid-runapi paused" "cid-runapi unreadable" "cid-runapi unlisted"; do
+  (RETRY=1 API_RUNNING=1 LEFT_WRITER="${left% *}" LEFT_STATE="${left#* }" run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && cmp -s "$record" "$WORK/open-record" \
+     && [ -z "$(pos_of pull)$(pos_of stop_app)$(pos_of backup)$(pos_of migrate_up)$(pos_of restore_app)" ] \
+     && ! grep -q 'Retrying the open upgrade' "$WORK/out.txt" && ! ls "$BK"/*_retry_*.dump >/dev/null 2>&1 \
+     && [ ! -d "$BK/in-progress" ]; then
+    ok "an open record is not reused while a writer may be up ($left)"
+  else
+    bad "an open record was reused while a writer may be up ($left)"
+  fi
+done
+# Rolled back, edited, then both writers stopped: every container looks the
+# same as after a failed migration.
+for answer in no y '' no-terminal; do
+  (RETRY=1 CONFIRM="$answer" run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && cmp -s "$record" "$WORK/open-record" \
+     && [ -z "$(pos_of pull)$(pos_of stop_app)$(pos_of backup)$(pos_of migrate_up)$(pos_of restore_app)" ] \
+     && ! grep -q 'Retrying the open upgrade' "$WORK/out.txt" && [ ! -d "$BK/in-progress" ] \
+     && grep -q 'scheduled worker jobs' "$WORK/out.txt"; then
+    ok "stopped writers alone do not allow a retry (answer '$answer')"
+  else
+    bad "a retry went ahead without confirmation (answer '$answer')"
+  fi
+done
+mv "$record" "$BK/rollback_archived.txt"
+first="$(sed -n 's/^dump=//p' "$BK/rollback_archived.txt")"
+mv "$BK/$first" "$WORK/first-dump"
+(RETRY=1 API_RUNNING=1 LEFT_WRITER=cid-runapi LEFT_STATE=running run_upgrade fail 1.2.4)
+if [ -n "$(pos_of migrate_up)" ] && [ -f "$BK/$(sed -n 's/^dump=//p' "$record")" ] \
+   && ! grep -q 'Retrying the open upgrade' "$WORK/out.txt"; then
+  ok "archiving the record makes the next run take a new rollback dump"
+else
+  bad "an archived record still shaped the next run"
+fi
+rm -f "$BK"/*.dump "$BK/rollback_archived.txt"
+mv "$WORK/first-dump" "$BK/$first"
+cp "$WORK/open-record" "$record"
+(RETRY=1 API_RUNNING=1 LEFT_WRITER=cid-runapi LEFT_STATE=exited run_upgrade fail 1.2.4)
+if grep -q 'Retrying the open upgrade' "$WORK/out.txt" && [ -n "$(pos_of migrate_up)" ]; then
+  ok "a retry goes ahead with both writers stopped"
+else
+  bad "stopped writers blocked a real retry"
 fi
 mv "$record" "$WORK/real-record"
 ln -s "$WORK/real-record" "$record"
@@ -1650,6 +1714,18 @@ else
   sed 's/^/    # /' "$WORK/out.txt"
 fi
 check_rollback_storage external
+
+# Restarted writers make the operator's backup stale, and no dump replaces it.
+seed_prod_env
+printf 'DATABASE_URL_OVERRIDE=postgresql://u:S3cretPW@managed.example.com:5432/geolens\n' >> "$FAKE/.env"
+STOP_MODE=fail
+PG_NUM=170005 TARGET_PG=17 run_upgrade ok --external-db-backup-taken 1.2.4
+STOP_MODE=ok
+if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -q 'take a new one before you retry' "$WORK/out.txt"; then
+  ok "an external attempt that restarts the writers asks for a new backup"
+else
+  bad "an external attempt restarted the writers and left the old backup in use"
+fi
 
 # The refusal comes while the old release is still serving, so it says to
 # stop the writers before the backup, with the command to do it.
