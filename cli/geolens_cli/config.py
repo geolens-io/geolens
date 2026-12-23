@@ -158,12 +158,90 @@ def get_token_from_env() -> Optional[str]:
     return os.environ.get("GEOLENS_TOKEN")
 
 
-def normalize_instance_url(url: str) -> str:
+class InstanceUrlWithCredentials(ValueError):
+    """An instance URL embeds a username or password.
+
+    httpx sends URL userinfo as Basic auth, overriding the stored credential,
+    and commands that print the instance would show the password.
+    """
+
+    message = (
+        "Instance URL must be a valid http or https URL without a username or "
+        "password, for example https://geolens.example.com."
+    )
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
+
+
+class InvalidInstanceUrl(ValueError):
+    """An instance URL cannot be parsed, or its port is not usable.
+
+    The message must not repeat the URL, which can hold a password.
+    """
+
+
+def instance_url_has_credentials(url: str) -> bool:
+    """Return True when ``url`` embeds a username or password.
+
+    An empty ``@`` or ``:@`` holds neither, and httpx sends no Basic auth for it.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return bool(parts.username or parts.password)
+
+
+def without_instance_credentials(url: str) -> str:
+    """Return ``url`` without any userinfo, for display in messages.
+
+    A URL without a host gets a fixed label: in ``user:password@host`` the
+    password is not parsed as userinfo, so it could not be removed.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return "the saved profile"
+    if not parts.netloc:
+        return "the saved profile"
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def legacy_logout_instance_url(url: str) -> str:
+    """Return the credential key older versions stored for an instance URL.
+
+    Older versions appended ``/api`` without validating the port, so a local
+    logout override without that suffix must still find the profile saved
+    under the normalized path.
+    """
+    url = url.strip().rstrip("/")
+    try:
+        if _has_api_prefix(url):
+            return url
+    except ValueError:
+        return url
+    return f"{url}/api"
+
+
+def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     """Canonicalize an instance URL to the single form used for storage AND lookup.
 
     Performs, in order:
-      * strip surrounding whitespace and trailing slashes;
+      * strip surrounding whitespace;
+      * reject a URL that cannot be parsed, or whose port is unusable;
+      * reject embedded usernames or passwords unless ``allow_credentials``
+        (only local logout needs that key to remove an affected profile).
+        This check runs before the scheme check because ``active_instance()``
+        passes a URL with an unsupported scheme through unchanged;
       * reject non-http(s) schemes via ValueError;
+      * strip trailing slashes;
       * auto-append the required ``/api`` path prefix when missing,
         idempotently — a URL that already ends in ``/api`` (or has ``/api/``
         somewhere mid-path) is left untouched so existing ``/api``-suffixed
@@ -176,27 +254,29 @@ def normalize_instance_url(url: str) -> str:
     url = url.strip()
     if not url:
         raise ValueError("Instance URL must not be empty")
+
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        raise InvalidInstanceUrl(
+            "Instance URL must be a valid http or https URL."
+        ) from None
+    try:
+        _ = parts.port
+    except ValueError:
+        raise InvalidInstanceUrl(
+            "Instance URL port must be a number from 0 to 65535."
+        ) from None
+    if not allow_credentials and instance_url_has_credentials(url):
+        raise InstanceUrlWithCredentials()
     if not url.startswith(("http://", "https://")):
-        raise ValueError(f"Instance URL must use http or https scheme: got {url!r}")
+        raise ValueError("Instance URL must be a valid http or https URL.")
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"
     return url
-
-
-def reject_userinfo(url: str) -> None:
-    """Raise ValueError when ``url`` holds a username or password.
-
-    ``url`` comes from ``normalize_instance_url()``, which refuses what
-    ``urlsplit`` cannot parse. The HTTP client sends a username or password as
-    Basic auth. An empty ``@`` or ``:@`` holds neither. The error raised here
-    does not repeat the URL.
-    """
-    from urllib.parse import urlsplit
-
-    parts = urlsplit(url)
-    if parts.username or parts.password:
-        raise ValueError("Instance URL must not contain a username or password")
 
 
 def _has_api_prefix(url: str) -> bool:
