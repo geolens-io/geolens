@@ -624,6 +624,18 @@ restart and what to do when an upgrade fails partway.
   may not open. Map history and the DuckDB snippet scroll with the keyboard.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
+- A raster dataset's Access tab lists its GeoTIFF with a download link that
+  works. It used to show the file's storage key, which no address serves.
+- Dark mode now covers the browser's own controls, such as scroll bars and date
+  pickers, and the Map data button on a shared map is no longer see-through.
+- On a touch screen, the dataset map's buttons no longer cover the compass.
+- On a phone, story titles wrap instead of being cut to a few letters, and
+  French and German buttons no longer push pages wider than the screen.
+- A collection whose datasets you can't open says so instead of claiming that it
+  has no datasets yet.
+- German, Spanish, French and Chinese pages translate a column's role, and
+  feature counts use the language's number format. French texts say
+  "téléverser" for uploads and have their accents back.
 
 ### Security
 
