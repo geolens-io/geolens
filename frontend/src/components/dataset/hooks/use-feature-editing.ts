@@ -46,26 +46,38 @@ function nextCreateAttempt(geometry: Geometry): { key: string; attempt: number }
  * a retry learns someone else has edited it. The sketch's next Save updates
  * that feature rather than creating.
  */
-const createdFeatures = new WeakMap<Geometry, { gid: number; tableId?: string | null }>();
+interface CreatedFeature {
+  gid: number;
+  tableId?: string | null;
+  featureVersion?: string;
+}
+// Null holds a refused sketch for discard when there is no safe retry.
+const createdFeatures = new WeakMap<Geometry, CreatedFeature | null>();
+
+function hasCreateConflict(geometry: Geometry): boolean {
+  return createdFeatures.get(geometry) === null;
+}
 
 interface RefusedFeature {
   id?: number;
   table_id?: string | null;
+  feature_version?: string | null;
   tile_cache_version?: number;
 }
 
 /**
- * The structured 409 a keyed create gets for a retry the server can't apply.
+ * A stale feature write or a keyed create retry the server can't apply.
  * A feature_gone carries a tile_cache_version when the table was replaced.
  */
-function createRefusal(err: unknown): {
-  code: 'feature_changed' | 'feature_gone';
+function featureRefusal(err: unknown): {
+  code: 'feature_changed' | 'feature_gone' | 'feature_ids_repeat';
   feature?: RefusedFeature;
   tile_cache_version?: number;
 } | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
   const detail = err.body as { code?: string; feature?: RefusedFeature; tile_cache_version?: number } | undefined;
   if (detail?.code === 'feature_changed') return { code: 'feature_changed', feature: detail.feature };
+  if (detail?.code === 'feature_ids_repeat') return { code: 'feature_ids_repeat' };
   return detail?.code === 'feature_gone' ? { code: 'feature_gone', tile_cache_version: detail.tile_cache_version } : null;
 }
 
@@ -308,6 +320,9 @@ export function useFeatureEditing({
       const targetDatasetId = session.targetDatasetId;
       const generation = drawingGenerationRef.current;
 
+      const existing = createdFeatures.get(geometry);
+      if (existing === null) return { saved: false, refused: true };
+
       // Overlay for instant visibility
       const overlayFeature: GeoJSON.Feature = { type: 'Feature', geometry, properties: properties ?? {} };
       overlayFeaturesRef.current = [...overlayFeaturesRef.current, overlayFeature];
@@ -316,10 +331,8 @@ export function useFeatureEditing({
         src?.setData({ type: 'FeatureCollection', features: overlayFeaturesRef.current });
       }
 
-      let existing: { gid: number; tableId?: string | null } | undefined;
       beginWrite(epoch);
       try {
-        existing = createdFeatures.get(geometry);
         let created;
         if (existing !== undefined) {
           created = await updateFeatureMutation.mutateAsync({
@@ -328,6 +341,7 @@ export function useFeatureEditing({
             geometry: geometry as Geometry,
             properties,
             tableId: existing.tableId,
+            featureVersion: existing.featureVersion,
           });
           createdFeatures.delete(geometry);
         } else {
@@ -386,7 +400,7 @@ export function useFeatureEditing({
         // error to B. The overlay-ref filtering below stays unconditional (see
         // its comment).
         const stale = isStale(epoch, targetDatasetId, generation, drawingGenerationRef.current);
-        const refusal = createRefusal(err);
+        const refusal = featureRefusal(err);
         const updateTargetGone = existing !== undefined && err instanceof ApiError && err.status === 404;
         // The feature the sketch created was in a table that is gone, so the
         // sketch is created afresh under a new key.
@@ -395,12 +409,26 @@ export function useFeatureEditing({
           createAttempts.delete(geometry);
           createdFeatures.delete(geometry);
         }
-        if (refusal?.code === 'feature_changed' && refusal.feature?.id !== undefined) {
-          createdFeatures.set(geometry, { gid: refusal.feature.id, tableId: refusal.feature.table_id });
-        }
-        if (!stale && refusal?.code === 'feature_changed') {
-          toast.warning(t('map.featureSavedThenChanged'));
-          reloadTiles(refusal.feature?.tile_cache_version);
+        if (!stale && (refusal?.code === 'feature_changed' || refusal?.code === 'feature_ids_repeat')) {
+          const feature = refusal.feature;
+          const version = feature?.feature_version;
+          // A keyed replay can supply a target for one informed update. A
+          // refusal of that update must never rebase the sketch again.
+          if (
+            !existing && feature?.id !== undefined && Number.isSafeInteger(feature.id)
+            && (version === undefined || (typeof version === 'string' && version.length > 0))
+          ) {
+            createdFeatures.set(geometry, {
+              gid: feature.id,
+              tableId: feature.table_id,
+              featureVersion: version,
+            });
+            toast.warning(t('map.featureSavedThenChanged'));
+          } else {
+            createdFeatures.set(geometry, null);
+            if (existing) toast.error(t('map.featureChanged'));
+          }
+          reloadTiles(feature?.tile_cache_version);
         } else if (!stale && (refusal?.code === 'feature_gone' || updateTargetGone)) {
           toast.error(t('map.featureSavedThenRemoved'));
           if (refusal?.tile_cache_version !== undefined) reloadTiles(refusal.tile_cache_version);
@@ -452,11 +480,24 @@ export function useFeatureEditing({
     reloadTiles(tileVersion);
   }, [performDeselect, reloadTiles, t]);
 
+  const reportSelectionConflict = useCallback((
+    err: unknown,
+    feature: Parameters<typeof setSelectedFeature>[0],
+    epoch: number,
+  ) => {
+    const code = featureRefusal(err)?.code;
+    if (code !== 'feature_changed' && code !== 'feature_ids_repeat') return false;
+    setSelectedFeature({ ...feature, conflicted: true }, epoch);
+    toast.error(t('map.featureChanged'));
+    return true;
+  }, [setSelectedFeature, t]);
+
   /** Save edited geometry for the selected feature. */
   const handleSaveEdit = useCallback(async () => {
-    const sf = useDrawingStore.getState().selectedFeature;
-    if (!sf || !datasetId || !tableName) return;
-    if (refuseIfWrongDataset(datasetId)) return;
+    const session = useDrawingStore.getState();
+    const sf = session.selectedFeature;
+    if (!sf || sf.conflicted || !datasetId || !tableName) return;
+    if (refuseIfWrongDataset(datasetId) || !session.isEditDirty) return;
 
     const feature = getSnapshotFeature(sf.tdId);
     if (!feature) {
@@ -464,8 +505,6 @@ export function useFeatureEditing({
       return;
     }
 
-    // Captured before the mutation's await; see handleDeleteFeature below.
-    const session = useDrawingStore.getState();
     const epoch = session.sessionEpoch;
     const targetDatasetId = session.targetDatasetId;
     const generation = drawingGenerationRef.current;
@@ -476,6 +515,7 @@ export function useFeatureEditing({
         gid: sf.gid,
         geometry: feature.geometry as Geometry,
         tableId: sf.tableId,
+        featureVersion: sf.featureVersion,
       });
       // If the identity changed while the request was in flight, a second
       // identity may have adopted their own selection. Cleaning up here would
@@ -501,17 +541,18 @@ export function useFeatureEditing({
         closeReplacedEdit(replaced.tile_cache_version);
         return;
       }
-      // Keep the backend detail.
-      toast.error(formatMutationError('dataset:map.featureUpdateFailed', err));
+      if (!reportSelectionConflict(err, sf, epoch)) {
+        toast.error(formatMutationError('dataset:map.featureUpdateFailed', err));
+      }
     } finally {
       endWrite(epoch);
     }
-  }, [datasetId, tableName, mapRef, getSnapshotFeature, updateFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, beginWrite, endWrite, t]);
+  }, [datasetId, tableName, mapRef, getSnapshotFeature, updateFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
 
   /** Delete the selected feature. */
   const handleDeleteFeature = useCallback(async () => {
     const sf = useDrawingStore.getState().selectedFeature;
-    if (!sf || !datasetId || !tableName) return;
+    if (!sf || sf.conflicted || !datasetId || !tableName) return;
     if (refuseIfWrongDataset(datasetId)) return;
 
     // Captured before the mutation's await. A second identity can adopt their
@@ -524,7 +565,12 @@ export function useFeatureEditing({
     const generation = drawingGenerationRef.current;
     beginWrite(epoch);
     try {
-      const deleted = await deleteFeatureMutation.mutateAsync({ datasetId, gid: sf.gid, tableId: sf.tableId });
+      const deleted = await deleteFeatureMutation.mutateAsync({
+        datasetId,
+        gid: sf.gid,
+        tableId: sf.tableId,
+        featureVersion: sf.featureVersion,
+      });
       if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return;
       toast.success(t('map.featureDeleted'));
       try { removeFeatures([sf.tdId]); } catch { /* already removed */ }
@@ -547,12 +593,13 @@ export function useFeatureEditing({
         closeReplacedEdit(replaced.tile_cache_version);
         return;
       }
-      // Keep the backend detail.
-      toast.error(formatMutationError('dataset:map.featureDeleteFailed', err));
+      if (!reportSelectionConflict(err, sf, epoch)) {
+        toast.error(formatMutationError('dataset:map.featureDeleteFailed', err));
+      }
     } finally {
       endWrite(epoch);
     }
-  }, [datasetId, tableName, mapRef, deleteFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, beginWrite, endWrite, t]);
+  }, [datasetId, tableName, mapRef, deleteFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
 
   /**
    * Update attributes of the selected feature. `applied` says whether the
@@ -564,6 +611,7 @@ export function useFeatureEditing({
     async (properties: Record<string, unknown>): Promise<{ applied: boolean; refused?: boolean }> => {
       const sf = useDrawingStore.getState().selectedFeature;
       if (!sf || !datasetId) return { applied: true };
+      if (sf.conflicted) return { applied: true, refused: true };
       if (refuseIfWrongDataset(datasetId)) return { applied: true };
       // Captured BEFORE the mutation's await, not re-read afterward: a second
       // identity may have adopted a new target by then, whose fresh epoch would
@@ -575,17 +623,30 @@ export function useFeatureEditing({
       const generation = drawingGenerationRef.current;
       beginWrite(epoch);
       try {
-        const updated = await updateFeatureMutation.mutateAsync({ datasetId, gid: sf.gid, properties, tableId: sf.tableId });
+        const updated = await updateFeatureMutation.mutateAsync({
+          datasetId,
+          gid: sf.gid,
+          properties,
+          tableId: sf.tableId,
+          featureVersion: sf.featureVersion,
+        });
         // Recheck immediately after the await, before reporting success,
         // writing to the store or reloading tiles. setSelectedFeature's own
         // epoch check refuses the store write, but this validates BEFORE those
         // other effects and reports it via the return value.
         if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return { applied: false };
         toast.success(t('map.attributesUpdated'));
-        setSelectedFeature({ ...sf, properties: { ...sf.properties, ...properties } }, epoch);
-        // Cache-bust the vector tiles so edited attributes render, as the
-        // geometry handlers (handleSaveEdit/handleDeleteFeature) do after a
-        // write. Geometry is unchanged, so the selection is kept.
+        if (updated.feature_version === null || (sf.featureVersion !== undefined && updated.feature_version === undefined)) {
+          // Do not drop a pending geometry edit when the row becomes ambiguous.
+          if (useDrawingStore.getState().isEditDirty) setSelectedFeature({ ...sf, conflicted: true }, epoch);
+          else performDeselect();
+        } else {
+          setSelectedFeature({
+            ...sf,
+            properties: { ...sf.properties, ...properties },
+            featureVersion: updated.feature_version,
+          }, epoch);
+        }
         reloadTiles(updated.tile_cache_version);
         return { applied: true };
       } catch (err) {
@@ -600,17 +661,17 @@ export function useFeatureEditing({
           closeReplacedEdit(replaced.tile_cache_version);
           return { applied: true, refused: true };
         }
-        // Keep the backend detail.
-        toast.error(formatMutationError('dataset:map.attributesUpdateFailed', err));
+        if (!reportSelectionConflict(err, sf, epoch)) {
+          toast.error(formatMutationError('dataset:map.attributesUpdateFailed', err));
+        }
         return { applied: true, refused: true };
       } finally {
         endWrite(epoch);
       }
     },
-    [datasetId, updateFeatureMutation, setSelectedFeature, reloadTiles, closeReplacedEdit, beginWrite, endWrite, t],
+    [datasetId, updateFeatureMutation, setSelectedFeature, performDeselect, reloadTiles, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t],
   );
 
-  /** Handle Terra Draw edit-finish (drag complete). */
   const handleEditFinish = useCallback(
     (_tdId: string, _feature: Feature) => {
       setEditDirty(true);
@@ -618,12 +679,6 @@ export function useFeatureEditing({
     [setEditDirty],
   );
 
-  /**
-   * Terra Draw's undo() popped the ring back to its earliest snapshot, so the
-   * displayed geometry is what it was when the ring started and there is no
-   * pending edit to confirm away on Cancel/Done/mode-switch. A later drag or
-   * vertex edit re-dirties via handleEditFinish above.
-   */
   const handleHistoryBaseline = useCallback(() => {
     setEditDirty(false);
   }, [setEditDirty]);
@@ -660,7 +715,7 @@ export function useFeatureEditing({
       // MVT feature ID is stored in _vectorTileFeature.id by MapLibre,
       // promoted to feature.id via promoteId, or available as a property.
       const gid = renderedFeatureGid(features[0]);
-      if (gid === undefined || gid === null) {
+      if (gid === undefined || !Number.isSafeInteger(gid)) {
         toast.info(t('map.featureNotSelectable'));
         return;
       }
@@ -679,6 +734,10 @@ export function useFeatureEditing({
         // and addFeatures() below would already have installed the stale
         // geometry, and the rest of this block would select it and hide its tile.
         if (isSelectionStale(epoch, targetDatasetId, null, generation, drawingGenerationRef.current)) return;
+        if (fullFeature.feature_version === null) {
+          toast.info(t('map.featureNotSelectable'));
+          return;
+        }
         clear();
 
         if (!fullFeature.geometry) {
@@ -702,7 +761,13 @@ export function useFeatureEditing({
 
         if (result[0]?.valid && result[0].id !== undefined) {
           const tdId = String(result[0].id);
-          setSelectedFeature({ gid, tdId, properties: fullFeature.properties, tableId: fullFeature.table_id }, epoch);
+          setSelectedFeature({
+            gid,
+            tdId,
+            properties: fullFeature.properties,
+            tableId: fullFeature.table_id,
+            featureVersion: fullFeature.feature_version,
+          }, epoch);
           tdSelectFeature(tdId);
           hideFeatureFromTiles(map, gid);
         } else {
@@ -721,6 +786,7 @@ export function useFeatureEditing({
 
   return {
     saveAndRefresh,
+    hasCreateConflict,
     performDeselect,
     handleSaveEdit,
     handleDeleteFeature,

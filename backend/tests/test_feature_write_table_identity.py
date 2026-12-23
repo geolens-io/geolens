@@ -251,6 +251,11 @@ async def test_a_refused_retry_returns_the_table_id_to_write_with(
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"]["code"] == "feature_changed"
     assert refused.json()["detail"]["feature"]["table_id"] == read["table_id"]
+    assert read["feature_version"]
+    assert (
+        refused.json()["detail"]["feature"]["feature_version"]
+        == read["feature_version"]
+    )
 
 
 @pytest.mark.parametrize("how", ["reupload", "overwrite"])
@@ -369,13 +374,14 @@ async def test_a_replacement_waits_for_a_write_whose_table_id_matched(
     assert (await _rows(test_db_session, dataset))[0][1] == "mine"
 
 
-def test_the_table_id_is_published_as_a_plain_optional_query_value():
+@pytest.mark.parametrize("name", ["table_id", "expected_feature_version"])
+def test_write_preconditions_are_plain_optional_query_values(name):
     """A nullable schema makes generated clients accept None and then send it."""
     from app.api.main import app
 
     path = app.openapi()["paths"]["/datasets/{dataset_id}/features/{gid}"]
     for method in ("put", "patch", "delete"):
-        (param,) = [p for p in path[method]["parameters"] if p["name"] == "table_id"]
+        (param,) = [p for p in path[method]["parameters"] if p["name"] == name]
         assert param["in"] == "query"
         assert param["required"] is False
         assert param["schema"]["type"] == "string"

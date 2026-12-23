@@ -113,10 +113,14 @@ def conversions(monkeypatch):
     counter = Conversions(root, bytes(range(256)) * 40)
     monkeypatch.setattr("app.processing.export.selection.export_dataset", counter)
 
+    # The datasets here have no table behind them to check a filter against.
     async def _no_probe(*args, **kwargs):
-        # The datasets here have no table behind them to plan a filter against.
         return None
 
+    async def _columns(*args, **kwargs):
+        return _COLUMNS
+
+    monkeypatch.setattr("app.processing.export.selection.get_column_info", _columns)
     monkeypatch.setattr(
         "app.processing.export.selection.reject_ill_typed_filter", _no_probe
     )

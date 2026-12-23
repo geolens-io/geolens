@@ -993,6 +993,85 @@ async def _parks_opacity(session, map_id) -> float:
     return parks.opacity
 
 
+@pytest.mark.parametrize(
+    ("zoom", "pitch", "saved", "changed"),
+    [
+        (0, 0, (0, 0), []),
+        (22, 60, (22, 60), []),
+        (21.9999999, 59.9999999, (21.9999999, 59.9999999), []),
+        (22.0000001, 59.9999999, (22, 59.9999999), ["zoom"]),
+        (21.9999999, 60.0000001, (21.9999999, 60), ["pitch"]),
+        (24, 85, (22, 60), ["zoom", "pitch"]),
+    ],
+)
+async def test_manifest_view_warns_only_for_adjusted_camera_values(
+    test_db_session, clean_tables, zoom, pitch, saved, changed
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    view = {"center": [-89, 39], "zoom": zoom, "pitch": pitch, "bearing": -135}
+    result = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, view=view)
+    )
+
+    assert result.action == "create"
+    row = await _map_row(test_db_session, result.map_id)
+    assert (row.zoom, row.pitch) == saved
+    assert (row.center_lng, row.center_lat, row.bearing) == (-89, 39, -135)
+    if not changed:
+        assert result.messages == []
+        return
+    [warning] = result.messages
+    assert (warning.code, warning.severity, warning.layer, warning.part) == (
+        "A076",
+        "warning",
+        None,
+        None,
+    )
+    for field, maximum in (("zoom", 22), ("pitch", 60)):
+        assert (field in warning.message) == (field in changed)
+        if field in changed:
+            assert str(view[field]) in warning.message
+            assert f"{field} {maximum}" in warning.message
+            assert f"{field} between 0 and {maximum}" in warning.fix
+
+
+async def test_a_limited_view_survives_a_builder_save_and_respects_a_later_edit(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    view = {**_VIEW, "zoom": 24, "pitch": 85}
+    entry = _desktop_publish(dataset_id, 0.3, 24, view=view)
+    first = await _dry_run_then_apply(test_db_session, admin, entry)
+    await _builder_save(
+        client, admin_auth_header, test_db_session, first.map_id, zoom=22, pitch=60
+    )
+    again = await _dry_run_then_apply(test_db_session, admin, entry)
+    assert (again.action, again.messages) == ("update", first.messages)
+    assert _codes(again) == [("A076", "warning", None)]
+
+    await _builder_save(
+        client, admin_auth_header, test_db_session, first.map_id, pitch=59.999999
+    )
+    restyled = _desktop_publish(dataset_id, 0.6, 24, view=view)
+    kept = await _dry_run_then_apply(test_db_session, admin, restyled)
+    assert _codes(kept) == [("A075", "info", None)]
+    assert _parts_kept(kept) == ["view"]
+    assert await _parks_opacity(test_db_session, first.map_id) == 0.6
+    explicit = await _dry_run_then_apply(
+        test_db_session, admin, {**entry, "styling": "keep"}
+    )
+    assert (explicit.styling, explicit.messages) == ("kept", [])
+    assert (await _map_row(test_db_session, first.map_id)).pitch == 59.999999
+
+    replaced = await _dry_run_then_apply(
+        test_db_session, admin, {**entry, "styling": "replace"}
+    )
+    assert replaced.messages == first.messages
+    assert (await _map_row(test_db_session, first.map_id)).pitch == 60
+
+
 @pytest.mark.parametrize("part", ["view", "basemap", "bookmarks"])
 async def test_a_part_edited_in_geolens_stays_while_the_rest_applies(
     client, test_db_session, admin_auth_header, clean_tables, part

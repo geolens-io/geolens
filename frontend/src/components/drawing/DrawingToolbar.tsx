@@ -67,6 +67,7 @@ export function DrawingToolbar({
   const activeMode = useDrawingStore((s) => s.activeMode);
   const setMode = useDrawingStore((s) => s.setMode);
   const selectedFeature = useDrawingStore((s) => s.selectedFeature);
+  const isEditDirty = useDrawingStore((s) => s.isEditDirty);
 
   const availableModes = getAvailableModes(geometryType);
   const visibleModes = ALL_MODES.filter((m) => availableModes.includes(m.mode));
@@ -142,7 +143,7 @@ export function DrawingToolbar({
             title={t('drawing.saveChanges')}
             aria-label={t('drawing.saveChanges')}
             onClick={onSaveEdit}
-            disabled={isMutating}
+            disabled={!isEditDirty || isMutating}
           >
             <Check className="h-4 w-4" />
             <span className="hidden sm:inline">{t('common:save')}</span>

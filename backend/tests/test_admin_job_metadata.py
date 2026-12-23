@@ -56,6 +56,7 @@ BOOKKEEPING = {
     "s3_key_reaped": True,
     "s3_key_reaped_final": True,
     "manifest_stage": "downloading",
+    "manifest_upload_credit": {"key": "survey.dem", "dataset_id": str(uuid.uuid4())},
     "manifest_fingerprint": "sha256:0123",
     "manifest_attributes": [{"source_name": "PARK_NAME", "title": "Park name"}],
     "manifest_tile_cache_version": 3,

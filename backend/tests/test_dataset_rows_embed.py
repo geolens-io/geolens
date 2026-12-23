@@ -119,6 +119,18 @@ class TestAccess:
         assert resp.status_code == 200, resp.text
         assert _gids(resp) == list(range(1, 9))
 
+    async def test_an_embed_reader_cannot_request_feature_versions(
+        self, client: AsyncClient, private_points, embed_headers
+    ):
+        headers = await embed_headers(private_points.id)
+        resp = await _rows(
+            client, private_points.id, headers, with_feature_versions="true"
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert _gids(resp) == list(range(1, 9))
+        assert resp.json()["feature_versions"] is None
+
     async def test_an_embed_token_is_refused_when_its_map_hides_the_table(
         self, client: AsyncClient, test_db_session, private_points, embed_headers
     ):

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -26,6 +26,7 @@ const CAPABILITY_KEYS = [
   'use_ai_chat',
   'manage_users',
   'manage_settings',
+  'transfer_workspace',
 ] as const;
 
 const ROLES = ['viewer', 'editor', 'admin'] as const;
@@ -35,35 +36,47 @@ type RolePermissions = Record<string, Record<string, boolean>>;
 /** Admin column: these capabilities are always checked and disabled */
 const ADMIN_LOCKED = new Set(['manage_users', 'manage_settings']);
 
+function normalizePermissions(value: unknown): RolePermissions {
+  const stored = (value ?? {}) as RolePermissions;
+  const matrix: RolePermissions = {
+    ...stored,
+    admin: { ...stored.admin, transfer_workspace: stored.admin?.transfer_workspace ?? true },
+  };
+  // The settings API rejects legacy non-admin grants even when editing another permission.
+  for (const [role, capabilities] of Object.entries(stored)) {
+    if (role !== 'admin' && capabilities?.transfer_workspace) {
+      matrix[role] = { ...capabilities, transfer_workspace: false };
+    }
+  }
+  return matrix;
+}
+
 export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isSaving, onDirtyChange }: TabProps) {
   const { t } = useTranslation('admin');
-  const [matrix, setMatrix] = useState<RolePermissions>({});
+  const value = settings.find((s) => s.key === 'role_permissions')?.value;
+  const savedMatrix = useMemo(() => normalizePermissions(value), [value]);
+  const [draft, setDraft] = useState<{ source: RolePermissions; matrix: RolePermissions }>();
+  const matrix = draft?.source === savedMatrix ? draft.matrix : savedMatrix;
 
-  const setting = settings.find((s) => s.key === 'role_permissions');
-
-  const syncFromSettings = useCallback(() => {
-    if (setting?.value) {
-      setMatrix(setting.value as RolePermissions);
-    }
-  }, [setting]);
-
-  useEffect(() => {
-    syncFromSettings();
-  }, [syncFromSettings]);
-
-  const handleToggle = useCallback((role: string, capability: string, checked: boolean) => {
-    setMatrix((prev) => ({
-      ...prev,
-      [role]: {
-        ...prev[role],
-        [capability]: checked,
-      },
-    }));
-  }, []);
+  function handleToggle(role: string, capability: string, checked: boolean) {
+    setDraft((prev) => {
+      const current = prev?.source === savedMatrix ? prev.matrix : savedMatrix;
+      return {
+        source: savedMatrix,
+        matrix: {
+          ...current,
+          [role]: {
+            ...current[role],
+            [capability]: checked,
+          },
+        },
+      };
+    });
+  }
 
   const isDirty = useMemo(
-    () => JSON.stringify(matrix) !== JSON.stringify(setting?.value ?? {}),
-    [matrix, setting?.value],
+    () => matrix !== savedMatrix && JSON.stringify(matrix) !== JSON.stringify(savedMatrix),
+    [matrix, savedMatrix],
   );
 
   useEffect(() => {
@@ -87,9 +100,9 @@ export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isS
         </CardDescription>
       </CardHeader>
       <CardContent className="min-w-0">
-        <div className="min-w-0 max-w-full">
-          <Table aria-label={t('settings.permissions.title')}>
-            <TableHeader>
+        <div className="@container min-w-0 max-w-full">
+          <Table className="@max-2xl:block" aria-label={t('settings.permissions.title')}>
+            <TableHeader className="@max-2xl:sr-only">
               <TableRow>
                 <TableHead>{t('settings.permissions.capabilityHeader')}</TableHead>
                 {ROLES.map((role) => (
@@ -99,12 +112,12 @@ export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isS
                 ))}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="@max-2xl:block">
               {CAPABILITY_KEYS.map((key) => {
                 const label = t(`settings.permissions.capabilities.${key}`);
                 return (
-                  <TableRow key={key}>
-                    <TableCell>
+                  <TableRow key={key} className="@max-2xl:grid @max-2xl:grid-cols-3">
+                    <TableCell className="@max-2xl:col-span-full @max-2xl:px-1 @max-2xl:pb-1 @max-2xl:whitespace-normal @max-2xl:wrap-anywhere">
                       <Label className="font-normal">{label}</Label>
                       {key === 'export' && (
                         <p id="permission-export-description" className="max-w-prose whitespace-normal text-xs text-muted-foreground">
@@ -113,14 +126,23 @@ export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isS
                       )}
                     </TableCell>
                     {ROLES.map((role) => {
+                      const id = `permission-${key}-${role}`;
                       const locked = isLocked(role, key);
+                      const unavailable = key === 'transfer_workspace' && role !== 'admin';
                       const checked = locked ? true : (matrix[role]?.[key] ?? false);
                       return (
-                        <TableCell key={role} className="text-center">
+                        <TableCell key={role} className="text-center @max-2xl:px-0 @max-2xl:pt-0 @max-2xl:whitespace-normal">
+                          <Label
+                            htmlFor={id}
+                            className="hidden @max-2xl:flex min-h-8 justify-center text-xs wrap-anywhere"
+                          >
+                            {t(`roles.${role}`)}
+                          </Label>
                           <Checkbox
+                            id={id}
                             checked={checked}
                             onCheckedChange={(v) => handleToggle(role, key, v === true)}
-                            disabled={locked || envOnly}
+                            disabled={locked || unavailable || envOnly}
                             aria-label={t('settings.permissions.capabilityForRole', { capability: label, role: t(`roles.${role}`) })}
                             aria-describedby={key === 'export' ? 'permission-export-description' : undefined}
                           />
@@ -142,7 +164,7 @@ export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isS
           <Button variant="outline" onClick={() => onReset('role_permissions')} disabled={envOnly || isSaving}>
             {t('settings.actions.resetDefaults')}
           </Button>
-          <Button variant="outline" onClick={syncFromSettings} disabled={!isDirty || isSaving}>
+          <Button variant="outline" onClick={() => setDraft(undefined)} disabled={!isDirty || isSaving}>
             {t('settings.actions.discard')}
           </Button>
         </div>

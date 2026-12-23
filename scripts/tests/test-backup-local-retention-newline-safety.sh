@@ -82,6 +82,8 @@ HARNESS="${WORKDIR}/harness.sh"
 {
     echo 'set -euo pipefail'
     awk '/^log\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
+    awk '/^backup_staging\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
+    awk '/^verify_staging_files\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^dump_listing_arrays\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^newest_complete_ts\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
     awk '/^backup_period_key\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$SCRIPT"
@@ -157,6 +159,28 @@ REMAINING="$(find "$DIR" -maxdepth 1 -type f -print0 | grep -zc . || true)"
 [ "$REMAINING" = "3" ] \
     && check "exactly one file was pruned this cycle (veryold only; 3 of 4 remain)" "ok" \
     || check "exactly one file was pruned this cycle — ${REMAINING} of 4 remain" "fail"
+
+# A workspace-like name and matching file cannot identify disposable data.
+# shellcheck source=/dev/null
+. "$HARNESS"
+STAGING_DIR="$WORKDIR/staging"
+name=geolens_workspace_scratch_a1b2c3_d
+marker=.geolens-workspace-scratch-v1
+nested="$name/"$'nested\nfolder'
+mkdir -p "$STAGING_DIR/$nested" "$WORKDIR/restored"
+printf '%s\n' "$name" > "$STAGING_DIR/$name/$marker"
+printf durable > "$STAGING_DIR/$nested/data.parquet"
+ln -s .. "$STAGING_DIR/$nested/parent"
+archive="$(DAILY_DIR="$DIR" backup_staging 20260103_000000)"
+if [ -n "$archive" ] && [ "$(verify_staging_files "$archive")" = durable ] && \
+    tar xzf "$archive" -C "$WORKDIR/restored" && \
+    [ -L "$WORKDIR/restored/$nested/parent" ] && \
+    cmp -s "$WORKDIR/restored/$nested/data.parquet" "$STAGING_DIR/$nested/data.parquet" && \
+    cmp -s "$WORKDIR/restored/$name/$marker" "$STAGING_DIR/$name/$marker"; then
+    check "operator files and symlinks survive and count as durable" ok
+else
+    check "operator files lost or counted as disposable" fail
+fi
 
 printf "\n%d passed, %d failed\n" "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

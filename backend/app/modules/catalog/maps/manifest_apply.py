@@ -47,6 +47,7 @@ from app.modules.catalog.maps.manifest_republish import (
     ManagedNotes,
     loss_lines,
     managed_notes,
+    planned_view,
     publish_line,
     store_manifest_thumbnail,
     styling_decision,
@@ -208,6 +209,7 @@ class _Plan:
     # Parts of the map's styling besides the layers' that a publish applying
     # styling leaves as edited in GeoLens: view, basemap, bookmarks.
     kept_parts: frozenset[str] = frozenset()
+    camera: dict[str, float] = field(default_factory=dict)
     notes: ManagedNotes | None = None
     # The map's updated_at as the apply committed it.
     published_at: datetime | None = None
@@ -901,6 +903,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     if failed:
         # A map in error writes nothing, so it keeps no part over another.
         messages[:] = [m for m in messages if m["code"] != PART_KEPT]
+    elif styling_applied and "view" not in kept_parts and entry.view is not None:
+        plan.camera = planned_view(entry.view, messages)
     plan.result = {
         "map_key": entry.key,
         "action": "error" if failed else "create" if map_obj is None else "update",
@@ -1001,12 +1005,9 @@ async def _write_map(
         )
         await check_map_ownership(map_obj, user, session)
     before = map_obj.visibility
-    # The view, basemap and bookmarks are styling: a kept publish leaves
-    # them, and one that applies styling leaves those edited in GeoLens.
-    view, basemap_style, bookmarks = (
+    basemap_style, bookmarks = (
         value if plan.styling_applied and part not in plan.kept_parts else None
         for part, value in (
-            ("view", entry.view),
             ("basemap", entry.basemap_style),
             ("bookmarks", entry.bookmarks),
         )
@@ -1016,17 +1017,7 @@ async def _write_map(
         layers=plan.layers,
         notes=plan.notes.text,
         **({} if entry.description is None else {"description": entry.description}),
-        **(
-            {}
-            if view is None
-            else {
-                "center_lng": view.center[0],
-                "center_lat": view.center[1],
-                "zoom": view.zoom,
-                "bearing": view.bearing,
-                "pitch": view.pitch,
-            }
-        ),
+        **plan.camera,
         **({} if basemap_style is None else {"basemap_style": basemap_style}),
         **({} if bookmarks is None else {"bookmarks": bookmarks}),
         **(
@@ -1071,7 +1062,7 @@ async def _write_map(
             "client_id": request.client.id,
             "client_version": request.client.version,
             "styling_applied": plan.styling_applied,
-            "view_written": view is not None,
+            "view_written": bool(plan.camera),
             "basemap_written": basemap_style is not None,
             "bookmarks_written": bookmarks is not None,
             "notes_digest": plan.notes.digest,
