@@ -3354,6 +3354,7 @@ otherwise the largest part of an upgrade.
 | --- | --- |
 | Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run, or [resume backups](#resume-backups-without-upgrading) if you put the upgrade off. If you stopped the writers yourself for an external database, [start them](#if-the-script-itself-dies-mid-way) too. |
 | Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. It never restarts `backup`. If the writers came back and the database is external, take a new backup with both stopped before you rerun. If you put the upgrade off, [resume backups](#resume-backups-without-upgrading). |
+| Interrupted before the migration, for example with Ctrl-C during the dump | The API and worker can stay stopped without a message. Nothing was migrated. That attempt's dump can be incomplete, so ignore it. Re-run, or [start the writers](#if-the-script-itself-dies-mid-way). |
 | Docker loses the migration result | Leaves both writers stopped and blocks further attempts. The script prints the Compose project and a status command. |
 | Migration exits non-zero | Leaves both writers stopped, keeps the old pin and prints the rollback instructions. |
 | Full stack startup fails or loses contact with Docker | Keeps the new pin and the lock. Compose may have started `migrate` again or started some writers. Check their status before taking action. |
@@ -3441,6 +3442,9 @@ docker compose --project-directory . exec -T db \
   sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM catalog.alembic_version"'
 ```
 
+If `backups/pre-upgrade/rollback.txt` is missing, don't retry yet. An older
+script made the attempt, so [start from its dump](#if-an-older-script-made-the-failed-attempt).
+
 Keep both writers stopped between attempts and leave `rollback.txt` in place.
 Fix the cause and retry `"${helpers:?}/upgrade.sh" "${target:?}"` with the same
 staged helper and exact target, or roll back as described below. The original
@@ -3515,6 +3519,37 @@ start the worker with `docker compose --project-directory . up -d --scale backup
 The backup service takes a dump on startup. Once you
 [close the upgrade](#close-the-upgrade), resume backups with
 `docker compose --project-directory . up -d backup` if previously enabled.
+
+#### If an older script made the failed attempt
+
+`upgrade.sh` from 1.37 and earlier saves no `rollback.txt`. After a failed
+migration it can also start the old API and worker again. Without the record,
+the staged helper would treat your retry as a first attempt and record the
+partly migrated database as the one to roll back to. The old release can't
+start on that database.
+
+Put the database back before you run the staged helper.
+
+1. Save a copy of anything written since the failed attempt. Restoring its
+   dump discards those changes.
+2. Remove the writers, so that no container can migrate or change the data.
+
+   ```bash
+   docker compose --project-directory . rm -sf migrate api worker backup
+   ```
+
+3. For the bundled database, set `dump` to the file that attempt created. Its
+   log names it, as `<db>_pre_<old>_to_<new>_<timestamp>.dump`. After several
+   failed attempts, use the dump from the first one that ran a migration. For
+   an external database, restore the backup you took before that attempt instead.
+
+   ```bash
+   "${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
+   ```
+
+4. [Reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+5. Fix the cause of the failure and run the staged helper. It takes a new dump
+   and saves the record. For an external database, take a new backup first.
 
 #### Resume backups without upgrading
 
