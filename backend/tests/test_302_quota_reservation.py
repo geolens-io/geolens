@@ -34,19 +34,30 @@ from app.modules.quota.service import (
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_db(dataset_count: int = 0) -> AsyncMock:
-    """Return a mock AsyncSession whose execute() returns the given count."""
+def _make_mock_db(
+    dataset_count: int = 0, expected_user_id: uuid.UUID | None = None
+) -> AsyncMock:
+    """Return a mock AsyncSession whose execute() returns the given count.
+
+    The lock and aggregate parameters must name ``expected_user_id``;
+    querying any other owner fails the test instead of returning the
+    configured count for the wrong user.
+    """
 
     def execute(_statement, params):
         result = MagicMock()
-        if "user_ids" in params and dataset_count:
-            row = MagicMock()
-            row.user_id = uuid.UUID(params["user_ids"][0])
-            row.bytes_used = 0
-            row.dataset_count = dataset_count
-            result.all.return_value = [row]
-        else:
-            result.all.return_value = []
+        if "uid" in params:
+            assert params["uid"] == str(expected_user_id)
+        if "user_ids" in params:
+            assert params["user_ids"] == [str(expected_user_id)]
+            if dataset_count:
+                row = MagicMock()
+                row.user_id = expected_user_id
+                row.bytes_used = 0
+                row.dataset_count = dataset_count
+                result.all.return_value = [row]
+                return result
+        result.all.return_value = []
         return result
 
     db = AsyncMock()
@@ -78,47 +89,52 @@ def _patch_caps(count_cap: int):
 class TestReserveDatasetSlot:
     async def test_unlimited_cap_is_noop(self) -> None:
         """cap=0 (default) → returns without touching the DB at all."""
-        db = _make_mock_db()
+        user_id = uuid.uuid4()
+        db = _make_mock_db(expected_user_id=user_id)
         p_count, p_storage = _patch_caps(0)
         with p_count, p_storage:
-            await reserve_dataset_slot(db, uuid.uuid4())
+            await reserve_dataset_slot(db, user_id)
 
         db.execute.assert_not_awaited()
 
     async def test_under_cap_does_not_raise(self) -> None:
         """count=4, cap=5 → slot reserved, no raise."""
-        db = _make_mock_db(dataset_count=4)
+        user_id = uuid.uuid4()
+        db = _make_mock_db(dataset_count=4, expected_user_id=user_id)
         p_count, p_storage = _patch_caps(5)
         with p_count, p_storage:
-            await reserve_dataset_slot(db, uuid.uuid4())
+            await reserve_dataset_slot(db, user_id)
 
     async def test_takes_advisory_lock_before_counting(self) -> None:
         """The per-user pg_advisory_xact_lock is the first statement executed."""
-        db = _make_mock_db(dataset_count=0)
+        user_id = uuid.uuid4()
+        db = _make_mock_db(dataset_count=0, expected_user_id=user_id)
         p_count, p_storage = _patch_caps(5)
         with p_count, p_storage:
-            await reserve_dataset_slot(db, uuid.uuid4())
+            await reserve_dataset_slot(db, user_id)
 
         first_sql = str(db.execute.await_args_list[0].args[0])
         assert "pg_advisory_xact_lock" in first_sql
 
     async def test_at_cap_raises(self) -> None:
         """count=5, cap=5 → DatasetQuotaExceededError with a usable message."""
-        db = _make_mock_db(dataset_count=5)
+        user_id = uuid.uuid4()
+        db = _make_mock_db(dataset_count=5, expected_user_id=user_id)
         p_count, p_storage = _patch_caps(5)
         with p_count, p_storage:
             with pytest.raises(DatasetQuotaExceededError) as exc_info:
-                await reserve_dataset_slot(db, uuid.uuid4())
+                await reserve_dataset_slot(db, user_id)
 
         assert "Dataset quota exceeded: 5 of 5" in str(exc_info.value)
 
     async def test_already_over_cap_raises(self) -> None:
         """Rows that pre-date enforcement and overshoot still hard-stop new ones."""
-        db = _make_mock_db(dataset_count=7)
+        user_id = uuid.uuid4()
+        db = _make_mock_db(dataset_count=7, expected_user_id=user_id)
         p_count, p_storage = _patch_caps(5)
         with p_count, p_storage:
             with pytest.raises(DatasetQuotaExceededError):
-                await reserve_dataset_slot(db, uuid.uuid4())
+                await reserve_dataset_slot(db, user_id)
 
 
 # ---------------------------------------------------------------------------
