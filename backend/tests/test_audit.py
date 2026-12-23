@@ -401,11 +401,11 @@ async def test_export_audit_logs_csv_community(
 
 def test_audit_csv_sanitizes_formula_prefixes_in_user_controlled_cells():
     """Spreadsheet software must not execute a malicious exported username."""
-    from app.modules.audit.router import _safe_csv_cell
+    from app.modules.audit.router import escape_csv_formula
 
     for prefix in ("=", "+", "-", "@"):
-        assert _safe_csv_cell(f"{prefix}SUM(1,1)") == f"\t{prefix}SUM(1,1)"
-    assert _safe_csv_cell("ordinary-user") == "ordinary-user"
+        assert escape_csv_formula(f"{prefix}SUM(1,1)") == f"\t{prefix}SUM(1,1)"
+    assert escape_csv_formula("ordinary-user") == "ordinary-user"
 
 
 @pytest.mark.anyio

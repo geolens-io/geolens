@@ -12,12 +12,13 @@ import csv
 import io
 import json
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import partial
+from typing import Literal
 
-import anyio
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +44,7 @@ from app.modules.audit.service import (
     resolve_resource_names,
     stream_audit_logs,
 )
+from app.platform.audit import record_stream_outcome
 from app.platform.binary_response import binary_response
 from app.core.identity import Identity
 from app.modules.auth.dependencies import get_current_active_user, require_permission
@@ -69,25 +71,17 @@ FORMAT_HANDLERS: dict[str, str] = {
     "csv": "text/csv",
     "json": "application/json",
 }
-_EXPORT_OUTCOME_TIMEOUT_SECONDS = 5
 # Rows buffered per resource-name lookup batch. Bounds export memory while
 # amortizing name resolution to a few IN queries per chunk.
 _EXPORT_NAME_CHUNK_ROWS = 500
-
-
-# The formula-escaping rule the admin user export and the dataset CSV export
-# also use (core/csv_safety.py).
-_safe_csv_cell = escape_csv_formula
 
 
 @dataclass(frozen=True)
 class _AuditExportStream:
     """Own one audit export's fresh-session stream and outcome bookkeeping."""
 
-    actor_id: uuid.UUID
     export_id: uuid.UUID
-    ip_address: str | None
-    audit_context: dict[str, object]
+    record_outcome: Callable[[Literal["completed", "failed"], int], Awaitable[None]]
     user_id: uuid.UUID | None
     action: str | None
     resource_type: str | None
@@ -97,38 +91,6 @@ class _AuditExportStream:
     search: str | None
     max_rows: int
     tenant_id: str | None
-
-    async def _record_outcome(self, outcome: str, selected_rows: int) -> None:
-        details: dict[str, object] = {
-            **self.audit_context,
-            "outcome": outcome,
-            "selected_rows": selected_rows,
-        }
-        if outcome == "failed":
-            details["error_code"] = "stream_failed"
-        # Shield terminal bookkeeping from level-triggered disconnect
-        # cancellation, but cap it so a broken audit store cannot retain the
-        # response task indefinitely.
-        with tenant_job_context(self.tenant_id):
-            with anyio.move_on_after(_EXPORT_OUTCOME_TIMEOUT_SECONDS, shield=True):
-                try:
-                    await audit_emit_durable(
-                        AuditEvent(
-                            user_id=self.actor_id,
-                            action="audit.export",
-                            resource_type="audit_log",
-                            resource_id=self.export_id,
-                            details=details,
-                            ip_address=self.ip_address,
-                        )
-                    )
-                except Exception as exc:  # broad: stream may have sent bytes
-                    logger.error(
-                        "Failed to persist audit export stream outcome",
-                        error_type=type(exc).__name__,
-                        operation_id=str(self.export_id),
-                        outcome=outcome,
-                    )
 
     async def _logs(self):
         from app.core.db import async_session
@@ -211,20 +173,20 @@ class _AuditExportStream:
                         break
                     writer.writerow(
                         [
-                            _safe_csv_cell(
+                            escape_csv_formula(
                                 log.created_at.isoformat() if log.created_at else ""
                             ),
-                            _safe_csv_cell(log.user.username if log.user else ""),
-                            _safe_csv_cell(log.action),
-                            _safe_csv_cell(log.resource_type),
-                            _safe_csv_cell(
+                            escape_csv_formula(log.user.username if log.user else ""),
+                            escape_csv_formula(log.action),
+                            escape_csv_formula(log.resource_type),
+                            escape_csv_formula(
                                 str(log.resource_id) if log.resource_id else ""
                             ),
-                            _safe_csv_cell(log.ip_address or ""),
-                            _safe_csv_cell(
+                            escape_csv_formula(log.ip_address or ""),
+                            escape_csv_formula(
                                 json.dumps(log.details) if log.details else ""
                             ),
-                            _safe_csv_cell(resource_name or ""),
+                            escape_csv_formula(resource_name or ""),
                         ]
                     )
                     yield buf.getvalue()
@@ -232,10 +194,10 @@ class _AuditExportStream:
                     buf.seek(0)
                     buf.truncate(0)
         except BaseException:  # record disconnects/cancellation as failed exports
-            await self._record_outcome("failed", row_count)
+            await self.record_outcome("failed", row_count)
             raise
         else:
-            await self._record_outcome("completed", row_count)
+            await self.record_outcome("completed", row_count)
 
     async def json_generator(self) -> AsyncGenerator[str, None]:
         """Yield JSON chunks and record the actual emitted row count."""
@@ -273,10 +235,10 @@ class _AuditExportStream:
                     first = False
             yield "]"
         except BaseException:  # record disconnects/cancellation as failed exports
-            await self._record_outcome("failed", row_count)
+            await self.record_outcome("failed", row_count)
             raise
         else:
-            await self._record_outcome("completed", row_count)
+            await self.record_outcome("completed", row_count)
 
 
 # Trailing slash is canonical (in OpenAPI); the no-slash form is a hidden alias
@@ -396,8 +358,6 @@ async def export_audit_logs(
     # streaming SELECT's PostgreSQL MVCC statement snapshot is the authoritative
     # row boundary; no application-clock fence is needed.
     export_id = uuid.uuid4()
-    actor_id = user.id
-    ip_address = get_client_ip(request)
     tenant_id = getattr(getattr(request, "state", None), "tenant_id", None)
     filters = {
         "user_id": str(user_id) if user_id else None,
@@ -415,26 +375,31 @@ async def export_audit_logs(
         "filters": filters,
         "row_limit": max_rows,
     }
+    export_event = AuditEvent(
+        user_id=user.id,
+        action="audit.export",
+        resource_type="audit_log",
+        resource_id=export_id,
+        details=audit_context,
+        ip_address=get_client_ip(request),
+    )
     # The stream must not hold this connection, and the event is written on a
     # session of its own once it is released.
     await release_for_wait(db)
     await audit_emit(
         db,
-        AuditEvent(
-            user_id=actor_id,
-            action="audit.export",
-            resource_type="audit_log",
-            resource_id=export_id,
-            details={**audit_context, "outcome": "requested"},
-            ip_address=ip_address,
-        ),
+        replace(export_event, details={**audit_context, "outcome": "requested"}),
     )
 
     export_stream = _AuditExportStream(
-        actor_id=actor_id,
         export_id=export_id,
-        ip_address=ip_address,
-        audit_context=audit_context,
+        record_outcome=partial(
+            record_stream_outcome,
+            export_event,
+            emit=audit_emit_durable,
+            tenant_id=tenant_id,
+            log=logger,
+        ),
         user_id=user_id,
         action=action,
         resource_type=resource_type,

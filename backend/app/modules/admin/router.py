@@ -5,10 +5,11 @@ import csv
 import io
 import uuid
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Literal, NoReturn
 
-import anyio
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select, text
@@ -69,6 +70,7 @@ from app.core.url_redaction import redact_url_credentials
 from app.modules.admin.router_groups import router as groups_router
 from app.modules.admin.router_jobs import router as jobs_archive_router
 from app.modules.admin.router_operations import router as operations_router
+from app.platform.audit import record_stream_outcome
 from app.platform.binary_response import binary_response
 from app.platform.extensions import get_catalog_port
 from app.platform.jobs.defer_guard import (
@@ -109,7 +111,6 @@ require_ai_status_reader = require_mode_permission(
 require_ai_status_writer = require_mode_permission(
     single_tenant="manage_settings", multi_tenant="manage_tenants"
 )
-_EXPORT_OUTCOME_TIMEOUT_SECONDS = 5
 
 
 def _user_response(user: User) -> UserResponse:
@@ -321,8 +322,6 @@ async def export_users_csv(
     """
 
     operation_id = uuid.uuid4()
-    actor_id = current_user.id
-    ip_address = get_client_ip(request)
     tenant_id = getattr(getattr(request, "state", None), "tenant_id", None)
     audit_context = {
         "operation_id": str(operation_id),
@@ -330,53 +329,30 @@ async def export_users_csv(
         "mode": "stream",
         "filters": {},
     }
+    export_event = AuditEvent(
+        user_id=current_user.id,
+        action="user.export",
+        resource_type="user",
+        resource_id=operation_id,
+        details=audit_context,
+        ip_address=get_client_ip(request),
+    )
     # The response body executes after this handler returns, so the request
     # session lets go of its connection first; the request's audit row and the
     # stream's outcome bookkeeping then use fresh sessions.
     await release_for_wait(db)
     await audit_emit(
         db,
-        AuditEvent(
-            user_id=actor_id,
-            action="user.export",
-            resource_type="user",
-            resource_id=operation_id,
-            details={**audit_context, "outcome": "requested"},
-            ip_address=ip_address,
-        ),
+        replace(export_event, details={**audit_context, "outcome": "requested"}),
     )
 
-    async def record_outcome(outcome: str, selected_rows: int) -> None:
-        details: dict[str, object] = {
-            **audit_context,
-            "outcome": outcome,
-            "selected_rows": selected_rows,
-        }
-        if outcome == "failed":
-            details["error_code"] = "stream_failed"
-        # AnyIO cancellation is level-triggered: an unshielded await after a
-        # client disconnect is cancelled immediately, so bound the shield —
-        # otherwise disconnect cleanup could hold a response task indefinitely.
-        with tenant_job_context(tenant_id):
-            with anyio.move_on_after(_EXPORT_OUTCOME_TIMEOUT_SECONDS, shield=True):
-                try:
-                    await audit_emit_durable(
-                        AuditEvent(
-                            user_id=actor_id,
-                            action="user.export",
-                            resource_type="user",
-                            resource_id=operation_id,
-                            details=details,
-                            ip_address=ip_address,
-                        )
-                    )
-                except Exception as exc:  # broad: stream may have sent bytes
-                    logger.error(
-                        "Failed to persist user export stream outcome",
-                        error_type=type(exc).__name__,
-                        operation_id=str(operation_id),
-                        outcome=outcome,
-                    )
+    record_outcome = partial(
+        record_stream_outcome,
+        export_event,
+        emit=audit_emit_durable,
+        tenant_id=tenant_id,
+        log=logger,
+    )
 
     async def csv_generator() -> AsyncGenerator[str, None]:
         row_count = 0
