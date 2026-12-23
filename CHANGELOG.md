@@ -461,6 +461,9 @@ and releases use semantic versioning.
   Custom basemaps keep their fill patterns.
 - Dataset previews wait for a signed URL before requesting vector tiles.
   If the token request fails, readers can retry the preview.
+- A raster dataset's page no longer leaves gaps in its map preview when the
+  server is busy. The preview loads at most six tiles at a time and retries the
+  ones the server answered with 429.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
