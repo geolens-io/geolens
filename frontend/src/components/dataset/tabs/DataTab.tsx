@@ -9,6 +9,8 @@ import { Maximize2, Minimize2, AlignJustify, List } from 'lucide-react';
 interface DataTabProps {
   datasetId: string;
   canEdit: boolean;
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   expanded?: boolean;
   onToggleExpand?: () => void;
 }
@@ -17,26 +19,34 @@ interface DataTabProps {
  * Document offset of the element's top edge. Banners, previews and wrapped
  * titles above the tab move it, so it is re-read whenever the body resizes.
  */
-function useDocumentTop(ref: React.RefObject<HTMLElement | null>): number | null {
+function useDocumentTop(ref: React.RefObject<HTMLElement | null>, active: boolean): number | null {
   const [top, setTop] = useState<number | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!active || !el) return;
     const update = () => setTop(Math.round(el.getBoundingClientRect().top + window.scrollY));
     update();
     const observer = new ResizeObserver(update);
     observer.observe(document.body);
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, active]);
   return top;
 }
 
-export function DataTab({ datasetId, canEdit, expanded = false, onToggleExpand }: DataTabProps) {
+export function DataTab({ datasetId, canEdit, active = true, onDirtyChange, expanded = false, onToggleExpand }: DataTabProps) {
   const { t } = useTranslation('dataset');
   const [compact, setCompact] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const top = useDocumentTop(rootRef);
-  const { data: attributeList } = useAttributes(datasetId);
+  const top = useDocumentTop(rootRef, active);
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  useLayoutEffect(() => {
+    // The notice moves the rows down, so bring a cell being edited back into view.
+    const focused = document.activeElement;
+    if (noticeHeight > 0 && rootRef.current?.contains(focused)) {
+      focused?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [noticeHeight]);
+  const { data: attributeList } = useAttributes(active ? datasetId : undefined);
   const valueLabels = useMemo(
     () => valueLabelsByField(attributeList?.attributes),
     [attributeList],
@@ -72,10 +82,12 @@ export function DataTab({ datasetId, canEdit, expanded = false, onToggleExpand }
   // so the table box and its pagination fit without page scroll; the
   // expanded view fills that height. A floating launcher such as Ask AI
   // publishes the bottom space it covers as --floating-dock-inset. The floor
-  // keeps a usable table on short viewports.
+  // keeps a usable table on short viewports; an unsaved-draft notice raises it
+  // by its own height and the table's row gap, and the page scrolls instead.
+  const floor = noticeHeight > 0 ? `20.75rem + ${noticeHeight}px` : '20rem';
   const fill = top == null
     ? undefined
-    : `max(20rem, calc(100dvh - ${top}px - var(--floating-dock-inset, 1rem)))`;
+    : `max(${floor}, calc(100dvh - ${top}px - var(--floating-dock-inset, 1rem)))`;
   return (
     <div
       ref={rootRef}
@@ -83,8 +95,12 @@ export function DataTab({ datasetId, canEdit, expanded = false, onToggleExpand }
       style={expanded ? { height: fill } : { maxHeight: fill }}
     >
       <AttributeTable
+        key={canEdit ? 'editor' : 'reader'}
         datasetId={datasetId}
         canEdit={canEdit}
+        active={active}
+        onDirtyChange={onDirtyChange}
+        onNoticeHeightChange={setNoticeHeight}
         compact={compact}
         valueLabels={valueLabels}
         heading={

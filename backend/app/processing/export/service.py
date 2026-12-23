@@ -398,7 +398,9 @@ async def export_dataset(
         target_srs: Optional target CRS (e.g. "EPSG:3857").
         bbox: [minx, miny, maxx, maxy] in WGS84.
         where: Optional SQL WHERE expression.
-        column_info: Column metadata for where-clause validation.
+        column_info: The columns ``where`` is checked against and a CSV export
+            takes its numeric columns from. With ``where`` they are required,
+            and must be the table's live columns.
         deadline: ``time.monotonic()`` stamp by which the whole request must
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
@@ -452,6 +454,7 @@ async def export_dataset(
                 target_srs=target_srs,
                 bbox=bbox,
                 where=where,
+                filter_columns=column_info,
                 format_key=format_key,
                 pmtiles_maxzoom=pmtiles_maxzoom,
                 deadline=deadline,
@@ -478,6 +481,7 @@ async def export_dataset(
             target_srs=target_srs,
             bbox=bbox,
             where=where,
+            filter_columns=column_info,
             format_key=format_key,
             # Pmtiles is single-file, so this call carries the extent-budgeted
             # cap; the shp branch above is never pmtiles.

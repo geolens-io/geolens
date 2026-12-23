@@ -2,7 +2,7 @@ import math
 import re
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -371,6 +371,7 @@ class RestorePreviousVersionResponse(BaseModel):
 
 
 RETENTION_MAX_DAYS = 3650
+_RetentionBindingToken = Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class DatasetRetention(BaseModel):
@@ -395,24 +396,22 @@ class DatasetRetentionUpdate(BaseModel):
     """Send a dry run's optional binding_token to save only the previewed column and window."""
 
     retention: DatasetRetention | None
-    binding_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    binding_token: _RetentionBindingToken = None
 
 
-class DatasetRetentionResponse(DatasetRetentionUpdate):
+class DatasetRetentionResponse(BaseModel):
+    retention: DatasetRetention | None
     rows_past_cutoff: int | None = Field(
-        description=(
-            "On a dry run, rows currently older than the cutoff, 0 when off. "
-            "Hourly runs delete them in batches, so a large backlog can take "
-            "several runs. Null on a save, which does not count them."
-        )
+        description="On a dry run, rows currently older than the cutoff, 0 when off. "
+        "Hourly runs delete them in batches, so a large backlog can take "
+        "several runs. Null on a save, which does not count them.",
     )
     cutoff: datetime | None = Field(
         default=None,
-        description=(
-            "Rows older than this UTC instant are past retention; for a date "
-            "column it is UTC midnight of the cutoff date. Null when off."
-        ),
+        description="Rows older than this UTC instant are past retention; for a date "
+        "column it is UTC midnight of the cutoff date. Null when off.",
     )
+    binding_token: _RetentionBindingToken = None
 
 
 class DatasetResponse(BaseModel):
@@ -492,9 +491,6 @@ class DatasetResponse(BaseModel):
     )
     retention: DatasetRetention | None = Field(
         default=None, description="How long rows are kept; null keeps every row."
-    )
-    paused_retention: DatasetRetention | None = Field(
-        default=None, description="Inactive setting awaiting owner or admin review."
     )
     original_srid: int | None = Field(
         default=None, description="EPSG SRID of the uploaded source file"
@@ -698,14 +694,6 @@ class DatasetResponse(BaseModel):
     language: str | None = Field(
         default=None, description="ISO 639-1 language code, e.g. en, fr"
     )
-    links: list[OGCLink] | None = Field(
-        default=None,
-        description=(
-            "Where the data is: `enclosure` for each bulk download, `items` "
-            "for its features, `tiles` for its tile template, `collection` and "
-            "`alternate` for its OGC API pages. On the detail endpoint only."
-        ),
-    )
     metadata_warnings: list[str] | None = Field(
         default=None,
         description=(
@@ -736,6 +724,17 @@ class DatasetResponse(BaseModel):
         description=(
             "The sharing groups the dataset is shared with, by name. Set on "
             "the detail endpoint for the owner and admins only; null elsewhere."
+        ),
+    )
+    paused_retention: DatasetRetention | None = Field(
+        default=None, description="Inactive setting awaiting owner or admin review."
+    )
+    links: list[OGCLink] | None = Field(
+        default=None,
+        description=(
+            "Where the data is: `enclosure` for each bulk download, `items` "
+            "for its features, `tiles` for its tile template, `collection` and "
+            "`alternate` for its OGC API pages. On the detail endpoint only."
         ),
     )
 
@@ -1347,6 +1346,10 @@ class DatasetRowsResponse(BaseModel):
             "since."
         ),
     )
+    feature_versions: list[str | None] | None = Field(
+        default=None,
+        description="With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.",
+    )
 
 
 class ColumnValuesResponse(BaseModel):
@@ -1394,6 +1397,10 @@ class AttributeMetadataResponse(BaseModel):
         default=None, description="Column position in the table (1-based)"
     )
     is_nullable: bool | None = None
+    attribute_version: str | None = Field(
+        default=None,
+        description="Opaque version for conditional edits and resets. Null for removed fields.",
+    )
     is_current: bool = Field(
         description="False if column was removed in a later version"
     )

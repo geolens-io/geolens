@@ -31,6 +31,12 @@ from app.modules.catalog.authorization import (
     check_dataset_write_access,
     lock_dataset_rows_for_write,
 )
+from app.modules.catalog.datasets.domain.attribute_versions import (
+    attribute_versions,
+    hold_attribute_table,
+    lock_attribute,
+)
+from app.modules.catalog.datasets.domain.models import AttributeMetadata
 from app.modules.catalog.datasets.domain.schemas import (
     AttributeMetadataListResponse,
     AttributeMetadataResponse,
@@ -53,10 +59,12 @@ from app.modules.catalog.datasets.domain.service import (
     GroupNotJoinedError,
     UnknownGroupsError,
     dataset_groups,
+    get_attribute,
     get_dataset,
     get_dataset_versions,
     set_dataset_groups,
 )
+from app.modules.catalog.write_recheck import recheck_after_locks
 from app.core.dependencies import get_db
 from app.platform.epoch_units import EPOCH_UNITS, epoch_units_apply
 from app.platform.cache.tiles import invalidate_catalog_cache
@@ -125,6 +133,57 @@ async def get_dataset_versions_endpoint(
     )
 
 
+_EXPECTED_ATTRIBUTE_VERSION = (
+    "The attribute_version from the last read or save. A changed active field "
+    "returns 409 with detail.code attribute_changed, and a removed field returns "
+    "404. Omit to edit the field without checking its version."
+)
+
+
+def _attribute_response(
+    attr: AttributeMetadata, versions: dict[uuid.UUID, str]
+) -> AttributeMetadataResponse:
+    response = AttributeMetadataResponse.model_validate(attr)
+    response.attribute_version = versions.get(attr.id)
+    return response
+
+
+async def _attribute_or_404(
+    db: AsyncSession, dataset_id: uuid.UUID, attribute_id: uuid.UUID
+) -> AttributeMetadata:
+    attr = await get_attribute(db, attribute_id)
+    if attr is None or attr.dataset_id != dataset_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
+        )
+    return attr
+
+
+async def _attribute_for_write(
+    db: AsyncSession,
+    dataset_id: uuid.UUID,
+    attribute_id: uuid.UUID,
+    expected: str | None,
+) -> AttributeMetadata:
+    attr = await lock_attribute(db, dataset_id, attribute_id)
+    if attr is None or (expected is not None and not attr.is_current):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
+        )
+    await recheck_after_locks(db)
+    if expected is not None:
+        versions = await attribute_versions(db, dataset_id, attribute_id)
+        if versions.get(attribute_id) != expected:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "attribute_changed",
+                    "message": "This field changed. Review the latest field metadata before saving.",
+                },
+            )
+    return attr
+
+
 @router.get(
     "/{dataset_id}/attributes/",
     response_model=AttributeMetadataListResponse,
@@ -147,8 +206,9 @@ async def list_attributes_endpoint(
     from app.modules.catalog.datasets.domain.service import list_attributes
 
     attributes = await list_attributes(db, dataset_id, include_removed=include_removed)
+    versions = await attribute_versions(db, dataset_id)
     return AttributeMetadataListResponse(
-        attributes=[AttributeMetadataResponse.model_validate(a) for a in attributes],
+        attributes=[_attribute_response(a, versions) for a in attributes],
         total=len(attributes),
     )
 
@@ -172,14 +232,11 @@ async def get_attribute_endpoint(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
         )
     await check_dataset_access(db, dataset, dataset_id, user)
-    from app.modules.catalog.datasets.domain.service import get_attribute
 
-    attr = await get_attribute(db, attribute_id)
-    if attr is None or attr.dataset_id != dataset.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
-        )
-    return AttributeMetadataResponse.model_validate(attr)
+    attr = await _attribute_or_404(db, dataset_id, attribute_id)
+    return _attribute_response(
+        attr, await attribute_versions(db, dataset_id, attribute_id)
+    )
 
 
 @router.patch(
@@ -191,6 +248,9 @@ async def update_attribute_endpoint(
     dataset_id: uuid.UUID,
     attribute_id: uuid.UUID,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: str | None = Query(
+        None, description=_EXPECTED_ATTRIBUTE_VERSION
+    ),
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> AttributeMetadataResponse:
@@ -202,29 +262,27 @@ async def update_attribute_endpoint(
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
     from app.modules.catalog.datasets.domain.service import (
-        get_attribute as get_attr_svc,
-    )
-    from app.modules.catalog.datasets.domain.service import (
         ValueLabelsOverBudget,
         update_attribute,
     )
     from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
-    attr = await get_attr_svc(db, attribute_id)
-    if attr is None or attr.dataset_id != dataset.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
-        )
+    # exclude_unset, not exclude_none, so an explicit null clears the field
+    updates = body.model_dump(exclude_unset=True)
+    if not updates and expected_attribute_version is None:
+        # Read the version first. If a competing edit commits in between, the
+        # version is the older of the two and the next save gets a 409.
+        versions = await attribute_versions(db, dataset_id, attribute_id)
+        attr = await _attribute_or_404(db, dataset_id, attribute_id)
+        return _attribute_response(attr, versions)
+    if expected_attribute_version is not None:
+        await hold_attribute_table(db, dataset)
+    await lock_catalog_rows_for_write(db, dataset)
+    attr = await _attribute_for_write(
+        db, dataset_id, attribute_id, expected_attribute_version
+    )
     try:
-        # exclude_unset, not exclude_none, so an explicit null clears the field
-        updates = body.model_dump(exclude_unset=True)
         if updates:
-            # The pair before the attribute row, the order every
-            # column DDL holds; attribute-first is an ABBA against them.
-            await lock_catalog_rows_for_write(db, dataset)
-            # Re-read under the lock: a role or type change committed while
-            # this request waited decides whether epoch units still apply.
-            await db.refresh(attr)
             if updates.get("units") in EPOCH_UNITS and not epoch_units_apply(
                 attr.data_type,
                 updates.get("semantic_role", attr.semantic_role),
@@ -250,8 +308,11 @@ async def update_attribute_endpoint(
                     },
                 ),
             )
+        response = _attribute_response(
+            attr, await attribute_versions(db, dataset_id, attribute_id)
+        )
+        if updates:
             await db.commit()
-        await db.refresh(attr)
     except ValueLabelsOverBudget:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -261,7 +322,7 @@ async def update_attribute_endpoint(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
         )
-    return AttributeMetadataResponse.model_validate(attr)
+    return response
 
 
 @router.post(
@@ -272,6 +333,9 @@ async def update_attribute_endpoint(
 async def reset_attribute_endpoint(
     dataset_id: uuid.UUID,
     attribute_id: uuid.UUID,
+    expected_attribute_version: str | None = Query(
+        None, description=_EXPECTED_ATTRIBUTE_VERSION
+    ),
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> AttributeMetadataResponse:
@@ -283,19 +347,14 @@ async def reset_attribute_endpoint(
         )
     await check_dataset_write_access(db, dataset, dataset_id, user)
     from app.modules.catalog.datasets.domain.service import (
-        get_attribute as get_attr_svc,
-    )
-    from app.modules.catalog.datasets.domain.service import (
         reset_attribute,
         sample_example_values,
     )
     from app.modules.catalog.features.service import lock_catalog_rows_for_write
 
-    attr = await get_attr_svc(db, attribute_id)
-    if attr is None or attr.dataset_id != dataset.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
-        )
+    attr = await _attribute_or_404(db, dataset_id, attribute_id)
+    if expected_attribute_version is not None:
+        await hold_attribute_table(db, dataset)
     try:
         # Data table, then the pair, then the attribute row: every
         # column DDL holds its ALTER TABLE before it takes the pair.
@@ -303,6 +362,9 @@ async def reset_attribute_endpoint(
             db, dataset.table_name, attr.field_name, attr.data_type
         )
         await lock_catalog_rows_for_write(db, dataset)
+        await _attribute_for_write(
+            db, dataset_id, attribute_id, expected_attribute_version
+        )
         attr = await reset_attribute(
             db, attribute_id, dataset.table_name, example_values=examples
         )
@@ -330,13 +392,15 @@ async def reset_attribute_endpoint(
                 },
             ),
         )
+        response = _attribute_response(
+            attr, await attribute_versions(db, dataset_id, attribute_id)
+        )
         await db.commit()
-        await db.refresh(attr)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Attribute not found"
         )
-    return AttributeMetadataResponse.model_validate(attr)
+    return response
 
 
 @router.get(

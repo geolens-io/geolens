@@ -61,11 +61,31 @@ the schemas, extensions and roles before restarting the application.
 
 ## Upgrade
 
+If an earlier build marked migration 0114 complete,
+[check row retention](#review-paused-row-retention) before running or
+retrying the upgrade.
+
+Before upgrading, move any operator files, such as manifest sources, out of
+`workspace/exports/<uuid>/` and `tenants/<id>/workspace/exports/<uuid>/`.
+GeoLens reserves these paths for workspace exports. Cleanup of a failed,
+cancelled or refused export can delete the entire directory, including your
+files. When the live catalog identifies the export and tenant, [local
+backups](RUNBOOK.md#what-each-backup-cycle-captures) skip files with generated
+names such as `workspace.json` unless the dump lists them as part of a ready
+export.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
 reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
+
+Before upgrading to 1.38 with the bundled production Valkey, pause new
+credentialed service imports, re-uploads and manual refreshes. Let those jobs
+finish before starting the upgrade. Recreating Valkey clears the one-time
+credentials still waiting for workers, even though the queued jobs survive in
+PostgreSQL. If a job reports that its credential expired or a refresh records
+`credential_expired`, start the operation again with a valid service credential.
 
 ### Stage the upgrade helpers
 
@@ -789,10 +809,37 @@ fixes in this release. If you also take incremental backups with
 
 ## Lineage of analysis outputs
 
-Before migration 0119, stop all workers. Migration 0119 removes the account
-name from the lineage sentence of each existing analysis output, and an older
-worker still running afterwards writes the name into the outputs it finishes.
-`scripts/upgrade.sh` already stops the API and worker.
+Stop all workers before migration 0119 and keep them stopped until you
+replace them. Older workers still write the account name into new lineage
+sentences. `scripts/upgrade.sh` already stops the API and worker.
+
+Migration 0119 removes the account name only from lineage sentences that
+still match the generated text. It must see every row, so PostgreSQL stops it
+if row security applies to the migration role on `catalog.records`, even when
+the policies would allow every row. Keep the policies in place and migrate as
+a superuser, a role with `BYPASSRLS`, or the table owner if the table doesn't
+force row security. The role must also be able to alter the table, because the
+migration pauses the `updated_at` trigger. To check first, run this as the
+migration role. It must return `f`:
+
+```sql
+SELECT row_security_active('catalog.records');
+```
+
+Sentences that someone edited by hand keep the name. To find them after the
+upgrade, run this with a role that can read every row, and correct any that
+still name an account. A dataset title containing the same words also matches.
+
+```sql
+SELECT id, title, lineage_summary
+FROM catalog.records
+WHERE derived_from IS NOT NULL AND lineage_summary LIKE '%, created by %';
+```
+
+If an earlier development build ran 0119 while row security applied to its
+migration role, some generated sentences may still name the account. Alembic
+won't run 0119 again, so use the same query. Do not downgrade or edit
+`catalog.alembic_version` to rerun the migration.
 
 ## Review paused row retention
 
@@ -801,6 +848,11 @@ column name alone. Keep them stopped until you replace them, and wait until
 all API instances run the new version before saving retention settings.
 `scripts/upgrade.sh` already stops the API and worker.
 
+Run 0114 with a migration role that can update all of `catalog.datasets`.
+If row-level security applies to that role, PostgreSQL stops the migration
+before Alembic marks it complete. Keep workers stopped and retry with the
+authorized migration account. Leave the row security policies in place.
+
 Migration 0114 pauses every existing row retention policy. The old setting
 names a date column but cannot identify which table and column the owner
 chose. On each affected dataset, an owner or admin with `edit_metadata`
@@ -808,6 +860,41 @@ can check the date column and days under **Structure → Retention**, then
 choose **Save** to resume or **Turn off** to discard the setting. Review
 the count of expired rows before confirming a save. Rows can accumulate
 while retention is paused.
+
+If an earlier build marked 0114 complete, Alembic skips it on retry.
+Leave the revision in place. Before listing affected datasets, stop every
+older API instance and worker that uses this catalog. Keep them stopped
+until their replacements start. An older API can still save a rule by
+column name, and an older worker can act on it.
+
+Have a database administrator run this transaction on the catalog database
+and record the dataset and tenant IDs it returns.
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL row_security = off;
+SELECT id, tenant_id
+FROM catalog.datasets
+WHERE retention_column IS NOT NULL AND retention_table_oid IS NULL;
+COMMIT;
+```
+
+PostgreSQL refuses the query if row-level security applies to the account,
+including a table owner subject to forced row-level security. If it fails,
+repeat the whole transaction with an authorized account that can read
+every dataset. Continue only after the query succeeds.
+
+For a prebuilt install retrying an open upgrade, follow the
+[recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback).
+The staged upgrade helper recognizes the matching rollback record and can
+run with the API and workers stopped. It starts their replacements after
+migration. Without an open upgrade, use the manual upgrade procedure for
+this recovery. On a fresh attempt the helper can restart the old writers
+if the backup fails.
+
+Upgraded workers skip deletion for rules without a table identity. Once
+all API instances run the new version, review each recorded dataset in the
+UI or API and turn the rule off or save it again.
 
 A managed re-upload or refresh carries an active policy forward only if
 GeoLens can verify the outgoing column and the new table keeps its name
@@ -954,13 +1041,55 @@ after 2027-02-10 refuses to start with it. An unset value, or one equal to
 Signed tile URLs issued under the old key stop verifying until the page reloads
 them.
 
+## Check the frontend URL settings
+
+From 1.38 the frontend container refuses to start when one of
+`FRONTEND_API_BASE_URL`, `FRONTEND_TILE_BASE_URL` or `PUBLIC_APP_URL` in `.env`
+(the container's `API_BASE_URL`, `TILE_BASE_URL` and `PUBLIC_APP_URL`) fails a
+check of its scheme, host and characters. Each must start with `http://` or
+`https://` (in any letter case) and have a host or, for the first two, be a
+path that starts with a single `/`, such as `/api`. Unset or empty, each works
+as before. Each may use only letters, digits and
+`: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`; the paths of the first two may also
+hold `&`, but `PUBLIC_APP_URL` may not. Nothing else is checked: a malformed
+port, as in `https://maps.example.com:port`, still passes. The log names the
+setting and what it accepts, but not the value, which can hold a password:
+
+```bash
+docker compose logs frontend | grep 'ERROR:'
+```
+
+The frontend reads `PUBLIC_APP_URL` from its own container environment, even
+when the API uses a Public App URL saved under **Admin > Settings > General**,
+so a refused value in `.env` stops the frontend whatever the saved setting
+holds. When you correct the path of `PUBLIC_APP_URL`, keep its scheme, host and
+port, so existing domain-locked embeds, which accept requests from that origin,
+keep working. Avoid a literal `*` in the replacement path when you use
+domain-locked embeds, because it can stop them from working. Avoid a
+replacement path that ends in `/api` or `/api/`, such as
+`https://maps.example.com/maps/api`: the frontend starts with it, but the API
+and the web app both treat it as the API base rather than the app and do not
+use it for share and embed links. Keep the old path working too until you have
+updated and tested existing share links and iframe snippets, which include the
+path even when the origin stays the same. If the API URL is derived from
+`PUBLIC_APP_URL` because no Public API URL is set, keep the previous API
+address working and set Public API URL to the previous API base URL, without
+the OAuth callback suffix, or update and test the OAuth callback before
+switching.
+
+In `FRONTEND_API_BASE_URL` and `FRONTEND_TILE_BASE_URL`, keep `&` as it is,
+since `%26` can reach a different route, and percent-encode any character
+outside that list in a path. For share and embed links to work, choose a
+`PUBLIC_APP_URL` whose path needs no percent-encoding. In
+all three, drop a query string or fragment, and remove double quotes or spaces
+that ended up inside the value. Then run `docker compose up -d frontend`.
+
 ## Rollback
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
 Migrations move forward only, and `alembic downgrade` is **not** a supported
-rollback. An upgrade of an external database took no dump, and the script said
-so: in place of step 3, stop anything else that writes to that database and
-restore the backup you took before the upgrade, then carry on with step 4.
+rollback. For an external database, the upgrade script takes no dump.
+Use your own pre-upgrade backup in step 3.
 
 Confirm the migration has stopped before removing containers or restoring
 data. Use the same [staged helpers](#stage-the-upgrade-helpers) as the upgrade.
@@ -984,26 +1113,34 @@ unset GEOLENS_VERSION
 unset COMPOSE_FILE  # use the complete file list in .env
 
 # 2. Remove the new release's migrate, api, worker and backup containers.
-#    restore.sh restarts api and worker, which starts any of them it finds
-#    (migrate through depends_on), and they would migrate the restored data
-#    forward. A scheduled backup during the restore would dump the upgraded
-#    database as the newest backup.
+#    Starting these containers could migrate the restored data forward
+#    again or take a backup before the files match the database.
 docker compose --project-directory . rm -sf migrate api worker backup
 ```
+
+Stop any remaining writers. Save separate copies of the current catalog
+and storage before restoring.
 
 For step 3 on a bundled database, set `dump` to the original filename after
 `dump=` in `rollback.txt` and run the staged restore helper.
 
 ```bash
-"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"
+"${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
 ```
 
-For an external database, restore your own backup instead. Only after the
-restore succeeds, bring the previous version up in step 4.
+For an external database, restore your own backup instead.
+
+For step 4, wait for the restore to succeed, then
+[reconcile storage with the restored catalog](RUNBOOK.md#reconcile-storage-after-restore-or-rollback).
+Start the previous version with backups disabled.
 
 ```bash
-docker compose --project-directory . up -d
+docker compose --project-directory . up -d --scale backup=0
 ```
+
+The backup service takes a dump on startup. After the
+[application checks](RUNBOOK.md#close-the-upgrade) pass, resume backups
+with `docker compose --project-directory . up -d backup` if previously enabled.
 
 If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `scripts/upgrade.sh`
 reads the release the running api image reports and prints it in step 1. When it

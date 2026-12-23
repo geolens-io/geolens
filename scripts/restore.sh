@@ -1163,8 +1163,9 @@ echo "  $(compose_cmdline exec -T db dropdb -U "$POSTGRES_USER" -- "$KEPT_DB")"
 if [ -n "$KEEP_STOPPED" ]; then
     echo ""
     if [ -n "$_staging_archive" ]; then
-        echo 'Set project to the Compose project name. Extract the matching archive with:'
-        echo "  docker run --rm -i -v \"\${project:?}_upload_staging:/staging\" alpine tar xzf - -C /staging < $(printf '%q' "$_staging_archive")"
+        echo 'Set project to the Compose project name. Keep the previous files separately.'
+        echo 'Extract the matching archive into an empty upload_staging volume before starting services.'
+        echo "  docker run --rm -i -v \"\${project:?}_upload_staging:/staging\" -w /staging alpine sh -ec 'entries=\$(find . -mindepth 1 -prune -print); [ -z \"\$entries\" ] || { echo \"upload_staging is not empty\" >&2; exit 1; }; tar xzf -' < $(printf '%q' "$_staging_archive")"
     else
         echo "WARNING: no matching staging archive found next to this dump."
         echo "Verify the backup set before continuing. Never substitute a different cycle."

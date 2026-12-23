@@ -61,16 +61,15 @@ async def test_an_untrusted_count_over_the_cap_is_refused(live_count, dataset):
 
 async def test_an_untrusted_count_under_the_cap_is_allowed(live_count):
     live_count["rows"] = 5
-    assert await _check(_dataset(feature_count=None, source_format=None)) is None
+    dataset = _dataset(feature_count=None, source_format=None)
+    assert await _check(dataset) == (None, None)
     assert live_count["calls"] == 1
 
 
 async def test_an_owned_tables_recorded_count_is_trusted(live_count):
-    assert await _check(_dataset(feature_count=3, source_format="geojson")) is None
-    assert (
-        await _check(
-            _dataset(feature_count=3, source_format=None, origin_ref={"managed": True})
-        )
-        is None
-    )
+    for dataset in (
+        _dataset(feature_count=3, source_format="geojson"),
+        _dataset(feature_count=3, source_format=None, origin_ref={"managed": True}),
+    ):
+        assert await _check(dataset) == (None, None)
     assert live_count["calls"] == 0
