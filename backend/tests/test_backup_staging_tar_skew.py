@@ -541,3 +541,76 @@ def test_matching_restore_keeps_newer_files_out_of_next_backup(
     with tarfile.open(tmp_path / archive.name) as tar:
         assert [m.name for m in tar if m.isfile()] == ["./seed.csv"]
         assert tar.extractfile("./seed.csv").read() == source.read_bytes()
+
+
+def test_restored_catalog_cannot_reclassify_generated_files_as_operator_data(tmp_path):
+    staging = tmp_path / "staging"
+    export = "20ee2b34-c948-43c9-87cd-e663ce9fbb21"
+    prefix = f"workspace/exports/{export}/"
+    package = staging / prefix / ("report.json.geolens-v1-" + "a" * 32)
+    package.parent.mkdir(parents=True)
+    package.write_bytes(b"unfinished")
+    marker = staging / ".geolens-workspace-volume-v1"
+    marker.write_text("a" * 32 + "\n")
+    inventory = tmp_path / "inventory"
+    psql = tmp_path / "psql"
+    psql.write_text("#!/bin/sh\nexit 0\n")
+    psql.chmod(0o755)
+
+    def run(provider="local"):
+        return subprocess.run(
+            [
+                "bash",
+                "-c",
+                'set -euo pipefail\nlog() { echo "$@" >&2; }\n'
+                + _extract_backup_staging()
+                + '\nbackup_staging test partial "$1"',
+                "_",
+                str(inventory),
+            ],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "COPYFILE_DISABLE": "1",
+                "STAGING_DIR": str(staging),
+                "DAILY_DIR": str(tmp_path),
+                "STORAGE_PROVIDER": provider,
+            },
+        )
+
+    for schema in ("", "workspace\n"):
+        inventory.write_text(schema)
+        result = run()
+        assert result.returncode != 0, result.stderr
+        assert "storage disagrees with the catalog" in result.stderr
+        assert not list(tmp_path.glob("partial-*"))
+        assert package.read_bytes() == b"unfinished"
+    seed = staging / "seeds" / "parcels.csv"
+    seed.parent.mkdir()
+    seed.write_bytes(b"operator")
+    legacy = package.with_name("workspace.json")
+    legacy.write_bytes(b"manifest")
+    for provider in ("s3", "azure"):
+        psql.write_text(f"#!/bin/sh\necho '{export},'\n")
+        result = run(provider)
+        assert result.returncode == 0, result.stderr
+        archive = Path(result.stdout.strip())
+        with tarfile.open(archive) as tar:
+            assert tar.extractfile("./seeds/parcels.csv").read() == b"operator"
+            assert tar.extractfile(f"./{prefix}workspace.json").read() == b"manifest"
+            assert "./" + package.relative_to(staging).as_posix() not in tar.getnames()
+        archive.unlink()
+        assert package.read_bytes() == b"unfinished"
+        psql.write_text("#!/bin/sh\nexit 0\n")
+        for schema in ("", "workspace\n"):
+            inventory.write_text(schema)
+            assert run(provider).returncode != 0
+            assert not list(tmp_path.glob("partial-*"))
+    marker.unlink()
+    assert run().returncode != 0
+    package.rename(package.with_name("report.json"))
+    result = run()
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(result.stdout.strip()) as tar:
+        assert tar.extractfile(f"./{prefix}report.json").read() == b"unfinished"

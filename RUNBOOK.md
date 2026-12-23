@@ -87,23 +87,41 @@ section lists the file names and formats.
 GeoLens reserves `workspace/exports/<uuid>/` and
 `tenants/<tenant-id>/workspace/exports/<uuid>/` for workspace exports.
 Move operator files such as manifest sources out of these directories before
-using exports. Cleanup of a failed, cancelled or refused export can remove
-that export's entire directory, including operator files.
+using exports. Cleanup can remove the entire export directory, including
+operator files.
+
+The first local export creates `.geolens-workspace-volume-v1` in the
+storage root. The worker appends `.geolens-v1-<volume-id>` to the storage
+keys of files it generates locally. Package paths stay the same.
 
 With local storage, the backup service checks for the generated files of
 ready exports listed in the dump. It skips other generated files when the
 live catalog identifies the export and tenant. If the export row is missing
-or the catalog predates the export tables, backups can include unfinished
-files. A directory name alone cannot establish ownership. Follow the
+or the catalog predates the export tables, a suffixed file stops the backup,
+even after a switch to S3 or Azure. Unfinished files without a suffix can
+enter the archive. Follow the
 [restore checks](#reconcile-storage-after-restore-or-rollback) before restarting backups.
 
-If staging previously held files to keep and now has none, the cycle fails.
-The backup service checks older archives for files, including offsite archives
-when uploads are enabled. The backup role needs `s3:GetObject` for those
-archives. If a read fails or an archive is corrupt, the cycle fails and stops
-pruning both local and offsite backups. New dumps can still accumulate. Check
-free space while you restore access or recover the damaged archive. Pruning
-resumes automatically once the service can verify the history.
+A staging archive can contain just the volume marker after exports expire.
+To recognize an expired export in an older archive, the backup service
+needs matching markers in the archive and on the volume, the same ID in
+the file suffix and an expired catalog row for that export and tenant.
+Treat older files without that evidence as missing until you account for
+them. A marker alone cannot establish that you recovered the source files.
+
+The backup service checks for missing files when staging is empty or
+holds no durable files beyond the volume marker and generated files for
+ready exports. Without the empty staging acknowledgment described below,
+each check can read and decompress every retained daily and weekly staging
+archive. With `BACKUP_S3_ENABLED=true`, this includes offsite copies as
+well as local ones. Grant the backup role `s3:GetObject` on the offsite
+archives and budget for download time and data transfer charges.
+
+If the check finds missing files, the cycle fails. A corrupt or unreadable
+archive also fails the cycle and suspends local and offsite pruning.
+New dumps can still accumulate. Check free space while you restore access
+or recover the damaged archive. Pruning resumes automatically once the
+service can verify the history.
 
 Retention keeps the latest dump with both globals and a staging archive in
 each local and offsite tier. A newer dump without its files can still appear
@@ -132,9 +150,10 @@ First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
 storage and its backups before running
 `docker compose exec backup touch /backups/.allow-empty-staging`.
-This allows empty staging until the next archive with files to keep.
-Temporary exports leave the acknowledgment in place. A missing file that
-the local catalog references still fails the cycle.
+This skips the history check until a verified archive contains other
+durable files. The volume marker and generated files for ready exports
+alone leave the acknowledgment in place. A missing file that the local
+catalog references still fails the cycle.
 
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -926,9 +945,14 @@ restored catalog. This also applies if the database has no export tables.
    newer files and anything of uncertain ownership separately, outside the
    active volume or bucket. Preserve operator data. Before deleting a file,
    confirm the export ID, tenant and file ownership against the saved catalog.
-2. Check the files that live catalog items need at the recovery point.
+2. If the matching staging archive contains the hidden volume marker,
+   restore it even if it is the only file. Keep the original storage keys.
+   If a local export file has a suffix but the marker is missing or
+   mismatched, recover the marker from the original volume or its backup
+   before restarting. Never invent an ID.
+3. Check the files that live catalog items need at the recovery point.
    Recover missing or damaged files from the matching backup before proceeding.
-3. For each ready export, verify file sizes and SHA-256 checksums against
+4. For each ready export, verify file sizes and SHA-256 checksums against
    `catalog.workspace_export_files`, including originals outside the export
    directory. Recover missing or damaged files generated under
    `workspace/exports/<uuid>/` from the matching backup before proceeding.
@@ -937,6 +961,12 @@ restored catalog. This also applies if the database has no export tables.
    lacks it, record the export ID and missing file, treat the export as
    unusable and continue the restore. Never recover deliberately deleted data
    or overwrite a live file to repair a stale export.
+
+If you changed `STORAGE_PROVIDER`, check both locations. Downloads and
+cleanup use only the active provider. Recover bucket or container objects
+from their separate backups and verify the copied keys on the active
+provider. A staging backup can skip local export files left behind after
+a switch. Keep the old volume and its marker until you verify recovery.
 
 Return to your restore procedure to start the application. Once you verify
 recovery, resume Compose backups with `docker compose up -d backup` if

@@ -423,3 +423,79 @@ async def test_only_a_line_about_the_original_excuses_it():
         f"objects/datasets/{dataset_id}.json"
     ]
     assert files_not_accounted(catalog, found, built, about_it, True) == []
+
+
+async def test_local_export_records_ownership_before_the_first_write(
+    tmp_path, monkeypatch
+):
+    import subprocess
+    import tarfile
+
+    from app.modules.workspace import export_files
+    from app.platform.storage.local import LocalStorageProvider
+    from tests.test_backup_retention_periods import _extract_function
+
+    staging = tmp_path / "staging"
+    storage = LocalStorageProvider(str(staging))
+    monkeypatch.setattr(export_files, "get_storage", lambda: storage)
+    files = Files(uuid.uuid4(), tmp_path, AsyncMock())
+    marker = staging / ".geolens-workspace-volume-v1"
+    original = storage.put
+
+    async def put(key, data):
+        assert key.endswith(".geolens-v1-" + marker.read_text().strip())
+        return await original(key, data)
+
+    monkeypatch.setattr(storage, "put", put)
+
+    def interrupted(fd):
+        assert not marker.exists()
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", interrupted)
+        with pytest.raises(InterruptedError):
+            await files.write_bytes("workspace.json", b"{}", "object")
+    assert not list(staging.iterdir())
+    await files.write_local(io.BytesIO(b"data"), path=None, role="tileset")
+    await files.write_bytes("workspace.json", b"{}", "object")
+    assert len(files.entries) == 2
+    inventory = tmp_path / "keys"
+    inventory.write_text(
+        "workspace\n"
+        + "".join(
+            item.storage_key.encode().hex() + "\n" for item in files.entries.values()
+        )
+    )
+    archive = tmp_path / "retry.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(staging, arcname=".")
+    verified = subprocess.run(
+        [
+            "bash",
+            "-c",
+            _extract_function("verify_staging_files")
+            + '\nverify_staging_files "$1" "$2"',
+            "_",
+            str(archive),
+            str(inventory),
+        ],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert verified.returncode == 0, verified.stderr
+    assert verified.stdout.strip() == "exports"
+    receipt = marker.read_bytes()
+    for _ in range(3):
+        await Files(uuid.uuid4(), tmp_path, AsyncMock()).write_bytes(
+            "report.json", b"other", "object"
+        )
+    assert list(staging.glob(".geolens-*")) == [marker]
+    assert marker.read_bytes() == receipt
+    marker.write_bytes(b"operator")
+    with pytest.raises(ValueError):
+        await Files(files.export_id, tmp_path, AsyncMock()).write_bytes(
+            "report.json", b"other", "object"
+        )
+    assert marker.read_bytes() == b"operator"

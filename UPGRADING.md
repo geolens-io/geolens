@@ -76,8 +76,8 @@ export.
 
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
-`backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
-reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
+`backups/weekly/staging-*.tar.gz`. The backup service can read all those
+archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
 
 Before upgrading to 1.38 with the bundled production Valkey, pause new
@@ -86,6 +86,15 @@ finish before starting the upgrade. Recreating Valkey clears the one-time
 credentials still waiting for workers, even though the queued jobs survive in
 PostgreSQL. If a job reports that its credential expired or a refresh records
 `credential_expired`, start the operation again with a valid service credential.
+
+If you run the backup service, replace it with the new version before the
+first local export. Older versions can archive unfinished exports.
+
+Check that the worker can create hard links and run `fsync` on files and
+directories in `upload_staging`. Reserve `.geolens-workspace-volume-v1` in
+the volume root. Preserve this hidden file when moving storage and follow the
+[restore checks](RUNBOOK.md#reconcile-storage-after-restore-or-rollback)
+if you change providers.
 
 ### Stage the upgrade helpers
 

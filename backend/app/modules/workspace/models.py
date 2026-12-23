@@ -99,6 +99,11 @@ class WorkspaceExport(Base):
         ),
         Index("ix_workspace_exports_job_id", "job_id"),
         Index("ix_workspace_exports_requested_by", "requested_by"),
+        Index(
+            "ix_workspace_exports_started_at",
+            "started_at",
+            postgresql_where=text("started_at IS NOT NULL"),
+        ),
         # One row per tenant at most can be active, so a second export is refused
         # by the database however the two requests interleave.
         Index(

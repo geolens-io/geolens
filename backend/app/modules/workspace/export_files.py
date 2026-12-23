@@ -9,18 +9,26 @@ is one entry, so a COG identical to a requested original has both roles.
 from __future__ import annotations
 
 import hashlib
+import os
+import re
+import stat
 import tempfile
 import uuid
 import zipfile
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from app.core.async_io import run_in_thread_draining
+from app.core.db.tenant_session import current_tenant_var
+from app.core.tenancy import is_multi_tenant
+from app.platform.storage.local import LocalStorageProvider
 from app.platform.storage.provider import get_storage
 from app.platform.storage.raster_relay import is_remote_asset_uri
+from app.platform.storage.reap import delete_prefix
 from app.platform.storage.titiler_url import resolve_current_storage_key
 
 if TYPE_CHECKING:
@@ -68,6 +76,46 @@ def export_prefix(export_id: uuid.UUID) -> str:
     return f"workspace/exports/{export_id}/"
 
 
+async def delete_export_prefix(export_id: uuid.UUID) -> None:
+    """Delete the files an export wrote under its own storage prefix."""
+    tenant_id = current_tenant_var.get() if is_multi_tenant() else None
+    await delete_prefix(export_prefix(export_id), tenant_id=tenant_id)
+
+
+def _local_volume(storage: LocalStorageProvider) -> str:
+    # The identifier stays outside swept prefixes. Each generated key carries
+    # it so old catalogs cannot mistake newer output for an operator file.
+    key = resolve_current_storage_key(".geolens-workspace-volume-v1")
+    marker = storage._resolve_contained(key, follow_symlinks=False)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    if not marker.exists():
+        temporary = marker.with_name(f"{marker.name}.{uuid.uuid4().hex}.tmp")
+        with temporary.open("xb") as out:
+            try:
+                out.write((uuid.uuid4().hex + "\n").encode("ascii"))
+                out.flush()
+                os.fsync(out.fileno())
+                with suppress(FileExistsError):
+                    os.link(temporary, marker)
+            finally:
+                temporary.unlink(missing_ok=True)
+    directory = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+        fd = os.open(
+            marker.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Invalid workspace volume identifier")
+            data = source.read(34)
+    finally:
+        os.close(directory)
+    if not re.fullmatch(rb"[0-9a-f]{32}\n", data):
+        raise ValueError("Invalid workspace volume identifier")
+    return data[:-1].decode("ascii")
+
+
 def _sha256_file(source: BinaryIO) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
@@ -87,6 +135,17 @@ class Files:
     scratch: Path
     checkpoint: Callable[[], Awaitable[None]]
     entries: dict[str, PackageFile] = field(default_factory=dict)
+    _volume: str | None = field(default=None, init=False)
+
+    async def _put(self, path: str, data: BinaryIO | bytes) -> str:
+        storage = get_storage()
+        key = export_prefix(self.export_id) + path
+        if isinstance(storage, LocalStorageProvider):
+            if self._volume is None:
+                self._volume = await run_in_thread_draining(_local_volume, storage)
+            key += f".geolens-v1-{self._volume}"
+        await storage.put(resolve_current_storage_key(key), data)
+        return key
 
     def _add(self, file: PackageFile) -> str:
         known = self.entries.get(file.path)
@@ -99,8 +158,7 @@ class Files:
     async def write_bytes(self, path: str, data: bytes, role: str) -> PackageFile:
         """Store ``data`` as the package file ``path`` and list it."""
         await self.checkpoint()
-        key = export_prefix(self.export_id) + path
-        await get_storage().put(resolve_current_storage_key(key), data)
+        key = await self._put(path, data)
         file = PackageFile(
             path, {role}, len(data), hashlib.sha256(data).hexdigest(), key
         )
@@ -115,8 +173,7 @@ class Files:
         sha256, size = await run_in_thread_draining(_sha256_file, local)
         path = path or f"files/{sha256}"
         if path not in self.entries:
-            key = export_prefix(self.export_id) + path
-            await get_storage().put(resolve_current_storage_key(key), local)
+            key = await self._put(path, local)
             self._add(PackageFile(path, {role}, size, sha256, key, rows))
         else:
             self.entries[path].roles.add(role)

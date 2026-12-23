@@ -1,6 +1,6 @@
 """The export job end to end: what it writes, and how each other end leaves it.
 
-Every case runs the task itself against the test database and local storage,
+End-to-end cases run the task against the test database and local storage,
 with the transfer capability granted to the admin role.
 """
 
@@ -22,6 +22,7 @@ import pytest
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncMappingResult
 
+from app.core.db.tenant_session import current_tenant_var
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.core.tiles3d import TILESET_ENTRY_POINT, tileset_attempt_prefix
 from app.modules.audit.models import AuditLog
@@ -35,6 +36,7 @@ from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.stories.models import Story, StoryAsset
 from app.modules.workspace import export_jobs, package as pkg
 from app.modules.workspace.checks import check_package
+from app.modules.workspace.export_files import export_prefix
 from app.modules.workspace.export_request import add_export
 from app.modules.workspace.models import WorkspaceExport, WorkspaceExportFile
 from app.modules.workspace.server import INSTANCE_ID_KEY, read_instance_id
@@ -133,7 +135,38 @@ async def job_status(session, job_id) -> str:
 
 
 async def stored_under_prefix(export_id) -> list[str]:
-    return await get_storage().list(export_jobs.export_prefix(export_id))
+    return await get_storage().list(export_prefix(export_id))
+
+
+async def test_failed_worker_cleanup_ignores_stray_single_tenant_context(
+    tmp_path, monkeypatch
+):
+    from app.core import db
+    from app.platform.storage import provider
+    from app.platform.storage.local import LocalStorageProvider
+
+    storage = LocalStorageProvider(str(tmp_path))
+    monkeypatch.setattr(provider, "_storage", storage)
+    ids = export_jobs._Ids(uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
+    key = export_prefix(ids.export) + "workspace.json"
+    tenant_id = str(uuid.uuid4())
+    neighbour = f"tenants/{tenant_id}/{key}"
+    await storage.put(key, b"partial package")
+    await storage.put(neighbour, b"keep")
+
+    @contextlib.asynccontextmanager
+    async def failed_session():
+        yield AsyncMock(scalar=AsyncMock(return_value="failed"))
+
+    monkeypatch.setattr(db, "async_session", failed_session)
+    token = current_tenant_var.set(tenant_id)
+    try:
+        await export_jobs._remove_written(ids)
+    finally:
+        current_tenant_var.reset(token)
+
+    assert not await storage.exists(key)
+    assert await storage.get(neighbour) == b"keep"
 
 
 async def read_package(session, export_id) -> dict[str, bytes]:
@@ -196,7 +229,7 @@ async def made_here(test_db_session, monkeypatch):
 async def _remove(test_db_session, made) -> None:
     await test_db_session.rollback()
     for export_id, job_id in QUEUED:
-        await delete_prefix(export_jobs.export_prefix(export_id), tenant_id=None)
+        await delete_prefix(export_prefix(export_id), tenant_id=None)
         await test_db_session.execute(
             delete(WorkspaceExport).where(WorkspaceExport.id == export_id)
         )
