@@ -1439,12 +1439,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name cli-test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-cli-test-db
+            geolens-cli-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec cli-test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"
@@ -1696,12 +1698,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-test-db
+            geolens-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"
@@ -2375,9 +2379,11 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres --network geolens-mssql \
             -e POSTGRES_DB=postgres -e POSTGRES_USER=geolens -e POSTGRES_PASSWORD \
-            geolens-test-db
+            geolens-test-db -c jit=off
 
       - name: Build the API image
         timeout-minutes: 25
@@ -2804,12 +2810,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-test-db
+            geolens-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"

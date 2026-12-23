@@ -57,8 +57,9 @@ class ArtifactSelection:
 class ExportSource:
     """What a conversion reads, copied before the session is released.
 
-    ``column_info`` holds the table's live columns when the export has a
-    filter, so stored metadata never decides one, else the stored metadata.
+    ``column_info`` holds the table's live columns for a CSV or a filtered
+    ogr2ogr export, so stored metadata never decides either, else the stored
+    metadata.
     """
 
     title: str
@@ -107,21 +108,19 @@ async def decide_xy(
     *,
     xy: bool,
     format: ExportFormat,
-    where: str | None,
     schema: str,
 ) -> tuple[bool, list[dict] | None]:
     """``wants_xy`` for this request, and the live columns if it read them.
 
     The answer is part of the cache key, so this runs before the cache lookup.
-    Only a filtered CSV asking for ``xy`` reads the live columns here; others
+    Only a CSV of points asking for ``xy`` reads the live columns here; others
     leave that to ``check_selection``, which a range slice of a cached file
     never reaches.
     """
-    live_columns = None
-    if xy and where is not None and format == ExportFormat.csv:
-        live_columns = await get_column_info(db, dataset.table_name, schema=schema)
-    columns = dataset.column_info if live_columns is None else live_columns
-    return wants_xy(xy, format, dataset.geometry_type, columns), live_columns
+    if not wants_xy(xy, format, dataset.geometry_type, None):
+        return False, None
+    live_columns = await get_column_info(db, dataset.table_name, schema=schema)
+    return wants_xy(xy, format, dataset.geometry_type, live_columns), live_columns
 
 
 def artifact_selection(
@@ -384,8 +383,8 @@ async def check_selection(
     """Every status-deciding check on what the request selects, producing no file.
 
     Returns the parquet plan for a parquet export, else None, and the live
-    columns the filter was checked against for a filtered ogr2ogr export, else
-    None. The conversion checks the filter against the same columns.
+    columns for a CSV or a filtered ogr2ogr export, else None. The conversion
+    checks the filter and picks a CSV's numeric columns by the same columns.
     ``live_columns`` are those columns when the caller has already read them.
 
     Raises:
@@ -393,15 +392,13 @@ async def check_selection(
         SelectionTooLargeError: the selection is over the export cap.
     """
     if format != ExportFormat.parquet:
+        if live_columns is None and (where is not None or format == ExportFormat.csv):
+            live_columns = await get_column_info(db, dataset.table_name, schema=schema)
         if where is not None:
             # The check export_dataset runs, early enough for HEAD to see it.
             # Names are checked against the LIVE columns: one that only the
             # stored dataset.column_info has can still mean something to
             # PostgreSQL, such as a system column.
-            if live_columns is None:
-                live_columns = await get_column_info(
-                    db, dataset.table_name, schema=schema
-                )
             await reject_ill_typed_filter(
                 db,
                 table_name=dataset.table_name,

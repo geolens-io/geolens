@@ -7,6 +7,8 @@ note below) after commit 90919990 deleted the deploy.resources blocks.
 Static analysis only — no docker daemon required.
 """
 
+import re
+
 import pytest
 import yaml
 
@@ -60,6 +62,31 @@ class TestInf02SecurityOpt:
 
 
 # ---------------------------------------------------------------------------
+# stop signals
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Dockerfile",
+        "backend/scripts/api-entrypoint.sh",
+        "backend/scripts/worker-entrypoint.sh",
+        "docker-compose.yml",
+        "docker-compose.prod.yml",
+    ],
+)
+def test_app_replaces_the_shell_that_starts_it(path):
+    """Docker's init signals only its direct child, and a shell there dies without passing it on."""
+    starts = re.findall(
+        r"(exec )?uv run --no-dev (?:uvicorn|python -m app\.worker)",
+        (REPO_ROOT / path).read_text(),
+    )
+    assert starts, f"{path} starts neither the API nor the worker"
+    assert all(starts), f"{path} starts the app without exec"
+
+
+# ---------------------------------------------------------------------------
 # cap_drop ALL on stateless services
 # ---------------------------------------------------------------------------
 
@@ -76,9 +103,9 @@ class TestInf03CapDrop:
 
     @pytest.mark.parametrize("service", ["api", "worker", "migrate"])
     def test_setpriv_services_have_required_cap_add(self, services, service):
-        """api/worker/migrate need CAP_SETUID/SETGID/CHOWN/DAC_OVERRIDE/FOWNER for entrypoint setpriv + chown."""
+        """api and worker chown volumes, drop to uid 1001 and need KILL for Docker's root init; migrate shares the list."""
         cap_add = set(services[service].get("cap_add", []))
-        required = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}
+        required = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
         missing = required - cap_add
         assert not missing, f"{service} cap_add missing required caps: {missing}"
 

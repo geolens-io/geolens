@@ -399,8 +399,8 @@ async def export_dataset(
         bbox: [minx, miny, maxx, maxy] in WGS84.
         where: Optional SQL WHERE expression.
         column_info: The columns ``where`` is checked against and a CSV export
-            takes its numeric columns from. With ``where`` they are required,
-            and must be the table's live columns.
+            takes its numeric columns from. They must be the table's live
+            columns for either, and are required with ``where``.
         deadline: ``time.monotonic()`` stamp by which the whole request must
             be answered; passed to the ogr2ogr subprocess, which reads what
             is left of it at spawn time.
