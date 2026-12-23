@@ -73,6 +73,7 @@ export async function getDatasetRows(
     gid?: number;
     /** Also returns `bboxes`, each row's EPSG:4326 bounding box. */
     withBbox?: boolean;
+    withFeatureVersions?: boolean;
     /** Sent as `X-Embed-Token`, for an embedded map's reader. */
     embedToken?: string;
   } = {},
@@ -87,6 +88,7 @@ export async function getDatasetRows(
   if (params.cql2Filter) query.set('filter', params.cql2Filter);
   if (params.gid !== undefined) query.set('gid', String(params.gid));
   if (params.withBbox) query.set('with_bbox', 'true');
+  if (params.withFeatureVersions) query.set('with_feature_versions', 'true');
   if (params.filters) {
     for (const [col, value] of Object.entries(params.filters)) {
       if (value) query.set(`filter[${col}]`, value);
@@ -432,9 +434,13 @@ export async function addColumn(
 export async function dropColumn(
   datasetId: string,
   columnName: string,
+  expectedColumnVersion?: string,
 ): Promise<{ columns: { name: string; type: string }[] }> {
+  const query = expectedColumnVersion === undefined
+    ? ''
+    : `?expected_column_version=${encodeURIComponent(expectedColumnVersion)}`;
   return apiFetch<{ columns: { name: string; type: string }[] }>(
-    `/layers/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(columnName)}`,
+    `/layers/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(columnName)}${query}`,
     {
       method: 'DELETE',
     },
@@ -444,8 +450,8 @@ export async function dropColumn(
 export async function getColumnReferences(
   datasetId: string,
   columnName: string,
-): Promise<{ map_count: number }> {
-  return apiFetch<{ map_count: number }>(
+) {
+  return apiFetch<{ map_count: number; column_version?: string | null }>(
     `/layers/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(columnName)}/references`,
   );
 }
@@ -513,8 +519,10 @@ export async function updateAttribute(
   datasetId: string,
   attributeId: string,
   data: AttributeMetadataUpdate,
+  expectedVersion?: string,
 ): Promise<AttributeMetadataResponse> {
-  return apiFetch<AttributeMetadataResponse>(`/datasets/${encodeURIComponent(datasetId)}/attributes/${encodeURIComponent(attributeId)}/`, {
+  const query = expectedVersion ? `?expected_attribute_version=${encodeURIComponent(expectedVersion)}` : '';
+  return apiFetch<AttributeMetadataResponse>(`/datasets/${encodeURIComponent(datasetId)}/attributes/${encodeURIComponent(attributeId)}/${query}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
   });

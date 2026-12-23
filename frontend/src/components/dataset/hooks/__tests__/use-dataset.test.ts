@@ -172,6 +172,23 @@ describe('useDatasetRows', () => {
     vi.clearAllMocks();
   });
 
+  it('fetches editable pages separately from cached read-only rows', async () => {
+    mockGetDatasetRows.mockResolvedValueOnce({ rows: [{ gid: 1 }] } as never);
+    const editable = { rows: [{ gid: 1 }], feature_versions: ['original'] };
+    mockGetDatasetRows.mockResolvedValueOnce(editable as never);
+    const { result, rerender } = renderHook(
+      (editing: boolean) => useDatasetRows('ds-1', 10, 0, undefined, undefined, undefined, undefined, {
+        withFeatureVersions: editing,
+      }),
+      { initialProps: false },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    rerender(true);
+    await waitFor(() => expect(result.current.data).toEqual(editable));
+    expect(mockGetDatasetRows).toHaveBeenLastCalledWith('ds-1', expect.objectContaining({ withFeatureVersions: true }));
+  });
+
   it('fetches rows with pagination params', async () => {
     const mockRows = { rows: [{ name: 'a' }], total: 1 };
     mockGetDatasetRows.mockResolvedValueOnce(mockRows as never);

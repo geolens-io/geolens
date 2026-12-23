@@ -100,7 +100,7 @@ async def construct_point_geometry(
             f"SELECT COUNT(*) FROM {tref} "
             f"WHERE {x_col} IS NOT NULL AND {y_col} IS NOT NULL "
             f"AND (NOT ({x_is_float8}) OR NOT ({y_is_float8}))"
-        )
+        ).execution_options(geolens_writer_read=True)
     )
     unparseable_count = int(unparseable.scalar_one())
     if unparseable_count:
@@ -121,7 +121,7 @@ async def construct_point_geometry(
             text(
                 f"SELECT COUNT(*), COUNT(*) FILTER (WHERE NOT ({valid_coordinates})) "
                 f"FROM {tref} WHERE {present}"
-            )
+            ).execution_options(geolens_writer_read=True)
         )
     ).one()
     if invalid_count:
@@ -221,7 +221,7 @@ async def construct_wkt_geometry(
                 text(
                     f"SELECT COUNT(*) FROM {tref} WHERE {wkt_col} IS NOT NULL "
                     f"AND ({' OR '.join(invalid_conditions)})"
-                )
+                ).execution_options(geolens_writer_read=True)
             )
             invalid_count = int(invalid.scalar_one())
             if invalid_count:
@@ -235,7 +235,7 @@ async def construct_wkt_geometry(
                 text(
                     f"SELECT DISTINCT GeometryType({parsed_geom}), "
                     f"ST_Zmflag({parsed_geom}) FROM {tref} WHERE {wkt_col} IS NOT NULL"
-                )
+                ).execution_options(geolens_writer_read=True)
             )
             geom_type, stored_geom = _wkt_column_type(found.all(), parsed_geom)
     except DBAPIError as exc:
@@ -274,7 +274,7 @@ async def ensure_geom_column(
             "SELECT f_geometry_column FROM geometry_columns "
             "WHERE f_table_schema = :schema AND f_table_name = :table_name "
             "ORDER BY (f_geometry_column = 'geom') DESC"
-        ),
+        ).execution_options(geolens_writer_read=True),
         {"schema": schema, "table_name": table_name},
     )
     row = result.first()
@@ -344,7 +344,9 @@ async def rename_reserved_columns(
             "FROM information_schema.columns "
             "WHERE table_schema = :schema AND table_name = :t "
             "AND (column_name = ANY(:names) OR strpos(column_name, ':') > 0)"
-        ).bindparams(schema=schema, t=table_name, names=list(RESERVED_COLUMN_NAMES))
+        )
+        .execution_options(geolens_writer_read=True)
+        .bindparams(schema=schema, t=table_name, names=list(RESERVED_COLUMN_NAMES))
     )
     if not reserved_check.first():
         return []
@@ -355,7 +357,9 @@ async def rename_reserved_columns(
             "FROM information_schema.columns "
             "WHERE table_schema = :schema AND table_name = :t "
             "ORDER BY ordinal_position"
-        ).bindparams(schema=schema, t=table_name)
+        )
+        .execution_options(geolens_writer_read=True)
+        .bindparams(schema=schema, t=table_name)
     )
     rows = result.all()
     all_column_names = {r[0] for r in rows}

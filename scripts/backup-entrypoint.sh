@@ -194,14 +194,15 @@ run_backup() {
     # A crash before the inventory check must never leave an unverified
     # archive under a name that restore or retention treats as complete.
     local archive="" verified_archive="$DAILY_DIR/staging-$timestamp.tar.gz"
-    archive="$(backup_staging "$timestamp" partial-staging)" || cycle_failed=1
+    archive="$(backup_staging "$timestamp" partial-staging "$inventory")" || cycle_failed=1
 
     # A previously populated mount can disappear while the catalog sample
     # still matches. Hold its last complete set even without a row marker.
     local allow_empty="${BACKUP_DIR}/.allow-empty-staging"
     # The two retention selectors exclude legacy scratch-only archives.
-    local contents="" previous empty_history="" history_unreadable=0
-    if ! contents="$(verify_staging_files "$archive" "$inventory")"; then
+    local contents="" previous previous_contents empty_history="" marker_history="" history_unreadable=0
+    local history_index="${filepath}.history.dump.keys.tmp"
+    if ! contents="$(verify_staging_files "$archive" "$inventory" "$history_index")"; then
         log "ERROR: staging archive could not be verified against the database dump"
         if [ -n "$archive" ]; then
             log "Keeping $archive for individual file recovery"
@@ -209,7 +210,6 @@ run_backup() {
         staging_required=1
         cycle_failed=1
     fi
-    rm -f "$inventory"
     if [ "$contents" = durable ]; then
         staging_required=1
         if mv "$archive" "$verified_archive"; then
@@ -228,26 +228,44 @@ run_backup() {
         if [ ! -f "$allow_empty" ]; then
             for previous in "$DAILY_DIR"/staging-*.tar.gz "$WEEKLY_DIR"/staging-*.tar.gz; do
                 [ -f "$previous" ] || continue
-                if ! contents="$(verify_staging_files "$previous")"; then
+                if ! previous_contents="$(verify_staging_files "$previous" "" "$history_index")"; then
                     log "ERROR: cannot verify staging history at $previous"
                     history_unreadable=1
-                elif [ "$contents" = empty ]; then
+                elif [ "$previous_contents" = empty ]; then
                     empty_history+=" $previous "
-                else
+                elif [ "$previous_contents" = metadata ]; then
+                    marker_history+=" $previous "
+                elif [ "$previous_contents" != exports ]; then
                     staging_required=1
                 fi
             done
             if [ "$BACKUP_S3_ENABLED" = true ]; then
-                prune_s3_prefix daily "$BACKUP_RETENTION_DAILY" day "$good_ts" check-staging || history_unreadable=1
-                prune_s3_prefix weekly "$BACKUP_RETENTION_WEEKLY" week "$good_ts" check-staging || history_unreadable=1
+                prune_s3_prefix daily "$BACKUP_RETENTION_DAILY" day "$good_ts" check-staging "$history_index" || history_unreadable=1
+                prune_s3_prefix weekly "$BACKUP_RETENTION_WEEKLY" week "$good_ts" check-staging "$history_index" || history_unreadable=1
             fi
             if [ "$staging_required" -eq 1 ]; then
+                # A marker cannot stand in for the missing source files.
+                empty_history+="$marker_history"
                 log "ERROR: expected staging files are missing or could not be checked. Restore the volume or see RUNBOOK.md before allowing empty staging."
                 cycle_failed=1
             fi
         fi
     fi
 
+    # A new volume can already hold ready exports. Publish those packages
+    # or a restore-only identifier only after checking for lost source files.
+    if [[ "$contents" = metadata || "$contents" = exports || -n "$marker_history" ]]; then
+        staging_required=1
+    fi
+    if [[ "$contents" = metadata || "$contents" = exports ]] && [ "$cycle_failed" = 0 ] && [ "$history_unreadable" = 0 ]; then
+        if { [ "$contents" = exports ] || tar tzf "$archive" >/dev/null; } && mv "$archive" "$verified_archive"; then
+            archive="$verified_archive"
+        else
+            log "ERROR: could not publish workspace storage archive"
+            cycle_failed=1
+        fi
+    fi
+    rm -f "$inventory" "$history_index"
     # Copy only after choosing a final name. Even if this fails the daily
     # archive is still available for both offsite uploads.
     if [ -n "$archive" ] && [ "$CYCLE_IS_WEEKLY" -eq 1 ]; then
@@ -446,40 +464,144 @@ backup_staging() {
         log "Staging dir ${STAGING_DIR} not mounted — skipping object-storage archive" >&2
         return 0
     fi
-    local first_file
-    if ! first_file="$(find "$STAGING_DIR" -type f -print -quit)"; then
-        log "ERROR: cannot inspect staging files" >&2
-        return 1
-    fi
-    if [ -z "$first_file" ]; then
-        log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
-        return 0
-    fi
-
-    # tar's own stderr is left attached so its diagnostic (e.g. "file changed
-    # as we read it" when api/worker write temp files mid-archive) reaches the
-    # container log instead of vanishing.
     log "Archiving object storage: $(basename "$archive")" >&2
-    local tar_rc=0
+    local tar_rc=0 tar_errors find_errors
+    tar_errors="$(mktemp)" || return 1
+    find_errors="$(mktemp)" || { rm -f "$tar_errors"; return 1; }
     # Write to .tmp and rename on success, same as the dump — a
     # container killed mid-tar (OOM, `compose stop`, disk full) would
     # otherwise leave a truncated archive under the final name, unverified
     # and indistinguishable from a good one until restore.sh tries to
     # extract it.
-    tar czf "${archive}.tmp" -C "$STAGING_DIR" . || tar_rc=$?
-    # GNU tar exit 1 means "some files differ": api/worker wrote to
-    # staging mid-archive. The archive is written and every quiescent file
+    # Feed tar individual entries so it cannot discover new files under a
+    # directory after filtering. A partial listing is fatal even if tar succeeds,
+    # unless the listing only missed folders that no longer exist.
+    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0 2> "$find_errors") | \
+        PGHOST="${POSTGRES_HOST:-}" PGUSER="${POSTGRES_USER:-}" PGDATABASE="${POSTGRES_DB:-}" python3 -c '
+import os, re, sqlite3, subprocess, sys
+
+def entries():
+    pending = b""
+    while block := sys.stdin.buffer.read(65536):
+        *paths, pending = (pending + block).split(b"\0")
+        yield from paths
+    if pending:
+        sys.exit("Incomplete staging file name")
+
+def workspace_index(inventory):
+    if not inventory:
+        return None
+    with open(inventory, encoding="ascii") as keys:
+        for line in keys:
+            if line == "workspace\n":
+                db = sqlite3.connect("")
+                db.execute("CREATE TABLE ready (path BLOB PRIMARY KEY) WITHOUT ROWID")
+                db.executemany("INSERT OR IGNORE INTO ready VALUES (?)",
+                               ((bytes.fromhex(key),) for key in keys))
+                db.execute("CREATE TABLE pending (id BLOB, tenant BLOB, path BLOB)")
+                db.execute("CREATE INDEX owner ON pending(id, tenant)")
+                return db
+
+# Match only generated paths from workspace/package.py and LocalStorage.put
+# temporary writes. Other files under these directories may be operator data.
+uuid = rb"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+package = re.compile(
+    rb"(?:tenants/(" + uuid + rb")/)?workspace/exports/(" + uuid + rb")/"
+    rb"(?:(?:workspace|report)\.json|objects/(?:users|groups|collections|relationships|icons)\.json"
+    rb"|objects/(?:datasets|maps|stories)/" + uuid + rb"\.json"
+    rb"|data/" + uuid + rb"\.parquet|files/[0-9a-f]{64})"
+    rb"(\.geolens-v1-[0-9a-f]{32})?(?:\.[0-9a-f]{32}\.tmp)?"
+)
+
+def check_unowned(match):
+    if match[3]:
+        sys.exit("Workspace export storage disagrees with the catalog; reconcile before backing up")
+
+def filtered(db):
+    external = os.environ.get("STORAGE_PROVIDER") in ("s3", "azure")
+    for entry in entries():
+        path = entry[2:]
+        if re.fullmatch(rb"(?:tenants/" + uuid + rb"/)?\.geolens-workspace-volume-v1\.[0-9a-f]{32}\.tmp", path):
+            continue
+        match = package.fullmatch(path)
+        # After a provider switch only the marked local keys can be
+        # distinguished from operator files next to a remote export.
+        if not match or (external and not match[3]):
+            yield entry
+            continue
+        if db is None:
+            check_unowned(match)
+        elif not db.execute("SELECT 1 FROM ready WHERE path=?", (path,)).fetchone():
+            tenant, export, _ = match.groups()
+            db.execute("INSERT INTO pending VALUES (?, ?, ?)", (export, tenant or b"", entry))
+            continue
+        yield entry
+
+    if db is None or not db.execute("SELECT 1 FROM pending LIMIT 1").fetchone():
+        return
+    # An export can start after pg_dump. Check ownership after enumeration,
+    # never readiness: only the dump snapshot can authorize package bytes.
+    query = "SET row_security=off; COPY (SELECT id, tenant_id FROM catalog.workspace_exports) TO STDOUT WITH CSV"
+    with subprocess.Popen(["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", query],
+                          stdout=subprocess.PIPE) as owners:
+        db.executemany("DELETE FROM pending WHERE id=? AND tenant=?",
+                       (line.rstrip(b"\n").split(b",") for line in owners.stdout))
+        if owners.wait():
+            sys.exit("Cannot identify workspace export owners")
+    for (entry,) in db.execute("SELECT path FROM pending"):
+        check_unowned(package.fullmatch(entry[2:]))
+        yield entry
+
+db = workspace_index(sys.argv[1])
+empty = True
+for path in filtered(db):
+    sys.stdout.buffer.write(path + b"\0")
+    empty = False
+if empty:
+    sys.exit(3)
+' "${3:-}" | LC_ALL=C.UTF-8 tar czf "${archive}.tmp" -C "$STAGING_DIR" --no-recursion --null -T - 2> "$tar_errors" || {
+        local -a status=("${PIPESTATUS[@]}")
+        tar_rc="${status[2]}"
+        # A listed file that is gone when tar reaches it exits 2, like a fatal
+        # error. The archive still holds every other file, and the catalog check
+        # that follows finds a missing file the database needs.
+        if [ "$tar_rc" -eq 2 ] && LC_ALL=C grep -q ': No such file or directory$' "$tar_errors" && ! LC_ALL=C grep -qvE \
+            '^([^ ]*/)?tar: (.+: (Cannot (stat|open): No such file or directory|[Ff]ile (changed as we read it|removed before we read it|shrank by [0-9]+ bytes?; padding with zeros))|Exiting with failure status due to previous errors)$' \
+            "$tar_errors"; then
+            tar_rc=1
+        fi
+        # A worker can remove a scratch folder after find has read its name.
+        # find exits 1 for that. A higher status means it stopped early.
+        if [ "${status[0]}" -gt 1 ] || { [ "${status[0]}" -eq 1 ] && {
+            [ ! -s "$find_errors" ] || LC_ALL=C grep -qvE \
+                '^([^ ]*/)?find: .+: No such file or directory$' "$find_errors"
+        }; }; then
+            tar_rc=2
+        elif [ "${status[1]}" -eq 3 ] && [ "$tar_rc" -eq 0 ]; then
+            rm -f "${archive}.tmp" "$tar_errors" "$find_errors"
+            log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
+            return 0
+        elif [ "${status[1]}" -ne 0 ]; then
+            tar_rc=2
+        elif [ "${status[0]}" -ne 0 ] && [ "$tar_rc" -eq 0 ]; then
+            tar_rc=1
+        fi
+    }
+    cat "$find_errors" "$tar_errors" >&2
+    rm -f "$find_errors" "$tar_errors"
+    # Exit 1 means "some files differ": api/worker wrote to staging
+    # mid-archive. The archive is written and every quiescent file
     # in it is sound; files caught mid-write are re-archived next cycle.
-    # Failing the cycle on exit 1 would leave the freshness healthcheck
-    # unhealthy indefinitely on a busy install, so only exit >= 2 (fatal
-    # tar error) fails it.
+    # Failing the cycle on that would leave the freshness healthcheck
+    # unhealthy indefinitely on a busy install, so only a fatal tar error
+    # fails it.
     if [ "$tar_rc" -ge 2 ]; then
         log "ERROR: object-storage archive failed — this cycle will be reported as failed" >&2
         rm -f "${archive}.tmp"
         return 1
     fi
     if [ "$tar_rc" -eq 1 ]; then
-        log "WARNING: staging changed during archiving (tar exit 1) — archive kept; changed files re-archive next cycle" >&2
+        log "WARNING: staging changed during archiving — archive kept; changed files re-archive next cycle" >&2
     fi
     # Verify the archive is a well-formed, fully readable tar stream
     # before publishing it under its final name, the tar-side analogue of
@@ -527,15 +649,39 @@ WHERE :'provider' = 'local' AND table_schema = 'catalog' AND (table_name, column
     ('maps', 'og_image_uri'), ('map_icon_assets', 'storage_key'),
     ('story_assets', 'storage_key'))
 \gexec
+-- A provider switch can leave local exports on this mount. Keep checking
+-- their owners and expiry, but never require remotely stored ready keys.
+SELECT to_regclass('catalog.workspace_exports') IS NOT NULL
+    AND to_regclass('catalog.workspace_export_files') IS NOT NULL AS workspace \gset
+\if :workspace
+SET LOCAL row_security=off;
+COPY (
+    SELECT 'expired:' || coalesce('tenants/' || tenant_id || '/', '') || 'workspace/exports/' || id || '/'
+    FROM catalog.workspace_exports WHERE status = 'expired'
+) TO STDOUT;
+SELECT 'workspace';
+COPY (
+    SELECT encode(convert_to(
+        coalesce('tenants/' || e.tenant_id || '/', '') || f.storage_key, 'UTF8'), 'hex')
+    FROM catalog.workspace_exports e
+    JOIN catalog.workspace_export_files f ON f.export_id = e.id
+    WHERE :'provider' = 'local' AND e.status = 'ready'
+        AND f.tenant_id IS NOT DISTINCT FROM e.tenant_id
+        AND regexp_replace(f.storage_key, '[.]geolens-v1-[0-9a-f]{32}$', '')
+            = 'workspace/exports/' || e.id || '/' || f.path
+) TO STDOUT;
+\endif
 COMMIT;
 SQL
 }
 
-# Print durable or empty. A legacy archive may contain only directories
-# and disposable scratch. An unreadable archive cannot prove it was empty.
+# Print durable, empty, metadata (volume identifier only) or exports (only
+# ready packages and their identifiers). Only durable bypasses history.
+# A legacy archive may contain only directories and disposable scratch.
+# An unreadable archive cannot prove it was empty.
 verify_staging_files() {
     python3 -c '
-import gzip, os, re, sqlite3, sys, tarfile
+import gzip, io, os, re, sqlite3, sys, tarfile
 
 external = os.environ.get("STORAGE_PROVIDER") in ("s3", "azure")
 
@@ -569,16 +715,65 @@ def scratch(path):
             or re.match(r"geolens_raster_scratch_[a-z0-9_]{8}/", path)
             or re.fullmatch(r"geolens_raster_copy_[a-z0-9_]{8}(?:\.[^./]*)?(?:\.ovr)?", path))
 
-archive, inventory = sys.argv[1:]
-# A temporary on-disk index bounds memory even for a large catalog.
-db = sqlite3.connect("")
-db.execute("CREATE TABLE wanted (key BLOB PRIMARY KEY) WITHOUT ROWID")
+marker = re.compile(rf"(tenants/{uuid}/)?\.geolens-workspace-volume-v1")
+generated = re.compile(
+    rf"((tenants/{uuid}/)?workspace/exports/{uuid}/)"
+    r"(?:(?:workspace|report)\.json|objects/(?:users|groups|collections|relationships|icons)\.json"
+    rf"|objects/(?:datasets|maps|stories)/{uuid}\.json|data/{uuid}\.parquet|files/[0-9a-f]{{64}})"
+    r"\.geolens-v1-([0-9a-f]{32})"
+)
+
+archive, inventory, index = sys.argv[1:]
+# Build the snapshot index once. The daily, weekly and offsite streams
+# share it, but each needs its own independent volume evidence.
+db = sqlite3.connect(index)
+db.execute("CREATE TABLE IF NOT EXISTS expired (prefix TEXT PRIMARY KEY) WITHOUT ROWID")
+db.execute("CREATE TABLE IF NOT EXISTS current (root TEXT PRIMARY KEY, volume TEXT)")
+db.execute("CREATE TABLE IF NOT EXISTS ready (path TEXT PRIMARY KEY) WITHOUT ROWID")
+db.execute("CREATE TEMP TABLE wanted (key BLOB PRIMARY KEY) WITHOUT ROWID")
+db.execute("CREATE TEMP TABLE seen (root TEXT PRIMARY KEY, volume TEXT)")
+db.execute("CREATE TEMP TABLE required (root TEXT, volume TEXT, PRIMARY KEY(root, volume))")
 if inventory:
     with open(inventory, encoding="ascii") as keys:
-        db.executemany("INSERT OR IGNORE INTO wanted VALUES (?)",
-                       ((bytes.fromhex(line),) for line in keys))
+        for line in keys:
+            if line.startswith("expired:"):
+                db.execute("INSERT INTO expired VALUES (?)", (line.removeprefix("expired:").rstrip(),))
+            elif line != "workspace\n":
+                db.execute("INSERT OR IGNORE INTO wanted VALUES (?)", (bytes.fromhex(line),))
 
-durable = False
+def export_kind(stream, member, path, matched):
+    if not member.isfile():
+        return None
+    receipt = marker.fullmatch(path)
+    if receipt:
+        data = stream.extractfile(member).read(34) if member.size == 33 else b""
+        if not re.fullmatch(rb"[0-9a-f]{32}\n", data):
+            if inventory:
+                sys.exit("Invalid workspace volume identifier")
+            return None
+        db.execute("INSERT INTO seen VALUES (?, ?)", (receipt[1] or "", data[:-1].decode("ascii")))
+        return None if matched else "metadata"
+    match = generated.fullmatch(path)
+    if not match:
+        return None
+    volume = (match[2] or "", match[3])
+    db.execute("INSERT OR IGNORE INTO required VALUES (?, ?)", volume)
+    if inventory:
+        if matched:
+            db.execute("INSERT INTO ready VALUES (?)", (path,))
+            return "exports"
+        return None
+    # An exact key includes the volume identifier. A repeat accounts for
+    # the file, but its previous copy may still be the only one offsite.
+    if db.execute("SELECT 1 FROM ready WHERE path=?", (path,)).fetchone():
+        return "exports"
+    if db.execute(
+        "SELECT 1 FROM current JOIN expired ON prefix=? WHERE root=? AND volume=?",
+        (match[1], *volume)).fetchone():
+        return "metadata"
+    return None
+
+contents = "empty"
 if archive:
     source = sys.stdin.buffer if archive == "-" else open(archive, "rb")
     # The gzip reader limits decompressed output per read, even for zeros.
@@ -589,16 +784,40 @@ if archive:
                 if member.isfile() or member.islnk():
                     path = member.name.removeprefix("./")
                     matched = db.execute("DELETE FROM wanted WHERE key=?", (os.fsencode(path),))
-                    if matched.rowcount or not scratch(path):
-                        durable = True
+                    kind = export_kind(stream, member, path, matched.rowcount)
+                    if kind is None and (matched.rowcount or not scratch(path)):
+                        contents = "durable"
+                    elif kind == "exports" and contents != "durable":
+                        contents = "exports"
         # Consume the trailer so a truncated gzip stream fails verification.
         while data.read(65536):
             pass
 missing = db.execute("SELECT count(*) FROM wanted").fetchone()[0]
 if missing:
     sys.exit(f"Staging archive lacks {missing} referenced file(s)")
-print("durable" if durable else "empty")
-' "$1" "${2:-}"
+if db.execute("SELECT * FROM required EXCEPT SELECT * FROM seen LIMIT 1").fetchone():
+    if inventory:
+        sys.exit("Missing or mismatched workspace volume identifier")
+    contents = "durable"
+if contents != "durable" and db.execute("SELECT 1 FROM seen LIMIT 1").fetchone():
+    if inventory:
+        db.execute("INSERT INTO current SELECT * FROM seen")
+        db.commit()
+    # An expired package is disposable. A standalone receipt is a restore point.
+    if contents == "empty" and not db.execute("SELECT 1 FROM required LIMIT 1").fetchone():
+        contents = "metadata"
+if inventory and contents == "metadata":
+    # Preserve just the volume identity for a fresh restore. Scratch files
+    # can be large, and must never make an otherwise empty backup durable.
+    with tarfile.open(archive + ".tmp", "w:gz") as output:
+        for root, volume in db.execute("SELECT * FROM seen"):
+            info = tarfile.TarInfo("./" + root + ".geolens-workspace-volume-v1")
+            data = (volume + "\n").encode("ascii")
+            info.size = len(data)
+            output.addfile(info, io.BytesIO(data))
+    os.replace(archive + ".tmp", archive)
+print(contents)
+' "$1" "${2:-}" "${3:-}"
 }
 
 # Cluster globals (roles + cluster-wide grants). Writes
@@ -963,12 +1182,14 @@ prune_s3_prefix() {
         local contents
         for name in "${all_names[@]:-}"; do
             if [[ "$name" =~ ^staging-[0-9]{8}_[0-9]{6}\.tar\.gz$ ]]; then
-                if ! contents="$(aws s3 cp "s3://${S3_BUCKET}/backups/$prefix/$name" - "${aws_args[@]}" | verify_staging_files -)"; then
+                if ! contents="$(aws s3 cp "s3://${S3_BUCKET}/backups/$prefix/$name" - "${aws_args[@]}" | verify_staging_files - "" "${6:-}")"; then
                     log "ERROR: cannot verify offsite staging history at $prefix/$name"
                     return 1
                 elif [ "$contents" = empty ]; then
                     empty_history+=" $prefix/$name "
-                else
+                elif [ "$contents" = metadata ]; then
+                    marker_history+=" $prefix/$name "
+                elif [ "$contents" != exports ]; then
                     staging_required=1
                 fi
             fi

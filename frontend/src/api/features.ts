@@ -17,6 +17,8 @@ export interface GeoJSONFeature {
    * predates this field.
    */
   table_id?: string | null;
+  /** Opaque version of this row at read or write time, when supported. */
+  feature_version?: string | null;
 }
 
 /**
@@ -71,9 +73,12 @@ export async function getFeature(
   return apiFetch<GeoJSONFeature>(`/datasets/${encodeURIComponent(datasetId)}/features/${encodeURIComponent(gid)}`);
 }
 
-function featurePath(datasetId: string, gid: number, tableId?: string | null): string {
+function featurePath(datasetId: string, gid: number, tableId?: string | null, featureVersion?: string): string {
   const path = `/datasets/${encodeURIComponent(datasetId)}/features/${encodeURIComponent(gid)}`;
-  return tableId ? `${path}?table_id=${encodeURIComponent(tableId)}` : path;
+  const query = new URLSearchParams();
+  if (tableId) query.set('table_id', tableId);
+  if (featureVersion !== undefined) query.set('expected_feature_version', featureVersion);
+  return query.size ? `${path}?${query}` : path;
 }
 
 export async function updateFeature(
@@ -82,11 +87,12 @@ export async function updateFeature(
   geometry?: Geometry,
   properties?: Record<string, unknown>,
   tableId?: string | null,
+  featureVersion?: string,
 ): Promise<GeoJSONFeatureWrite> {
   const body: Record<string, unknown> = {};
   if (geometry !== undefined) body.geometry = geometry;
   if (properties !== undefined) body.properties = properties;
-  return apiFetch<GeoJSONFeatureWrite>(featurePath(datasetId, gid, tableId), {
+  return apiFetch<GeoJSONFeatureWrite>(featurePath(datasetId, gid, tableId, featureVersion), {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
@@ -96,9 +102,10 @@ export async function deleteFeature(
   datasetId: string,
   gid: number,
   tableId?: string | null,
+  featureVersion?: string,
 ): Promise<FeatureDeleteResult> {
   const version = await apiFetchHeader(
-    featurePath(datasetId, gid, tableId),
+    featurePath(datasetId, gid, tableId, featureVersion),
     TILE_CACHE_VERSION_HEADER,
     { method: 'DELETE' },
   );
@@ -122,10 +129,11 @@ export async function deleteFeatures(
   datasetId: string,
   gids: number[],
   tableId?: string | null,
+  featureVersions?: string[],
 ): Promise<FeatureBatchDeleteResult> {
   const path = `/datasets/${encodeURIComponent(datasetId)}/features/delete/`;
   return apiFetch<FeatureBatchDeleteResult>(
     tableId ? `${path}?table_id=${encodeURIComponent(tableId)}` : path,
-    { method: 'POST', body: JSON.stringify({ gids }) },
+    { method: 'POST', body: JSON.stringify({ gids, expected_feature_versions: featureVersions }) },
   );
 }

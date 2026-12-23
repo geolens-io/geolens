@@ -150,6 +150,8 @@ def _rewrite(bind, rows) -> None:
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    # PostgreSQL must reject a filtered scan before Alembic stamps a partial rewrite.
+    op.execute("SET LOCAL row_security = off")
     bind = op.get_bind()
     rows = bind.execute(
         sa.text(

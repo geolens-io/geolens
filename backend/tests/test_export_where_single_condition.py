@@ -61,7 +61,8 @@ async def keyword_dataset(test_db_session, monkeypatch, tmp_path):
     extra = ", ".join(f'"{c}" text' for c in _KEYWORD_COLUMNS)
     await test_db_session.execute(
         text(
-            f"CREATE TABLE data.{table} (gid serial PRIMARY KEY, name text, {extra}, "
+            f"CREATE TABLE data.{table} (gid serial PRIMARY KEY, name text, "
+            f"n integer, {extra}, "
             "geom geometry(Point, 4326), geom_4326 geometry(Point, 4326) "
             "GENERATED ALWAYS AS (geom) STORED)"
         )
@@ -75,7 +76,7 @@ async def keyword_dataset(test_db_session, monkeypatch, tmp_path):
     )
     await test_db_session.commit()
     admin_id = await get_user_id(test_db_session, "admin")
-    columns = [{"name": "gid", "type": "integer"}, {"name": "name", "type": "text"}]
+    columns = [{"name": "name", "type": "text"}, {"name": "n", "type": "integer"}]
     columns += [{"name": c, "type": "text"} for c in _KEYWORD_COLUMNS]
     ds = await create_dataset(
         test_db_session,

@@ -108,7 +108,7 @@ async def _shift_zero_to_360_longitudes(
         await session.execute(
             text(
                 f"SELECT ST_XMin(bb), ST_XMax(bb) FROM (SELECT ST_Extent(geom) AS bb FROM {tref}) s"
-            )
+            ).execution_options(geolens_writer_read=True)
         )
     ).first()
     if bounds is None or bounds[0] is None or bounds[1] is None:
@@ -247,7 +247,9 @@ async def clip_to_mercator_bounds(
             "WHERE gc.f_table_schema = :schema "
             "  AND gc.f_table_name = :table_name "
             "  AND gc.f_geometry_column = 'geom'"
-        ).bindparams(schema=schema, table_name=table_name)
+        )
+        .execution_options(geolens_writer_read=True)
+        .bindparams(schema=schema, table_name=table_name)
     )
     row = geom_meta.first()
     if row is None:
@@ -297,7 +299,7 @@ async def clip_to_mercator_bounds(
                 f"WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom) "
                 f"  AND ST_Intersects(geom, {envelope}) "
                 f"  AND NOT ST_CoveredBy(geom, {envelope})"
-            )
+            ).execution_options(geolens_writer_read=True)
         )
         if crossing:
             noun, verb = (

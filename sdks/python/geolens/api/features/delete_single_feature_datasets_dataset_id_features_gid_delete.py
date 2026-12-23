@@ -18,11 +18,14 @@ def _get_kwargs(
     gid: int,
     *,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["table_id"] = table_id
+
+    params["expected_feature_version"] = expected_feature_version
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -113,6 +116,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Response[Any | ProblemDetail]:
     """Delete a feature
 
@@ -129,6 +133,8 @@ def sync_detailed(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,6 +148,7 @@ def sync_detailed(
         dataset_id=dataset_id,
         gid=gid,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     )
 
     response = client.get_httpx_client().request(
@@ -157,6 +164,7 @@ def sync(
     *,
     client: AuthenticatedClient,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Any | ProblemDetail | None:
     """Delete a feature
 
@@ -173,6 +181,8 @@ def sync(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,6 +197,7 @@ def sync(
         gid=gid,
         client=client,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     ).parsed
 
 
@@ -196,6 +207,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Response[Any | ProblemDetail]:
     """Delete a feature
 
@@ -212,6 +224,8 @@ async def asyncio_detailed(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +239,7 @@ async def asyncio_detailed(
         dataset_id=dataset_id,
         gid=gid,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -238,6 +253,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Any | ProblemDetail | None:
     """Delete a feature
 
@@ -254,6 +270,8 @@ async def asyncio(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -269,5 +287,6 @@ async def asyncio(
             gid=gid,
             client=client,
             table_id=table_id,
+            expected_feature_version=expected_feature_version,
         )
     ).parsed

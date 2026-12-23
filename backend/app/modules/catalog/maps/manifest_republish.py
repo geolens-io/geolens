@@ -23,10 +23,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
 from app.core.text import normalize_nfc
-from app.modules.catalog.maps.manifest_messages import PART_KEPT, STYLING_KEPT, message
+from app.modules.catalog.maps.manifest_messages import (
+    PART_KEPT,
+    STYLING_KEPT,
+    VIEW_CLAMPED,
+    message,
+)
 from app.modules.catalog.maps.models import MapEditHistoryEvent, MapLayer
 from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.service_update import CAMERA_FIELDS
+from app.modules.catalog.maps.style_import import BUILDER_MAX_ZOOM, BUILDER_MIN_ZOOM
+from app.modules.catalog.maps.style_sanitizers import clamp_number
 
 log = structlog.get_logger()
 
@@ -316,6 +323,35 @@ async def styling_decision(
             )
         )
     return True, frozenset(kept)
+
+
+def planned_view(view, messages: list[dict]) -> dict[str, float]:
+    """Return the view to save and report any zoom or pitch adjustment."""
+    camera = {
+        "center_lng": view.center[0],
+        "center_lat": view.center[1],
+        "bearing": view.bearing,
+    }
+    changes = []
+    limits = []
+    for name, value, minimum, maximum in (
+        ("zoom", view.zoom, BUILDER_MIN_ZOOM, BUILDER_MAX_ZOOM),
+        ("pitch", view.pitch, 0, 60),
+    ):
+        camera[name] = clamp_number(value, minimum, maximum)
+        if camera[name] != value:
+            changes.append(f"{name} {camera[name]} instead of {value}")
+            limits.append(f"{name} between {minimum} and {maximum}")
+    if changes:
+        messages.append(
+            message(
+                VIEW_CLAMPED,
+                "warning",
+                f"The map uses {' and '.join(changes)}.",
+                fix=f"Set {' and '.join(limits)} in the manifest's view.",
+            )
+        )
+    return camera
 
 
 def _one_line(text: str) -> str:
