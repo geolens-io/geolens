@@ -256,6 +256,11 @@ and releases use semantic versioning.
 - On the Structure tab, tabbing through a field description without changing
   it no longer overwrites someone else’s edit. If a save fails, you can retry
   without retyping your changes.
+- The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
+  or password, and errors no longer repeat the address. Before, it sent them as
+  Basic auth, replacing a configured `GEOLENS_TOKEN`, and wrote the password to
+  its log. Remove them from the address, set `GEOLENS_API_KEY` or
+  `GEOLENS_TOKEN`, and change the password if those logs are shared or kept.
 - Changing an integer field’s timestamp format twice in quick succession
   now keeps your last choice. An earlier format change can no longer clear
   units you entered while it was saving.
