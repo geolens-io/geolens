@@ -3539,8 +3539,9 @@ database back before you run them.
    docker compose --project-directory . rm -sf migrate api worker backup
    ```
 
-3. Save separate copies of the current catalog and storage. Restoring the dump
-   discards everything written since the failed attempt.
+3. Stop any other database clients that write to the catalog, then save separate
+   copies of the current catalog and storage. Restoring the dump discards
+   everything written since the failed attempt.
 4. For the bundled database, set `dump` to the file that attempt created. Its
    log names it, as `<db>_pre_<old>_to_<new>_<timestamp>.dump`. After several
    failed attempts, use the dump from the first one that ran a migration. For
