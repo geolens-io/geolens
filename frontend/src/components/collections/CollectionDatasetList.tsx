@@ -14,6 +14,7 @@ import { getGeometryTypeLabel } from '@/i18n/labels';
 
 interface CollectionDatasetListProps {
   collectionId: string;
+  /** Set only for a viewer who can manage the collection. */
   onRemove?: (datasetId: string) => void;
 }
 
@@ -34,11 +35,13 @@ export function CollectionDatasetList({ collectionId, onRemove }: CollectionData
   }
 
   if (!data || data.total === 0) {
+    // The total covers only what this viewer may open, so only a manager is told
+    // the collection is empty.
     return (
       <EmptyState
         icon={FileX}
-        title={t('datasetList.emptyTitle')}
-        description={t('datasetList.emptyDescription')}
+        title={onRemove ? t('datasetList.emptyTitle') : t('card.noOpenable')}
+        description={onRemove && t('datasetList.emptyDescription')}
         className="py-12"
       />
     );

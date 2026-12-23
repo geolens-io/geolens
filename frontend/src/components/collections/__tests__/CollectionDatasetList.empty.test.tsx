@@ -12,9 +12,20 @@ it('does not send people to another page to add datasets to an empty collection'
     isLoading: false,
     error: null,
   } as unknown as ReturnType<typeof useCollectionDatasets>);
-  render(<CollectionDatasetList collectionId="col-1" />);
+  render(<CollectionDatasetList collectionId="col-1" onRemove={vi.fn()} />);
   expect(screen.getByText('No datasets in this collection')).toBeInTheDocument();
   expect(screen.queryByText(/management page/i)).not.toBeInTheDocument();
+});
+
+it('does not tell a viewer who cannot manage the collection that it is empty', () => {
+  vi.mocked(useCollectionDatasets).mockReturnValue({
+    data: { datasets: [], total: 0 },
+    isLoading: false,
+    error: null,
+  } as unknown as ReturnType<typeof useCollectionDatasets>);
+  render(<CollectionDatasetList collectionId="col-1" />);
+  expect(screen.getByText('No datasets you can open')).toBeInTheDocument();
+  expect(screen.queryByText('No datasets in this collection')).not.toBeInTheDocument();
 });
 
 it('names each remove button after its dataset', () => {

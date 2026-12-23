@@ -867,11 +867,11 @@
     "similarityMatch": "{{percent}}% Übereinstimmung"
   },
   "relatedRecords": {
-    "title": "Verknuepfte Datensaetze",
-    "noRecords": "Keine verknuepften Datensaetze",
-    "showingCount": "{{shown}} von {{total}} Datensaetzen",
+    "title": "Verknüpfte Datensätze",
+    "noRecords": "Keine verknüpften Datensätze",
+    "showingCount": "{{shown}} von {{total}} Datensätzen",
     "error": "Beziehungen konnten nicht geladen werden",
-    "loadError": "Verknuepfte Datensaetze konnten nicht geladen werden",
+    "loadError": "Verknüpfte Datensätze konnten nicht geladen werden",
     "broken": "Defekt",
     "brokenMessage": "Eine Verknüpfungsspalte existiert im Datensatz nicht mehr. Löschen oder erstellen Sie diese Beziehung neu."
   },
