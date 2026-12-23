@@ -516,12 +516,11 @@ def test_a_request_filter_is_parsed_once_for_each_set_of_names(parsed):
     assert canonical_where(where, ["name", "pop"]) == rendered
     assert canonical_where(rendered, ["pop", "name"]) == rendered
     assert parsed == ["pop > 1"]
-    for checked in (where, rendered):
-        with pytest.raises(ValueError, match="^Unknown column: pop$"):
-            canonical_where(checked, ["name"])
-        with pytest.raises(ValueError, match="^Unknown column: pop$"):
-            canonical_where(checked, [])
     assert canonical_where(where) == rendered
+    for checked in (where, rendered):
+        for columns in (["name"], [], ["Pop"], ["Pop", "name"]):
+            with pytest.raises(ValueError, match="^Unknown column: pop$"):
+                canonical_where(checked, columns)
 
 
 def test_wrapping_a_filter_does_not_check_it():
