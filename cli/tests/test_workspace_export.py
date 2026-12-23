@@ -336,6 +336,7 @@ def test_json_needs_yes(runner, server):
     result = _run(runner, "pkg", "--json")
 
     assert result.exit_code == 2
+    assert result.stdout == ""
     assert server.fake.seen == []
 
 
@@ -355,7 +356,7 @@ def test_start_timeout_reports_json_on_stderr(runner, server, args):
     result = runner.invoke(main.app, args)
 
     assert result.exit_code == EXIT_NETWORK
-    assert result.stdout == ""
+    assert json.loads(result.stdout)["status"] == "unreadable"
     error = json.loads(result.stderr)
     assert error["ok"] is False
     assert error["error"].startswith("Request timed out. An export may have started")
@@ -385,6 +386,13 @@ def test_a_lost_start_says_an_export_may_exist_unless_it_never_left(
 
     assert result.exit_code == code, result.output
     assert ("may have started" in json.loads(result.stderr)["error"]) == uncertain
+    if uncertain:
+        assert json.loads(result.stdout)["status"] == "unreadable"
+    else:
+        assert result.stdout == ""
+        human = _run(runner, "pkg", "--yes")
+        assert human.exit_code == EXIT_NETWORK
+        assert human.stderr == f"Error: Network error: {error.__name__}\n"
 
 
 @pytest.mark.parametrize(

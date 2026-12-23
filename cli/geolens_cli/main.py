@@ -595,22 +595,25 @@ def _fail_manifest_apply(
     *,
     printed: bool = False,
     kept: Sequence[Any] = (),
+    uncertain: bool = False,
 ) -> None:
     """Report a failure before any entry ran, as one JSON payload or an error line.
 
     ``printed`` means the message is already on stderr. ``kept`` lists uploads
-    left in place because the server may be using them.
+    left in place because the server may be using them. ``uncertain`` means it may
+    have applied entries.
     """
     if state.json_mode:
-        state.output.json(
-            {
-                "cancelled_uploads": [str(job_id) for job_id in cancelled],
-                "error": message,
-                "kept_uploads": [str(job_id) for job_id in kept],
-                "ok": False,
-                "uncancelled_uploads": [str(job_id) for job_id in failed],
-            }
-        )
+        payload = {
+            "cancelled_uploads": [str(job_id) for job_id in cancelled],
+            "error": message,
+            "kept_uploads": [str(job_id) for job_id in kept],
+            "ok": False,
+            "uncancelled_uploads": [str(job_id) for job_id in failed],
+        }
+        if uncertain:
+            payload["status"] = "unreadable"
+        state.output.json(payload)
     else:
         _warn_kept_uploads(state, kept)
         if not printed:
@@ -816,6 +819,7 @@ def apply_manifest_command(
             )
             state.output.json(
                 {
+                    **({} if dry_run else {"status": "unreadable"}),
                     "error": str(exc),
                     "guidance": _manifest_apply.build_apply_timeout_message(exc),
                     "kept_uploads": [str(job_id) for job_id in created_uploads],
@@ -853,7 +857,13 @@ def apply_manifest_command(
                 state, sdk.client, list(created_uploads)
             )
         _fail_manifest_apply(
-            state, exc.message, exc.exit_code, cancelled, failed, kept=kept_here
+            state,
+            exc.message,
+            exc.exit_code,
+            cancelled,
+            failed,
+            kept=kept_here,
+            uncertain=exc.exit_code == EXIT_SERVER and not dry_run,
         )
     except typer.Exit as exc:
         if not dry_run and request_was_sent(exc):
@@ -868,6 +878,7 @@ def apply_manifest_command(
                 [],
                 [],
                 kept=list(created_uploads),
+                uncertain=True,
             )
         if created_uploads and connect_failed(exc):
             # The server never saw the request, so the uploads are spare. One
@@ -967,6 +978,8 @@ def apply_manifest_command(
         report.update(
             ok=False, failed_stage=stage, exit_code=followup_failure, error=reason
         )
+        if followup_failure != 130:
+            report["status"] = "unreadable"
         if not state.json_mode:
             step = {
                 "wait": "job wait",
@@ -1783,7 +1796,7 @@ def publish(
                 else:
                     effective_status = outcome.status
                     reason = outcome.stopped_because
-                publish_status = effective_status
+                publish_status = effective_status or "unreadable"
                 publish_stopped_because = reason
                 if reason == "terminal" and effective_status == "failed":
                     publish_failure = (
@@ -2781,7 +2794,7 @@ def analysis_materialize(
             else:
                 effective_status = outcome.status
                 reason = outcome.stopped_because
-            materialize_status = effective_status
+            materialize_status = effective_status or "unreadable"
             materialize_stopped_because = reason
             if reason == "terminal" and effective_status == "failed":
                 materialize_failure = (

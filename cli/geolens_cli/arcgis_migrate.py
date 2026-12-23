@@ -1848,6 +1848,8 @@ def run_cli(
     try:
         return _run(fmt, opts, redact, sdk_factory, instance)
     except OutcomeUnknown as exc:
+        if fmt.json_mode:
+            fmt.json({"ok": False, "status": "unreadable", "error": exc.message})
         fmt.error(exc.message)
         raise
     except (typer.Exit, typer.BadParameter):

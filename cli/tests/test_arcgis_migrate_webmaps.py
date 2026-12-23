@@ -21,6 +21,7 @@ from geolens_cli import arcgis_migrate as migrate
 from geolens_cli import arcgis_report
 from geolens_cli import arcgis_migrate_webmaps as webmaps
 from geolens_cli.arcgis_migrate_session import StopRun
+from geolens_cli.main import app
 from geolens_cli.arcgis_migrate_state import ItemState
 from geolens_cli.arcgis_portal import PortalClient
 from geolens_cli.arcgis_migrate_webmaps import _translatable, match_datasets
@@ -205,14 +206,43 @@ def test_an_import_without_a_readable_reply_says_a_rerun_makes_a_second_map(
 
     geolens.routes[IMPORT] = answer
 
-    result, _ = _run(runner, plan_file)
+    result, payload = _run(runner, plan_file)
 
     assert result.exit_code == code, result.output
+    assert payload["status"] == "unreadable"
     message = " ".join(result.stderr.split())
     assert message.count(f"Web map {B1} may have been imported as a new map") == 1
     assert "delete it before running again" in message
     assert "reply-marker" not in result.output
     assert f"Web map {B1} may have been" in _state(plan_file)["items"][B1]["error"]
+
+
+@pytest.mark.parametrize("json_mode", [True, False], ids=["json", "text"])
+def test_a_refused_connection_on_an_import_says_nothing_may_exist(
+    runner, plan_file, geolens, json_mode
+):
+    _services(geolens)
+
+    def refuse_the_create(request):
+        if request.json().get("dry_run"):
+            return 201, _response()
+        raise httpx.ConnectError("refused")
+
+    geolens.routes[IMPORT] = refuse_the_create
+    flags = ["--json"] if json_mode else []
+    result = runner.invoke(
+        app,
+        [
+            *flags,
+            *("arcgis", "migrate", str(plan_file), "--only", B1),
+            *("--token", secrets.token_urlsafe(16)),
+        ],
+    )
+
+    assert result.exit_code == 4, result.output
+    assert not _sent(geolens)[-1].json().get("dry_run")
+    assert "may have" not in result.output
+    assert "unreadable" not in result.output
 
 
 @pytest.mark.parametrize(("status", "code"), [(201, 4), (504, 1)])

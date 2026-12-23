@@ -309,11 +309,16 @@ and releases use semantic versioning.
   `replace`, `apply`, `analysis materialize`, `workspace export`, `arcgis
   migrate` and `admin users import`). The error then gives the known IDs and
   says to check before retrying. When no reply arrives at all, such a request
-  still exits 4, now with the same IDs and advice. So does a 5xx from GeoLens
-  that answers a `publish`, `refresh`, `replace` or `analysis materialize`
-  request, with exit 5. A command that waits for its work keeps the job, run,
+  still exits 4, now with the same IDs and advice. A 5xx from GeoLens to a
+  `publish`, `refresh`, `replace` or `analysis materialize` request gives them
+  too, with exit 5. A command that waits for its work keeps the job, run,
   dataset or export ID when a status read fails: exit 5 for an unreadable
   reply, 3 for a 401 or 403 and 4 for a network error.
+- With `--json`, `publish`, `replace`, `refresh`, `analysis materialize`,
+  `workspace export`, `arcgis migrate` and `apply` have `"status":
+  "unreadable"` when a lost or unreadable reply leaves open whether work
+  started. A refused connection also exits 4 but doesn't set it, so scripts
+  should check it before retrying.
 - `geolens admin users import` names a user who may have been created when it
   stops, and says how to set a new password. The JSON report has the username
   under `unconfirmed`.

@@ -1369,7 +1369,7 @@ def test_a_lost_fan_out_answer_does_not_upload_the_file_again(
     _lose_the_fan_out_answer(files, accepted=True)
     plan_file = _plan(tmp_path)
     result, _ = _migrate(runner, plan_file, "--only", D3)
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     assert _state(plan_file)["items"][D3]["fan_out"]["layers"] == ["Roads", "Parcels"]
 
     result, _ = _migrate(runner, plan_file, "--only", D3)
@@ -1388,7 +1388,7 @@ def test_a_fan_out_the_server_never_accepted_is_sent_again_without_a_new_upload(
     _lose_the_fan_out_answer(files, accepted=False)
     plan_file = _plan(tmp_path)
     result, _ = _migrate(runner, plan_file, "--only", D3)
-    assert result.exit_code == 1
+    assert result.exit_code == 5
 
     files.fan_out = real
     result, _ = _migrate(runner, plan_file, "--only", D3)
@@ -1463,7 +1463,7 @@ def test_a_fan_out_whose_upload_job_ended_without_children_is_uploaded_afresh(
     _lose_the_fan_out_answer(files, accepted=False)
     plan_file = _plan(tmp_path)
     result, _ = _migrate(runner, plan_file, "--only", D3)
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     [parent] = [
         s.url.rsplit("/", 1)[-1] for s in geolens.seen if "/commit-fan-out/" in s.url
     ][:1]
@@ -1618,7 +1618,7 @@ def test_a_fan_out_still_inside_its_grace_is_not_uploaded_again(
     _lose_the_fan_out_answer(files, accepted=False)
     plan_file = _plan(tmp_path)
     result, _ = _migrate(runner, plan_file, "--only", D3)
-    assert result.exit_code == 1
+    assert result.exit_code == 5
     [parent] = [
         s.url.rsplit("/", 1)[-1] for s in geolens.seen if "/commit-fan-out/" in s.url
     ][:1]
@@ -1917,7 +1917,9 @@ def _interrupt(kind: str, files: FakeFiles, plan_file: Path, runner) -> None:
         return (502, _problem(502, "gateway lost the answer"))
 
     setattr(files, name, lost)
-    assert _migrate(runner, plan_file, "--only", D3)[0].exit_code == 1
+    # Only the preview starts nothing, so it fails the item and not the run.
+    code = 1 if name == "preview" else 5
+    assert _migrate(runner, plan_file, "--only", D3)[0].exit_code == code
     setattr(files, name, real)
 
 

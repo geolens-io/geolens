@@ -461,6 +461,7 @@ def test_a_failed_job_read_keeps_the_job_id(
         report = json.loads(result.stdout)
         assert report["job_id"] == JOB
         assert report["dataset_id"] is None
+        assert report["status"] == "unreadable"
         assert report["stopped_because"] == reason
     else:
         assert JOB in result.stderr
@@ -538,6 +539,7 @@ def test_apply_reports_a_wait_error_when_history_cannot_be_read(
         assert report["ok"] is False
         assert report["failed_stage"] == "wait"
         assert report["exit_code"] == exit_code
+        assert report["status"] == "unreadable"
         assert "final_status" not in report["results"][0]
 
 
@@ -639,12 +641,47 @@ def test_apply_says_what_a_lost_reply_may_have_done(
     assert result.exit_code == (exit_code or EXIT_NETWORK), result.output
     assert ("before retrying" in result.output) == (exit_code is not None)
     if json_mode and exit_code is not None:
-        assert "before retrying" in json.loads(result.stdout)["error"]
+        report = json.loads(result.stdout)
+        assert report["status"] == "unreadable"
+        assert "before retrying" in report["error"]
 
     dry = runner.invoke(app, [*flags, "apply", "--dry-run", str(MANIFEST)])
 
     assert dry.exit_code == EXIT_NETWORK, dry.output
     assert "before retrying" not in dry.output
+
+
+def test_a_dry_run_apply_that_times_out_has_no_uncertain_status(runner, server):
+    server.routes[APPLY] = lost(httpx.ReadTimeout)
+
+    result = runner.invoke(app, ["--json", "apply", "--dry-run", str(MANIFEST)])
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "status" not in json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout])
+@pytest.mark.parametrize("command", [*STARTS, "apply"])
+def test_a_refused_connection_is_told_apart_from_a_lost_reply(
+    runner, server, commands, command, error, json_mode
+):
+    """Both exit 4, but only the lost reply may have started work."""
+    route = APPLY if command == "apply" else STARTS[command][0]
+    args = commands.get(command) or ["apply", str(MANIFEST)]
+    args = ["--json", *args] if json_mode else args
+
+    server.routes[route] = lost(error)
+    refused = runner.invoke(app, args)
+    server.routes[route] = lost(httpx.ReadTimeout)
+    unanswered = runner.invoke(app, args)
+
+    assert (refused.exit_code, unanswered.exit_code) == (EXIT_NETWORK, EXIT_NETWORK)
+    assert "retrying" not in refused.output
+    assert "may have" not in refused.output
+    assert "unreadable" not in refused.output
+    if json_mode:
+        assert json.loads(unanswered.stdout)["status"] == "unreadable"
 
 
 # Requests the migration and user import send

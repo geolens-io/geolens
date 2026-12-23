@@ -98,6 +98,10 @@ class Stop(Exception):
         self.code = code
 
 
+class MayHaveStarted(Stop):
+    """An export may be running, but no readable reply says so."""
+
+
 class Gone(Stop):
     """The server no longer has all the files for this export."""
 
@@ -926,17 +930,18 @@ def _post(server: Server, request: Request, *, dry_run: bool = False) -> dict[st
             advice=None if dry_run else _MAY_HAVE_STARTED,
         )
     except Stop as stop:
-        if dry_run or stop.code != EXIT_SERVER or _MAY_HAVE_STARTED in str(stop):
-            raise
-        raise Stop(
-            EXIT_SERVER, f"{str(stop).rstrip('.')}. {_MAY_HAVE_STARTED}"
-        ) from None
+        message = str(stop)
+        if _MAY_HAVE_STARTED not in message:
+            if dry_run or stop.code != EXIT_SERVER:
+                raise
+            message = f"{message.rstrip('.')}. {_MAY_HAVE_STARTED}"
+        raise MayHaveStarted(stop.code, message) from None
     if dry_run and response.status_code == 200:
         return _object(response) or {}
     if 200 <= response.status_code < 300:
         started = _object(response)
         if started is None or not isinstance(started.get("id"), str):
-            raise _unreadable(_MAY_HAVE_STARTED)
+            raise MayHaveStarted(EXIT_SERVER, str(_unreadable(_MAY_HAVE_STARTED)))
         return started
     detail = _detail(response)
     if response.status_code == 404:
@@ -1298,7 +1303,9 @@ def run_export(
             _save(partial, instance, request, export_id, restart=True)
             raise
         except Stop as stop:
-            if stop.code not in (EXIT_AUTH, EXIT_SERVER):
+            if stop.code not in (EXIT_AUTH, EXIT_SERVER) or isinstance(
+                stop, MayHaveStarted
+            ):
                 raise
             raise Stop(stop.code, follow(str(stop))) from None
         except KeyboardInterrupt:
@@ -1402,6 +1409,8 @@ def export_command(
         out.error(f"Couldn't write the workspace package: {clean(exc)}")
         raise typer.Exit(EXIT_GENERIC) from None
     except Stop as stop:
+        if out.json_mode and isinstance(stop, MayHaveStarted):
+            out.json({"ok": False, "status": "unreadable", "error": str(stop)})
         out.error(str(stop))
         raise typer.Exit(stop.code) from None
     except KeyboardInterrupt:
