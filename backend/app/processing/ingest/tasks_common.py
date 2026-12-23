@@ -223,12 +223,13 @@ task_app = App(
         "app.processing.ingest.tasks_reupload",
         "app.processing.embeddings.tasks",
         "app.processing.analysis.tasks",
-        # The embedding backfill, dataset retention and image sweeps.
-        # They live under modules/admin/: processing/ may not import the
-        # audit or catalog code they run. This list is how the worker finds them.
+        # The embedding backfill, dataset retention, image sweeps and
+        # workspace export. They live under modules/: processing/ may not
+        # import the audit or catalog code they run. This list is how the worker finds them.
         "app.modules.admin.backfill_jobs",
         "app.modules.admin.retention_jobs",
         "app.modules.admin.story_asset_jobs",
+        "app.modules.workspace.export_jobs",
     ],
 )
 

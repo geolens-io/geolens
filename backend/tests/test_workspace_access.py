@@ -10,6 +10,7 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.config import settings
 from app.core.dependencies import get_db
@@ -17,7 +18,11 @@ from app.core.identity import Identity
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.modules.auth.dependencies import require_permission
 from app.modules.auth.models import ApiKey, User
-from app.modules.workspace.access import single_tenant_only, workspace_administrator
+from app.modules.workspace.access import (
+    single_tenant_only,
+    transfer_roles,
+    workspace_administrator,
+)
 from tests import conftest
 from tests.factories import create_dataset, create_user, get_user_id
 
@@ -89,6 +94,30 @@ async def _both(workspace: AsyncClient, **kwargs) -> tuple[int, int]:
         (await workspace.get(_PATH, **kwargs)).status_code,
         (await workspace.post(_PATH, **kwargs)).status_code,
     )
+
+
+@pytest.mark.parametrize(
+    ("active", "status"),
+    [(False, "active"), (True, "pending"), (True, "suspended"), (True, "deactivated")],
+)
+async def test_transfer_roles_rechecks_activity_and_approval(
+    workspace, test_db_session, monkeypatch, active, status
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    roles = await transfer_roles(test_db_session, admin_id, None)
+    assert roles and "admin" in roles
+
+    # The users table keeps these fields in sync. Vary them independently
+    # on the refreshed identity without writing an inconsistent row.
+    refresh = test_db_session.refresh
+
+    async def refresh_account(user):
+        await refresh(user)
+        set_committed_value(user, "is_active", active)
+        set_committed_value(user, "status", status)
+
+    monkeypatch.setattr(test_db_session, "refresh", refresh_account)
+    assert await transfer_roles(test_db_session, admin_id, None) is None
 
 
 async def test_an_administrators_session_passes(

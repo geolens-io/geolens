@@ -65,6 +65,15 @@ If an earlier build marked migration 0114 complete,
 [check row retention](#review-paused-row-retention) before running or
 retrying the upgrade.
 
+Before upgrading, move any operator files, such as manifest sources, out of
+`workspace/exports/<uuid>/` and `tenants/<id>/workspace/exports/<uuid>/`.
+GeoLens reserves these paths for workspace exports. Cleanup of a failed,
+cancelled or refused export can delete the entire directory, including your
+files. When the live catalog identifies the export and tenant, [local
+backups](RUNBOOK.md#what-each-backup-cycle-captures) skip files with generated
+names such as `workspace.json` unless the dump lists them as part of a ready
+export.
+
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
 `backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
@@ -1070,9 +1079,8 @@ that ended up inside the value. Then run `docker compose up -d frontend`.
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
 Migrations move forward only, and `alembic downgrade` is **not** a supported
-rollback. An upgrade of an external database took no dump, and the script said
-so: in place of step 3, stop anything else that writes to that database and
-restore the backup you took before the upgrade, then carry on with step 4.
+rollback. For an external database, the upgrade script takes no dump.
+Use your own pre-upgrade backup in step 3.
 
 Confirm the migration has stopped before removing containers or restoring
 data. Use the same [staged helpers](#stage-the-upgrade-helpers) as the upgrade.
@@ -1096,26 +1104,34 @@ unset GEOLENS_VERSION
 unset COMPOSE_FILE  # use the complete file list in .env
 
 # 2. Remove the new release's migrate, api, worker and backup containers.
-#    restore.sh restarts api and worker, which starts any of them it finds
-#    (migrate through depends_on), and they would migrate the restored data
-#    forward. A scheduled backup during the restore would dump the upgraded
-#    database as the newest backup.
+#    Starting these containers could migrate the restored data forward
+#    again or take a backup before the files match the database.
 docker compose --project-directory . rm -sf migrate api worker backup
 ```
+
+Stop any remaining writers. Save separate copies of the current catalog
+and storage before restoring.
 
 For step 3 on a bundled database, set `dump` to the original filename after
 `dump=` in `rollback.txt` and run the staged restore helper.
 
 ```bash
-"${helpers:?}/restore.sh" "backups/pre-upgrade/${dump:?}"
+"${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
 ```
 
-For an external database, restore your own backup instead. Only after the
-restore succeeds, bring the previous version up in step 4.
+For an external database, restore your own backup instead.
+
+For step 4, wait for the restore to succeed, then
+[reconcile storage with the restored catalog](RUNBOOK.md#reconcile-storage-after-restore-or-rollback).
+Start the previous version with backups disabled.
 
 ```bash
-docker compose --project-directory . up -d
+docker compose --project-directory . up -d --scale backup=0
 ```
+
+The backup service takes a dump on startup. After the
+[application checks](RUNBOOK.md#close-the-upgrade) pass, resume backups
+with `docker compose --project-directory . up -d backup` if previously enabled.
 
 If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `scripts/upgrade.sh`
 reads the release the running api image reports and prints it in step 1. When it

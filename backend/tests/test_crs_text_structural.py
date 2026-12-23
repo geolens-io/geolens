@@ -107,6 +107,10 @@ RASTERIO_SITES: dict[tuple[str, str], tuple[int, str]] = {
     (COG, "_wgs84_bbox"): (3, "transforms the CRS of a WGS84_BBOX_CALLERS caller"),
     (QUICKLOOK, "generate_quicklook"): (4, _CHILD),
     (VRT, "gdal_safe_open_env"): (2, _CHILD),
+    ("modules/workspace/export_tables.py", "_projjson"): (
+        4,
+        "from_epsg on a validated integer code, which reads only the PROJ database",
+    ),
 }
 _FROM_EPSG = f"{_CRS_CLASS}.from_epsg"
 # RASTERIO_SITES outside the child -> the rasterio names it uses, by count, so
@@ -135,6 +139,12 @@ RASTERIO_NAMES: dict[tuple[str, str], dict[str, int]] = {
         "rasterio.warp": 1,
         "rasterio.warp.transform": 1,
         "rasterio.warp.transform_bounds": 1,
+    },
+    ("modules/workspace/export_tables.py", "_projjson"): {
+        "rasterio.crs": 1,
+        "rasterio.errors": 1,
+        _FROM_EPSG: 1,
+        "rasterio.errors.CRSError": 1,
     },
 }
 

@@ -103,6 +103,11 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Before upgrading, move your files out of the [directories reserved for
+  workspace exports](UPGRADING.md#upgrade). Cleanup can delete them, and
+  local backups can skip files whose names match generated export files.
+  During [rollback](UPGRADING.md#rollback), keep writers and backups stopped
+  until you reconcile storage with the restored catalog.
 - Saving or importing a rate limit, the OGC page size or the upload size limit
   now refuses `true`, `false` and fractions such as `50.5`. Before, they were
   turned into whole numbers. Values already saved keep working.
@@ -255,7 +260,9 @@ and releases use semantic versioning.
   downloads from earlier edits, even when the same version numbers recur.
   For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage),
   use `--keep-stopped` to keep workers from processing pending deletions
-  before you restore the files.
+  before you restore the files. The extraction command now checks that
+  `upload_staging` is empty so files from a later backup cannot mix with
+  the restored data.
 - The worker retries storage cleanup if a dataset deletion commits and the
   API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup
