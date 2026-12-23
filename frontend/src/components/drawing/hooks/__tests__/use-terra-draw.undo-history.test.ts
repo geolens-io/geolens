@@ -24,7 +24,7 @@ class FakeTerraDraw {
   start = vi.fn();
   stop = vi.fn();
   getSnapshot = vi.fn(() => [{ properties: { mode: 'point' } }] as unknown[]);
-  getSnapshotFeature = vi.fn((id: string | number) => ({
+  getSnapshotFeature = vi.fn((id: string | number): GeoJSON.Feature => ({
     type: 'Feature',
     id,
     properties: { mode: 'point' },
@@ -94,6 +94,62 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
     }
     expect(undoCount).toBeLessThanOrEqual(49);
     expect(undoCount).toBeGreaterThan(0);
+  });
+
+  it.each<[string, number[][], number[][]]>([
+    ['dragCoordinate', [[0, 0], [1, 1], [2, 2]], [[0, 0], [1, 2], [2, 2]]],
+    ['insertMidpoint', [[0, 0], [2, 2]], [[0, 0], [1, 1], [2, 2]]],
+    ['deleteCoordinate', [[0, 0], [1, 1], [2, 2]], [[0, 0], [2, 2]]],
+  ])('reports a vertex edit on %s', (action, before, after) => {
+    const map = fakeMap();
+    const onEditFinish = vi.fn();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), onEditFinish));
+    const td = lastInstance!;
+    const line = {
+      ...td.getSnapshotFeature('line'),
+      geometry: { type: 'LineString', coordinates: before },
+      properties: { mode: 'linestring' },
+    };
+    const edited: GeoJSON.Feature = { ...line, geometry: { type: 'LineString', coordinates: after } };
+    td.getSnapshot.mockReturnValue([line]);
+    act(() => result.current.selectFeature('line'));
+    td.getSnapshotFeature.mockReturnValue(edited);
+    act(() => td.emit('finish', 'line', { action, mode: 'select' }));
+    expect(onEditFinish).toHaveBeenCalledWith('line', edited);
+  });
+
+  it('recognizes the original coordinates after a return drag and recomputes changes on Undo', () => {
+    const map = fakeMap();
+    const onEditFinish = vi.fn();
+    const onBaseline = vi.fn();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), onEditFinish, onBaseline));
+    const td = lastInstance!;
+    const point = td.getSnapshotFeature('point');
+    td.getSnapshot.mockReturnValue([point]);
+    act(() => result.current.selectFeature('point'));
+
+    const drag = (coordinates: number[]) => {
+      const feature: GeoJSON.Feature = { ...point, geometry: { type: 'Point', coordinates } };
+      td.getSnapshot.mockReturnValue([feature]);
+      td.getSnapshotFeature.mockReturnValue(feature);
+      act(() => {
+        td.emit('change');
+        td.emit('finish', 'point', { action: 'dragFeature', mode: 'select' });
+      });
+    };
+    drag([1, 1]);
+    expect(onEditFinish).toHaveBeenCalledTimes(1);
+    drag([0, 0]);
+    expect(onBaseline).toHaveBeenCalledTimes(1);
+    expect(onEditFinish).toHaveBeenCalledTimes(1);
+    drag([2, 2]);
+    act(() => result.current.undo());
+    expect(onBaseline).toHaveBeenCalledTimes(2);
+    expect(result.current.canUndo).toBe(true);
+    act(() => result.current.undo());
+    expect(onEditFinish).toHaveBeenCalledTimes(3);
+    act(() => result.current.undo());
+    expect(onBaseline).toHaveBeenCalledTimes(3);
   });
 
   // A drag/vertex edit only marks the edit dirty

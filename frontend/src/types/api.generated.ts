@@ -711,6 +711,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/workspace/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate or start a workspace export
+         * @description Start an export of the chosen datasets, maps and stories, or of the
+         *     whole workspace when ``selection`` is left out. ``dry_run`` answers with
+         *     the estimate alone and starts nothing. The optional JSON body may be
+         *     up to 1 MiB. An empty body requests a full export with originals.
+         *
+         *     All workspace operations require an administrator with
+         *     ``transfer_workspace``. API keys must have full scope and be sent in
+         *     ``X-Api-Key``.
+         */
+        post: operations["start_export_admin_workspace_exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/workspace/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the status of a workspace export
+         * @description Status, the job's progress, the report, and how many files there are.
+         *     ``workspace.json`` is the last file, at ``manifest_position``, and its
+         *     SHA-256 is ``package_id``.
+         */
+        get: operations["get_export_admin_workspace_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a workspace export or delete its files
+         * @description Cancel a queued or running export, or delete a finished one's files.
+         *     The export's row stays, so its status and report remain readable.
+         */
+        delete: operations["delete_export_admin_workspace_exports__export_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/workspace/exports/{export_id}/files/{position}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a file from a workspace export
+         * @description One file of a ready export, by its position in ``workspace.json``'s
+         *     ``files``. Only the administrator who asked for the export may download
+         *     it. The approval rule is asked before every request, ranges included.
+         *     Complete files and byte ranges use ``application/octet-stream``, including
+         *     JSON files. The ETag is the file's SHA-256. Use ``Range`` and ``If-Range``
+         *     to resume a download.
+         */
+        get: operations["download_file_admin_workspace_exports__export_id__files__position__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/availability/": {
         parameters: {
             query?: never;
@@ -2689,12 +2768,16 @@ export interface paths {
          * Delete several features
          * @description Delete up to 1,000 features by gid in one transaction (hard delete).
          *
-         *     Either every listed feature is deleted or none is. If any gid does not
-         *     exist, the request is refused with 404, `detail.code` `feature_not_found`
-         *     and the missing ids in `detail.gids`. Otherwise, if any gid names more
-         *     than one row, as a view's can, nothing is deleted and the request is
-         *     refused with 409, `detail.code` `feature_ids_repeat` and those ids in
-         *     `detail.gids`. A gid listed twice is deleted once.
+         *     Either every listed feature is deleted or none is. Send
+         *     `expected_feature_versions` with distinct gids to refuse the whole batch
+         *     with 409 and code `feature_changed` if a row changed, disappeared or no
+         *     longer has a unique gid.
+         *
+         *     Without versions, a repeated gid in the request is deleted once. A missing
+         *     gid returns 404 with `detail.code` `feature_not_found` and the missing ids
+         *     in `detail.gids`. Otherwise a gid matching several rows returns 409 with
+         *     `detail.code` `feature_ids_repeat` and those ids in `detail.gids`.
+         *
          *     Takes the checks and the `table_id` a single delete takes, and writes one
          *     `feature.bulk_delete` audit entry.
          */
@@ -3836,8 +3919,8 @@ export interface paths {
          * Upload a file for staging
          * @description Upload a geospatial file for staging.
          *
-         *     Validates the file extension, creates an ingest job, and saves the file
-         *     to staging. Does NOT auto-queue ingestion -- use preview then commit.
+         *     Preview and commit to import a new dataset. If the upload receives byte
+         *     credit for replacing a raster, only its manifest entry can claim it.
          */
         post: operations["upload_file_ingest_upload_post"];
         delete?: never;
@@ -7930,6 +8013,11 @@ export interface components {
             /** Is Nullable */
             is_nullable?: boolean | null;
             /**
+             * Attribute Version
+             * @description Opaque version for conditional edits and resets. Null for removed fields.
+             */
+            attribute_version?: string | null;
+            /**
              * Is Current
              * @description False if column was removed in a later version
              */
@@ -9308,7 +9396,7 @@ export interface components {
         };
         /**
          * ColumnReferencesResponse
-         * @description How many saved maps reference a column in their layer config.
+         * @description A preview of the column and the saved maps that reference it.
          */
         ColumnReferencesResponse: {
             /**
@@ -9316,6 +9404,11 @@ export interface components {
              * @description Distinct saved maps whose styles/filters/labels/popups reference this column
              */
             map_count: number;
+            /**
+             * Column Version
+             * @description Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.
+             */
+            column_version?: string | null;
         };
         /** ColumnStatsResponse */
         ColumnStatsResponse: {
@@ -10675,8 +10768,6 @@ export interface components {
             tile_columns?: string[] | null;
             /** @description How long rows are kept; null keeps every row. */
             retention?: components["schemas"]["DatasetRetention"] | null;
-            /** @description Inactive setting awaiting owner or admin review. */
-            paused_retention?: components["schemas"]["DatasetRetention"] | null;
             /**
              * Original Srid
              * @description EPSG SRID of the uploaded source file
@@ -10860,11 +10951,6 @@ export interface components {
              */
             language?: string | null;
             /**
-             * Links
-             * @description Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
-             */
-            links?: components["schemas"]["OGCLink"][] | null;
-            /**
              * Metadata Warnings
              * @description Advisory warnings produced by a metadata update — e.g. a visibility or status change exposing keywords inherited from an analysis source the new audience cannot open. Only ever set on the PATCH response; the change has already applied.
              */
@@ -10881,6 +10967,13 @@ export interface components {
              * @description The sharing groups the dataset is shared with, by name. Set on the detail endpoint for the owner and admins only; null elsewhere.
              */
             groups?: components["schemas"]["GroupRef"][] | null;
+            /** @description Inactive setting awaiting owner or admin review. */
+            paused_retention?: components["schemas"]["DatasetRetention"] | null;
+            /**
+             * Links
+             * @description Where the data is: `enclosure` for each bulk download, `items` for its features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail endpoint only.
+             */
+            links?: components["schemas"]["OGCLink"][] | null;
         };
         /**
          * DatasetRetention
@@ -10898,8 +10991,6 @@ export interface components {
         /** DatasetRetentionResponse */
         DatasetRetentionResponse: {
             retention: components["schemas"]["DatasetRetention"] | null;
-            /** Binding Token */
-            binding_token?: string | null;
             /**
              * Rows Past Cutoff
              * @description On a dry run, rows currently older than the cutoff, 0 when off. Hourly runs delete them in batches, so a large backlog can take several runs. Null on a save, which does not count them.
@@ -10910,6 +11001,8 @@ export interface components {
              * @description Rows older than this UTC instant are past retention; for a date column it is UTC midnight of the cutoff date. Null when off.
              */
             cutoff?: string | null;
+            /** Binding Token */
+            binding_token?: string | null;
         };
         /**
          * DatasetRetentionUpdate
@@ -10960,6 +11053,11 @@ export interface components {
              * @description Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.
              */
             table_id?: string | null;
+            /**
+             * Feature Versions
+             * @description With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.
+             */
+            feature_versions?: (string | null)[] | null;
         };
         /** DatasetVersionListResponse */
         DatasetVersionListResponse: {
@@ -11724,6 +11822,11 @@ export interface components {
              * @description Ids of the features to delete, at most 1000. If any does not exist, none is deleted.
              */
             gids: number[];
+            /**
+             * Expected Feature Versions
+             * @description One feature version per gid, in the same order. A mismatch refuses the entire delete.
+             */
+            expected_feature_versions?: string[] | null;
         };
         /**
          * FeatureBatchDeleted
@@ -15079,11 +15182,6 @@ export interface components {
              */
             description?: string | null;
             /**
-             * License
-             * @description The dataset's license, as its catalog record gives it.
-             */
-            license?: string | null;
-            /**
              * Extent
              * @description Spatial and temporal extent (OGC API Features extent object).
              */
@@ -15109,6 +15207,11 @@ export interface components {
              * @description Collection navigation links (self, items, queryables, etc.).
              */
             links: components["schemas"]["OGCLink"][];
+            /**
+             * License
+             * @description The dataset's license, as its catalog record gives it.
+             */
+            license?: string | null;
         };
         /**
          * OGCCollectionMetadataResponse
@@ -15358,11 +15461,6 @@ export interface components {
              */
             source_health: string;
             /**
-             * Attention Reasons
-             * @description Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
-             */
-            attention_reasons?: ("source_missing" | "source_inaccessible" | "source_overdue" | "refresh_failed" | "refresh_blocked")[] | null;
-            /**
              * Last Checked At
              * @description Last time GeoLens contacted the origin, whether the attempt succeeded or failed.
              */
@@ -15421,6 +15519,11 @@ export interface components {
             ] | null;
             /** Raster:Bands */
             "raster:bands"?: components["schemas"]["OGCRasterBand"][] | null;
+            /**
+             * Attention Reasons
+             * @description Why the dataset needs attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
+             */
+            attention_reasons?: ("source_missing" | "source_inaccessible" | "source_overdue" | "refresh_failed" | "refresh_blocked")[] | null;
         };
         /**
          * OGCRecordResponse
@@ -16435,6 +16538,33 @@ export interface components {
              * @description New column name (lowercase identifier).
              */
             new_name: string;
+        };
+        /** ReportEntry */
+        ReportEntry: {
+            /** Kind */
+            kind: string;
+            /** Id */
+            id: string | null;
+            /** Name */
+            name: string;
+            /** Field */
+            field: string | null;
+            /** Code */
+            code: string;
+            /** Count */
+            count: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ReportObject
+         * @description ``report.json``: what the export left out or changed, and why.
+         */
+        ReportObject: {
+            /** Entries */
+            entries: components["schemas"]["ReportEntry"][];
+        } & {
+            [key: string]: unknown;
         };
         /** ResendVerificationRequest */
         ResendVerificationRequest: {
@@ -19802,6 +19932,136 @@ export interface components {
             active_generation?: components["schemas"]["VrtActiveGeneration"] | null;
             /** Source Health */
             source_health: components["schemas"]["VrtSourceHealth"][];
+        };
+        /** WorkspaceExportCounts */
+        WorkspaceExportCounts: {
+            /** Datasets */
+            datasets: number;
+            /** Maps */
+            maps: number;
+            /** Stories */
+            stories: number;
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Owned By Others */
+            owned_by_others: number;
+            /** Private To Others */
+            private_to_others: number;
+        };
+        /** WorkspaceExportError */
+        WorkspaceExportError: {
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+        };
+        /** WorkspaceExportEstimate */
+        WorkspaceExportEstimate: {
+            estimate: components["schemas"]["WorkspaceExportCounts"];
+        };
+        /** WorkspaceExportJob */
+        WorkspaceExportJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Progress */
+            progress: number | null;
+            /** Current Step */
+            current_step: string | null;
+        };
+        /** WorkspaceExportRefusal */
+        WorkspaceExportRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Retry At */
+            retry_at: string | null;
+        };
+        /** WorkspaceExportResult */
+        WorkspaceExportResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "ready" | "failed" | "cancelled" | "refused" | "expired";
+        };
+        /** WorkspaceExportStarted */
+        WorkspaceExportStarted: {
+            estimate: components["schemas"]["WorkspaceExportCounts"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "queued";
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /** WorkspaceExportStatus */
+        WorkspaceExportStatus: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "ready" | "failed" | "cancelled" | "refused" | "expired";
+            /** Requested By */
+            requested_by: string | null;
+            /** Selection */
+            selection: string[] | null;
+            /** Include Originals */
+            include_originals: boolean;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Failed At */
+            failed_at: string | null;
+            /**
+             * Downloaded At
+             * @description Time the server first accepted a file or byte range (HTTP 200 or 206). Recorded before sending bytes, even if delivery later fails.
+             */
+            downloaded_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            job: components["schemas"]["WorkspaceExportJob"] | null;
+            error: components["schemas"]["WorkspaceExportError"] | null;
+            refusal: components["schemas"]["WorkspaceExportRefusal"] | null;
+            report: components["schemas"]["ReportObject"] | null;
+            /** Files */
+            files: number;
+            /** Manifest Position */
+            manifest_position: number | null;
+            /** Package Id */
+            package_id: string | null;
         };
         /**
          * ZmDroppedDetail
@@ -23577,6 +23837,536 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    start_export_admin_workspace_exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Selection */
+                    selection?: string[] | null;
+                    /**
+                     * Include Originals
+                     * @default true
+                     */
+                    include_originals?: boolean;
+                    /**
+                     * Dry Run
+                     * @default false
+                     */
+                    dry_run?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Dry run estimate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportEstimate"];
+                };
+            };
+            /** @description Export queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportStarted"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time. */
+            403: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description An export is queued or running (detail.code is workspace_export_active). When known, detail.export_id identifies that export. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The request body exceeds 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invalid body (detail.code is workspace_body_invalid) or unknown selection (workspace_selection_unknown). For an unknown selection, detail.ids lists the missing IDs. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The database or job queue is unavailable. A queue failure sets detail.code to queue_unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    get_export_admin_workspace_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportStatus"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    delete_export_admin_workspace_exports__export_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportResult"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Cancellation failed. See detail.status for the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Storage could not delete all the files. Retry the request. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    download_file_admin_workspace_exports__export_id__files__position__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+                "If-Range"?: string;
+                "If-Match"?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                export_id: string;
+                position: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete file */
+            200: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    "Content-Length"?: number;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Requested byte range */
+            206: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    "Content-Length"?: number;
+                    /** @example bytes 0-9/20 */
+                    "Content-Range"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description If-None-Match matches the current file. */
+            304: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time. */
+            403: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The export is not ready. See detail.status for its state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Run the export again. The export expired (detail.code is workspace_export_expired) or a file or its download metadata is missing (workspace_file_gone). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Precondition failed — the caller's If-Match no longer matches the current representation */
+            412: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invalid or unsatisfiable byte range. */
+            416: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    /** @example bytes *\/20 */
+                    "Content-Range"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Storage could not read the file. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31221,7 +32011,10 @@ export interface operations {
     };
     update_attribute_endpoint_datasets__dataset_id__attributes__attribute_id___patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version. */
+                expected_attribute_version?: string | null;
+            };
             header?: never;
             path: {
                 dataset_id: string;
@@ -31331,7 +32124,10 @@ export interface operations {
     };
     reset_attribute_endpoint_datasets__dataset_id__attributes__attribute_id__reset__post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version. */
+                expected_attribute_version?: string | null;
+            };
             header?: never;
             path: {
                 dataset_id: string;
@@ -33265,6 +34061,11 @@ export interface operations {
                          * @description Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.
                          */
                         table_id?: string | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -33350,6 +34151,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33419,6 +34222,11 @@ export interface operations {
                          * @description The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
                          */
                         tile_cache_version?: number | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -33513,6 +34321,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33622,6 +34432,8 @@ export interface operations {
             query?: {
                 /** @description The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written. */
                 table_id?: string;
+                /** @description Refuse this write with 409 and code feature_changed if the feature version no longer matches. */
+                expected_feature_version?: string;
             };
             header?: never;
             path: {
@@ -33691,6 +34503,11 @@ export interface operations {
                          * @description The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
                          */
                         tile_cache_version?: number | null;
+                        /**
+                         * Feature Version
+                         * @description Opaque row version to send as expected_feature_version with a later edit or delete.
+                         */
+                        feature_version?: string | null;
                     };
                     "application/json": unknown;
                 };
@@ -36285,6 +37102,8 @@ export interface operations {
                 gid?: number | null;
                 /** @description Also return `bboxes`, each row's bounding box in EPSG:4326. */
                 with_bbox?: boolean;
+                /** @description Include feature versions for an editor's conditional writes. */
+                with_feature_versions?: boolean;
             };
             header?: {
                 /** @description Optional embed token. This route answers it for datasets in the token's scope while the token's map has `show_attribute_table` on. A caller who can read the dataset is served by their own permissions whatever the token covers. */
@@ -38368,7 +39187,10 @@ export interface operations {
     };
     upload_file_ingest_upload_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this manifest entry can use a credited raster upload. */
+                manifest_dataset_key?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -38587,7 +39409,10 @@ export interface operations {
     };
     request_presigned_upload_ingest_upload_presigned_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this manifest entry can use a credited raster upload. */
+                manifest_dataset_key?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -40201,7 +41026,10 @@ export interface operations {
     };
     drop_column_endpoint_layers__dataset_id__columns__column_name__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version. */
+                expected_column_version?: string;
+            };
             header?: never;
             path: {
                 dataset_id: string;

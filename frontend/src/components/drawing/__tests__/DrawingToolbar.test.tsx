@@ -5,6 +5,7 @@ import { DrawingToolbar } from '@/components/drawing/DrawingToolbar';
 const drawingState = vi.hoisted(() => ({
   activeMode: 'select' as string | null,
   setMode: vi.fn(),
+  isEditDirty: false,
   selectedFeature: null as { gid: number; tdId: string; properties: Record<string, unknown> } | null,
 }));
 
@@ -107,6 +108,7 @@ describe('DrawingToolbar undo button', () => {
 
 describe('DrawingToolbar edit action bar', () => {
   beforeEach(() => {
+    drawingState.isEditDirty = false;
     drawingState.activeMode = 'select';
   });
 
@@ -136,7 +138,30 @@ describe('DrawingToolbar edit action bar', () => {
     expect(screen.getByLabelText('drawing.deleteFeature')).toBeInTheDocument();
   });
 
+  it('enables Save only for a changed geometry, even if undo history remains', () => {
+    drawingState.selectedFeature = { gid: 1, tdId: 'td-1', properties: {} };
+    const onSaveEdit = vi.fn();
+    const toolbar = () => <DrawingToolbar geometryType="POINT" onClose={vi.fn()} onSaveEdit={onSaveEdit} canUndo />;
+    const { rerender } = render(toolbar());
+    const save = screen.getByLabelText('drawing.saveChanges');
+
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('drawing.cancelEditing')).toBeEnabled();
+    expect(screen.getByLabelText('drawing.editAttributes')).toBeEnabled();
+    expect(screen.getByLabelText('drawing.deleteFeature')).toBeEnabled();
+
+    drawingState.isEditDirty = true;
+    rerender(toolbar());
+    fireEvent.click(save);
+    expect(onSaveEdit).toHaveBeenCalledTimes(1);
+
+    drawingState.isEditDirty = false;
+    rerender(toolbar());
+    expect(save).toBeDisabled();
+  });
+
   it('disables edit actions while a feature mutation is pending', () => {
+    drawingState.isEditDirty = true;
     drawingState.selectedFeature = { gid: 1, tdId: 'td-1', properties: {} };
 
     render(<DrawingToolbar geometryType="POINT" onClose={vi.fn()} isMutating />);

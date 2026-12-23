@@ -28,8 +28,9 @@ class FakeGeoLens:
 
     *path* is relative to the instance's base URL, as the SDK writes it
     (``"GET /auth/me/"``). A route is a JSON value (HTTP 200), a
-    ``(status, body)`` or ``(status, body, headers)`` tuple, or a callable taking the ``SdkRequest`` and
-    returning either. An unrouted request answers 404 with a problem body.
+    ``(status, body)`` or ``(status, body, headers)`` tuple, an ``httpx.Response`` sent as it is (for
+    a body that is not JSON), or a callable taking the ``SdkRequest`` and returning any of these. An
+    unrouted request answers 404 with a problem body.
     ``token`` is a generated bearer token for the fake's caller to use.
     """
 
@@ -54,6 +55,8 @@ class FakeGeoLens:
             reply = (404, {"detail": "Not Found", "status": 404, "title": "Not Found"})
         if callable(reply):
             reply = reply(seen)
+        if isinstance(reply, httpx.Response):
+            return reply
         status, payload, *headers = reply if isinstance(reply, tuple) else (200, reply)
         return httpx.Response(
             status, json=payload, headers=headers[0] if headers else None

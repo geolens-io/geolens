@@ -60,6 +60,12 @@ class _StoredBytesResponse(StreamingResponse):
             await self._stream.aclose()
 
 
+async def discard_stored_bytes(response: Response) -> None:
+    """Close a prepared stream if the caller cannot hand it to Starlette."""
+    if isinstance(response, _StoredBytesResponse):
+        await response._stream.aclose()
+
+
 async def _opened(
     storage: StorageProvider,
     key: str,

@@ -7,6 +7,8 @@ interface SelectedFeature {
   properties: Record<string, unknown>;
   /** The table_id the feature was read with, sent with every write to it. */
   tableId?: string | null;
+  featureVersion?: string;
+  conflicted?: boolean;
 }
 
 interface DrawingState {

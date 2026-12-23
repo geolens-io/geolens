@@ -11,6 +11,7 @@ Usage:
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import structlog
 import uvicorn
@@ -593,6 +594,73 @@ async def run_health_server() -> None:
     await server.serve()
 
 
+async def run_worker_loops(task_app, loops: list[dict[str, Any]]) -> None:
+    """Run one Procrastinate loop per options dict until one of them returns.
+
+    With several, the first to return or fail stops the others. They drain
+    together, and the first error is raised once all have ended. A loop can
+    stop without an error, as when its heartbeat fails, so the process must
+    exit then too or that loop's queues would go unserved.
+    """
+    if len(loops) == 1:
+        await task_app.run_worker_async(**loops[0], install_signal_handlers=True)
+        return
+
+    from procrastinate import signals
+
+    tasks = [
+        asyncio.create_task(
+            task_app.run_worker_async(**options, install_signal_handlers=False)
+        )
+        for options in loops
+    ]
+    stopping = False
+
+    def stop() -> None:
+        # One cancel starts a loop's graceful stop. A second would break its
+        # drain and leave the queue row `doing`.
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            for task in tasks:
+                task.cancel()
+
+    ended_first: set[asyncio.Task[None]] = set()
+    cancelled: asyncio.CancelledError | None = None
+    # One handler for all loops: with one each, the last installed replaces
+    # the rest. It stays through the drain, because a signal may arrive after
+    # a loop ended on its own.
+    with signals.on_stop(stop):
+        try:
+            ended_first, _ = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+        stop()
+        # `asyncio.wait`, since cancelling `gather` cancels its children. A
+        # cancel can't cut this short either: the caller closes the queue
+        # connection the drains still need.
+        while pending := [task for task in tasks if not task.done()]:
+            try:
+                await asyncio.wait(pending)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+
+    errors = [
+        error
+        for task in dict.fromkeys([*ended_first, *tasks])
+        if not task.cancelled() and (error := task.exception()) is not None
+    ]
+    # Only the first can be raised; the rest would otherwise vanish.
+    for error in errors[1:]:
+        log.error("worker_loop_failed", exc_info=error)
+    if errors:
+        raise errors[0]
+    if cancelled is not None:
+        raise cancelled
+
+
 async def main() -> None:
     """Worker entrypoint: init, recovery, health server, metrics, worker loop."""
     # Import all ORM models so the SQLAlchemy mapper registry is complete
@@ -603,6 +671,7 @@ async def main() -> None:
     import app.modules.catalog.collections.models  # noqa: F401
     import app.processing.embeddings.models  # noqa: F401
 
+    from app.core.tenancy import is_multi_tenant
     from app.observability.metrics.jobs import update_job_metrics
     from app.observability.metrics.memory import update_memory_metrics
     from app.observability.metrics.pool import update_pool_metrics
@@ -715,11 +784,8 @@ async def main() -> None:
                 async with supervised_scheduled_refresh_lifecycle(
                     lifecycle, task_app=task_app
                 ):
-                    await task_app.run_worker_async(
-                        queues=queues,
-                        concurrency=settings.worker_concurrency,
+                    shared: dict[str, Any] = dict(
                         listen_notify=not settings.db_use_external_pooler,
-                        install_signal_handlers=True,
                         delete_jobs="successful",
                         shutdown_graceful_timeout=shutdown_timeout,
                         # MUST match the sweep's own window: worker_id is
@@ -730,6 +796,25 @@ async def main() -> None:
                         # worker_id can only be a genuinely dead worker.
                         stalled_worker_timeout=stalled_worker_seconds(),
                     )
+                    loops = [
+                        dict(
+                            shared,
+                            queues=queues,
+                            concurrency=settings.worker_concurrency,
+                        )
+                    ]
+                    # An hour-long transfer would hold the import loop's slot.
+                    # Tied to `ingest`, so split queues get it in one worker.
+                    if "ingest" in queues and not is_multi_tenant():
+                        loops.append(
+                            dict(
+                                shared,
+                                queues=["workspace"],
+                                concurrency=1,
+                                name="workspace",
+                            )
+                        )
+                    await run_worker_loops(task_app, loops)
             finally:
                 # Cancel inside the connector context — a sweep mid-query when
                 # the pool closes would raise on the way out.

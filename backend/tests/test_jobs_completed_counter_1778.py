@@ -213,7 +213,7 @@ def test_the_worker_installs_the_wrapper_before_it_starts():
     src = inspect.getsource(worker_module.main)
     assert "install_job_outcome_counters(task_app)" in src
     install_at = src.index("install_job_outcome_counters(task_app)")
-    run_at = src.index("run_worker_async(")
+    run_at = src.index("run_worker_loops(")
     assert install_at < run_at, "no job may finish outside the wrapper"
     assert "worker_middleware=" not in src, (
         "a worker middleware runs before _persist_job_status and cannot see "

@@ -55,6 +55,7 @@ def _normalize_security_contract(target_app: FastAPI, schema: dict) -> None:
         get_optional_user_fail_open,
         require_session_credential,
     )
+    from app.modules.workspace.access import workspace_administrator
 
     security_schemes = schema.setdefault("components", {}).setdefault(
         "securitySchemes", {}
@@ -95,9 +96,12 @@ def _normalize_security_contract(target_app: FastAPI, schema: dict) -> None:
         if not route.include_in_schema:
             continue
         optional_auth = _dependency_uses(route.dependant, optional_targets)
-        # These routes refuse an API key at runtime, so they publish bearer only.
-        bearer_only = _dependency_uses(route.dependant, {require_session_credential})
-        alternatives = credential_alternatives[: 1 if bearer_only else None]
+        if _dependency_uses(route.dependant, {require_session_credential}):
+            alternatives = credential_alternatives[:1]
+        elif _dependency_uses(route.dependant, {workspace_administrator}):
+            alternatives = credential_alternatives[:2]
+        else:
+            alternatives = credential_alternatives
         for method in route.methods or ():
             operation = _route_operation(schema, ctx, method)
             if operation is None:
@@ -293,7 +297,11 @@ def _normalize_validation_error_contract(schema: dict) -> None:
             if method not in {"get", "post", "put", "patch", "delete", "head"}:
                 continue
             responses = operation.get("responses", {})
-            if "422" in responses:
+            # Keep route-specific guidance on errors already in the runtime format.
+            if (
+                "422" in responses
+                and responses["422"].get("content") != validation_response["content"]
+            ):
                 responses["422"] = dict(validation_response)
 
 
