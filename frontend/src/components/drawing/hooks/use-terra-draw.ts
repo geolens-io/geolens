@@ -13,6 +13,7 @@ import type { GeoJSONStoreFeatures, GeoJSONStoreGeometries } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { Feature, Geometry } from 'geojson';
+import { deepEqual } from '@/lib/deep-equal';
 import { MAP_COLORS } from '@/lib/map-colors';
 
 // Bounds the undo ring: a long drag or freehand trace adds one full store
@@ -244,12 +245,8 @@ export function isMultiPartGeometry(geometry: Geometry): boolean {
  *
  * @param map - MapLibre map instance (null until map loads)
  * @param onFinish - callback invoked with the completed GeoJSON Feature after draw
- * @param onEditFinish - callback invoked with tdId and feature after edit (drag/vertex), null when not in editing context
- * @param onHistoryBaseline - callback invoked when undo() pops the ring back to
- *   its earliest snapshot (canUndo goes false because of an undo(), not a
- *   draw/setMode/clear/resetHistory reset). The editing layer clears
- *   isEditDirty then, since nothing is left to confirm away; a later edit
- *   re-dirties via onEditFinish.
+ * @param onEditFinish - called when an edit or undo leaves a changed geometry
+ * @param onHistoryBaseline - called when an edit or undo restores the original geometry
  * @param onSelectionLost - callback invoked when undo() restores a snapshot
  *   without the previously selected feature, so the editing layer can clear
  *   its own selection state.
@@ -351,6 +348,16 @@ export function useTerraDraw(
     };
   }, [map]);
 
+  // A drag can return to the original coordinates while Undo still has steps.
+  const reportEdit = useCallback((id: string | number, feature: Feature) => {
+    const original = baselineRef.current?.find((f) => f.id === id);
+    if (original && deepEqual(original.geometry, feature.geometry)) {
+      onHistoryBaselineRef.current?.();
+    } else {
+      onEditFinishRef.current?.(String(id), feature);
+    }
+  }, []);
+
   useEffect(() => {
     if (!draw) return;
 
@@ -370,13 +377,11 @@ export function useTerraDraw(
       } else if (
         context.action === 'dragFeature' ||
         context.action === 'dragCoordinate' ||
-        context.action === 'dragCoordinateResize'
+        context.action === 'dragCoordinateResize' ||
+        context.action === 'insertMidpoint' ||
+        context.action === 'deleteCoordinate'
       ) {
-        // History is NOT reset here: a drag/vertex edit only marks the edit
-        // dirty and persists on Save, so Undo must still revert it. History
-        // resets via resetHistory() when the edit settles (save, cancel or
-        // deselection).
-        onEditFinishRef.current?.(String(id), feature as Feature);
+        reportEdit(id, feature as Feature);
       }
     };
 
@@ -385,7 +390,7 @@ export function useTerraDraw(
     return () => {
       draw.off('finish', handler);
     };
-  }, [draw]);
+  }, [draw, reportEdit]);
 
   useEffect(() => {
     if (!draw) return;
@@ -499,8 +504,10 @@ export function useTerraDraw(
     }
     // Calls draw.selectFeature() directly, not the selectFeature() wrapper,
     // which would capture a NEW baseline over the one undo just fell back to.
-    if (selectedId != null && prev?.some((f) => f.id === selectedId)) {
+    const restored = prev?.find((f) => f.id === selectedId);
+    if (selectedId != null && restored) {
       draw.selectFeature(selectedId);
+      if (historyRef.current.length > 0) reportEdit(selectedId, restored as Feature);
     } else if (selectedId != null) {
       // The restored snapshot lacks the selected feature; tell the editing
       // layer so its selection store matches Terra Draw.
@@ -512,15 +519,12 @@ export function useTerraDraw(
       isRestoringRef.current = false;
     });
 
-    // At the true baseline only when the ring is empty AND a baseline was
-    // captured; an empty ring without one is not a verified return to the
-    // pre-edit geometry.
     const atTrueBaseline = historyRef.current.length === 0 && hasBaseline;
     setCanUndo(canUndoFrom(historyRef.current.length, hasBaseline));
     if (atTrueBaseline) {
       onHistoryBaselineRef.current?.();
     }
-  }, [draw]);
+  }, [draw, reportEdit]);
 
   const clear = useCallback(() => {
     if (!draw?.enabled) return;

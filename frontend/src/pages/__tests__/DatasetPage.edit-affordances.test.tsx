@@ -1,6 +1,10 @@
-import { act, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
+import { act, fireEvent, render as renderBare, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
-import { useParams } from 'react-router';
+import { ApiError } from '@/api/client';
+import { createMemoryRouter, Link, RouterProvider, useParams } from 'react-router';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { render, screen } from '@/test/test-utils';
 import { useDataset, useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import { useAuthStore } from '@/stores/auth-store';
@@ -31,6 +35,24 @@ vi.mock('@/hooks/use-unsaved-guard', () => ({
   useUnsavedGuard: mockUseUnsavedGuard,
 }));
 
+const table = vi.hoisted(() => ({
+  enabled: false,
+  rowCount: 1,
+  saveRow: vi.fn(),
+  refresh: vi.fn(),
+  saveField: vi.fn(),
+  previewDrop: vi.fn(),
+  dropColumn: vi.fn(),
+}));
+
+vi.mock('@/api/features', () => ({ updateFeature: table.saveRow }));
+
+vi.mock('@/api/datasets', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/datasets')>()),
+  getColumnReferences: table.previewDrop,
+  dropColumn: table.dropColumn,
+}));
+
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDataset: vi.fn(),
   useUpdateDataset: vi.fn(),
@@ -44,17 +66,31 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
     isFetching: false,
   }),
   useCancelRefreshJob: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useAttributes: () => ({ data: [] }),
-  useUpdateAttribute: () => ({ mutateAsync: vi.fn() }),
+  useAttributes: () => ({ data: { attributes: [{
+    id: 'field', field_name: 'population', data_type: 'integer', is_current: true,
+    description: 'Residents', attribute_version: 'first',
+  }] } }),
+  isAttributeChanged: (error: unknown) => error instanceof ApiError && error.status === 409,
+  useUpdateAttribute: () => ({ mutateAsync: table.saveField }),
   useDatasetHistory: () => ({ data: { history: [], total: 0 }, isLoading: false }),
-  useDatasetRows: () => ({ data: { rows: [], total: 0 }, isLoading: false }),
+  useDatasetRows: (_id: string, _limit: number, cursor: number) => ({
+    data: {
+      columns: [{ name: 'population', type: 'integer' }],
+      rows: Array.from({ length: table.rowCount }, (_, index) => ({
+        gid: cursor + index + 1, population: cursor ? 200 : 100 + index,
+      })),
+      feature_versions: Array(table.rowCount).fill('before'),
+      approximate_total: table.rowCount + 1, next_cursor: cursor ? null : table.rowCount,
+    },
+    refetch: table.refresh,
+  }),
   // Mounted at the page level now.
   useDatasetRefreshWatch: () => ({ latestRun: undefined, isBusy: false, trackDispatchedRun: vi.fn() }),
 }));
 
 vi.mock('@/hooks/use-settings', () => ({
   useAllSettings: () => ({ data: { tabs: { general: [] } } }),
-  useFeatureFlags: () => ({ data: { enable_dataset_editing: false, require_metadata_for_publish: false } }),
+  useFeatureFlags: () => ({ data: { enable_dataset_editing: table.enabled, require_metadata_for_publish: false } }),
   useTileConfig: () => ({ data: null }),
 }));
 
@@ -99,9 +135,7 @@ vi.mock('@/components/dataset/DatasetDetailSkeleton', () => ({
   DatasetDetailSkeleton: () => <div data-testid="dataset-detail-skeleton" />,
 }));
 
-vi.mock('@/components/dataset/tabs/StructureTab', () => ({
-  StructureTab: () => <div data-testid="structure-tab-stub" />,
-}));
+vi.mock('@/components/dataset/RetentionCard', () => ({ RetentionCard: () => null }));
 
 
 vi.mock('@/components/dataset/tabs/MetadataTab', () => ({
@@ -271,6 +305,13 @@ describe('DatasetPage editable affordance integration', () => {
   const mutateAsync = vi.fn();
 
   beforeEach(() => {
+    table.enabled = false;
+    table.rowCount = 1;
+    table.saveRow.mockReset();
+    table.saveField.mockReset();
+    table.refresh.mockReset();
+    table.previewDrop.mockReset().mockResolvedValue({ map_count: 0, column_version: 'first' });
+    table.dropColumn.mockReset();
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
     drawingStoreState.isDrawing = false;
@@ -293,8 +334,305 @@ describe('DatasetPage editable affordance integration', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     window.history.replaceState({}, '', '/');
     setUser(null);
+  });
+
+  function enableTableEditing() {
+    // jsdom needs a viewport for the real virtualizer to render any rows.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(220);
+    vi.spyOn(toast, 'error');
+    table.enabled = true;
+    setUser(EDITOR_USER);
+    return userEvent.setup();
+  }
+
+  // The page follows browser history through the hash. No blur fires.
+  function goTo(hash: string) {
+    act(() => {
+      window.history.replaceState({}, '', hash);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  }
+
+  function expectNoDialog() {
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // An open dialog also hides the page from pointers and assistive technology.
+    expect(screen.getByRole('tab', { name: 'Metadata' })).toBeVisible();
+    expect(document.body.style.pointerEvents).not.toBe('none');
+  }
+
+  it.each(['Data', 'Structure'])('protects a refused %s edit across tab switches until discard', async (tab) => {
+    const user = enableTableEditing();
+    const data = tab === 'Data';
+    const save = data ? table.saveRow : table.saveField;
+    const code = data ? 'feature_changed' : 'attribute_changed';
+    save.mockRejectedValueOnce(new ApiError('Conflict', 409, { code }));
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: tab }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: data ? '100' : 'Residents' }));
+    const draft = data ? '250' : 'Estimated residents';
+    await user.keyboard('{Control>}a{/Control}' + draft + '{Enter}');
+    const discard = data ? 'Discard draft and refresh' : 'Discard draft';
+    await screen.findByRole('button', { name: discard });
+    expect(toast.error).not.toHaveBeenCalled();
+    if (data) expect(screen.getByDisplayValue(draft)).toHaveFocus();
+
+    await user.click(screen.getByRole('tab', { name: data ? 'Structure' : 'Data' }));
+    expect(screen.queryByRole('button', { name: discard })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: tab }));
+    expect(screen.getByDisplayValue(draft)).toBeVisible();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: discard }));
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(false);
+    expect(save).toHaveBeenCalledOnce();
+    if (data) expect(table.refresh).toHaveBeenCalledOnce();
+  });
+
+  it.each(['Data', 'Structure'])('keeps an in-flight %s edit across tabs until edit rights are lost', async (tab) => {
+    const user = enableTableEditing();
+    const data = tab === 'Data';
+    const save = data ? table.saveRow : table.saveField;
+    const code = data ? 'feature_changed' : 'attribute_changed';
+    let refuse!: () => void;
+    save.mockReturnValueOnce(new Promise((_, reject) => {
+      refuse = () => reject(new ApiError('Conflict', 409, { code }));
+    }));
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: tab }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: data ? '100' : 'Residents' }));
+    await user.keyboard('{Control>}a{/Control}250{Enter}');
+    if (data) await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('tab', { name: 'Metadata' }));
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    await act(async () => refuse());
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toMatch(data ? /This row changed/ : /Failed to update attribute/);
+    await user.click(screen.getByRole('tab', { name: tab }));
+    expect(screen.getByDisplayValue('250')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Metadata' }));
+    setUser({ ...EDITOR_USER, roles: ['viewer'] });
+    setUser(EDITOR_USER);
+    await user.click(screen.getByRole('tab', { name: tab }));
+    expect(screen.queryByDisplayValue('250')).toBeNull();
+    expect(save).toHaveBeenCalledOnce();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(false);
+  });
+
+  async function failDetailRefresh(status: number) {
+    const user = enableTableEditing();
+    table.saveField.mockRejectedValueOnce(new ApiError('Conflict', 409, { code: 'attribute_changed' }));
+    const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: 'Structure' }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: 'Residents' }));
+    await user.keyboard('{Control>}a{/Control}Estimated residents{Enter}');
+    await screen.findByRole('button', { name: 'Discard draft' });
+    await user.click(screen.getByRole('tab', { name: 'Data' }));
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+
+    const refetch = vi.fn();
+    const show = (error: ApiError | null) => {
+      mockUseDataset.mockReturnValue({
+        data: makeDataset(), isLoading: false, error, refetch,
+      } as unknown as ReturnType<typeof useDataset>);
+      rerender(<DatasetPage />);
+    };
+    show(new ApiError('Detail unavailable', status));
+    expect(screen.getByText('Detail unavailable')).toBeVisible();
+    expect(screen.getByRole('heading', { name: status === 404 ? 'Dataset not found' : 'Failed to load' })).toBeVisible();
+    expect(document.title).not.toContain('World Countries');
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByRole('button', { name: '100' })).toBeNull();
+    return { user, refetch, show };
+  }
+
+  it('keeps a refused field and its navigation guard through a failed detail refresh and retry', async () => {
+    const { user, refetch, show } = await failDetailRefresh(503);
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    const reset = vi.fn();
+    mockUseUnsavedGuard.mockReturnValue({ state: 'blocked', reset, proceed: vi.fn() });
+    show(new ApiError('Detail unavailable', 503));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(reset).toHaveBeenCalled();
+    mockUseUnsavedGuard.mockReturnValue({ state: 'unblocked' });
+    show(new ApiError('Detail unavailable', 503));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refetch).toHaveBeenCalledOnce();
+    show(null);
+    await user.click(screen.getByRole('tab', { name: 'Structure' }));
+    expect(screen.getByDisplayValue('Estimated residents')).toBeVisible();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(false);
+    expect(table.saveField).toHaveBeenCalledOnce();
+  });
+
+  it.each([401, 403, 404])('drops a refused field on a cached detail %i', async (status) => {
+    const { user, show } = await failDetailRefresh(status);
+    expect(screen.queryByDisplayValue('Estimated residents')).toBeNull();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(false);
+    show(null);
+    await user.click(screen.getByRole('tab', { name: 'Structure' }));
+    expect(screen.queryByDisplayValue('Estimated residents')).toBeNull();
+  });
+
+  it.each(['session', 'rights'])('drops a hidden draft when the %s changes during a network failure', async (change) => {
+    const { show } = await failDetailRefresh(0);
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    if (change === 'session') {
+      act(() => useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 })));
+    } else {
+      setUser({ ...EDITOR_USER, roles: ['viewer'] });
+      setUser(EDITOR_USER);
+    }
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(false);
+    show(null);
+    expect(screen.queryByDisplayValue('Estimated residents')).toBeNull();
+  });
+
+  it('keeps keyboard focus on the tab list when returning to a conflict', async () => {
+    const user = enableTableEditing();
+    table.saveRow.mockRejectedValueOnce(new ApiError('Conflict', 409, { code: 'feature_changed' }));
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
+    await user.click(dataTab);
+    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.keyboard('250{Enter}');
+    await screen.findByRole('button', { name: 'Discard draft and refresh' });
+    await user.click(screen.getByRole('tab', { name: 'Structure' }));
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(dataTab).toHaveFocus());
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Metadata' })).toHaveFocus());
+  });
+
+  it('restores an invalid edit below the first virtual window without resubmitting it', async () => {
+    const user = enableTableEditing();
+    table.rowCount = 50;
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
+    await user.click(dataTab);
+    expect(screen.queryByRole('button', { name: '149' })).toBeNull();
+    const scroller = screen.getByRole('table').parentElement!;
+    scroller.scrollTo = (options?: number | ScrollToOptions) => {
+      if (typeof options === 'object') scroller.scrollTop = Math.min(options.top ?? 0, 45 * 44);
+    };
+    fireEvent.scroll(scroller, { target: { scrollTop: 45 * 44 } });
+    await user.click(await screen.findByRole('button', { name: '149' }));
+    await user.keyboard('not a count{Enter}');
+    expect(screen.getByDisplayValue('not a count')).toBeInvalid();
+    await user.click(screen.getByRole('tab', { name: 'Structure' }));
+    await user.click(dataTab);
+    const input = screen.getByDisplayValue('not a count');
+    expect(scroller.scrollTop).toBe(45 * 44);
+    expect(input).toBeVisible();
+    expect(input).toBeInvalid();
+    expect(dataTab).toHaveFocus();
+    await user.click(screen.getByText('148'));
+    expect(screen.getByDisplayValue('not a count')).toBeInvalid();
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(table.saveRow).not.toHaveBeenCalled();
+  });
+
+  it('keeps typed text through browser Back and Forward until the user leaves the cell', async () => {
+    const user = enableTableEditing();
+    table.rowCount = 2;
+    table.saveRow.mockResolvedValue({});
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.keyboard('1209');
+    goTo('#structure');
+    expect(screen.queryByDisplayValue('1209')).toBeNull();
+    goTo('#data');
+    expect(screen.getByDisplayValue('1209')).toBeVisible();
+    expect(screen.getByDisplayValue('1209')).not.toHaveFocus();
+    expect(table.saveRow).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '101' }));
+    expect(screen.getByDisplayValue('1209')).toHaveFocus();
+    expect(table.saveRow).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '101' }));
+    expect(table.saveRow).toHaveBeenCalledOnce();
+    expect(table.saveRow.mock.calls[0].slice(0, 4)).toEqual(['dataset-1', 1, undefined, { population: 1209 }]);
+  });
+
+  it('closes the row confirmation when browser Back leaves a kept draft', async () => {
+    const user = enableTableEditing();
+    table.rowCount = 2;
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.keyboard('not a count{Enter}');
+    await user.click(screen.getByRole('checkbox', { name: 'Select row 2' }));
+    await user.click(screen.getByRole('button', { name: 'Delete 1 row' }));
+    expect(screen.getByRole('alertdialog')).toBeVisible();
+
+    goTo('#structure');
+    expectNoDialog();
+    goTo('#data');
+    expectNoDialog();
+    expect(screen.getByDisplayValue('not a count')).toBeInvalid();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: 'Delete 1 row' }));
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+
+  it.each(['open', 'confirming', 'removing'])('closes the column editor (%s) when browser Back leaves a kept draft', async (step) => {
+    const user = enableTableEditing();
+    vi.spyOn(toast, 'success');
+    table.saveField.mockRejectedValueOnce(new ApiError('Conflict', 409, { code: 'attribute_changed' }));
+    let finishDrop!: () => void;
+    table.dropColumn.mockReturnValueOnce(new Promise<void>((resolve) => { finishDrop = resolve; }));
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await user.click(await screen.findByRole('tab', { name: 'Structure' }, { timeout: 10_000 }));
+    await user.click(screen.getByRole('button', { name: 'Residents' }));
+    await user.keyboard('{Control>}a{/Control}Estimated residents{Enter}');
+    await screen.findByRole('button', { name: 'Discard draft' });
+    await user.click(screen.getByRole('button', { name: 'Manage Columns' }));
+    if (step !== 'open') {
+      await user.click(screen.getByRole('button', { name: 'Remove name' }));
+      const confirm = await screen.findByRole('button', { name: 'Confirm' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      if (step === 'removing') await user.click(confirm);
+    }
+    expect(screen.getByRole(step === 'confirming' ? 'alertdialog' : 'dialog')).toBeVisible();
+
+    goTo('#data');
+    expectNoDialog();
+    if (step === 'removing') await act(async () => finishDrop());
+    expect(toast.success).toHaveBeenCalledTimes(step === 'removing' ? 1 : 0);
+    expect(table.dropColumn).toHaveBeenCalledTimes(step === 'removing' ? 1 : 0);
+    goTo('#structure');
+    expectNoDialog();
+    expect(screen.getByDisplayValue('Estimated residents')).toBeVisible();
+    expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: 'Manage Columns' }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('scrolls back to a failed edit outside the virtual window', async () => {
+    const user = enableTableEditing();
+    table.rowCount = 50;
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
+    await user.click(dataTab);
+    await user.click(screen.getByRole('button', { name: '101' }));
+    await user.keyboard('not a count{Enter}');
+    await user.click(screen.getByRole('tab', { name: 'Structure' }));
+    await user.click(dataTab);
+    const scroller = screen.getByRole('table').parentElement!;
+    fireEvent.scroll(scroller, { target: { scrollTop: 45 * 44 } });
+    await user.click(await screen.findByRole('button', { name: '149' }));
+    expect(scroller.scrollTop).toBe(44);
+    fireEvent.scroll(scroller);
+    const draft = await screen.findByDisplayValue('not a count');
+    expect(draft).toHaveFocus();
+    expect(draft).toBeInvalid();
+    expect(table.saveRow).not.toHaveBeenCalled();
   });
 
   // This test walks two full edit→stage→resolve cycles with
@@ -386,6 +724,75 @@ describe('DatasetPage editable affordance integration', () => {
   // "Leave" on the unsaved-changes dialog must discard the staged draft, not
   // just let navigation proceed: otherwise it reappears (and could be saved)
   // against whatever dataset mounts next.
+  describe('with the real navigation guard', () => {
+    async function openDataTab(user: ReturnType<typeof userEvent.setup>) {
+      const guard = await vi.importActual<typeof import('@/hooks/use-unsaved-guard')>('@/hooks/use-unsaved-guard');
+      mockUseUnsavedGuard.mockImplementation(guard.useUnsavedGuard);
+      const router = createMemoryRouter([
+        { path: '/datasets/:id', element: <><Link to="/elsewhere">Elsewhere</Link><DatasetPage /></> },
+        { path: '/elsewhere', element: <p>Arrived</p> },
+        { path: '/login', element: <p>Sign in</p> },
+      ], { initialEntries: ['/datasets/dataset-1'] });
+      renderBare(
+        <QueryClientProvider client={new QueryClient()}>
+          <TooltipProvider><RouterProvider router={router} /></TooltipProvider>
+        </QueryClientProvider>,
+      );
+      await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
+      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.keyboard('250');
+      return router;
+    }
+
+    it('leaves once the save it was asking about succeeds', async () => {
+      const user = enableTableEditing();
+      let finishSave!: () => void;
+      table.saveRow.mockReturnValue(new Promise((resolve) => { finishSave = () => resolve({}); }));
+      await openDataTab(user);
+      await user.click(screen.getByText('Elsewhere'));
+      expect(await screen.findByRole('alertdialog')).toBeVisible();
+
+      await act(async () => finishSave());
+
+      expect(await screen.findByText('Arrived')).toBeVisible();
+    });
+
+    it.each(['before', 'after'])('stays on the page when Stay is chosen just %s the save finishes', async (order) => {
+      const user = enableTableEditing();
+      let finishSave!: () => void;
+      table.saveRow.mockReturnValue(new Promise((resolve) => { finishSave = () => resolve({}); }));
+      await openDataTab(user);
+      await user.click(screen.getByText('Elsewhere'));
+      const stay = await screen.findByRole('button', { name: 'Stay' });
+
+      // Nothing renders until act ends, so the page sees both at once.
+      await act(async () => {
+        if (order === 'before') stay.click();
+        finishSave();
+        for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+        if (order === 'after') stay.click();
+      });
+
+      expect(screen.getByRole('tab', { name: 'Data' })).toBeVisible();
+      expect(screen.queryByText('Arrived')).not.toBeInTheDocument();
+    });
+
+    it('lets a sign-out leave a refused draft behind', async () => {
+      const user = enableTableEditing();
+      table.saveRow.mockRejectedValue(new ApiError('Conflict', 409, { code: 'feature_changed' }));
+      const router = await openDataTab(user);
+      await user.keyboard('{Enter}');
+      await screen.findByRole('button', { name: 'Discard draft and refresh' });
+
+      await act(async () => {
+        useAuthStore.getState().logout();
+        await router.navigate('/login');
+      });
+
+      expect(await screen.findByText('Sign in')).toBeVisible();
+    });
+  });
+
   it('discards the staged draft when the user chooses Leave on the unsaved-changes dialog', async () => {
     setUser(EDITOR_USER);
     const user = userEvent.setup();

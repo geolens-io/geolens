@@ -515,6 +515,29 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
 # Position of an event in the call log (line number; empty if absent).
 pos_of() { grep -n "^$1\$" "$WORK/calls.log" 2>/dev/null | head -n1 | cut -d: -f1; }
 
+check_rollback_storage() {
+  if awk '
+    /^=+ ROLLBACK / { recipe = 1 }
+    !recipe { next }
+    /rm -sf migrate api worker backup/ { removed = NR }
+    /current catalog and storage/ { saved = NR }
+    /^3\. Restore/ { restore = NR }
+    /Reconcile storage after restore or rollback/ { reconcile = NR }
+    /Verify the application/ { verify = NR }
+    /docker compose .* up -d/ {
+      if (!start) start = NR
+      if (/up -d --scale backup=0$/) app = NR
+      if (/up -d backup$/) backup = NR
+    }
+    END { exit !(removed && removed < saved && saved < restore && restore < reconcile &&
+                 reconcile < start && start == app && app < verify && verify < backup) }
+  ' "$WORK/out.txt"; then
+    ok "$1 rollback preserves storage and defers backup until after app verification"
+  else
+    bad "$1 rollback can start backup before storage and app verification"
+  fi
+}
+
 # RFC3339 UTC timestamp $1 seconds in the past — the shape docker prints for
 # `.State.StartedAt`. GNU date first, BSD date fallback (same dual-branch
 # strategy as common.sh's iso_to_epoch).
@@ -678,8 +701,8 @@ else
   bad "failed migrate did not print the rollback recipe"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
-# restore.sh restarts the api/worker containers it finds, so the new release's
-# have to be gone before it runs, or their boot migration redoes the upgrade.
+check_rollback_storage bundled
+# The next boot must not rerun the new release's migrations.
 _rm_line="$(grep -n 'rm -sf migrate api worker backup' "$WORK/out.txt" | head -n 1 | cut -d: -f1)"
 _restore_line="$(grep -n 'scripts/restore.sh' "$WORK/out.txt" | tail -n 1 | cut -d: -f1)"
 if [ -n "$_rm_line" ] && [ -n "$_restore_line" ] && [ "$_rm_line" -lt "$_restore_line" ]; then
@@ -889,7 +912,7 @@ for source in 0108_procrastinate_fetch_job_null_lock 0111_map_removed_layer_ids;
   fi
   for result in fail ok; do
     (RETRY=1 REVISION=$persisted run_upgrade "$result" 1.37.0)
-    if [ -n "$(pos_of migrate_up)" ] && grep -Fq "scripts/restore.sh $initial" "$WORK/out.txt" \
+    if [ -n "$(pos_of migrate_up)" ] && grep -Fq "scripts/restore.sh --keep-stopped $initial" "$WORK/out.txt" \
        && grep -qx "revision=$source" "$record" && grep -Fqx "dump=${initial##*/}" "$record" \
        && grep -qx "PGDMP-$source" "$initial" && grep -qx "PGDMP-$persisted" "$BK"/*_retry_*.dump \
        && [ -z "$(pos_of restore_app)" ] \
@@ -1626,6 +1649,7 @@ else
   bad "external database rollback points at the wrong database"
   sed 's/^/    # /' "$WORK/out.txt"
 fi
+check_rollback_storage external
 
 # The refusal comes while the old release is still serving, so it says to
 # stop the writers before the backup, with the command to do it.

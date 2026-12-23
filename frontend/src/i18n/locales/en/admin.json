@@ -249,6 +249,7 @@
         "description": "The original of \"{{name}}\" isn't archived. {{reason}} Releasing deletes nothing now and changes nothing else about the dataset. It lets the cleanup sweep, which runs every five minutes, delete this job's staged upload from its next pass on, and lets the retention purge remove the job later. Anything already archived stays with the dataset.",
         "mountCheck": "Before you release a job whose upload GeoLens didn't find, check that the upload staging volume is mounted and readable. A volume that isn't mounted looks empty.",
         "confirmPrompt": "Type the dataset name to confirm:",
+        "confirmIdPrompt": "Type the dataset ID to confirm:",
         "confirm": "Release upload",
         "releasing": "Releasing...",
         "readableTitle": "The upload still exists",
@@ -269,7 +270,8 @@
         "archive_storage_unavailable": "Storage couldn't say whether the upload or the archive is there. Nothing changed; try again later.",
         "failed": "Could not release the upload.",
         "datasetLoad": "Couldn't load the dataset's name. Close this dialog and try again.",
-        "upload_changed": "The files changed since they were listed. Check the list and type the name again."
+        "upload_changed": "The files changed since they were listed. Check the list and type the name again.",
+        "upload_changed_id": "The files changed since they were listed. Check the list and type the dataset ID again."
       },
       "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes."
     }

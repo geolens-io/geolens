@@ -2,7 +2,7 @@
 
 import uuid
 from contextlib import asynccontextmanager
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 from urllib.parse import urlencode
 
 import structlog
@@ -91,9 +91,16 @@ from app.modules.catalog.features.schemas import (
     GeoJSONFeatureCollectionDryRun,
     GeoJSONFeatureCollectionWrite,
     GeoJSONFeatureDryRun,
+    GeoJSONFeatureEdit,
     GeoJSONFeatureRead,
     GeoJSONFeatureWrite,
     inline_json_schema,
+)
+from app.modules.catalog.features.versions import (
+    current_feature_version,
+    feature_version,
+    may_read_feature_versions,
+    read_feature_versions,
 )
 from app.modules.catalog.features.service import (
     PropertyChanges,
@@ -270,6 +277,23 @@ def _written_feature(
         properties=row["properties"],
         table_id=str(table_oid),
         tile_cache_version=tile_version,
+    )
+
+
+def _edited_feature_response(
+    row: dict, tile_version: int | None, table_oid: int | None, version: str | None
+) -> JSONResponse:
+    feature = GeoJSONFeatureEdit(
+        feature_version=version,
+        id=row["gid"],
+        geometry=row["geometry"],
+        properties=row["properties"],
+        table_id=str(table_oid),
+        tile_cache_version=tile_version,
+    )
+    return JSONResponse(
+        content=feature.model_dump(mode="json"),
+        media_type="application/geo+json",
     )
 
 
@@ -494,10 +518,11 @@ def _feature_gone(tile_version: int | None = None) -> HTTPException:
 
 
 def _feature_changed(
-    row: dict, tile_version: int | None, table_oid: int
+    row: dict, tile_version: int | None, table_oid: int, version: str | None
 ) -> HTTPException:
     """The refusal for a later attempt that would overwrite another writer's edit."""
-    feature = GeoJSONFeatureWrite(
+    feature = GeoJSONFeatureEdit(
+        feature_version=version,
         id=row["gid"],
         geometry=row["geometry"],
         properties=row["properties"],
@@ -543,12 +568,44 @@ async def _roll_tile_generation(db: AsyncSession, dataset) -> int | None:
     return tile_version
 
 
-async def _hold_table(db: AsyncSession, dataset, table_id: str | None) -> int | None:
-    """Hold the dataset's table for this write, refusing a stale ``table_id``."""
-    table_oid = await held_table_oid(db, dataset.table_name)
+async def _hold_table(
+    db: AsyncSession,
+    dataset,
+    table_id: str | None,
+    gids: list[int],
+    expected: str | list[str] | None,
+) -> int | None:
+    """Hold the table, then lock and compare any versioned rows before writing."""
+    table_oid = await held_table_oid(
+        db, dataset.table_name, bound_write=expected is not None
+    )
     if table_id is not None and table_id != str(table_oid):
         raise _dataset_replaced(await _roll_tile_generation(db, dataset))
+    if expected is not None:
+        current = await read_feature_versions(
+            db, dataset.table_name, dataset.id, table_oid, gids, lock=True
+        )
+        if isinstance(expected, str):
+            expected = [expected]
+        if current != expected:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "feature_changed",
+                    "message": "A feature changed since it was read. Reload before trying again.",
+                },
+            )
     return table_oid
+
+
+_ExpectedFeatureVersion = Annotated[
+    str,
+    Query(
+        min_length=1,
+        max_length=128,
+        description="Refuse this write with 409 and code feature_changed if the feature version no longer matches.",
+    ),
+]
 
 
 # The writes type it `str`, not an optional type, for the reason given on the
@@ -558,6 +615,11 @@ _TABLE_ID_PARAM_DESCRIPTION = (
     "replaced since, the request is refused with 409 and code "
     "`dataset_replaced`, and nothing is written."
 )
+
+
+_TableId = Annotated[
+    str, Query(min_length=1, max_length=20, description=_TABLE_ID_PARAM_DESCRIPTION)
+]
 
 
 class _Repeat(NamedTuple):
@@ -584,19 +646,15 @@ async def _settle_repeat(
 ) -> _Repeat:
     """Settle a create whose key already names a feature.
 
-    The feature is read first, so this transaction holds its table, and the
-    table's oid is compared after: a swap or overwrite cannot commit between
-    the two, and a matching oid means the row is the one the key was written
-    for. A higher attempt number than any applied has its body written through
-    the update path, which validates it as a create does; an equal or lower one
-    gets the feature as stored. A higher attempt number is refused with 409 and
-    the stored feature if anyone else has written the feature since the last
-    attempt was applied. The feature is written before the catalog rows are
-    taken, the order every other feature write uses. For an ``append_only``
-    caller, which may neither read nor change features, the answer is the
-    feature's id alone and nothing is applied. Its feature being deleted and
-    its table being replaced get the same bare 409, and neither rolls the tile
-    version: a probe must not show, or move, what other writers did.
+    Read the feature before comparing the table oid so that a swap cannot
+    commit between the two. Equal or lower attempts get the stored feature.
+    Higher attempts update it before taking the catalog rows, unless another
+    writer changed it. In that case return 409 with the stored feature only
+    if the gid still identifies a single row.
+
+    An append-only caller gets the id alone and cannot apply changes. Both
+    deletion and table replacement return a bare 409 without changing the
+    tile version to keep other writers' actions private.
     """
     row = await get_feature_by_id(db, dataset.table_name, keyed.gid)
     replaced = keyed.table_oid != await current_table_oid(db, dataset.table_name)
@@ -617,9 +675,16 @@ async def _settle_repeat(
         raise _feature_gone()
     if current != keyed.row_xmin:
         await db.refresh(dataset, ["tile_cache_version"])
-        stored = await get_feature_by_id(db, dataset.table_name, keyed.gid)
+        stored = await get_feature_by_id(
+            db, dataset.table_name, keyed.gid, require_unique=True
+        )
+        if stored is None:
+            raise _feature_gone()
         raise _feature_changed(
-            stored or row, dataset.tile_cache_version, keyed.table_oid
+            stored,
+            dataset.tile_cache_version,
+            keyed.table_oid,
+            feature_version(dataset.id, keyed.table_oid, keyed.gid, current),
         )
     try:
         written = await update_feature(
@@ -1051,7 +1116,7 @@ async def get_single_feature(
             detail="Dataset not found",
         )
 
-    await check_dataset_access(db, dataset, dataset_id, user)
+    roles = await check_dataset_access(db, dataset, dataset_id, user)
 
     # Raster/VRT datasets have no feature table: the lookup would raise
     # UndefinedTableError -> an unhandled 500 any authenticated user could hit.
@@ -1075,12 +1140,18 @@ async def get_single_feature(
             detail="Feature not found",
         )
 
+    # The snapshot keeps the row and its version together. Reading the row
+    # also holds the table until this transaction ends.
+    table_oid = await current_table_oid(db, dataset.table_name)
+    version = None
+    if await may_read_feature_versions(db, dataset, user, roles):
+        version = await current_feature_version(db, dataset, table_oid, gid)
     feature = GeoJSONFeatureRead(
         id=row["gid"],
         geometry=row["geometry"],
         properties=row["properties"],
-        # Read after the row, which holds the table until this transaction ends.
-        table_id=str(await current_table_oid(db, dataset.table_name)),
+        table_id=str(table_oid),
+        feature_version=version,
     )
 
     return JSONResponse(
@@ -1383,7 +1454,7 @@ async def _create(
         200: {
             "content": {
                 "application/geo+json": {
-                    "schema": inline_json_schema(GeoJSONFeatureWrite)
+                    "schema": inline_json_schema(GeoJSONFeatureEdit)
                 }
             }
         },
@@ -1395,12 +1466,8 @@ async def replace_single_feature(
     dataset_id: uuid.UUID,
     gid: int,
     body: FeatureReplace,
-    table_id: str = Query(
-        default=None,
-        min_length=1,
-        max_length=20,
-        description=_TABLE_ID_PARAM_DESCRIPTION,
-    ),
+    table_id: _TableId = None,
+    expected_feature_version: _ExpectedFeatureVersion = None,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
@@ -1417,7 +1484,9 @@ async def replace_single_feature(
     _require_feature_table(dataset)
 
     try:
-        table_oid = await _hold_table(db, dataset, table_id)
+        table_oid = await _hold_table(
+            db, dataset, table_id, [gid], expected_feature_version
+        )
         written = await replace_feature(
             db,
             dataset.table_name,
@@ -1429,6 +1498,7 @@ async def replace_single_feature(
             await effective_geometry_type(db, dataset),
             dataset_srid=dataset.srid,
         )
+        version = await current_feature_version(db, dataset, table_oid, gid)
     except UnwritablePropertyError as e:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1484,17 +1554,7 @@ async def replace_single_feature(
     tile_version = await record_live_data_write(db, dataset)
     await db.commit()
 
-    feature = GeoJSONFeatureWrite(
-        id=row["gid"],
-        geometry=row["geometry"],
-        properties=row["properties"],
-        table_id=str(table_oid),
-        tile_cache_version=tile_version,
-    )
-    return JSONResponse(
-        content=feature.model_dump(mode="json"),
-        media_type="application/geo+json",
-    )
+    return _edited_feature_response(row, tile_version, table_oid, version)
 
 
 @features_router.patch(
@@ -1504,7 +1564,7 @@ async def replace_single_feature(
         200: {
             "content": {
                 "application/geo+json": {
-                    "schema": inline_json_schema(GeoJSONFeatureWrite)
+                    "schema": inline_json_schema(GeoJSONFeatureEdit)
                 }
             }
         },
@@ -1516,12 +1576,8 @@ async def patch_single_feature(
     dataset_id: uuid.UUID,
     gid: int,
     body: FeatureUpdate,
-    table_id: str = Query(
-        default=None,
-        min_length=1,
-        max_length=20,
-        description=_TABLE_ID_PARAM_DESCRIPTION,
-    ),
+    table_id: _TableId = None,
+    expected_feature_version: _ExpectedFeatureVersion = None,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
@@ -1538,7 +1594,9 @@ async def patch_single_feature(
     _require_feature_table(dataset)
 
     try:
-        table_oid = await _hold_table(db, dataset, table_id)
+        table_oid = await _hold_table(
+            db, dataset, table_id, [gid], expected_feature_version
+        )
         written = await update_feature(
             db,
             dataset.table_name,
@@ -1550,6 +1608,7 @@ async def patch_single_feature(
             await effective_geometry_type(db, dataset),
             dataset_srid=dataset.srid,
         )
+        version = await current_feature_version(db, dataset, table_oid, gid)
     except UnwritablePropertyError as e:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1610,17 +1669,7 @@ async def patch_single_feature(
     tile_version = await record_live_data_write(db, dataset)
     await db.commit()
 
-    feature = GeoJSONFeatureWrite(
-        id=row["gid"],
-        geometry=row["geometry"],
-        properties=row["properties"],
-        table_id=str(table_oid),
-        tile_cache_version=tile_version,
-    )
-    return JSONResponse(
-        content=feature.model_dump(mode="json"),
-        media_type="application/geo+json",
-    )
+    return _edited_feature_response(row, tile_version, table_oid, version)
 
 
 @features_router.delete(
@@ -1643,12 +1692,8 @@ async def patch_single_feature(
 async def delete_single_feature(
     dataset_id: uuid.UUID,
     gid: int,
-    table_id: str = Query(
-        default=None,
-        min_length=1,
-        max_length=20,
-        description=_TABLE_ID_PARAM_DESCRIPTION,
-    ),
+    table_id: _TableId = None,
+    expected_feature_version: _ExpectedFeatureVersion = None,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -1671,7 +1716,7 @@ async def delete_single_feature(
     _require_feature_table(dataset)
 
     try:
-        await _hold_table(db, dataset, table_id)
+        await _hold_table(db, dataset, table_id, [gid], expected_feature_version)
         # The DELETE returns the envelope it removed, so the
         # metadata refresh reasons about the version actually deleted.
         prior_bounds = await delete_feature(db, dataset.table_name, gid)
@@ -1736,23 +1781,22 @@ async def delete_single_feature(
 async def delete_features_batch(
     dataset_id: uuid.UUID,
     body: FeatureBatchDelete,
-    table_id: str = Query(
-        default=None,
-        min_length=1,
-        max_length=20,
-        description=_TABLE_ID_PARAM_DESCRIPTION,
-    ),
+    table_id: _TableId = None,
     user: Identity = Depends(require_permission("edit_metadata")),
     db: AsyncSession = Depends(get_db),
 ) -> FeatureBatchDeleted:
     """Delete up to 1,000 features by gid in one transaction (hard delete).
 
-    Either every listed feature is deleted or none is. If any gid does not
-    exist, the request is refused with 404, `detail.code` `feature_not_found`
-    and the missing ids in `detail.gids`. Otherwise, if any gid names more
-    than one row, as a view's can, nothing is deleted and the request is
-    refused with 409, `detail.code` `feature_ids_repeat` and those ids in
-    `detail.gids`. A gid listed twice is deleted once.
+    Either every listed feature is deleted or none is. Send
+    `expected_feature_versions` with distinct gids to refuse the whole batch
+    with 409 and code `feature_changed` if a row changed, disappeared or no
+    longer has a unique gid.
+
+    Without versions, a repeated gid in the request is deleted once. A missing
+    gid returns 404 with `detail.code` `feature_not_found` and the missing ids
+    in `detail.gids`. Otherwise a gid matching several rows returns 409 with
+    `detail.code` `feature_ids_repeat` and those ids in `detail.gids`.
+
     Takes the checks and the `table_id` a single delete takes, and writes one
     `feature.bulk_delete` audit entry.
     """
@@ -1768,7 +1812,9 @@ async def delete_features_batch(
     _require_feature_table(dataset)
 
     try:
-        await _hold_table(db, dataset, table_id)
+        await _hold_table(
+            db, dataset, table_id, body.gids, body.expected_feature_versions
+        )
         gids, prior_bounds = await delete_features(db, dataset.table_name, body.gids)
     except MissingFeaturesError as e:
         await db.rollback()

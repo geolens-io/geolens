@@ -2298,6 +2298,69 @@ DATE
     }
     cache_loss_case
 
+    workspace_export_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/workspace" REMOTE="$REMOTE/workspace"
+        local -x STAGING_DIR="$WORKDIR/workspace-objects-$BACKUP_S3_ENABLED" NOW=20261206_180000
+        local tier="$BACKUP_DIR/daily" restored="$BACKUP_DIR/restored"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        local ready=00000000-0000-4000-8000-000000000001 running=00000000-0000-4000-8000-000000000002
+        local expired=00000000-0000-4000-8000-000000000003 other=00000000-0000-4000-8000-000000000004
+        local tenant=00000000-0000-4000-8000-000000000005 operator=00000000-0000-4000-8000-000000000006
+        local root=workspace/exports
+        local scoped="tenants/$tenant/$root/$other" users="$root/$ready/objects/users.json"
+        loss_db_sql "
+            CREATE TABLE catalog.workspace_exports (id uuid PRIMARY KEY, status text, tenant_id uuid);
+            CREATE TABLE catalog.workspace_export_files (
+                export_id uuid REFERENCES catalog.workspace_exports, position integer,
+                path text, storage_key text, tenant_id uuid, PRIMARY KEY (export_id, position)
+            );
+            INSERT INTO catalog.workspace_exports VALUES
+                ('$ready', 'ready', NULL), ('$running', 'running', NULL),
+                ('$expired', 'expired', NULL), ('$other', 'ready', '$tenant');
+            INSERT INTO catalog.workspace_export_files VALUES
+                ('$ready', 0, 'objects/users.json', '$users', NULL),
+                ('$ready', 1, 'files/' || repeat('a', 64), 'assets/original.dat', NULL),
+                ('$ready', 2, 'workspace.json', '$root/$ready/workspace.json', NULL),
+                ('$other', 0, 'workspace.json', '$root/$other/workspace.json', '$tenant');"
+
+        mkdir -p "$restored" "$STAGING_DIR/assets" "$STAGING_DIR/$scoped" \
+            "$STAGING_DIR/$root/$ready/objects" "$STAGING_DIR/$root/$running/data" \
+            "$STAGING_DIR/$root/$running/objects/datasets" \
+            "$STAGING_DIR/$root/$expired" "$STAGING_DIR/$root/$operator"
+        local key
+        local keep=("$users" "$root/$ready/workspace.json" "$scoped/workspace.json" \
+            assets/original.dat "$root/$running/seed.csv" "$root/$operator/workspace.json")
+        local omit=("$root/$running/workspace.json" "$root/$expired/workspace.json" \
+            "$root/$running/data/$other.parquet" "$root/$running/objects/datasets/$other.json" \
+            "$root/$ready/report.json" "$scoped/report.json" "$users.0123456789abcdef0123456789abcdef.tmp")
+        for key in "${keep[@]}" "${omit[@]}"; do
+            printf '%s\n' "$key" > "$STAGING_DIR/$key"
+        done
+        cycle --run-backup || fail "workspace export backup failed"
+        pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$LOSS_DB" --clean --if-exists \
+            --no-owner --exit-on-error "$tier/${LOSS_DB}_$NOW.dump" || fail "workspace catalog restore failed"
+        tar xzf "$tier/staging-$NOW.tar.gz" -C "$restored"
+        for key in "${keep[@]}"; do
+            cmp "$STAGING_DIR/$key" "$restored/$key" || fail "workspace backup lost $key"
+        done
+        for key in "${omit[@]}"; do
+            [ ! -e "$restored/$key" ] || fail "workspace backup included unfinished or stale $key"
+        done
+
+        # An export references the original in place and owns only its generated files.
+        rm "$STAGING_DIR/assets/original.dat"
+        NOW=20261206_190000
+        cycle --run-backup || fail "workspace export required a deleted original"
+        tar xOzf "$tier/staging-$NOW.tar.gz" "./$users" | cmp - "$STAGING_DIR/$users" \
+            || fail "workspace backup lost the generated object after original removal"
+        rm "$STAGING_DIR/$users"
+        NOW=20261206_200000
+        if cycle --run-backup; then fail "backup accepted a missing ready workspace object"; fi
+        grep -q 'lacks 1 referenced file' "$BACKUP_DIR/log" || fail "missing workspace object was not detected"
+        loss_db_sql 'DROP TABLE catalog.workspace_export_files, catalog.workspace_exports'
+    }
+    workspace_export_case
+
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"
     printf 'durable' > "$STAGING_DIR/assets/photo"

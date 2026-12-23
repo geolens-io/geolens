@@ -1430,7 +1430,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1283,
+    "backend/app/processing/ingest/tasks_common.py": 1281,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1440,7 +1440,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # task names that keep earlier workers off newer replacements, and the
     # refusal of a replacement over a registered table, and the source check that
     # follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2124,
+    "backend/app/processing/ingest/tasks_reupload.py": 2123,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1483,7 +1483,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary.
-    "backend/app/processing/ingest/ogr.py": 1981,
+    "backend/app/processing/ingest/ogr.py": 1972,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
@@ -1505,7 +1505,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2103,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2110,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
@@ -1522,10 +1522,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the map version layer writes check and return, each passing the caller
     # whose session decides whether the creator is named.
     "backend/app/modules/catalog/maps/router.py": 1450,
-    # Feature writes, single and batch, share the dataset guards, the database
-    # error mapping and the catalog refresh; create also carries idempotent
-    # repeats and the dry run.
-    "backend/app/modules/catalog/features/router.py": 1810,
+    # Single and batch feature writes share the dataset guards, error mapping
+    # and catalog refresh. Edits and deletes check optional row versions, and
+    # creates handle idempotent repeats and dry runs.
+    "backend/app/modules/catalog/features/router.py": 1856,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,
@@ -1566,14 +1566,16 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # when every function the expression depends on is built in or an
     # extension's. Updates read the old values of the columns they write
     # under the same row lock as the prior envelope, compared and cut in SQL.
-    "backend/app/modules/catalog/features/service.py": 2167,
+    # The row browser imports version checks through this service.
+    "backend/app/modules/catalog/features/service.py": 2171,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,
     # today or by its sharing rules, as stored or as a publish plans either
     # end, share the permission extension's one audience; map reads, and which
-    # groups can't read a map, share the one map guard beside it.
-    "backend/app/modules/catalog/authorization.py": 1794,
+    # groups can't read a map, share the one map guard beside it. The drop
+    # rule for provenance ids sits beside the table it reads.
+    "backend/app/modules/catalog/authorization.py": 1824,
 }
 
 
