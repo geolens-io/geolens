@@ -35,7 +35,8 @@ export function FrameBlockRenderer({ config, kind }: WidgetRenderProps<FrameConf
         sandbox={sandbox}
         referrerPolicy="strict-origin"
         allowFullScreen={kind === 'video'}
-        className={cn('w-full rounded-md border', kind === 'video' ? 'aspect-video' : 'h-[28rem]')}
+        // A page that sets no background would show dark text on a dark theme.
+        className={cn('w-full rounded-md border bg-white', kind === 'video' ? 'aspect-video' : 'h-[28rem]')}
       />
       <figcaption>
         <p className="text-xs text-muted-foreground">{t('types.embed.originalLink')}</p>
