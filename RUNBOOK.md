@@ -3528,17 +3528,20 @@ the staged helper would treat your retry as a first attempt and record the
 partly migrated database as the one to roll back to. The old release can't
 start on that database.
 
-Put the database back before you run the staged helper.
+[Stage the helpers](UPGRADING.md#stage-the-upgrade-helpers), then put the
+database back before you run them.
 
-1. Save a copy of anything written since the failed attempt. Restoring its
-   dump discards those changes.
+1. Set `GEOLENS_VERSION` in `.env` to the exact version you ran before, if it
+   is missing or says `latest`. The next step removes the containers that show it.
 2. Remove the writers, so that no container can migrate or change the data.
 
    ```bash
    docker compose --project-directory . rm -sf migrate api worker backup
    ```
 
-3. For the bundled database, set `dump` to the file that attempt created. Its
+3. Save separate copies of the current catalog and storage. Restoring the dump
+   discards everything written since the failed attempt.
+4. For the bundled database, set `dump` to the file that attempt created. Its
    log names it, as `<db>_pre_<old>_to_<new>_<timestamp>.dump`. After several
    failed attempts, use the dump from the first one that ran a migration. For
    an external database, restore the backup you took before that attempt instead.
@@ -3547,8 +3550,8 @@ Put the database back before you run the staged helper.
    "${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
    ```
 
-4. [Reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
-5. Fix the cause of the failure and run the staged helper. It takes a new dump
+5. [Reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+6. Fix the cause of the failure and run the staged helper. It takes a new dump
    and saves the record. For an external database, take a new backup first.
 
 #### Resume backups without upgrading

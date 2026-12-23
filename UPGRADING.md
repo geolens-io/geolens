@@ -206,8 +206,9 @@ rollback record exists. Follow
 [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 if a previous attempt left either one behind. If an attempt with the
 installed 1.37 helper or an older one failed during the migration, it left no
-record. [Restore its dump](RUNBOOK.md#if-an-older-script-made-the-failed-attempt)
-before you run the staged helper.
+record. Stage the helpers below, then
+[restore its dump](RUNBOOK.md#if-an-older-script-made-the-failed-attempt)
+before you run them.
 
 From the install directory, with `release_dir` still set to that absolute path,
 stage the helpers. Copy all three files together. The private directory must
