@@ -847,11 +847,8 @@ def raster_stamped_metadata(
 ) -> dict | None:
     """The ``user_metadata`` that should be persisted for ``filename``.
 
-    The pure form of ``_stamp_raster_metadata`` in router.py, for the paths
-    that persist via a guarded CAS ``UPDATE`` rather than dirtying the ORM
-    object (which would flush a second, unguarded UPDATE and bypass the
-    CAS). Lives here so the URL fetch task can reach it without importing an
-    HTTP module.
+    Preview, commit and dispatch need the same file type. The filename
+    avoids downloading a presigned upload just to identify a raster.
     """
     if not (filename or "").lower().endswith((".tif", ".tiff", ".vrt")):
         return user_metadata

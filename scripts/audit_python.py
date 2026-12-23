@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from datetime import date
 from pathlib import Path
 
 LOCAL = {
@@ -19,7 +20,19 @@ LOCAL = {
         "geolens": {"editable": "../sdks/python"},
     },
 }
+# Advisories pip-audit may skip, each with the last day it may do so. The scan
+# fails on the advisory again the day after. Every entry needs a reason.
+EXCEPTIONS = {
+    # Pillow's ImageMath divide and modulo can crash on a crafted image. There is
+    # no fixed release, and test_dependency_audit.py keeps ImageMath out of the app.
+    "GHSA-rr9w-vmjp-9cg9": "2027-01-16",
+}
 LICENSE_POLICY = "--fail-on=GPL-3.0-only;GPL-3.0;GPL-2.0;AGPL-3.0;SSPL-1.0;BSL-1.1"
+
+
+def exceptions(today):
+    active = [name for name, last_day in EXCEPTIONS.items() if today <= last_day]
+    return [arg for name in active for arg in ("--ignore-vuln", name)]
 
 
 def export(project):
@@ -71,6 +84,7 @@ def audit(project):
         "--require-hashes",
         "-r",
         "production.txt",
+        *exceptions(date.today().isoformat()),
     )
     # Keep the audit tools and development dependencies out of the production report.
     with tempfile.TemporaryDirectory() as tmp:
@@ -92,4 +106,7 @@ def audit(project):
 
 
 if __name__ == "__main__":
-    audit(sys.argv[1])
+    if sys.argv[1] == "exceptions":
+        print(*exceptions(date.today().isoformat()))
+    else:
+        audit(sys.argv[1])

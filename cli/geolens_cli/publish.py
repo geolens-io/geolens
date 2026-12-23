@@ -115,12 +115,15 @@ def guess_mime(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
-def upload_file(client: Any, path: Path) -> Any:
+def upload_file(
+    client: Any, path: Path, *, manifest_dataset_key: str | None = None
+) -> Any:
     """Upload a file via the SDK-owned httpx client.
 
     The multipart payload is built directly on the client so the file streams
     from disk under ``long_request_timeout`` instead of being wrapped in the
-    generated body model.
+    generated body model. A local raster manifest source can supply its key
+    for replacement quota admission.
 
     ``client.get_httpx_client()`` is the SDK's public surface;
     the CLI never imports httpx directly to construct a Client. The dep
@@ -130,13 +133,18 @@ def upload_file(client: Any, path: Path) -> Any:
     from geolens.api.datasets import upload_file_ingest_upload_post
     from geolens.types import Response
 
+    params = (
+        {"manifest_dataset_key": manifest_dataset_key}
+        if manifest_dataset_key is not None
+        else None
+    )
     # A large upload can outlast AppState.sdk()'s 30s default;
     # long_request_timeout() raises the bound for the transfer and restores it
     # so later requests on this client keep the short one.
     with long_request_timeout(client) as httpx_client:
         with path.open("rb") as fh:
             files = {"file": (path.name, fh, guess_mime(path))}
-            raw = httpx_client.post("/ingest/upload", files=files)
+            raw = httpx_client.post("/ingest/upload", files=files, params=params)
     parsed = upload_file_ingest_upload_post._parse_response(client=client, response=raw)
     return Response(
         status_code=HTTPStatus(raw.status_code),

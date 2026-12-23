@@ -12,6 +12,7 @@
 #   - --upgrade with a newer tag -> exec's scripts/upgrade.sh <newer> (the
 #                            stubbed upgrade.sh prints a sentinel and the
 #                            installer does NOT continue to its own start)
+#   - an unavailable or incompatible helper -> staging guidance only
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -31,7 +32,8 @@ cp "$SCRIPT_DIR/installer-docker.sh" "$SHIM/docker"
 printf '#!/bin/sh\nexit 0\n' > "$SHIM/sleep"
 chmod +x "$SHIM/docker" "$SHIM/sleep"
 # Make both prompt branches deterministic even when run from a terminal.
-sed 's|/dev/tty|/dev/null|g; s/^  HAS_TTY=true$/  HAS_TTY="${TEST_TTY:-false}"/' "$INSTALL_SH" > "$WORK/install.sh"
+sed -e 's|>/dev/tty|>>tty.log|g; s|</dev/tty|<tty.in|g' \
+    -e "s/^  HAS_TTY=true$/  HAS_TTY=\$TEST_TTY/" "$INSTALL_SH" > "$WORK/install.sh"
 INSTALL_SH="$WORK/install.sh"
 
 # Build a fake existing install dir: docker-compose.yml + .env.example so the
@@ -55,9 +57,15 @@ GEOLENS_VERSION=${_installed}
 ENV
   # a stubbed scripts/upgrade.sh that prints a sentinel + its args so we can
   # detect whether the installer exec'd it.
-  mkdir -p "$_dir/scripts"
-  cat > "$_dir/scripts/upgrade.sh" <<'UPG'
-#!/bin/sh
+  mkdir -p "$_dir/scripts/lib"
+  for _f in restore.sh lib/common.sh; do
+    sed -n '/^# GeoLens installer handoff: /p' "$SCRIPT_DIR/../$_f" > "$_dir/scripts/$_f"
+  done
+  chmod 755 "$_dir/scripts/restore.sh"
+  : > "$_dir/tty.in"
+  echo '#!/bin/sh' > "$_dir/scripts/upgrade.sh"
+  sed -n '/^# GeoLens installer handoff: /p' "$SCRIPT_DIR/../upgrade.sh" >> "$_dir/scripts/upgrade.sh"
+  cat >> "$_dir/scripts/upgrade.sh" <<'UPG'
 [ ! -e backups/pre-upgrade/in-progress ] || exit 1
 echo "UPGRADE_SH_INVOKED args=$*"
 exit 0
@@ -83,7 +91,7 @@ CURL
   chmod +x "$SHIM/git" "$SHIM/curl"
 }
 
-# $1=dir, rest=installer args. A simulated TTY gets EOF to decline prompts.
+# $1=dir, rest=installer args. An empty tty.in declines prompts.
 run_install() {
   _dir="$1"; shift
   ( cd "$_dir" \
@@ -106,7 +114,7 @@ else
   bad "newer tag did not print the expected notice"
   sed 's/^/    # /' "$D1/out.txt"
 fi
-if grep -q "scripts/upgrade.sh" "$D1/out.txt"; then
+if grep -Fq "Run './scripts/upgrade.sh'" "$D1/out.txt"; then
   ok "newer-tag notice points at scripts/upgrade.sh"
 else
   bad "notice did not mention scripts/upgrade.sh"
@@ -159,6 +167,72 @@ else
   bad "--upgrade did not hand off cleanly (installer continued)"
 fi
 
+dir="$WORK/accept"
+make_install_dir "$dir" "1.2.3"
+echo yes > "$dir/tty.in"
+( TEST_TTY=true run_install "$dir" )
+if grep -Fq 'Upgrade now?' "$dir/tty.log" && grep -qx 'UPGRADE_SH_INVOKED args=1.2.4' "$dir/out.txt" &&
+   [ ! -e "$dir/docker.log" ]; then
+  ok "accepting the prompt hands off to a compatible helper"
+else bad "interactive handoff failed"; fi
+
+# A helper can record rollback.txt but still restart writers during restore.
+# An interrupted copy can leave a new helper beside an old one.
+for helper in unknown old missing nonexecutable \
+    old-restore missing-restore nonexecutable-restore old-common missing-common; do
+  for mode in upgrade prompt restart; do
+    dir="$WORK/$helper-$mode"
+    make_install_dir "$dir" "1.2.3"
+    case "$helper" in
+      unknown|old)
+        sed '/^# GeoLens installer handoff:/d' "$dir/scripts/upgrade.sh" > "$dir/stub"
+        cat "$dir/stub" > "$dir/scripts/upgrade.sh"
+        if [ "$helper" = old ]; then
+          echo '# Records rollback.txt but lacks restore --keep-stopped' >> "$dir/scripts/upgrade.sh"
+        fi ;;
+      old-restore) echo '#!/bin/sh' > "$dir/scripts/restore.sh" ;;
+      missing-restore) rm "$dir/scripts/restore.sh" ;;
+      nonexecutable-restore) chmod 600 "$dir/scripts/restore.sh" ;;
+      old-common) echo '# shellcheck shell=sh' > "$dir/scripts/lib/common.sh" ;;
+      missing-common) rm "$dir/scripts/lib/common.sh" ;;
+      missing) rm "$dir/scripts/upgrade.sh" ;;
+      nonexecutable) chmod 600 "$dir/scripts/upgrade.sh" ;;
+    esac
+    case "$mode" in
+      upgrade) run_install "$dir" --upgrade ;;
+      prompt) echo yes > "$dir/tty.in"; ( TEST_TTY=true run_install "$dir" ) ;;
+      restart) run_install "$dir" ;;
+    esac
+    if grep -Fq 'Stage the upgrade helpers' "$dir/out.txt" &&
+       ! grep -Eq 'UPGRADE_SH_INVOKED|scripts/upgrade.sh|Upgrade now\?' "$dir/out.txt" "$dir/tty.log" &&
+       grep -qx 'GEOLENS_VERSION=1.2.3' "$dir/.env" && [ ! -e "$dir/backups/pre-upgrade/in-progress" ]; then
+      ok "$helper helper is neither offered nor run ($mode)"
+    else bad "unsafe or missing guidance for $helper helper ($mode)"; fi
+    if [ "$mode" = upgrade ]; then
+      if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/docker.log" ]; then
+        ok "--upgrade stops before pull or startup with $helper helper"
+      else bad "--upgrade continued with $helper helper"; fi
+    elif [ "$(cat "$dir/code.txt")" = 0 ] && [ -f "$dir/docker.log" ] &&
+         grep -qx '1.2.3 compose -f docker-compose.prod.yml up -d' "$dir/docker.log"; then
+      ok "$helper helper does not block pinned restart ($mode)"
+    else bad "$helper helper blocked restart ($mode)"; fi
+  done
+done
+
+for pin in missing latest; do
+  dir="$WORK/pin-$pin"
+  make_install_dir "$dir" "$pin"
+  if [ "$pin" = missing ]; then
+    grep -v '^GEOLENS_VERSION=' "$dir/.env" > "$dir/new"
+    mv "$dir/new" "$dir/.env"
+  fi
+  run_install "$dir" --upgrade
+  if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/docker.log" ] &&
+     grep -q 'Set GEOLENS_VERSION' "$dir/out.txt" && ! grep -Eq 'scripts/upgrade.sh|UPGRADE_SH_INVOKED' "$dir/out.txt"; then
+    ok "$pin pin requires correction before upgrading"
+  else bad "unsafe upgrade guidance for $pin pin"; fi
+done
+
 make_git_stub "v1.38.0"
 for tag in v1.2.3 v1.38.0 missing; do
   dir="$WORK/checkout-$tag"
@@ -197,7 +271,8 @@ if grep -qx 'UPGRADE_SH_INVOKED args=1.37.0' "$dir/out.txt" && [ "$(cat "$dir/re
   ok "official upgrade handoff resolves the published release once"
 else bad "unexpected official upgrade handoff"; fi
 ( CURL_RC=1 REMOTE="" run_install "$dir" --upgrade )
-if [ "$(cat "$dir/code.txt")" != 0 ] && ! grep -q UPGRADE_SH_INVOKED "$dir/out.txt"; then
+if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/docker.log" ] &&
+   ! grep -Eq 'scripts/upgrade.sh|UPGRADE_SH_INVOKED' "$dir/out.txt"; then
   ok "requested upgrade fails closed without metadata"
 else bad "upgraded without release metadata"; fi
 ( CURL_RC=1 REMOTE="" run_install "$dir" )

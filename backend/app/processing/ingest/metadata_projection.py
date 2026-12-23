@@ -46,17 +46,19 @@ async def _stage_wgs84_points(
     session: AsyncSession, table_name: str, *, schema: str
 ) -> bool:
     """Fill editable render geometry for a typed 2D WGS84 point table."""
-    tref = _qtable(table_name, schema=schema)
+    # Enforce ingest naming rules even when identifiers are quoted separately.
+    _qtable(table_name, schema=schema)
     has_render = await session.scalar(
         text(
             "SELECT EXISTS (SELECT FROM pg_attribute r WHERE r.attrelid = a.attrelid "
             "AND r.attname = 'geom_4326' AND NOT r.attisdropped) "
-            "FROM pg_attribute a WHERE a.attrelid = to_regclass(:table) "
+            "FROM pg_attribute a WHERE a.attrelid = to_regclass("
+            "format('%I.%I', CAST(:schema AS text), CAST(:table AS text))) "
             "AND a.attname = 'geom' AND NOT a.attisdropped "
             "AND postgis_typmod_type(a.atttypmod) = 'Point' "
             "AND postgis_typmod_srid(a.atttypmod) = 4326"
-        ),
-        {"table": tref},
+        ).execution_options(geolens_writer_read=True),
+        {"schema": schema, "table": table_name},
     )
     if has_render is None:
         return False
@@ -145,7 +147,9 @@ async def add_4326_column(
         and source_srid == 4326
         and await _stage_wgs84_points(session, table_name, schema=schema)
     ):
-        await ensure_geom_4326_gist_index(session, table_name, schema=schema)
+        await ensure_geom_4326_gist_index(
+            session, table_name, schema=schema, staging=staging
+        )
         return
 
     tref = _qtable(table_name, schema=schema)
@@ -199,7 +203,9 @@ async def add_4326_column(
             # codeql[py/sql-injection] table via _qtable (metadata_sql.py); rewrite_expr is one of _geom_4326_expr's two literals
             await session.execute(text(f"UPDATE {tref} SET geom_4326 = {rewrite_expr}"))
 
-    await ensure_geom_4326_gist_index(session, table_name, schema=schema)
+    await ensure_geom_4326_gist_index(
+        session, table_name, schema=schema, staging=staging
+    )
 
     # No internal commit: the caller (_finalize_ingest in tasks_common.py)
     # owns the phase-2 commit boundary, so a downstream failure rolls back
@@ -508,7 +514,11 @@ async def linearize_existing_4326(
 
 
 async def ensure_geom_4326_gist_index(
-    session: AsyncSession, table_name: str, *, schema: str = "data"
+    session: AsyncSession,
+    table_name: str,
+    *,
+    schema: str = "data",
+    staging: bool = False,
 ) -> bool:
     """Create the GIST index on geom_4326 if this table doesn't have one.
 
@@ -541,7 +551,9 @@ async def ensure_geom_4326_gist_index(
             "AND n.nspname = col.table_schema "
             "WHERE col.table_schema = :schema AND col.table_name = :tn "
             "AND col.column_name = 'geom_4326' AND c.relkind IN ('r', 'p', 'm')"
-        ).bindparams(schema=schema, tn=table_name)
+        )
+        .execution_options(geolens_writer_read=staging)
+        .bindparams(schema=schema, tn=table_name)
     )
     if has_col.first() is None:
         return False

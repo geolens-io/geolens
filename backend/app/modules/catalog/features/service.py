@@ -34,6 +34,10 @@ from app.modules.catalog.features.history_values import VALUE_CAP_BYTES
 from app.modules.catalog.features.idempotency import (  # noqa: F401 - façade for other domains
     current_table_oid,
 )
+from app.modules.catalog.features.versions import (  # noqa: F401 - façade for other domains
+    may_read_feature_versions,
+    read_feature_versions,
+)
 from app.modules.catalog.features.page_cursor import (
     FeaturePage,
     PageFilter,
@@ -1011,22 +1015,21 @@ async def get_feature_by_id(
     gid: int,
     *,
     has_geometry: bool = True,
+    require_unique: bool = False,
 ) -> dict | None:
-    """Fetch a single feature by gid.
-
-    Returns a dict with gid, geometry, and properties, or None if not found.
-    """
+    """Fetch a feature or None, optionally refusing a gid shared by several rows."""
     rows = await _features_by_ids(db, table_name, [gid], has_geometry=has_geometry)
-    return rows[0] if rows else None
+    if require_unique and len(rows) > 1:
+        raise RepeatedFeatureIdError([gid])
+    # Preserve the last match for readers of views with repeated ids.
+    return rows[-1] if rows else None
 
 
 async def _features_by_ids(
     db: AsyncSession, table_name: str, gids: list[int], *, has_geometry: bool = True
 ) -> list[dict]:
-    """The features with these gids, in the order the gids are given.
-
-    A gid outside int8 cannot name a row, so it is dropped before the bind.
-    """
+    """All rows matching the supplied gids, including repeated ids."""
+    # A gid outside int8 cannot name a row and would fail the bind.
     gids = [gid for gid in gids if INT8_MIN <= gid <= INT8_MAX]
     if not gids:
         return []
@@ -1041,8 +1044,7 @@ async def _features_by_ids(
     row_source = await _projected_row_source(db, table_name, with_geometry=has_geometry)
     sql = f"SELECT {select_cols} FROM {row_source} t WHERE gid = ANY(CAST(:gids AS bigint[]))"
     result = await db.execute(text(sql).bindparams(gids=gids))
-    by_gid = {row.gid: dict(row._mapping) for row in result}
-    return [by_gid[gid] for gid in gids if gid in by_gid]
+    return [dict(row._mapping) for row in result]
 
 
 # ---------------------------------------------------------------------------
@@ -1482,7 +1484,9 @@ async def insert_features(
             )
         except (ValueError, DBAPIError) as exc:
             raise FeatureBatchError(index, exc) from exc
-    return await _features_by_ids(db, table_name, gids)
+    rows = await _features_by_ids(db, table_name, gids)
+    by_gid = {row["gid"]: row for row in rows}
+    return [by_gid[gid] for gid in gids if gid in by_gid]
 
 
 async def _insert_row(

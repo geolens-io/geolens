@@ -22,6 +22,7 @@ export const ALL_CAPABILITIES = [
   'manage_users',
   'manage_settings',
   'manage_tenants',
+  'transfer_workspace',
 ] as const;
 
 export type Capability = (typeof ALL_CAPABILITIES)[number];
