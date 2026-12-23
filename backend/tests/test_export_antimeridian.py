@@ -25,6 +25,7 @@ import pytest
 from sqlalchemy import text
 
 from app.processing.export.ogr import KmlRepair, bbox_where_sql
+from app.processing.export.where_validator import canonical_where
 
 # Fiji-ish: 170°E .. 170°W, i.e. minx > maxx.
 CROSSING_BBOX = [170.0, -20.0, -170.0, -15.0]
@@ -261,6 +262,48 @@ class TestExportCommandShape:
                 **_READING_SHAPES[shape],
             )
         assert captured == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    async def test_a_filter_checked_against_other_columns_starts_no_process(
+        self, captured, tmp_path, shape
+    ):
+        (tmp_path / "out.geojson").write_text("")
+        checked = canonical_where("pop > 1 OR gone > 1", ["pop", "gone"])
+        with pytest.raises(ValueError, match="^Unknown column: gone$"):
+            await self._run(
+                tmp_path,
+                where=checked,
+                filter_columns=_POP,
+                **_READING_SHAPES[shape],
+            )
+        with pytest.raises(ValueError, match="no column info"):
+            await self._run(tmp_path, where=checked, **_READING_SHAPES[shape])
+        assert captured == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    async def test_a_plain_string_that_looks_checked_is_checked(
+        self, captured, tmp_path, monkeypatch, shape
+    ):
+        from app.processing.export import where_validator
+
+        (tmp_path / "out.geojson").write_text("")
+        real, parsed = where_validator.render_filter, []
+
+        def _render(where, columns=None):
+            if columns is not None:
+                parsed.append(where)
+            return real(where, columns)
+
+        monkeypatch.setattr(where_validator, "render_filter", _render)
+        for where in (str(canonical_where("pop > 1", ["pop"])), '("pop" > 1)'):
+            parsed.clear()
+            await self._run(
+                tmp_path, where=where, filter_columns=_POP, **_READING_SHAPES[shape]
+            )
+            assert parsed == ['("pop" > 1)']
+        assert len(captured) == 2
 
     @pytest.mark.anyio
     async def test_an_empty_filter_is_refused_rather_than_dropped(

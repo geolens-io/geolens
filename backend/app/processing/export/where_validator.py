@@ -274,25 +274,44 @@ def validate_where_ast(where: str) -> None:
     canonical_where(where)
 
 
-def canonical_where(where: str, columns: Sequence[str] | None = None) -> str:
+class RequestFilter(str):
+    """A filter's text that keeps its checked render for each column list.
+
+    The route wraps the caller's text once, so every step of that request
+    shares one parse. Wrapping checks nothing: only ``canonical_where`` adds a
+    render. A string made from this one, or equal to it, holds none and is
+    checked in full.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._renders: dict[frozenset[str] | None, str] = {}
+
+
+def canonical_where(where: str, columns: Sequence[str] | None = None) -> RequestFilter:
     """Validate ``where`` and return the server's render of it.
 
     The render comes from ``where_grammar``'s strict parse, never the
     caller's text. ``columns`` are the dataset's column names, which every
     name must resolve to. The render must then also pass the sqlglot checks
-    above and render to itself.
+    above and render to itself. A ``RequestFilter`` already checked against
+    the same names, as the returned render is, isn't parsed again.
 
     Raises:
         ValueError: ``where`` is outside the filter language.
     """
-    rendered = render_filter(where, columns)
-    _check_render(rendered)
-    return rendered
+    names = None if columns is None else frozenset(columns)
+    renders = where._renders if isinstance(where, RequestFilter) else {}
+    rendered = renders.get(names)
+    if rendered is None:
+        rendered = render_filter(where, columns)
+        _check_render(rendered)
+    result = RequestFilter(rendered)
+    # A checked render is its own render, so the next step takes it as is.
+    renders[names] = result._renders[names] = rendered
+    return result
 
 
-# One export validates its filter at the route, again in the service and a
-# third time where the ogr2ogr command is built; the last two see a render
-# already checked here.
+# A HEAD and the GET after it check the same render.
 @lru_cache(maxsize=64)
 def _check_render(rendered: str) -> None:
     """Refuse a render the sqlglot checks refuse or that isn't its own render."""

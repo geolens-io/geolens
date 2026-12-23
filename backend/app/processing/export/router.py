@@ -39,6 +39,7 @@ from app.processing.export.service import (
     export_descriptor,
     file_response_content_disposition,
 )
+from app.processing.export.where_validator import RequestFilter
 from app.processing.ingest.url_fetch import EDGE_PROXY_READ_TIMEOUT_SECONDS
 from app.standards.ogc.errors import (
     BAD_REQUEST_RESPONSE,
@@ -652,6 +653,8 @@ async def export_dataset_endpoint(
             await db.commit()
         return response
 
+    # One render then serves the checks, the count and the build.
+    where = None if where is None else RequestFilter(where)
     async with _available_conversion_slot():
         # Remaining status-deciding checks, above the HEAD return so HEAD does not
         # answer 200 for a request the GET refuses.
