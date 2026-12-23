@@ -529,6 +529,19 @@ def test_wrapping_a_filter_does_not_check_it():
             canonical_where(RequestFilter(where), ["pop"])
 
 
+def test_a_render_that_fails_its_check_is_refused_on_every_call(monkeypatch):
+    from app.processing.export import where_validator
+
+    def refuse(_rendered):
+        raise ValueError("render refused")
+
+    monkeypatch.setattr(where_validator, "_check_render", refuse)
+    where = RequestFilter("pop > 1")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^render refused$"):
+            canonical_where(where, ["pop"])
+
+
 @pytest.mark.parametrize(
     "derive",
     [
