@@ -694,6 +694,68 @@ async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize(
+    ("format", "xy", "repaired"),
+    [
+        *((format, False, False) for format in ExportFormat),
+        (ExportFormat.csv, True, False),
+        (ExportFormat.kml, False, True),
+        (ExportFormat.kmz, False, True),
+    ],
+)
+async def test_a_request_renders_its_filter_once(
+    route_status, processes, monkeypatch, tmp_path, format, xy, repaired, method
+):
+    """The count, the checks and every ogr2ogr run share one render and its self-check."""
+    from app.processing.export import ogr, parquet, where_validator
+
+    async def _communicate(proc, *args, **kwargs):
+        if format == ExportFormat.fgb and "SPATIAL_INDEX=NO" not in processes[-1]:
+            proc.returncode = 1
+            return b"", ogr._FGB_NULL_GEOMETRY_REFUSAL.encode()
+        return b"", b""
+
+    async def _fid_column(*args, **kwargs):
+        return "gid"
+
+    async def _column_types(*args, **kwargs):
+        return {}
+
+    async def _export_parquet(*args, **kwargs):
+        path = tmp_path / "export.parquet"
+        path.write_text("")
+        return str(path), "Points.parquet", "application/vnd.apache.parquet"
+
+    monkeypatch.setattr(ogr, "_communicate_with_timeout", _communicate)
+    monkeypatch.setattr(selection, "_gdal_fid_column", _fid_column)
+    monkeypatch.setattr(parquet, "relation_column_types", _column_types)
+    monkeypatch.setattr(parquet, "export_parquet", _export_parquet)
+
+    real, renders = where_validator.render_filter, []
+
+    def _render(where, columns=None):
+        renders.append((where, columns))
+        return real(where, columns)
+
+    monkeypatch.setattr(where_validator, "render_filter", _render)
+    where_validator._check_render.cache_clear()
+
+    db = _TableDb("pop")
+    # The KML check reads this as "a row needs repair", the cap as no rows.
+    db.count = repaired
+    dataset = _route_dataset("pop")
+    dataset.feature_count = None
+    status = await route_status(
+        db, dataset, format=format, where="pop>1", xy=xy, method=method
+    )
+    assert status == 200
+    runs = {ExportFormat.parquet: 0, ExportFormat.fgb: 2}.get(format, 1)
+    assert len(processes) == (runs if method == "GET" else 0)
+    assert renders == [("pop>1", ["pop"]), ('("pop" > 1)', None)]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("format", _OGR_FORMATS)
 @pytest.mark.parametrize("column", ["pop", "Pop"])
 async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
