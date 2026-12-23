@@ -28,6 +28,7 @@ from geolens_cli._sdk_helpers import (
     EXIT_GENERIC,
     EXIT_NETWORK,
     EXIT_SERVER,
+    WorkOutcomeUnknown,
     make_client,
 )
 from geolens_cli.main import app
@@ -269,6 +270,19 @@ def test_a_readable_server_error_on_a_start_keeps_its_ids(
     assert len(server.seen) == 1
 
 
+def test_a_server_error_echoing_the_source_token_is_redacted(server):
+    detail = "Cannot reach the source with source-secret"
+    server.routes[REFRESH] = (503, {"title": "Error", "status": 503, "detail": detail})
+
+    with pytest.raises(WorkOutcomeUnknown) as unknown:
+        _refresh.start_refresh(
+            make_client(INSTANCE).client, UUID(DATASET), "source-secret"
+        )
+
+    assert "source-secret" not in unknown.value.describe("The reply")
+    assert "[REDACTED]" in unknown.value.describe("The reply")
+
+
 def test_an_unreadable_reply_after_a_token_refresh_keeps_the_dataset_id(
     runner, server, commands, mock_keyring, monkeypatch
 ):
@@ -350,6 +364,21 @@ def test_replace_keeps_the_run_id_an_earlier_read_found(
     report = check(result, EXIT_SERVER, [JOB, DATASET, RUN], json_mode)
     if report is not None:
         assert report["run_id"] == RUN
+
+
+def test_an_undocumented_server_error_ends_a_job_wait_with_exit_5(server):
+    server.routes[JOB_STATUS] = html(502)
+
+    poll = _refresh.wait_for_refresh(
+        make_client(INSTANCE, bearer_token=server.token).client,
+        UUID(JOB),
+        instance=INSTANCE,
+        credential_kind="bearer",
+        sleep=lambda _seconds: None,
+    )
+
+    assert (poll.status, poll.exit_code) == ("unreadable", EXIT_SERVER)
+    assert poll.stopped_because == "unreadable_reply"
 
 
 @pytest.mark.parametrize("ends", ["asleep", "after-a-read", "during-a-read"])
