@@ -21,6 +21,7 @@ from ._sdk_helpers import (
     EXIT_SERVER,
     PollDeadlineExceeded,
     UnreadableReply,
+    WorkOutcomeUnknown,
     call_sdk,
     call_sdk_with_reauth,
     poll_until,
@@ -216,11 +217,17 @@ def start_refresh(
             credential_provenance=credential_provenance,
             on_reauthenticated=on_reauthenticated,
         )
-    response = submit_work(
-        refresh_endpoint.sync_detailed,
-        accepted_status=REFRESH_ACCEPTED_STATUS,
-        **kwargs,
-    )
+    try:
+        response = submit_work(
+            refresh_endpoint.sync_detailed,
+            accepted_status=REFRESH_ACCEPTED_STATUS,
+            refused=lambda resp: _problem_detail(resp.parsed)[0] in _REFUSAL_MESSAGES,
+            **kwargs,
+        )
+    except WorkOutcomeUnknown as exc:
+        if exc.server_error is not None:
+            exc.server_error = _redact_secret(exc.server_error, token)
+        raise
     if int(response.status_code) != REFRESH_ACCEPTED_STATUS:
         raise _refresh_request_error(response, token=token)
     return unwrap(response, expected=REFRESH_ACCEPTED_STATUS)

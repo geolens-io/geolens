@@ -1603,7 +1603,6 @@ def test_a_read_timeout_on_apply_reports_the_kept_uploads(
     [
         "ReadError",
         "RemoteProtocolError",
-        "DecodingError",
         "TooManyRedirects",
         "WriteError",
         "PoolTimeout",

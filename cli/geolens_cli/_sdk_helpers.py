@@ -109,20 +109,34 @@ class WorkOutcomeUnknown(Exception):
     the user to check before retrying. ``accepted`` is True when the status
     alone says the server took the work. ``exit_code`` is ``EXIT_SERVER`` for a
     reply that could not be read and ``EXIT_NETWORK`` when none arrived.
+    ``server_error`` is the message of a 5xx that could be read: the server can
+    answer one after it queued the work.
     """
 
-    def __init__(self, status_code: int | None, *, accepted: bool, exit_code: int) -> None:
+    def __init__(
+        self,
+        status_code: int | None,
+        *,
+        accepted: bool,
+        exit_code: int,
+        server_error: str | None = None,
+    ) -> None:
         super().__init__("The outcome of the request is unknown")
         self.status_code = status_code
         self.accepted = accepted
         self.exit_code = exit_code
+        self.server_error = server_error
 
     @property
     def stopped_because(self) -> str:
+        if self.server_error is not None:
+            return "server_error"
         return "network_error" if self.exit_code == EXIT_NETWORK else "unreadable_reply"
 
     def describe(self, reply: str) -> str:
         """Say what happened to ``reply``, for example "The commit reply"."""
+        if self.server_error is not None:
+            return f"Server error ({self.status_code}): {self.server_error.rstrip('.')}."
         if self.accepted:
             return f"{reply} could not be read."
         if self.exit_code == EXIT_NETWORK:
@@ -520,8 +534,8 @@ def call_sdk(
 
     A reply the generated SDK cannot read exits ``EXIT_NETWORK``, like an
     undecodable body. The body is never printed, because it may be an unrelated
-    page. ``raise_unreadable=True`` raises ``UnreadableReply`` instead, for a
-    caller that reports work the server already accepted. A request that starts
+    page. ``raise_unreadable=True`` raises ``UnreadableReply`` for both instead,
+    for a caller that reports work the server already accepted. A request that starts
     work goes through ``submit_work()``. Errors raised while building the
     request propagate.
     """
@@ -548,6 +562,8 @@ def call_sdk(
         # (TooManyRedirects) sit outside it in the httpx hierarchy and
         # used to escape as tracebacks. Messages can include a proxy URL
         # or a signed link, so only the exception type is reported.
+        if raise_unreadable and isinstance(exc, httpx.DecodingError):
+            raise UnreadableReply from None
         _report_error(f"Network error: {type(exc).__name__}")
         raise typer.Exit(EXIT_NETWORK)
     except Exception as exc:  # broad: a reply can fail to parse in any way; the rest re-raise
@@ -563,8 +579,9 @@ def call_sdk(
 def request_was_sent(exc: typer.Exit) -> bool:
     """Whether the request behind a ``call_sdk`` network exit may have arrived.
 
-    Only a failed connect proves it never left. Other request errors can come
-    after it went out.
+    Only a failed connect is taken as proof that it never left. Most other
+    request errors can come after it went out, and the few that can't, such as a
+    full connection pool, only add a warning the user didn't need.
     """
     import httpx
 
@@ -583,23 +600,31 @@ def submit_work(
     *,
     accepted_status: int,
     send: Callable[..., Any] = call_sdk,
+    refused: Callable[[Any], bool] = lambda _response: False,
     **kwargs: Any,
 ) -> Any:
     """Send a request that starts work on the server and return its response.
 
     Raises ``WorkOutcomeUnknown`` when the server may have started the work but
-    no readable reply says so. An unreadable refusal exits ``EXIT_NETWORK``, as
-    it does from ``call_sdk``. ``send`` is ``call_sdk`` or
-    ``call_sdk_with_reauth``.
+    no readable reply says so, or a readable 5xx leaves it open. ``refused``
+    says whether such a 5xx rules the work out; then the response is returned.
+    An unreadable refusal exits ``EXIT_NETWORK``, as it does from ``call_sdk``.
+    ``send`` is ``call_sdk`` or ``call_sdk_with_reauth``.
     """
-    import httpx
-
     try:
         response = send(fn, raise_unreadable=True, **kwargs)
         require_parsed_error(response)
         status_code = int(response.status_code)
         if status_code != accepted_status and 200 <= status_code < 300:
             raise UnreadableReply(status_code)
+        if is_server_error_status(status_code) and not refused(response):
+            detail = getattr(response.parsed, "detail", None)
+            raise WorkOutcomeUnknown(
+                status_code,
+                accepted=False,
+                exit_code=EXIT_SERVER,
+                server_error=detail_text(detail) if detail else "no detail",
+            )
     except UnreadableReply as exc:
         if not may_have_started_work(exc.status_code):
             _report_error(str(exc))
@@ -612,11 +637,8 @@ def submit_work(
     except typer.Exit as exc:
         if not request_was_sent(exc):
             raise
-        undecodable = isinstance(exc.__context__, httpx.DecodingError)
         raise WorkOutcomeUnknown(
-            None,
-            accepted=False,
-            exit_code=EXIT_SERVER if undecodable else EXIT_NETWORK,
+            None, accepted=False, exit_code=EXIT_NETWORK
         ) from None
     return response
 

@@ -403,6 +403,11 @@ class _Sync:
                 create.sync_detailed,
                 expected=201,
                 body=StoryCreate(title=self._title(), summary=marker),
+                uncertain=(
+                    f'The story "{self._title()}" may have been created. Check '
+                    "your stories in GeoLens, or run the same command again, which "
+                    "looks for it before making one."
+                ),
             )
         except GeoLensError as exc:
             if exc.status < 500:
@@ -640,6 +645,11 @@ class _Sync:
                         expected=201,
                         story_id=UUID(story_id),
                         body=body,
+                        uncertain=(
+                            f"The image {name} may have been added to story "
+                            f"{story_id}. Check its images before running again, "
+                            "because a rerun uploads the image again."
+                        ),
                     )
             except GeoLensError as exc:
                 if exc.status == 503 and attempt < _BUSY_ATTEMPTS:

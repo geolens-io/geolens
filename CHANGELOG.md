@@ -307,12 +307,16 @@ and releases use semantic versioning.
   prints the reply's body. The exit code is 4, or 5 when the unreadable reply
   answers a request that may have started work (`publish`, `refresh`,
   `replace`, `apply`, `analysis materialize`, `workspace export`, `arcgis
-  migrate` and `admin users import`). The error then says to check before
-  retrying. A command that waits for its work keeps the job, run, dataset or
-  export ID when a status read fails: exit 5 for an unreadable reply, 3 for a
-  401 or 403 and 4 for a network error. A network error after a `publish`,
-  `refresh`, `replace` or `analysis materialize` request was sent still exits
-  4, now with the known IDs and the same advice.
+  migrate` and `admin users import`). The error then gives the known IDs and
+  says to check before retrying. When no reply arrives at all, such a request
+  still exits 4, now with the same IDs and advice. So does a 5xx from GeoLens
+  that answers a `publish`, `refresh`, `replace` or `analysis materialize`
+  request, with exit 5. A command that waits for its work keeps the job, run,
+  dataset or export ID when a status read fails: exit 5 for an unreadable
+  reply, 3 for a 401 or 403 and 4 for a network error.
+- `geolens admin users import` names a user who may have been created when it
+  stops, and says how to set a new password. The JSON report has the username
+  under `unconfirmed`.
 - `geolens apply` reports the uploads it kept under `kept_uploads`, in the JSON
   report and as a warning in text mode, after a server error, a timeout or any
   network error other than a failed connection, instead of `uncancelled_uploads`.

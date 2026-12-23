@@ -2,13 +2,15 @@
 """A command whose request may have started work keeps what it knows.
 
 When the reply can't be read, the command exits 5, names every id it holds,
-says to check before retrying and never prints the reply's body. A status read
-that fails later keeps the ids too. These tests go through the generated SDK's
+says to check before retrying and never prints the reply's body. A lost reply
+exits 4 with the same ids and advice, and a readable 5xx exits 5 with them. A
+status read that fails later keeps the ids too. These tests go through the generated SDK's
 own parser, so a reply fails the way it does in the field.
 """
 
 from __future__ import annotations
 
+import ast
 import functools
 import json
 from pathlib import Path
@@ -19,11 +21,14 @@ import httpx
 import pytest
 
 import geolens
+from geolens_cli import auth as _auth
+from geolens_cli import refresh as _refresh
 from geolens_cli._sdk_helpers import (
     EXIT_AUTH,
     EXIT_GENERIC,
     EXIT_NETWORK,
     EXIT_SERVER,
+    make_client,
 )
 from geolens_cli.main import app
 
@@ -244,6 +249,40 @@ def test_a_start_with_no_readable_reply_keeps_its_ids(
     assert len(server.seen) == 1
 
 
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize("command", STARTS)
+def test_a_readable_server_error_on_a_start_keeps_its_ids(
+    runner, server, commands, command, json_mode
+):
+    """The queue can answer 503 while a worker already owns the job."""
+    route, ids = STARTS[command]
+    detail = {"code": "queue_unavailable", "message": "Task queue unavailable"}
+    server.routes[route] = (503, {"title": "Error", "status": 503, "detail": detail})
+    flags = ["--json"] if json_mode else []
+
+    result = runner.invoke(app, [*flags, *commands[command], "--wait"])
+
+    report = check(result, EXIT_SERVER, ids, json_mode)
+    assert "Server error (503): Task queue unavailable." in result.output
+    if report is not None:
+        assert report["stopped_because"] == "server_error"
+    assert len(server.seen) == 1
+
+
+def test_an_unreadable_reply_after_a_token_refresh_keeps_the_dataset_id(
+    runner, server, commands, mock_keyring, monkeypatch
+):
+    monkeypatch.delenv("GEOLENS_TOKEN")
+    _auth.replace_credentials(INSTANCE, "bearer", "old-token", no_keyring=True)
+    monkeypatch.setattr(_auth, "try_refresh", lambda _instance: "new-token")
+    server.routes[REFRESH] = in_turn(problem(401), html(503))
+
+    result = runner.invoke(app, commands["refresh"])
+
+    check(result, EXIT_SERVER, [DATASET], json_mode=False)
+    assert len(server.seen) == 2
+
+
 @pytest.mark.parametrize("command", STARTS)
 @pytest.mark.parametrize(
     "reply", [lambda: html(401), lambda: html(404), lambda: lost(httpx.ConnectError)]
@@ -269,6 +308,12 @@ POLL_FAILURES = [
     pytest.param(lambda: html(200), EXIT_SERVER, "unreadable_reply", id="html-200"),
     pytest.param(lambda: html(502), EXIT_SERVER, "unreadable_reply", id="html-502"),
     pytest.param(lambda: html(524), EXIT_SERVER, "unreadable_reply", id="html-524"),
+    pytest.param(
+        lambda: lost(httpx.DecodingError),
+        EXIT_SERVER,
+        "unreadable_reply",
+        id="undecodable",
+    ),
     pytest.param(
         lambda: lost(httpx.ReadError), EXIT_NETWORK, "network_error", id="dropped"
     ),
@@ -307,6 +352,53 @@ def test_replace_keeps_the_run_id_an_earlier_read_found(
         assert report["run_id"] == RUN
 
 
+@pytest.mark.parametrize("ends", ["asleep", "after-a-read", "during-a-read"])
+def test_a_wait_that_runs_out_keeps_the_run_id_it_found(server, ends):
+    now = [0.0]
+
+    def read(_request):
+        if ends == "after-a-read":
+            now[0] = 11.0
+        elif now[0] and ends == "during-a-read":
+            now[0] = 11.0
+            raise httpx.ReadTimeout("slow")
+        return runs("running")
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    server.routes[RUNS] = read
+    poll = _refresh.wait_for_refresh_run(
+        make_client(INSTANCE, bearer_token=server.token).client,
+        UUID(DATASET),
+        None,
+        ingest_job_id=UUID(JOB),
+        instance=INSTANCE,
+        credential_kind="bearer",
+        interval=10.0 if ends == "asleep" else 2.0,
+        timeout=10.0,
+        sleep=sleep,
+        monotonic=lambda: now[0],
+    )
+
+    assert poll.status == "timed_out"
+    assert poll.run_id == RUN
+
+
+@pytest.mark.parametrize("command", ["publish", "materialize"])
+def test_a_token_that_expires_before_the_last_read_exits_3_with_the_job_id(
+    runner, server, commands, command
+):
+    server.routes[JOB_STATUS] = in_turn(html(200), html(401))
+
+    result = runner.invoke(app, ["--json", *commands[command]])
+
+    assert result.exit_code == EXIT_AUTH, result.output
+    report = json.loads(result.stdout)
+    assert report["job_id"] == JOB
+    assert report["stopped_because"] == "token_expired"
+
+
 @pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
 @pytest.mark.parametrize("command", ["publish", "materialize"])
 @pytest.mark.parametrize(
@@ -316,10 +408,14 @@ def test_replace_keeps_the_run_id_an_earlier_read_found(
         (lambda: html(404), EXIT_SERVER, "poll_failed"),
         (lambda: html(502), EXIT_SERVER, "poll_failed"),
         (lambda: problem(404), EXIT_GENERIC, "poll_failed"),
+        (lambda: lost(httpx.DecodingError), EXIT_SERVER, "poll_failed"),
         (lambda: lost(httpx.ReadError), EXIT_NETWORK, "network_error"),
         (lambda: lost(httpx.ConnectError), EXIT_NETWORK, "network_error"),
     ],
-    ids=["html-200", "html-404", "html-502", "404", "dropped", "refused"],
+    ids=[
+        *("html-200", "html-404", "html-502", "404"),
+        *("undecodable", "dropped", "refused"),
+    ],
 )
 def test_a_failed_job_read_keeps_the_job_id(
     runner, server, commands, command, reply, exit_code, reason, json_mode
@@ -331,6 +427,7 @@ def test_a_failed_job_read_keeps_the_job_id(
 
     assert result.exit_code == exit_code, result.output
     assert BODY not in result.output
+    assert "None" not in result.output
     if json_mode:
         report = json.loads(result.stdout)
         assert report["job_id"] == JOB
@@ -492,43 +589,134 @@ def test_apply_never_prints_an_unreadable_reply(
     assert "before retrying" not in dry.output
 
 
-# Requests the migration and user import send
-
-
+@pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
 @pytest.mark.parametrize(
-    ("reply", "expected", "exit_code"),
+    ("error", "exit_code"),
     [
-        (html(202), 202, EXIT_SERVER),
-        (html(503), 202, EXIT_SERVER),
-        (html(524), 202, EXIT_SERVER),
-        (html(404), 202, EXIT_NETWORK),
-        (html(503), 200, EXIT_NETWORK),
+        (httpx.ReadError, EXIT_NETWORK),
+        (httpx.WriteTimeout, EXIT_NETWORK),
+        (httpx.DecodingError, EXIT_SERVER),
+        (httpx.ConnectError, None),
     ],
 )
-def test_a_migration_request_with_an_unreadable_reply_names_the_request(
-    server, capsys, reply, expected, exit_code
+def test_apply_says_what_a_lost_reply_may_have_done(
+    runner, server, error, exit_code, json_mode
 ):
-    import typer
+    server.routes[APPLY] = lost(error)
+    flags = ["--json"] if json_mode else []
 
+    result = runner.invoke(app, [*flags, "apply", str(MANIFEST)])
+
+    assert result.exit_code == (exit_code or EXIT_NETWORK), result.output
+    assert ("before retrying" in result.output) == (exit_code is not None)
+    if json_mode and exit_code is not None:
+        assert "before retrying" in json.loads(result.stdout)["error"]
+
+    dry = runner.invoke(app, [*flags, "apply", "--dry-run", str(MANIFEST)])
+
+    assert dry.exit_code == EXIT_NETWORK, dry.output
+    assert "before retrying" not in dry.output
+
+
+# Requests the migration and user import send
+
+ADVICE = "Look for the thing first."
+
+
+def migration_commit(server, reply, uncertain):
     from geolens.api.datasets import commit_import_ingest_commit_job_id_post as commit
     from geolens.models.commit_request import CommitRequest
-    from geolens_cli._sdk_helpers import make_client
     from geolens_cli.arcgis_migrate_session import GeoLens
     from geolens_cli.arcgis_portal import Redactor
 
     server.routes[COMMIT] = reply
     session = GeoLens(make_client(INSTANCE), INSTANCE, Redactor())
+    return session.call(
+        commit.sync_detailed,
+        job_id=UUID(JOB),
+        body=CommitRequest(title="Roads"),
+        expected=202,
+        uncertain=uncertain,
+    )
+
+
+@pytest.mark.parametrize(
+    ("reply", "exit_code"),
+    [
+        *(
+            (html(status), EXIT_SERVER)
+            for status in (200, 202, 500, 502, 503, 504, 524)
+        ),
+        (lost(httpx.DecodingError), EXIT_SERVER),
+        (lost(httpx.ReadTimeout), EXIT_NETWORK),
+        (lost(httpx.ReadError), EXIT_NETWORK),
+    ],
+)
+def test_a_migration_write_with_no_readable_reply_says_what_to_check(
+    server, capsys, reply, exit_code
+):
+    from geolens_cli.arcgis_migrate_session import OutcomeUnknown
+
+    with pytest.raises(OutcomeUnknown) as stopped:
+        migration_commit(server, reply, ADVICE)
+
+    assert stopped.value.exit_code == exit_code
+    assert f"/ingest/commit/{JOB}" in stopped.value.message
+    assert stopped.value.message.endswith(ADVICE)
+    assert BODY not in stopped.value.message + capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("reply", "uncertain"),
+    [
+        (html(404), ADVICE),
+        (lost(httpx.ConnectError), ADVICE),
+        (html(503), None),
+        (lost(httpx.DecodingError), None),
+        (lost(httpx.ReadError), None),
+    ],
+)
+def test_a_migration_request_that_left_nothing_behind_exits_4(server, reply, uncertain):
+    import typer
+
+    from geolens_cli.arcgis_migrate_session import OutcomeUnknown
 
     with pytest.raises(typer.Exit) as stopped:
-        session.call(
-            commit.sync_detailed,
-            job_id=UUID(JOB),
-            body=CommitRequest(title="Roads"),
-            expected=expected,
-        )
+        migration_commit(server, reply, uncertain)
 
-    error = capsys.readouterr().err
-    assert stopped.value.exit_code == exit_code
-    assert f"/ingest/commit/{JOB}" in error
-    assert BODY not in error
-    assert ("before retrying" in error) == (exit_code == EXIT_SERVER)
+    assert stopped.value.exit_code == EXIT_NETWORK
+    assert not isinstance(stopped.value, OutcomeUnknown)
+
+
+@pytest.mark.parametrize("uncertain", [ADVICE, None])
+def test_a_migration_caller_still_judges_a_readable_server_error(server, uncertain):
+    from geolens_cli.arcgis_migrate_session import GeoLensError
+
+    with pytest.raises(GeoLensError) as refused:
+        migration_commit(server, problem(503), uncertain)
+
+    assert refused.value.status == 503
+
+
+def test_every_migration_request_that_creates_something_says_what_to_check():
+    package = Path(__file__).parents[1] / "geolens_cli"
+    checked, missing = 0, []
+    for path in sorted(package.glob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Call):
+                continue
+            given = {word.arg: ast.unparse(word.value) for word in node.keywords}
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            creates = given.get("expected", "").endswith(
+                ("201", "202", "COMMIT_OK_STATUS")
+            )
+            if name not in ("call", "_send") or not creates:
+                continue
+            checked += 1
+            if "uncertain" not in given and "dry_run=True" not in given["body"]:
+                body = ast.get_source_segment(source, node)
+                missing.append(f"{path.name}:{node.lineno}: {body}")
+    assert checked >= 10
+    # The translation of a changed web map builds its dry-run body beforehand.
+    assert [m.split(":")[0] for m in missing] == ["arcgis_migrate_webmaps.py"], missing

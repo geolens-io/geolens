@@ -187,7 +187,14 @@ def _create(geolens: Any, name: str) -> Any | None:
 
     try:
         return geolens.call(
-            create.sync_detailed, body=GroupWrite(name=name[:MAX_NAME]), expected=201
+            create.sync_detailed,
+            body=GroupWrite(name=name[:MAX_NAME]),
+            expected=201,
+            uncertain=(
+                f'The group "{name[:MAX_NAME]}" may have been created. If GeoLens '
+                "has it and it has no members, delete it before running again, or "
+                "the rerun creates one under another name."
+            ),
         )
     except GeoLensError as exc:
         if exc.status == 409:

@@ -343,7 +343,11 @@ def resolve_dataset_id(
                 return PollOutcome(
                     status=last_status,
                     stopped_because="poll_failed",
-                    detail=f"HTTP {exc.status_code}, unreadable reply",
+                    detail=(
+                        "unreadable reply"
+                        if exc.status_code is None
+                        else f"HTTP {exc.status_code}, unreadable reply"
+                    ),
                     http_status=exc.status_code,
                     unreadable=True,
                 )

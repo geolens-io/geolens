@@ -131,15 +131,21 @@ def _retry_guidance(response: Any) -> str:
     return f" Try again after {wait}." if wait else ""
 
 
-def _json(response: Any, about: str, code: int = EXIT_SERVER) -> dict[str, Any]:
-    """The reply's JSON object; ``about`` says what to do when there is none."""
+def _unreadable(advice: str, code: int = EXIT_SERVER) -> Stop:
+    return Stop(code, f"The server's reply could not be read. {advice}")
+
+
+def _object(response: Any) -> dict[str, Any] | None:
+    """The reply's JSON object, or None when it isn't one."""
     try:
         body = response.json()
     except ValueError:
-        body = None
-    if not isinstance(body, dict):
-        raise Stop(code, f"The server's reply could not be read. {about}")
-    return body
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _follow(export_id: str) -> str:
+    return f"Run the same command again to follow export {export_id}."
 
 
 def _refused(response: Any) -> Stop:
@@ -170,6 +176,7 @@ class Server:
         stream: bool,
         kwargs: dict[str, Any],
         before_send: Callable[[], None] | None,
+        advice: str | None,
     ) -> Any:
         import httpx  # lazy, only for exception types
 
@@ -186,7 +193,18 @@ class Server:
                 # Cleanup is advisory. Keep the SDK from reporting a failed command.
                 if method == "DELETE":
                     raise Stop(EXIT_NETWORK, type(exc).__name__) from None
-                raise
+                if advice is None or isinstance(
+                    exc, (httpx.ConnectError, httpx.ConnectTimeout)
+                ):
+                    raise
+                if isinstance(exc, httpx.DecodingError):
+                    raise _unreadable(advice) from None
+                reason = (
+                    "Request timed out"
+                    if isinstance(exc, httpx.TimeoutException)
+                    else f"Network error: {type(exc).__name__}"
+                )
+                raise Stop(EXIT_NETWORK, f"{reason}. {advice}") from None
             if stream and response.status_code not in (200, 206):
                 # Errors are small; read them so the caller can show the detail.
                 response.read()
@@ -209,11 +227,16 @@ class Server:
         *,
         stream: bool = False,
         before_send: Callable[[], None] | None = None,
+        advice: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Retry short rate limits and report longer waits to the caller."""
+        """Retry short rate limits and report longer waits to the caller.
+
+        ``advice`` is for a request about work the server may hold: what to do
+        when its reply is lost or can't be read.
+        """
         for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
-            response = self._once(method, path, stream, kwargs, before_send)
+            response = self._once(method, path, stream, kwargs, before_send, advice)
             if response.status_code != 429:
                 break
             wait = _retry_after(response.headers)
@@ -474,7 +497,7 @@ def fetch(
                         break
                     digest.update(chunk)
                     handle.write(chunk)
-            except httpx.TransportError as exc:
+            except (httpx.TransportError, httpx.DecodingError) as exc:
                 # What arrived stays on disk, so the next run resumes it.
                 raise Stop(
                     EXIT_NETWORK,
@@ -817,22 +840,59 @@ def _record_start(
             raise
 
 
+def _status(server: Server, export_id: str) -> tuple[int, dict[str, Any]]:
+    """The HTTP status and the export's state, or for a refusal its message."""
+    advice = _follow(export_id)
+    response = server.request("GET", f"{EXPORTS}/{export_id}", advice=advice)
+    state = _object(response)
+    # A gateway's own 404 doesn't say the export is gone, and starting another
+    # would repeat it.
+    if state is None or (response.status_code == 404 and "detail" not in state):
+        raise _unreadable(advice)
+    if response.status_code != 200:
+        return response.status_code, {"message": _message(response)}
+    if (
+        not isinstance(state.get("status"), str)
+        or (state["status"] == "ready" and not isinstance(state.get("files"), int))
+        or any(
+            not isinstance(state.get(key) or {}, dict)
+            for key in ("error", "refusal", "job")
+        )
+    ):
+        raise _unreadable(advice)
+    return 200, state
+
+
 def _resume(server: Server, export_id: str | None) -> str | None:
     if export_id is None:
         return None
-    response = server.request("GET", f"{EXPORTS}/{export_id}")
-    if response.status_code in (404, 410):
+    status, state = _status(server, export_id)
+    if status in (404, 410):
         return None
-    if response.status_code != 200:
-        raise Stop(EXIT_GENERIC, _message(response))
-    state = _json(response, f"Check export {export_id} before retrying.")
-    if state.get("status") in ("queued", "running", "ready"):
+    if status != 200:
+        raise Stop(EXIT_GENERIC, state["message"])
+    if state["status"] in ("queued", "running", "ready"):
         return export_id
     return None
 
 
+_COUNTS = (
+    "datasets",
+    "maps",
+    "stories",
+    "files",
+    "bytes",
+    "owned_by_others",
+    "private_to_others",
+)
+
+
 def _confirm(server: Server, request: Request, ask: Callable[[str], bool]) -> None:
-    counts = _post(server, request, dry_run=True)["estimate"]
+    counts = _post(server, request, dry_run=True).get("estimate")
+    if not isinstance(counts, dict) or any(
+        not isinstance(counts.get(name), int) for name in _COUNTS
+    ):
+        raise _unreadable("Nothing was exported.", EXIT_NETWORK)
     lines = [
         f"Datasets {counts['datasets']}    Maps {counts['maps']}    Stories {counts['stories']}",
         f"Files {counts['files']}    Estimated bytes {counts['bytes']}",
@@ -859,22 +919,24 @@ def _post(server: Server, request: Request, *, dry_run: bool = False) -> dict[st
     body = request.body(dry_run=True) if dry_run else request.body()
     try:
         response = server.request(
-            "POST", EXPORTS, json=body, timeout=EXTENDED_REQUEST_TIMEOUT_SECONDS
+            "POST",
+            EXPORTS,
+            json=body,
+            timeout=EXTENDED_REQUEST_TIMEOUT_SECONDS,
+            advice=None if dry_run else _MAY_HAVE_STARTED,
         )
     except Stop as stop:
-        if dry_run or stop.code != EXIT_SERVER:
+        if dry_run or stop.code != EXIT_SERVER or _MAY_HAVE_STARTED in str(stop):
             raise
         raise Stop(
             EXIT_SERVER, f"{str(stop).rstrip('.')}. {_MAY_HAVE_STARTED}"
         ) from None
     if dry_run and response.status_code == 200:
-        return _json(response, "Nothing was exported.", EXIT_NETWORK)
+        return _object(response) or {}
     if 200 <= response.status_code < 300:
-        started = _json(response, _MAY_HAVE_STARTED)
-        if not isinstance(started.get("id"), str):
-            raise Stop(
-                EXIT_SERVER, f"The server's reply names no export. {_MAY_HAVE_STARTED}"
-            )
+        started = _object(response)
+        if started is None or not isinstance(started.get("id"), str):
+            raise _unreadable(_MAY_HAVE_STARTED)
         return started
     detail = _detail(response)
     if response.status_code == 404:
@@ -886,7 +948,8 @@ def _post(server: Server, request: Request, *, dry_run: bool = False) -> dict[st
             "running. Wait for it to end, or cancel it.",
         )
     if detail.get("code") == "workspace_selection_unknown":
-        ids = ", ".join(clean(value) for value in detail.get("ids", []))
+        unknown = detail.get("ids")
+        ids = ", ".join(map(clean, unknown if isinstance(unknown, list) else []))
         raise Stop(EXIT_USAGE, f"These ids name nothing on the server: {ids}")
     raise Stop(EXIT_GENERIC, f"Couldn't start the export: {_message(response)}")
 
@@ -900,11 +963,12 @@ def _wait(
 ) -> dict[str, Any]:
     queued_since = monotonic()
     while True:
-        response = server.request("GET", f"{EXPORTS}/{export_id}")
-        if response.status_code != 200:
-            raise Stop(EXIT_GENERIC, _message(response))
-        state = _json(response, f"Check export {export_id} before retrying.")
-        status = state.get("status")
+        http_status, state = _status(server, export_id)
+        if http_status != 200:
+            raise Stop(
+                EXIT_GENERIC, f"Couldn't read export {export_id}: {state['message']}"
+            )
+        status = state["status"]
         if status == "ready":
             return state
         if status == "refused":
@@ -1176,10 +1240,7 @@ def run_export(
             """The message, naming the export while a rerun would resume it."""
             if export_id is None or finishing or export_id in message:
                 return message
-            return (
-                f"{message.rstrip('.')}. Run the same command again to follow "
-                f"export {export_id}."
-            )
+            return f"{message.rstrip('.')}. {_follow(export_id)}"
 
         errors = set_error_output(
             SimpleNamespace(error=lambda message: out.error(follow(message)))

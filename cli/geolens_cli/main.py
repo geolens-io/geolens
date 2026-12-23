@@ -856,15 +856,17 @@ def apply_manifest_command(
             state, exc.message, exc.exit_code, cancelled, failed, kept=kept_here
         )
     except typer.Exit as exc:
-        if created_uploads and request_was_sent(exc):
-            # The request may have reached the server.
+        if not dry_run and request_was_sent(exc):
+            # The request may have reached the server. Its error is on stderr
+            # already, but a JSON report needs it too.
+            reason = f"Network error: {type(exc.__context__).__name__}. "
             _fail_manifest_apply(
                 state,
-                f"Network error: {type(exc.__context__).__name__}",
+                (reason if state.json_mode else "")
+                + _manifest_apply.MAY_HAVE_APPLIED,
                 exc.exit_code,
                 [],
                 [],
-                printed=True,
                 kept=list(created_uploads),
             )
         if created_uploads and connect_failed(exc):

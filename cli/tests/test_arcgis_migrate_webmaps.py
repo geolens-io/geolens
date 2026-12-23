@@ -180,6 +180,56 @@ def test_a_web_map_is_imported_with_the_datasets_of_its_services(
     }
 
 
+def _lost_import(_request):
+    raise httpx.ReadTimeout("lost")
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (httpx.Response(201, text="<html>reply-marker</html>"), 5),
+        (httpx.Response(504, text="<html>reply-marker</html>"), 5),
+        (_lost_import, 4),
+    ],
+    ids=["201", "504", "lost"],
+)
+def test_an_import_without_a_readable_reply_says_a_rerun_makes_a_second_map(
+    runner, plan_file, geolens, reply, code
+):
+    _services(geolens)
+
+    def answer(request):
+        if request.json().get("dry_run"):
+            return 201, _response()
+        return reply(request) if callable(reply) else reply
+
+    geolens.routes[IMPORT] = answer
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == code, result.output
+    message = " ".join(result.stderr.split())
+    assert message.count(f"Web map {B1} may have been imported as a new map") == 1
+    assert "delete it before running again" in message
+    assert "reply-marker" not in result.output
+    assert f"Web map {B1} may have been" in _state(plan_file)["items"][B1]["error"]
+
+
+@pytest.mark.parametrize(("status", "code"), [(201, 4), (504, 1)])
+def test_an_unreadable_reply_to_the_check_before_an_import_leaves_no_map(
+    runner, plan_file, geolens, status, code
+):
+    _services(geolens)
+    geolens.routes[IMPORT] = httpx.Response(status, text="<html>reply-marker</html>")
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == code, result.output
+    assert len(_sent(geolens)) == 1
+    assert "may have" not in result.output
+    assert "reply-marker" not in result.output
+
+
 def test_the_loss_report_is_saved_and_listed_in_the_run_report(
     runner, plan_file, geolens
 ):

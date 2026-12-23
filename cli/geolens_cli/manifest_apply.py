@@ -24,6 +24,7 @@ from ._sdk_helpers import (
     EXIT_SERVER,
     EXIT_USAGE,
     EXTENDED_REQUEST_TIMEOUT_SECONDS,
+    UnreadableReply,
     call_sdk,
     long_request_timeout,
     may_have_started_work,
@@ -287,14 +288,18 @@ def _detail_from_response(response: Any) -> str | None:
     return None
 
 
-def _unreadable_apply_reply(status_code: int, *, dry_run: bool) -> str:
-    message = f"Manifest apply reply could not be read ({status_code})."
+MAY_HAVE_APPLIED = (
+    "The server may have applied some entries. Run `geolens apply --dry-run <path>` "
+    "to check them before retrying."
+)
+
+
+def _unreadable_apply_reply(status_code: int | None, *, dry_run: bool) -> str:
+    status = "" if status_code is None else f" ({status_code})"
+    message = f"Manifest apply reply could not be read{status}."
     if dry_run or not may_have_started_work(status_code):
         return message
-    return (
-        f"{message} The server may have applied some entries. Run "
-        "`geolens apply --dry-run <path>` to check them before retrying."
-    )
+    return f"{message} {MAY_HAVE_APPLIED}"
 
 
 def _exit_code_for_status(status_code: int) -> int:
@@ -342,19 +347,24 @@ def post_manifest_apply(
         budget: float | None = compute_manifest_apply_timeout(entry_count)
     else:
         budget = timeout
+    dry_run = payload.get("dry_run") is True
     with long_request_timeout(client, timeout=budget) as httpx_client:
-        response = call_sdk(
-            httpx_client.post,
-            url=APPLY_ENDPOINT,
-            json=dict(payload),
-            on_timeout=lambda: ManifestApplyTimeout(
-                entry_count=entry_count, budget=budget
-            ),
-        )
+        try:
+            response = call_sdk(
+                httpx_client.post,
+                url=APPLY_ENDPOINT,
+                json=dict(payload),
+                raise_unreadable=not dry_run,
+                on_timeout=lambda: ManifestApplyTimeout(
+                    entry_count=entry_count, budget=budget
+                ),
+            )
+        except UnreadableReply:
+            raise ManifestApplyRequestError(
+                _unreadable_apply_reply(None, dry_run=dry_run), exit_code=EXIT_SERVER
+            ) from None
     status_code = int(response.status_code)
-    unreadable = _unreadable_apply_reply(
-        status_code, dry_run=payload.get("dry_run") is True
-    )
+    unreadable = _unreadable_apply_reply(status_code, dry_run=dry_run)
     if status_code != 200:
         detail = _detail_from_response(response)
         raise ManifestApplyRequestError(

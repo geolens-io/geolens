@@ -109,6 +109,7 @@ from .arcgis_migrate_session import (
     ItemFailed,
     ItemResult,
     MigrationContext,
+    OutcomeUnknown,
     PortalAuth,
     StopRun,
     changed_before_handover,
@@ -1242,8 +1243,9 @@ def _migrate_one(
     except KeyboardInterrupt:
         state.finish(item["id"], FAILED, "interrupted")
         raise
-    except typer.Exit:
-        state.finish(item["id"], FAILED, "stopped by a failed request")
+    except typer.Exit as exc:
+        reason = exc.message if isinstance(exc, OutcomeUnknown) else None
+        state.finish(item["id"], FAILED, reason or "stopped by a failed request")
         raise
     if item["action"] != _plan.EXPORT_ONLY and result.status in FINISHED:
         # An item exported earlier and imported now is no longer an export,
@@ -1845,6 +1847,9 @@ def run_cli(
     fmt.mask = redact.mask
     try:
         return _run(fmt, opts, redact, sdk_factory, instance)
+    except OutcomeUnknown as exc:
+        fmt.error(exc.message)
+        raise
     except (typer.Exit, typer.BadParameter):
         raise
     except CredentialRefused as exc:
