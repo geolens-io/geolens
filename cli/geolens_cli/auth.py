@@ -116,8 +116,8 @@ def _read_credentials_file() -> dict:
     # An unreadable file (PermissionError or any OSError) is reported the same
     # way as an unparseable one: neither can be trusted.
     try:
-        text = path.read_text()
-    except OSError as exc:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
         raise CredentialsFileCorrupt(path, str(exc)) from exc
     try:
         return tomllib.loads(text)
@@ -605,6 +605,40 @@ def load_active_credential_kind(instance: str) -> Optional[str]:
         return _read_active_kind_marker(instance)
     except KeyringCredentialUnreadable:
         return None
+
+
+def stored_api_key_profile(instance: str) -> bool:
+    """Return True when the stored profile for ``instance`` is a known API-key login.
+
+    Local-only logout skips the server revoke. API keys do not have a browser
+    session to end, so clearing one still counts as a confirmed session end.
+    Best-effort: malformed or unreadable storage leaves the session unconfirmed
+    instead of raising, so local logout still runs. The legacy lookup applies
+    only when the active_kind marker is genuinely absent.
+    """
+    try:
+        marker = _read_active_kind_marker(instance)
+    except (KeyringCredentialUnreadable, KeyringError, OSError, AttributeError, TypeError):
+        return False
+    if marker is not None:
+        return marker == "api_key"
+    try:
+        data = _read_credentials_section_tolerant(instance)
+        if not isinstance(data, dict):
+            return False
+        api_key = data.get("api_key")
+        if not api_key:
+            api_key = keyring.get_password(
+                SERVICE, _keyring_account_api_key(instance)
+            )
+        if not api_key:
+            return False
+        bearer = data.get("bearer_token")
+        if not bearer:
+            bearer = keyring.get_password(SERVICE, _keyring_account_token(instance))
+        return not bearer
+    except (KeyringError, OSError, AttributeError, TypeError):
+        return False
 
 
 class ActiveCredentialMissing(Exception):

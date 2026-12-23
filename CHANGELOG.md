@@ -256,6 +256,15 @@ and releases use semantic versioning.
   `geolens logout` still clears it locally.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
+- Instance URLs that embed a username or password are refused by `geolens
+  login`, stored settings, `--instance` and `GEOLENS_INSTANCE` with exit code
+  2 in text and JSON modes, without echoing the URL. An unusable port is
+  refused the same way, with or without `--verify`. `geolens logout` still
+  clears such a saved profile locally without contacting the server. Local
+  logout of an API-key profile reports the session revoked; malformed or
+  unreadable stored credentials leave it unconfirmed while logout attempts
+  local cleanup (an unreadable file can still prevent its own removal until
+  repaired).
 - On the Structure tab, tabbing through a field description without changing
   it no longer overwrites someone else’s edit. If a save fails, you can retry
   without retyping your changes.
