@@ -21,7 +21,6 @@ from sqlalchemy import Uuid, any_, bindparam, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.permissions import WORKSPACE_TRANSFER_ENABLED
 from app.core.tenancy import is_multi_tenant
 from app.modules.workspace.export_files import delete_export_prefix, export_prefix
 from app.modules.workspace.models import WorkspaceExport, WorkspaceExportFile
@@ -231,8 +230,7 @@ async def sweep_exports() -> None:
     lock="workspace-export-cleanup",
 )
 async def clean_up_workspace_exports(timestamp: int | None = None) -> None:
-    """Delete the files of expired workspace exports. Does nothing while
-    workspace transfer is off, or in ``multi_tenant`` mode, which it refuses."""
-    if not WORKSPACE_TRANSFER_ENABLED or is_multi_tenant():
+    """Sweep expired workspace exports and leftovers in single-tenant mode."""
+    if is_multi_tenant():
         return
     await sweep_exports()

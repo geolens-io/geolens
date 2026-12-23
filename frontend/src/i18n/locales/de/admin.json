@@ -582,7 +582,8 @@
         "manage_collections": "Sammlungen verwalten",
         "use_ai_chat": "KI-Chat",
         "manage_users": "Benutzer verwalten",
-        "manage_settings": "Einstellungen verwalten"
+        "manage_settings": "Einstellungen verwalten",
+        "transfer_workspace": "Arbeitsbereich exportieren"
       }
     },
     "general": {

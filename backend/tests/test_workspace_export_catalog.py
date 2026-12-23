@@ -37,7 +37,11 @@ from app.modules.workspace.export_request import (
 )
 from app.modules.workspace.models import WorkspaceImport, WorkspaceImportItem
 from app.platform.extensions import WorkspaceTransferRefusal, _extensions
-from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
+from app.platform.jobs.models import (
+    ARCHIVE_PENDING_METADATA_KEY,
+    PUBLISH_FOLLOWUPS_FIELD,
+    IngestJob,
+)
 from app.platform.storage.provider import get_storage
 from app.processing.raster.models import DatasetAsset
 from tests.factories import create_dataset, create_raster_dataset
@@ -368,6 +372,28 @@ async def test_large_scope_includes_a_pending_archive(world, test_db_session):
     catalog = await read_catalog(test_db_session, Scope(ids, frozenset(), frozenset()))
     assert [row["id"] for row in catalog.datasets] == [dataset.id]
     assert catalog.owed == {dataset.id}
+
+
+async def test_archive_stays_owed_after_the_pending_flag_clears(world, test_db_session):
+    admin, made = world
+    dataset = await create_dataset(test_db_session, created_by=admin)
+    made["datasets"].append(dataset.id)
+    scope = Scope(frozenset({dataset.id}), frozenset(), frozenset())
+    cleanup = {"reaps_staged_upload": True}
+    key = f"originals/{dataset.id}/points.geojson"
+    job = IngestJob(
+        dataset_id=dataset.id,
+        created_by=admin,
+        status="complete",
+        user_metadata={PUBLISH_FOLLOWUPS_FIELD: {**cleanup, "archive_key": key}},
+    )
+    test_db_session.add(job)
+    await test_db_session.flush()
+    assert (await read_catalog(test_db_session, scope)).owed == {dataset.id}
+
+    job.user_metadata = {PUBLISH_FOLLOWUPS_FIELD: cleanup}
+    await test_db_session.flush()
+    assert not (await read_catalog(test_db_session, scope)).owed
 
 
 async def test_estimating_more_tables_does_not_add_queries(world, test_db_session):

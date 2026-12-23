@@ -43,7 +43,6 @@ import httpx
 import typer
 from rich.markup import escape
 
-from . import output as _output
 from ._sdk_helpers import (
     EXIT_AUTH,
     EXIT_BLOCKED,
@@ -59,7 +58,7 @@ from .arcgis_migrate_state import _lock_exclusive
 from .arcgis_portal import MAX_RETRY_AFTER, _retry_after
 from .arcgis_report import write_private
 
-app = typer.Typer(no_args_is_help=True, help="Workspace export and import")
+app = typer.Typer(no_args_is_help=True, help="Workspace export commands")
 
 EXPORTS = "/admin/workspace/exports"
 PARTIAL_SUFFIX = ".partial"
@@ -796,22 +795,21 @@ def _resume(server: Server, export_id: str | None) -> str | None:
     return None
 
 
-def _confirm(
-    server: Server, out: Any, request: Request, ask: Callable[[str], bool]
-) -> None:
+def _confirm(server: Server, request: Request, ask: Callable[[str], bool]) -> None:
     counts = _post(server, request, dry_run=True)["estimate"]
-    out.info(
-        f"The export holds {counts['datasets']} datasets, {counts['maps']} maps and "
-        f"{counts['stories']} stories: {counts['files']} files, about "
-        f"{counts['bytes']} bytes."
-    )
-    if counts["owned_by_others"]:
-        out.warn(
-            f"{counts['owned_by_others']} of them belong to other people, "
-            f"{counts['private_to_others']} of those private. Their content is "
-            "included."
+    lines = [
+        f"Datasets {counts['datasets']}    Maps {counts['maps']}    Stories {counts['stories']}",
+        f"Files {counts['files']}    Estimated bytes {counts['bytes']}",
+    ]
+    owned = counts["owned_by_others"]
+    if owned:
+        unit = "item" if owned == 1 else "items"
+        lines.append(
+            f"This export includes other people's content "
+            f"({owned} {unit}, {counts['private_to_others']} private)."
         )
-    if not ask("Start the export?"):
+    lines.append("Start the export?")
+    if not ask("\n".join(lines)):
         raise Stop(EXIT_GENERIC, "Nothing was exported.")
 
 
@@ -1068,7 +1066,7 @@ def _progress(out: Any) -> Iterator[Callable[[str], None]]:
     progress = Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
-        disable=out.json_mode or not out.is_tty,
+        disable=out.quiet or out.json_mode or not out.is_tty,
     )
     with progress:
         task = progress.add_task("Starting the export...", total=None)
@@ -1123,7 +1121,7 @@ def run_export(
                 if not yes:
                     if out.json_mode:
                         raise Stop(EXIT_USAGE, "Pass --yes with --json.")
-                    _confirm(server, out, request, ask)
+                    _confirm(server, request, ask)
                 if saved is not None:
                     saved.check()
                 export_id = str(_post(server, request)["id"])
@@ -1219,7 +1217,13 @@ def export_command(
     ] = False,
     keep_on_server: Annotated[
         bool,
-        typer.Option("--keep-on-server", help="Don't delete the server's copy after"),
+        typer.Option(
+            "--keep-on-server",
+            help=(
+                "Keep the export on the server until expiry. "
+                "This doesn't preserve deleted rasters or story images."
+            ),
+        ),
     ] = False,
     yes: Annotated[
         bool, typer.Option("--yes", help="Don't ask before starting")
@@ -1234,7 +1238,8 @@ def export_command(
     or story brings in what it needs.
     """
     state = ctx.find_root().obj
-    out = _output.Formatter(json_mode=True) if json_ else state.output
+    out = state.output
+    out.json_mode = out.json_mode or json_
     try:
         selection = (
             _ids(dataset, "--dataset") + _ids(map_, "--map") + _ids(story, "--story")

@@ -67,12 +67,12 @@ retrying the upgrade.
 
 Before upgrading, move any operator files, such as manifest sources, out of
 `workspace/exports/<uuid>/` and `tenants/<id>/workspace/exports/<uuid>/`.
-GeoLens reserves these paths for workspace exports. Cleanup of a failed,
-cancelled or refused export can delete the entire directory, including your
-files. When the live catalog identifies the export and tenant, [local
-backups](RUNBOOK.md#what-each-backup-cycle-captures) skip files with generated
-names such as `workspace.json` unless the dump lists them as part of a ready
-export.
+GeoLens reserves these paths for workspace exports. Deleting an export, or
+cleaning up one that failed, was cancelled or expired, can delete the entire
+directory, including your files. When the live catalog identifies the export
+and tenant, [local backups](RUNBOOK.md#what-each-backup-cycle-captures) skip
+files with generated names such as `workspace.json` unless the dump lists them
+as part of a ready export.
 
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
@@ -87,6 +87,21 @@ credentials still waiting for workers, even though the queued jobs survive in
 PostgreSQL. If a job reports that its credential expired or a refresh records
 `credential_expired`, start the operation again with a valid service credential.
 
+### Workspace exports
+
+Before stopping services or running migrations, [cancel any queued or
+running workspace export](RUNBOOK.md#13-workspace-exports) and wait for the
+worker to stop reading. A running export holds a PostgreSQL snapshot and
+can block a schema change. Stopping the CLI leaves the job on the server.
+
+Migration `0120_workspace_transfers` adds the transfer tables. On a rolling
+upgrade, migrate before starting the new workers. Update all workers that
+consume `ingest` before accepting exports. Older workers can't run the
+cleanup task on that queue. Wait until all API replicas and the frontend
+proxy are current before using the new CLI command. An older API returns
+404. The new proxy explicitly disables compression for export downloads
+to preserve byte ranges. Disable compression on this route at any other proxy.
+
 If you run the backup service, replace it with the new version before the
 first local export. Older versions can archive unfinished exports.
 
@@ -95,6 +110,20 @@ directories in `upload_staging`. Reserve `.geolens-workspace-volume-v1` in
 the volume root. Preserve this hidden file when moving storage and follow the
 [restore checks](RUNBOOK.md#reconcile-storage-after-restore-or-rollback)
 if you change providers.
+
+Each single-tenant worker that consumes `ingest` starts a separate
+`workspace` queue consumer with one slot, in addition to
+`WORKER_CONCURRENCY`. Keep `ingest` on at least one worker. **Do not add
+`workspace` to `WORKER_QUEUES`.** Budget one extra PostgreSQL listener
+connection per such worker unless `DB_USE_EXTERNAL_POOLER=true` disables
+notifications. Allow pool capacity for the export itself, including the
+snapshot, table reader and concurrent schema checks.
+
+Review **Export workspace** in Admin > Settings > Permissions. The new
+`transfer_workspace` permission defaults to on for administrators, even
+with a saved matrix that lacks the entry. GeoLens ignores stored grants
+to other roles and rejects them on save. Remove those grants from any
+configuration you plan to import.
 
 ### Stage the upgrade helpers
 

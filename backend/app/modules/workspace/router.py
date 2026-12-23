@@ -1,17 +1,16 @@
-"""Administrator routes that start a workspace export, report on it, send its
-files and cancel it or delete them.
+"""Administrator routes for workspace exports.
 
-Not mounted until ``WORKSPACE_TRANSFER_ENABLED`` is removed. No route declares
-a body parameter: FastAPI would read a declared body before the dependencies
-run, so a caller without credentials could make the server buffer one.
+FastAPI reads declared bodies before dependencies run. Document the JSON
+body separately so only an authorized request can make us buffer it.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime
 from functools import partial
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import structlog
 from cachetools import LRUCache
@@ -29,7 +28,6 @@ from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
 from app.core.permissions import TRANSFER_WORKSPACE
 from app.modules.audit.service import audit_emit_required
-from app.modules.auth.dependencies import get_cached_user_roles
 from app.modules.auth.permissions import caller_live, caller_revoked
 from app.modules.workspace.access import (
     single_tenant_only,
@@ -51,11 +49,14 @@ from app.modules.workspace.export_request import (
 )
 from app.modules.workspace.models import (
     ACTIVE_EXPORT_STATUSES,
+    EXPORT_STATUSES,
     WorkspaceExport,
     WorkspaceExportFile,
 )
+from app.modules.workspace.package import ReportObject
 from app.modules.workspace.server import last_export
 from app.platform.audit import AuditEvent
+from app.platform.binary_response import binary_response
 from app.platform.extensions import (
     WorkspaceTransferRequest,
     get_workspace_transfer_policy,
@@ -80,15 +81,34 @@ from app.platform.storage.reap import PrefixDeleteError
 from app.platform.storage.titiler_url import resolve_current_storage_key
 from app.platform.write_fence import caller_admission
 from app.processing.export.artifact_cache import strong_etag
+from app.standards.ogc.errors import (
+    ERROR_RESPONSES_AUTH,
+    PRECONDITION_FAILED_RESPONSE,
+    PROBLEM_RESPONSE,
+    RATE_LIMIT_RESPONSE,
+)
 
 logger = structlog.stdlib.get_logger(__name__)
 
 router = APIRouter(
     prefix="/admin/workspace/exports",
-    tags=["workspace"],
+    tags=["Workspace"],
     dependencies=[Depends(single_tenant_only)],
+    responses={
+        **ERROR_RESPONSES_AUTH,
+        400: {**PROBLEM_RESPONSE, "description": "Inactive user"},
+    },
 )
 Administrator = Annotated[Identity, Depends(workspace_administrator)]
+
+_TRANSFER_FORBIDDEN = {
+    **PROBLEM_RESPONSE,
+    "description": (
+        "Access denied. A transfer policy refusal includes detail.code and "
+        "detail.message, with Retry-After when the policy gives a retry time."
+    ),
+    "headers": RATE_LIMIT_RESPONSE["headers"],
+}
 
 # Positions are int4 in the database.
 _MAX_POSITION = 2**31 - 1
@@ -126,12 +146,79 @@ def _wrong_status(current: str) -> HTTPException:
 
 
 class _ExportBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", title="WorkspaceExportRequest")
     selection: list[uuid.UUID] | None = Field(
         default=None, min_length=1, max_length=_MAX_SELECTION
     )
     include_originals: bool = True
     dry_run: bool = False
+
+
+class WorkspaceExportCounts(BaseModel):
+    datasets: int
+    maps: int
+    stories: int
+    files: int
+    bytes: int
+    owned_by_others: int
+    private_to_others: int
+
+
+class WorkspaceExportEstimate(BaseModel):
+    estimate: WorkspaceExportCounts
+
+
+class WorkspaceExportResult(BaseModel):
+    id: uuid.UUID
+    status: str = Field(json_schema_extra={"enum": list(EXPORT_STATUSES)})
+
+
+class WorkspaceExportStarted(WorkspaceExportEstimate):
+    id: uuid.UUID
+    status: Literal["queued"]
+    job_id: uuid.UUID
+
+
+class WorkspaceExportJob(BaseModel):
+    id: uuid.UUID
+    status: str
+    progress: float | None
+    current_step: str | None
+
+
+class WorkspaceExportError(BaseModel):
+    code: str | None
+    message: str | None
+
+
+class WorkspaceExportRefusal(BaseModel):
+    code: str
+    message: str
+    retry_at: datetime | None
+
+
+class WorkspaceExportStatus(WorkspaceExportResult):
+    requested_by: uuid.UUID | None
+    selection: list[uuid.UUID] | None
+    include_originals: bool
+    requested_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    failed_at: datetime | None
+    downloaded_at: datetime | None = Field(
+        description=(
+            "Time the server first accepted a file or byte range (HTTP 200 or 206). "
+            "Recorded before sending bytes, even if delivery later fails."
+        )
+    )
+    expires_at: datetime | None
+    job: WorkspaceExportJob | None
+    error: WorkspaceExportError | None
+    refusal: WorkspaceExportRefusal | None
+    report: ReportObject | None
+    files: int
+    manifest_position: int | None
+    package_id: str | None
 
 
 async def _body(request: Request) -> _ExportBody:
@@ -191,7 +278,63 @@ def _active(active: uuid.UUID | None) -> HTTPException:
     )
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+async def _recheck_caller(
+    db: AsyncSession, caller: uuid.UUID, admission: Any, key_id: uuid.UUID | None
+) -> frozenset[str]:
+    """The caller's current roles, once the request has finished waiting."""
+    if not await db.scalar(select(caller_live(db, caller, admission))):
+        raise caller_revoked()
+    roles = await transfer_roles(db, caller, key_id)
+    if roles is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Missing permission: {TRANSFER_WORKSPACE}",
+        )
+    return roles
+
+
+@router.post(
+    "",
+    summary="Estimate or start a workspace export",
+    status_code=status.HTTP_202_ACCEPTED,
+    openapi_extra={
+        "requestBody": {
+            "required": False,
+            "content": {
+                "application/json": {"schema": _ExportBody.model_json_schema()}
+            },
+        }
+    },
+    response_model=None,
+    responses={
+        200: {"model": WorkspaceExportEstimate, "description": "Dry run estimate"},
+        202: {"model": WorkspaceExportStarted, "description": "Export queued"},
+        403: _TRANSFER_FORBIDDEN,
+        409: {
+            **PROBLEM_RESPONSE,
+            "description": (
+                "An export is queued or running (detail.code is workspace_export_active). "
+                "When known, detail.export_id identifies that export."
+            ),
+        },
+        413: {**PROBLEM_RESPONSE, "description": "The request body exceeds 1 MiB."},
+        422: {
+            **PROBLEM_RESPONSE,
+            "description": (
+                "Invalid body (detail.code is workspace_body_invalid) or unknown "
+                "selection (workspace_selection_unknown). For an unknown selection, "
+                "detail.ids lists the missing IDs."
+            ),
+        },
+        503: {
+            **PROBLEM_RESPONSE,
+            "description": (
+                "The database or job queue is unavailable. A queue failure "
+                "sets detail.code to queue_unavailable."
+            ),
+        },
+    },
+)
 async def start_export(
     request: Request,
     response: Response,
@@ -200,9 +343,14 @@ async def start_export(
 ) -> dict[str, Any]:
     """Start an export of the chosen datasets, maps and stories, or of the
     whole workspace when ``selection`` is left out. ``dry_run`` answers with
-    the estimate alone and starts nothing."""
+    the estimate alone and starts nothing. The optional JSON body may be
+    up to 1 MiB. An empty body requests a full export with originals.
+
+    All workspace operations require an administrator with
+    ``transfer_workspace``. API keys must have full scope and be sent in
+    ``X-Api-Key``."""
     caller = user.id
-    roles = frozenset(await get_cached_user_roles(request, db, user))
+    admission = caller_admission(user)
     key = api_key_credential(db)
     key_id = key.id if key is not None else None
     # No connection is held while the body arrives.
@@ -224,6 +372,7 @@ async def start_export(
     cost = await estimate(db, scope, include_originals=body.include_originals)
     counts = _counts(cost, caller)
     if body.dry_run:
+        await _recheck_caller(db, caller, admission, key_id)
         await db.rollback()
         response.status_code = status.HTTP_200_OK
         return {"estimate": counts}
@@ -245,6 +394,8 @@ async def start_export(
         if _ACTIVE_INDEX in str(exc.orig):
             raise _active(await _active_export(db)) from None
         raise
+    # The insert can wait for another start to finish.
+    roles = await _recheck_caller(db, caller, admission, key_id)
     ask = await policy_request(db, export, cost, phase="request", roles=roles)
     ip_address = get_client_ip(request)
     refusal = await review_transfer(
@@ -306,7 +457,12 @@ def _iso(value: Any) -> str | None:
     return None if value is None else value.isoformat()
 
 
-@router.get("/{export_id}")
+@router.get(
+    "/{export_id}",
+    summary="Get the status of a workspace export",
+    response_model=None,
+    responses={200: {"model": WorkspaceExportStatus}},
+)
 async def get_export(
     export_id: uuid.UUID, user: Administrator, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
@@ -464,16 +620,7 @@ async def _review_download(
     )
     if locked is None:
         raise _not_found()
-    if not await write.scalar(
-        select(caller_live(write, caller, caller_admission(user)))
-    ):
-        raise caller_revoked()
-    roles = await transfer_roles(write, caller, key_id)
-    if roles is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Missing permission: {TRANSFER_WORKSPACE}",
-        )
+    roles = await _recheck_caller(write, caller, caller_admission(user), key_id)
     if get_workspace_transfer_policy() is not None:
         ask = WorkspaceTransferRequest(
             kind="export",
@@ -492,7 +639,73 @@ async def _review_download(
     return await _check_download(write, export_id, caller)
 
 
-@router.get("/{export_id}/files/{position}")
+_ETAG = {"ETag": {"schema": {"type": "string"}}}
+_RANGE_HEADERS = {
+    **_ETAG,
+    "Accept-Ranges": {"schema": {"type": "string", "enum": ["bytes"]}},
+}
+_CONTENT_LENGTH = {"Content-Length": {"schema": {"type": "integer", "minimum": 0}}}
+
+
+@router.get(
+    "/{export_id}/files/{position}",
+    summary="Download a file from a workspace export",
+    response_class=Response,
+    # A JSON response schema makes generated clients parse even partial files.
+    responses={
+        200: {
+            **binary_response("Complete file", "application/octet-stream"),
+            "headers": {**_RANGE_HEADERS, **_CONTENT_LENGTH},
+        },
+        206: {
+            **binary_response("Requested byte range", "application/octet-stream"),
+            "headers": {
+                **_RANGE_HEADERS,
+                **_CONTENT_LENGTH,
+                "Content-Range": {
+                    "schema": {"type": "string"},
+                    "example": "bytes 0-9/20",
+                },
+            },
+        },
+        304: {
+            "description": "If-None-Match matches the current file.",
+            "headers": _RANGE_HEADERS,
+        },
+        403: _TRANSFER_FORBIDDEN,
+        409: {
+            **PROBLEM_RESPONSE,
+            "description": "The export is not ready. See detail.status for its state.",
+        },
+        410: {
+            **PROBLEM_RESPONSE,
+            "description": (
+                "Run the export again. The export expired (detail.code is "
+                "workspace_export_expired) or a file or its download metadata "
+                "is missing (workspace_file_gone)."
+            ),
+        },
+        412: {**PRECONDITION_FAILED_RESPONSE, "headers": _ETAG},
+        416: {
+            **PROBLEM_RESPONSE,
+            "description": "Invalid or unsatisfiable byte range.",
+            "headers": {
+                **_RANGE_HEADERS,
+                "Content-Range": {
+                    "schema": {"type": "string"},
+                    "example": "bytes */20",
+                },
+            },
+        },
+        502: {**PROBLEM_RESPONSE, "description": "Storage could not read the file."},
+    },
+    openapi_extra={
+        "parameters": [
+            {"name": name, "in": "header", "schema": {"type": "string"}}
+            for name in ("Range", "If-Range", "If-Match", "If-None-Match")
+        ]
+    },
+)
 async def download_file(
     request: Request,
     export_id: uuid.UUID,
@@ -503,7 +716,9 @@ async def download_file(
     """One file of a ready export, by its position in ``workspace.json``'s
     ``files``. Only the administrator who asked for the export may download
     it. The approval rule is asked before every request, ranges included.
-    The ETag is the file's SHA-256; ``Range`` and ``If-Range`` resume one."""
+    Complete files and byte ranges use ``application/octet-stream``, including
+    JSON files. The ETag is the file's SHA-256. Use ``Range`` and ``If-Range``
+    to resume a download."""
     caller = user.id
     await _check_download(db, export_id, caller)
     file = await db.get(WorkspaceExportFile, (export_id, position))
@@ -570,9 +785,7 @@ async def _prepare_download(
             get_storage(),
             resolve_current_storage_key(file.storage_key),
             total_bytes=file.size,
-            media_type="application/json"
-            if file.path.endswith(".json")
-            else "application/octet-stream",
+            media_type="application/octet-stream",
             etag=etag,
             headers={"Cache-Control": "private, no-store"},
             strict=True,
@@ -600,7 +813,22 @@ async def _prepare_download(
         )
 
 
-@router.delete("/{export_id}")
+@router.delete(
+    "/{export_id}",
+    summary="Cancel a workspace export or delete its files",
+    response_model=None,
+    responses={
+        200: {"model": WorkspaceExportResult},
+        409: {
+            **PROBLEM_RESPONSE,
+            "description": "Cancellation failed. See detail.status for the current state.",
+        },
+        502: {
+            **PROBLEM_RESPONSE,
+            "description": "Storage could not delete all the files. Retry the request.",
+        },
+    },
+)
 async def delete_export(
     request: Request,
     export_id: uuid.UUID,

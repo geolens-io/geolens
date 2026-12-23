@@ -18,11 +18,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-import typer
 from typer.testing import CliRunner
 
 from geolens_cli import config, main, workspace_export
-from geolens_cli._sdk_helpers import EXTENDED_REQUEST_TIMEOUT_SECONDS
+from geolens_cli._sdk_helpers import EXIT_NETWORK, EXTENDED_REQUEST_TIMEOUT_SECONDS
 from geolens_cli.workspace_export import EXPORTS, PARTIAL_SUFFIX, STATE_FILE
 
 from .conftest import GEOLENS_INSTANCE
@@ -179,15 +178,8 @@ def _mock_server(monkeypatch, tmp_path):
     return Server(fake)
 
 
-def _app() -> typer.Typer:
-    root = typer.Typer()
-    root.callback()(main.root)
-    root.add_typer(workspace_export.app, name="workspace")
-    return root
-
-
 def _run(runner, *args, input=None):
-    return runner.invoke(_app(), ["workspace", "export", *args], input=input)
+    return runner.invoke(main.app, ["workspace", "export", *args], input=input)
 
 
 def _mode(path: Path) -> int:
@@ -202,11 +194,28 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_the_cli_registers_no_workspace_group(runner):
-    result = runner.invoke(main.app, ["--help"])
+def test_workspace_help_lists_export(runner):
+    result = runner.invoke(main.app, ["workspace", "--help"])
 
     assert result.exit_code == 0
-    assert "workspace" not in result.output
+    assert "export" in result.output
+
+
+def test_keep_on_server_help_explains_retention(runner):
+    result = _run(runner, "--help")
+
+    assert result.exit_code == 0
+    help_text = " ".join(result.output.replace("│", " ").split())
+    assert "--keep-on-server" in help_text
+    assert "until expiry" in help_text
+    assert "doesn't preserve deleted rasters or story images" in help_text
+
+
+def test_workspace_import_is_unavailable(runner):
+    result = runner.invoke(main.app, ["workspace", "import", "pkg"])
+
+    assert result.exit_code == 2
+    assert "No such command 'import'" in result.output
 
 
 def test_an_export_is_downloaded_checked_and_deleted_on_the_server(
@@ -235,20 +244,27 @@ def test_keep_on_server_and_no_originals(runner, server, tmp_path):
     assert server.deleted == 0
 
 
+@pytest.mark.parametrize("flags", [[], ["--quiet"]], ids=["ordinary", "quiet"])
+@pytest.mark.parametrize(("owned", "items"), [(1, "1 item"), (2, "2 items")])
 def test_the_confirmation_shows_others_content_and_no_starts_nothing(
-    runner, server, tmp_path
+    runner, server, tmp_path, monkeypatch, flags, owned, items
 ):
-    result = _run(runner, "pkg", input="n\n")
+    monkeypatch.setitem(ESTIMATE, "owned_by_others", owned)
+    args = [*flags, "workspace", "export", "pkg"]
+    result = runner.invoke(main.app, args, input="n\n")
 
     assert result.exit_code == 1, result.output
-    assert "3 datasets, 1 maps and 0 stories" in result.output
-    assert "2 of them belong to other people, 1 of those private" in result.output
     assert server.starts == []
     assert not (tmp_path / f"pkg{PARTIAL_SUFFIX}").exists()
     assert server.estimate_timeouts == [EXTENDED_REQUEST_TIMEOUT_SECONDS]
 
-    accepted = _run(runner, "pkg", input="y\n")
+    accepted = runner.invoke(main.app, args, input="y\n")
 
+    for output in (result.output, accepted.output):
+        assert output.count("Datasets 3    Maps 1    Stories 0") == 1
+        assert output.count("Files 9    Estimated bytes 4096") == 1
+        assert output.count(f"other people's content ({items}, 1 private)") == 1
+        assert output.count("Start the export?") == 1
     assert accepted.exit_code == 0, accepted.output
     assert len(server.starts) == 1
 
@@ -258,6 +274,30 @@ def test_json_needs_yes(runner, server):
 
     assert result.exit_code == 2
     assert server.fake.seen == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--json", "workspace", "export", "pkg", "--yes"),
+        ("workspace", "export", "pkg", "--yes", "--json"),
+    ],
+    ids=["global-json", "local-json"],
+)
+def test_start_timeout_reports_json_on_stderr(runner, server, args):
+    def timeout(_request):
+        raise httpx.ReadTimeout("timeout")
+
+    server.fake.routes[f"POST {EXPORTS}"] = timeout
+    result = runner.invoke(main.app, args)
+
+    assert result.exit_code == EXIT_NETWORK
+    assert result.stdout == ""
+    assert json.loads(result.stderr) == {"ok": False, "error": "Request timed out"}
+
+    human = _run(runner, "pkg", "--yes")
+    assert human.exit_code == EXIT_NETWORK
+    assert human.stderr == "Error: Request timed out\n"
 
 
 def test_zip_packs_the_checked_files_without_folder_entries(runner, server, tmp_path):
@@ -1365,18 +1405,27 @@ except Stop as exc:
     assert server.deleted == 1
 
 
-@pytest.mark.parametrize("options", [(), ("--json",)])
-def test_cleanup_timeout_reports_verified_package(runner, server, tmp_path, options):
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("workspace", "export", "pkg", "--yes"),
+        ("--json", "workspace", "export", "pkg", "--yes"),
+        ("workspace", "export", "pkg", "--yes", "--json"),
+    ],
+    ids=["human", "global-json", "local-json"],
+)
+def test_cleanup_timeout_reports_verified_package(runner, server, tmp_path, args):
     def timeout(_request):
         raise httpx.ReadTimeout("timeout")
 
     server.fake.routes[f"DELETE {EXPORTS}/{ID}"] = timeout
-    result = _run(runner, "pkg", "--yes", *options)
+    result = runner.invoke(main.app, args)
 
     assert result.exit_code == 0, result.output
     assert _tree(tmp_path / "pkg") == server.package
-    if options:
-        data = json.loads(result.output)
+    if "--json" in args:
+        assert result.stderr == ""
+        data = json.loads(result.stdout)
         assert data["exit_code"] == 0
         assert data["deleted_on_server"] is False
     else:

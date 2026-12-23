@@ -984,6 +984,8 @@ from .replace_single_feature_datasets_dataset_id_features_gid_put_geo_json_featu
 from .replace_single_feature_datasets_dataset_id_features_gid_put_geo_json_feature_properties import (
     ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureProperties,
 )
+from .report_entry import ReportEntry
+from .report_object import ReportObject
 from .resend_verification_request import ResendVerificationRequest
 from .reserved_rename_detail import ReservedRenameDetail
 from .reserved_rename_warning import ReservedRenameWarning
@@ -1116,6 +1118,9 @@ from .stac_search_request_cloud_cover_mode_type_0 import (
 )
 from .stac_search_response import StacSearchResponse
 from .stale_cleanup_response import StaleCleanupResponse
+from .start_export_admin_workspace_exports_post_workspace_export_request import (
+    StartExportAdminWorkspaceExportsPostWorkspaceExportRequest,
+)
 from .stats_request import StatsRequest
 from .stats_request_filter_type_0 import StatsRequestFilterType0
 from .stats_request_stats_item import StatsRequestStatsItem
@@ -1227,6 +1232,16 @@ from .vrt_source_item import VrtSourceItem
 from .vrt_source_list_response import VrtSourceListResponse
 from .vrt_status_response import VrtStatusResponse
 from .vrt_status_response_status import VrtStatusResponseStatus
+from .workspace_export_counts import WorkspaceExportCounts
+from .workspace_export_error import WorkspaceExportError
+from .workspace_export_estimate import WorkspaceExportEstimate
+from .workspace_export_job import WorkspaceExportJob
+from .workspace_export_refusal import WorkspaceExportRefusal
+from .workspace_export_result import WorkspaceExportResult
+from .workspace_export_result_status import WorkspaceExportResultStatus
+from .workspace_export_started import WorkspaceExportStarted
+from .workspace_export_status import WorkspaceExportStatus
+from .workspace_export_status_status import WorkspaceExportStatusStatus
 from .zm_dropped_detail import ZmDroppedDetail
 from .zm_dropped_warning import ZmDroppedWarning
 
@@ -1923,6 +1938,8 @@ __all__ = (
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometryCollectionGeoJSONGeometryType",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometryType",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureProperties",
+    "ReportEntry",
+    "ReportObject",
     "ResendVerificationRequest",
     "ReservedRenameDetail",
     "ReservedRenameWarning",
@@ -2029,6 +2046,7 @@ __all__ = (
     "StacSearchRequestCloudCoverModeType0",
     "StacSearchResponse",
     "StaleCleanupResponse",
+    "StartExportAdminWorkspaceExportsPostWorkspaceExportRequest",
     "StatsRequest",
     "StatsRequestFilterType0",
     "StatsRequestStatsItem",
@@ -2132,6 +2150,16 @@ __all__ = (
     "VrtSourceListResponse",
     "VrtStatusResponse",
     "VrtStatusResponseStatus",
+    "WorkspaceExportCounts",
+    "WorkspaceExportError",
+    "WorkspaceExportEstimate",
+    "WorkspaceExportJob",
+    "WorkspaceExportRefusal",
+    "WorkspaceExportResult",
+    "WorkspaceExportResultStatus",
+    "WorkspaceExportStarted",
+    "WorkspaceExportStatus",
+    "WorkspaceExportStatusStatus",
     "ZmDroppedDetail",
     "ZmDroppedWarning",
 )

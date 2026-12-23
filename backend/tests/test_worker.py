@@ -201,8 +201,10 @@ async def test_main_uses_shutdown_graceful_timeout():
     ):
         await main()
 
-    call_kwargs = mock_task_app.run_worker_async.call_args
-    assert call_kwargs.kwargs.get("shutdown_graceful_timeout") == 45
+    assert {
+        call.kwargs["shutdown_graceful_timeout"]
+        for call in mock_task_app.run_worker_async.await_args_list
+    } == {45}
 
 
 @pytest.mark.asyncio
@@ -241,8 +243,10 @@ async def test_main_uses_default_shutdown_timeout():
     ):
         await main()
 
-    call_kwargs = mock_task_app.run_worker_async.call_args
-    assert call_kwargs.kwargs.get("shutdown_graceful_timeout") == 30
+    assert {
+        call.kwargs["shutdown_graceful_timeout"]
+        for call in mock_task_app.run_worker_async.await_args_list
+    } == {30}
 
 
 @pytest.mark.asyncio
@@ -366,10 +370,9 @@ async def _run_worker_main(*extra_patches) -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_main_passes_install_signal_handlers_true():
-    """main() should pass install_signal_handlers=True to run_worker_async."""
+async def test_a_single_worker_loop_installs_its_own_signal_handlers():
     mock_task_app = await _run_worker_main(
-        patch("app.platform.jobs.worker.WORKSPACE_TRANSFER_ENABLED", False)
+        patch("app.platform.jobs.worker.settings.worker_queues", "raster")
     )
 
     call_kwargs = mock_task_app.run_worker_async.call_args

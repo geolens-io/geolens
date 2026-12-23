@@ -9,6 +9,14 @@ and releases use semantic versioning.
 
 ### Added
 
+- On a single-tenant server, administrators with `transfer_workspace` can
+  export the whole workspace or selected datasets, maps and stories with
+  `geolens workspace export`. The package can include other people's private
+  content. The API adds `POST /admin/workspace/exports`, `GET` and `DELETE`
+  on `/admin/workspace/exports/{export_id}`, and
+  `GET /admin/workspace/exports/{export_id}/files/{position}`. Only the
+  requester can download files. Workspace import remains disabled.
+  See [Workspace exports](RUNBOOK.md#13-workspace-exports).
 - An integer column can be marked as a Unix timestamp, in seconds or
   milliseconds, on the dataset's Structure tab. Map popups and their titles
   then show it as a date and time with its time zone instead of a plain number.

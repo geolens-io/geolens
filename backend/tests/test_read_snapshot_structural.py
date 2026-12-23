@@ -95,12 +95,10 @@ def _routes() -> tuple:
     from fastapi.routing import APIRoute, iter_route_contexts
 
     from app.api.main import app
-    from app.modules.workspace.router import router as workspace_exports
 
-    # Not mounted while WORKSPACE_TRANSFER_ENABLED is off; checked all the same.
     return tuple(
         (ctx.path or ctx.route.path, ctx.route)
-        for ctx in iter_route_contexts([*app.routes, *workspace_exports.routes])
+        for ctx in iter_route_contexts(app.routes)
         if isinstance(ctx.route, APIRoute)
     )
 

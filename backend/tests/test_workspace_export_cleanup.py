@@ -1,5 +1,5 @@
 """The periodic sweep deletes expired exports' own files and what failed ones
-left, and does nothing while workspace transfer is off."""
+left, and does nothing in multi-tenant mode."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import func, select, text, update
 
+from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var
 from app.modules.audit.models import AuditLog
 from app.modules.workspace import cleanup, export_files
@@ -63,13 +64,8 @@ async def _ready_id(exports, headers, queue, session, world) -> uuid.UUID:
     return uuid.UUID(state["id"])
 
 
-@pytest.fixture
-def transfer_on(monkeypatch):
-    monkeypatch.setattr(cleanup, "WORKSPACE_TRANSFER_ENABLED", True)
-
-
-async def test_the_sweep_does_nothing_while_transfer_is_off(
-    exports, admin_auth_header, queue, test_db_session, world
+async def test_the_sweep_does_nothing_in_multi_tenant_mode(
+    exports, admin_auth_header, queue, test_db_session, world, monkeypatch
 ):
     export_id = await _ready_id(
         exports, admin_auth_header, queue, test_db_session, world
@@ -77,14 +73,16 @@ async def test_the_sweep_does_nothing_while_transfer_is_off(
     await _expire(test_db_session, export_id)
     before = await _state(test_db_session, export_id)
 
-    await cleanup.clean_up_workspace_exports()
+    with monkeypatch.context() as hosted:
+        hosted.setattr(settings, "geolens_tenancy_mode", "multi_tenant")
+        await cleanup.clean_up_workspace_exports()
 
     assert before[0] == "ready" and before[2]
     assert await _state(test_db_session, export_id) == before
 
 
 async def test_an_expired_export_loses_its_own_files_and_keeps_its_row(
-    exports, admin_auth_header, queue, test_db_session, world, transfer_on
+    exports, admin_auth_header, queue, test_db_session, world
 ):
     due = await _ready_id(exports, admin_auth_header, queue, test_db_session, world)
     live_key = f"rasters/{uuid.uuid4()}/live.tif"
@@ -142,7 +140,7 @@ async def _with_leftover(session, exports, headers, world, status) -> uuid.UUID:
 
 
 async def test_what_a_failed_export_left_is_removed_and_a_running_ones_kept(
-    exports, admin_auth_header, queue, test_db_session, world, transfer_on
+    exports, admin_auth_header, queue, test_db_session, world
 ):
     failed = await _with_leftover(
         test_db_session, exports, admin_auth_header, world, "failed"
@@ -165,7 +163,7 @@ async def test_what_a_failed_export_left_is_removed_and_a_running_ones_kept(
     await get_storage().delete(stray)
 
 
-async def test_the_sweep_keeps_a_uuid_folder_without_an_export_row(client, transfer_on):
+async def test_the_sweep_keeps_a_uuid_folder_without_an_export_row(client):
     key = f"{export_prefix(uuid.uuid4())}workspace.json"
     await get_storage().put(key, b"unrelated manifest")
 
@@ -175,7 +173,7 @@ async def test_the_sweep_keeps_a_uuid_folder_without_an_export_row(client, trans
 
 
 async def test_the_sweep_removes_a_manifest_after_stale_job_settlement(
-    world, test_db_session, transfer_on
+    world, test_db_session
 ):
     job = await _job(test_db_session, status="running")
     export = WorkspaceExport(job_id=job.id, status="running", started_at=job.started_at)
@@ -223,7 +221,7 @@ async def terminal_exports(test_db_session):
 
 
 async def test_single_tenant_sweep_ignores_a_stray_tenant_context(
-    terminal_exports, test_db_session, transfer_on
+    terminal_exports, test_db_session
 ):
     (due,) = await terminal_exports(1, "ready")
     await _expire(test_db_session, due)
@@ -252,7 +250,7 @@ async def test_single_tenant_sweep_ignores_a_stray_tenant_context(
 
 
 async def test_a_second_sweep_does_not_walk_old_local_exports(
-    terminal_exports, transfer_on, monkeypatch
+    terminal_exports, monkeypatch
 ):
     storage = get_storage()
     root = storage.base_dir / cleanup.EXPORTS_PREFIX
@@ -284,7 +282,7 @@ async def test_a_second_sweep_does_not_walk_old_local_exports(
 
 
 async def test_local_pruning_leaves_links_late_writes_and_failed_deletes(
-    terminal_exports, transfer_on, monkeypatch
+    terminal_exports, monkeypatch
 ):
     storage = get_storage()
     root = storage.base_dir / cleanup.EXPORTS_PREFIX
@@ -324,7 +322,6 @@ async def test_the_leftover_pass_handles_more_folders_than_asyncpg_parameters(
     test_db_session,
     world,
     terminal_exports,
-    transfer_on,
     monkeypatch,
 ):
     ready = await _ready_id(exports, admin_auth_header, queue, test_db_session, world)
@@ -352,7 +349,7 @@ async def test_the_leftover_pass_handles_more_folders_than_asyncpg_parameters(
 
 
 async def test_one_export_that_fails_doesnt_stop_the_rest(
-    exports, admin_auth_header, queue, test_db_session, world, transfer_on, monkeypatch
+    exports, admin_auth_header, queue, test_db_session, world, monkeypatch
 ):
     first = await _ready_id(exports, admin_auth_header, queue, test_db_session, world)
     second = await _ready_id(exports, admin_auth_header, queue, test_db_session, world)
@@ -382,7 +379,7 @@ async def test_the_sweep_is_hourly_on_the_ingest_queue():
     assert cleanup.clean_up_workspace_exports.queue == "ingest"
 
 
-def test_a_fresh_worker_registers_the_sweep_and_it_does_nothing_while_off():
+def test_a_fresh_worker_registers_and_runs_the_sweep():
     script = (
         "import asyncio, sys\n"
         "from app.processing.ingest.tasks import task_app\n"
@@ -391,12 +388,10 @@ def test_a_fresh_worker_registers_the_sweep_and_it_does_nothing_while_off():
         "print(any(k[1] == 'workspace-export-cleanup'"
         " for k in task_app.periodic_registry.periodic_tasks))\n"
         "from app.modules.workspace import cleanup\n"
-        "assert not cleanup.WORKSPACE_TRANSFER_ENABLED\n"
         "async def touched():\n"
-        "    raise SystemExit('the sweep ran')\n"
+        "    print('sweep ran')\n"
         "cleanup.sweep_exports = touched\n"
         "asyncio.run(cleanup.clean_up_workspace_exports())\n"
-        "print('quiet')\n"
     )
     backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     result = subprocess.run(
@@ -407,11 +402,11 @@ def test_a_fresh_worker_registers_the_sweep_and_it_does_nothing_while_off():
         check=True,
     )
 
-    assert result.stdout.strip().splitlines()[-2:] == ["True", "quiet"]
+    assert result.stdout.strip().splitlines()[-2:] == ["True", "sweep ran"]
 
 
 async def test_the_leftover_pass_reads_one_page_per_export_folder(
-    exports, admin_auth_header, queue, test_db_session, world, transfer_on, monkeypatch
+    exports, admin_auth_header, queue, test_db_session, world, monkeypatch
 ):
     from app.platform.storage import local
 

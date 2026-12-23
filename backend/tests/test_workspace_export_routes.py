@@ -12,27 +12,28 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, event, func, select, text, update
-from starlette.middleware.gzip import GZipMiddleware
 
 import app.core.db as db_module
-from app.api.no_compress_paths import NoCompressionByPathMiddleware
 from app.core.config import settings
-from app.core.dependencies import get_db
+from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import ApiKey, Role, User, UserRole
+from app.modules.catalog.datasets.domain.models import RetiredTableName
+from app.modules.catalog.datasets.domain.service import delete_dataset
 from app.modules.catalog.stories.models import Story
 from app.modules.workspace import export_jobs, router as export_router
 from app.modules.workspace.export_files import export_prefix
+from app.modules.workspace.export_request import add_export
 from app.modules.workspace.models import WorkspaceExport, WorkspaceExportFile
 from app.platform.extensions import WorkspaceTransferRefusal, _extensions
-from app.platform.jobs.models import IngestJob
+from app.platform.jobs.deleted_storage import reap_dataset_storage
+from app.platform.jobs.models import DatasetStorageCleanup, IngestJob
 from app.platform.storage.provider import get_storage
 from app.platform.storage.reap import delete_prefix
-from tests import conftest
-from tests.factories import create_user, get_user_id
+from app.processing.raster.models import RasterAsset
+from tests import test_workspace_export_job as export_job
+from tests.factories import create_raster_dataset, create_user, get_user_id
 from tests.lock_wait import await_lock_wait_query
 from tests.test_read_request_snapshot import _mode
 from tests.test_workspace_access import _KEY_NAME, _basic, _key
@@ -86,18 +87,8 @@ async def world(client, test_db_session, monkeypatch):
 
 
 @pytest.fixture
-async def exports(world):
-    """A client for an app that serves the export routes behind the same
-    compression middleware as the API."""
-    app = FastAPI()
-    app.add_middleware(GZipMiddleware, minimum_size=16)
-    app.add_middleware(NoCompressionByPathMiddleware)
-    app.include_router(export_router.router)
-    app.dependency_overrides[get_db] = conftest._override_get_db
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as export_client:
-        yield export_client
+def exports(client, world):
+    return client
 
 
 @pytest.fixture
@@ -473,6 +464,7 @@ async def test_every_file_comes_by_position_with_its_checksum_as_etag(
     for row in rows:
         answer = await _file(exports, admin_auth_header, export_id, row.position)
         assert answer.status_code == 200, answer.text
+        assert answer.headers["content-type"] == "application/octet-stream"
         assert hashlib.sha256(answer.content).hexdigest() == row.sha256
         assert answer.headers["etag"] == f'"{row.sha256}"'
         assert answer.headers["accept-ranges"] == "bytes"
@@ -483,20 +475,31 @@ async def test_every_file_comes_by_position_with_its_checksum_as_etag(
         exports, admin_auth_header, export_id, state["manifest_position"]
     )
     listed = [entry["path"] for entry in manifest.json()["files"]]
+    assert "report.json" in listed
     assert listed == [row.path for row in rows[:-1]]
 
 
+@pytest.mark.parametrize("path", ["workspace.json", "report.json"])
 async def test_ranges_resume_a_file_and_gzip_is_never_applied(
-    exports, admin_auth_header, queue, test_db_session, world
+    exports, admin_auth_header, queue, test_db_session, world, path
 ):
     admin, made = world
     state = await _ready(
         exports, admin_auth_header, queue, test_db_session, admin, made
     )
-    export_id, last = state["id"], state["manifest_position"]
-    whole = (await _file(exports, admin_auth_header, export_id, last)).content
+    export_id = state["id"]
+    manifest = await _file(
+        exports, admin_auth_header, export_id, state["manifest_position"]
+    )
+    listed = [entry["path"] for entry in manifest.json()["files"]]
+    target = (listed + ["workspace.json"]).index(path)
+    whole = await _file(exports, admin_auth_header, export_id, target)
+    assert whole.status_code == 200
+    checksum = hashlib.sha256(whole.content).hexdigest()
+    if path == "workspace.json":
+        assert checksum == state["package_id"]
 
-    for position in (0, last):
+    for position in (0, target):
         plain = await _file(
             exports,
             admin_auth_header,
@@ -510,23 +513,51 @@ async def test_ranges_resume_a_file_and_gzip_is_never_applied(
         exports,
         admin_auth_header,
         export_id,
-        last,
+        target,
         Range="bytes=10-",
-        **{"If-Range": f'"{state["package_id"]}"'},
+        **{"If-Range": f'"{checksum}"'},
     )
     stale = await _file(
         exports,
         admin_auth_header,
         export_id,
-        last,
+        target,
         Range="bytes=10-",
         **{"If-Range": '"' + "0" * 64 + '"'},
     )
 
     assert part.status_code == 206
-    assert part.content == whole[10:]
-    assert part.headers["content-range"] == f"bytes 10-{len(whole) - 1}/{len(whole)}"
-    assert (stale.status_code, stale.content) == (200, whole)
+    assert part.content == whole.content[10:]
+    size = len(whole.content)
+    assert part.headers["content-range"] == f"bytes 10-{size - 1}/{size}"
+    assert (stale.status_code, stale.content) == (200, whole.content)
+    for response in (part, whole, stale):
+        assert response.headers["content-type"] == "application/octet-stream"
+
+
+async def test_conditional_downloads_return_the_current_validator(
+    exports, admin_auth_header, queue, test_db_session, world
+):
+    state = await _ready(exports, admin_auth_header, queue, test_db_session, *world)
+    args = exports, admin_auth_header, state["id"], state["manifest_position"]
+    etag = f'"{state["package_id"]}"'
+    current = await _file(*args, **{"If-None-Match": etag})
+    changed = await _file(*args, **{"If-Match": '"old"'})
+    whole = await _file(*args)
+    size = len(whole.content)
+    past_end = await _file(*args, Range=f"bytes={size}-")
+
+    assert (current.status_code, current.content) == (304, b"")
+    assert changed.status_code == 412
+    assert past_end.status_code == 416
+    assert past_end.headers["content-range"] == f"bytes */{size}"
+    for response in (current, changed, past_end):
+        assert response.headers["etag"] == etag
+    for response in (current, past_end):
+        assert response.headers["accept-ranges"] == "bytes"
+    for response in (changed, past_end):
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["status"] == response.status_code
 
 
 @pytest.mark.parametrize(
@@ -711,6 +742,132 @@ async def test_download_rechecks_the_caller_after_a_lock_wait(
     else:
         assert not policy.asked
         await _assert_not_downloaded(test_db_session, export_id)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_starting_an_export_rechecks_the_caller_after_waiting(
+    exports,
+    client,
+    admin_auth_header,
+    queue,
+    test_db_session,
+    world,
+    monkeypatch,
+    dry_run,
+):
+    _, made = world
+    db = test_db_session
+    headers, user_id = await create_user(client, admin_auth_header, "admin")
+    caller = uuid.UUID(user_id)
+    dataset_id = await _dataset(db, caller, made)
+    await db.commit()
+    lose_role = delete(UserRole).where(UserRole.user_id == caller)
+
+    if dry_run:
+        estimate = export_router.estimate
+
+        async def estimate_then_lose_role(*args, **kwargs):
+            cost = await estimate(*args, **kwargs)
+            await db.execute(lose_role)
+            await db.commit()
+            return cost
+
+        monkeypatch.setattr(export_router, "estimate", estimate_then_lose_role)
+        response = await _start(exports, headers, dataset_id, dry_run=True)
+    else:
+        # Another start holds the only active slot, then gives it up.
+        other, job = add_export(
+            db,
+            requested_by=caller,
+            api_key_id=None,
+            selection=None,
+            include_originals=False,
+        )
+        await db.flush([job])
+        await db.flush()
+        blocker = await db.scalar(select(func.pg_backend_pid()))
+        async with asyncio.TaskGroup() as tasks:
+            request = tasks.create_task(_start(exports, headers, dataset_id))
+            await await_lock_wait_query(blocked_by=blocker)
+            await db.delete(other)
+            await db.flush()
+            await db.delete(job)
+            await db.execute(lose_role)
+            await db.commit()
+        response = request.result()
+
+    assert response.status_code == 403
+    assert (
+        await db.scalar(
+            select(func.count())
+            .select_from(WorkspaceExport)
+            .where(WorkspaceExport.requested_by == caller)
+        )
+        == 0
+    )
+
+
+async def test_deleting_a_raster_after_ready_removes_its_download(
+    client, admin_auth_header, test_db_session, monkeypatch
+):
+    db = test_db_session
+    async with made_here(db, monkeypatch) as (admin, made):
+        dataset = await create_raster_dataset(
+            db,
+            created_by=admin,
+            name="Elevation",
+            visibility="private",
+            create_raster_asset=True,
+        )
+        dataset_id = dataset.id
+        made["datasets"].append(dataset_id)
+        key = await db.scalar(
+            select(RasterAsset.asset_uri).where(RasterAsset.dataset_id == dataset_id)
+        )
+        await get_storage().put(key, b"pixels")
+        ids = await export_job.queue(db, admin, [dataset_id])
+        await export_job.run(ids)
+        export_id = ids[0]
+        status = await client.get(f"{EXPORTS}/{export_id}", headers=admin_auth_header)
+        state = status.json()
+        assert state["status"] == "ready", state
+        manifest = await _file(
+            client, admin_auth_header, export_id, state["manifest_position"]
+        )
+        position = next(
+            i
+            for i, entry in enumerate(manifest.json()["files"])
+            if "raster" in entry["roles"]
+        )
+        before = await _file(client, admin_auth_header, export_id, position)
+        assert before.content == b"pixels"
+
+        await delete_dataset(db, dataset_id, "Elevation")
+        await db.commit()
+        made["datasets"].remove(dataset_id)
+        try:
+            await reap_dataset_storage(dataset_id)
+            assert not await get_storage().exists(key)
+        finally:
+            await db.execute(
+                delete(DatasetStorageCleanup).where(
+                    DatasetStorageCleanup.dataset_id == dataset_id
+                )
+            )
+            await db.execute(
+                delete(RetiredTableName).where(
+                    RetiredTableName.dataset_id == dataset_id
+                )
+            )
+            await db.commit()
+
+        gone = await _file(client, admin_auth_header, export_id, position)
+        assert gone.status_code == 410
+        assert gone.json()["detail"]["code"] == "workspace_file_gone"
+        retry = await _start(client, admin_auth_header, dataset_id, dry_run=True)
+        assert retry.status_code == 422
+        assert retry.json()["detail"]["code"] == "workspace_selection_unknown"
+        assert retry.json()["detail"]["ids"] == [str(dataset_id)]
 
 
 async def test_a_file_gone_from_storage_answers_410(
@@ -1206,6 +1363,28 @@ async def test_no_connection_is_held_while_a_file_goes_out(
 # Who may call
 
 
+async def test_a_full_key_still_needs_the_transfer_grant_on_every_route(
+    exports, queue, test_db_session, world, monkeypatch
+):
+    admin, made = world
+    headers = {"X-Api-Key": await _key(test_db_session, admin, "full")}
+    state = await _ready(exports, headers, queue, test_db_session, admin, made)
+    path = f"{EXPORTS}/{state['id']}"
+
+    with monkeypatch.context() as patch:
+        patch.setitem(DEFAULT_ROLE_PERMISSIONS["admin"], TRANSFER_WORKSPACE, False)
+        refused = [
+            await exports.post(EXPORTS, json={"dry_run": True}, headers=headers),
+            await exports.get(path, headers=headers),
+            await _file(exports, headers, state["id"], 0),
+            await exports.delete(path, headers=headers),
+        ]
+        assert [answer.status_code for answer in refused] == [403] * 4
+
+    assert (await _file(exports, headers, state["id"], 0)).status_code == 200
+    assert (await exports.delete(path, headers=headers)).status_code == 200
+
+
 @pytest.mark.parametrize("scope", ["read_only", "publish", "map_author"])
 async def test_a_lesser_key_is_refused_on_every_route(
     exports, test_db_session, world, scope
@@ -1287,14 +1466,24 @@ async def test_a_full_key_in_the_header_exports_and_each_key_is_audited(
 async def test_every_route_is_404_in_multi_tenant_mode(
     exports, admin_auth_header, world, monkeypatch
 ):
+    from app.api.middleware import tenant_context
+
     monkeypatch.setattr(settings, "geolens_tenancy_mode", "multi_tenant")
+    # Resolve a tenant so the request reaches the export guard.
+    monkeypatch.setattr(settings, "tenant_base_domain", "example.test")
+    monkeypatch.setattr(
+        tenant_context,
+        "_resolve_tenant_uuid",
+        AsyncMock(return_value=str(uuid.uuid4())),
+    )
+    headers = {**admin_auth_header, "Host": "acme.example.test"}
     export_id = uuid.uuid4()
 
     answers = [
-        await exports.post(EXPORTS, json={"dry_run": True}, headers=admin_auth_header),
-        await exports.get(f"{EXPORTS}/{export_id}", headers=admin_auth_header),
-        await _file(exports, admin_auth_header, export_id, 0),
-        await exports.delete(f"{EXPORTS}/{export_id}", headers=admin_auth_header),
+        await exports.post(EXPORTS, json={"dry_run": True}, headers=headers),
+        await exports.get(f"{EXPORTS}/{export_id}", headers=headers),
+        await _file(exports, headers, export_id, 0),
+        await exports.delete(f"{EXPORTS}/{export_id}", headers=headers),
     ]
 
     assert [(a.status_code, a.json()["detail"]) for a in answers] == [
