@@ -3,7 +3,7 @@
 import uuid
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,8 +31,10 @@ from app.modules.catalog.layers.schemas import (
     RenameColumnRequest,
 )
 from app.modules.catalog.layers.service import (
+    ColumnChanged,
     add_column,
     alter_column_type,
+    column_version,
     count_maps_referencing_column,
     create_layer,
     drop_column,
@@ -88,8 +90,10 @@ async def _raise_ddl_db_error(db: AsyncSession, exc: DBAPIError, action: str) ->
     )
 
 
-async def _raise_retention_conflict(db: AsyncSession, exc: RetentionRefused) -> None:
-    """Roll back a column change retention still reads and refuse it. Never returns."""
+async def _raise_column_conflict(
+    db: AsyncSession, exc: ColumnChanged | RetentionRefused
+) -> None:
+    """Roll back a refused column change. Never returns."""
     await db.rollback()
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)
@@ -183,7 +187,7 @@ async def add_column_endpoint(
     try:
         columns = await add_column(db, dataset, body.column.name, body.column.type)
     except RetentionRefused as exc:
-        await _raise_retention_conflict(db, exc)
+        await _raise_column_conflict(db, exc)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -247,7 +251,7 @@ async def rename_column_endpoint(
     try:
         columns = await rename_column(db, dataset, column_name, body.new_name)
     except RetentionRefused as exc:
-        await _raise_retention_conflict(db, exc)
+        await _raise_column_conflict(db, exc)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -311,7 +315,7 @@ async def alter_column_type_endpoint(
     try:
         columns = await alter_column_type(db, dataset, column_name, body.new_type)
     except RetentionRefused as exc:
-        await _raise_retention_conflict(db, exc)
+        await _raise_column_conflict(db, exc)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -356,6 +360,14 @@ async def alter_column_type_endpoint(
 async def drop_column_endpoint(
     dataset_id: uuid.UUID,
     column_name: str,
+    expected_column_version: str = Query(
+        default=None,
+        description=(
+            "The column_version from the references preview. If the column or "
+            "dataset changed, deletion fails with 409 and code column_changed. "
+            "Omit to remove the column without checking its version."
+        ),
+    ),
     user: Identity = Depends(require_permission("create_layers")),
     db: AsyncSession = Depends(get_db),
 ) -> ColumnListResponse:
@@ -371,9 +383,11 @@ async def drop_column_endpoint(
     _require_data_table(dataset)
 
     try:
-        columns = await drop_column(db, dataset, column_name)
-    except RetentionRefused as exc:
-        await _raise_retention_conflict(db, exc)
+        columns = await drop_column(
+            db, dataset, column_name, expected_column_version=expected_column_version
+        )
+    except (ColumnChanged, RetentionRefused) as exc:
+        await _raise_column_conflict(db, exc)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -432,4 +446,7 @@ async def column_references_endpoint(
     await check_dataset_write_access(db, dataset, dataset_id, user)
 
     count = await count_maps_referencing_column(db, dataset_id, column_name)
-    return ColumnReferencesResponse(map_count=count)
+    version = None
+    if capabilities(dataset.record.record_type).feature_table:
+        version = await column_version(db, dataset, column_name)
+    return ColumnReferencesResponse(map_count=count, column_version=version)

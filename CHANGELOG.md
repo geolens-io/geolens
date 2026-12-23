@@ -218,6 +218,23 @@ and releases use semantic versioning.
   metadata missed are written unchanged.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
+- On the Structure tab, tabbing through a field description without changing
+  it no longer overwrites someone else’s edit. If a save fails, you can retry
+  without retyping your changes.
+- Changing an integer field’s timestamp format twice in quick succession
+  now keeps your last choice. An earlier format change can no longer clear
+  units you entered while it was saving.
+- On the Structure tab, if someone changes or replaces a field while you
+  edit it, you can review the current value and keep or discard your draft.
+  Attribute responses now include `attribute_version`. Pass it as the optional
+  `expected_attribute_version` query parameter when updating or resetting
+  field metadata. A mismatch returns 409 with `detail.code` set to
+  `attribute_changed`, and a removed field returns 404. Requests without a
+  version work as before.
+- The data and field tables keep a refused edit while you switch dataset tabs,
+  so you can copy it before reviewing the other person's change. A save that
+  fails for another reason keeps your text too, even after you open another
+  cell. Leaving the dataset asks first while an edit is unsaved.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the
@@ -241,6 +258,10 @@ and releases use semantic versioning.
   may have been made, and what to check before trying again, after a non-JSON
   success, a 500, 502 or 504, an undecodable reply or redirect loop, or a
   timeout or dropped connection once the request was sent.
+- Editing a feature saves only the attributes you change. Each new feature
+  starts with a fresh form, and selecting a feature without moving it no
+  longer rewrites its coordinates. The data table also checks that the
+  dataset still uses the same table before saving a cell.
 - The Python SDK keeps the 1.37 positional argument order for dataset,
   retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
@@ -254,6 +275,13 @@ and releases use semantic versioning.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.
+- Before you delete a column, the Structure tab now counts saved maps that
+  use the column in a popup title, label or icon template.
+- The Structure tab asks you to review a column again if another edit in
+  GeoLens changed the data or replaced the column while you were deciding
+  whether to delete it. The column references API returns `column_version`.
+  Pass it as `expected_column_version` on DELETE to get a 409
+  (`column_changed`) when the preview is stale. The parameter is optional.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
 - Restoring a database with `scripts/restore.sh` isolates its cached tiles and
@@ -298,6 +326,15 @@ and releases use semantic versioning.
   access checks pass and the readable layers have changed, a layer or
   dashboard replacement with these IDs returns 409 `stale_write`. The builder
   sends the IDs for dashboard edits and ArcGIS migration sends them on updates.
+- When two people edit the same feature, the second editor can review the
+  conflict without losing their draft. Edits to other features can still
+  save. Editors get `feature_version` on single reads and updates. Send
+  `expected_feature_version` on PUT, PATCH or DELETE to check it. The rows
+  API accepts `with_feature_versions=true` and returns `feature_versions` in
+  row order. A null version means the server could not identify the row
+  reliably. For batch deletion, send `expected_feature_versions` in the same
+  order as the IDs. A stale version returns 409 (`feature_changed`)
+  and cancels the whole write. All version checks are optional for API clients.
 - When a concurrent edit prevents GeoLens from recording which layers or
   terrain an editor saw, `GET /api/maps/{id}` returns 409
   `catalog_lock_conflict`. Retry the read. Reopening an unchanged view

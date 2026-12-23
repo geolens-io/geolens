@@ -1346,6 +1346,10 @@ class DatasetRowsResponse(BaseModel):
             "since."
         ),
     )
+    feature_versions: list[str | None] | None = Field(
+        default=None,
+        description="With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.",
+    )
 
 
 class ColumnValuesResponse(BaseModel):
@@ -1393,6 +1397,10 @@ class AttributeMetadataResponse(BaseModel):
         default=None, description="Column position in the table (1-based)"
     )
     is_nullable: bool | None = None
+    attribute_version: str | None = Field(
+        default=None,
+        description="Opaque version for conditional edits and resets. Null for removed fields.",
+    )
     is_current: bool = Field(
         description="False if column was removed in a later version"
     )

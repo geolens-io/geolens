@@ -23,12 +23,15 @@ def _get_kwargs(
     *,
     body: FeatureUpdate,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
     params: dict[str, Any] = {}
 
     params["table_id"] = table_id
+
+    params["expected_feature_version"] = expected_feature_version
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -136,6 +139,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: FeatureUpdate,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Response[
     PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature | ProblemDetail
 ]:
@@ -149,6 +153,8 @@ def sync_detailed(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
         body (FeatureUpdate): Partial feature update (PATCH semantics).
 
     Raises:
@@ -164,6 +170,7 @@ def sync_detailed(
         gid=gid,
         body=body,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     )
 
     response = client.get_httpx_client().request(
@@ -180,6 +187,7 @@ def sync(
     client: AuthenticatedClient,
     body: FeatureUpdate,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> (
     PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature
     | ProblemDetail
@@ -195,6 +203,8 @@ def sync(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
         body (FeatureUpdate): Partial feature update (PATCH semantics).
 
     Raises:
@@ -211,6 +221,7 @@ def sync(
         client=client,
         body=body,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     ).parsed
 
 
@@ -221,6 +232,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: FeatureUpdate,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> Response[
     PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature | ProblemDetail
 ]:
@@ -234,6 +246,8 @@ async def asyncio_detailed(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
         body (FeatureUpdate): Partial feature update (PATCH semantics).
 
     Raises:
@@ -249,6 +263,7 @@ async def asyncio_detailed(
         gid=gid,
         body=body,
         table_id=table_id,
+        expected_feature_version=expected_feature_version,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -263,6 +278,7 @@ async def asyncio(
     client: AuthenticatedClient,
     body: FeatureUpdate,
     table_id: str | Unset = UNSET,
+    expected_feature_version: str | Unset = UNSET,
 ) -> (
     PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature
     | ProblemDetail
@@ -278,6 +294,8 @@ async def asyncio(
         table_id (str | Unset): The `table_id` the feature was read with. If the dataset's data
             has been replaced since, the request is refused with 409 and code `dataset_replaced`, and
             nothing is written.
+        expected_feature_version (str | Unset): Refuse this write with 409 and code
+            feature_changed if the feature version no longer matches.
         body (FeatureUpdate): Partial feature update (PATCH semantics).
 
     Raises:
@@ -295,5 +313,6 @@ async def asyncio(
             client=client,
             body=body,
             table_id=table_id,
+            expected_feature_version=expected_feature_version,
         )
     ).parsed

@@ -1479,6 +1479,12 @@ export type AttributeMetadataResponse = {
      */
     is_nullable?: boolean | null;
     /**
+     * Attribute Version
+     *
+     * Opaque version for conditional edits and resets. Null for removed fields.
+     */
+    attribute_version?: string | null;
+    /**
      * Is Current
      *
      * False if column was removed in a later version
@@ -3339,7 +3345,7 @@ export type ColumnPreview = {
 /**
  * ColumnReferencesResponse
  *
- * How many saved maps reference a column in their layer config.
+ * A preview of the column and the saved maps that reference it.
  */
 export type ColumnReferencesResponse = {
     /**
@@ -3348,6 +3354,12 @@ export type ColumnReferencesResponse = {
      * Distinct saved maps whose styles/filters/labels/popups reference this column
      */
     map_count: number;
+    /**
+     * Column Version
+     *
+     * Opaque version to pass as expected_column_version when removing the column. Null means the column could not be verified, so don't remove it based on this preview.
+     */
+    column_version?: string | null;
 };
 
 /**
@@ -5478,6 +5490,12 @@ export type DatasetRowsResponse = {
      * Opaque id of the data table these rows were read from. Send it as the `table_id` query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the table since.
      */
     table_id?: string | null;
+    /**
+     * Feature Versions
+     *
+     * With `with_feature_versions=true`, editors receive versions in row order, with null for each unavailable or ambiguous version.
+     */
+    feature_versions?: Array<string | null> | null;
 };
 
 /**
@@ -6487,6 +6505,12 @@ export type FeatureBatchDelete = {
      * Ids of the features to delete, at most 1000. If any does not exist, none is deleted.
      */
     gids: Array<number>;
+    /**
+     * Expected Feature Versions
+     *
+     * One feature version per gid, in the same order. A mismatch refuses the entire delete.
+     */
+    expected_feature_versions?: Array<string> | null;
 };
 
 /**
@@ -24315,7 +24339,14 @@ export type UpdateAttributeEndpointDatasetsDatasetIdAttributesAttributeIdPatchDa
          */
         attribute_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Attribute Version
+         *
+         * The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.
+         */
+        expected_attribute_version?: string | null;
+    };
     url: '/datasets/{dataset_id}/attributes/{attribute_id}/';
 };
 
@@ -24381,7 +24412,14 @@ export type ResetAttributeEndpointDatasetsDatasetIdAttributesAttributeIdResetPos
          */
         attribute_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Attribute Version
+         *
+         * The attribute_version from the last read or save. A changed active field returns 409 with detail.code attribute_changed, and a removed field returns 404. Omit to edit the field without checking its version.
+         */
+        expected_attribute_version?: string | null;
+    };
     url: '/datasets/{dataset_id}/attributes/{attribute_id}/reset/';
 };
 
@@ -25721,6 +25759,12 @@ export type DeleteSingleFeatureDatasetsDatasetIdFeaturesGidDeleteData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -25832,7 +25876,7 @@ export type GetSingleFeatureDatasetsDatasetIdFeaturesGidGetResponses = {
     /**
      * GeoJSONFeature
      *
-     * A GeoJSON Feature, plus the id of the table it was read from.
+     * A single feature and, for editors, its version.
      */
     200: {
         /**
@@ -25886,6 +25930,12 @@ export type GetSingleFeatureDatasetsDatasetIdFeaturesGidGetResponses = {
          * Opaque id of the data table this feature was read from or written to. A reupload or an overwrite of the dataset's data replaces the table, and the replacement can reuse feature ids. Send it back as the `table_id` query parameter of a PUT, PATCH or DELETE of this feature, or of a batch delete, to have the write refused if the table was replaced since.
          */
         table_id?: string | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -25910,6 +25960,12 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -25959,7 +26015,7 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchResponses = {
     /**
      * GeoJSONFeature
      *
-     * A written GeoJSON Feature, plus the dataset's committed tile version.
+     * A saved edit with its new feature version.
      */
     200: {
         /**
@@ -26019,6 +26075,12 @@ export type PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchResponses = {
          * The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
          */
         tile_cache_version?: number | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -26043,6 +26105,12 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutData = {
          * The `table_id` the feature was read with. If the dataset's data has been replaced since, the request is refused with 409 and code `dataset_replaced`, and nothing is written.
          */
         table_id?: string;
+        /**
+         * Expected Feature Version
+         *
+         * Refuse this write with 409 and code feature_changed if the feature version no longer matches.
+         */
+        expected_feature_version?: string;
     };
     url: '/datasets/{dataset_id}/features/{gid}';
 };
@@ -26092,7 +26160,7 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutResponses = {
     /**
      * GeoJSONFeature
      *
-     * A written GeoJSON Feature, plus the dataset's committed tile version.
+     * A saved edit with its new feature version.
      */
     200: {
         /**
@@ -26152,6 +26220,12 @@ export type ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutResponses = {
          * The dataset's tile_cache_version after this write committed. Send it as the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is forced to re-read the dataset instead of serving that worker's own cached snapshot.
          */
         tile_cache_version?: number | null;
+        /**
+         * Feature Version
+         *
+         * Opaque row version to send as expected_feature_version with a later edit or delete.
+         */
+        feature_version?: string | null;
     };
 };
 
@@ -27744,6 +27818,12 @@ export type GetDatasetRowsEndpointDatasetsDatasetIdRowsGetData = {
          * Also return `bboxes`, each row's bounding box in EPSG:4326.
          */
         with_bbox?: boolean;
+        /**
+         * With Feature Versions
+         *
+         * Include feature versions for an editor's conditional writes.
+         */
+        with_feature_versions?: boolean;
     };
     url: '/datasets/{dataset_id}/rows/';
 };
@@ -30022,7 +30102,14 @@ export type DropColumnEndpointLayersDatasetIdColumnsColumnNameDeleteData = {
          */
         column_name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Expected Column Version
+         *
+         * The column_version from the references preview. If the column or dataset changed, deletion fails with 409 and code column_changed. Omit to remove the column without checking its version.
+         */
+        expected_column_version?: string;
+    };
     url: '/layers/{dataset_id}/columns/{column_name}';
 };
 

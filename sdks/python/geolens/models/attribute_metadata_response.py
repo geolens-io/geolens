@@ -40,6 +40,8 @@ class AttributeMetadataResponse:
             the code as text.
         ordinal_position (int | None | Unset): Column position in the table (1-based)
         is_nullable (bool | None | Unset):
+        attribute_version (None | str | Unset): Opaque version for conditional edits and resets. Null for removed
+            fields.
     """
 
     id: UUID
@@ -57,6 +59,7 @@ class AttributeMetadataResponse:
     value_labels: AttributeMetadataResponseValueLabelsType0 | None | Unset = UNSET
     ordinal_position: int | None | Unset = UNSET
     is_nullable: bool | None | Unset = UNSET
+    attribute_version: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -124,6 +127,12 @@ class AttributeMetadataResponse:
         else:
             is_nullable = self.is_nullable
 
+        attribute_version: None | str | Unset
+        if isinstance(self.attribute_version, Unset):
+            attribute_version = UNSET
+        else:
+            attribute_version = self.attribute_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -150,6 +159,8 @@ class AttributeMetadataResponse:
             field_dict["ordinal_position"] = ordinal_position
         if is_nullable is not UNSET:
             field_dict["is_nullable"] = is_nullable
+        if attribute_version is not UNSET:
+            field_dict["attribute_version"] = attribute_version
 
         return field_dict
 
@@ -270,6 +281,15 @@ class AttributeMetadataResponse:
 
         is_nullable = _parse_is_nullable(d.pop("is_nullable", UNSET))
 
+        def _parse_attribute_version(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        attribute_version = _parse_attribute_version(d.pop("attribute_version", UNSET))
+
         attribute_metadata_response = cls(
             id=id,
             dataset_id=dataset_id,
@@ -286,6 +306,7 @@ class AttributeMetadataResponse:
             value_labels=value_labels,
             ordinal_position=ordinal_position,
             is_nullable=is_nullable,
+            attribute_version=attribute_version,
         )
 
         attribute_metadata_response.additional_properties = d
