@@ -226,14 +226,15 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- A newly built filtered export checks the table's current columns, not the
-  stored metadata, in every format, as GeoParquet already did. A filter on a
-  column the table no longer has answers 400, and a filter on a column that the
-  metadata missed works. If a column is dropped outside GeoLens, an identical
-  GET or HEAD can still use the cached file for up to 60 seconds. A filtered
-  CSV with `xy=true` adds no coordinate columns when the table has its own
-  `longitude` or `latitude`, and negative numbers in a numeric column that the
-  metadata missed are written unchanged.
+- Newly built CSV exports, and newly built filtered exports in every format, go
+  by the table's current columns, not the stored metadata, as GeoParquet already
+  did. A filter on a column the table no longer has answers 400, and a filter on
+  a column that the metadata missed works. A CSV with `xy=true` adds no
+  coordinate columns when the table has its own `longitude` or `latitude`, and
+  adds them when only the metadata still names one. Negative numbers in a
+  numeric column that the metadata missed are written unchanged. If a column
+  changes outside GeoLens, an identical GET or HEAD can still use the cached
+  file for up to 60 seconds.
 - The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
   value that contains a character outside ASCII, naming the input to replace
   with exit code 2 in text and JSON modes instead of failing with a traceback
