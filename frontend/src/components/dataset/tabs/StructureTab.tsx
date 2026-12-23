@@ -12,6 +12,8 @@ import type { DatasetEditCapability } from '@/components/dataset/hooks/use-datas
 interface StructureTabProps {
   datasetId: string;
   canEdit: boolean;
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   columnInfo?: { name: string; type: string }[] | null;
   capability: DatasetEditCapability;
   /** True when the user owns/admins this dataset but attribute editing is
@@ -20,9 +22,11 @@ interface StructureTabProps {
   gatedByDeployment?: boolean;
 }
 
-export function StructureTab({ datasetId, canEdit, columnInfo, capability, gatedByDeployment }: StructureTabProps) {
+export function StructureTab({ datasetId, canEdit, active = true, onDirtyChange, columnInfo, capability, gatedByDeployment }: StructureTabProps) {
   const { t } = useTranslation('dataset');
   const [schemaOpen, setSchemaOpen] = useState(false);
+  // A kept tab stays mounted while hidden, but its dialog is portaled and would still show.
+  if (schemaOpen && !active) setSchemaOpen(false);
 
   return (
     <>
@@ -53,7 +57,12 @@ export function StructureTab({ datasetId, canEdit, columnInfo, capability, gated
               })}
             />
           )}
-          <AttributeMetadataTable datasetId={datasetId} canEdit={canEdit && capability.editable} />
+          <AttributeMetadataTable
+            active={active}
+            datasetId={datasetId}
+            canEdit={canEdit && capability.editable}
+            onDirtyChange={onDirtyChange}
+          />
         </CardContent>
       </Card>
 

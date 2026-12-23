@@ -244,6 +244,8 @@ _CONFIG_SHARED_ENGINE_MODULES = {
 # forces a fresh per-loop connection. (v1043 Pytest Parallel Isolation fix.)
 _DISPOSE_SHARED_ENGINE_MODULES = {
     "test_worker",
+    # Runs worker main() through test_worker's helper, under anyio.
+    "test_worker_loops",
     "test_schema_skew_guard",
     # validate_embed_token_access's usage-bump opens its own side
     # session via app.core.db.async_session (the shared pooled engine)
@@ -2416,8 +2418,9 @@ async def truncate_catalog_tables(session, lock_timeout: str = "10s") -> None:
     await session.rollback()
     try:
         await session.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
-        for table in _TRUNCATED_CATALOG_TABLES:
-            await session.execute(text(f"TRUNCATE TABLE {table} CASCADE"))
+        # A single cascade truncates shared dependent tables only once.
+        tables = ", ".join(_TRUNCATED_CATALOG_TABLES)
+        await session.execute(text(f"TRUNCATE TABLE {tables} CASCADE"))
         await session.commit()
     except Exception:  # broad: roll back the session, then re-raise
         await session.rollback()

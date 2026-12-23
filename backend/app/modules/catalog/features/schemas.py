@@ -211,7 +211,7 @@ TABLE_ID_DESCRIPTION = (
 )
 
 
-class GeoJSONFeatureRead(GeoJSONFeature):
+class _FeatureWithTable(GeoJSONFeature):
     """A GeoJSON Feature, plus the id of the table it was read from."""
 
     # Same title as the base, so the generated SDK model name is unchanged.
@@ -220,7 +220,7 @@ class GeoJSONFeatureRead(GeoJSONFeature):
     table_id: str | None = Field(default=None, description=TABLE_ID_DESCRIPTION)
 
 
-class GeoJSONFeatureWrite(GeoJSONFeatureRead):
+class GeoJSONFeatureWrite(_FeatureWithTable):
     """A written GeoJSON Feature, plus the dataset's committed tile version."""
 
     # The SDK generators name this route's response model from the inlined
@@ -232,6 +232,19 @@ class GeoJSONFeatureWrite(GeoJSONFeatureRead):
     tile_cache_version: int | None = Field(
         default=None, description=TILE_CACHE_VERSION_DESCRIPTION
     )
+
+
+class GeoJSONFeatureRead(_FeatureWithTable):
+    """A single feature and, for editors, its version."""
+
+    feature_version: str | None = Field(
+        default=None,
+        description="Opaque row version to send as expected_feature_version with a later edit or delete.",
+    )
+
+
+class GeoJSONFeatureEdit(GeoJSONFeatureRead, GeoJSONFeatureWrite):
+    """A saved edit with its new feature version."""
 
 
 class Link(BaseModel):
@@ -317,6 +330,23 @@ class FeatureBatchDelete(BaseModel):
             "If any does not exist, none is deleted."
         ),
     )
+
+    expected_feature_versions: (
+        list[Annotated[str, Field(min_length=1, max_length=128)]] | None
+    ) = Field(
+        default=None,
+        max_length=MAX_FEATURES_PER_BATCH,
+        description="One feature version per gid, in the same order. A mismatch refuses the entire delete.",
+    )
+
+    @model_validator(mode="after")
+    def check_versions(self) -> "FeatureBatchDelete":
+        if self.expected_feature_versions is not None:
+            if len(self.expected_feature_versions) != len(self.gids):
+                raise ValueError("Supply one feature version per gid.")
+            if len(set(self.gids)) != len(self.gids):
+                raise ValueError("Each versioned gid must be unique.")
+        return self
 
 
 class FeatureBatchDeleted(BaseModel):

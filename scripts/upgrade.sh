@@ -1080,25 +1080,26 @@ print_rollback() {
   else
     say "     unset COMPOSE_PROJECT_NAME"
   fi
-  # Removed, not stopped: restore.sh restarts api and worker, which starts the
-  # new release's containers it finds and, through depends_on, its migrate
-  # one-shot; either would migrate the restored data forward again. A backup
-  # run during the restore would dump the upgraded database as the newest one.
+  # Starting the upgraded containers could migrate the restored data forward.
   say "2. Confirm migrate has stopped in project $PROJECT before removing any containers:"
   say "     $_rollback_compose ps -a migrate"
   say "   Then remove the new release's migrate, api, worker and backup containers:"
   say "     $_rollback_compose rm -sf migrate api worker backup"
+  say "   Stop any remaining writers. Save separate copies of the current catalog and storage."
   if [ "$EXTERNAL_DB" = "1" ]; then
-    say "3. Stop any other writer to the external database, then restore it from"
-    say "   the backup you took before this upgrade."
+    say "3. Restore the external database from the backup you took before this upgrade."
   else
     say "3. Restore the pre-upgrade database dump:"
-    say "     $(shell_quote "$SCRIPT_DIR/restore.sh") $(shell_quote "$BACKUP_FILE")"
+    say "     $(shell_quote "$SCRIPT_DIR/restore.sh") --keep-stopped $(shell_quote "$BACKUP_FILE")"
     say "   Use the matching restore helper from this release. It needs room for a second"
     say "   database. Helpers before 1.36 overwrite the database in place."
   fi
-  say "4. Bring the previous version back up:"
-  say "     $_rollback_compose up -d"
+  say "4. After a successful restore, follow RUNBOOK.md section 2,"
+  say "   'Reconcile storage after restore or rollback'. Then start the previous version."
+  say "     $_rollback_compose up -d --scale backup=0"
+  say "5. Verify the application (RUNBOOK.md section 10) before resuming backups."
+  say "   If previously enabled, start backup last. It runs immediately."
+  say "     $_rollback_compose up -d backup"
   say ""
   if [ "$EXTERNAL_DB" = "1" ]; then
     say "Note: 'alembic downgrade' is NOT a supported rollback — restore your backup."

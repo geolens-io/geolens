@@ -37,7 +37,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useAddColumn, useColumnReferences, useDropColumn } from '@/hooks/use-features';
+import { isColumnChanged, useAddColumn, useColumnReferences, useDropColumn } from '@/hooks/use-features';
 import { useAuthStore } from '@/stores/auth-store';
 import { formatMutationError } from '@/lib/error-map';
 
@@ -57,7 +57,6 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState<string>('text');
   const [nameError, setNameError] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const nameInputId = useId();
   const nameErrorId = useId();
   const newNameRef = useRef('');
@@ -74,8 +73,20 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
 
   const addColumnMutation = useAddColumn();
   const dropColumnMutation = useDropColumn();
-  // Warn how many saved maps reference the column under drop confirmation
-  const columnReferences = useColumnReferences(datasetId, confirmDelete);
+  const {
+    mutate: previewDrop,
+    reset: cancelDrop,
+    variables: requested,
+    data: preview,
+    isPending: previewPending,
+  } = useColumnReferences();
+  const confirmDelete = requested?.datasetId === datasetId ? requested.columnName : undefined;
+  const version = preview?.column_version;
+  const previewFailed = confirmDelete && !previewPending && !version;
+
+  useEffect(() => {
+    cancelDrop();
+  }, [datasetId, authIdentity, open, cancelDrop]);
 
   const displayColumns = columns.filter((c) => !SYSTEM_COLUMNS.has(c.name));
 
@@ -85,7 +96,6 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
     setNewName('');
     setNewType('text');
     setNameError(null);
-    setConfirmDelete(null);
   }, [datasetId]);
 
   function validateName(name: string): string | null {
@@ -103,7 +113,8 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
   }
 
   function handleAddColumn() {
-    if (addInFlightRef.current) return;
+    // Enter still reaches the field while the dialog fades out.
+    if (!open || addInFlightRef.current) return;
     const error = validateName(newName);
     if (error) {
       setNameError(error);
@@ -143,20 +154,21 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
     );
   }
 
-  function handleDropColumn(columnName: string) {
+  function handleDropColumn() {
+    if (!confirmDelete || !version || dropColumnMutation.isPending) return;
     const submittedScope = requestScopeRef.current;
     dropColumnMutation.mutate(
-      { datasetId, columnName },
+      { datasetId, columnName: confirmDelete, expectedColumnVersion: version },
       {
         onSuccess: () => {
           if (requestScopeRef.current !== submittedScope) return;
           toast.success(t('schema.columnRemoved'));
-          setConfirmDelete(null);
         },
         onError: (err) => {
           if (requestScopeRef.current !== submittedScope) return;
-          toast.error(formatMutationError('dataset:schema.removeFailed', err));
-          setConfirmDelete(null);
+          toast.error(isColumnChanged(err)
+            ? t('schema.columnChanged')
+            : formatMutationError('dataset:schema.removeFailed', err));
         },
       },
     );
@@ -192,8 +204,13 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-7 w-7 p-0"
-                        onClick={() => setConfirmDelete(col.name)}
+                        className="h-7 w-7 p-0 aria-disabled:opacity-50"
+                        onClick={() => {
+                          if (!dropColumnMutation.isPending) previewDrop({ datasetId, columnName: col.name });
+                        }}
+                        disabled={!open}
+                        // The confirmation returns focus here, which a disabled button can't take.
+                        aria-disabled={dropColumnMutation.isPending || undefined}
                         title={t('schema.removeColumn', { name: col.name })}
                       >
                         <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
@@ -215,7 +232,7 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
         <AlertDialog
           open={confirmDelete != null}
           onOpenChange={(isOpen) => {
-            if (!isOpen) setConfirmDelete(null);
+            if (!isOpen) cancelDrop();
           }}
         >
           <AlertDialogContent>
@@ -225,25 +242,30 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {t('schema.dropWarning', { name: confirmDelete ?? '' })}
+                <span role="status" className="block text-xs text-warning">
+                  {previewPending && t('common:loading')}
+                  {preview && preview.map_count > 0 && (
+                    t('schema.usedByMaps', { count: preview.map_count })
+                  )}
+                </span>
               </AlertDialogDescription>
             </AlertDialogHeader>
-            {(columnReferences.data?.map_count ?? 0) > 0 && (
-              <p className="text-xs text-warning">
-                {t('schema.usedByMaps', { count: columnReferences.data!.map_count })}
-              </p>
+            {previewFailed && (
+              <p role="alert" className="text-sm text-destructive">{t('schema.previewFailed')}</p>
             )}
             <AlertDialogFooter>
+              {previewFailed && requested && (
+                <Button variant="outline" onClick={() => previewDrop(requested)}>
+                  {t('common:actions.retry')}
+                </Button>
+              )}
               <AlertDialogCancel disabled={dropColumnMutation.isPending}>
                 {t('common:cancel')}
               </AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
-                // Also wait for the map-references query: a fast confirm could
-                // drop the column before the "used by N maps" warning rendered.
-                disabled={dropColumnMutation.isPending || columnReferences.isLoading}
-                onClick={() => {
-                  if (confirmDelete) handleDropColumn(confirmDelete);
-                }}
+                disabled={!open || dropColumnMutation.isPending || !version}
+                onClick={handleDropColumn}
               >
                 {t('common:confirm')}
               </AlertDialogAction>
@@ -306,7 +328,7 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
               size="sm"
               className="h-9"
               onClick={handleAddColumn}
-              disabled={addColumnMutation.isPending || !newName}
+              disabled={!open || addColumnMutation.isPending || !newName}
             >
               <Plus className="h-4 w-4 me-1" />
               {t('schema.add')}

@@ -377,7 +377,6 @@ async def test_copy_names_the_table_as_a_layer_and_keeps_the_login_off_argv(
     )
     narrow = AsyncMock()
     monkeypatch.setattr(database_import, "_store_single_points_as_point", narrow)
-    monkeypatch.setattr(database_import, "_grant_reader", AsyncMock())
 
     await database_import.copy_database_table(
         "gis",
@@ -438,7 +437,6 @@ async def test_copy_keeps_z_only_when_both_counts_agree(
     flatten = AsyncMock()
     monkeypatch.setattr(database_import, "_store_2d", flatten)
     monkeypatch.setattr(database_import, "_store_single_points_as_point", AsyncMock())
-    monkeypatch.setattr(database_import, "_grant_reader", AsyncMock())
 
     lost = await database_import.copy_database_table(
         "gis",
@@ -483,7 +481,6 @@ async def test_the_dimension_counts_get_the_copys_budget_and_metadata_the_short_
         AsyncMock(return_value=_Proc()),
     )
     monkeypatch.setattr(database_import, "_store_single_points_as_point", AsyncMock())
-    monkeypatch.setattr(database_import, "_grant_reader", AsyncMock())
 
     await database_sources.probe_table_geometry("gis", "dbo", "parcels")
     metadata_reads = reads.await_count

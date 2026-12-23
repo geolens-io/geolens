@@ -249,6 +249,7 @@
         "description": "El original de \"{{name}}\" no está archivado. {{reason}} Liberarlo no elimina nada ahora ni cambia nada más del conjunto de datos. Permite que la limpieza, que se ejecuta cada cinco minutos, elimine el archivo subido de este trabajo a partir de su siguiente pasada, y que la purga por retención quite el trabajo más adelante. Lo que ya esté archivado se queda con el conjunto de datos.",
         "mountCheck": "Antes de liberar un trabajo cuyo archivo subido GeoLens no encontró, comprueba que el volumen de preparación de subidas esté montado y se pueda leer. Un volumen sin montar parece vacío.",
         "confirmPrompt": "Escribe el nombre del conjunto de datos para confirmar:",
+        "confirmIdPrompt": "Escribe el ID del conjunto de datos para confirmar:",
         "confirm": "Liberar archivo subido",
         "releasing": "Liberando...",
         "readableTitle": "El archivo subido todavía existe",
@@ -269,7 +270,8 @@
         "archive_storage_unavailable": "El almacenamiento no pudo decir si el archivo subido o el archivado existen. No cambió nada; inténtalo más tarde.",
         "failed": "No se pudo liberar el archivo subido.",
         "datasetLoad": "No se pudo cargar el nombre del conjunto de datos. Cierra este diálogo y vuelve a intentarlo.",
-        "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre."
+        "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre.",
+        "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
       },
       "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos."
     }
@@ -580,7 +582,8 @@
         "manage_collections": "Gestionar colecciones",
         "use_ai_chat": "Chat IA",
         "manage_users": "Gestionar usuarios",
-        "manage_settings": "Gestionar configuración"
+        "manage_settings": "Gestionar configuración",
+        "transfer_workspace": "Exportar espacio de trabajo"
       }
     },
     "general": {

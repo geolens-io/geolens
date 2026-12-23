@@ -106,6 +106,23 @@ def test_an_abandoned_working_directory_goes_and_a_fresh_one_stays(staging) -> N
     assert (fresh / "source.cog.tif").exists()
 
 
+@pytest.mark.parametrize("marked", [True, False])
+def test_workspace_lookalikes_belong_to_the_operator(staging, marked):
+    directory = staging / "geolens_workspace_scratch_abcdefgh"
+    directory.mkdir()
+    if marked:
+        (directory / ".geolens-workspace-scratch-v1").write_bytes(
+            directory.name.encode("ascii") + b"\n"
+        )
+    stored = directory / "table.parquet"
+    stored.write_bytes(b"operator data")
+    for path in (*directory.iterdir(), directory):
+        _age(path)
+
+    assert sweep_orphaned_write_scratch(staging) == 0
+    assert stored.read_bytes() == b"operator data"
+
+
 def test_a_directory_a_conversion_is_still_writing_into_stays(staging) -> None:
     """The directory's own mtime is its creation; the output inside is what moves."""
     working = _scratch_dir_with_output(staging)

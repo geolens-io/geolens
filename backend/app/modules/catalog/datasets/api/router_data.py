@@ -65,7 +65,11 @@ from app.modules.catalog.maps.visibility_contract import map_visibility_contract
 from app.modules.catalog.records.inherited import (
     inherited_keyword_disclosure_warning,
 )
-from app.modules.catalog.features.service import current_table_oid
+from app.modules.catalog.features.service import (
+    current_table_oid,
+    may_read_feature_versions,
+    read_feature_versions,
+)
 from app.modules.catalog.datasets.domain.service import (
     InvalidSortColumn,
     compile_layer_filter,
@@ -216,6 +220,10 @@ async def get_dataset_rows_endpoint(
         False,
         description=("Also return `bboxes`, each row's bounding box in EPSG:4326."),
     ),
+    with_feature_versions: bool = Query(
+        False,
+        description="Include feature versions for an editor's conditional writes.",
+    ),
     user: Identity | None = Depends(get_optional_user_fail_open),
     embed_token: str | None = Header(
         default=None,
@@ -267,8 +275,9 @@ async def get_dataset_rows_endpoint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Dataset not found",
         )
+    roles = None
     if not embed_ok:
-        await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
+        roles = await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
     embed_only = embed_ok and not await may_read_dataset(db, dataset, dataset_id, user)
     allowed = readable_columns(dataset, embed_authorized=embed_only)
     readable = None if allowed is None else {*allowed, "gid"}
@@ -300,6 +309,12 @@ async def get_dataset_rows_endpoint(
     # can only make a later write's table_id check refuse, never label old
     # rows with the new table's id.
     table_oid = await current_table_oid(db, table_name)
+    include_versions = (
+        with_feature_versions
+        and not embed_only
+        and user is not None
+        and await may_read_feature_versions(db, dataset, user, roles)
+    )
     try:
         rows, total, total_kind, columns, next_cursor = await get_dataset_rows(
             db,
@@ -339,8 +354,15 @@ async def get_dataset_rows_endpoint(
         )
         bboxes = [by_gid.get(row["gid"]) for row in rows]
 
+    versions = None
+    if include_versions:
+        versions = await read_feature_versions(
+            db, table_name, dataset_id, table_oid, [row["gid"] for row in rows]
+        )
+
     return DatasetRowsResponse(
         rows=rows,
+        feature_versions=versions,
         approximate_total=total,
         total_kind=total_kind,
         columns=columns,

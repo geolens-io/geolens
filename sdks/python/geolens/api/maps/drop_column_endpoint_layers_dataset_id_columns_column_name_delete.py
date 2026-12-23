@@ -5,18 +5,27 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.column_list_response import ColumnListResponse
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
 
 
 def _get_kwargs(
     dataset_id: UUID,
     column_name: str,
+    *,
+    expected_column_version: str | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["expected_column_version"] = expected_column_version
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
@@ -24,6 +33,7 @@ def _get_kwargs(
             dataset_id=quote(str(dataset_id), safe=""),
             column_name=quote(str(column_name), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -104,6 +114,7 @@ def sync_detailed(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    expected_column_version: str | Unset = UNSET,
 ) -> Response[ColumnListResponse | ProblemDetail]:
     """Drop a column
 
@@ -112,6 +123,9 @@ def sync_detailed(
     Args:
         dataset_id (UUID):
         column_name (str):
+        expected_column_version (str | Unset): The column_version from the references preview. If
+            the column or dataset changed, deletion fails with 409 and code column_changed. Omit to
+            remove the column without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,6 +138,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         column_name=column_name,
+        expected_column_version=expected_column_version,
     )
 
     response = client.get_httpx_client().request(
@@ -138,6 +153,7 @@ def sync(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    expected_column_version: str | Unset = UNSET,
 ) -> ColumnListResponse | ProblemDetail | None:
     """Drop a column
 
@@ -146,6 +162,9 @@ def sync(
     Args:
         dataset_id (UUID):
         column_name (str):
+        expected_column_version (str | Unset): The column_version from the references preview. If
+            the column or dataset changed, deletion fails with 409 and code column_changed. Omit to
+            remove the column without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +178,7 @@ def sync(
         dataset_id=dataset_id,
         column_name=column_name,
         client=client,
+        expected_column_version=expected_column_version,
     ).parsed
 
 
@@ -167,6 +187,7 @@ async def asyncio_detailed(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    expected_column_version: str | Unset = UNSET,
 ) -> Response[ColumnListResponse | ProblemDetail]:
     """Drop a column
 
@@ -175,6 +196,9 @@ async def asyncio_detailed(
     Args:
         dataset_id (UUID):
         column_name (str):
+        expected_column_version (str | Unset): The column_version from the references preview. If
+            the column or dataset changed, deletion fails with 409 and code column_changed. Omit to
+            remove the column without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -187,6 +211,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         dataset_id=dataset_id,
         column_name=column_name,
+        expected_column_version=expected_column_version,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -199,6 +224,7 @@ async def asyncio(
     column_name: str,
     *,
     client: AuthenticatedClient,
+    expected_column_version: str | Unset = UNSET,
 ) -> ColumnListResponse | ProblemDetail | None:
     """Drop a column
 
@@ -207,6 +233,9 @@ async def asyncio(
     Args:
         dataset_id (UUID):
         column_name (str):
+        expected_column_version (str | Unset): The column_version from the references preview. If
+            the column or dataset changed, deletion fails with 409 and code column_changed. Omit to
+            remove the column without checking its version.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -221,5 +250,6 @@ async def asyncio(
             dataset_id=dataset_id,
             column_name=column_name,
             client=client,
+            expected_column_version=expected_column_version,
         )
     ).parsed
