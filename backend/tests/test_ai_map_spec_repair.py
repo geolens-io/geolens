@@ -6,10 +6,10 @@ live on the demo: 'Field required' for name/layers).
 """
 
 import uuid
-from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.processing.ai import service as ai_service
 from app.processing.ai.llm_loop import ToolLoopResult
@@ -60,7 +60,7 @@ async def _run_repair(fake, monkeypatch):
         "anthropic",
         "m",
         {},
-        session=AsyncMock(),
+        session=AsyncSession(),
         user_id=USER_ID,
     )
 
@@ -114,7 +114,7 @@ async def test_parse_retry_records_token_usage(monkeypatch, usage_records):
     monkeypatch.setattr(ai_service, "get_ai_provider", lambda name: fake)
 
     spec_dict = await ai_service._retry_parse_map_spec(
-        "garbled", "anthropic", "m", {}, session=AsyncMock(), user_id=USER_ID
+        "garbled", "anthropic", "m", {}, session=AsyncSession(), user_id=USER_ID
     )
 
     assert spec_dict["name"] == "Fixed"

@@ -163,6 +163,51 @@
       "no_is_null": true,
       "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
       "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
+    },
+    {
+      "policyname": "tenant_isolation_workspace_export_files",
+      "tablename": "workspace_export_files",
+      "qual_contains": "current_setting",
+      "with_check_contains": "current_setting",
+      "no_is_null": true,
+      "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
+      "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
+    },
+    {
+      "policyname": "tenant_isolation_workspace_exports",
+      "tablename": "workspace_exports",
+      "qual_contains": "current_setting",
+      "with_check_contains": "current_setting",
+      "no_is_null": true,
+      "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
+      "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
+    },
+    {
+      "policyname": "tenant_isolation_workspace_import_files",
+      "tablename": "workspace_import_files",
+      "qual_contains": "current_setting",
+      "with_check_contains": "current_setting",
+      "no_is_null": true,
+      "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
+      "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
+    },
+    {
+      "policyname": "tenant_isolation_workspace_import_items",
+      "tablename": "workspace_import_items",
+      "qual_contains": "current_setting",
+      "with_check_contains": "current_setting",
+      "no_is_null": true,
+      "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
+      "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
+    },
+    {
+      "policyname": "tenant_isolation_workspace_imports",
+      "tablename": "workspace_imports",
+      "qual_contains": "current_setting",
+      "with_check_contains": "current_setting",
+      "no_is_null": true,
+      "qual": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)",
+      "with_check": "(tenant_id = (current_setting('app.current_tenant'::text))::uuid)"
     }
   ],
   "rls_flags": {
@@ -238,6 +283,26 @@
       "users": {
         "relrowsecurity": false,
         "relforcerowsecurity": false
+      },
+      "workspace_export_files": {
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      "workspace_exports": {
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      "workspace_import_files": {
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      "workspace_import_items": {
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      "workspace_imports": {
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
       }
     },
     "multi_tenant": {
@@ -310,6 +375,26 @@
         "relforcerowsecurity": true
       },
       "users": {
+        "relrowsecurity": true,
+        "relforcerowsecurity": true
+      },
+      "workspace_export_files": {
+        "relrowsecurity": true,
+        "relforcerowsecurity": true
+      },
+      "workspace_exports": {
+        "relrowsecurity": true,
+        "relforcerowsecurity": true
+      },
+      "workspace_import_files": {
+        "relrowsecurity": true,
+        "relforcerowsecurity": true
+      },
+      "workspace_import_items": {
+        "relrowsecurity": true,
+        "relforcerowsecurity": true
+      },
+      "workspace_imports": {
         "relrowsecurity": true,
         "relforcerowsecurity": true
       }

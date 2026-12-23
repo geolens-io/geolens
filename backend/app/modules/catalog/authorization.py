@@ -25,11 +25,13 @@ from sqlalchemy import (
     cast,
     column,
     exists,
+    false,
     func,
     literal,
     or_,
     select,
     table,
+    true,
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -311,6 +313,36 @@ async def visible_derived_from(
 # Binary rule: full prose if every referenced dataset is accessible, else
 # this constant, never a byte of it.
 _REDACTED_SUMMARY = "Derived from another dataset."
+
+# Public for code that copies provenance out of the catalog, such as a
+# workspace export, where "may see" means "is in the package".
+REDACTED_SUMMARY = _REDACTED_SUMMARY
+
+
+def provenance_within(
+    derived_from: Any, kept: Callable[[Any], bool]
+) -> tuple[Any, bool]:
+    """``derived_from`` without the dataset ids ``kept`` refuses, and whether
+    anything went. Pure: ``kept`` decides, this applies the drop rule.
+
+    A refused source drops all of it. A refused id in ``_DATASET_ID_PARAMS``
+    drops with the params that describe its dataset. Never changes its input.
+    """
+    if not isinstance(derived_from, dict):
+        return derived_from, False
+    if not kept(derived_from.get("dataset_id")):
+        return None, True
+    params = derived_from.get("params")
+    if not isinstance(params, dict):
+        return derived_from, False
+    left = dict(params)
+    for id_param, dependent_params in _DATASET_ID_PARAMS.items():
+        if left.get(id_param) is not None and not kept(left[id_param]):
+            for key in (id_param, *dependent_params):
+                left.pop(key, None)
+    if left == params:
+        return derived_from, False
+    return {**derived_from, "params": left}, True
 
 
 def _provenance_dataset_ids(derived_from: dict) -> list[uuid.UUID | None]:
@@ -710,6 +742,21 @@ async def check_dataset_write_access(
 
 
 DATASET_WRITE_DENIED = "Only the dataset owner or an admin may modify this dataset."
+
+
+def dataset_write_clause(
+    user: Identity | None, user_roles: set[str], record_cls: Any
+) -> ColumnElement[bool]:
+    """The owner-or-admin half of :func:`check_dataset_write_access` in SQL.
+
+    Narrows a statement :func:`apply_visibility_filter` already filtered, so
+    together they admit what the guard admits. It checks no visibility itself.
+    """
+    if user is None:
+        return false()
+    if "admin" in user_roles:
+        return true()
+    return record_cls.created_by == user.id
 
 
 async def lock_dataset_rows_for_write(

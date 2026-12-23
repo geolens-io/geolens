@@ -129,6 +129,12 @@ EMBEDDING_BACKFILL_METADATA_KEY = "embedding_backfill"
 # concurrency refusal apart from an unrelated constraint violation.
 ACTIVE_BACKFILL_INDEX_NAME = "uq_ingest_jobs_active_embedding_backfill"
 
+# Set to true on every job that works on a workspace export or import, when the
+# job is created. An ended job without it leaves its transfer active, and the
+# one-active-transfer index then refuses every later one. Read by
+# modules/workspace/settlement.py and jobs/router.py.
+WORKSPACE_TRANSFER_METADATA_KEY = "workspace_transfer"
+
 # Set by the post-expiry presigned sweep (`_sweep_expired_presigned_staging`
 # in sweep.py) once done with a row's `s3_key`. Presence signals
 # staging-orphan reconciliation may take the key over; one string, two readers.
@@ -136,6 +142,11 @@ STAGING_REAPED_FINAL_MARKER = "s3_key_reaped_final"
 
 # Set by that sweep's first pass; the re-check pass adds the final marker.
 STAGING_REAPED_MARKER = "s3_key_reaped"
+
+# An upload credited against this key and dataset is still unclaimed. Only
+# the manifest claim sets manifest_key and dataset_id, ending cancellation.
+MANIFEST_UPLOAD_CREDIT_FIELD = "manifest_upload_credit"
+MANIFEST_UPLOAD_ONLY = "Apply the manifest to use this replacement upload."
 
 # The pre-queue stage a manifest job is in. The manifest reservation's exits
 # clear it; a settled row that keeps it is inert, since the in-flight read
@@ -176,6 +187,10 @@ ARCHIVE_PENDING_METADATA_KEY = "archive_pending"
 # Why a row holding an unarchived original can't have its archive owed again.
 # The row keeps its flags, and its upload, for an operator to review.
 ARCHIVE_REVIEW_METADATA_KEY = "archive_review"
+# Set when an administrator released a job's hold, accepting that its
+# original may be lost: the review reason it had, and whether storage could
+# still read the upload then.
+ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -251,6 +266,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "all_layers",
         DATABASE_SOURCE_METADATA_KEY,
         EMBEDDING_BACKFILL_METADATA_KEY,
+        WORKSPACE_TRANSFER_METADATA_KEY,
         # What a manifest's author wrote.
         "record_status",
         "manifest_key",
@@ -274,6 +290,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "collision_warning",
         "archive_failed",
         ARCHIVE_REVIEW_METADATA_KEY,
+        ARCHIVE_RELEASED_METADATA_KEY,
     }
 )
 

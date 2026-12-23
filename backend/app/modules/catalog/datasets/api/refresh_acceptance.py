@@ -93,7 +93,7 @@ async def accepted_refresh_fingerprint(
     )
     if not isinstance(fingerprint, str) or consumed_by is not None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selected run is not an actionable blocked refresh.",
         )
     return fingerprint
@@ -133,7 +133,7 @@ async def consume_blocked_refresh_acceptance(
     if consumed is None:
         await db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="The selected blocked refresh was already accepted or changed.",
         )
 
@@ -212,7 +212,7 @@ async def blocked_run_origin_kind(
 
 def _upload_unavailable(message: str) -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail={"code": "upload_unavailable", "message": message},
     )
 

@@ -221,6 +221,59 @@
     "reviewState": {
       "awaiting": "Wartet auf Prüfung",
       "resolved": "Geprüft"
+    },
+    "archive": {
+      "held": "Das Original ist nicht archiviert, daher behält GeoLens den hochgeladenen Upload dieses Auftrags. {{reason}}",
+      "putBack": "Für einen neuen Versuch legen Sie das Original wieder dorthin, wo der Auftrag es verzeichnet: Kopieren Sie es unter einem anderen Namen hinein und benennen Sie es dann an seinen Platz um, damit GeoLens nie eine unvollständige Datei archiviert.",
+      "released": "Ein Administrator hat den Upload dieses Auftrags nach Prüfung freigegeben. {{reason}}",
+      "releasedReadable": "Ein Administrator hat den Upload dieses Auftrags nach Prüfung freigegeben, obwohl der Speicher ihn noch lesen konnte. {{reason}}",
+      "reasons": {
+        "archive_unknown": "GeoLens kann am Auftrag nicht erkennen, wohin sein Archiv gehört, daher kann kein neuer Versuch den Upload archivieren.",
+        "original_missing": "GeoLens hat weder den Upload an der vom Auftrag verzeichneten Stelle noch ein Archiv gefunden.",
+        "archive_unverified": "Ein Archiv ist vorhanden, kann aber unvollständig sein.",
+        "other": "Das Archiv konnte nicht bestätigt werden."
+      },
+      "retry": "Archivierung wiederholen",
+      "retrying": "Wird wiederholt...",
+      "retryFailed": "Die Archivierung konnte nicht wiederholt werden.",
+      "retryResult": {
+        "archived": "Das Original ist archiviert.",
+        "owed": "Die Kopie ins Archiv ist fehlgeschlagen. GeoLens wiederholt sie automatisch.",
+        "held": "Nichts geändert: GeoLens kann den Upload von der vom Auftrag verzeichneten Stelle weiterhin nicht archivieren.",
+        "released": "Dieser Upload war bereits freigegeben.",
+        "not_held": "Dieser Auftrag behält keinen Upload mehr."
+      },
+      "releaseOpen": "Upload freigeben...",
+      "release": {
+        "title": "Upload freigeben?",
+        "description": "Das Original von „{{name}}“ ist nicht archiviert. {{reason}} Die Freigabe löscht jetzt nichts und ändert sonst nichts am Datensatz. Sie erlaubt der Bereinigung, die alle fünf Minuten läuft, den Upload dieses Auftrags ab ihrem nächsten Durchlauf zu löschen, und der Aufbewahrungsbereinigung, den Auftrag später zu entfernen. Bereits Archiviertes bleibt beim Datensatz.",
+        "mountCheck": "Bevor Sie einen Auftrag freigeben, dessen Upload GeoLens nicht gefunden hat, prüfen Sie, ob das Upload-Staging-Volume eingehängt und lesbar ist. Ein nicht eingehängtes Volume wirkt leer.",
+        "confirmPrompt": "Geben Sie zur Bestätigung den Namen des Datensatzes ein:",
+        "confirmIdPrompt": "Geben Sie zur Bestätigung die Datensatz-ID ein:",
+        "confirm": "Upload freigeben",
+        "releasing": "Wird freigegeben...",
+        "readableTitle": "Der Upload ist noch vorhanden",
+        "readableDescription": "GeoLens kann den Upload von „{{name}}“ noch lesen, aber kein neuer Versuch kann ihn archivieren. Mit der Freigabe behält GeoLens die unten aufgeführten Dateien nicht mehr. Kopieren Sie sie vorher, falls Sie sie noch brauchen könnten.",
+        "readableLocation": "Noch lesbare Dateien:",
+        "readableConfirm": "Freigeben und Upload löschen",
+        "done": "Upload freigegeben.",
+        "readable": "Upload freigegeben. Die Bereinigungen löschen die Dateien, die sie erfassen.",
+        "archived": "Das Archiv wurde gefunden und bestätigt. Nichts wurde freigegeben.",
+        "notHeld": "Dieser Auftrag behält keinen Upload mehr. Nichts wurde freigegeben.",
+        "deletedByCleanup": "Eine kommende Bereinigung löscht diese Datei, und sie lässt sich nicht wiederherstellen.",
+        "keptByCleanup": "Keine Bereinigung löscht diese Datei mit Sicherheit. Entfernen Sie sie selbst, wenn Sie sie nicht mehr brauchen."
+      },
+      "errors": {
+        "title_mismatch": "Der Name stimmt nicht mit dem Titel des Datensatzes überein.",
+        "original_readable": "Der Upload ist noch lesbar. Wiederholen Sie stattdessen die Archivierung.",
+        "archive_owed": "Die Archivierung steht aus und wird automatisch wiederholt, daher gibt es nichts freizugeben.",
+        "archive_storage_unavailable": "Der Speicher konnte nicht sagen, ob der Upload oder das Archiv vorhanden ist. Nichts geändert; versuchen Sie es später erneut.",
+        "failed": "Der Upload konnte nicht freigegeben werden.",
+        "datasetLoad": "Der Name des Datensatzes konnte nicht geladen werden. Schließen Sie diesen Dialog und versuchen Sie es erneut.",
+        "upload_changed": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie den Namen erneut ein.",
+        "upload_changed_id": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie die Datensatz-ID erneut ein."
+      },
+      "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut."
     }
   },
   "audit": {
@@ -529,7 +582,8 @@
         "manage_collections": "Sammlungen verwalten",
         "use_ai_chat": "KI-Chat",
         "manage_users": "Benutzer verwalten",
-        "manage_settings": "Einstellungen verwalten"
+        "manage_settings": "Einstellungen verwalten",
+        "transfer_workspace": "Arbeitsbereich exportieren"
       }
     },
     "general": {
@@ -557,6 +611,11 @@
       "bannerColorInfo": "Info (Blau)",
       "bannerColorSuccess": "Erfolg (Grün)",
       "bannerColorDestructive": "Alarm (Rot)",
+      "popupMediaLoading": "Bilder und Videos in Popups",
+      "popupMediaLoadingDescription": "Legt fest, ob Objekt-Popups Bilder und Videos von anderen Websites sofort oder erst nach einem Klick laden. Medien von der eigenen Adresse dieser Website werden immer geladen. Standardmäßig fragen öffentliche Links und Einbettungen auch angemeldete Personen, während die App selbst für angemeldete Personen sofort lädt.",
+      "popupMediaLoadingAuto": "Bei öffentlichen Links, Einbettungen und ohne Anmeldung fragen",
+      "popupMediaLoadingAsk": "Immer zuerst fragen",
+      "popupMediaLoadingAlways": "Immer sofort laden",
       "publicAppUrl": "Öffentliche App-URL",
       "publicAppUrlDescription": "Die browserseitige GeoLens-URL. Verwende die Frontend-Origin ohne das Suffix /api.",
       "publicApiUrl": "Öffentliche API-URL",

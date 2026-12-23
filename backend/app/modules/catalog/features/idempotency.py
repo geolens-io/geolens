@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.modules.catalog.features.models import FeatureCreateKey
+from app.platform.catalog_locks import bounded_row_lock
 from app.platform.extensions import get_catalog_port
 from app.platform.request_credential import api_key_credential
 
@@ -112,20 +113,43 @@ async def _relation_kind(db: AsyncSession, table_name: str) -> str | None:
     )
 
 
-async def held_table_oid(db: AsyncSession, table_name: str) -> int | None:
+async def held_table_oid(
+    db: AsyncSession, table_name: str, *, bound_write: bool = False
+) -> int | None:
     """The oid of the physical table behind a dataset, taking hold of it first.
 
     The ACCESS SHARE lock lasts until the transaction ends, so no swap or
     overwrite can replace the table between this and a later write in the
-    transaction.
+    transaction. With ``bound_write``, the request wait limit covers this lock
+    and the feature rows locked later in the same transaction.
     """
     quoted = get_catalog_port().quote_table(table_name)
     # The planner proves a constant-false filter empty, so no scan of a foreign
     # child or foreign table is planned or started and its server is never
     # contacted, yet every relation the statement names is locked.
     # codeql[py/sql-injection] table identifier from quote_table, which validates it
-    await db.execute(text(f"SELECT FROM {quoted} WHERE false"))
+    stmt = text(f"SELECT FROM {quoted} WHERE false")
+    if bound_write:
+        await bounded_row_lock(
+            db,
+            stmt,
+            message="Another operation is changing this dataset's table.",
+            reset=False,
+        )
+    else:
+        await db.execute(stmt)
     return await current_table_oid(db, table_name)
+
+
+async def row_version_expression(db: AsyncSession, table_name: str) -> str:
+    """SQL for the version of a row of the relation aliased as t."""
+    # A row's text form carries geometry as hex EWKB, so a change to any
+    # coordinate, including Z or M, changes the hash. ROW(t.*), because a
+    # bare t would name a view column called t before the row.
+    content = "hashtextextended(ROW(t.*)::text, 0) | (-9223372036854775807 - 1)"
+    if await _relation_kind(db, table_name) == "v":
+        return content
+    return f"CASE WHEN t.xmin::text = '0' THEN {content} ELSE t.xmin::text::bigint END"
 
 
 async def current_row_version(
@@ -150,16 +174,7 @@ async def current_row_version(
     overwritten.
     """
     quoted = get_catalog_port().quote_table(table_name)
-    # A row's text form carries geometry as hex EWKB, so a change to any
-    # coordinate, including Z or M, changes the hash. ROW(t.*), because a
-    # bare t would name a view column called t before the row.
-    content = "hashtextextended(ROW(t.*)::text, 0) | (-9223372036854775807 - 1)"
-    if await _relation_kind(db, table_name) == "v":
-        version = content
-    else:
-        version = (
-            f"CASE WHEN t.xmin::text = '0' THEN {content} ELSE t.xmin::text::bigint END"
-        )
+    version = await row_version_expression(db, table_name)
     sql = f"SELECT {version} FROM {quoted} AS t WHERE t.gid = :gid"
     if lock:
         sql += " FOR UPDATE"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 import app.core.db as db_module
@@ -17,6 +17,28 @@ pytestmark = pytest.mark.anyio
 
 async def _collections(session) -> int:
     return await session.scalar(select(func.count()).select_from(Collection))
+
+
+async def test_catalog_cleanup_uses_one_cascade(test_db_session) -> None:
+    test_db_session.add(Collection(name="batched-cleanup"))
+    await test_db_session.commit()
+    assert await _collections(test_db_session) > 0
+
+    statements = 0
+
+    def count_statement(*args):
+        nonlocal statements
+        statements += 1
+
+    engine = test_db_session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", count_statement)
+    try:
+        await truncate_catalog_tables(test_db_session)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_statement)
+
+    assert await _collections(test_db_session) == 0
+    assert statements == 2  # Set the lock timeout and truncate once.
 
 
 async def test_rows_are_removed_after_the_session_failed_mid_transaction(

@@ -72,6 +72,7 @@ from app.standards.ogc.errors import (
     EMBEDDING_CHANGE_CONFLICT_RESPONSE,
     EMBEDDING_REBUILD_UNAVAILABLE_RESPONSE,
     ERROR_RESPONSES_AUTH,
+    FieldValidationError,
 )
 from app.modules.settings.router_public import router as public_router
 
@@ -107,6 +108,93 @@ def _validate_setting(key: str, value: object) -> object:
     return value
 
 
+# Settings whose custom validators raise only code-owned text: field names,
+# limits and fixed sentences, including when a library call they make fails.
+# Any other validator can quote what was typed (a log level, a domain
+# pattern, a nested pydantic error), so its message is replaced with a fixed
+# one.
+_FIXED_MESSAGE_VALIDATORS = frozenset(
+    {
+        "access_token_expire_minutes",
+        "audit_retention_days",
+        "basemap_proxy_rate_limit",
+        "cors_allowed_origins",
+        "embedding_base_url",
+        "embedding_dims",
+        "embedding_model",
+        "enabled_plugins",
+        "global_rate_limit",
+        "llm_model",
+        "login_rate_limit",
+        "max_ai_tokens_per_user_per_day",
+        "max_datasets_per_user",
+        "max_storage_bytes_per_user",
+        "max_story_image_mb_per_user",
+        "ogc_items_max_page_size",
+        "openai_base_url",
+        "previous_versions_kept",
+        "public_api_url",
+        "public_base_url",
+        "refresh_token_expire_days",
+        "semantic_search_rate_limit",
+        "tile_cache_ttl",
+        "upload_max_size_mb",
+    }
+)
+_INVALID_VALUE = "invalid value."
+# The permission-matrix messages that name no role; the others quote a role
+# name, which is a key the caller chose.
+_FIXED_PERMISSION_MESSAGES = frozenset(
+    {
+        "Permission matrix must be a dict",
+        "Permission matrix must include 'admin' role",
+        "Permission matrix role 'admin' must be an object",
+        "Cannot remove manage_users from admin role (lockout prevention)",
+        "Cannot remove manage_settings from admin role (lockout prevention)",
+    }
+)
+# Pydantic types whose ``msg`` is a custom validator's text rather than
+# pydantic's own fixed wording.
+_CUSTOM_MESSAGE_TYPES = frozenset({"value_error", "assertion_error"})
+
+
+def _setting_refused(key: str, exc: Exception) -> FieldValidationError:
+    """The 422 for a refused value of the registered setting ``key``.
+
+    Neither the detail nor the field errors carry the submitted value.
+    """
+    from pydantic import ValidationError as PydanticValidationError
+
+    loc: list[str | int] = ["body", "settings", key]
+    if isinstance(exc, PydanticValidationError):
+        errors = exc.errors(
+            include_input=False, include_context=False, include_url=False
+        )
+        message = "; ".join(
+            _INVALID_VALUE if e["type"] in _CUSTOM_MESSAGE_TYPES else e["msg"]
+            for e in errors
+        )
+        # Context is read separately for the numeric limits ``errors`` keeps.
+        entries = [(loc, str(e["type"]), e.get("ctx")) for e in exc.errors()]
+    elif key == "role_permissions":
+        message = str(exc)
+        if "manage_tenants" in message:
+            message = "manage_tenants cannot be granted by stored roles."
+        elif message not in _FIXED_PERMISSION_MESSAGES:
+            message = (
+                "a role in the permission matrix is malformed or holds a "
+                "capability only the admin role may hold."
+            )
+        entries = [(loc, "value_error", None)]
+    else:
+        message = str(exc) if key in _FIXED_MESSAGE_VALIDATORS else _INVALID_VALUE
+        entries = [(loc, "value_error", None)]
+    return FieldValidationError(
+        detail=f"Validation error for '{key}': {message}",
+        field_errors=entries,
+    )
+
+
 def _canonicalize_setting_value(key: str, value: object, cfg: object) -> object:
     """Run setting validation in the safe order and map failures to HTTP 422."""
     from pydantic import ValidationError as PydanticValidationError
@@ -117,27 +205,18 @@ def _canonicalize_setting_value(key: str, value: object, cfg: object) -> object:
         try:
             value = _validate_setting(key, value)
         except (ValueError, TypeError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Validation error for '{key}': {exc}",
-            ) from exc
+            raise _setting_refused(key, exc) from exc
 
     try:
         value = cfg._adapter.validate_python(value)
     except PydanticValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Validation error for '{key}': {exc.errors()}",
-        ) from exc
+        raise _setting_refused(key, exc) from exc
 
     if key == "role_permissions":
         try:
             value = _validate_setting(key, value)
         except (ValueError, TypeError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Validation error for '{key}': {exc}",
-            ) from exc
+            raise _setting_refused(key, exc) from exc
     return value
 
 
@@ -268,7 +347,7 @@ async def _detect_dims_for_requested_model(
         return await _probe_embedding_dims_for_model(db, model, requested)
     except EmbeddingUnavailableError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Cannot detect the dimension count for embedding model '{model}': "
                 f"{exc} Send embedding_dims alongside embedding_model to publish "
@@ -337,7 +416,7 @@ async def _refuse_password_lockout(
         enabled = await get_public_providers(db)
     if not enabled:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
         )
 
 
@@ -544,10 +623,7 @@ async def update_settings(
                 validated_settings["story_frame_hosts"], own_host=own_host
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Validation error for 'story_frame_hosts': {exc}",
-            ) from exc
+            raise _setting_refused("story_frame_hosts", exc) from exc
 
     # Answered read-only before the lock as well, so the lockout 422 never
     # depends on lock contention; the row-locked check below is authoritative.
@@ -832,7 +908,7 @@ async def detect_embedding_dims(
         dims = await probe_embedding_dimensions(db)
     except EmbeddingUnavailableError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)
         )
     except Exception as e:  # broad: third-party embedding SDK can throw provider-specific errors; map to 502
         raise HTTPException(
@@ -1075,7 +1151,7 @@ async def create_oauth_provider(
         provider = await oauth_service.create_provider(db, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except IntegrityError as exc:
@@ -1167,7 +1243,7 @@ async def update_oauth_provider(
             enabled_others = [pid for pid in locked_provider_ids if pid != provider_id]
             if len(enabled_others) == 0:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=(
                         "Cannot disable the last SSO provider while password login is disabled "
                         "— enable another OAuth provider or re-enable password login first"
@@ -1181,7 +1257,7 @@ async def update_oauth_provider(
         provider = await oauth_service.update_provider(db, provider, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except IntegrityError as exc:
@@ -1265,7 +1341,7 @@ async def delete_oauth_provider(
             enabled_others = [pid for pid in locked_provider_ids if pid != provider_id]
             if len(enabled_others) == 0:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=(
                         "Cannot delete the last SSO provider while password login is disabled "
                         "— enable another OAuth provider or re-enable password login first"

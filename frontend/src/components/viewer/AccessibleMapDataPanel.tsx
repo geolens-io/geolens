@@ -73,6 +73,7 @@ function FeatureRowDetails({ feature, embedToken }: { feature: PanelFeature; emb
                   t('viewer.data.booleanTrue'),
                   t('viewer.data.booleanFalse'),
                   !feature.ungroupedKeys.has(key),
+                  feature.epochUnits.get(key) ?? null,
                 ) ?? '—'}
               </dd>
             </div>
@@ -271,6 +272,7 @@ export function AccessibleMapDataPanel({
                                 t('viewer.data.booleanTrue'),
                                 t('viewer.data.booleanFalse'),
                                 !feature.ungroupedKeys.has(key),
+                                feature.epochUnits.get(key) ?? null,
                               ) ?? '—'}
                             </dd>
                           </div>

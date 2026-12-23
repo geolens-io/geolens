@@ -8,6 +8,9 @@ These tests assert that:
    worker holds no idle connections between tests.
 """
 
+import pytest
+from sqlalchemy import event
+
 from tests.conftest import (
     _derive_test_pool_sizing,
     _make_test_async_engine,
@@ -161,3 +164,64 @@ def test_sequential_engine_uses_queuepool(monkeypatch):
         import asyncio
 
         asyncio.run(engine.dispose())
+
+
+@pytest.mark.anyio
+async def test_dialect_reuse_with_fresh_pool_and_listener(monkeypatch):
+    async def cycle(url):
+        engine = _make_test_async_engine(url)
+        dialect = engine.sync_engine.dialect
+        try:
+            pool = engine.pool
+            (listener,) = dialect.dispatch.do_connect
+        finally:
+            await engine.dispose()
+        assert not dialect.dispatch.do_connect
+        return dialect, pool, listener
+
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "master")
+    url = "postgresql+asyncpg:///first"
+    dialect, pool, listener = await cycle(url)
+    reused, new_pool, new_listener = await cycle(url)
+    assert reused is dialect
+    assert new_pool is not pool
+    assert new_listener is not listener
+
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    worker, _, _ = await cycle(url)
+    assert worker is not dialect
+    other, _, _ = await cycle("postgresql+asyncpg:///second")
+    assert other is not worker
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["begin", "checkout", "do_execute"])
+async def test_disposed_client_listeners_do_not_reach_the_next_client(name):
+    url = "postgresql+asyncpg:///listeners"
+    calls = []
+
+    def record(*args):
+        calls.append(args)
+
+    def fire(engine):
+        if name == "begin":
+            engine.dispatch.begin(None)
+        elif name == "checkout":
+            engine.pool.dispatch.checkout(None, None, None)
+        else:
+            engine.dialect.dispatch.do_execute(None, None, None, None)
+
+    first = _make_test_async_engine(url)
+    try:
+        event.listen(first.sync_engine, name, record)
+        fire(first.sync_engine)
+        assert len(calls) == 1
+    finally:
+        await first.dispose()
+
+    second = _make_test_async_engine(url)
+    try:
+        fire(second.sync_engine)
+        assert len(calls) == 1
+    finally:
+        await second.dispose()

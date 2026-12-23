@@ -9,6 +9,7 @@ import { useEdition } from '@/hooks/use-edition';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { OverviewTab } from '../tabs/OverviewTab';
 import { MetadataTab } from '../tabs/MetadataTab';
+import { useTableDraft } from '../hooks/use-table-draft';
 import { DataTab } from '../tabs/DataTab';
 import { StructureTab } from '../tabs/StructureTab';
 import { SourcePanel, type BlockedRunToAccept } from '../SourcePanel';
@@ -22,6 +23,7 @@ interface DetailPanelProps {
   canEdit: boolean;
   /** Gates geometry/attribute cell editing (feature-flagged separately from metadata editing). */
   canEditData?: boolean;
+  onTableDirtyChange?: (dirty: boolean) => void;
   /** Owner or admin: may list and revoke the dataset's write keys. Defaults to `canEdit`. */
   canManageKeys?: boolean;
   canManageRetention?: boolean;
@@ -83,6 +85,12 @@ export function DetailPanel(props: DetailPanelProps) {
   // the refresh-runs cache with the page watch so runs begun by the scheduler
   // are detected even if the source card is not currently mounted.
   useDatasetRefreshRuns(dataset.id, { limit: 1, pollWhenScheduled: Boolean(scheduledSync.data) });
+
+  // Radix unmounts inactive content. Keep only editors with work to recover,
+  // including a save that may still return a conflict after switching tabs.
+  const [dataDirty, setDataDirty] = useState(false);
+  const [structureDirty, setStructureDirty] = useState(false);
+  useTableDraft(dataDirty || structureDirty, props.onTableDirtyChange);
 
   const showData = isVector;
   const showStructure = isVector;
@@ -151,8 +159,15 @@ export function DetailPanel(props: DetailPanelProps) {
       </TabsContent>
 
       {showData && (
-        <TabsContent value="data" className="space-y-6">
+        <TabsContent
+          value="data"
+          forceMount={dataDirty || undefined}
+          hidden={effectiveTab !== 'data'}
+          className="space-y-6"
+        >
           <DataTab
+            active={effectiveTab === 'data'}
+            onDirtyChange={setDataDirty}
             datasetId={dataset.id}
             // Feature writes refuse a dataset without geometry.
             canEdit={canEditData && dataset.geometry_type != null}
@@ -163,15 +178,22 @@ export function DetailPanel(props: DetailPanelProps) {
       )}
 
       {showStructure && (
-        <TabsContent value="structure" className="space-y-6">
+        <TabsContent
+          value="structure"
+          forceMount={structureDirty || undefined}
+          hidden={effectiveTab !== 'structure'}
+          className="space-y-6"
+        >
           <StructureTab
+            active={effectiveTab === 'structure'}
+            onDirtyChange={setStructureDirty}
             datasetId={dataset.id}
             canEdit={canEditData}
             columnInfo={dataset.column_info}
             capability={capabilities.theme_category}
             gatedByDeployment={canEdit && !canEditData}
           />
-          <RetentionCard dataset={dataset} canEdit={canManageRetention} />
+          {effectiveTab === 'structure' && <RetentionCard dataset={dataset} canEdit={canManageRetention} />}
         </TabsContent>
       )}
 

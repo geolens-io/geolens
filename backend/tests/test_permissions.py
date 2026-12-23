@@ -22,6 +22,7 @@ class TestDefaultPermissions:
         assert viewer["manage_collections"] is False
         assert viewer["manage_users"] is False
         assert viewer["manage_settings"] is False
+        assert viewer["transfer_workspace"] is False
 
     def test_default_permissions_editor(self):
         from app.modules.auth.permissions import DEFAULT_ROLE_PERMISSIONS
@@ -35,6 +36,7 @@ class TestDefaultPermissions:
         assert editor["use_ai_chat"] is True
         assert editor["manage_users"] is False
         assert editor["manage_settings"] is False
+        assert editor["transfer_workspace"] is False
 
     def test_default_permissions_admin(self):
         from app.modules.auth.permissions import (
@@ -43,6 +45,7 @@ class TestDefaultPermissions:
         )
 
         admin = DEFAULT_ROLE_PERMISSIONS["admin"]
+        assert admin["transfer_workspace"] is True
         # MANAGE_TENANTS is False for per-tenant admins —
         # it is a fleet-superadmin-only capability granted out-of-band.
         # All other admin capabilities are True.
@@ -58,8 +61,7 @@ class TestDefaultPermissions:
     def test_all_capabilities_complete(self):
         from app.modules.auth.permissions import ALL_CAPABILITIES
 
-        assert len(ALL_CAPABILITIES) == 9
-        expected = {
+        assert ALL_CAPABILITIES == [
             "upload",
             "create_layers",
             "export",
@@ -69,8 +71,8 @@ class TestDefaultPermissions:
             "manage_users",
             "manage_settings",
             "manage_tenants",  # fleet superadmin capability
-        }
-        assert set(ALL_CAPABILITIES) == expected
+            "transfer_workspace",
+        ]
 
 
 class TestGetEffectivePermissions:
@@ -136,6 +138,7 @@ class TestGetEffectivePermissions:
 
         result = await get_effective_permissions(test_db_session)
         assert result["viewer"]["upload"] is True
+        assert result["admin"]["transfer_workspace"] is True
 
         # Cleanup: reset to defaults
         resp = await client.post(
@@ -174,6 +177,34 @@ class TestGetEffectivePermissions:
         assert result["legacy_fleet_role"]["manage_tenants"] is False
         assert result["legacy_fleet_role"]["upload"] is True
 
+    @pytest.mark.anyio
+    async def test_a_stored_workspace_transfer_grant_counts_for_admin_only(
+        self, monkeypatch, test_db_session
+    ):
+        """A release without the capability stored it unchecked for any role."""
+        from unittest.mock import AsyncMock
+
+        from app.core.persistent_config import ROLE_PERMISSIONS
+        from app.modules.auth.permissions import get_effective_permissions
+
+        stored = {
+            "admin": {"transfer_workspace": True},
+            "editor": {"transfer_workspace": True, "upload": False},
+            "courier": {"transfer_workspace": True, "export": True},
+        }
+        monkeypatch.setattr(ROLE_PERMISSIONS, "get", AsyncMock(return_value=stored))
+
+        result = await get_effective_permissions(test_db_session)
+
+        assert result["admin"]["transfer_workspace"] is True
+        assert result["editor"]["transfer_workspace"] is False
+        assert result["courier"]["transfer_workspace"] is False
+        assert (result["editor"]["upload"], result["courier"]["export"]) == (
+            False,
+            True,
+        )
+        assert result["viewer"]["transfer_workspace"] is False
+
 
 class TestSettingsIntegration:
     """Admin can GET/PUT role_permissions via settings API."""
@@ -190,7 +221,7 @@ class TestSettingsIntegration:
         keys = [item["key"] for item in perm_items]
         assert "role_permissions" in keys
 
-        # PUT to update viewer export to False (but keep admin caps intact)
+        # Revoke viewer data export and administrator workspace transfer.
         custom = {
             "viewer": {
                 "upload": False,
@@ -221,6 +252,7 @@ class TestSettingsIntegration:
                 "use_ai_chat": True,
                 "manage_users": True,
                 "manage_settings": True,
+                "transfer_workspace": False,
             },
         }
         resp = await client.put(
@@ -237,6 +269,10 @@ class TestSettingsIntegration:
         rp = next(i for i in perm_items if i["key"] == "role_permissions")
         assert rp["value"]["viewer"]["export"] is False
         assert rp["source"] == "overridden"
+
+        resp = await client.get("/auth/me/permissions/", headers=admin_auth_header)
+        assert resp.status_code == 200
+        assert resp.json()["permissions"]["transfer_workspace"] is False
 
         # Cleanup
         await client.post(
@@ -318,6 +354,29 @@ class TestSettingsIntegration:
         assert resp.status_code == 422
         assert "manage_tenants" in resp.json()["detail"]
 
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("role", ["editor", "courier"])
+    async def test_transfer_workspace_cannot_be_stored_for_another_role(
+        self, client, admin_auth_header, role
+    ):
+        """An editor with it could download every private dataset."""
+        matrix = {
+            "admin": {"manage_users": True, "manage_settings": True},
+            role: {"transfer_workspace": True},
+        }
+        resp = await client.put(
+            "/settings/",
+            json={"settings": {"role_permissions": matrix}},
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 422
+        # The response keeps a custom role's name out, so ask the validator
+        # which rule refused.
+        from app.modules.auth.permissions import validate_permission_matrix
+
+        with pytest.raises(ValueError, match="transfer_workspace"):
+            validate_permission_matrix(matrix)
+
 
 def test_matrix_validator_rejects_manage_tenants_for_every_stored_role():
     """The central validator includes admin and custom roles in the fleet gate."""
@@ -334,6 +393,23 @@ def test_matrix_validator_rejects_manage_tenants_for_every_stored_role():
         }
         with pytest.raises(ValueError, match="manage_tenants"):
             validate_permission_matrix(matrix)
+
+
+@pytest.mark.parametrize("granted", [True, False])
+def test_matrix_validator_lets_admin_hold_or_drop_transfer_workspace(granted):
+    """Turning it off locks nobody out, so it isn't refused."""
+    from app.modules.auth.permissions import validate_permission_matrix
+
+    validate_permission_matrix(
+        {
+            "admin": {
+                "manage_users": True,
+                "manage_settings": True,
+                "transfer_workspace": granted,
+            },
+            "editor": {"transfer_workspace": False},
+        }
+    )
 
 
 def test_matrix_validator_rejects_non_object_admin_role_cleanly():
@@ -387,7 +463,8 @@ class TestRequirePermission:
         data = resp.json()
         assert "permissions" in data
         perms = data["permissions"]
-        assert len(perms) == 9
+        assert len(perms) == 10
+        assert perms["transfer_workspace"] is True
         for cap, val in perms.items():
             if cap == "manage_tenants":
                 # fleet-superadmin only; False for per-tenant admins
@@ -404,6 +481,7 @@ class TestRequirePermission:
         assert perms["upload"] is True
         assert perms["manage_users"] is False
         assert perms["manage_settings"] is False
+        assert perms["transfer_workspace"] is False
 
         # Viewer should have export=True, upload=False
         resp = await client.get("/auth/me/permissions/", headers=viewer_auth_header)
@@ -411,6 +489,7 @@ class TestRequirePermission:
         perms = resp.json()["permissions"]
         assert perms["export"] is True
         assert perms["upload"] is False
+        assert perms["transfer_workspace"] is False
 
     @pytest.mark.anyio
     async def test_me_permissions_honors_overlay_denial(

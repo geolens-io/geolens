@@ -3,6 +3,9 @@
 import json
 import os
 import re
+import shlex
+import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,16 @@ DEP_AUDIT_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "dep-audit.yml"
 BACKEND_DOCKERIGNORE = REPO_ROOT / "backend" / ".dockerignore"
 FRONTEND_ENTRYPOINT = REPO_ROOT / "frontend" / "docker-entrypoint.sh"
 FRONTEND_NGINX = REPO_ROOT / "frontend" / "nginx.conf"
+FRONTEND_ENV_TEMPLATE = REPO_ROOT / "frontend" / "public" / "env-config.template.js"
+FRONTEND_INDEX = REPO_ROOT / "frontend" / "index.html"
+FRONTEND_PUBLIC_APP_URL_SHAPES = (
+    REPO_ROOT
+    / "frontend"
+    / "src"
+    / "lib"
+    / "__tests__"
+    / "public-app-url-shape.cases.json"
+)
 MAKEFILE = REPO_ROOT / "Makefile"
 
 
@@ -160,6 +173,21 @@ def test_auxiliary_images_are_pinned_and_match_production():
         assert image == dev[service]["image"]
 
 
+def test_every_outside_compose_image_is_digest_pinned():
+    own = re.compile(
+        r"\$\{REGISTRY:-ghcr\.io\}/\$\{IMAGE_OWNER:-geolens-io\}/geolens-[a-z]+"
+        r":\$\{GEOLENS_VERSION:-latest\}"
+    )
+    for path in (DEV_COMPOSE, PROD_COMPOSE):
+        for name, service in _load_compose(path)["services"].items():
+            image = service.get("image")
+            if image is None or own.fullmatch(image):
+                continue
+            assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", image), (
+                f"{path.name} {name}: pin {image} as image:tag@sha256:<index digest>"
+            )
+
+
 def test_db_upgrades_packages_and_checks_privilege_drop():
     db = (REPO_ROOT / "db/Dockerfile").read_text()
     assert "apt-get upgrade -y --no-install-recommends" in db
@@ -167,8 +195,9 @@ def test_db_upgrades_packages_and_checks_privilege_drop():
     assert "rm /usr/local/bin/gosu" in db
 
 
+@pytest.mark.parametrize("server", ["18.6-1.pgdg13+2", "18.7-1.pgdg13+5"])
 @pytest.mark.parametrize("mismatch", ["", "native", "scripts"])
-def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch):
+def test_db_upgrade_keeps_postgis_pair_at_base_version(tmp_path, mismatch, server):
     dockerfile = (REPO_ROOT / "db/Dockerfile").read_text().replace("\\\n", "")
     layer = next(
         line[4:]
@@ -196,12 +225,23 @@ case "${0##*/}" in
     read -r installed <installed || exit 1
     case "$installed" in *postgresql-18-pgvector*) ;; *) exit 1 ;; esac
     case "$MISMATCH:$*" in
+      *:*postgresql-18) echo "$SERVER_VERSION" ;;
       native:*postgis-3|scripts:*postgis-3-scripts) echo 3.7.0 ;;
       *) echo "$POSTGIS_VERSION" ;;
     esac ;;
 esac
 """)
         command.chmod(0o755)
+    # Only the upstream part of a Debian version matters for these fixtures.
+    dpkg = tmp_path / "dpkg"
+    dpkg.write_text(f"""#!{sys.executable}
+import sys
+flag, left, op, right = sys.argv[1:]
+assert flag == "--compare-versions" and op == "ge"
+def key(version): return tuple(map(int, version.split("-")[0].split(".")))
+sys.exit(key(left) < key(right))
+""")
+    dpkg.chmod(0o755)
     result = subprocess.run(
         ["/bin/sh", "-c", layer],
         cwd=tmp_path,
@@ -211,11 +251,12 @@ esac
             "POSTGIS_MAJOR": "3",
             "POSTGIS_VERSION": "3.6.4+dfsg-2.pgdg13+1",
             "MISMATCH": mismatch,
+            "SERVER_VERSION": server,
         },
         text=True,
         capture_output=True,
     )
-    if mismatch:
+    if mismatch or server.startswith("18.6"):
         assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
@@ -393,6 +434,426 @@ def test_frontend_runtime_config_is_materialized_in_tmpfs():
     assert "/usr/share/nginx/html" not in dockerfile
     assert "runtime_html=/tmp/geolens-html" in entrypoint
     assert "root /tmp/geolens-html;" in nginx
+
+
+needs_envsubst = pytest.mark.skipif(
+    shutil.which("envsubst") is None, reason="envsubst not installed"
+)
+_RUNTIME_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL", "PUBLIC_APP_URL")
+_OG_IMAGE = 'content="/og-image.png"'
+# The punctuation RFC 3986 allows in a URL.
+_RFC3986_URL_PUNCTUATION = "-._~:/?#[]@!$&'()*+,;="
+# The punctuation a runtime URL may hold besides letters and digits: the RFC
+# 3986 set less & (see below), ? and # (a query or fragment, which the API
+# ignores in PUBLIC_APP_URL and which cuts off every path joined onto a base
+# URL), plus % for percent-encoding. Everything else is refused, among it what
+# ends the JavaScript string in env-config.js, the og:image attribute or the
+# sed replacement.
+_ACCEPTED_URL_PUNCTUATION = "".join(
+    sorted(set(_RFC3986_URL_PUNCTUATION) - set("&?#") | {"%"})
+)
+# The two base URLs also accept & in a path, where env-config.js holds it as
+# plain text and %26 could change the route; never in a scheme or host, nor
+# anywhere in PUBLIC_APP_URL, whose og:image sed replacement inserts the
+# matched text for it.
+_BASE_URL_VARS = ("API_BASE_URL", "TILE_BASE_URL")
+_PATH_ONLY_URL_PUNCTUATION = "&"
+_REFUSED_URL_CHARS = [
+    *sorted(set(string.punctuation) - set(_ACCEPTED_URL_PUNCTUATION)),
+    *" \t\n\x01\x7f",
+    "\u00e9",
+]
+_REFUSED_PATH_CHARS = {
+    name: [
+        char
+        for char in _REFUSED_URL_CHARS
+        if name not in _BASE_URL_VARS or char not in _PATH_ONLY_URL_PUNCTUATION
+    ]
+    for name in _RUNTIME_URL_VARS
+}
+_ALPHANUMERIC = string.ascii_letters + string.digits
+# The shipped defaults and examples, the root path, a path of every letter and
+# digit and a path with a double slash inside for the two base URLs, and every
+# PUBLIC_APP_URL shape the API and the SPA accept.
+_DOCUMENTED_URLS = {
+    "API_BASE_URL": [
+        "/api",
+        "/",
+        f"/{_ALPHANUMERIC}",
+        "/a//b",
+        "https://api.example.com",
+    ],
+    "TILE_BASE_URL": [
+        "/api",
+        "/",
+        f"/{_ALPHANUMERIC}",
+        "/a//b",
+        "https://tiles.example.com",
+    ],
+    "PUBLIC_APP_URL": [
+        "http://localhost:8080",
+        *json.loads(FRONTEND_PUBLIC_APP_URL_SHAPES.read_text())["valid"],
+    ],
+}
+
+
+def _render_runtime_config(tmp_path, env):
+    """Run the entrypoint up to the vhost render on the real SPA files."""
+    section = FRONTEND_ENTRYPOINT.read_text().split("\n# Render the nginx vhost", 1)[0]
+    built = tmp_path / "built"
+    built.mkdir(parents=True)
+    shutil.copy(FRONTEND_ENV_TEMPLATE, built / "env-config.template.js")
+    shutil.copy(FRONTEND_INDEX, built / "index.html")
+    runtime = tmp_path / "runtime"
+    for path, local in (
+        ("/opt/geolens/html", built),
+        ("/tmp/geolens-html", runtime),
+        ("/tmp/index.html.new", tmp_path / "index.html.new"),
+    ):
+        assert path in section
+        section = section.replace(path, shlex.quote(str(local)))
+    result = subprocess.run(
+        ["sh", "-c", section],
+        env={"PATH": os.environ["PATH"], **env},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result, runtime
+
+
+def _expected_runtime_config(env):
+    env_config = FRONTEND_ENV_TEMPLATE.read_text()
+    for name in ("API_BASE_URL", "TILE_BASE_URL"):
+        env_config = env_config.replace(f"${{{name}}}", env.get(name, ""))
+    index = FRONTEND_INDEX.read_text()
+    if env.get("PUBLIC_APP_URL"):
+        base = env["PUBLIC_APP_URL"].removesuffix("/")
+        index = index.replace(_OG_IMAGE, f'content="{base}/og-image.png"')
+    return env_config, index
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"API_BASE_URL": "/api", "TILE_BASE_URL": "/api", "PUBLIC_APP_URL": ""},
+        *(
+            {name: value}
+            for name in _RUNTIME_URL_VARS
+            for value in [
+                "",
+                "https://maps.example.com/geolens",
+                "https://maps.example.com:8443/sub/path/",
+                "https://[::1]:8443",
+                "https://[::1]",
+                # A browser skips the extra slashes and reads example.org as the host.
+                "https:///example.org/a",
+                "https:////example.org/a",
+                "https://@maps.example.com",
+                "https://:@maps.example.com",
+                "https://maps.example.com:",
+                # The host ends at the first /, so an @ in the path is no userinfo.
+                "https://maps.example.com/a@",
+                "http://localhost:8000",
+                "HTTPS://maps.example.com",
+                "HTTP://maps.example.com",
+                f"https://maps.example.com/{_ALPHANUMERIC}",
+                *(
+                    f"https://maps.example.com/a{char}b"
+                    for char in _ACCEPTED_URL_PUNCTUATION
+                ),
+                *_DOCUMENTED_URLS[name],
+            ]
+        ),
+        *(
+            {name: value}
+            for name in _BASE_URL_VARS
+            for value in [
+                "/r&d/api",
+                "/&",
+                "/a&b&&c/d&",
+                "https://tiles.example.com/r&d/tiles",
+                "HTTP://maps.example.com/&",
+                "https://maps.example.com/a://b&c",
+                *(
+                    value
+                    for char in _ACCEPTED_URL_PUNCTUATION + _PATH_ONLY_URL_PUNCTUATION
+                    for value in (
+                        f"/a{char}&b",
+                        f"https://maps.example.com:8443/a{char}&b",
+                    )
+                ),
+            ]
+        ),
+    ],
+)
+@needs_envsubst
+def test_frontend_runtime_config_renders_valid_urls_unchanged(tmp_path, env):
+    result, runtime = _render_runtime_config(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    env_config, index = _expected_runtime_config(env)
+    assert (runtime / "env-config.js").read_text() == env_config
+    assert (runtime / "index.html").read_text() == index
+
+
+@needs_envsubst
+def test_frontend_og_image_drops_one_trailing_slash_of_public_app_url(tmp_path):
+    env = {"PUBLIC_APP_URL": "https://maps.example.com:8443/sub/path/"}
+    result, runtime = _render_runtime_config(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    index = (runtime / "index.html").read_text()
+    assert 'content="https://maps.example.com:8443/sub/path/og-image.png"' in index
+
+
+@needs_envsubst
+def test_frontend_renders_every_url_character_the_api_accepts_in_public_app_url(
+    tmp_path,
+):
+    from app.core.public_urls import is_usable_public_origin
+
+    chars = [
+        char
+        for char in _RFC3986_URL_PUNCTUATION
+        if char != "&" and is_usable_public_origin(f"https://maps.example.com/a{char}b")
+    ]
+    assert chars
+    for char in chars:
+        env = {"PUBLIC_APP_URL": f"https://maps.example.com/a{char}b"}
+        result, runtime = _render_runtime_config(tmp_path / str(ord(char)), env)
+
+        assert result.returncode == 0, (char, result.stderr)
+        assert (runtime / "index.html").read_text() == _expected_runtime_config(env)[1]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("API_BASE_URL", 'https://x"</script>'),
+        ("PUBLIC_APP_URL", "https://a|b"),
+        *(
+            (name, f"https://maps.example.com/a{char}b")
+            for name in _RUNTIME_URL_VARS
+            for char in _REFUSED_PATH_CHARS[name]
+        ),
+        *(
+            (name, f"/a{char}&b")
+            for name in _BASE_URL_VARS
+            for char in _REFUSED_PATH_CHARS[name]
+        ),
+        *(
+            (name, value)
+            for name in _RUNTIME_URL_VARS
+            for char in _REFUSED_URL_CHARS
+            for value in (
+                f"http{char}://maps.example.com/api",
+                f"https://maps.exa{char}mple.com/api",
+                f"http://maps.exa{char}mple.com/api",
+                f"HTTPS://maps.exa{char}mple.com/api",
+                f"https://maps.example.com:84{char}43/api",
+                f"https://us{char}er@maps.example.com/api",
+                f"hTtPs://us{char}er@maps.example.com/api",
+                f"https://maps.example.com{char}",
+                f"https://maps.exa{char}mple.com/a://b",
+                # A browser skips the extra slashes and reads r{char}d as the host.
+                f"http:///r{char}d/api",
+                f"HTTPS:////r{char}d/x",
+                f"http:///{char}",
+            )
+        ),
+        ("PUBLIC_APP_URL", "https://example.com/r&d"),
+        *(
+            (name, value)
+            for name in _RUNTIME_URL_VARS
+            for value in (
+                "maps.example.com",
+                "ftp://maps.example.com",
+                "httpx://maps.example.com",
+                "https:/maps.example.com",
+                "http://",
+                "http:/maps.example.com",
+                "httpss://maps.example.com",
+                "javascript:void",
+                "https://",
+                "//",
+                "//api",
+                "///api",
+                # No host after the slashes, the last @ or before the port.
+                "https:///",
+                "https://:8443",
+                "https://:",
+                "http://@",
+                "http://user@",
+                "http://user@:8443",
+                "https:///:8443",
+                "https:////",
+                "https://a@b@:8443",
+                "HTTPS://:8443/x",
+            )
+        ),
+        # Invalid UTF-8 first, which busybox ash matches against an empty pattern.
+        *(
+            (name, os.fsdecode(value))
+            for name in _RUNTIME_URL_VARS
+            for value in (b"\x80", b"\xc3", b"\xff", b"\x80maps.example.com")
+        ),
+        *(
+            (name, value)
+            for name in _RUNTIME_URL_VARS
+            for value in (
+                'https://ops:pw-canary@maps.example.com/"',
+                "https://ops:p#ss@host",
+            )
+        ),
+        ("PUBLIC_APP_URL", "/api"),
+        ("PUBLIC_APP_URL", "/"),
+    ],
+)
+def test_frontend_runtime_config_refuses_a_url_outside_the_allowlist(
+    tmp_path, name, value
+):
+    result, runtime = _render_runtime_config(tmp_path / "value", {name: value})
+    other, _ = _render_runtime_config(
+        tmp_path / "other", {name: "https://maps.example.com/<other>"}
+    )
+
+    assert result.returncode != 0
+    shapes = "an http:// or https:// URL"
+    if name != "PUBLIC_APP_URL":
+        shapes += " or a path such as /api"
+    listed = ": / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; ="
+    assert sorted(listed.split()) == sorted(_ACCEPTED_URL_PUNCTUATION)
+    path_only = (
+        f", and {_PATH_ONLY_URL_PUNCTUATION} only in an "
+        f"{' or '.join(_BASE_URL_VARS)} path"
+    )
+    assert result.stderr == (
+        f"ERROR: {name} must be {shapes}, using only letters, digits and "
+        f"{listed}{path_only}\n"
+    )
+    # A refused value can hold a credential, so the output never depends on it.
+    assert (result.stdout, result.stderr) == (other.stdout, other.stderr)
+    assert "pw-canary" not in result.stdout + result.stderr
+    assert "p#ss" not in result.stdout + result.stderr
+    assert not (runtime / "env-config.js").exists()
+    index = runtime / "index.html"
+    assert not index.exists() or index.read_text() == FRONTEND_INDEX.read_text()
+
+
+def test_frontend_url_sub_delimiters_are_exactly_the_accepted_ones():
+    """busybox ash, the image's sh, matches a backslash that ``_sub`` puts in
+    the bracket expression, where dash reads it as an escape, so the dash
+    properties above cannot see one there."""
+    line = next(
+        (
+            line.strip()
+            for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+            if line.strip().startswith("_sub=")
+        ),
+        None,
+    )
+    assert line is not None, "frontend/docker-entrypoint.sh no longer sets _sub"
+    result = subprocess.run(
+        ["sh", "-c", f'{line}\nprintf %s "$_sub"'],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert sorted(result.stdout) == sorted(
+        set(_ACCEPTED_URL_PUNCTUATION) - set(":/.-_~%@[]")
+    )
+    # _amp, which the path branch sets, joins _sub in the same bracket.
+    amp = [
+        line.strip()
+        for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+        if line.strip().startswith("_amp=") and line.strip() != '_amp=""'
+    ]
+    assert len(amp) == 1, "frontend/docker-entrypoint.sh no longer sets _amp once"
+    result = subprocess.run(
+        ["sh", "-c", f'{amp[0]}\nprintf %s "$_amp"'],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert result.stdout == _PATH_ONLY_URL_PUNCTUATION
+    arm = next(
+        (
+            line.strip()
+            for line in FRONTEND_ENTRYPOINT.read_text().splitlines()
+            if "${_sub}" in line and line.strip().startswith("*[!]")
+        ),
+        None,
+    )
+    assert arm is not None, "no case arm in frontend/docker-entrypoint.sh expands _sub"
+    assert not re.search(r"""["']\$\{\w+\}|\$\{\w+\}["']""", arm), (
+        f"{arm!r} quotes a variable; quoted inside the bracket, busybox ash "
+        "also matches a backslash, so expand it unquoted"
+    )
+
+
+def test_frontend_runtime_url_accepts_an_empty_value_by_a_test_not_a_pattern():
+    """busybox ash, the image's sh, matches an empty ``""`` case pattern
+    against any value that starts with invalid UTF-8, where dash does not, so
+    the dash properties above cannot see what such an arm does to that value
+    in the image's shell. Whatever the arm runs, no ``case`` on ``$_value`` may
+    have an empty pattern; ``[ -z ]`` tests for emptiness instead.
+
+    bash parses the function and prints it back, so comments, continuations and
+    quoting are bash's own reading."""
+    function = re.search(
+        r"^runtime_url\(\) \{\n(.*?)^\}$",
+        FRONTEND_ENTRYPOINT.read_text(),
+        re.MULTILINE | re.DOTALL,
+    )
+    assert function, "frontend/docker-entrypoint.sh no longer defines runtime_url"
+    printed = subprocess.run(
+        [
+            "bash",
+            "--norc",
+            "--noprofile",
+            "-c",
+            f"{function[0]}\ndeclare -f runtime_url",
+        ],
+        env={"PATH": os.environ["PATH"]},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert printed.returncode == 0, f"bash cannot parse runtime_url: {printed.stderr}"
+
+    # bash prints every pattern list and terminator on a line of its own, and
+    # ends a case header's line with "in ".
+    open_cases, value_patterns, at_pattern = [], [], False
+    for line in map(str.lstrip, printed.stdout.splitlines()):
+        header = re.match(r".*\bcase (.+) in $", line)
+        if re.match(r"esac\b", line):
+            assert open_cases, f"esac without a case in:\n{printed.stdout}"
+            open_cases.pop()
+        elif at_pattern:
+            assert open_cases and line.endswith(")"), f"not a pattern: {line!r}"
+            if open_cases[-1] in ("$_value", '"$_value"', "${_value}", '"${_value}"'):
+                value_patterns.append(line)
+        if header:
+            open_cases.append(header[1])
+        at_pattern = header or line in (";;", ";&", ";;&")
+    assert not open_cases, f"case without an esac in:\n{printed.stdout}"
+    assert value_patterns, "runtime_url has no case on $_value"
+    try:
+        empty_arms = [line for line in value_patterns if "" in shlex.split(line[:-1])]
+    except ValueError as error:
+        pytest.fail(f"cannot read a pattern on $_value: {error} in:\n{printed.stdout}")
+
+    assert empty_arms == [], (
+        f"{empty_arms!r} has an empty case pattern on $_value, which busybox ash "
+        "matches against a value that starts with invalid UTF-8; test for an "
+        "empty value with [ -z ] instead"
+    )
 
 
 def test_frontend_image_healthcheck_uses_ipv4_loopback():

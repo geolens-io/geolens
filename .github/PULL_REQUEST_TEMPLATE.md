@@ -39,4 +39,5 @@ Use every applicable row in the [verification matrix](https://github.com/geolens
 
 - [ ] New user-facing strings are in all five locales (en, es, fr, de, zh)
 - [ ] No secrets or credentials in the diff
+- [ ] Third-party code, files and services are named in the Summary with their source and license, or there are none
 - [ ] Release/docs deploys: ran `make deployed-surface-check` after the marketing/docs deploy and recorded the result in Testing

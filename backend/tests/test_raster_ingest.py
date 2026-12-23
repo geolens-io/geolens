@@ -17,6 +17,7 @@ from rasterio.crs import CRS
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
 
+from tests.session_doubles import mock_async_session
 
 # ---------------------------------------------------------------------------
 # Helpers: create synthetic GeoTIFFs
@@ -500,11 +501,7 @@ class TestRasterDeleteCascadeRemovesStorage:
 
         mock_dataset = _MockDataset(dataset_id, "My Raster", "raster_dataset")
 
-        session = mock.AsyncMock()
-        # AsyncSession.add is synchronous; an AsyncMock would turn
-        # delete_dataset's retired-name write (GH-1443) into an
-        # un-awaited coroutine that records nothing.
-        session.add = mock.MagicMock()
+        session = mock_async_session()
 
         execute_calls: list[str] = []
         _default_result = mock.MagicMock()
@@ -567,11 +564,7 @@ class TestRasterDeleteCascadeRemovesStorage:
         )
 
         mock_dataset = _MockDataset(dataset_id, "My Raster", "raster_dataset")
-        session = mock.AsyncMock()
-        # AsyncSession.add is synchronous; an AsyncMock would turn
-        # delete_dataset's retired-name write (GH-1443) into an
-        # un-awaited coroutine that records nothing.
-        session.add = mock.MagicMock()
+        session = mock_async_session()
         # VRT reference guard: session.execute().all() must return empty list
         _refs_result = mock.MagicMock()
         _refs_result.all.return_value = []
@@ -622,11 +615,7 @@ class TestRasterDeleteCascadeRemovesStorage:
         mock_dataset = _MockDataset(
             dataset_id, "My Vector", "vector_dataset", source_format="geojson"
         )
-        session = mock.AsyncMock()
-        # AsyncSession.add is synchronous; an AsyncMock would turn
-        # delete_dataset's retired-name write (GH-1443) into an
-        # un-awaited coroutine that records nothing.
-        session.add = mock.MagicMock()
+        session = mock_async_session()
         executed_sqls: list[str] = []
 
         async def _capture_execute(stmt, *args, **kwargs):

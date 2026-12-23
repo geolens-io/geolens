@@ -19,6 +19,7 @@ import uuid
 import numpy as np
 import pytest
 import rasterio
+import rasterio.shutil
 import structlog
 from rasterio.crs import CRS
 from rasterio.transform import from_bounds
@@ -445,3 +446,23 @@ class TestTheChildAnswersAsTheInProcessReadDid:
 
         assert exc_info.value.kind == "open"
         assert path.name not in str(exc_info.value)
+
+
+class TestTheChildSkipsDriversThePipelineNeverReads:
+    @pytest.mark.parametrize("driver,suffix", [("netCDF", "nc"), ("GRIB", "grb2")])
+    def test_a_readable_file_in_a_skipped_format_is_not_opened(
+        self, tmp_path, driver, suffix
+    ) -> None:
+        if driver not in rasterio.drivers.raster_driver_extensions().values():
+            pytest.skip(f"this GDAL has no {driver} driver")
+        source = _geotiff(tmp_path / "source.tif", epsg=4326, bounds=_FIXTURES[0][2])
+        path = str(tmp_path / f"probe.{suffix}")
+        rasterio.shutil.copy(source, path, driver=driver)
+        with rasterio.open(path) as src:
+            assert src.driver == driver
+
+        with pytest.raises(probe.RasterProbeError) as exc_info:
+            probe.read_raster_metadata(path)
+
+        assert exc_info.value.kind == "open"
+        assert probe.read_raster_metadata(source)["width"] == 64

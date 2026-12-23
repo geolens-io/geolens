@@ -83,7 +83,9 @@
     "noKeywords": "No keywords available",
     "clearKeywords": "Clear all",
     "keywordsCount": "Keywords ({{count, number}})",
-    "sheetDescription": "Refine results without leaving the search page."
+    "sheetDescription": "Refine results without leaving the search page.",
+    "needsAttention": "Needs attention",
+    "needsAttentionHint": "Datasets you can edit whose source is missing, unreachable or overdue, or whose latest refresh failed or was blocked."
   },
   "collection": {
     "datasetCount_one": "{{count, number}} dataset",
@@ -233,5 +235,17 @@
     "details": "Details",
     "updated": "Updated",
     "collections": "Collections"
+  },
+  "attention": {
+    "label": "Needs attention",
+    "reasons": {
+      "source_missing": "Source missing",
+      "source_inaccessible": "Source inaccessible",
+      "source_overdue": "Refresh overdue",
+      "refresh_failed": "Latest refresh failed",
+      "refresh_blocked": "Latest refresh blocked"
+    },
+    "openSource": "Review source",
+    "openSourceFor": "Review source of {{title}}"
   }
 }

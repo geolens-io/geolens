@@ -8,8 +8,10 @@ from ``app.modules.*``. ``AuditEvent`` is forward-referenced via
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
@@ -53,6 +55,11 @@ class AuditSink(Protocol):
 
     A SIEM streamer does not change the bounded CSV and JSON export
     provided by Core.
+
+    Feature edit events carry dataset content in
+    ``details["property_values"]``, which only the dataset's owner and
+    administrators may read. A sink that forwards events anywhere else passes
+    the details through ``app.platform.audit.without_property_values`` first.
 
     Enterprise overlays subscribe by appending instances to
     ``_extensions["audit_sinks"]`` in ``register_extensions(registry)`` via
@@ -673,3 +680,168 @@ class QuotaReservationProvider(Protocol):
         dimension: QuotaDimension,
         delta: int,
     ) -> bool: ...
+
+
+TransferKind = Literal["export", "import"]
+TransferPhase = Literal["request", "start", "download"]
+
+_REFUSAL_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_REFUSAL_MESSAGE_MAX = 500
+
+
+@dataclass(frozen=True, kw_only=True)
+class LastWorkspaceExport:
+    """When this workspace's latest other export started and how it ended.
+
+    ``failed_at`` is also set for one that was cancelled. Both ``finished_at``
+    and ``failed_at`` are None while it is still running.
+    """
+
+    started_at: datetime
+    finished_at: datetime | None = None
+    failed_at: datetime | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkspaceTransferRequest:
+    """One stage of a workspace export or import, as a policy sees it.
+
+    There are five stages: ``export.request``, ``export.start``,
+    ``export.download``, ``import.request`` and ``import.start``. A later
+    release may add fields that have defaults.
+
+    - ``transfer_id`` is the ``id`` of the transfer's row, in
+      ``catalog.workspace_exports`` for an export and
+      ``catalog.workspace_imports`` for an import. It is set from the first
+      stage and stays the same for the whole transfer. A resumed import keeps
+      it. Another export, or a second import of the same package, has another
+      one.
+    - ``requester_id`` is the administrator who asked for the export or opened
+      the import. It is the same at every stage, because nobody else may
+      download the export, or accept, start or resume the import. ``roles``
+      are the role names they hold now, such as ``admin``.
+    - ``api_key_id`` is the key that authenticated this request, or None for a
+      signed-in session. At ``start`` it is the key that asked for the transfer.
+    - ``selection`` holds the ids of the datasets, maps and stories chosen for
+      an export. None means the whole workspace, and is always the value for an
+      import.
+    - ``datasets``, ``maps``, ``stories``, ``files`` and ``estimated_bytes``
+      describe the whole transfer at every stage, ``export.download``
+      included. They are estimates, so ``start`` can differ from ``request``.
+    - ``owned_by_others`` counts the datasets, maps and stories whose owner is
+      someone other than the requester; for an import, the owner chosen for
+      the copy. ``private_to_others`` counts those of them that are private;
+      for an import, that were private on the source server.
+    - ``last_export`` is the latest export of this workspace that started, by
+      anyone, other than this transfer. An import has it too. A refused export
+      never started. None when there was none.
+    """
+
+    kind: TransferKind
+    phase: TransferPhase
+    transfer_id: UUID
+    requester_id: UUID
+    roles: frozenset[str]
+    api_key_id: UUID | None
+    selection: tuple[UUID, ...] | None
+    datasets: int
+    maps: int
+    stories: int
+    files: int
+    estimated_bytes: int
+    owned_by_others: int
+    private_to_others: int
+    last_export: LastWorkspaceExport | None
+
+    def __post_init__(self) -> None:
+        if self.kind == "import" and self.phase == "download":
+            raise ValueError("an import has no download stage")
+
+    @property
+    def stage(self) -> str:
+        """The stage's name, such as ``export.request``."""
+        return f"{self.kind}.{self.phase}"
+
+
+@dataclass(frozen=True)
+class WorkspaceTransferRefusal:
+    """Why a policy refused a stage. The administrator sees all of it.
+
+    ``code`` is for scripts and stays the same between releases: a lowercase
+    letter, then up to 63 lowercase letters, digits or underscores. Core uses
+    ``approval_unavailable`` itself, for a policy that failed. ``message`` is
+    plain text of 1 to 500 characters and is shown as written. ``retry_at``,
+    which needs a time zone, says when asking again could succeed.
+    """
+
+    code: str
+    message: str
+    retry_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not _REFUSAL_CODE_RE.fullmatch(self.code):
+            raise ValueError("a refusal code is lowercase letters, digits and _")
+        if not 1 <= len(self.message) <= _REFUSAL_MESSAGE_MAX:
+            raise ValueError("a refusal message has 1 to 500 characters")
+        if self.retry_at is not None and self.retry_at.utcoffset() is None:
+            raise ValueError("retry_at needs a time zone")
+
+
+@runtime_checkable
+class WorkspaceTransferPolicy(Protocol):
+    """Optional rule that can refuse a workspace export or import.
+
+    Register one instance, not the class, as
+    ``registry["workspace_transfer_policy"]`` in ``register_extensions``. It is
+    a single slot with no default. With none registered, an administrator's
+    transfer goes ahead. A policy can only refuse: the requester already holds
+    the ``transfer_workspace`` capability, and nothing here can grant it.
+
+    ``review`` returns None to allow the stage, or a refusal. Core asks:
+
+    - ``export.request`` once, before the export is queued;
+    - ``export.start`` once, in the worker, before any data is read;
+    - ``export.download`` for every file request, before its first byte, range
+      requests and retries included;
+    - ``import.request`` each time a plan is accepted, before any data file is
+      uploaded;
+    - ``import.start`` each time the import runs, so again after a resume,
+      before anything is written to the catalog.
+
+    A dry run, a status request, a cancel and a discard don't ask. The same
+    stage of one transfer can therefore be asked more than once, and a policy
+    that records ``transfer_id`` must accept finding it already recorded.
+
+    ``db`` is a writable READ COMMITTED session in an open transaction, at
+    every stage. The transfer's own row is already in it, so a foreign key to
+    ``catalog.workspace_exports`` or ``catalog.workspace_imports`` holds. Core
+    keeps both rows, except an export's when ``export.request`` is refused. A
+    policy may read, write, flush and use savepoints. It must not commit, roll
+    back or close the session: core commits. When the policy allows, its
+    writes commit together with the transfer's change and audit record. When
+    it refuses, they are rolled back, and core records the refusal afterwards.
+    Anything written through another session is outside this and stays, and so
+    does anything a policy commits itself although it must not.
+
+    Core refuses the stage with ``approval_unavailable``, and drops the
+    session's connection, when ``review`` raises, takes longer than 10
+    seconds, returns anything else, leaves a failed statement behind, or ends
+    the transaction. A policy that blocks the event loop can't be timed out, so
+    do slow work with ``await``.
+
+    Finish with ``db`` before answering: a task still using it afterwards can
+    end the transaction after core has checked it, and the transfer's row
+    with it. Don't catch ``asyncio.CancelledError`` and carry on, because the
+    timeout cancels only once and the request then waits for as long as the
+    policy runs. Don't use a plain ``SET`` or a session advisory lock: after an
+    allowed stage both stay on the pooled connection for the next request,
+    and ``SET LOCAL`` applies to the caller's commit. A deferred constraint
+    the policy breaks fails at core's commit, not as ``approval_unavailable``.
+
+    An approval withdrawn during a download stops the next file request. The
+    file already being sent finishes.
+    """
+
+    async def review(
+        self, db: AsyncSession, request: WorkspaceTransferRequest
+    ) -> WorkspaceTransferRefusal | None: ...

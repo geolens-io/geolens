@@ -59,6 +59,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.datasetKeyLimit',
   'Value labels for this dataset are over the 1 MB limit.':
     'errors.valueLabelsTooLarge',
+  'Timestamp units apply only to integer columns with the temporal role.':
+    'errors.epochUnitsNeedTemporalInteger',
   'Access denied': 'errors.accessDenied',
   'Could not validate credentials': 'errors.couldNotValidateCredentials',
   'Inactive user': 'errors.inactiveUser',
@@ -512,7 +514,7 @@ function fieldFromLocation(location: unknown): string | undefined {
     .filter((part): part is string | number =>
       typeof part === 'string' || typeof part === 'number',
     )
-    .filter((part) => !['body', 'query', 'path', 'header'].includes(String(part)));
+    .filter((part) => !['body', 'query', 'path', 'header', 'cookie'].includes(String(part)));
   if (parts.length === 0) return undefined;
   // Preserve schema identifiers verbatim; they are useful context and are not
   // backend prose. Translating an identifier would make it harder to find the
@@ -573,6 +575,35 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
     return { key: 'errors.validationUrlSchemeInvalid', values: { field } };
   }
   return { key: 'errors.validationInvalidField', values: { field } };
+}
+
+/**
+ * Inline messages for a problem document's field `errors`. `labels` maps a
+ * form's field paths (the `loc` after its request part, such as `username` or
+ * `settings.llm_model`) to their visible labels, which name the field in the
+ * message. `unmatched` is true when an entry names no listed field, so the
+ * form still needs its summary message.
+ */
+export function describeFieldErrors(
+  entries: unknown,
+  labels: Record<string, string>,
+): { fields: Record<string, string>; unmatched: boolean } {
+  const fields: Record<string, string> = {};
+  let unmatched = false;
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const field = fieldFromLocation((entry as { loc?: unknown } | null)?.loc);
+    const descriptor = validationDescriptor(entry);
+    if (!field || !descriptor || !Object.hasOwn(labels, field)) {
+      unmatched = true;
+      continue;
+    }
+    fields[field] ??= i18n.t(descriptor.key, {
+      ns: 'common',
+      ...(descriptor.values ?? {}),
+      field: labels[field],
+    }) as string;
+  }
+  return { fields, unmatched };
 }
 
 /**

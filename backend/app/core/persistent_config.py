@@ -618,6 +618,18 @@ RESTRICT_PUBLIC_VISIBILITY = PersistentConfig[bool](
     fenced=True,
 )
 
+# How feature popups load images and videos from other sites: "auto" asks first
+# on public share links, embeds and for signed-out viewers, "ask" always asks,
+# "always" loads at once. Read by anonymous viewers through /settings/feature-flags/.
+POPUP_MEDIA_LOADING = PersistentConfig[str](
+    key="popup_media_loading",
+    type_=str,
+    env_default="auto",
+    tab="general",
+    label="Popup Media Loading",
+    fenced=False,
+)
+
 # Landing-first flag, default OFF. When ON, the frontend root
 # guard redirects unauthenticated visitors from "/" to "/login" unless
 # they've set the gl-guest-browse sessionStorage escape hatch.

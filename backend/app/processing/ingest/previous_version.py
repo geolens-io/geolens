@@ -1,6 +1,6 @@
 """The checks and catalog stamp around a dataset's kept previous versions.
 
-The swap in ``tasks_common.install_candidate_table`` calls the checks before
+The swap in ``tasks_reupload_install.install_candidate_table`` calls the checks before
 it renames anything; the replacement and restore writes call the stamp.
 """
 
@@ -386,10 +386,19 @@ async def stamp_kept_versions(
     """
     schema = _current_tenant_schema()
     name = previous_version_table(dataset.table_name, dataset.id, version_number)
-    size = await session.scalar(
-        text("SELECT pg_total_relation_size(to_regclass(:kept))"),
-        {"kept": _qtable(name, schema=schema)},
-    )
+    # Resolve the physical schema under the tenant role. The catalog update
+    # must run as the session login, so it matches that namespace by OID.
+    schema_oid, size = (
+        await session.execute(
+            text(
+                "SELECT n.oid, pg_total_relation_size(c.oid) "
+                "FROM pg_namespace n LEFT JOIN pg_class c "
+                "ON c.relnamespace = n.oid AND c.relname = :name "
+                "WHERE n.nspname = :schema"
+            ),
+            {"schema": schema, "name": name},
+        )
+    ).one()
     if size is not None:
         await session.execute(
             text(
@@ -405,7 +414,9 @@ async def stamp_kept_versions(
                 "number": version_number,
             },
         )
-    await session.execute(_FORGET_MISSING, {"dataset_id": dataset.id, "schema": schema})
+    await session.execute(
+        _FORGET_MISSING, {"dataset_id": dataset.id, "schema_oid": schema_oid}
+    )
 
 
 _FORGET_MISSING = text(
@@ -416,8 +427,7 @@ _FORGET_MISSING = text(
       AND (
         NOT EXISTS (
             SELECT 1 FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = :schema AND c.relname = v.kept_table
+            WHERE c.relnamespace = :schema_oid AND c.relname = v.kept_table
         )
         OR EXISTS (
             SELECT 1 FROM catalog.datasets o WHERE o.table_name = v.kept_table

@@ -12,11 +12,13 @@ from __future__ import annotations
 import getpass
 import json
 import math
+from collections.abc import Sequence
 from contextlib import redirect_stderr
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, Optional
+from urllib.parse import urlsplit
 
 import typer
 from keyring.errors import KeyringError
@@ -40,6 +42,7 @@ from . import publish as _publish
 from . import refresh as _refresh
 from . import replace as _replace
 from . import scan as _scan
+from . import workspace_export as _workspace_export
 from ._sdk_helpers import (
     EXIT_AUTH,
     EXIT_BLOCKED,
@@ -47,10 +50,13 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    ClientConfigurationError,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
     make_client,
+    reset_error_output,
+    set_error_output,
     unwrap,
 )
 
@@ -67,6 +73,7 @@ admin_app = typer.Typer(no_args_is_help=True, help="Administration commands")
 app.add_typer(admin_app, name="admin")
 admin_users_app = typer.Typer(no_args_is_help=True, help="GeoLens user commands")
 admin_app.add_typer(admin_users_app, name="users")
+app.add_typer(_workspace_export.app, name="workspace")
 
 
 @dataclass
@@ -79,6 +86,12 @@ class AppState:
 
     output: _output.Formatter
     config: _config.AppConfig
+    # Set when config.toml exists but cannot be parsed. The error is
+    # deferred: commands that never need the stored default (offline
+    # `schema`, `logout` with an instance override) still run, and the
+    # diagnostic surfaces only where the default is needed or the file
+    # would be overwritten (see active_instance() and login()).
+    config_error: Optional[_config.ConfigFileCorrupt] = None
     instance_override: Optional[str] = None
     json_mode: bool = False
     verbose: bool = False
@@ -92,17 +105,82 @@ class AppState:
         trailing-slash or missing-/api variant resolves to the identical
         stored credential key. config.instance is already canonical (login
         normalized it before storing) so it is returned as-is.
+
+        A URL with embedded credentials is refused rather than used: httpx
+        would send its userinfo as Basic auth instead of the stored
+        credential, and output would echo the password.
         """
         raw = self.instance_override or _config.get_instance_from_env()
         if raw:
             try:
                 return _config.normalize_instance_url(raw)
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
+                self.output.error(str(exc))
+                raise typer.Exit(EXIT_USAGE) from exc
             except ValueError:
                 # Malformed override (e.g. bad scheme): pass it through verbatim
                 # so downstream login/sdk surface the original error instead of
                 # this resolver swallowing it.
                 return raw
+        if self.config_error is not None:
+            exc = self.config_error
+            self.output.error(
+                f"{exc.problem}. Fix or move the file, then try again."
+            )
+            raise typer.Exit(EXIT_GENERIC) from exc
+        if self.config.instance is not None:
+            try:
+                _config.normalize_instance_url(self.config.instance)
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
+                self.output.error(
+                    f"{exc} Run `geolens logout` to remove the saved profile, "
+                    "then `geolens login` with a clean URL."
+                )
+                raise typer.Exit(EXIT_USAGE) from exc
+            except ValueError:
+                # Other malformed stored values keep the old pass-through.
+                pass
         return self.config.instance
+
+    def logout_instance(self) -> tuple[Optional[str], bool]:
+        """Return the instance to clear and whether its URL embeds credentials.
+
+        active_instance() refuses embedded credentials because httpx would
+        send them as Basic auth. Logout still has to clear such a saved
+        profile locally, so it resolves the same credential key without that
+        refusal and tells the caller to skip the server revoke.
+        """
+        raw = self.instance_override or _config.get_instance_from_env()
+        if raw:
+            embedded = _config.instance_url_has_credentials(raw)
+            try:
+                return (
+                    _config.normalize_instance_url(raw, allow_credentials=embedded),
+                    embedded,
+                )
+            except ValueError:
+                return _config.legacy_logout_instance_url(raw), True
+        if self.config_error is not None:
+            exc = self.config_error
+            self.output.error(
+                f"{exc.problem}. Fix or move the file, then try again."
+            )
+            raise typer.Exit(EXIT_GENERIC) from exc
+        stored = self.config.instance
+        if not stored:
+            return stored, False
+        embedded = _config.instance_url_has_credentials(stored)
+        try:
+            _config.normalize_instance_url(stored, allow_credentials=True)
+        except ValueError:
+            return stored, True
+        return stored, embedded
 
     def sdk(self):
         """Lazy-construct an authenticated SDK client for the active instance.
@@ -148,15 +226,82 @@ class AppState:
             )
             raise typer.Exit(EXIT_AUTH) from exc
 
-        if resolved.kind == "bearer":
-            return make_client(
-                instance, bearer_token=resolved.value, provenance=resolved.provenance
+        if resolved.value is not None:
+            problem = _credential_format_problem(resolved.value)
+            if problem is not None:
+                self.output.error(_stored_credential_error(resolved, problem))
+                raise typer.Exit(EXIT_USAGE) from None
+
+        try:
+            if resolved.kind == "bearer":
+                return make_client(
+                    instance,
+                    bearer_token=resolved.value,
+                    provenance=resolved.provenance,
+                )
+            if resolved.kind == "api_key":
+                return make_client(
+                    instance, api_key=resolved.value, provenance=resolved.provenance
+                )
+            return make_client(instance)
+        except ClientConfigurationError as exc:
+            self.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from None
+
+
+def _credential_format_problem(value: object) -> Optional[str]:
+    """Return why a credential cannot be sent as an HTTP header, if it cannot."""
+    # A hand-edited credentials.toml can hold a number or another TOML type.
+    if not isinstance(value, str):
+        return "non_string"
+    if value != value.strip():
+        return "whitespace"
+    try:
+        value.encode("ascii")
+    except UnicodeEncodeError:
+        return "non_ascii"
+    return None
+
+
+def _supplied_credential_error(option: str, problem: str) -> str:
+    label = "API key" if option == "--api-key" else "token"
+    if problem == "whitespace":
+        return (
+            f"{option} must not start or end with whitespace. "
+            f"Pass the {label} without surrounding spaces."
+        )
+    return (
+        f"{option} must use only ASCII characters. "
+        f"Pass a {label} that can be sent in an HTTP header."
+    )
+
+
+def _stored_credential_error(resolved: _auth.ResolvedCredential, problem: str) -> str:
+    if resolved.provenance == "env":
+        if problem == "whitespace":
+            return (
+                "GEOLENS_TOKEN starts or ends with whitespace. Set GEOLENS_TOKEN "
+                "to a value without surrounding whitespace or unset it to use the "
+                "stored login."
             )
-        if resolved.kind == "api_key":
-            return make_client(
-                instance, api_key=resolved.value, provenance=resolved.provenance
-            )
-        return make_client(instance)
+        return (
+            "GEOLENS_TOKEN contains characters that cannot be sent in an HTTP "
+            "header. Set GEOLENS_TOKEN to an ASCII value or unset it to use the "
+            "stored login."
+        )
+    label = "API key" if resolved.kind == "api_key" else "bearer token"
+    if problem == "non_string":
+        return f"The stored {label} must be a string. Run `geolens login` again."
+    if problem == "whitespace":
+        return (
+            f"The stored {label} starts or ends with whitespace. Run "
+            "`geolens login` again with a value without surrounding spaces."
+        )
+    return (
+        f"The stored {label} contains characters that cannot be sent in an HTTP "
+        "header. Run `geolens login` again with a value that uses only ASCII "
+        "characters."
+    )
 
 
 def _version_callback(value: bool) -> None:
@@ -201,10 +346,26 @@ def root(
 ) -> None:
     """GeoLens CLI."""
     fmt = _output.Formatter(json_mode=json_, quiet=quiet, verbose=verbose)
-    cfg = _config.load_config()
+    # SDK helpers report through this formatter (see _sdk_helpers), so
+    # their errors get the same --json object and masking as every other
+    # command error. Reset on close so a later invocation in the same
+    # process never inherits this command's formatter.
+    token = set_error_output(fmt)
+    ctx.call_on_close(lambda: reset_error_output(token))
+    # A malformed config.toml must not block commands that do not need
+    # the stored default, so keep the parse error on the state instead
+    # of failing here; active_instance() and login() surface it where
+    # the default is needed or the file would be overwritten.
+    config_error = None
+    try:
+        cfg = _config.load_config()
+    except _config.ConfigFileCorrupt as exc:
+        cfg = _config.AppConfig()
+        config_error = exc
     ctx.obj = AppState(
         output=fmt,
         config=cfg,
+        config_error=config_error,
         instance_override=instance,
         json_mode=json_,
         verbose=verbose,
@@ -428,23 +589,51 @@ def _fail_manifest_apply(
     failed: list[Any],
     *,
     printed: bool = False,
+    kept: Sequence[Any] = (),
 ) -> None:
     """Report a failure before any entry ran, as one JSON payload or an error line.
 
-    ``printed`` means the message is already on stderr.
+    ``printed`` means the message is already on stderr. ``kept`` lists uploads
+    left in place because the server may be using them.
     """
     if state.json_mode:
         state.output.json(
             {
                 "cancelled_uploads": [str(job_id) for job_id in cancelled],
                 "error": message,
+                "kept_uploads": [str(job_id) for job_id in kept],
                 "ok": False,
                 "uncancelled_uploads": [str(job_id) for job_id in failed],
             }
         )
-    elif not printed:
-        state.output.error(message)
+    else:
+        _warn_kept_uploads(state, kept)
+        if not printed:
+            state.output.error(message)
     raise typer.Exit(exit_code)
+
+
+def _request_was_sent(exc: typer.Exit) -> bool:
+    """True unless the error proves the request never left: only a failed
+    connect does. Other request errors can come after it went out."""
+    import httpx
+
+    return isinstance(exc.__context__, httpx.RequestError) and not _connect_failed(exc)
+
+
+def _connect_failed(exc: typer.Exit) -> bool:
+    import httpx
+
+    return isinstance(exc.__context__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def _warn_kept_uploads(state: "AppState", kept: Sequence[Any]) -> None:
+    if kept and not state.json_mode:
+        state.output.warn(
+            "Kept upload(s) the server may still be using; check their "
+            "jobs in the GeoLens web app before cancelling them: "
+            + ", ".join(str(job_id) for job_id in kept)
+        )
 
 
 def _cancel_manifest_uploads(
@@ -638,6 +827,7 @@ def apply_manifest_command(
                 {
                     "error": str(exc),
                     "guidance": _manifest_apply.build_apply_timeout_message(exc),
+                    "kept_uploads": [str(job_id) for job_id in created_uploads],
                     "ok": False,
                     "path": str(path),
                     # The timeout in effect when this fired: the computed
@@ -652,6 +842,7 @@ def apply_manifest_command(
                 }
             )
         else:
+            _warn_kept_uploads(state, created_uploads)
             status = _manifest_apply.report_apply_timeout(
                 sdk.client, payload, exc, state.output
             )
@@ -661,14 +852,58 @@ def apply_manifest_command(
                 )
         raise typer.Exit(exc.exit_code)
     except _manifest_apply.ManifestApplyRequestError as exc:
-        # A server error may still have used the uploads; any other refusal
-        # did not.
-        cancelled, failed = [], []
-        if exc.exit_code != EXIT_SERVER:
+        # A server error may still have used the uploads, so they are kept
+        # and reported; any other refusal did not use them.
+        cancelled, failed, kept_here = [], [], []
+        if exc.exit_code == EXIT_SERVER:
+            kept_here = list(created_uploads)
+        else:
             cancelled, failed = _cancel_manifest_uploads(
                 state, sdk.client, list(created_uploads)
             )
-        _fail_manifest_apply(state, exc.message, exc.exit_code, cancelled, failed)
+        _fail_manifest_apply(
+            state, exc.message, exc.exit_code, cancelled, failed, kept=kept_here
+        )
+    except typer.Exit as exc:
+        if created_uploads and _request_was_sent(exc):
+            # The request may have reached the server.
+            _fail_manifest_apply(
+                state,
+                f"Network error: {type(exc.__context__).__name__}",
+                exc.exit_code,
+                [],
+                [],
+                printed=True,
+                kept=list(created_uploads),
+            )
+        if created_uploads and _connect_failed(exc):
+            # The server never saw the request, so the uploads are spare. One
+            # failed cancel ends the attempt: the host is likely still down.
+            cancelled: list[Any] = []
+            failed: list[Any] = []
+            exit_code = exc.exit_code
+            warning = "Could not cancel unused upload(s): "
+            try:
+                for index, job_id in enumerate(created_uploads):
+                    if not _manifest_upload.cancel_upload(client=sdk.client, job_id=job_id):
+                        failed = list(created_uploads[index:])
+                        break
+                    cancelled.append(job_id)
+            except KeyboardInterrupt:
+                failed = list(created_uploads[len(cancelled) :])
+                exit_code = 130
+                warning = "Unconfirmed upload cancellations: "
+            if failed and not state.json_mode:
+                state.output.warn(warning + ", ".join(str(job_id) for job_id in failed))
+            _fail_manifest_apply(
+                state,
+                f"Network error: {type(exc.__context__).__name__}",
+                exit_code,
+                cancelled,
+                failed,
+                printed=True,
+            )
+        raise
 
     active_client = sdk.client
     followup_failure = 0
@@ -724,12 +959,7 @@ def apply_manifest_command(
                     "Unconfirmed upload cancellations: "
                     + ", ".join(str(job_id) for job_id in uncancelled)
                 )
-        if kept and not state.json_mode:
-            state.output.warn(
-                "Kept upload(s) the server may still be using; check their "
-                "jobs in the GeoLens web app before cancelling them: "
-                + ", ".join(str(job_id) for job_id in kept)
-            )
+        _warn_kept_uploads(state, kept)
 
     report = _manifest_apply.apply_report_payload(path, response)
     if followup_failure:
@@ -808,6 +1038,59 @@ def _read_secret_from_stdin() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
+def _verify_credential(
+    output: _output.Formatter, instance: str, **credential: str
+) -> None:
+    """Exit non-zero unless ``/auth/me`` on ``instance`` accepts ``credential``.
+
+    ``credential`` is one ``make_client()`` keyword (``bearer_token=`` or
+    ``api_key=``). The check uses a client holding only that credential and
+    plain ``call_sdk()``: a refresh-retry would spend the stored login's
+    refresh token on a credential that may be about to be rejected.
+
+    An instance URL (a mistyped IP address, say), proxy setting or CA bundle
+    setting the HTTP client refuses is reported on ``output`` and exits
+    ``EXIT_USAGE`` without a request.
+
+    A reply GeoLens would not send (from a mistyped URL: an HTML page, JSON of
+    another shape, or a redirect to a location httpx cannot parse) is reported
+    on ``output`` and exits ``EXIT_NETWORK``, like any other undecodable reply.
+    Any other answer but success names only the credential type and the status,
+    never text from the reply, which can repeat the credential; it exits as
+    ``unwrap()`` would: ``EXIT_AUTH`` for 401 or 403, ``EXIT_SERVER`` for 5xx,
+    ``EXIT_GENERIC`` otherwise.
+    """
+    import httpx  # lazy — only for exception types
+    from geolens.api.auth import me_auth_me_get
+
+    fetch_me = me_auth_me_get.sync_detailed
+    try:
+        client = make_client(instance, **credential).client
+    except ClientConfigurationError as exc:
+        output.error(str(exc))
+        raise typer.Exit(EXIT_USAGE) from None
+    # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
+    try:
+        resp = call_sdk(fetch_me, client=client)
+    except (httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError):
+        # No URL in the message: its path or query can hold a credential.
+        output.error(
+            "Network error: the server did not answer the credential check like a "
+            "GeoLens server. Check the instance URL."
+        )
+        raise typer.Exit(EXIT_NETWORK) from None
+    status = int(resp.status_code)
+    if status == 200:
+        return
+    # Not unwrap(): it prints the server's detail and tells the user to run login.
+    kind = "bearer token" if "bearer_token" in credential else "API key"
+    if status in (401, 403):
+        output.error(f"The server rejected this {kind} ({status}).")
+        raise typer.Exit(EXIT_AUTH)
+    output.error(f"The server could not verify this {kind} ({status}).")
+    raise typer.Exit(EXIT_SERVER if 500 <= status <= 599 else EXIT_GENERIC)
+
+
 @app.command()
 def login(
     ctx: typer.Context,
@@ -836,6 +1119,18 @@ def login(
         bool,
         typer.Option("--no-keyring", help="Use credentials.toml instead of OS keyring"),
     ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify",
+            help=(
+                "Check a --token or --api-key credential with the server's /auth/me "
+                "before storing it. Without it the credential is stored without "
+                "contacting the server. A dataset-scoped API key can't call "
+                "/auth/me, so store it without --verify."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Log in to a GeoLens instance and store credentials.
 
@@ -845,6 +1140,16 @@ def login(
     which avoids the secret appearing in argv or shell history.
     """
     state: AppState = ctx.obj
+
+    # Login rewrites config.toml, so a malformed one stops it here,
+    # before any credential is stored, instead of being overwritten
+    # without naming the problem.
+    if state.config_error is not None:
+        exc = state.config_error
+        state.output.error(
+            f"{exc.problem}. Fix or move the file, then try again."
+        )
+        raise typer.Exit(EXIT_GENERIC) from exc
 
     try:
         instance = _config.normalize_instance_url(instance_url)
@@ -863,7 +1168,35 @@ def login(
     if api_key == "-":
         api_key = _read_secret_from_stdin()
 
+    # An explicitly passed but empty secret (``echo -n | ... --token -``,
+    # or ``--token ""``) must fail here: an empty string is falsy, so it
+    # used to fall through to the interactive username/password prompt.
+    if token is not None and not token.strip():
+        state.output.error("--token must not be empty")
+        raise typer.Exit(EXIT_USAGE)
+    if api_key is not None and not api_key.strip():
+        state.output.error("--api-key must not be empty")
+        raise typer.Exit(EXIT_USAGE)
+    if verify and (token or api_key):
+        if not urlsplit(instance).hostname:
+            # No URL in the message: its path or query can hold a credential.
+            state.output.error("Instance URL must include a host name")
+            raise typer.Exit(EXIT_USAGE)
+
+    if token is not None:
+        problem = _credential_format_problem(token)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--token", problem))
+            raise typer.Exit(EXIT_USAGE)
+    if api_key is not None:
+        problem = _credential_format_problem(api_key)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--api-key", problem))
+            raise typer.Exit(EXIT_USAGE)
+
     if api_key:
+        if verify:
+            _verify_credential(state.output, instance, api_key=api_key)
         # A stale JWT from an earlier login must not outrank the API key this
         # call stores, so replace_credentials() marks the key as the active kind and
         # evicts the other stored credential types for this instance.
@@ -900,6 +1233,8 @@ def login(
         return
 
     if token:
+        if verify:
+            _verify_credential(state.output, instance, bearer_token=token)
         try:
             backend = _auth.replace_credentials(
                 instance, "bearer", token, no_keyring=no_keyring
@@ -925,11 +1260,17 @@ def login(
     from geolens.api.auth import login_auth_login_post
     from geolens.models.body_login_auth_login_post import BodyLoginAuthLoginPost
 
+    # Build the client before prompting so unusable proxy or CA settings fail
+    # without consuming input, even when stdin is closed. make_client() bounds
+    # the request timeout, so `geolens login` cannot hang on a host that
+    # accepts a connection and then stalls.
+    try:
+        sdk = make_client(instance)
+    except ClientConfigurationError as exc:
+        state.output.error(str(exc))
+        raise typer.Exit(EXIT_USAGE) from None
     username = typer.prompt("Username")
     password = getpass.getpass("Password: ")
-    # make_client() bounds the request timeout, so `geolens login` cannot hang on
-    # a host that accepts a connection and then stalls.
-    sdk = make_client(instance)
     body = BodyLoginAuthLoginPost(username=username, password=password)
     resp = call_sdk(login_auth_login_post.sync_detailed, client=sdk.client, body=body)
     token_response = unwrap(resp, expected=200)
@@ -1016,11 +1357,23 @@ def _revoke_server_session(instance: str) -> bool:
 def logout(ctx: typer.Context) -> None:
     """Revoke the stored session on the server, then delete local credentials."""
     state: AppState = ctx.obj
-    instance = state.active_instance()
+    instance, embedded_credentials = state.logout_instance()
     if not instance:
         state.output.error("No active instance — nothing to log out from.")
         raise typer.Exit(2)
-    session_revoked = _revoke_server_session(instance)
+    label = (
+        _config.without_instance_credentials(instance)
+        if embedded_credentials
+        else instance
+    )
+    # A URL with embedded credentials is never sent to the server: httpx
+    # would turn its userinfo into Basic auth. Local logout still clears the
+    # saved profile without any network request. API-key profiles have no
+    # browser session to revoke, so clearing one still counts as revoked.
+    if embedded_credentials:
+        session_revoked = _auth.stored_api_key_profile(instance)
+    else:
+        session_revoked = _revoke_server_session(instance)
     try:
         _auth.delete_credentials(instance)
     except _auth.CredentialsFileCorrupt as exc:
@@ -1035,7 +1388,7 @@ def logout(ctx: typer.Context) -> None:
         raise typer.Exit(EXIT_GENERIC) from exc
     except _auth.KeyringCredentialUndeletable as exc:
         state.output.error(
-            f"Could not remove the stored credentials for {instance} from the "
+            f"Could not remove the stored credentials for {label} from the "
             "OS keyring, which may be locked or unavailable in this session, "
             "so they are still stored. Unlock the keyring, or run "
             "`geolens logout` where it is available, and try again."
@@ -1054,13 +1407,13 @@ def logout(ctx: typer.Context) -> None:
     if state.json_mode:
         state.output.json(
             {
-                "message": f"Logged out of {instance}",
+                "message": f"Logged out of {label}",
                 "ok": True,
                 "session_revoked": session_revoked,
             }
         )
         return
-    state.output.success(f"Logged out of {instance}")
+    state.output.success(f"Logged out of {label}")
     if not session_revoked:
         state.output.warn(
             "The server did not confirm the session ended, so it may still be "

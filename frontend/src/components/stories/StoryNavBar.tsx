@@ -55,7 +55,7 @@ export function StoryNavBar({ title, chapters, active, onSelect, collapsed }: St
       className={cn(
         collapsed
           ? 'min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4'
-          : 'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scroll-px-8',
+          : 'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 scroll-px-8 story-floating-scroll',
         !collapsed && fade.start && !fade.end && '[mask-image:linear-gradient(to_right,transparent,black_2rem)]',
         !collapsed && !fade.start && fade.end && '[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]',
         !collapsed && fade.start && fade.end && '[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]',

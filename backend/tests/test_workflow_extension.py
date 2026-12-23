@@ -34,6 +34,7 @@ def _bypass_dataset_access_check():
     too: both take real row locks the _FakeDB below does not model.
     """
     with (
+        patch("app.modules.catalog.datasets.api.router_data.invalidate_catalog_cache"),
         patch(
             "app.modules.catalog.datasets.api.router_data.check_dataset_write_access",
             side_effect=_noop_check_dataset_access,

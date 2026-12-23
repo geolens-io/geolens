@@ -333,9 +333,12 @@
     "jobFailureScheduledJobMissing": "The admitted refresh job no longer exists.",
     "jobFailureStaleNeverCommitted": "Stale: upload completed but never committed",
     "jobFailureStaleNeverQueued": "Stale: pending too long (never queued)",
+    "jobFailureTransferOrphaned": "The transfer's job ended without finishing it.",
+    "jobFailureTransferRefused": "The server's approval rule refused the workspace export.",
     "jobFailureUploadAbandoned": "Abandoned: upload was never completed",
     "jobFailureUserCancelled": "Cancelled by user",
     "jobFailureCredentialOverHttp": "This dataset's service uses plain HTTP, so its credential was not sent. Re-import it from the service's https:// address, or ask an administrator to allow its host.",
+    "jobFailureWorkspaceExportFailed": "The workspace export failed. The export's status says why.",
     "jobFailureWorkerLost": "Stale: the job ran too long without its worker reporting progress",
     "requestFailed": "The request could not be completed. Try again.",
     "badRequest": "The request could not be completed. Check your input.",
@@ -622,7 +625,8 @@
     "passwordChangeRequired": "Choose a new password before you continue.",
     "passwordChangeThrottled": "Too many wrong current passwords for this account. Wait a while, then try again.",
     "currentPasswordIncorrect": "The current password is incorrect.",
-    "passwordUnchanged": "Choose a new password that differs from the current one."
+    "passwordUnchanged": "Choose a new password that differs from the current one.",
+    "epochUnitsNeedTemporalInteger": "Timestamp units apply only to integer columns with the temporal role."
   },
   "settings": {
     "apiKeys": {

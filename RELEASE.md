@@ -75,13 +75,24 @@ the database and Valkey. Review TiTiler's High findings before release and
 resolve those that apply or record a maintainer's decision with an owner
 and review date.
 
-TiTiler 2.5.1 ships Wolfi `openssl-4.0-libssl` and `openssl-4.0-libcrypto`
-4.0.3-r8. [OpenSSL's advisories](https://openssl-library.org/news/vulnerabilities-4.0/)
-for CVE-2026-107494 and CVE-2026-124709 concern QUIC. The Compose service uses
-Uvicorn over HTTP and does not enable QUIC for GDAL reads. Both findings stay
-in the report. The release maintainer should recheck by 2026-12-21 or at the
-next TiTiler update, whichever comes first. Look for 4.0.4-r0 or later on both
-platforms and verify tile rendering before updating both Compose files.
+TiTiler 2.5.1 ships Wolfi glibc 2.44-r30 and OpenSSL 4.0.3-r8, which leaves
+four High findings in the report. The maintainer, Ian Shiland, accepts them
+for the Compose service as shipped.
+
+- CVE-2026-136270 (glibc) needs control of a setuid program's environment. The
+  image has no setuid programs and runs as `nonroot`. Compose drops all
+  capabilities and sets `no-new-privileges`.
+- CVE-2026-146838 (glibc) needs text converted to the CP1255 or CP1258
+  character set. The image has neither converter and only the `C.utf8` locale.
+- CVE-2026-107494 and CVE-2026-124709 (OpenSSL) [concern
+  QUIC](https://openssl-library.org/news/vulnerabilities-4.0/). The service
+  uses Uvicorn over HTTP and doesn't enable QUIC for GDAL reads.
+
+Review this by 2027-01-16, or sooner if TiTiler publishes a new image or the
+service's setup changes. The packages come from TiTiler's pinned base image, so
+only a release on a newer base clears them. Look for glibc 2.44-r34 and OpenSSL
+4.0.4-r0 or later on both platforms, and verify tile rendering before updating
+both Compose files.
 
 ## Cutting a release
 

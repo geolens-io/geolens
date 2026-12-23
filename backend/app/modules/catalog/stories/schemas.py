@@ -245,7 +245,9 @@ class _StoryFields(BaseModel):
     title: str
     summary: str | None
     visibility: StoredStoryVisibility
-    created_by: uuid.UUID | None
+    created_by: uuid.UUID | None = Field(
+        description="The creating account's id. Null for an anonymous caller."
+    )
     published_at: datetime | None = Field(
         description="When the story was last published; null if never."
     )

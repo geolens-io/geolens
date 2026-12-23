@@ -929,10 +929,34 @@ async def _reconcile_stale_regenerations(
     )
 
 
+async def _end_workspace_transfer(
+    session: AsyncSession, end: JobEnd
+) -> uuid.UUID | None:
+    from app.modules.workspace.settlement import settle_for_ended_job
+
+    return await settle_for_ended_job(session, end)
+
+
+async def _end_orphaned_workspace_transfers(
+    session: AsyncSession, now: datetime, job_ids: Sequence[uuid.UUID] | None
+) -> StalePassResult:
+    from app.modules.workspace.settlement import settle_orphaned_transfers
+
+    await settle_orphaned_transfers(session, now, job_ids=job_ids)
+    return StalePassResult()
+
+
 # One entry per owner of rows an ended job would strand. Each hook is a no-op
-# for a job its owner has no rows for.
+# for a job its owner has no rows for. A hook runs with its job row locked.
+# A stale pass locks no job row, reads job state without a lock, and runs after
+# the pass's job ends in the same transaction. So in the ledger's transactions
+# a job is always locked before an owner's row. Code that locks both has to
+# take them in that order, or it can deadlock with a job end or the sweep.
 _OWNERS: dict[str, LinkedOwner] = {
     "run": LinkedOwner(_end_refresh_run, _cancel_abandoned_runs),
     "backfill_trail": LinkedOwner(_close_backfill_trail),
     "vrt": LinkedOwner(_release_vrt_generation, _reconcile_stale_regenerations),
+    "workspace": LinkedOwner(
+        _end_workspace_transfer, _end_orphaned_workspace_transfers
+    ),
 }

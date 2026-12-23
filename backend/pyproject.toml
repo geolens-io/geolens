@@ -1,6 +1,6 @@
 [project]
 name = "geolens-backend"
-version = "1.37.0"
+version = "1.38.0"
 description = "PostGIS-native GIS data catalog"
 # Dockerfile pins the tested runtime; 3.13 is the compatibility floor.
 requires-python = ">=3.13"
@@ -47,11 +47,13 @@ dependencies = [
     # >=8 permits the patched Starlette dependency below.
     "prometheus-fastapi-instrumentator>=8.1.0",
     "authlib>=1.8.0",  # 1.8 runs AsyncOAuth2Client on httpx2, the transport the OAuth SSRF guard targets (also past CVE-2026-44681, fixed in 1.7.1)
+    # FastAPI parses form and file uploads with it.
     "python-multipart>=0.0.27",
     "httpx>=0.27",
     "httpx2>=2.13.1",
     "sse-starlette>=3.4.8",
     "sqlglot>=30.17.0",
+    # Starlette's SessionMiddleware, which holds the OAuth sign-in state, signs its cookie with it.
     "itsdangerous>=2.2.0",
     # Security: pin transitive deps to versions without known CVEs
     # cryptography 46.0.7 patches a buffer-overflow bug affecting

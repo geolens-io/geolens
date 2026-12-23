@@ -137,7 +137,7 @@ if [ -n "${PROMETHEUS_MULTIPROC_DIR:-}" ]; then
 fi
 
 if [ "$#" -eq 0 ]; then
-    set -- sh -c "uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000"
+    set -- sh -c "exec uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000"
 fi
 
 if [ "$(id -u)" -eq 0 ]; then

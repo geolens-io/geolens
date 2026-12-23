@@ -5,12 +5,13 @@ from urllib.parse import quote
 import httpx
 
 from ...client import AuthenticatedClient, Client
-from ...types import Response
+from ...types import Response, UNSET
 from ... import errors
 
 from ...models.attribute_metadata_response import AttributeMetadataResponse
 from ...models.attribute_metadata_update import AttributeMetadataUpdate
 from ...models.problem_detail import ProblemDetail
+from ...types import Unset
 from uuid import UUID
 
 
@@ -19,8 +20,20 @@ def _get_kwargs(
     attribute_id: UUID,
     *,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_expected_attribute_version: None | str | Unset
+    if isinstance(expected_attribute_version, Unset):
+        json_expected_attribute_version = UNSET
+    else:
+        json_expected_attribute_version = expected_attribute_version
+    params["expected_attribute_version"] = json_expected_attribute_version
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "patch",
@@ -28,6 +41,7 @@ def _get_kwargs(
             dataset_id=quote(str(dataset_id), safe=""),
             attribute_id=quote(str(attribute_id), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -114,6 +128,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> Response[AttributeMetadataResponse | ProblemDetail]:
     """Update an attribute
 
@@ -122,6 +137,9 @@ def sync_detailed(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
         body (AttributeMetadataUpdate):
 
     Raises:
@@ -136,6 +154,7 @@ def sync_detailed(
         dataset_id=dataset_id,
         attribute_id=attribute_id,
         body=body,
+        expected_attribute_version=expected_attribute_version,
     )
 
     response = client.get_httpx_client().request(
@@ -151,6 +170,7 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> AttributeMetadataResponse | ProblemDetail | None:
     """Update an attribute
 
@@ -159,6 +179,9 @@ def sync(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
         body (AttributeMetadataUpdate):
 
     Raises:
@@ -174,6 +197,7 @@ def sync(
         attribute_id=attribute_id,
         client=client,
         body=body,
+        expected_attribute_version=expected_attribute_version,
     ).parsed
 
 
@@ -183,6 +207,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> Response[AttributeMetadataResponse | ProblemDetail]:
     """Update an attribute
 
@@ -191,6 +216,9 @@ async def asyncio_detailed(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
         body (AttributeMetadataUpdate):
 
     Raises:
@@ -205,6 +233,7 @@ async def asyncio_detailed(
         dataset_id=dataset_id,
         attribute_id=attribute_id,
         body=body,
+        expected_attribute_version=expected_attribute_version,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -218,6 +247,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: AttributeMetadataUpdate,
+    expected_attribute_version: None | str | Unset = UNSET,
 ) -> AttributeMetadataResponse | ProblemDetail | None:
     """Update an attribute
 
@@ -226,6 +256,9 @@ async def asyncio(
     Args:
         dataset_id (UUID):
         attribute_id (UUID):
+        expected_attribute_version (None | str | Unset): The attribute_version from the last read
+            or save. A changed active field returns 409 with detail.code attribute_changed, and a
+            removed field returns 404. Omit to edit the field without checking its version.
         body (AttributeMetadataUpdate):
 
     Raises:
@@ -242,5 +275,6 @@ async def asyncio(
             attribute_id=attribute_id,
             client=client,
             body=body,
+            expected_attribute_version=expected_attribute_version,
         )
     ).parsed

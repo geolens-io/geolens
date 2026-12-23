@@ -24,7 +24,7 @@ class CollectionResponse:
         id (UUID):
         name (str):
         description (None | str):
-        created_by (None | UUID):
+        created_by (None | UUID): The creating account's id. Null for an anonymous caller.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         dataset_count (int):

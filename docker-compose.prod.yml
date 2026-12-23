@@ -134,8 +134,10 @@ x-app-runtime-env: &app-runtime-env
   TITILER_BASE_URL: "${TITILER_BASE_URL:-http://titiler:8000}"
   REMOTE_RASTER_RELAY_BASE_URL: "${REMOTE_RASTER_RELAY_BASE_URL:-http://api:8000}"
 
-# api, worker and migrate start as root, chown their volumes, then setpriv to
-# uid 1001; the added caps cover only that. titiler drops all caps and stays out.
+# api and worker start as root, chown their volumes, then setpriv to uid 1001.
+# The added caps cover only that, plus KILL so Docker's init, which stays root,
+# can pass a stop signal on. migrate runs as uid 1001 and only shares the list.
+# titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
@@ -145,6 +147,7 @@ x-hardened-base: &hardened-base
     - CHOWN
     - DAC_OVERRIDE
     - FOWNER
+    - KILL
     - SETGID
     - SETUID
   read_only: true
@@ -258,7 +261,7 @@ services:
     # OOM killer. It applies only with --workers >= 2: with one in-process worker,
     # hitting the limit exits the whole container.
     command: >
-      sh -c "uv run --no-dev uvicorn app.api.main:app
+      sh -c "exec uv run --no-dev uvicorn app.api.main:app
       --host 0.0.0.0 --port 8000
       --workers $${UVICORN_WORKERS:-2}
       --timeout-keep-alive $${UVICORN_TIMEOUT_KEEP_ALIVE:-5}
@@ -267,7 +270,8 @@ services:
       --proxy-headers --forwarded-allow-ips='*'"
     user: "0:0"
     init: true
-    stop_grace_period: 30s
+    # 5s past uvicorn's default drain, so shutdown cleanup still runs.
+    stop_grace_period: 35s
     restart: unless-stopped
     # 2g covers the Python process, uvicorn workers and ORM caches.
     mem_limit: "${API_MEM_LIMIT:-2g}"
@@ -347,7 +351,7 @@ services:
     # healthcheck, so a release install pulls only public images.
     image: ${REGISTRY:-ghcr.io}/${IMAGE_OWNER:-geolens-io}/geolens-api:${GEOLENS_VERSION:-latest}
     entrypoint: ["/app/scripts/worker-entrypoint.sh"]
-    command: ["sh", "-c", "uv run --no-dev python -m app.worker"]
+    command: ["sh", "-c", "exec uv run --no-dev python -m app.worker"]
     user: "0:0"
     init: true
     stop_grace_period: 35s
@@ -694,7 +698,7 @@ services:
 
   valkey:
     logging: *bounded-logs
-    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     profiles: ["cache", "cloud-dev"]
     restart: unless-stopped
     # cap_drop ALL breaks the entrypoint's setpriv; a non-root user skips it.

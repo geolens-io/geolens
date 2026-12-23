@@ -83,7 +83,9 @@
     "filtersLabel": "filtros",
     "locationApplied": "Un área del mapa está limitando actualmente los resultados.",
     "spatialResultCount": "Mostrando {{count, number}} en el área seleccionada",
-    "updateLocation": "Actualizar área de ubicación"
+    "updateLocation": "Actualizar área de ubicación",
+    "needsAttention": "Requiere atención",
+    "needsAttentionHint": "Conjuntos de datos que puede editar cuyo origen falta, no está accesible o tiene la actualización vencida, o cuya última actualización falló o quedó bloqueada."
   },
   "collection": {
     "datasetCount_one": "{{count, number}} conjunto de datos",
@@ -233,5 +235,17 @@
     "details": "Detalles",
     "updated": "Actualizado",
     "collections": "Colecciones"
+  },
+  "attention": {
+    "label": "Requiere atención",
+    "reasons": {
+      "source_missing": "Fuente ausente",
+      "source_inaccessible": "Fuente inaccesible",
+      "source_overdue": "Actualización vencida",
+      "refresh_failed": "La última actualización falló",
+      "refresh_blocked": "La última actualización está bloqueada"
+    },
+    "openSource": "Revisar origen",
+    "openSourceFor": "Revisar origen de {{title}}"
   }
 }

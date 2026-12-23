@@ -46,6 +46,45 @@ async def test_export_config(
 
 
 @pytest.mark.anyio
+async def test_the_settings_routes_leave_the_instance_id_alone(
+    test_db_session, client: AsyncClient, admin_auth_header: dict
+):
+    from app.modules.workspace.server import (
+        INSTANCE_ID_KEY,
+        ensure_instance_id,
+        read_instance_id,
+    )
+
+    instance = await ensure_instance_id(test_db_session)
+    await test_db_session.commit()
+
+    page = await client.get("/settings/all/", headers=admin_auth_header)
+    assert page.status_code == 200
+    exported = await client.get("/config-ops/export/", headers=admin_auth_header)
+    assert exported.status_code == 200
+    settings_ = exported.json()["settings"]
+    assert INSTANCE_ID_KEY not in json.dumps(settings_)
+    preview = await client.post(
+        "/config-ops/dry-run/?mode=overwrite",
+        json={"settings": settings_},
+        headers=admin_auth_header,
+    )
+    assert preview.status_code == 200
+    imported = await client.post(
+        "/config-ops/import/?mode=overwrite",
+        json={"settings": settings_},
+        headers={
+            **admin_auth_header,
+            "X-Config-Preview-Token": preview.json()["preview_token"],
+        },
+    )
+    assert imported.status_code == 200
+
+    await test_db_session.rollback()
+    assert await read_instance_id(test_db_session) == instance
+
+
+@pytest.mark.anyio
 async def test_export_config_is_audited_with_actor_and_ip(
     client: AsyncClient,
     admin_auth_header: dict,
@@ -465,6 +504,30 @@ async def test_import_rejects_admin_manage_tenants_escalation(
     )
     assert import_resp.status_code == 422
     assert "manage_tenants" in import_resp.json()["detail"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["editor", "courier"])
+async def test_import_rejects_transfer_workspace_for_another_role(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    role: str,
+):
+    """Config import refuses the administrator-only workspace capability."""
+    import_resp = await client.post(
+        "/config-ops/import/?mode=merge",
+        json={
+            "settings": {
+                "role_permissions": {
+                    "admin": {"manage_users": True, "manage_settings": True},
+                    role: {"transfer_workspace": True},
+                }
+            }
+        },
+        headers=admin_auth_header,
+    )
+    assert import_resp.status_code == 422
+    assert "escalation" in import_resp.json()["detail"]
 
 
 @pytest.mark.anyio

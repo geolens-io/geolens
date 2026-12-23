@@ -66,10 +66,18 @@ class ColumnListResponse(BaseModel):
 
 
 class ColumnReferencesResponse(BaseModel):
-    """How many saved maps reference a column in their layer config."""
+    """A preview of the column and the saved maps that reference it."""
 
     map_count: int = Field(
         description="Distinct saved maps whose styles/filters/labels/popups reference this column"
+    )
+    column_version: str | None = Field(
+        default=None,
+        description=(
+            "Opaque version to pass as expected_column_version when removing the "
+            "column. Null means the column could not be verified, so don't remove it "
+            "based on this preview."
+        ),
     )
 
 

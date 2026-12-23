@@ -39,11 +39,14 @@ def canonicalize_openai_base_url(value: str) -> str:
         )
 
     stripped = value.strip()
-    parsed = urlsplit(stripped)
+    absolute_url_error = "OpenAI-compatible base URL must be an absolute HTTP(S) URL"
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        # urlsplit's own message quotes the netloc, userinfo included.
+        raise OpenAICredentialDestinationError(absolute_url_error) from None
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-        raise OpenAICredentialDestinationError(
-            "OpenAI-compatible base URL must be an absolute HTTP(S) URL"
-        )
+        raise OpenAICredentialDestinationError(absolute_url_error)
     if parsed.username is not None or parsed.password is not None:
         raise OpenAICredentialDestinationError(
             "OpenAI-compatible base URL must not contain userinfo"

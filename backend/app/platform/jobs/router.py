@@ -45,10 +45,12 @@ from app.platform.jobs.models import (
     DATABASE_SOURCE_METADATA_KEY,
     EMBEDDING_BACKFILL_METADATA_KEY,
     FAN_OUT_INTERRUPTED_METADATA_KEY,
+    MANIFEST_UPLOAD_CREDIT_FIELD,
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
     TERMINAL_STATUSES,
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
+    WORKSPACE_TRANSFER_METADATA_KEY,
     IngestJob,
     held_run_submitter,
     needs_staged_input,
@@ -552,7 +554,7 @@ async def get_job_status(
 # The "this kind of job is not an ordinary import" checks, as an ORDERED
 # table: order is part of the contract (a service refresh job carries both
 # `reupload` and `refresh` and must keep the reupload wording).
-_UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
+_UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str | None], ...] = (
     (
         "reupload",
         "Dataset replacement jobs cannot be replayed as ordinary imports. "
@@ -592,6 +594,11 @@ _UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
         "Embedding backfill runs cannot be replayed as imports. Start the "
         "backfill again from Settings.",
     ),
+    (
+        WORKSPACE_TRANSFER_METADATA_KEY,
+        "Workspace transfers cannot be replayed as imports. Run the geolens "
+        "workspace command again.",
+    ),
     # Generic retry's failed -> pending CAS skips the manifest
     # key's advisory lock, risking a second job for a key a re-apply claims.
     (
@@ -599,6 +606,7 @@ _UNREPLAYABLE_JOB_MARKERS: tuple[tuple[str, str], ...] = (
         "Manifest imports cannot be replayed here. Apply the manifest again, "
         "which is what serializes work on its own keys.",
     ),
+    (MANIFEST_UPLOAD_CREDIT_FIELD, None),
     # file_path is a download destination the worker never
     # finished. A truncated CSV or GeoJSON still parses, so replaying it would
     # import an incomplete dataset as a complete one.

@@ -1,9 +1,33 @@
-"""The callers of the stale-job settlement pass, for parametrized tests."""
+"""Shared helpers for stale-job settlement tests."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def isolate_mock_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise job settlement, retention and cleanup of artifacts named by jobs.
+
+    Stub what a scripted mock session does not model: the workspace transfer
+    stale pass, whose queries test_workspace_settlement.py runs against a real
+    database, and independent post-commit scans that open their own database
+    sessions even when the caller passes a mock session to fail_stale_jobs.
+    """
+    monkeypatch.setattr(
+        "app.modules.workspace.settlement.settle_orphaned_transfers",
+        AsyncMock(return_value=[]),
+    )
+    for target in (
+        "app.platform.jobs.attempt_tables.reap_settled_attempt_tables",
+        "app.platform.jobs.sweep.reconcile_orphaned_staging_objects",
+        "app.platform.jobs.sweep.reconcile_orphaned_originals",
+        "app.platform.jobs.sweep.reconcile_orphaned_quicklooks",
+        "app.processing.ingest.publish_followups.run_owed_publish_followups",
+        "app.processing.raster.vrt_members.reclaim_retained_cogs",
+    ):
+        monkeypatch.setattr(target, AsyncMock())
 
 
 async def _lifespan_sweep(session: AsyncSession, *_jobs) -> None:

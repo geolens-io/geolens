@@ -31,6 +31,7 @@ from app.core.permissions import (
     MANAGE_SETTINGS,
     MANAGE_TENANTS,
     MANAGE_USERS,
+    TRANSFER_WORKSPACE,
     UPLOAD,
     USE_AI_CHAT,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "MANAGE_SETTINGS",
     "MANAGE_TENANTS",
     "MANAGE_USERS",
+    "TRANSFER_WORKSPACE",
     "UPLOAD",
     "USE_AI_CHAT",
     "get_effective_permissions",
@@ -62,7 +64,8 @@ def validate_permission_matrix(matrix: Any) -> None:
     - matrix is not a dict
     - admin role is missing manage_users or manage_settings (lockout prevention)
     - any stored role has manage_tenants (fleet-control escalation prevention)
-    - a non-admin role has manage_users or manage_settings (escalation prevention)
+    - a non-admin role has manage_users, manage_settings or transfer_workspace
+      (escalation prevention)
 
     ``manage_tenants`` is intentionally unavailable to every database-stored
     role, including admin — fleet operators get it via the deployment's
@@ -111,6 +114,10 @@ def validate_permission_matrix(matrix: Any) -> None:
         if caps.get(MANAGE_SETTINGS, False):
             raise ValueError(
                 f"Cannot grant manage_settings to non-admin role '{role_name}'"
+            )
+        if caps.get(TRANSFER_WORKSPACE, False):
+            raise ValueError(
+                f"Cannot grant transfer_workspace to non-admin role '{role_name}'"
             )
 
 
@@ -341,9 +348,13 @@ async def get_effective_permissions(
     # Defense in depth for rows that predate validation or came from a manual
     # DB write: the tenant-editable matrix is never an authority for fleet
     # control. Permission extensions may still grant manage_tenants
-    # out-of-band after this baseline matrix is resolved.
-    for caps in result.values():
+    # out-of-band after this baseline matrix is resolved. A release without
+    # transfer_workspace stored it unchecked for any role, so a grant to
+    # anyone but an administrator is dropped here too.
+    for role, caps in result.items():
         caps[MANAGE_TENANTS] = False
+        if role != "admin" and caps.get(TRANSFER_WORKSPACE):
+            caps[TRANSFER_WORKSPACE] = False
 
     return result
 

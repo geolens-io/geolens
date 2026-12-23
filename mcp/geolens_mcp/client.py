@@ -12,6 +12,7 @@ here and would couple this package to regenerated symbol names.
 Configuration (env, mirroring the CLI's ``GEOLENS_*`` names):
     GEOLENS_INSTANCE   Base URL of the instance. ``/api`` is auto-appended when
                        missing (same footgun-guard as ``geolens login``).
+                       A username or password in it is refused.
     GEOLENS_API_KEY    API key, sent as ``X-Api-Key`` (preferred).
     GEOLENS_TOKEN      JWT bearer token (fallback if no API key).
 With neither credential the client is anonymous and sees only public data.
@@ -110,14 +111,35 @@ def normalize_instance_url(url: str) -> str:
     Mirrors ``geolens_cli.config.normalize_instance_url`` (kept in sync by hand —
     the CLI is a separate distribution we can't import). The ``/api`` append is
     the single most common quickstart footgun.
+
+    Refuses a URL that embeds a username or password: httpx would send it as
+    Basic auth, replacing a configured token, and log it with every request.
+    An empty ``@`` or ``:@`` holds neither and is accepted. A refused URL can
+    hold a password, so no error repeats it or chains an exception that does.
     """
     url = url.strip()
     if not url:
         raise ConfigError("GEOLENS_INSTANCE must not be empty")
-    if not url.startswith(("http://", "https://")):
+    try:
+        parts = urlsplit(url)
+    except ValueError:
         raise ConfigError(
-            f"GEOLENS_INSTANCE must use http or https scheme: got {url!r}"
+            "GEOLENS_INSTANCE must be a valid http or https URL."
+        ) from None
+    try:
+        _ = parts.port
+    except ValueError:
+        raise ConfigError(
+            "GEOLENS_INSTANCE port must be a number from 0 to 65535."
+        ) from None
+    if parts.username or parts.password:
+        raise ConfigError(
+            "GEOLENS_INSTANCE must be a valid http or https URL without a "
+            "username or password, for example https://geolens.example.com. "
+            "Set GEOLENS_API_KEY or GEOLENS_TOKEN to sign in."
         )
+    if not url.startswith(("http://", "https://")):
+        raise ConfigError("GEOLENS_INSTANCE must be a valid http or https URL.")
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"
@@ -363,7 +385,25 @@ class GeoLensReadOnlyAPI:
     ) -> Any:
         """Send one request and return its JSON body. ``denied`` leads the
         error for a 401 or 403."""
-        return self._send(method, path, params=params, json=json, denied=denied).json()
+        resp = self._send(method, path, params=params, json=json, denied=denied)
+        return self._json_body(resp, path)
+
+    @staticmethod
+    def _json_body(resp: httpx.Response, path: str) -> Any:
+        """A success response's JSON body, or the reachability error.
+
+        A misconfigured proxy can answer 200 with an HTML page; parsing
+        that outside the request try raised a raw JSONDecodeError
+        instead of naming the real problem.
+        """
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Could not reach GeoLens API at {path}: "
+                "the response was not JSON (a proxy or login page "
+                "may be answering instead of the API)"
+            ) from exc
 
     def _send(
         self,
@@ -470,7 +510,9 @@ class GeoLensReadOnlyAPI:
             f"/collections/{_id_segment(dataset_id)}/items",
             params=_params(limit=limit, offset=offset, bbox=bbox),
         )
-        data = response.json()
+        data = self._json_body(
+            response, f"/collections/{_id_segment(dataset_id)}/items"
+        )
         if (
             response.headers.get("X-GeoLens-Number-Matched") == "estimated"
             and isinstance(data, dict)

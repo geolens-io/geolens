@@ -34,7 +34,7 @@ RUN rm -rf /usr/local/lib/python3*/site-packages/pip \
 # Build-time artifacts (uv cache and intermediate sync state) remain confined
 # to this stage. The runtime later copies only the resolved /app environment.
 # A shared FROM pin lets Dependabot update both copies of uv together.
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM backend-system AS backend-builder
 COPY --from=uv /uv /uvx /bin/
@@ -186,7 +186,7 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
 USER appuser
 
 ENTRYPOINT ["/app/scripts/api-entrypoint.sh"]
-CMD ["sh", "-c", "uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1} --timeout-keep-alive ${UVICORN_TIMEOUT_KEEP_ALIVE:-5} --timeout-graceful-shutdown ${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-30} $([ \"${UVICORN_WORKERS:-1}\" -gt 1 ] && [ -n \"${UVICORN_MAX_REQUESTS}\" ] && printf %s \"--limit-max-requests ${UVICORN_MAX_REQUESTS}\")"]
+CMD ["sh", "-c", "exec uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1} --timeout-keep-alive ${UVICORN_TIMEOUT_KEEP_ALIVE:-5} --timeout-graceful-shutdown ${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-30} $([ \"${UVICORN_WORKERS:-1}\" -gt 1 ] && [ -n \"${UVICORN_MAX_REQUESTS}\" ] && printf %s \"--limit-max-requests ${UVICORN_MAX_REQUESTS}\")"]
 
 FROM backend-base AS worker
 
@@ -201,7 +201,7 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
 USER appuser
 
 ENTRYPOINT ["/app/scripts/worker-entrypoint.sh"]
-CMD ["sh", "-c", "uv run --no-dev python -m app.worker"]
+CMD ["sh", "-c", "exec uv run --no-dev python -m app.worker"]
 
 # ==============================================================================
 # Stage: backup — pg_dump 18 + SigV4-capable S3 client; self-contained backup

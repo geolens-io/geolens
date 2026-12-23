@@ -173,9 +173,12 @@
     "jobFailureScheduledJobMissing": "Der zugelassene Aktualisierungsauftrag existiert nicht mehr.",
     "jobFailureStaleNeverCommitted": "Veraltet: Upload abgeschlossen, aber nie übernommen",
     "jobFailureStaleNeverQueued": "Veraltet: zu lange ausstehend (nie eingereiht)",
+    "jobFailureTransferOrphaned": "Der Auftrag der Übertragung endete, ohne sie abzuschließen.",
+    "jobFailureTransferRefused": "Die Freigaberegel des Servers hat den Export des Arbeitsbereichs abgelehnt.",
     "jobFailureUploadAbandoned": "Abgebrochen: Upload wurde nie abgeschlossen",
     "jobFailureUserCancelled": "Vom Benutzer abgebrochen",
     "jobFailureCredentialOverHttp": "Der Dienst dieses Datensatzes verwendet unverschlüsseltes HTTP, daher wurden seine Anmeldedaten nicht gesendet. Importieren Sie ihn erneut über die https://-Adresse des Dienstes oder bitten Sie eine Administratorin oder einen Administrator, seinen Host zuzulassen.",
+    "jobFailureWorkspaceExportFailed": "Der Export des Arbeitsbereichs ist fehlgeschlagen. Der Exportstatus gibt den Grund an.",
     "jobFailureWorkerLost": "Veraltet: Der Auftrag lief zu lange, ohne dass sein Worker einen Fortschritt meldete",
     "requestFailed": "Die Anfrage konnte nicht abgeschlossen werden. Versuchen Sie es erneut.",
     "badRequest": "Die Anfrage konnte nicht abgeschlossen werden. Prüfen Sie Ihre Eingaben.",
@@ -462,7 +465,8 @@
     "passwordChangeRequired": "Wählen Sie ein neues Passwort, bevor Sie fortfahren.",
     "passwordChangeThrottled": "Zu viele falsche aktuelle Passwörter für dieses Konto. Warten Sie eine Weile und versuchen Sie es dann erneut.",
     "currentPasswordIncorrect": "Das aktuelle Passwort ist falsch.",
-    "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet."
+    "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet.",
+    "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der Rolle „zeitlich“."
   },
   "settings": {
     "apiKeys": {

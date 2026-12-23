@@ -71,6 +71,7 @@ class TestCommitImportRevalidatesSourceUrl:
     async def test_file_job_skips_ssrf_revalidation(self):
         """File jobs (file_path set, source_url None) skip the SSRF check."""
         from app.processing.ingest.router import commit_import
+        from app.processing.ingest.schemas import CommitRequest
 
         job = MagicMock()
         job.id = uuid.uuid4()
@@ -79,40 +80,20 @@ class TestCommitImportRevalidatesSourceUrl:
         job.status = "pending"
         job.user_metadata = {}
 
-        ssrf_mock = AsyncMock()
-
         with (
-            patch(
-                "app.processing.ingest.router.get_job_or_404",
-                new=AsyncMock(return_value=job),
-            ),
-            patch(
-                "app.platform.security.validate_url_for_ssrf",
-                new=ssrf_mock,
-            ),
-            patch(
-                "app.processing.ingest.router._pick_commit_subclass",
-                return_value=MagicMock(model_validate=lambda d: MagicMock()),
-            ),
-            patch(
-                "app.processing.ingest.router.queue_ingest_job",
-                new=AsyncMock(),
-            ),
+            patch("app.processing.ingest.router.get_job_or_404", return_value=job),
+            patch("app.platform.security.validate_url_for_ssrf") as ssrf_mock,
+            patch("app.processing.ingest.router.check_dataset_count_quota"),
+            patch("app.processing.ingest.router.queue_ingest_job") as queue,
         ):
-            try:
-                await commit_import(
-                    job_id=job.id,
-                    request=MagicMock(model_dump=lambda: {}),
-                    user=MagicMock(),
-                    db=AsyncMock(),
-                )
-            except (TypeError, AttributeError):
-                # The mock for Subclass.model_validate may not match the
-                # actual call signature; we only care that SSRF gate did
-                # not fire.
-                pass
+            await commit_import(
+                job_id=job.id,
+                request=CommitRequest(title="Roads"),
+                user=MagicMock(id=uuid.uuid4()),
+                db=AsyncMock(info={}),
+            )
 
-        # SSRF validator MUST NOT have been called for a file job.
+        queue.assert_awaited_once()
         ssrf_mock.assert_not_called()
 
 

@@ -1,17 +1,17 @@
-import { render, screen } from '@/test/test-utils';
+import { act, render, screen, waitFor } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { AdminSettingsPage } from '@/pages/admin/AdminSettingsPage';
+import { getAllSettings, resetSettings } from '@/api/settings';
+
+vi.mock('@/api/settings', () => ({ getAllSettings: vi.fn(), resetSettings: vi.fn() }));
 
 // AdminSettingsPage composes 8 SettingsXxxTab components on top of TanStack
 // Query hooks for live config + a router-driven `:tab` param.  Each tab is
-// covered by its own component test; this page-level test stays scoped to
-// route composition (header, breadcrumbs, tab dispatch, error banner).
+// covered by its own component test. General exercises the draft lifecycle
+// across route changes.
 vi.mock('@/components/admin/settings/EnvOnlyBanner', () => ({
   EnvOnlyBanner: () => <div data-testid="env-only-banner" />,
-}));
-
-vi.mock('@/components/admin/settings/SettingsGeneralTab', () => ({
-  SettingsGeneralTab: () => <div data-testid="settings-general-tab" />,
 }));
 
 vi.mock('@/components/admin/settings/SettingsAuthTab', () => ({
@@ -85,7 +85,7 @@ describe('AdminSettingsPage', () => {
     mockUseParams.mockReset();
 
     mockUseConfigMode.mockReturnValue({ data: { env_only: false } });
-    mockUseUpdateSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
+    mockUseUpdateSettings.mockReturnValue({ mutate: vi.fn(), reset: vi.fn(), isPending: false });
     mockUseResetSettings.mockReturnValue({ mutate: vi.fn(), isPending: false });
     mockUseEdition.mockReturnValue({ isEnterprise: false });
   });
@@ -100,9 +100,87 @@ describe('AdminSettingsPage', () => {
 
     render(<AdminSettingsPage />);
 
-    expect(screen.getByTestId('settings-general-tab')).toBeInTheDocument();
+    expect(screen.getByLabelText('Site Banner Text')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(screen.getByTestId('env-only-banner')).toBeInTheDocument();
+  });
+
+  it.each([
+    { phase: 'request', repeat: false },
+    { phase: 'refetch', repeat: false },
+    { phase: 'request', repeat: true },
+    { phase: 'refetch', repeat: true },
+  ])('keeps new edits after returning to General during the reset $phase (repeat click: $repeat)', async ({ phase, repeat }) => {
+    const user = userEvent.setup();
+    const banner = { key: 'banner_text', value: 'Old', source: 'overridden', label: 'Banner' };
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    mockUseAllSettings.mockReturnValue({ data: { tabs: { general: [banner] } }, dataUpdatedAt: 1 });
+    let finishReset!: () => void;
+    let failDuplicate: (() => void) | undefined;
+    const mutateAsync = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishReset = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => {
+        failDuplicate = () => reject(new Error('Reset failed'));
+      }));
+    mockUseResetSettings.mockReturnValue({ mutateAsync });
+    const { rerender } = render(<AdminSettingsPage />);
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    mockUseParams.mockReturnValue({ tab: 'auth' });
+    rerender(<AdminSettingsPage />);
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
+    if (phase === 'refetch') await act(async () => finishReset());
+
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    rerender(<AdminSettingsPage />);
+    if (repeat) await user.click(screen.getByRole('button', { name: /reset/i }));
+    const input = screen.getByLabelText('Site Banner Text');
+    await user.clear(input);
+    await user.type(input, 'New');
+    if (failDuplicate) await act(async () => failDuplicate?.());
+    if (phase !== 'refetch') await act(async () => finishReset());
+    mockUseAllSettings.mockReturnValue({
+      data: { tabs: { general: [{ ...banner, source: 'default', value: '' }] } },
+      dataUpdatedAt: 2,
+    });
+    rerender(<AdminSettingsPage />);
+    expect(input).toHaveValue('New');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['before', 'during'])('retries a failed reset refresh and keeps edits made %s the retry', async (when) => {
+    const user = userEvent.setup();
+    const hooks = await vi.importActual<typeof import('@/hooks/use-settings')>('@/hooks/use-settings');
+    mockUseAllSettings.mockImplementation(hooks.useAllSettings);
+    mockUseResetSettings.mockImplementation(hooks.useResetSettings);
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    const banner = { key: 'banner_text', label: 'Banner' };
+    const defaults = { env_only: false, tabs: { general: [{ ...banner, value: '', source: 'default' as const }] } };
+    let finishRetry!: () => void;
+    vi.mocked(getAllSettings).mockReset()
+      .mockResolvedValueOnce({ env_only: false, tabs: { general: [{ ...banner, value: 'Old', source: 'overridden' }] } })
+      .mockRejectedValueOnce(new Error('Refresh failed'))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishRetry = () => resolve(defaults); }));
+    vi.mocked(resetSettings).mockReset().mockResolvedValue(defaults);
+    const { rerender } = render(<AdminSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /reset/i }));
+    await waitFor(() => expect(getAllSettings).toHaveBeenCalledTimes(2));
+    mockUseParams.mockReturnValue({ tab: 'auth' });
+    rerender(<AdminSettingsPage />);
+    mockUseParams.mockReturnValue({ tab: 'general' });
+    rerender(<AdminSettingsPage />);
+
+    const input = screen.getByLabelText('Site Banner Text');
+    if (when === 'before') await user.type(input, ' edit');
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    if (when === 'during') await user.type(input, ' edit');
+    await user.click(screen.getByRole('button', { name: /reset/i }));
+    expect(getAllSettings).toHaveBeenCalledTimes(3);
+    await act(async () => finishRetry());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /reset/i })).not.toBeInTheDocument());
+    expect(resetSettings).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('Old edit');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('renders skeletons while settings are loading', () => {
@@ -117,7 +195,7 @@ describe('AdminSettingsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     // Tab content not yet rendered
-    expect(screen.queryByTestId('settings-general-tab')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
     // Skeleton primitives carry the data-slot="skeleton" attribute from shadcn
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
   });
@@ -135,7 +213,7 @@ describe('AdminSettingsPage', () => {
 
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     // Tab content not rendered on error
-    expect(screen.queryByTestId('settings-general-tab')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Site Banner Text')).not.toBeInTheDocument();
   });
 
   it('keeps the tab mounted when a background refetch fails and settings are cached', () => {
@@ -149,7 +227,7 @@ describe('AdminSettingsPage', () => {
 
     render(<AdminSettingsPage />);
 
-    expect(screen.getByTestId('settings-general-tab')).toBeInTheDocument();
+    expect(screen.getByLabelText('Site Banner Text')).toBeInTheDocument();
   });
 
   // The appearance tab's edition gate lives here (visibleTabs

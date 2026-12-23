@@ -89,6 +89,9 @@ from .arcgis_webmap_import_request_dataset_matches import (
 from .arcgis_webmap_import_request_webmap import ArcgisWebmapImportRequestWebmap
 from .arcgis_webmap_import_response import ArcgisWebmapImportResponse
 from .arcgis_webmap_import_response_layer_ids import ArcgisWebmapImportResponseLayerIds
+from .archive_hold_response import ArchiveHoldResponse
+from .archive_hold_response_state import ArchiveHoldResponseState
+from .archive_release_request import ArchiveReleaseRequest
 from .attribute_metadata_list_response import AttributeMetadataListResponse
 from .attribute_metadata_response import AttributeMetadataResponse
 from .attribute_metadata_response_value_labels_type_0 import (
@@ -454,6 +457,9 @@ from .feature_collection_create import FeatureCollectionCreate
 from .feature_create import FeatureCreate
 from .feature_create_properties_type_0 import FeatureCreatePropertiesType0
 from .feature_flags_response import FeatureFlagsResponse
+from .feature_flags_response_popup_media_loading import (
+    FeatureFlagsResponsePopupMediaLoading,
+)
 from .feature_list_config import FeatureListConfig
 from .feature_list_config_sort import FeatureListConfigSort
 from .feature_list_widget import FeatureListWidget
@@ -727,6 +733,7 @@ from .manifest_map_styling import ManifestMapStyling
 from .manifest_map_view import ManifestMapView
 from .manifest_map_visibility_type_0 import ManifestMapVisibilityType0
 from .manifest_message import ManifestMessage
+from .manifest_message_part_type_0 import ManifestMessagePartType0
 from .manifest_message_severity import ManifestMessageSeverity
 from .manifest_metadata import ManifestMetadata
 from .manifest_public_fallback_detail import ManifestPublicFallbackDetail
@@ -843,6 +850,9 @@ from .ogc_raster_band import OGCRasterBand
 from .ogc_raster_band_statistics_type_0 import OGCRasterBandStatisticsType0
 from .ogc_record_link import OGCRecordLink
 from .ogc_record_properties import OGCRecordProperties
+from .ogc_record_properties_attention_reasons_type_0_item import (
+    OGCRecordPropertiesAttentionReasonsType0Item,
+)
 from .ogc_record_properties_constraints_type_0 import (
     OGCRecordPropertiesConstraintsType0,
 )
@@ -909,6 +919,10 @@ from .probe_response import ProbeResponse
 from .problem_detail import ProblemDetail
 from .problem_detail_detail_type_1 import ProblemDetailDetailType1
 from .problem_detail_shared_maps_item import ProblemDetailSharedMapsItem
+from .problem_field_error import ProblemFieldError
+from .problem_field_error_ctx import ProblemFieldErrorCtx
+from .property_value_change import PropertyValueChange
+from .property_values import PropertyValues
 from .provider_health import ProviderHealth
 from .quality_detail import QualityDetail
 from .quality_statement_draft_response import QualityStatementDraftResponse
@@ -970,6 +984,8 @@ from .replace_single_feature_datasets_dataset_id_features_gid_put_geo_json_featu
 from .replace_single_feature_datasets_dataset_id_features_gid_put_geo_json_feature_properties import (
     ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureProperties,
 )
+from .report_entry import ReportEntry
+from .report_object import ReportObject
 from .resend_verification_request import ResendVerificationRequest
 from .reserved_rename_detail import ReservedRenameDetail
 from .reserved_rename_warning import ReservedRenameWarning
@@ -1102,6 +1118,9 @@ from .stac_search_request_cloud_cover_mode_type_0 import (
 )
 from .stac_search_response import StacSearchResponse
 from .stale_cleanup_response import StaleCleanupResponse
+from .start_export_admin_workspace_exports_post_workspace_export_request import (
+    StartExportAdminWorkspaceExportsPostWorkspaceExportRequest,
+)
 from .stats_request import StatsRequest
 from .stats_request_filter_type_0 import StatsRequestFilterType0
 from .stats_request_stats_item import StatsRequestStatsItem
@@ -1213,6 +1232,16 @@ from .vrt_source_item import VrtSourceItem
 from .vrt_source_list_response import VrtSourceListResponse
 from .vrt_status_response import VrtStatusResponse
 from .vrt_status_response_status import VrtStatusResponseStatus
+from .workspace_export_counts import WorkspaceExportCounts
+from .workspace_export_error import WorkspaceExportError
+from .workspace_export_estimate import WorkspaceExportEstimate
+from .workspace_export_job import WorkspaceExportJob
+from .workspace_export_refusal import WorkspaceExportRefusal
+from .workspace_export_result import WorkspaceExportResult
+from .workspace_export_result_status import WorkspaceExportResultStatus
+from .workspace_export_started import WorkspaceExportStarted
+from .workspace_export_status import WorkspaceExportStatus
+from .workspace_export_status_status import WorkspaceExportStatusStatus
 from .zm_dropped_detail import ZmDroppedDetail
 from .zm_dropped_warning import ZmDroppedWarning
 
@@ -1284,6 +1313,9 @@ __all__ = (
     "ArcgisWebmapImportRequestWebmap",
     "ArcgisWebmapImportResponse",
     "ArcgisWebmapImportResponseLayerIds",
+    "ArchiveHoldResponse",
+    "ArchiveHoldResponseState",
+    "ArchiveReleaseRequest",
     "AttributeMetadataListResponse",
     "AttributeMetadataResponse",
     "AttributeMetadataResponseValueLabelsType0",
@@ -1553,6 +1585,7 @@ __all__ = (
     "FeatureCreate",
     "FeatureCreatePropertiesType0",
     "FeatureFlagsResponse",
+    "FeatureFlagsResponsePopupMediaLoading",
     "FeatureListConfig",
     "FeatureListConfigSort",
     "FeatureListWidget",
@@ -1728,6 +1761,7 @@ __all__ = (
     "ManifestMapView",
     "ManifestMapVisibilityType0",
     "ManifestMessage",
+    "ManifestMessagePartType0",
     "ManifestMessageSeverity",
     "ManifestMetadata",
     "ManifestPublication",
@@ -1821,6 +1855,7 @@ __all__ = (
     "OGCRasterBandStatisticsType0",
     "OGCRecordLink",
     "OGCRecordProperties",
+    "OGCRecordPropertiesAttentionReasonsType0Item",
     "OGCRecordPropertiesConstraintsType0",
     "OGCRecordPropertiesContactsItem",
     "OGCRecordPropertiesDistributionsType0Item",
@@ -1864,6 +1899,10 @@ __all__ = (
     "ProblemDetail",
     "ProblemDetailDetailType1",
     "ProblemDetailSharedMapsItem",
+    "ProblemFieldError",
+    "ProblemFieldErrorCtx",
+    "PropertyValueChange",
+    "PropertyValues",
     "ProviderHealth",
     "QualityDetail",
     "QualityStatementDraftResponse",
@@ -1899,6 +1938,8 @@ __all__ = (
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometryCollectionGeoJSONGeometryType",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometryType",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureProperties",
+    "ReportEntry",
+    "ReportObject",
     "ResendVerificationRequest",
     "ReservedRenameDetail",
     "ReservedRenameWarning",
@@ -2005,6 +2046,7 @@ __all__ = (
     "StacSearchRequestCloudCoverModeType0",
     "StacSearchResponse",
     "StaleCleanupResponse",
+    "StartExportAdminWorkspaceExportsPostWorkspaceExportRequest",
     "StatsRequest",
     "StatsRequestFilterType0",
     "StatsRequestStatsItem",
@@ -2108,6 +2150,16 @@ __all__ = (
     "VrtSourceListResponse",
     "VrtStatusResponse",
     "VrtStatusResponseStatus",
+    "WorkspaceExportCounts",
+    "WorkspaceExportError",
+    "WorkspaceExportEstimate",
+    "WorkspaceExportJob",
+    "WorkspaceExportRefusal",
+    "WorkspaceExportResult",
+    "WorkspaceExportResultStatus",
+    "WorkspaceExportStarted",
+    "WorkspaceExportStatus",
+    "WorkspaceExportStatusStatus",
     "ZmDroppedDetail",
     "ZmDroppedWarning",
 )

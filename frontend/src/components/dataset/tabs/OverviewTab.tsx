@@ -280,7 +280,10 @@ export function OverviewTab({
             {dataset.table_name && hasFeatureTable && (
               <SideKV label={t('metadata.tableName', { defaultValue: 'Table' })} value={dataset.table_name} mono />
             )}
-            <SideKV label={t('overview.maintainer', { defaultValue: 'Maintainer' })} value={createdByIdentity} />
+            {/* The API names no account to anonymous readers, so the row would only say "Restricted user". */}
+            {isAuthenticated && (
+              <SideKV label={t('overview.maintainer', { defaultValue: 'Maintainer' })} value={createdByIdentity} />
+            )}
             <SideKV label={t('overview.created', { defaultValue: 'Created' })} value={formatDate(dataset.created_at)} mono />
             {dataset.update_frequency && (
               <SideKV

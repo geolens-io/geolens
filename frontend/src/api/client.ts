@@ -41,6 +41,8 @@ export class ApiError extends Error {
   unconfirmed?: boolean;
   /** How long the server asked the caller to wait, from a 429's or 503's Retry-After. */
   retryAfterMs?: number;
+  /** The problem document's per-field `errors` on a request validation failure. */
+  fieldErrors?: unknown[];
 
   constructor(message: string, status: number, body?: unknown) {
     super(message);
@@ -255,28 +257,23 @@ export async function attemptRefresh(): Promise<RefreshOutcome> {
   return outcome;
 }
 
-/**
- * Fetch wrapper that converts `TypeError: Failed to fetch` (offline / DNS
- * failure / CORS preflight error) into an ApiError with status 0.
- * Without this, network failures propagate as opaque unhandled rejections
- * through every TanStack Query and the UI shows "Failed to fetch" literally.
- */
+// The connection can fail before headers arrive or while reading the body.
+function rethrowTransportError(err: unknown): never {
+  if (err instanceof TypeError) {
+    throw new ApiError(i18n.t('common:errors.networkUnavailable'), 0);
+  }
+  if (err instanceof DOMException && err.name === 'TimeoutError') {
+    throw new ApiError(i18n.t('common:errors.requestTimeout'), 0);
+  }
+  throw err;
+}
+
+/** Converts network failures and deadlines to status 0, preserving explicit cancellation. */
 export async function safeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(input, init);
   } catch (err) {
-    // TypeError is what browsers throw for network-layer failures
-    // (offline, DNS unresolvable, CORS preflight blocked, etc.). Other
-    // errors (e.g. AbortError) should bubble through unchanged.
-    if (err instanceof TypeError) {
-      throw new ApiError(i18n.t('common:errors.networkUnavailable'), 0);
-    }
-    // A timeout-triggered abort becomes a normalized
-    // ApiError; a caller-initiated AbortError still bubbles unchanged.
-    if (err instanceof DOMException && err.name === 'TimeoutError') {
-      throw new ApiError(i18n.t('common:errors.requestTimeout'), 0);
-    }
-    throw err;
+    rethrowTransportError(err);
   }
 }
 
@@ -445,7 +442,7 @@ async function apiFetchResponse(
   if (!response.ok) {
     let detailRaw: unknown = undefined;
 
-    let body: { detail?: unknown; code?: unknown } | undefined;
+    let body: { detail?: unknown; code?: unknown; errors?: unknown } | undefined;
     try {
       body = await response.json();
     } catch {
@@ -467,6 +464,7 @@ async function apiFetchResponse(
       detailRaw,
     );
     if (response.status === 429 || response.status === 503) error.retryAfterMs = retryAfterMs(response);
+    if (Array.isArray(body?.errors)) error.fieldErrors = body.errors;
     throw error;
   }
 
@@ -500,7 +498,11 @@ export async function apiFetch<T>(
     return undefined as T;
   }
 
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch (err) {
+    rethrowTransportError(err);
+  }
 }
 
 /**

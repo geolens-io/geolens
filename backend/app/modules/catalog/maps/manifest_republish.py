@@ -1,8 +1,9 @@
-"""Whether a manifest republish replaces a map's styling, and its notes block.
+"""Which of a map's styling a manifest republish replaces, and its notes block.
 
 A builder edit to styling a publish would write, made after the last publish
-that wrote it, makes ``replace_if_unedited`` keep the map's styling; other
-edits don't.
+that wrote it, makes ``replace_if_unedited`` keep that styling; other edits
+don't. The layers' styling, the view, the basemap choice and the bookmarks
+are judged apart.
 """
 
 from __future__ import annotations
@@ -22,9 +23,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
 from app.core.text import normalize_nfc
+from app.modules.catalog.maps.manifest_messages import (
+    PART_KEPT,
+    STYLING_KEPT,
+    VIEW_CLAMPED,
+    message,
+)
 from app.modules.catalog.maps.models import MapEditHistoryEvent, MapLayer
 from app.modules.catalog.maps.service_history import readable_map_history
 from app.modules.catalog.maps.service_update import CAMERA_FIELDS
+from app.modules.catalog.maps.style_import import BUILDER_MAX_ZOOM, BUILDER_MIN_ZOOM
+from app.modules.catalog.maps.style_sanitizers import clamp_number
 
 log = structlog.get_logger()
 
@@ -72,14 +81,38 @@ NOTES_SEPARATOR = "---"
 NOTES_LIMIT = 50_000
 
 
+# The parts of a map's styling outside its layers.
+_MAP_PARTS = ("view", "basemap", "bookmarks")
+
+
 @dataclass(frozen=True)
 class StylingEdit:
-    """The newest history event that made a publish keep the map's styling."""
+    """The newest history event that made a publish keep part of the map's
+    styling."""
 
     summary: str
     actor: str | None
     at: datetime
     event: MapEditHistoryEvent = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class StylingEdits:
+    """The newest edit made since the last publish that wrote it, per part
+    of the map's styling; None where there is none."""
+
+    layers: StylingEdit | None = None
+    view: StylingEdit | None = None
+    basemap: StylingEdit | None = None
+    bookmarks: StylingEdit | None = None
+
+    def edited_parts(self) -> dict[str, StylingEdit]:
+        """The edited parts besides the layers' styling, by part name."""
+        return {
+            part: edit
+            for part in _MAP_PARTS
+            if (edit := getattr(self, part)) is not None
+        }
 
 
 async def styling_edit_as_seen_by(edit: StylingEdit, session, user) -> StylingEdit:
@@ -88,27 +121,28 @@ async def styling_edit_as_seen_by(edit: StylingEdit, session, user) -> StylingEd
     return replace(edit, summary=seen.summary)
 
 
-async def styling_edited_since_publish(
+async def styling_edits_since_publish(
     session: AsyncSession,
     map_id: uuid.UUID,
     *,
     view: bool,
     basemap: bool,
     bookmarks: bool = False,
-) -> StylingEdit | None:
-    """The newest edit of the map's styling that a publish would write made
-    after the last publish that wrote it, or ever when none did; None when
-    there is none.
+) -> StylingEdits:
+    """The newest edit of each part of the map's styling a publish would
+    write, made after the last publish that wrote that part, or ever when
+    none did.
 
     Layer styling counts after the last publish that applied styling, and
     an edit aimed at one layer only while that layer is still on the map
     with a manifest key: a publish never touches a layer added in GeoLens,
-    and adds a removed keyed layer back as new. A settings save counts for the camera only with ``view``, when the publish
-    sends a view, and after the last publish that wrote the camera; for
-    ``basemap_style`` only with ``basemap``, after the last publish that
-    wrote it. A save that sent bookmarks counts only with ``bookmarks``, after
-    the last publish that wrote them. A publish that didn't write a view, basemap or bookmarks leaves the
-    ones it didn't write as edited as they were.
+    and adds a removed keyed layer back as new. A settings save counts for
+    the view only with ``view``, when the publish sends a view, and after the
+    last publish that wrote the camera; for ``basemap_style`` only with
+    ``basemap``, after the last publish that wrote it. A save that sent
+    bookmarks counts only with ``bookmarks``, after the last publish that
+    wrote them. A publish that didn't write a part leaves it as edited as it
+    was.
     """
     event = MapEditHistoryEvent
 
@@ -143,79 +177,181 @@ async def styling_edited_since_publish(
             ),
         )
 
+    async def newest(edit, baseline) -> StylingEdit | None:
+        row = (
+            await session.execute(
+                select(event)
+                .where(event.map_id == map_id, event.created_at > baseline, edit)
+                .order_by(event.created_at.desc(), event.id.desc())
+                .limit(1)
+            )
+        ).scalar()
+        if row is None:
+            return None
+        return StylingEdit(row.summary, row.actor_username, row.created_at, row)
+
     published_layer = exists().where(
         MapLayer.map_id == map_id,
         MapLayer.id == event.target_id,
         MapLayer.manifest_key.is_not(None),
     )
-    styled = last_publish("styling_applied")
-    edits = [
-        and_(
-            event.action.in_(sorted(STYLING_EDIT_ACTIONS - {"map.config_update"})),
-            or_(event.target_type != "layer", published_layer),
-            # A full save counts when it changed keyed styling. An event from
-            # before it said so has no such key, and counts.
-            or_(
-                event.action != "layer.replace",
-                ~event.details.has_key("keyed_styling_changed"),
-                event.details["keyed_styling_changed"].as_boolean(),
-            ),
-            event.created_at > styled,
-        )
-    ]
-    baselines = [styled]
-    for wanted, flag, fields in (
-        (view, "view_written", CAMERA_FIELDS),
-        (basemap, "basemap_written", ("basemap_style",)),
-    ):
-        if wanted:
-            baselines.append(last_publish(flag))
-            edits.append(and_(moved(fields), event.created_at > baselines[-1]))
-    if bookmarks:
-        # The builder sends bookmarks only when they were edited.
-        baselines.append(last_publish("bookmarks_written"))
-        edits.append(
-            and_(
-                event.action == "map.config_update",
-                event.details["changed_fields"].has_key("bookmarks"),
-                event.created_at > baselines[-1],
-            )
-        )
-    row = (
-        await session.execute(
-            select(event)
-            .where(
-                event.map_id == map_id,
-                # Implied by each edit's own test; on its own it lets the
-                # (map_id, created_at) index skip the older history.
-                event.created_at > func.least(*baselines),
-                or_(*edits),
-            )
-            .order_by(event.created_at.desc(), event.id.desc())
-            .limit(1)
-        )
-    ).scalar()
-    if row is None:
-        return None
-    return StylingEdit(row.summary, row.actor_username, row.created_at, row)
+    layers = and_(
+        event.action.in_(sorted(STYLING_EDIT_ACTIONS - {"map.config_update"})),
+        or_(event.target_type != "layer", published_layer),
+        # A full save counts when it changed keyed styling. An event from
+        # before it said so has no such key, and counts.
+        or_(
+            event.action != "layer.replace",
+            ~event.details.has_key("keyed_styling_changed"),
+            event.details["keyed_styling_changed"].as_boolean(),
+        ),
+    )
+    # The builder sends bookmarks only when they were edited.
+    sent_bookmarks = and_(
+        event.action == "map.config_update",
+        event.details["changed_fields"].has_key("bookmarks"),
+    )
+    return StylingEdits(
+        layers=await newest(layers, last_publish("styling_applied")),
+        view=(
+            await newest(moved(CAMERA_FIELDS), last_publish("view_written"))
+            if view
+            else None
+        ),
+        basemap=(
+            await newest(moved(("basemap_style",)), last_publish("basemap_written"))
+            if basemap
+            else None
+        ),
+        bookmarks=(
+            await newest(sent_bookmarks, last_publish("bookmarks_written"))
+            if bookmarks
+            else None
+        ),
+    )
 
 
 def styling_applies(mode: str, *, edited: bool) -> bool:
-    """Whether a republish in ``mode`` replaces the map's styling."""
+    """Whether a republish in ``mode`` replaces the layers' styling."""
     return mode == "replace" or (mode == "replace_if_unedited" and not edited)
+
+
+def _latest(edit: StylingEdit | None) -> str:
+    if edit is None:
+        return ""
+    by = f" by {edit.actor}" if edit.actor else ""
+    return f" The latest edit: {edit.summary}{by}, {edit.at:%Y-%m-%d %H:%M} UTC."
 
 
 def styling_kept_message(edit: StylingEdit | None) -> str:
     """The A070 text, with the latest edit when one is given. The caller
     passes it only when they could read it in the map's history."""
-    text = (
+    return (
         "The map's styling was edited in GeoLens since the last publish "
-        "that replaced it, so its styling was kept."
+        "that replaced it, so its styling was kept." + _latest(edit)
     )
-    if edit is None:
-        return text
-    by = f" by {edit.actor}" if edit.actor else ""
-    return f"{text} The latest edit: {edit.summary}{by}, {edit.at:%Y-%m-%d %H:%M} UTC."
+
+
+def part_kept_message(part: str, edit: StylingEdit | None) -> str:
+    """The A075 text for one part of the map's styling kept while the
+    layers' styling applies, with the latest edit when one is given, as for
+    A070."""
+    was, it = ("were", "them") if part == "bookmarks" else ("was", "it")
+    return (
+        f"The map's {part} {was} edited in GeoLens since the last publish that "
+        f"replaced {it}, so the {part} saved in GeoLens {was} kept. The "
+        "layers' styling was applied." + _latest(edit)
+    )
+
+
+async def styling_decision(
+    session: AsyncSession,
+    entry,
+    map_id: uuid.UUID | None,
+    user: Identity,
+    *,
+    may_read_history: bool,
+    messages: list[dict],
+) -> tuple[bool, frozenset[str]]:
+    """Whether a publish of manifest map ``entry`` onto the map ``map_id``,
+    None for a new map, applies the layers' styling, and which other parts of
+    the map's styling it keeps as edited in GeoLens. Adds A070, or one A075
+    per kept part, to ``messages``; each names the latest edit when
+    ``may_read_history``.
+
+    A publish that keeps the layers' styling keeps all of it.
+    """
+    if map_id is None:
+        return True, frozenset()
+    edits = StylingEdits()
+    if entry.styling == "replace_if_unedited":
+        edits = await styling_edits_since_publish(
+            session,
+            map_id,
+            view=entry.view is not None,
+            basemap=entry.basemap_style is not None,
+            bookmarks=entry.bookmarks is not None,
+        )
+
+    async def as_seen(edit: StylingEdit | None) -> StylingEdit | None:
+        # The history route's gate (edit_metadata on a map the caller owns
+        # or administers) and its redaction.
+        if may_read_history and edit is not None:
+            return await styling_edit_as_seen_by(edit, session, user)
+        return None
+
+    if not styling_applies(entry.styling, edited=edits.layers is not None):
+        if entry.styling == "replace_if_unedited":
+            messages.append(
+                message(
+                    STYLING_KEPT,
+                    "info",
+                    styling_kept_message(await as_seen(edits.layers)),
+                    fix='Send styling "replace" to replace it.',
+                )
+            )
+        return False, frozenset()
+    kept = edits.edited_parts()
+    for part, edit in kept.items():
+        messages.append(
+            message(
+                PART_KEPT,
+                "info",
+                part_kept_message(part, await as_seen(edit)),
+                fix=f'Send styling "replace" to replace the map\'s {part}.',
+                part=part,
+            )
+        )
+    return True, frozenset(kept)
+
+
+def planned_view(view, messages: list[dict]) -> dict[str, float]:
+    """Return the view to save and report any zoom or pitch adjustment."""
+    camera = {
+        "center_lng": view.center[0],
+        "center_lat": view.center[1],
+        "bearing": view.bearing,
+    }
+    changes = []
+    limits = []
+    for name, value, minimum, maximum in (
+        ("zoom", view.zoom, BUILDER_MIN_ZOOM, BUILDER_MAX_ZOOM),
+        ("pitch", view.pitch, 0, 60),
+    ):
+        camera[name] = clamp_number(value, minimum, maximum)
+        if camera[name] != value:
+            changes.append(f"{name} {camera[name]} instead of {value}")
+            limits.append(f"{name} between {minimum} and {maximum}")
+    if changes:
+        messages.append(
+            message(
+                VIEW_CLAMPED,
+                "warning",
+                f"The map uses {' and '.join(changes)}.",
+                fix=f"Set {' and '.join(limits)} in the manifest's view.",
+            )
+        )
+    return camera
 
 
 def _one_line(text: str) -> str:

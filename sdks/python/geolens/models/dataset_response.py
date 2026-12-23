@@ -48,8 +48,10 @@ class DatasetResponse:
         feature_count (int | None):
         source_filename (None | str):
         visibility (str): Access level: private, restricted, internal, public
-        created_by (None | UUID):
-        created_by_display (str):
+        created_by (None | UUID): The creating account's id. Null for an anonymous caller.
+        created_by_display (str): The creating account's name, or a label in its place: 'Unknown' when none is recorded,
+            'System' for automation, and 'Restricted user' when the name can't be shown. An anonymous caller never gets a
+            name.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
         srid (int | None | Unset): Current EPSG SRID of stored geometry
@@ -75,7 +77,6 @@ class DatasetResponse:
         tile_columns (list[str] | None | Unset): Ordered vector-tile property allowlist; null uses zoom defaults, []
             emits geometry-only tiles, list emits those properties at any zoom.
         retention (DatasetRetention | None | Unset): How long rows are kept; null keeps every row.
-        paused_retention (DatasetRetention | None | Unset): Inactive setting awaiting owner or admin review.
         original_srid (int | None | Unset): EPSG SRID of the uploaded source file
         current_version (int | Unset): Monotonic version counter Default: 1.
         source_url (None | str | Unset): URL the data was originally fetched from
@@ -111,7 +112,7 @@ class DatasetResponse:
             nothing has been refreshed yet. Advisory only; never blocks an operation. Distinct from the quality score's own
             freshness, which measures quality_detail.computed_at rather than the source. Default: 'unknown'.
         quality_statement (None | str | Unset):
-        last_edited_by_display (None | str | Unset):
+        last_edited_by_display (None | str | Unset): The last editing account's name. Null for an anonymous caller.
         last_edited_at (datetime.datetime | None | Unset):
         collections (list[CollectionRef] | None | Unset):
         record_status (str | Unset): Lifecycle status. Deliberately not pinned to an enum: the values come from the
@@ -128,7 +129,7 @@ class DatasetResponse:
         theme_category (list[str] | None | Unset): ISO topic category codes
         owner_org (None | str | Unset): Owning organization name
         published_at (datetime.datetime | None | Unset):
-        updated_by (None | Unset | UUID):
+        updated_by (None | Unset | UUID): The last editing account's id. Null for an anonymous caller.
         data_revision (int | None | Unset): Counts writes to the dataset's features and columns. Owner and admin only;
             null for other readers.
         record_type (str | Unset): Record type: 'vector_dataset' (spatial features), 'raster_dataset' (single COG),
@@ -143,9 +144,6 @@ class DatasetResponse:
         stac_assets (DatasetResponseStacAssetsType0 | None | Unset): STAC-style asset dictionary
         stac_extensions (list[str] | None | Unset):
         language (None | str | Unset): ISO 639-1 language code, e.g. en, fr
-        links (list[OGCLink] | None | Unset): Where the data is: `enclosure` for each bulk download, `items` for its
-            features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail
-            endpoint only.
         metadata_warnings (list[str] | None | Unset): Advisory warnings produced by a metadata update — e.g. a
             visibility or status change exposing keywords inherited from an analysis source the new audience cannot open.
             Only ever set on the PATCH response; the change has already applied.
@@ -156,6 +154,10 @@ class DatasetResponse:
             dataset keeps. Set on the detail endpoint only; null elsewhere.
         groups (list[GroupRef] | None | Unset): The sharing groups the dataset is shared with, by name. Set on the
             detail endpoint for the owner and admins only; null elsewhere.
+        paused_retention (DatasetRetention | None | Unset): Inactive setting awaiting owner or admin review.
+        links (list[OGCLink] | None | Unset): Where the data is: `enclosure` for each bulk download, `items` for its
+            features, `tiles` for its tile template, `collection` and `alternate` for its OGC API pages. On the detail
+            endpoint only.
     """
 
     id: UUID
@@ -188,7 +190,6 @@ class DatasetResponse:
     source_format: None | str | Unset = UNSET
     tile_columns: list[str] | None | Unset = UNSET
     retention: DatasetRetention | None | Unset = UNSET
-    paused_retention: DatasetRetention | None | Unset = UNSET
     original_srid: int | None | Unset = UNSET
     current_version: int | Unset = 1
     source_url: None | str | Unset = UNSET
@@ -225,11 +226,12 @@ class DatasetResponse:
     stac_assets: DatasetResponseStacAssetsType0 | None | Unset = UNSET
     stac_extensions: list[str] | None | Unset = UNSET
     language: None | str | Unset = UNSET
-    links: list[OGCLink] | None | Unset = UNSET
     metadata_warnings: list[str] | None | Unset = UNSET
     previous_version: None | PreviousVersionResponse | Unset = UNSET
     previous_versions: list[PreviousVersionResponse] | None | Unset = UNSET
     groups: list[GroupRef] | None | Unset = UNSET
+    paused_retention: DatasetRetention | None | Unset = UNSET
+    links: list[OGCLink] | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -401,14 +403,6 @@ class DatasetResponse:
             retention = self.retention.to_dict()
         else:
             retention = self.retention
-
-        paused_retention: dict[str, Any] | None | Unset
-        if isinstance(self.paused_retention, Unset):
-            paused_retention = UNSET
-        elif isinstance(self.paused_retention, DatasetRetention):
-            paused_retention = self.paused_retention.to_dict()
-        else:
-            paused_retention = self.paused_retention
 
         original_srid: int | None | Unset
         if isinstance(self.original_srid, Unset):
@@ -636,18 +630,6 @@ class DatasetResponse:
         else:
             language = self.language
 
-        links: list[dict[str, Any]] | None | Unset
-        if isinstance(self.links, Unset):
-            links = UNSET
-        elif isinstance(self.links, list):
-            links = []
-            for links_type_0_item_data in self.links:
-                links_type_0_item = links_type_0_item_data.to_dict()
-                links.append(links_type_0_item)
-
-        else:
-            links = self.links
-
         metadata_warnings: list[str] | None | Unset
         if isinstance(self.metadata_warnings, Unset):
             metadata_warnings = UNSET
@@ -690,6 +672,26 @@ class DatasetResponse:
 
         else:
             groups = self.groups
+
+        paused_retention: dict[str, Any] | None | Unset
+        if isinstance(self.paused_retention, Unset):
+            paused_retention = UNSET
+        elif isinstance(self.paused_retention, DatasetRetention):
+            paused_retention = self.paused_retention.to_dict()
+        else:
+            paused_retention = self.paused_retention
+
+        links: list[dict[str, Any]] | None | Unset
+        if isinstance(self.links, Unset):
+            links = UNSET
+        elif isinstance(self.links, list):
+            links = []
+            for links_type_0_item_data in self.links:
+                links_type_0_item = links_type_0_item_data.to_dict()
+                links.append(links_type_0_item)
+
+        else:
+            links = self.links
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -745,8 +747,6 @@ class DatasetResponse:
             field_dict["tile_columns"] = tile_columns
         if retention is not UNSET:
             field_dict["retention"] = retention
-        if paused_retention is not UNSET:
-            field_dict["paused_retention"] = paused_retention
         if original_srid is not UNSET:
             field_dict["original_srid"] = original_srid
         if current_version is not UNSET:
@@ -819,8 +819,6 @@ class DatasetResponse:
             field_dict["stac_extensions"] = stac_extensions
         if language is not UNSET:
             field_dict["language"] = language
-        if links is not UNSET:
-            field_dict["links"] = links
         if metadata_warnings is not UNSET:
             field_dict["metadata_warnings"] = metadata_warnings
         if previous_version is not UNSET:
@@ -829,6 +827,10 @@ class DatasetResponse:
             field_dict["previous_versions"] = previous_versions
         if groups is not UNSET:
             field_dict["groups"] = groups
+        if paused_retention is not UNSET:
+            field_dict["paused_retention"] = paused_retention
+        if links is not UNSET:
+            field_dict["links"] = links
 
         return field_dict
 
@@ -1126,23 +1128,6 @@ class DatasetResponse:
             return cast(DatasetRetention | None | Unset, data)
 
         retention = _parse_retention(d.pop("retention", UNSET))
-
-        def _parse_paused_retention(data: object) -> DatasetRetention | None | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, dict):
-                    raise TypeError()
-                paused_retention_type_0 = DatasetRetention.from_dict(data)
-
-                return paused_retention_type_0
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            return cast(DatasetRetention | None | Unset, data)
-
-        paused_retention = _parse_paused_retention(d.pop("paused_retention", UNSET))
 
         def _parse_original_srid(data: object) -> int | None | Unset:
             if data is None:
@@ -1557,28 +1542,6 @@ class DatasetResponse:
 
         language = _parse_language(d.pop("language", UNSET))
 
-        def _parse_links(data: object) -> list[OGCLink] | None | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, list):
-                    raise TypeError()
-                links_type_0 = []
-                _links_type_0 = data
-                for links_type_0_item_data in _links_type_0:
-                    links_type_0_item = OGCLink.from_dict(links_type_0_item_data)
-
-                    links_type_0.append(links_type_0_item)
-
-                return links_type_0
-            except (TypeError, ValueError, AttributeError, KeyError):
-                pass
-            return cast(list[OGCLink] | None | Unset, data)
-
-        links = _parse_links(d.pop("links", UNSET))
-
         def _parse_metadata_warnings(data: object) -> list[str] | None | Unset:
             if data is None:
                 return data
@@ -1663,6 +1626,45 @@ class DatasetResponse:
 
         groups = _parse_groups(d.pop("groups", UNSET))
 
+        def _parse_paused_retention(data: object) -> DatasetRetention | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                paused_retention_type_0 = DatasetRetention.from_dict(data)
+
+                return paused_retention_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(DatasetRetention | None | Unset, data)
+
+        paused_retention = _parse_paused_retention(d.pop("paused_retention", UNSET))
+
+        def _parse_links(data: object) -> list[OGCLink] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                links_type_0 = []
+                _links_type_0 = data
+                for links_type_0_item_data in _links_type_0:
+                    links_type_0_item = OGCLink.from_dict(links_type_0_item_data)
+
+                    links_type_0.append(links_type_0_item)
+
+                return links_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[OGCLink] | None | Unset, data)
+
+        links = _parse_links(d.pop("links", UNSET))
+
         dataset_response = cls(
             id=id,
             record_id=record_id,
@@ -1694,7 +1696,6 @@ class DatasetResponse:
             source_format=source_format,
             tile_columns=tile_columns,
             retention=retention,
-            paused_retention=paused_retention,
             original_srid=original_srid,
             current_version=current_version,
             source_url=source_url,
@@ -1731,11 +1732,12 @@ class DatasetResponse:
             stac_assets=stac_assets,
             stac_extensions=stac_extensions,
             language=language,
-            links=links,
             metadata_warnings=metadata_warnings,
             previous_version=previous_version,
             previous_versions=previous_versions,
             groups=groups,
+            paused_retention=paused_retention,
+            links=links,
         )
 
         dataset_response.additional_properties = d

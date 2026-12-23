@@ -73,7 +73,7 @@ async def test_map_access_matches_mutation_guards(
 async def test_map_access_honors_permission_extension(monkeypatch, granted):
     user = SimpleNamespace(id=uuid4())
     map_obj = Map(id=uuid4(), created_by=user.id, visibility="public")
-    db = AsyncMock()
+    db = AsyncMock(info={})
     result = MagicMock()
     result.all.return_value = [("editor",)]
     db.execute.return_value = result

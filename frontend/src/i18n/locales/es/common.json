@@ -173,9 +173,12 @@
     "jobFailureScheduledJobMissing": "El trabajo de actualización admitida ya no existe.",
     "jobFailureStaleNeverCommitted": "Obsoleto: la subida terminó pero nunca se confirmó",
     "jobFailureStaleNeverQueued": "Obsoleto: estuvo pendiente demasiado tiempo (nunca se puso en cola)",
+    "jobFailureTransferOrphaned": "El trabajo de la transferencia terminó sin completarla.",
+    "jobFailureTransferRefused": "La regla de aprobación del servidor rechazó la exportación del espacio de trabajo.",
     "jobFailureUploadAbandoned": "Abandonado: la subida nunca se completó",
     "jobFailureUserCancelled": "Cancelado por el usuario",
     "jobFailureCredentialOverHttp": "El servicio de este conjunto de datos usa HTTP sin cifrar, así que no se envió su credencial. Vuelva a importarlo desde la dirección https:// del servicio o pida a un administrador que permita su host.",
+    "jobFailureWorkspaceExportFailed": "La exportación del espacio de trabajo falló. Consulta el estado de la exportación para conocer el motivo.",
     "jobFailureWorkerLost": "Obsoleto: el trabajo se ejecutó demasiado tiempo sin que su proceso de trabajo informara del progreso",
     "requestFailed": "No se pudo completar la solicitud. Inténtalo de nuevo.",
     "badRequest": "No se pudo completar la solicitud. Comprueba los datos introducidos.",
@@ -462,7 +465,8 @@
     "passwordChangeRequired": "Elija una contraseña nueva antes de continuar.",
     "passwordChangeThrottled": "Demasiadas contraseñas actuales incorrectas para esta cuenta. Espere un tiempo y vuelva a intentarlo.",
     "currentPasswordIncorrect": "La contraseña actual es incorrecta.",
-    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual."
+    "passwordUnchanged": "Elija una contraseña nueva distinta de la actual.",
+    "epochUnitsNeedTemporalInteger": "Las unidades de marca de tiempo solo se aplican a columnas enteras con el rol temporal."
   },
   "settings": {
     "apiKeys": {

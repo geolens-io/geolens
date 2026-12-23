@@ -305,7 +305,12 @@ def _admin_only_reads() -> set[str]:
                 found.add(ctx.path)
             elif "_permission_checker" in name:
                 needed = inspect.getclosurevars(call).nonlocals.get("capabilities", ())
-                if {"manage_settings", "manage_users", "manage_tenants"} & set(needed):
+                if {
+                    "manage_settings",
+                    "manage_users",
+                    "manage_tenants",
+                    "transfer_workspace",
+                } & set(needed):
                     found.add(ctx.path)
     return found
 

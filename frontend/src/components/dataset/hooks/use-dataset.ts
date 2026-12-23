@@ -34,6 +34,7 @@ import type {
   DatasetUpdateRequest,
   SearchResponse,
   DatasetRetention,
+  AttributeMetadataListResponse,
   AttributeMetadataUpdate,
   ReuploadServicePreviewRequest,
   DatasetRefreshRunResponse,
@@ -84,13 +85,14 @@ export function useDatasetRows(
   sort?: DatasetRowsSort,
   cql2Filter?: string,
   gid?: number,
-  request: { withBbox?: boolean; embedToken?: string } = {},
+  { enabled = true, ...request }: {
+    withBbox?: boolean; embedToken?: string; withFeatureVersions?: boolean; enabled?: boolean;
+  } = {},
 ) {
-  const { withBbox, embedToken } = request;
   return useQuery({
-    queryKey: queryKeys.datasets.rows(id, limit, cursor, filters, sort, cql2Filter, gid, { withBbox, embedToken }),
-    queryFn: () => getDatasetRows(id, { limit, after: cursor, filters, sort, cql2Filter, gid, withBbox, embedToken }),
-    enabled: !!id,
+    queryKey: queryKeys.datasets.rows(id, limit, cursor, filters, sort, cql2Filter, gid, request),
+    queryFn: () => getDatasetRows(id, { limit, after: cursor, filters, sort, cql2Filter, gid, ...request }),
+    enabled: !!id && enabled,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
@@ -564,16 +566,55 @@ export function useAttributes(datasetId: string | undefined) {
   });
 }
 
+export function isAttributeChanged(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 ||
+    (error.status === 409 && (error.body as { code?: string } | undefined)?.code === 'attribute_changed'));
+}
+
+interface AttributeEdit {
+  attributeId: string;
+  data: AttributeMetadataUpdate;
+  guard?: {
+    version?: { current: string };
+    active: () => boolean;
+  };
+}
+
 export function useUpdateAttribute(datasetId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ attributeId, data }: { attributeId: string; data: AttributeMetadataUpdate }) =>
-      updateAttribute(datasetId!, attributeId, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) });
-      // Attribute metadata changes can affect validation warnings.
-      qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) });
+    // Saves for one dataset run one after another, so the last choice wins.
+    scope: { id: `attribute-update-${datasetId}` },
+    mutationFn: async ({ attributeId, data, guard }: AttributeEdit) => {
+      if (guard && !guard.active()) throw new Error('Attribute editor closed');
+      if (!guard?.version) return updateAttribute(datasetId!, attributeId, data);
+      // Resolve at the front of the queue. Only our own successful PATCHes can
+      // advance the version the editor saw, even if a refetch has already landed.
+      const expected = guard.version.current;
+      const list = qc.getQueryData<AttributeMetadataListResponse>(queryKeys.datasets.attributes(datasetId));
+      const row = list?.attributes.find((attr) => attr.id === attributeId && attr.is_current);
+      if (list && row?.attribute_version !== expected) {
+        throw new ApiError('Attribute changed', 409, { code: 'attribute_changed' });
+      }
+      const saved = await updateAttribute(datasetId!, attributeId, data, expected);
+      const version = saved.attribute_version;
+      if (version && saved.id === attributeId && saved.dataset_id === datasetId) {
+        guard.version.current = version;
+      }
+      return saved;
     },
+    onError: (error, { guard }) => {
+      if (guard?.version && guard.active() && isAttributeChanged(error)) {
+        return qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) });
+      }
+    },
+    // Returned so the mutation stays pending until the refetch lands.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) }),
+        // Attribute metadata changes can affect validation warnings.
+        qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
+      ]),
   });
 }
 

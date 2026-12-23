@@ -333,9 +333,12 @@
     "jobFailureScheduledJobMissing": "已准入的刷新任务已不存在。",
     "jobFailureStaleNeverCommitted": "已过期：上传已完成但从未提交",
     "jobFailureStaleNeverQueued": "已过期：等待时间过长（从未排队）",
+    "jobFailureTransferOrphaned": "传输任务在完成传输前已结束。",
+    "jobFailureTransferRefused": "服务器的审批规则拒绝了工作区导出。",
     "jobFailureUploadAbandoned": "已放弃：上传从未完成",
     "jobFailureUserCancelled": "已由用户取消",
     "jobFailureCredentialOverHttp": "此数据集的服务使用明文 HTTP，因此未发送其凭据。请从该服务的 https:// 地址重新导入，或请管理员允许其主机。",
+    "jobFailureWorkspaceExportFailed": "工作区导出失败。请查看导出状态了解原因。",
     "jobFailureWorkerLost": "已过期：任务运行时间过长，其工作进程未报告进度",
     "requestFailed": "请求未能完成。请重试。",
     "badRequest": "请求未能完成。请检查您的输入。",
@@ -622,7 +625,8 @@
     "passwordChangeRequired": "请先设置新密码再继续。",
     "passwordChangeThrottled": "此帐户的当前密码错误次数过多。请稍后再试。",
     "currentPasswordIncorrect": "当前密码不正确。",
-    "passwordUnchanged": "请设置一个与当前密码不同的新密码。"
+    "passwordUnchanged": "请设置一个与当前密码不同的新密码。",
+    "epochUnitsNeedTemporalInteger": "时间戳单位仅适用于具有时间角色的整数列。"
   },
   "settings": {
     "apiKeys": {

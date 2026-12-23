@@ -60,6 +60,11 @@ _RLS_TABLES = [
     "story_assets",
     "story_group_grants",
     "dataset_storage_cleanup",
+    "workspace_exports",
+    "workspace_imports",
+    "workspace_export_files",
+    "workspace_import_files",
+    "workspace_import_items",
 ]
 
 _POLICY_NAMES = [f"tenant_isolation_{t}" for t in _RLS_TABLES]
@@ -74,6 +79,11 @@ _CREATED_AFTER_0005 = {
     "story_assets",
     "story_group_grants",
     "dataset_storage_cleanup",
+    "workspace_exports",
+    "workspace_imports",
+    "workspace_export_files",
+    "workspace_import_files",
+    "workspace_import_items",
 }
 
 
@@ -109,7 +119,12 @@ async def _get_rls_state() -> dict[str, dict[str, bool]]:
                 to_regclass('catalog.story_maps'),
                 to_regclass('catalog.story_assets'),
                 to_regclass('catalog.story_group_grants'),
-                to_regclass('catalog.dataset_storage_cleanup')
+                to_regclass('catalog.dataset_storage_cleanup'),
+                to_regclass('catalog.workspace_exports'),
+                to_regclass('catalog.workspace_imports'),
+                to_regclass('catalog.workspace_export_files'),
+                to_regclass('catalog.workspace_import_files'),
+                to_regclass('catalog.workspace_import_items')
             ]
         )
         ORDER BY relname

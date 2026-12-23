@@ -83,7 +83,9 @@
     "filtersLabel": "filtres",
     "locationApplied": "Une zone de la carte limite actuellement les résultats.",
     "spatialResultCount": "Affichage de {{count, number}} dans la zone sélectionnée",
-    "updateLocation": "Mettre à jour la zone de localisation"
+    "updateLocation": "Mettre à jour la zone de localisation",
+    "needsAttention": "À vérifier",
+    "needsAttentionHint": "Jeux de données que vous pouvez modifier dont la source est absente, inaccessible ou en retard de mise à jour, ou dont la dernière actualisation a échoué ou a été bloquée."
   },
   "collection": {
     "datasetCount_one": "{{count, number}} jeu de données",
@@ -233,5 +235,17 @@
     "details": "Détails",
     "updated": "Mis à jour",
     "collections": "Collections"
+  },
+  "attention": {
+    "label": "À vérifier",
+    "reasons": {
+      "source_missing": "Source introuvable",
+      "source_inaccessible": "Origine inaccessible",
+      "source_overdue": "Actualisation en retard",
+      "refresh_failed": "Échec de la dernière actualisation",
+      "refresh_blocked": "Dernière actualisation bloquée"
+    },
+    "openSource": "Vérifier la source",
+    "openSourceFor": "Vérifier la source de {{title}}"
   }
 }

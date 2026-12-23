@@ -26,7 +26,7 @@ import { useAllSettings, useConfigMode, useUpdateSettings, useResetSettings } fr
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard';
 import { useEdition } from '@/hooks/use-edition';
 import type { SettingItem } from '@/api/settings';
-import type { ResetHandler } from '@/components/admin/settings/useSettingsForm';
+import { SettingsResets, usePageResets, type ResetHandler } from '@/components/admin/settings/useSettingsForm';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 // Exported for the App route-table guard: a static
@@ -54,7 +54,10 @@ const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
   isSaving: boolean;
   settingsUpdatedAt?: number;
   saveFailed?: boolean;
+  saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
+  dismissedFieldKeys?: readonly string[];
+  onDismissFieldErrors?: (keys: readonly string[]) => void;
 }>> = {
   general: SettingsGeneralTab,
   auth: SettingsAuthTab,
@@ -70,10 +73,15 @@ export function AdminSettingsPage() {
   const { t } = useTranslation('admin');
   useDocumentTitle(t('common:pageTitle.adminSettings'));
   const { tab } = useParams<{ tab: string }>();
-  const { data: allSettings, dataUpdatedAt, isLoading, isError, error } = useAllSettings();
+  const { data: allSettings, dataUpdatedAt, isLoading, isError, error, refetch } = useAllSettings();
   const { data: configMode } = useConfigMode();
   const updateMutation = useUpdateSettings();
   const resetMutation = useResetSettings();
+  const resets = usePageResets(
+    allSettings,
+    dataUpdatedAt,
+    isError ? () => void refetch({ cancelRefetch: false }) : undefined,
+  );
   const { isEnterprise } = useEdition();
   const [isDirty, setIsDirty] = useState(false);
   const blocker = useUnsavedGuard(isDirty);
@@ -89,6 +97,25 @@ export function AdminSettingsPage() {
     : ALL_TAB_KEYS.filter(t => t !== 'appearance');
   const activeTab = (tab && visibleTabs.includes(tab as TabKey) ? tab : null) as TabKey | null;
 
+  // A save keeps running when the admin changes tab, so Save stays disabled
+  // there. Its error belongs to the tab that sent it only.
+  const [sentFromTab, setSentFromTab] = useState<TabKey | null>(null);
+  const errorTab = sentFromTab === activeTab;
+  // Retired field refusals are tied to the error object they came from, and
+  // live here so they stay retired when the tab remounts.
+  const [dismissed, setDismissed] = useState<{ error: unknown; keys: readonly string[] }>({
+    error: undefined,
+    keys: [],
+  });
+  const dismissFieldErrors = useCallback(
+    (keys: readonly string[]) =>
+      setDismissed((prev) => ({
+        error: updateMutation.error,
+        keys: [...(prev.error === updateMutation.error ? prev.keys : []), ...keys],
+      })),
+    [updateMutation.error],
+  );
+
   if (!activeTab) {
     return <Navigate to="/admin/settings/general" replace />;
   }
@@ -96,6 +123,7 @@ export function AdminSettingsPage() {
   const envOnly = configMode?.env_only ?? allSettings?.env_only ?? false;
 
   function handleSave(changes: Record<string, unknown>) {
+    setSentFromTab(activeTab);
     return updateMutation.mutateAsync(changes).then(
       () => true,
       () => false,
@@ -162,16 +190,21 @@ export function AdminSettingsPage() {
       <div className="space-y-6">
         <EnvOnlyBanner />
 
-        <TabComponent
-          settings={tabs[activeTab] ?? []}
-          envOnly={envOnly}
-          onSave={handleSave}
-          onReset={handleReset}
-          isSaving={updateMutation.isPending}
-          settingsUpdatedAt={dataUpdatedAt}
-          saveFailed={updateMutation.isError}
-          onDirtyChange={handleDirtyChange}
-        />
+        <SettingsResets.Provider value={resets}>
+          <TabComponent
+            settings={tabs[activeTab] ?? []}
+            envOnly={envOnly}
+            onSave={handleSave}
+            onReset={handleReset}
+            isSaving={updateMutation.isPending}
+            settingsUpdatedAt={dataUpdatedAt}
+            saveFailed={errorTab && updateMutation.isError}
+            saveError={errorTab ? updateMutation.error : undefined}
+            dismissedFieldKeys={dismissed.error === updateMutation.error ? dismissed.keys : []}
+            onDismissFieldErrors={dismissFieldErrors}
+            onDirtyChange={handleDirtyChange}
+          />
+        </SettingsResets.Provider>
       </div>
 
       {/* Unsaved changes navigation guard: a modal AlertDialog forcing an

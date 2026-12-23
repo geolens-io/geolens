@@ -150,10 +150,10 @@ from __future__ import annotations
 
 import ast
 from collections import Counter, defaultdict
-from pathlib import Path
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-APP_ROOT = Path(__file__).resolve().parent.parent / "app"
+from tests.app_modules import APP_ROOT, iter_app_modules
 
 # The module that owns the policy, and the two functions this gate trusts.
 POLICY_MODULE = "app.core.service_tokens"
@@ -290,14 +290,6 @@ class _Kind(NamedTuple):
 
     kind: str
     result: int
-
-
-def _app_modules() -> list[tuple[str, ast.Module]]:
-    modules = []
-    for path in sorted(APP_ROOT.rglob("*.py")):
-        rel = path.relative_to(APP_ROOT).as_posix()
-        modules.append((rel, ast.parse(path.read_text(encoding="utf-8"))))
-    return modules
 
 
 def _annotate_parents(tree: ast.Module) -> None:
@@ -981,9 +973,9 @@ def _scan_module(rel: str, tree: ast.Module) -> _Scan:
     return scan
 
 
-def _scan_backend() -> _Scan:
+def _scan_backend(modules: Iterable[tuple[str, ast.Module]]) -> _Scan:
     total = _Scan()
-    for rel, tree in _app_modules():
+    for rel, tree in modules:
         total.absorb(_scan_module(rel, tree))
     return total
 
@@ -1019,7 +1011,7 @@ def _allowlist_failures(
 
 
 def test_header_file_writes_come_from_the_shared_builder() -> None:
-    scan = _scan_backend()
+    scan = _scan_backend(iter_app_modules())
     assert scan.write_sites >= MIN_HEADER_FILE_WRITE_SITES, (
         "the walk found no header-file writes at all, so every assertion "
         "about them is vacuous"
@@ -1031,7 +1023,7 @@ def test_header_file_writes_come_from_the_shared_builder() -> None:
 
 
 def test_credential_headers_come_from_the_shared_builder() -> None:
-    scan = _scan_backend()
+    scan = _scan_backend(iter_app_modules())
     assert scan.header_sites >= MIN_CREDENTIAL_HEADER_SITES, (
         "the walk found no credential headers at all, so every assertion "
         "about them is vacuous"
@@ -1044,16 +1036,22 @@ def test_credential_headers_come_from_the_shared_builder() -> None:
 
 def test_the_walk_actually_covers_the_backend() -> None:
     """The positive control for the two allowlist assertions above."""
-    modules = _app_modules()
-    assert len(modules) >= MIN_APP_MODULES
-    assert any(_scope_calls(tree, HEADER_DIR_HELPER) for _, tree in modules), (
+    helper_calls: list[bool] = []
+
+    def checked_modules() -> Iterator[tuple[str, ast.Module]]:
+        for rel, tree in iter_app_modules():
+            helper_calls.append(_scope_calls(tree, HEADER_DIR_HELPER))
+            yield rel, tree
+
+    scan = _scan_backend(checked_modules())
+    assert len(helper_calls) >= MIN_APP_MODULES
+    assert any(helper_calls), (
         f"{HEADER_DIR_HELPER}() is called nowhere, so the header-file rule "
         "matches nothing"
     )
     # The scan reaches outside the sources package, which the rule once missed: it was
     # scoped to sources/adapters/ and so never looked at sources/router.py or
     # anything else.
-    scan = _scan_backend()
     scanned = {site[0] for site in scan.seen_headers}
     assert "modules/catalog/sources/router.py" in scanned
     assert any(not rel.startswith("modules/catalog/sources/") for rel in scanned)

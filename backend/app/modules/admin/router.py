@@ -67,6 +67,7 @@ from app.core.csv_safety import escape_csv_formula
 from app.core.dependencies import get_client_ip, get_db
 from app.core.url_redaction import redact_url_credentials
 from app.modules.admin.router_groups import router as groups_router
+from app.modules.admin.router_jobs import router as jobs_archive_router
 from app.modules.admin.router_operations import router as operations_router
 from app.platform.binary_response import binary_response
 from app.platform.extensions import get_catalog_port
@@ -100,6 +101,7 @@ logger = structlog.stdlib.get_logger(__name__)
 router = APIRouter(prefix="/admin", tags=["Admin"], responses=ERROR_RESPONSES_AUTH)
 router.include_router(operations_router)
 router.include_router(groups_router)
+router.include_router(jobs_archive_router)
 
 require_ai_status_reader = require_mode_permission(
     single_tenant="manage_users", multi_tenant="manage_tenants"
@@ -497,7 +499,7 @@ async def update_user(
         or body.status in {"suspended", "deactivated"}
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot change your own role or disable your own account",
         )
     service = AdminService(db)
@@ -506,7 +508,7 @@ async def update_user(
             user_id, body, current_user_id=current_user.id
         )
     except PendingUserMutationError as exc:
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
     except ValueError as exc:
         _raise_on_error(exc, status.HTTP_409_CONFLICT)
     ip = get_client_ip(request)
@@ -604,7 +606,7 @@ async def reset_user_password(
     try:
         user = await service.reset_user_password(user_id, body.password)
     except ValueError as exc:
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
     ip = get_client_ip(request)
     await audit_emit(
         db,
@@ -656,7 +658,7 @@ async def convert_saml_to_local(
     # 400/403) per the existing convention.
     if user_id == current_user.id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot convert your own account; use a different admin account",
         )
 
@@ -668,7 +670,7 @@ async def convert_saml_to_local(
     except ValueError as exc:
         # Every other ValueError (auth_provider mismatch, no SAML linkage) is
         # a 422.
-        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_ENTITY)
+        _raise_on_error(exc, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
     ip = get_client_ip(request)
     await audit_emit(

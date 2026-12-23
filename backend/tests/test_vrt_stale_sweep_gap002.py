@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from tests.stale_settlers import STALE_SETTLERS
+from tests.stale_settlers import STALE_SETTLERS, isolate_mock_sweep
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +326,7 @@ async def test_fail_stale_jobs_commit_failure_keeps_external_artifacts(
     storage.delete = AsyncMock()
     monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
     monkeypatch.setattr(settings, "upload_staging_dir", str(tmp_path))
+    isolate_mock_sweep(monkeypatch)
 
     with (
         patch("app.platform.storage.get_storage", return_value=storage),
@@ -376,7 +377,7 @@ async def test_fail_stale_jobs_commit_failure_keeps_stale_generation_storage_int
 
 
 @pytest.mark.asyncio
-async def test_fail_stale_jobs_purges_terminal_jobs_past_retention():
+async def test_fail_stale_jobs_purges_terminal_jobs_past_retention(monkeypatch):
     """The purge is one DELETE that carries the terminal-status predicates
     itself (a SELECT-then-DELETE-by-id pair raced with
     /jobs/{id}/retry)."""
@@ -385,6 +386,7 @@ async def test_fail_stale_jobs_purges_terminal_jobs_past_retention():
     from app.platform.jobs.router import fail_stale_jobs
 
     mock_db = _make_mock_db_for_fail_stale(purge_candidates=[(None,)])
+    isolate_mock_sweep(monkeypatch)
     await fail_stale_jobs(mock_db)
 
     # 5 sweeps (the pending clause is two statements) + the
@@ -562,6 +564,7 @@ async def test_fail_stale_jobs_retention_zero_disables_purge(monkeypatch):
 
     monkeypatch.setattr(settings, "ingest_jobs_retention_days", 0)
     mock_db = _make_mock_db_for_fail_stale()
+    isolate_mock_sweep(monkeypatch)
     await fail_stale_jobs(mock_db)
 
     # 5 sweeps (two pending clauses) plus the VRT asset

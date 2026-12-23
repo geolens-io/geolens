@@ -221,6 +221,59 @@
     "reviewState": {
       "awaiting": "En attente de révision",
       "resolved": "Révisé"
+    },
+    "archive": {
+      "held": "L'original n'est pas archivé, GeoLens conserve donc le fichier téléversé de cette tâche. {{reason}}",
+      "putBack": "Pour réessayer, remettez l'original là où la tâche l'enregistre : copiez-le sous un autre nom, puis renommez-le à sa place, afin que GeoLens n'archive jamais un fichier partiel.",
+      "released": "Un administrateur a libéré le fichier téléversé de cette tâche après examen. {{reason}}",
+      "releasedReadable": "Un administrateur a libéré le fichier téléversé de cette tâche après examen, alors que le stockage pouvait encore le lire. {{reason}}",
+      "reasons": {
+        "archive_unknown": "GeoLens ne peut pas savoir, d'après la tâche, où va son archive ; aucune nouvelle tentative ne peut donc archiver le fichier téléversé.",
+        "original_missing": "GeoLens n'a trouvé ni le fichier téléversé là où la tâche l'enregistre, ni une archive.",
+        "archive_unverified": "Une archive existe, mais elle est peut-être incomplète.",
+        "other": "L'archive n'a pas pu être confirmée."
+      },
+      "retry": "Réessayer l'archivage",
+      "retrying": "Nouvelle tentative...",
+      "retryFailed": "Impossible de réessayer l'archivage.",
+      "retryResult": {
+        "archived": "L'original est archivé.",
+        "owed": "La copie vers l'archive a échoué. GeoLens la réessaiera automatiquement.",
+        "held": "Rien n'a changé : GeoLens ne peut toujours pas archiver le fichier téléversé depuis l'emplacement enregistré par la tâche.",
+        "released": "Ce fichier téléversé avait déjà été libéré.",
+        "not_held": "Cette tâche ne conserve plus de fichier téléversé."
+      },
+      "releaseOpen": "Libérer le fichier téléversé...",
+      "release": {
+        "title": "Libérer le fichier téléversé ?",
+        "description": "L'original de « {{name}} » n'est pas archivé. {{reason}} La libération ne supprime rien maintenant et ne change rien d'autre au jeu de données. Elle permet au nettoyage, qui s'exécute toutes les cinq minutes, de supprimer le fichier téléversé de cette tâche à partir de son prochain passage, et à la purge de rétention de retirer la tâche plus tard. Ce qui est déjà archivé reste avec le jeu de données.",
+        "mountCheck": "Avant de libérer une tâche dont GeoLens n'a pas trouvé le fichier téléversé, vérifiez que le volume de préparation des téléversements est monté et lisible. Un volume non monté paraît vide.",
+        "confirmPrompt": "Saisissez le nom du jeu de données pour confirmer :",
+        "confirmIdPrompt": "Saisissez l’identifiant du jeu de données pour confirmer :",
+        "confirm": "Libérer le fichier téléversé",
+        "releasing": "Libération...",
+        "readableTitle": "Le fichier téléversé existe encore",
+        "readableDescription": "GeoLens peut encore lire le fichier téléversé de « {{name}} », mais aucune nouvelle tentative ne peut l'archiver. La libération fait que GeoLens cesse de conserver les fichiers ci-dessous. Copiez-les d'abord si vous pourriez en avoir besoin.",
+        "readableLocation": "Fichiers encore lisibles :",
+        "readableConfirm": "Libérer et supprimer le fichier téléversé",
+        "done": "Fichier téléversé libéré.",
+        "readable": "Fichier téléversé libéré. Les nettoyages suppriment les fichiers qu'ils couvrent.",
+        "archived": "L'archive a été trouvée et confirmée. Rien n'a été libéré.",
+        "notHeld": "Cette tâche ne conserve plus de fichier téléversé. Rien n'a été libéré.",
+        "deletedByCleanup": "Un prochain nettoyage supprime ce fichier, et il ne pourra pas être récupéré.",
+        "keptByCleanup": "Aucun nettoyage ne supprime ce fichier à coup sûr. Supprimez-le vous-même si vous n'en avez plus besoin."
+      },
+      "errors": {
+        "title_mismatch": "Le nom ne correspond pas au titre du jeu de données.",
+        "original_readable": "Le fichier téléversé est encore lisible. Réessayez plutôt l'archivage.",
+        "archive_owed": "L'archivage est en attente et réessayé automatiquement ; il n'y a donc rien à libérer.",
+        "archive_storage_unavailable": "Le stockage n'a pas pu dire si le fichier téléversé ou l'archive existent. Rien n'a changé ; réessayez plus tard.",
+        "failed": "Impossible de libérer le fichier téléversé.",
+        "datasetLoad": "Impossible de charger le nom du jeu de données. Fermez cette boîte de dialogue et réessayez.",
+        "upload_changed": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau le nom.",
+        "upload_changed_id": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau l’identifiant du jeu de données."
+      },
+      "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes."
     }
   },
   "audit": {
@@ -529,7 +582,8 @@
         "manage_collections": "Gérer les collections",
         "use_ai_chat": "Chat IA",
         "manage_users": "Gérer les utilisateurs",
-        "manage_settings": "Gérer les paramètres"
+        "manage_settings": "Gérer les paramètres",
+        "transfer_workspace": "Exporter l’espace de travail"
       }
     },
     "general": {
@@ -557,6 +611,11 @@
       "bannerColorInfo": "Information (bleu)",
       "bannerColorSuccess": "Succès (vert)",
       "bannerColorDestructive": "Alerte (rouge)",
+      "popupMediaLoading": "Images et vidéos des fenêtres contextuelles",
+      "popupMediaLoadingDescription": "Indique si les fenêtres contextuelles des entités chargent aussitôt les images et vidéos d'autres sites ou seulement après un clic. Les médias de l'adresse de ce site se chargent toujours. Par défaut, les liens publics et les intégrations demandent même aux personnes connectées, et l'application elle-même charge aussitôt pour les personnes connectées.",
+      "popupMediaLoadingAuto": "Demander sur les liens publics, les intégrations et hors connexion",
+      "popupMediaLoadingAsk": "Toujours demander avant",
+      "popupMediaLoadingAlways": "Toujours charger aussitôt",
       "publicAppUrl": "URL publique de l'application",
       "publicAppUrlDescription": "L'URL GeoLens destinée au navigateur. Utilisez l'origine du frontend sans le suffixe /api.",
       "publicApiUrl": "URL publique de l'API",

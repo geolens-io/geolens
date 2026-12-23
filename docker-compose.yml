@@ -134,8 +134,10 @@ x-app-runtime-env: &app-runtime-env
   TITILER_BASE_URL: "${TITILER_BASE_URL:-http://titiler:8000}"
   REMOTE_RASTER_RELAY_BASE_URL: "${REMOTE_RASTER_RELAY_BASE_URL:-http://api:8000}"
 
-# api, worker and migrate start as root, chown their volumes, then setpriv to
-# uid 1001; the added caps cover only that. titiler drops all caps and stays out.
+# api and worker start as root, chown their volumes, then setpriv to uid 1001.
+# The added caps cover only that, plus KILL so Docker's init, which stays root,
+# can pass a stop signal on. migrate runs as uid 1001 and only shares the list.
+# titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
@@ -145,6 +147,7 @@ x-hardened-base: &hardened-base
     - CHOWN          # chown -R appuser:appgroup ${STAGING_DIR}
     - DAC_OVERRIDE   # chmod g+rwX inside arbitrary-perm volume mounts
     - FOWNER         # chmod operates on files owned by other UIDs
+    - KILL           # docker-init signals the uid 1001 process on stop
     - SETGID         # setpriv --regid 1001
     - SETUID         # setpriv --reuid 1001
   read_only: true
@@ -266,7 +269,8 @@ services:
     # Root only to fix volume ownership; the entrypoint setprivs to uid 1001.
     user: "0:0"
     init: true
-    stop_grace_period: 30s
+    # 5s past uvicorn's default drain, so shutdown cleanup still runs.
+    stop_grace_period: 35s
     restart: unless-stopped
     # 4g also fits pytest -n 4 with coverage.
     mem_limit: "${API_MEM_LIMIT:-4g}"
@@ -356,7 +360,7 @@ services:
     # with $remote_addr (frontend/nginx.conf); rate limits and audit logs read the
     # client address uvicorn takes from it.
     command: >
-      sh -c "uv run --no-dev uvicorn app.api.main:app
+      sh -c "exec uv run --no-dev uvicorn app.api.main:app
       --host 0.0.0.0 --port 8000
       --workers $${UVICORN_WORKERS:-1}
       --timeout-keep-alive $${UVICORN_TIMEOUT_KEEP_ALIVE:-5}
@@ -790,7 +794,7 @@ services:
       start_period: 5s
 
   valkey:
-    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    image: valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
     profiles: ["cloud-dev"]
     # cap_drop ALL breaks the entrypoint's setpriv; a non-root user skips it.
     user: "valkey"

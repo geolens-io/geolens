@@ -909,12 +909,12 @@ async def reupload_preview(
             layer_names_in_file = {lyr["name"] for lyr in all_layers}
             if layer_name not in layer_names_in_file:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Layer '{layer_name}' not found in this file.",
                 )
         elif info.get("layer_name") and layer_name != info["layer_name"]:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     f"Layer '{layer_name}' not found in this file "
                     f"(single-layer file contains '{info['layer_name']}')."

@@ -31,6 +31,7 @@ import app.processing.embeddings.models  # noqa: F401
 import app.processing.ai.token_usage  # noqa: F401
 import app.modules.catalog.sources.models  # noqa: F401
 import app.modules.tenancy.models  # noqa: F401 -- register tenancy models
+import app.modules.workspace.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

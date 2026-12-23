@@ -14,6 +14,7 @@ MANAGE_SETTINGS = "manage_settings"
 # default "admin" role — a per-tenant admin must not gain cross-tenant
 # tenant CRUD (IDOR). Granted out-of-band by ops.
 MANAGE_TENANTS = "manage_tenants"
+TRANSFER_WORKSPACE = "transfer_workspace"
 
 ALL_CAPABILITIES: list[str] = [
     UPLOAD,
@@ -25,6 +26,7 @@ ALL_CAPABILITIES: list[str] = [
     MANAGE_USERS,
     MANAGE_SETTINGS,
     MANAGE_TENANTS,
+    TRANSFER_WORKSPACE,
 ]
 
 DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
@@ -38,6 +40,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_USERS: False,
         MANAGE_SETTINGS: False,
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: False,
     },
     "editor": {
         UPLOAD: True,
@@ -49,6 +52,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_USERS: False,
         MANAGE_SETTINGS: False,
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: False,
     },
     "admin": {
         UPLOAD: True,
@@ -61,5 +65,6 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, dict[str, bool]] = {
         MANAGE_SETTINGS: True,
         # Fleet-superadmin only, never a per-tenant admin (IDOR risk).
         MANAGE_TENANTS: False,
+        TRANSFER_WORKSPACE: True,
     },
 }

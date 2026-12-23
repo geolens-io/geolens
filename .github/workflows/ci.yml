@@ -274,6 +274,7 @@ jobs:
               - 'frontend/Dockerfile.dev'
               - 'frontend/docker-entrypoint.sh'
               - 'frontend/index.html'
+              - 'frontend/public/env-config.template.js'
               - 'frontend/public/llms.txt'
               - 'frontend/public/theme-init.js'
               - 'frontend/src/types/api.ts'
@@ -1438,12 +1439,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name cli-test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-cli-test-db
+            geolens-cli-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec cli-test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"
@@ -1695,12 +1698,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-test-db
+            geolens-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"
@@ -2308,7 +2313,7 @@ jobs:
         run: uv run bandit -r app/ -c pyproject.toml --severity-level high --confidence-level high
 
       - name: Run pip-audit (dependency vulnerability scan)
-        run: uv run pip-audit --strict --desc
+        run: uv run pip-audit --strict --desc $(python ../scripts/audit_python.py exceptions)
 
   # The weekly scan runs independently. Even a docs-only pull request checks
   # the current dependencies against new advisories.
@@ -2374,9 +2379,11 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres --network geolens-mssql \
             -e POSTGRES_DB=postgres -e POSTGRES_USER=geolens -e POSTGRES_PASSWORD \
-            geolens-test-db
+            geolens-test-db -c jit=off
 
       - name: Build the API image
         timeout-minutes: 25
@@ -2603,7 +2610,7 @@ jobs:
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-26.04
     needs: [backend-lint, backend-test, frontend-lint, frontend-test, security-scan]
-    # A clean run takes about 27 minutes. Playwright's CI globalTimeout stops
+    # A clean run takes about 25 minutes. Playwright's CI globalTimeout stops
     # the main suite at 30, so failing specs that each burn their retries
     # still reach the failure summary below. The cap also covers a slow setup:
     # the browser install alone may take 13 minutes.
@@ -2620,8 +2627,10 @@ jobs:
 
       - uses: ./.github/actions/setup-browser
 
+      # The accessibility job runs these two specs in the same nightly, and
+      # its result reaches the same report.
       - name: Run E2E tests
-        run: npx playwright test
+        run: npx playwright test '^(?!.*/(accessibility|keyboard-nav)\.spec\.ts)'
 
       # The default config does not cover the builder-hardening suite, so
       # it needs its own step. Chromium projects only: the runner
@@ -2801,12 +2810,14 @@ jobs:
           echo "docker build failed (attempt $attempt/5), retrying in 10s..."
           sleep 10
           done
+          # Like db/postgresql.conf: compiling one large search query can take
+          # seconds, and on a busy runner it can pass the anonymous read deadline.
           docker run -d --name test-postgres \
             -e POSTGRES_DB=postgres \
             -e POSTGRES_USER=geolens \
             -e POSTGRES_PASSWORD=geolens_test \
             -p 5432:5432 \
-            geolens-test-db
+            geolens-test-db -c jit=off
           for i in $(seq 1 30); do
             if docker exec test-postgres pg_isready -U geolens -d postgres >/dev/null 2>&1; then
               echo "PostgreSQL is ready"
@@ -2857,8 +2868,9 @@ jobs:
         run: uv run pytest tests/evals/ -v --tb=short
 
   # ---- E2E / A11Y trigger matrix ----
-  # nightly cron ("0 7 * * *") + workflow_dispatch → e2e-test (full npx playwright test
-  #                                                  + builder-hardening chromium suite)
+  # nightly cron ("0 7 * * *") + workflow_dispatch → e2e-test (npx playwright test without the
+  #                                                  accessibility job's specs, then the
+  #                                                  builder-hardening chromium suite)
   # release tag push (v*)                         → prod-smoke.yml (e2e:smoke:audit against
   #                                                  published images), gates release.yml via
   #                                                  workflow_run on "Prod Compose Smoke"

@@ -1,5 +1,7 @@
 import type { StyleSpecification } from 'maplibre-gl';
+import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
+import { ApiError } from '@/api/client';
 import { render, screen, fireEvent, act, within, waitFor } from '@/test/test-utils';
 import type { VectorTileToken } from '@/api/tiles';
 import type { BasemapEntry } from '@/api/settings';
@@ -227,6 +229,70 @@ describe('DatasetMap interaction state', () => {
     createFeatureMutateAsync.mockResolvedValue({});
   });
 
+  it('sends explicit clears on retries after a lost create response, only for the same sketch', async () => {
+    createFeatureMutateAsync
+      .mockRejectedValueOnce(new Error('lost response'))
+      .mockRejectedValueOnce(new Error('lost response'));
+    const map = () => (
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Point"
+        datasetId="dataset-1"
+        columnInfo={[
+          { name: 'site', type: 'text' },
+          { name: 'crew', type: 'text' },
+          { name: 'population', type: 'integer' },
+          { name: 'verified', type: 'boolean' },
+        ]}
+        canEdit
+      />
+    );
+    const { rerender } = render(map());
+    function sketch() {
+      act(() => {
+        terraDrawState.handleDrawFinish?.({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [1, 1] },
+          properties: {},
+        });
+      });
+    }
+    async function save() {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      });
+    }
+
+    sketch();
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    fireEvent.change(screen.getByLabelText('population'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'verified' }));
+    await save();
+    const first = createFeatureMutateAsync.mock.calls[0][0];
+    expect(first.properties).toEqual({ site: 'North', population: 100, verified: true });
+
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('population'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'verified' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'verified' }));
+    rerender(map());
+    expect(screen.getByRole('checkbox', { name: 'verified' })).toBePartiallyChecked();
+    const cleared = { site: null, population: null, verified: null };
+    await save();
+    expect(createFeatureMutateAsync.mock.calls[1][0]).toMatchObject({
+      idempotencyKey: first.idempotencyKey, attempt: 2,
+    });
+    expect(createFeatureMutateAsync.mock.calls[1][0].properties).toEqual(cleared);
+    rerender(map());
+    await save();
+    expect(createFeatureMutateAsync.mock.calls[2][0].properties).toEqual(cleared);
+
+    sketch();
+    await save();
+    expect(createFeatureMutateAsync.mock.calls[3][0].properties).toEqual({});
+  });
+
   it('does not let an older create completion clear a replacement draft', async () => {
     let resolveCreate!: (value: unknown) => void;
     createFeatureMutateAsync.mockReturnValueOnce(new Promise((resolve) => {
@@ -266,6 +332,7 @@ describe('DatasetMap interaction state', () => {
     });
 
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByLabelText('population')).toHaveValue(null);
   });
 
   it('keeps the hero map static until edit mode starts', () => {
@@ -369,6 +436,27 @@ describe('DatasetMap interaction state', () => {
 
     expect(screen.getByTitle('Zoom to dataset extent')).toBeInTheDocument();
     expect(screen.getByTestId('nav-control')).toBeInTheDocument();
+  });
+
+  it('queues local raster preview tiles without changing the basemap', () => {
+    const id = '706a0cf4-b2a0-4bb5-8681-6c75c5862452';
+    const path = '/raster-tiles/' + id + '/tiles/';
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName={null}
+        geometryType={null}
+        datasetId={id}
+        recordType="raster_dataset"
+        rasterTileUrl={path + '{z}/{x}/{y}.png'}
+      />,
+    );
+    act(() => mapSpy.onLoad!({ target: fakeMap }));
+    const transform = (fakeMap.setTransformRequest as ReturnType<typeof vi.fn>).mock.lastCall![0];
+    const tile = window.location.origin + path + '3/2/1.png?v=1';
+    expect(transform(tile).url).toBe('geolens-tile://' + tile);
+    const basemap = 'https://basemap.example' + path + '3/2/1.png';
+    expect(transform(basemap)).toEqual({ url: basemap });
   });
 
   it('shows zoom-to-extent for raster dataset', () => {
@@ -548,6 +636,24 @@ describe('DatasetMap editing UI states', () => {
 
     expect(screen.getByText('Delete Feature')).toBeInTheDocument();
     expect(screen.getByText('Delete this feature? This cannot be undone.')).toBeInTheDocument();
+  });
+
+  it('retires a delete confirmation when the same gid is reselected', () => {
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-1', properties: {} };
+    const props = {
+      bbox: [-10, -10, 10, 10] as [number, number, number, number],
+      tableName: 'example_table',
+      geometryType: 'Polygon',
+      datasetId: 'dataset-1',
+      canEdit: true,
+    };
+    const { rerender } = render(<DatasetMap {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /Delete feature/i }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-2', properties: {} };
+    rerender(<DatasetMap {...props} bbox={[...props.bbox]} />);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
   it('shows feature ID in delete confirmation dialog', () => {
@@ -1755,6 +1861,36 @@ describe('DatasetMap new feature saved without an attribute form', () => {
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
   });
 
+  it.each([
+    { code: 'feature_changed', feature: { id: 7, feature_version: null } },
+    { code: 'feature_ids_repeat', gids: [7] },
+    { code: 'feature_changed', feature: { id: 7, table_id: '111', feature_version: 'first' } },
+  ])('holds a refused sketch until discard after a keyed retry returns %j', async (detail) => {
+    const settle = pendingCreate('reject');
+    createFeatureMutateAsync.mockRejectedValueOnce(new ApiError('conflict', 409, detail));
+    const user = userEvent.setup();
+    render(renderMap());
+    finishSketch();
+    await settle();
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    if (detail.feature?.feature_version) {
+      updateFeatureMutateAsync.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
+      await user.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(updateFeatureMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+        gid: 7, tableId: '111', featureVersion: 'first',
+      }));
+    }
+    expect(dialog.getByRole('alert')).toHaveTextContent(/select the feature again/i);
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Skip' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(createFeatureMutateAsync).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the shape when the automatic save is refused and saves it again on request', async () => {
     const settle = pendingCreate('reject');
     render(renderMap());
@@ -2285,6 +2421,112 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
     updateFeatureMutateAsync.mockReset();
   });
 
+  it.each(['feature_changed', 'feature_ids_repeat'])('retains the draft and blocks further writes after %s', async (code) => {
+    drawingState.setSelectedFeature.mockImplementationOnce((feature) => { drawingState.selectedFeature = feature; });
+    updateFeatureMutateAsync.mockRejectedValueOnce(new ApiError('conflict', 409, { code }));
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Polygon"
+        datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }]}
+        canEdit
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
+    const dialog = within(screen.getByRole('dialog'));
+    await act(async () => {
+      fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    });
+
+    expect(dialog.getByRole('alert')).toHaveTextContent(/select the feature again/i);
+    expect(dialog.getByRole('alert')).toHaveFocus();
+    expect(dialog.getByLabelText('site')).toHaveValue('North');
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await act(async () => {
+      fireEvent.submit(dialog.getByLabelText('site').closest('form')!);
+    });
+    expect(updateFeatureMutateAsync).toHaveBeenCalledOnce();
+    expect(dialog.getByLabelText('site')).toHaveValue('North');
+    drawingState.clearSelectedFeature.mockClear();
+    const user = userEvent.setup();
+    const shortcut = vi.fn();
+    document.addEventListener('keydown', shortcut);
+    try {
+      await user.keyboard('{Escape}');
+      expect(shortcut).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', shortcut);
+    }
+    await user.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(dialog.getByLabelText('site')).toHaveValue('North');
+    expect(dialog.queryByRole('button', { name: 'Close' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Discard changes' }));
+    expect(drawingState.clearSelectedFeature).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['feature_changed', 'feature_ids_repeat'])('replaces map actions with a persistent notice after delete returns %s', async (code) => {
+    drawingState.setSelectedFeature.mockImplementationOnce((feature) => { drawingState.selectedFeature = feature; });
+    deleteFeatureMutateAsync.mockRejectedValueOnce(new ApiError('conflict', 409, { code }));
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Polygon"
+        datasetId="dataset-1"
+        canEdit
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Delete feature/i }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Reselect the feature/);
+    expect(screen.queryByRole('button', { name: /Delete feature|Edit attributes|Save changes/i })).toBeNull();
+    drawingState.clearSelectedFeature.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(drawingState.clearSelectedFeature).toHaveBeenCalledOnce();
+  });
+
+  it('keeps refused changes until cancelled, then reopens with stored values', async () => {
+    updateFeatureMutateAsync.mockRejectedValueOnce(new Error('invalid value'));
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-1', properties: { site: 'North', crew: 'A' } };
+    const map = (canEdit: boolean) => (
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Polygon"
+        datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }, { name: 'crew', type: 'text' }]}
+        canEdit={canEdit}
+      />
+    );
+    const { rerender } = render(map(true));
+    fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'South' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+
+    expect(updateFeatureMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      properties: { site: 'South' },
+    }));
+    expect(screen.getByLabelText('site')).toHaveValue('South');
+    rerender(map(false));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    rerender(map(true));
+    expect(screen.getByLabelText('site')).toHaveValue('South');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
+    expect(screen.getByLabelText('site')).toHaveValue('North');
+  });
+
   it('keeps the dialog open when the identity changed while the update was in flight', async () => {
     let resolveUpdate!: (value: unknown) => void;
     updateFeatureMutateAsync.mockReturnValueOnce(
@@ -2299,12 +2541,14 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
         tableName="example_table"
         geometryType="Polygon"
         datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }]}
         canEdit
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
     expect(screen.getByText('Edit Feature Attributes')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
 
     fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
 
@@ -2325,18 +2569,21 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
   });
 
   it('closes the dialog when the update succeeds and the identity has not changed', async () => {
+    updateFeatureMutateAsync.mockResolvedValueOnce({});
     render(
       <DatasetMap
         bbox={[-10, -10, 10, 10]}
         tableName="example_table"
         geometryType="Polygon"
         datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }]}
         canEdit
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
     expect(screen.getByText('Edit Feature Attributes')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('site'), { target: { value: 'North' } });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));

@@ -221,6 +221,59 @@
     "reviewState": {
       "awaiting": "En espera de revisión",
       "resolved": "Revisado"
+    },
+    "archive": {
+      "held": "El original no está archivado, así que GeoLens conserva el archivo subido de este trabajo. {{reason}}",
+      "putBack": "Para reintentar, vuelve a colocar el original donde lo registra el trabajo: cópialo con otro nombre y luego renómbralo en su sitio, para que GeoLens nunca archive un archivo parcial.",
+      "released": "Un administrador liberó el archivo subido de este trabajo tras revisarlo. {{reason}}",
+      "releasedReadable": "Un administrador liberó el archivo subido de este trabajo tras revisarlo, aunque el almacenamiento aún podía leerlo. {{reason}}",
+      "reasons": {
+        "archive_unknown": "GeoLens no puede saber por el trabajo dónde va su archivo, así que ningún reintento puede archivar el archivo subido.",
+        "original_missing": "GeoLens no encontró el archivo subido donde lo registra el trabajo, ni un archivo archivado.",
+        "archive_unverified": "Existe un archivo archivado, pero puede estar incompleto.",
+        "other": "No se pudo confirmar el archivado."
+      },
+      "retry": "Reintentar archivado",
+      "retrying": "Reintentando...",
+      "retryFailed": "No se pudo reintentar el archivado.",
+      "retryResult": {
+        "archived": "El original está archivado.",
+        "owed": "Falló la copia al archivo. GeoLens la reintentará automáticamente.",
+        "held": "No cambió nada: GeoLens sigue sin poder archivar el archivo subido desde donde lo registra el trabajo.",
+        "released": "Este archivo subido ya se había liberado.",
+        "not_held": "Este trabajo ya no conserva ningún archivo subido."
+      },
+      "releaseOpen": "Liberar archivo subido...",
+      "release": {
+        "title": "¿Liberar el archivo subido?",
+        "description": "El original de \"{{name}}\" no está archivado. {{reason}} Liberarlo no elimina nada ahora ni cambia nada más del conjunto de datos. Permite que la limpieza, que se ejecuta cada cinco minutos, elimine el archivo subido de este trabajo a partir de su siguiente pasada, y que la purga por retención quite el trabajo más adelante. Lo que ya esté archivado se queda con el conjunto de datos.",
+        "mountCheck": "Antes de liberar un trabajo cuyo archivo subido GeoLens no encontró, comprueba que el volumen de preparación de subidas esté montado y se pueda leer. Un volumen sin montar parece vacío.",
+        "confirmPrompt": "Escribe el nombre del conjunto de datos para confirmar:",
+        "confirmIdPrompt": "Escribe el ID del conjunto de datos para confirmar:",
+        "confirm": "Liberar archivo subido",
+        "releasing": "Liberando...",
+        "readableTitle": "El archivo subido todavía existe",
+        "readableDescription": "GeoLens aún puede leer el archivo subido de \"{{name}}\", pero ningún reintento puede archivarlo. Al liberarlo, GeoLens deja de conservar los archivos de abajo. Cópialos antes si puedes necesitarlos.",
+        "readableLocation": "Archivos que aún se pueden leer:",
+        "readableConfirm": "Liberar y eliminar archivo subido",
+        "done": "Archivo subido liberado.",
+        "readable": "Archivo subido liberado. Las limpiezas eliminan los archivos que cubren.",
+        "archived": "Se encontró y confirmó el archivado. No se liberó nada.",
+        "notHeld": "Este trabajo ya no conserva ningún archivo subido. No se liberó nada.",
+        "deletedByCleanup": "Una próxima limpieza elimina este archivo y no se podrá recuperar.",
+        "keptByCleanup": "Ninguna limpieza elimina este archivo con seguridad. Elimínalo tú si ya no lo necesitas."
+      },
+      "errors": {
+        "title_mismatch": "El nombre no coincide con el título del conjunto de datos.",
+        "original_readable": "El archivo subido aún se puede leer. Reintenta el archivado en su lugar.",
+        "archive_owed": "El archivado está pendiente y se reintenta automáticamente, así que no hay nada que liberar.",
+        "archive_storage_unavailable": "El almacenamiento no pudo decir si el archivo subido o el archivado existen. No cambió nada; inténtalo más tarde.",
+        "failed": "No se pudo liberar el archivo subido.",
+        "datasetLoad": "No se pudo cargar el nombre del conjunto de datos. Cierra este diálogo y vuelve a intentarlo.",
+        "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre.",
+        "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
+      },
+      "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos."
     }
   },
   "audit": {
@@ -529,7 +582,8 @@
         "manage_collections": "Gestionar colecciones",
         "use_ai_chat": "Chat IA",
         "manage_users": "Gestionar usuarios",
-        "manage_settings": "Gestionar configuración"
+        "manage_settings": "Gestionar configuración",
+        "transfer_workspace": "Exportar espacio de trabajo"
       }
     },
     "general": {
@@ -557,6 +611,11 @@
       "bannerColorInfo": "Información (azul)",
       "bannerColorSuccess": "Éxito (verde)",
       "bannerColorDestructive": "Alerta (rojo)",
+      "popupMediaLoading": "Imágenes y vídeos de ventanas emergentes",
+      "popupMediaLoadingDescription": "Si las ventanas emergentes de los elementos cargan de inmediato las imágenes y los vídeos de otros sitios o solo tras un clic. Los medios de la propia dirección de este sitio siempre se cargan. De forma predeterminada, los enlaces públicos y las incrustaciones preguntan incluso a quien ha iniciado sesión, y la propia aplicación carga de inmediato para quien la ha iniciado.",
+      "popupMediaLoadingAuto": "Preguntar en enlaces públicos, incrustaciones y sin sesión iniciada",
+      "popupMediaLoadingAsk": "Preguntar siempre antes",
+      "popupMediaLoadingAlways": "Cargar siempre de inmediato",
       "publicAppUrl": "URL pública de la aplicación",
       "publicAppUrlDescription": "La URL de GeoLens orientada al navegador. Usa el origen del frontend sin el sufijo /api.",
       "publicApiUrl": "URL pública de la API",

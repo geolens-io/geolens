@@ -63,7 +63,7 @@ SERVICE_SOURCE_FORMATS: frozenset[str] = frozenset(
 # Record types with no dataset origin of their own: a collection has no
 # dataset row at all, and a VRT is composed from other datasets rather than
 # fetched from anywhere. Both classify as None so the type badge speaks alone.
-_ORIGINLESS_RECORD_TYPES: frozenset[str] = frozenset({"collection", "vrt_dataset"})
+ORIGINLESS_RECORD_TYPES: frozenset[str] = frozenset({"collection", "vrt_dataset"})
 
 # The dataset's ORIGIN: how its data entered the catalog. DERIVED, not
 # stored: classify_origin() recomputes it from the CURRENT
@@ -252,7 +252,7 @@ def classify_origin(
     place" rather than "unknown".
     """
     resolved_type = record_type or "vector_dataset"
-    if resolved_type in _ORIGINLESS_RECORD_TYPES:
+    if resolved_type in ORIGINLESS_RECORD_TYPES:
         return None
     if not source_format:
         return "postgis"

@@ -19,6 +19,7 @@ import { useHeroState } from '@/components/dataset/hooks/use-hero-state';
 import { useFeatureFlags } from '@/hooks/use-settings';
 import { useCanMutate } from '@/hooks/use-can-mutate';
 import { usePermissions } from '@/hooks/use-permissions';
+import { useCogDownload } from '@/hooks/cog-download';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDrawingStore } from '@/stores/drawing-store';
 import { DatasetDeleteDialog } from '@/components/dataset/DatasetDeleteDialog';
@@ -78,7 +79,6 @@ import { cn } from '@/lib/utils';
 import { recordTypeCapabilities } from '@/lib/record-types';
 import { visibilityColors } from '@/lib/status-colors';
 import type { DatasetResponse } from '@/types/api';
-import { downloadCog } from '@/api/datasets';
 
 const VALID_TABS = ['overview', 'metadata', 'data', 'structure', 'sources', 'members', 'access'] as const;
 const PUBLISH_TARGET = 'published';
@@ -185,6 +185,7 @@ function TableHero() {
 }
 
 export function DatasetPage() {
+  const downloadCog = useCogDownload();
   const { t } = useTranslation('dataset');
   const { can } = usePermissions();
   const { id } = useParams<{ id: string }>();
@@ -250,10 +251,9 @@ export function DatasetPage() {
   const isDrawing = useDrawingStore((s) => s.isDrawing);
   const isGeometryEditDirty = useDrawingStore((s) => s.isEditDirty);
   const hasUnsavedMapWork = useDrawingStore((s) => s.hasUnsavedMapWork);
-  // A 404 wins over a cached title: the page shows the error even when an
-  // earlier load is still cached.
+  const pageTitle = error ? undefined : dataset?.title;
   useDocumentTitle(
-    notFound ? t('common:pageTitle.datasetNotFound') : (dataset?.title ?? t('common:pageTitle.dataset')),
+    notFound ? t('common:pageTitle.datasetNotFound') : (pageTitle ?? t('common:pageTitle.dataset')),
   );
 
   const {
@@ -332,8 +332,20 @@ export function DatasetPage() {
   );
 
   const updateDataset = useUpdateDataset();
-  const hasUnsavedChanges = metadataPendingCount > 0 || isGeometryEditDirty || hasUnsavedMapWork;
+  const [hasTableDraft, setHasTableDraft] = useState(false);
+  const hasUnsavedChanges = metadataPendingCount > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
   const blocker = useUnsavedGuard(hasUnsavedChanges);
+  // A save can finish, or a sign-out drop the draft, while the dialog is asking.
+  const answered = useRef<typeof blocker>(null);
+  const answer = useCallback((choice: 'proceed' | 'reset') => {
+    // The router throws on a second answer given before it renders the first.
+    if (blocker.state !== 'blocked' || answered.current === blocker) return;
+    answered.current = blocker;
+    blocker[choice]();
+  }, [blocker]);
+  useEffect(() => {
+    if (!hasUnsavedChanges) answer('proceed');
+  }, [hasUnsavedChanges, answer]);
 
   const handleSaveName = useCallback(
     async (newName: string) => {
@@ -404,24 +416,26 @@ export function DatasetPage() {
     return <DatasetDetailSkeleton isTable={cached?.record_type === 'table'} />;
   }
 
-  if (error || !dataset) {
-    return (
-      <PageShell>
-        <ErrorState
-          title={t('page.errorTitle')}
-          message={error instanceof Error ? error.message : t('page.errorMessage')}
-          onRetry={notFound ? undefined : () => refetch()}
-          action={
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/">
-                <ArrowLeft className="me-2 size-4 rtl-mirror" />
-                {t('page.backToSearch')}
-              </Link>
-            </Button>
-          }
-        />
-      </PageShell>
-    );
+  const errorState = error || !dataset ? (
+    <ErrorState
+      title={notFound ? t('page.errorTitle') : t('common:errors.loadFailed')}
+      message={error instanceof Error ? error.message : t('page.errorMessage')}
+      onRetry={notFound ? undefined : () => refetch()}
+      action={
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/">
+            <ArrowLeft className="me-2 size-4 rtl-mirror" />
+            {t('page.backToSearch')}
+          </Link>
+        </Button>
+      }
+    />
+  ) : null;
+  const transient = error instanceof ApiError
+    && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+  const keepTableDraft = transient && hasTableDraft && canEdit && dataset?.id === id;
+  if (!dataset || (error && !keepTableDraft)) {
+    return <PageShell>{errorState}</PageShell>;
   }
 
   const bbox =
@@ -610,8 +624,8 @@ export function DatasetPage() {
     },
   ];
 
-  return (
-    <PageShell className={cn('transition-[padding] duration-200', isChatOpen && 'lg:pe-[26.5rem]')}>
+  const header = error ? errorState : (
+    <>
       <DatasetDetailHeader
         title={dataset.title}
         onTitleSave={handleSaveName}
@@ -770,34 +784,11 @@ export function DatasetPage() {
       {!isDataTabExpanded && (
         <DatasetStatsBar dataset={dataset} className="-mx-px" />
       )}
+    </>
+  );
 
-      {/* Tabbed content — tabs shown are driven by record_type */}
-      <Suspense fallback={<DatasetDetailSkeleton isTable={isTable} />}>
-        {/* The page stays mounted across a dataset-to-dataset route change, so
-            InlineEdit drafts would carry over and a save could PATCH dataset A's
-            keystrokes onto B. Keying on the dataset id remounts the subtree and
-            resets them. useDraftEditing's own datasetId-keyed reset covers the
-            already-staged case. */}
-        <DetailPanel
-          key={dataset.id}
-          dataset={dataset}
-          canEdit={canEdit}
-          canEditData={canEditData}
-          canManageKeys={canMutate}
-          canManageRetention={canMutate && can('edit_metadata')}
-          capabilities={capabilities}
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-          resolveDraftValue={resolveDraftValue}
-          stagePendingDraft={stagePendingDraft}
-          handleDraftDirtyChange={handleDraftDirtyChange}
-          onNavigateToValidationField={handleNavigateToValidationField}
-          isTableExpanded={isDataTabExpanded}
-          onToggleTableExpand={toggleDataTabExpand}
-          refreshWatch={refreshWatch}
-        />
-      </Suspense>
-
+  const footer = !error && (
+    <>
       {/* Related records panel -- shown when a feature is selected (editing or read-only) */}
       {effectiveGid != null && (dataset.record_type === 'vector_dataset' || dataset.record_type === 'table' || !dataset.record_type) && (
         <RelatedRecordsPanel datasetId={id!} featureGid={effectiveGid} />
@@ -875,8 +866,45 @@ export function DatasetPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </>
+  );
 
-      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={() => blocker.reset?.()}>
+  return (
+    <PageShell className={cn('transition-[padding] duration-200', isChatOpen && 'lg:pe-[26.5rem]')}>
+      {header}
+      {/* A failed refresh must hide stale data without dropping a refused edit.
+          With no selected tab only the dirty editors stay mounted. */}
+      <div hidden={!!error}>
+        <Suspense fallback={<DatasetDetailSkeleton isTable={isTable} />}>
+          {/* The page stays mounted across a dataset-to-dataset route change, so
+              InlineEdit drafts would carry over and a save could PATCH dataset A's
+              keystrokes onto B. Keying on the dataset id remounts the subtree and
+              resets them. useDraftEditing's own datasetId-keyed reset covers the
+              already-staged case. */}
+          <DetailPanel
+            key={dataset.id}
+            dataset={dataset}
+            canEdit={canEdit}
+            canEditData={canEditData}
+            onTableDirtyChange={setHasTableDraft}
+            canManageKeys={canMutate}
+            canManageRetention={canMutate && can('edit_metadata')}
+            capabilities={capabilities}
+            activeTab={error ? '' : activeTab}
+            onTabChange={handleTabChange}
+            resolveDraftValue={resolveDraftValue}
+            stagePendingDraft={stagePendingDraft}
+            handleDraftDirtyChange={handleDraftDirtyChange}
+            onNavigateToValidationField={handleNavigateToValidationField}
+            isTableExpanded={isDataTabExpanded}
+            onToggleTableExpand={toggleDataTabExpand}
+            refreshWatch={refreshWatch}
+          />
+        </Suspense>
+      </div>
+      {footer}
+
+      <AlertDialog open={blocker.state === 'blocked'} onOpenChange={() => answer('reset')}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('unsaved.title', { defaultValue: 'Unsaved Changes' })}</AlertDialogTitle>
@@ -885,7 +913,7 @@ export function DatasetPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => blocker.reset?.()}>
+            <AlertDialogCancel onClick={() => answer('reset')}>
               {t('unsaved.stay', { defaultValue: 'Stay' })}
             </AlertDialogCancel>
             <AlertDialogAction
@@ -894,7 +922,7 @@ export function DatasetPage() {
                 // Leaving must discard, or the staged drafts reappear (and
                 // could PATCH) on whatever mounts next.
                 discardPendingDrafts();
-                blocker.proceed?.();
+                answer('proceed');
               }}
             >
               {t('unsaved.leave', { defaultValue: 'Leave' })}

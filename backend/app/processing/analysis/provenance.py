@@ -162,7 +162,6 @@ def build_lineage_sentence(
     operation: str,
     source_title: str | None,
     params: Mapping[str, Any] | None = None,
-    actor: str,
     created_at: datetime,
     mask_title: str | None = None,
     join_title: str | None = None,
@@ -173,14 +172,16 @@ def build_lineage_sentence(
     Reads as prose because it is exported as prose: DCAT serves it as
     ``dcterms:provenance`` and the dataset page shows it verbatim. It names the
     columns the source filter reads; mask and join filters are left out, for
-    the reason ``join_fields`` is left out of the spatial_join phrase.
+    the reason ``join_fields`` is left out of the spatial_join phrase. It names
+    no account: anyone who can read the output reads and searches this text,
+    and ``created_by`` already records the account for those allowed to see it.
     """
     params = params or {}
     phrase = _operation_phrase(
         operation, _quoted(source_title), params, mask_title, join_title
     )
     return (
-        f"{phrase}{_source_filter_clause(source_filter)}, created by {actor} on "
+        f"{phrase}{_source_filter_clause(source_filter)}, created on "
         f"{created_at.date().isoformat()}."
     )
 
@@ -212,28 +213,6 @@ def build_derived_from(
     }
 
 
-async def _actor_label(session: AsyncSession, user_id: str) -> str:
-    """Username, else the email's local part, else a neutral label.
-
-    The same precedence as ``resolve_actor``, resolved here in SQL because
-    ``processing/`` cannot import from ``app.modules.catalog``.
-    """
-    row = (
-        await session.execute(
-            text(
-                "SELECT username, email FROM catalog.users WHERE id = :uid"
-            ).bindparams(uid=uuid.UUID(user_id))
-        )
-    ).first()
-    if row is None:
-        return "a user"
-    username = (row.username or "").strip()
-    if username:
-        return username
-    local_part = (row.email or "").split("@")[0].strip()
-    return local_part or "a user"
-
-
 async def _record_title(session: AsyncSession, dataset_id: str | None) -> str | None:
     """Title of a dataset's catalog record, or None when it is gone."""
     if not dataset_id:
@@ -254,7 +233,6 @@ async def apply_analysis_provenance(
     *,
     new_record_id: uuid.UUID,
     source_dataset_id: str,
-    user_id: str,
     operation: str,
     params: Mapping[str, Any] | None = None,
     source_filter: Mapping[str, Any] | None = None,
@@ -303,7 +281,6 @@ async def apply_analysis_provenance(
         operation=operation,
         source_title=source_title,
         params=params,
-        actor=await _actor_label(session, user_id),
         created_at=now,
         mask_title=mask_title,
         join_title=join_title,

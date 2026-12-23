@@ -173,9 +173,12 @@
     "jobFailureScheduledJobMissing": "La tâche d'actualisation admise n'existe plus.",
     "jobFailureStaleNeverCommitted": "Périmée : le téléversement s'est terminé mais n'a jamais été validé",
     "jobFailureStaleNeverQueued": "Périmée : en attente trop longtemps (jamais mise en file d'attente)",
+    "jobFailureTransferOrphaned": "La tâche du transfert s'est terminée sans l'achever.",
+    "jobFailureTransferRefused": "La règle d'approbation du serveur a refusé l'export de l'espace de travail.",
     "jobFailureUploadAbandoned": "Abandonnée : le téléversement n'a jamais été terminé",
     "jobFailureUserCancelled": "Annulée par l'utilisateur",
     "jobFailureCredentialOverHttp": "Le service de ce jeu de données utilise HTTP non chiffré : ses identifiants n'ont pas été envoyés. Réimportez-le depuis l'adresse https:// du service ou demandez à un administrateur d'autoriser son hôte.",
+    "jobFailureWorkspaceExportFailed": "L'export de l'espace de travail a échoué. Consultez le statut de l'export pour en connaître la raison.",
     "jobFailureWorkerLost": "Périmée : la tâche a duré trop longtemps sans que son processus de travail signale de progression",
     "requestFailed": "La requête n'a pas pu aboutir. Réessayez.",
     "badRequest": "La requête n'a pas pu aboutir. Vérifiez les données saisies.",
@@ -462,7 +465,8 @@
     "passwordChangeRequired": "Choisissez un nouveau mot de passe avant de continuer.",
     "passwordChangeThrottled": "Trop de mots de passe actuels erronés pour ce compte. Patientez un moment, puis réessayez.",
     "currentPasswordIncorrect": "Le mot de passe actuel est incorrect.",
-    "passwordUnchanged": "Choisissez un nouveau mot de passe différent de l'actuel."
+    "passwordUnchanged": "Choisissez un nouveau mot de passe différent de l'actuel.",
+    "epochUnitsNeedTemporalInteger": "Les unités d'horodatage ne s'appliquent qu'aux colonnes entières ayant le rôle temporel."
   },
   "settings": {
     "apiKeys": {

@@ -106,6 +106,11 @@ _RLS_TABLES = [
     "story_assets",
     "story_group_grants",
     "dataset_storage_cleanup",
+    "workspace_exports",
+    "workspace_imports",
+    "workspace_export_files",
+    "workspace_import_files",
+    "workspace_import_items",
 ]
 
 # Roles under test (geolens_readonly may be absent in the test DB — handled via
@@ -290,7 +295,12 @@ class TestIso05RolePrivileges:
                                 'catalog.story_maps'::regclass,
                                 'catalog.story_assets'::regclass,
                                 'catalog.story_group_grants'::regclass,
-                                'catalog.dataset_storage_cleanup'::regclass
+                                'catalog.dataset_storage_cleanup'::regclass,
+                                'catalog.workspace_exports'::regclass,
+                                'catalog.workspace_imports'::regclass,
+                                'catalog.workspace_export_files'::regclass,
+                                'catalog.workspace_import_files'::regclass,
+                                'catalog.workspace_import_items'::regclass
                             ])
                             ORDER BY c.relname
                             """

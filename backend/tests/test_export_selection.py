@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+from starlette.responses import Response
 
 from app.processing.export import selection
 from app.processing.export.artifact_cache import ExportArtifact, strong_etag
@@ -243,12 +247,9 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
     monkeypatch.setattr(selection, "reject_ill_typed_filter", _no_probe)
     common = {"format": ExportFormat.geojson, "schema": "data"}
 
-    assert (
-        await selection.check_selection(
-            None, _dataset(feature_count=5), bbox=None, where=None, **common
-        )
-        is None
-    )
+    assert await selection.check_selection(
+        None, _dataset(feature_count=5), bbox=None, where=None, **common
+    ) == (None, None)
     assert counted == [], "a dataset at or under the cap is not counted"
 
     with pytest.raises(selection.SelectionTooLargeError, match="unfiltered-export"):
@@ -257,12 +258,11 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
         )
     assert counted == []
 
-    assert (
-        await selection.check_selection(
-            None, _dataset(feature_count=6), bbox=None, where="pop > 1", **common
-        )
-        is None
+    plan, filter_columns = await selection.check_selection(
+        _TableDb("pop"), _dataset(feature_count=6), bbox=None, where="pop > 1", **common
     )
+    assert plan is None
+    assert [c["name"] for c in filter_columns] == ["pop"]
     count_result["value"] = 6
     with pytest.raises(selection.SelectionTooLargeError, match="still selects more"):
         await selection.check_selection(
@@ -273,10 +273,10 @@ async def test_check_selection_enforces_the_cap(monkeypatch):
 
 @pytest.mark.anyio
 async def test_check_selection_validates_the_filter_for_ogr_formats():
-    """An ogr2ogr export's filter is checked against column_info before HEAD answers."""
+    """An ogr2ogr export's filter is checked against the table before HEAD answers."""
     with pytest.raises(ValueError):
         await selection.check_selection(
-            None,
+            _TableDb("pop"),
             _dataset(),
             format=ExportFormat.csv,
             bbox=None,
@@ -331,3 +331,551 @@ def test_bytes_follow_key(where, has_gid, plan, source_format, expected):
         selection.bytes_follow_key(dataset, where=where, parquet_plan=parquet_plan)
         is expected
     )
+
+
+_OGR_FORMATS = [f for f in ExportFormat if f != ExportFormat.parquet]
+
+
+class _TableDb(_RecordingDb):
+    """A table of ``schema`` with live ``columns``; keeps the other statements apart.
+
+    Columns are integers unless ``types`` says otherwise.
+    """
+
+    def __init__(self, *columns: str, schema: str = "data", **types: str) -> None:
+        super().__init__()
+        self.columns = columns
+        self.schema = schema
+        self.types = types
+        self.column_reads = 0
+
+    async def execute(self, statement):
+        if "information_schema.columns" in str(statement):
+            self.column_reads += 1
+            found = statement.compile().params["schema"] == self.schema
+            rows = [
+                (name, self.types.get(name, "integer"), "", i, True)
+                for i, name in enumerate(self.columns if found else (), 1)
+            ]
+            return SimpleNamespace(all=lambda: rows)
+        return await super().execute(statement)
+
+    async def rollback(self) -> None:
+        pass
+
+    async def commit(self) -> None:
+        pass
+
+
+async def _refusal(awaitable) -> str | None:
+    """The message of the ValueError ``awaitable`` raises, or None."""
+    try:
+        await awaitable
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+# (name the stored metadata has, the table's live columns, filter on the name).
+# PostgreSQL would read the last four as a system column or a whole row.
+_MISSING_NAMES = [
+    pytest.param("gone", ["pop"], "gone = 1", id="dropped"),
+    pytest.param("Pop", ["pop"], '"Pop" = 1', id="stored-in-other-case"),
+    pytest.param("pop", ["Pop"], "pop = 1", id="live-in-other-case"),
+    pytest.param("ctid", ["pop"], "ctid IS NOT NULL", id="ctid"),
+    pytest.param("xmin", ["pop"], "pop = 1 OR xmin IS NOT NULL", id="xmin"),
+    pytest.param("t_points", ["pop"], "t_points IS NOT NULL", id="table-name"),
+    pytest.param("t", ["pop"], "t IS NOT NULL", id="query-alias"),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize(("stored", "live", "where"), _MISSING_NAMES)
+async def test_check_selection_refuses_a_name_the_table_lacks(
+    format, stored, live, where
+):
+    """Stored metadata naming it doesn't help, and no SQL carries the filter."""
+    db = _TableDb(*live)
+    dataset = _dataset(
+        feature_count=None,
+        column_info=[{"name": "pop"}, {"name": stored}],
+    )
+    refusal = await _refusal(
+        selection.check_selection(
+            db, dataset, format=format, bbox=None, where=where, schema="data"
+        )
+    )
+    assert refusal == f"Unknown column: {stored}"
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("name", ["gid", "geom", "geom_4326"])
+async def test_check_selection_refuses_an_internal_column(format, name):
+    """The table has it and the stored metadata names it, but no filter may."""
+    db = _TableDb("gid", "pop", "geom", "geom_4326")
+    refusal = await _refusal(
+        selection.check_selection(
+            db,
+            _dataset(feature_count=None, column_info=[{"name": name}]),
+            format=format,
+            bbox=None,
+            where=f"{name} IS NOT NULL",
+            schema="data",
+        )
+    )
+    assert refusal == f"Unknown column: {name}"
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("stored", [None, [], [{"name": "gone"}]])
+async def test_check_selection_accepts_a_name_only_the_table_has(format, stored):
+    """The plan and the bounded count both run the filter; the metadata has no say."""
+    db = _TableDb("pop")
+    dataset = _dataset(feature_count=None, column_info=stored)
+    refusal = await _refusal(
+        selection.check_selection(
+            db, dataset, format=format, bbox=None, where="pop > 1", schema="data"
+        )
+    )
+    assert refusal is None
+    filtered = [s.text for s in db.statements if '("pop" > 1)' in s.text]
+    assert [sql.split()[0] for sql in filtered] == ["EXPLAIN", "SELECT"]
+    assert db.column_reads == 1
+
+
+@pytest.mark.anyio
+async def test_check_selection_reads_the_columns_of_the_requests_schema():
+    refusal = await _refusal(
+        selection.check_selection(
+            _TableDb("pop", schema="tenant_a"),
+            _dataset(),
+            format=ExportFormat.geojson,
+            bbox=None,
+            where="pop > 1",
+            schema="tenant_a",
+        )
+    )
+    assert refusal is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["pop", "ctid"])
+async def test_check_selection_refuses_a_filter_on_a_table_with_no_columns(name):
+    """The stored metadata doesn't stand in for an empty live list."""
+    db = _TableDb()
+    refusal = await _refusal(
+        selection.check_selection(
+            db,
+            _dataset(feature_count=None, column_info=[{"name": name}]),
+            format=ExportFormat.geojson,
+            bbox=None,
+            where=f"{name} IS NOT NULL",
+            schema="data",
+        )
+    )
+    assert refusal == "Cannot filter: no column info available"
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("bbox", [None, [0.0, 0.0, 1.0, 1.0]])
+async def test_only_a_csv_reads_the_columns_without_a_filter(format, bbox):
+    db = _TableDb("pop")
+    _plan, live_columns = await selection.check_selection(
+        db,
+        _dataset(feature_count=None, column_info=[{"name": "gone"}]),
+        format=format,
+        bbox=bbox,
+        where=None,
+        schema="data",
+    )
+    names = live_columns and [c["name"] for c in live_columns]
+    assert names == (["pop"] if format == ExportFormat.csv else None)
+    assert db.column_reads == (format == ExportFormat.csv)
+
+
+class _Processes(list):
+    """The arguments of every ogr2ogr started; each writes ``output`` to its file."""
+
+    output = ""
+
+
+@pytest.fixture
+def processes(monkeypatch, tmp_path):
+    from app.processing.export import ogr, service
+
+    started = _Processes()
+
+    async def _spawn(*args, **kwargs):
+        started.append(args)
+        _ogr2ogr, _f, _driver, output_path, *_ = args
+        with open(output_path, "w") as out:
+            out.write(started.output)
+        return SimpleNamespace(returncode=0)
+
+    async def _communicate(*args, **kwargs):
+        return b"", b""
+
+    monkeypatch.setattr(ogr.asyncio, "create_subprocess_exec", _spawn)
+    monkeypatch.setattr(ogr, "_communicate_with_timeout", _communicate)
+    monkeypatch.setattr(service, "normalize_kmz_archive", lambda path: None)
+    monkeypatch.setattr(service.settings, "upload_staging_dir", str(tmp_path))
+    return started
+
+
+def _convert(db, format, *, where, **fields):
+    source = selection.ExportSource(
+        title="Points",
+        table_name="t_points",
+        has_geometry=True,
+        spatial_extent=None,
+        **fields,
+    )
+    return selection.convert(
+        db,
+        source,
+        format,
+        schema="data",
+        target_crs=None,
+        bbox=None,
+        where=where,
+        parquet_plan=None,
+        ordered=False,
+        xy=False,
+        deadline=time.monotonic() + 300,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize(("stored", "live", "where"), _MISSING_NAMES)
+async def test_the_conversion_refuses_a_name_the_table_lacks(
+    processes, format, stored, live, where
+):
+    """Neither the KML repair check nor ogr2ogr runs the filter."""
+    db = _TableDb(*live)
+    refusal = await _refusal(
+        _convert(
+            db,
+            format,
+            where=where,
+            column_info=[{"name": name} for name in live],
+        )
+    )
+    assert refusal == f"Unknown column: {stored}"
+    assert processes == []
+    assert db.statements == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+async def test_the_conversion_runs_a_filter_on_the_tables_columns(processes, format):
+    db = _TableDb("pop")
+    refusal = await _refusal(
+        _convert(
+            db,
+            format,
+            where="pop > 1",
+            column_info=[{"name": "pop"}],
+        )
+    )
+    assert refusal is None
+    (argv,) = processes
+    assert argv[argv.index("-where") + 1] == '("pop" > 1)'
+    checks = [s.text for s in db.statements if '("pop" > 1)' in s.text]
+    assert len(checks) == (format in (ExportFormat.kml, ExportFormat.kmz))
+
+
+@pytest.fixture
+def route_status(monkeypatch, processes):
+    """The status of an export, with access, artifact storage and audit stubbed.
+
+    Each cache lookup is added to ``lookups`` as the key and the column reads
+    made before it; ``hit`` makes it find an artifact.
+    """
+    # Importing the router before the app closes an import cycle.
+    import app.api.main  # noqa: F401
+    from app.modules.catalog import authorization
+    from app.processing.export import router
+
+    def _answer(value):
+        async def _stub(*args, **kwargs):
+            return value
+
+        return _stub
+
+    monkeypatch.setattr(
+        authorization, "check_dataset_access_or_anonymous", _answer(set())
+    )
+    monkeypatch.setattr(authorization, "can_export_dataset", _answer(True))
+    monkeypatch.setattr(
+        router, "_answer_from_artifact", _answer((Response(status_code=200), False))
+    )
+    monkeypatch.setattr(router, "_vet_after_build", _answer(None))
+    monkeypatch.setattr(router, "_publish_conversion", _answer((None, None)))
+    monkeypatch.setattr(router, "_emit_export_audit", _answer(None))
+
+    async def _status(
+        db, dataset, *, format, where, xy=False, method="GET", hit=False
+    ) -> int:
+        async def _lookup(dataset_id, key, **kwargs):
+            _status.lookups.append((key, db.column_reads))
+            return _artifact() if hit else None
+
+        monkeypatch.setattr(router.artifact_cache, "lookup", _lookup)
+        port = SimpleNamespace(get_dataset=_answer(dataset))
+        monkeypatch.setattr(router, "get_processing_port", lambda: port)
+        request = Request(
+            {
+                "type": "http",
+                "method": method,
+                "headers": [],
+                "app": SimpleNamespace(version="1"),
+            }
+        )
+        try:
+            response = await router.export_dataset_endpoint(
+                _DATASET_ID,
+                request,
+                format=format,
+                target_crs=None,
+                bbox=None,
+                where=where,
+                xy=xy,
+                user=None,
+                db=db,
+            )
+        except HTTPException as exc:
+            return exc.status_code
+        return response.status_code
+
+    _status.lookups = []
+    return _status
+
+
+def _route_dataset(*stored: str, **types: str):
+    """A dataset whose stored metadata names ``stored``, integers unless in ``types``."""
+    return _dataset(
+        column_info=[
+            {"name": name, "type": types.get(name, "integer")} for name in stored
+        ],
+        tile_cache_version=1,
+        record=SimpleNamespace(
+            title="Points", record_type="vector_dataset", spatial_extent=None
+        ),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("format", "xy"), [(ExportFormat.geojson, False), (ExportFormat.csv, True)]
+)
+async def test_a_denied_caller_is_refused_before_the_filter_is_checked(
+    route_status, monkeypatch, format, xy
+):
+    from app.modules.catalog import authorization
+
+    async def _denied(*args, **kwargs):
+        raise HTTPException(status_code=404)
+
+    monkeypatch.setattr(authorization, "check_dataset_access_or_anonymous", _denied)
+    db = _TableDb("pop")
+    status = await route_status(
+        db, _route_dataset("gone"), format=format, where="gone = 1", xy=xy
+    )
+    assert status == 404
+    assert db.column_reads == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
+@pytest.mark.parametrize("column", ["pop", "Pop"])
+async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
+    route_status, processes, format, column
+):
+    dataset = _route_dataset("gone")
+    db = _TableDb(column)
+    where = f'"{column}" > 1'
+    assert await route_status(db, dataset, format=format, where="gone = 1") == 400
+    assert processes == []
+    assert await route_status(db, dataset, format=format, where=where) == 200
+    (argv,) = processes
+    assert argv[argv.index("-where") + 1] == f"({where})"
+
+
+def _xy_key(dataset, where: str | None, *, xy: bool, xy_requested: bool = True) -> str:
+    """The cache key of a CSV whose coordinate columns are added or not."""
+    return selection.artifact_selection(
+        dataset,
+        dataset_id=_DATASET_ID,
+        format=ExportFormat.csv,
+        target_crs=None,
+        bbox=None,
+        where=where,
+        exporter_version="1",
+        xy=xy,
+        xy_requested=xy_requested,
+    ).key
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize("xy", [False, True])
+@pytest.mark.parametrize("name", ["longitude", "latitude", "Longitude", "LATITUDE"])
+async def test_a_csv_keeps_a_coordinate_column_the_metadata_missed(
+    route_status, processes, name, xy, filtered
+):
+    """Neither column is generated, the key says so, and the value is unchanged."""
+    where = f'"{name}" < 0' if filtered else None
+    stale, right = _route_dataset("pop"), _route_dataset("pop", name)
+    processes.output = f"pop,{name}\n5,-122.4\n"
+    for dataset in (stale, right):
+        for method in ("GET", "HEAD"):
+            db = _TableDb("pop", name)
+            status = await route_status(
+                db,
+                dataset,
+                format=ExportFormat.csv,
+                where=where,
+                xy=xy,
+                method=method,
+            )
+            assert status == 200
+    for argv in processes:
+        assert "-sql" not in argv
+        assert "data.t_points" in argv
+        assert ("-where" in argv) is filtered
+        if filtered:
+            assert argv[argv.index("-where") + 1] == f"({where})"
+        with open(argv[3]) as out:
+            assert out.read() == processes.output
+    assert len(processes) == 2
+    keys = {key for key, _reads in route_status.lookups}
+    assert keys == {_xy_key(stale, where, xy=False, xy_requested=xy)}
+    assert keys != {_xy_key(stale, where, xy=True)}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize("where", [None, "pop > 1"])
+@pytest.mark.parametrize("xy", [False, True])
+@pytest.mark.parametrize("name", ["longitude", "Latitude"])
+async def test_a_csv_adds_coordinates_the_table_no_longer_has(
+    route_status, processes, name, xy, where, method
+):
+    """Only when asked to, as for a table that never had the column."""
+    dataset = _route_dataset("pop", name)
+    status = await route_status(
+        _TableDb("pop"),
+        dataset,
+        format=ExportFormat.csv,
+        where=where,
+        xy=xy,
+        method=method,
+    )
+    assert status == 200
+    assert [key for key, _reads in route_status.lookups] == [
+        _xy_key(dataset, where, xy=xy, xy_requested=xy)
+    ]
+    assert len(processes) == (method == "GET")
+    for argv in processes:
+        assert any(" AS longitude, " in arg for arg in argv) is xy
+
+
+@pytest.mark.anyio
+async def test_the_coordinate_decision_reads_the_requests_schema():
+    with_xy, live_columns = await selection.decide_xy(
+        _TableDb("longitude", schema="tenant_a"),
+        _dataset(),
+        xy=True,
+        format=ExportFormat.csv,
+        schema="tenant_a",
+    )
+    assert with_xy is False
+    assert [c["name"] for c in live_columns] == ["longitude"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize("hit", [False, True])
+@pytest.mark.parametrize("where", [None, "pop > 1"])
+@pytest.mark.parametrize(
+    ("format", "xy", "geometry_type", "before_lookup"),
+    [
+        (ExportFormat.csv, True, "Point", 1),
+        (ExportFormat.csv, False, "Point", 0),
+        (ExportFormat.csv, True, "Polygon", 0),
+        (ExportFormat.csv, True, None, 0),
+        (ExportFormat.geojson, True, "Point", 0),
+    ],
+)
+async def test_the_route_reads_the_columns_at_most_once(
+    route_status, format, where, xy, geometry_type, before_lookup, hit, method
+):
+    """Before the cache lookup only for a CSV of points asking for coordinates."""
+    db = _TableDb("pop")
+    dataset = _route_dataset("pop")
+    dataset.geometry_type = geometry_type
+    status = await route_status(
+        db, dataset, format=format, where=where, xy=xy, method=method, hit=hit
+    )
+    assert status == 200
+    assert [reads for _key, reads in route_status.lookups] == [before_lookup]
+    built = where is not None or format == ExportFormat.csv
+    assert db.column_reads == (before_lookup if hit else built)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("xy", [False, True])
+@pytest.mark.parametrize("where", [None, "code < 0"])
+async def test_a_csv_takes_its_numeric_columns_from_the_table(
+    route_status, processes, where, xy
+):
+    """A signed number is left unescaped only in a column whose type is numeric."""
+    processes.output = "pop,code,depth,note\n-5,-7,-2.5,=1+1\n"
+    status = await route_status(
+        _TableDb("pop", "code", "depth", "note", pop="text", note="text"),
+        _route_dataset("pop", "code", "gone", code="text"),
+        format=ExportFormat.csv,
+        where=where,
+        xy=xy,
+    )
+    assert status == 200
+    (argv,) = processes
+    with open(argv[3]) as out:
+        assert out.read() == "pop,code,depth,note\n\t-5,-7,-2.5,\t=1+1\n"
+
+
+@pytest.mark.anyio
+async def test_a_csv_of_a_table_with_no_columns_ignores_the_stored_ones(
+    route_status, processes
+):
+    """An empty live list is the answer, not a reason to read again or fall back."""
+    db = _TableDb()
+    dataset = _route_dataset("longitude")
+    status = await route_status(
+        db, dataset, format=ExportFormat.csv, where=None, xy=True
+    )
+    assert status == 200
+    assert route_status.lookups == [(_xy_key(dataset, None, xy=True), 1)]
+    assert db.column_reads == 1
+
+
+@pytest.mark.anyio
+async def test_a_csv_of_a_table_with_no_columns_has_no_numeric_ones(
+    route_status, processes
+):
+    processes.output = "pop\n-5\n"
+    status = await route_status(
+        _TableDb(), _route_dataset("pop"), format=ExportFormat.csv, where=None
+    )
+    assert status == 200
+    (argv,) = processes
+    with open(argv[3]) as out:
+        assert out.read() == "pop\n\t-5\n"

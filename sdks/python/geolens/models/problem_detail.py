@@ -13,6 +13,7 @@ from typing import cast
 if TYPE_CHECKING:
     from ..models.problem_detail_detail_type_1 import ProblemDetailDetailType1
     from ..models.problem_detail_shared_maps_item import ProblemDetailSharedMapsItem
+    from ..models.problem_field_error import ProblemFieldError
 
 
 T = TypeVar("T", bound="ProblemDetail")
@@ -32,6 +33,8 @@ class ProblemDetail:
             or `delete`. Absent otherwise.
         shared_maps (list[ProblemDetailSharedMapsItem] | Unset): The shared maps behind a `dataset_in_shared_maps` 422,
             as `{"id", "name"}` pairs. Absent otherwise.
+        errors (list[ProblemFieldError] | Unset): One entry per failed field on a request validation error (422), at
+            most 50. Absent on the OGC API, STAC and DCAT routes, and on every other error.
     """
 
     title: str
@@ -41,6 +44,7 @@ class ProblemDetail:
     code: str | Unset = UNSET
     action: str | Unset = UNSET
     shared_maps: list[ProblemDetailSharedMapsItem] | Unset = UNSET
+    errors: list[ProblemFieldError] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,13 @@ class ProblemDetail:
                 shared_maps_item = shared_maps_item_data.to_dict()
                 shared_maps.append(shared_maps_item)
 
+        errors: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.errors, Unset):
+            errors = []
+            for errors_item_data in self.errors:
+                errors_item = errors_item_data.to_dict()
+                errors.append(errors_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +100,8 @@ class ProblemDetail:
             field_dict["action"] = action
         if shared_maps is not UNSET:
             field_dict["shared_maps"] = shared_maps
+        if errors is not UNSET:
+            field_dict["errors"] = errors
 
         return field_dict
 
@@ -96,6 +109,7 @@ class ProblemDetail:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.problem_detail_detail_type_1 import ProblemDetailDetailType1
         from ..models.problem_detail_shared_maps_item import ProblemDetailSharedMapsItem
+        from ..models.problem_field_error import ProblemFieldError
 
         d = dict(src_dict)
         title = d.pop("title")
@@ -140,6 +154,15 @@ class ProblemDetail:
 
                 shared_maps.append(shared_maps_item)
 
+        _errors = d.pop("errors", UNSET)
+        errors: list[ProblemFieldError] | Unset = UNSET
+        if _errors is not UNSET:
+            errors = []
+            for errors_item_data in _errors:
+                errors_item = ProblemFieldError.from_dict(errors_item_data)
+
+                errors.append(errors_item)
+
         problem_detail = cls(
             title=title,
             status=status,
@@ -148,6 +171,7 @@ class ProblemDetail:
             code=code,
             action=action,
             shared_maps=shared_maps,
+            errors=errors,
         )
 
         problem_detail.additional_properties = d

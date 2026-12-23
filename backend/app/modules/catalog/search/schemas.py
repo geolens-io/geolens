@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
@@ -37,6 +38,16 @@ class OGCRasterBand(BaseModel):
         return data
 
 
+# Why the Needs attention filter listed a dataset; see attention.py.
+AttentionReason = Literal[
+    "source_missing",
+    "source_inaccessible",
+    "source_overdue",
+    "refresh_failed",
+    "refresh_blocked",
+]
+
+
 class OGCRecordProperties(BaseModel):
     """Properties block of an OGC API Records Feature."""
 
@@ -48,7 +59,10 @@ class OGCRecordProperties(BaseModel):
     keywords: list[str]
     created: datetime | None = None
     updated: datetime | None = None
-    updated_by_display: str | None = None
+    updated_by_display: str | None = Field(
+        default=None,
+        description="The last editing account's name. Null for an anonymous caller.",
+    )
     never_edited: bool = False
     crs: str | None = None
     record_type: str = "vector_dataset"
@@ -155,6 +169,14 @@ class OGCRecordProperties(BaseModel):
         description="[height, width] in pixels.",
     )
     raster_bands: list[OGCRasterBand] | None = Field(default=None, alias="raster:bands")
+    attention_reasons: list[AttentionReason] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description=(
+            "Why the dataset needs attention, on /search/datasets/ results "
+            "requested with needs_attention=true; absent otherwise."
+        ),
+    )
 
 
 class OGCRecordLink(BaseModel):

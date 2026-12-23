@@ -72,6 +72,7 @@ from app.modules.catalog.maps.service_layers import (
 from app.modules.catalog.maps.service_shared import (
     LayerRow,
     _extract_dem_vertical_units,
+    map_creator_fields,
     readable_dataset_ids,
 )
 from app.modules.catalog.write_recheck import recheck_after_locks
@@ -85,6 +86,7 @@ from app.modules.embed_tokens.sharing import (
     active_embed_count_subquery,
     get_active_allowed_origins,
 )
+from app.platform.epoch_units import epoch_units_apply
 from app.platform.extensions import (
     RecordAudience,
     RecordAudienceQuery,
@@ -487,6 +489,8 @@ async def _attribute_display_by_dataset(
             AttributeMetadata.field_name,
             AttributeMetadata.title,
             AttributeMetadata.semantic_role,
+            AttributeMetadata.units,
+            AttributeMetadata.data_type,
             func.coalesce(
                 func.octet_length(cast(AttributeMetadata.value_labels, Text)), 0
             ),
@@ -505,7 +509,7 @@ async def _attribute_display_by_dataset(
     display: dict[uuid.UUID, dict[str, dict]] = {}
     label_bytes: dict[uuid.UUID, int] = {}
     labelled: set[tuple[uuid.UUID, str]] = set()
-    for dataset_id, field_name, title, role, size in rows.all():
+    for dataset_id, field_name, title, role, units, data_type, size in rows.all():
         if title:
             display.setdefault(dataset_id, {}).setdefault(field_name, {})["title"] = (
                 title
@@ -515,6 +519,9 @@ async def _attribute_display_by_dataset(
             display.setdefault(dataset_id, {}).setdefault(field_name, {})[
                 "semantic_role"
             ] = role
+            if epoch_units_apply(data_type, role, units):
+                # Other units are free text and stay out of a public response.
+                display[dataset_id][field_name]["units"] = units
         if size:
             labelled.add((dataset_id, field_name))
             label_bytes[dataset_id] = label_bytes.get(dataset_id, 0) + size
@@ -1148,7 +1155,7 @@ async def get_maps_for_dataset(
                 "thumbnail_updated_at": map_obj.thumbnail_updated_at,
                 "layer_count": row[1],
                 "has_dashboard": map_obj.id in dashboards,
-                "created_by_username": row[2],
+                **map_creator_fields(map_obj, row[2], user),
                 "created_at": map_obj.created_at,
                 "updated_at": map_obj.updated_at,
             }

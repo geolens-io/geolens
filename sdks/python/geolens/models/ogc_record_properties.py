@@ -8,6 +8,12 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.ogc_record_properties_attention_reasons_type_0_item import (
+    check_ogc_record_properties_attention_reasons_type_0_item,
+)
+from ..models.ogc_record_properties_attention_reasons_type_0_item import (
+    OGCRecordPropertiesAttentionReasonsType0Item,
+)
 from dateutil.parser import isoparse
 from typing import cast
 import datetime
@@ -48,7 +54,7 @@ class OGCRecordProperties:
         type_ (str | Unset):  Default: 'dataset'.
         created (datetime.datetime | None | Unset):
         updated (datetime.datetime | None | Unset):
-        updated_by_display (None | str | Unset):
+        updated_by_display (None | str | Unset): The last editing account's name. Null for an anonymous caller.
         never_edited (bool | Unset):  Default: False.
         crs (None | str | Unset):
         record_type (str | Unset):  Default: 'vector_dataset'.
@@ -94,6 +100,8 @@ class OGCRecordProperties:
         projcode (None | str | Unset):
         projshape (list[int] | None | Unset): [height, width] in pixels.
         rasterbands (list[OGCRasterBand] | None | Unset):
+        attention_reasons (list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset): Why the dataset needs
+            attention, on /search/datasets/ results requested with needs_attention=true; absent otherwise.
     """
 
     title: str
@@ -146,6 +154,9 @@ class OGCRecordProperties:
     projcode: None | str | Unset = UNSET
     projshape: list[int] | None | Unset = UNSET
     rasterbands: list[OGCRasterBand] | None | Unset = UNSET
+    attention_reasons: (
+        list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset
+    ) = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -430,6 +441,18 @@ class OGCRecordProperties:
         else:
             rasterbands = self.rasterbands
 
+        attention_reasons: list[str] | None | Unset
+        if isinstance(self.attention_reasons, Unset):
+            attention_reasons = UNSET
+        elif isinstance(self.attention_reasons, list):
+            attention_reasons = []
+            for attention_reasons_type_0_item_data in self.attention_reasons:
+                attention_reasons_type_0_item: str = attention_reasons_type_0_item_data
+                attention_reasons.append(attention_reasons_type_0_item)
+
+        else:
+            attention_reasons = self.attention_reasons
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -525,6 +548,8 @@ class OGCRecordProperties:
             field_dict["proj:shape"] = projshape
         if rasterbands is not UNSET:
             field_dict["raster:bands"] = rasterbands
+        if attention_reasons is not UNSET:
+            field_dict["attention_reasons"] = attention_reasons
 
         return field_dict
 
@@ -1016,6 +1041,36 @@ class OGCRecordProperties:
 
         rasterbands = _parse_rasterbands(d.pop("raster:bands", UNSET))
 
+        def _parse_attention_reasons(
+            data: object,
+        ) -> list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                attention_reasons_type_0 = []
+                _attention_reasons_type_0 = data
+                for attention_reasons_type_0_item_data in _attention_reasons_type_0:
+                    attention_reasons_type_0_item = (
+                        check_ogc_record_properties_attention_reasons_type_0_item(
+                            attention_reasons_type_0_item_data
+                        )
+                    )
+
+                    attention_reasons_type_0.append(attention_reasons_type_0_item)
+
+                return attention_reasons_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                list[OGCRecordPropertiesAttentionReasonsType0Item] | None | Unset, data
+            )
+
+        attention_reasons = _parse_attention_reasons(d.pop("attention_reasons", UNSET))
+
         ogc_record_properties = cls(
             title=title,
             description=description,
@@ -1065,6 +1120,7 @@ class OGCRecordProperties:
             projcode=projcode,
             projshape=projshape,
             rasterbands=rasterbands,
+            attention_reasons=attention_reasons,
         )
 
         ogc_record_properties.additional_properties = d

@@ -221,6 +221,59 @@
     "reviewState": {
       "awaiting": "Awaiting review",
       "resolved": "Reviewed"
+    },
+    "archive": {
+      "held": "The original isn't archived, so GeoLens is keeping this job's staged upload. {{reason}}",
+      "putBack": "To retry, put the original back where the job records it: copy it in under another name, then rename it into place, so GeoLens never archives a partial file.",
+      "released": "An administrator released this job's staged upload after review. {{reason}}",
+      "releasedReadable": "An administrator released this job's staged upload after review, although storage could still read it. {{reason}}",
+      "reasons": {
+        "archive_unknown": "GeoLens can't tell from the job where its archive belongs, so no retry can archive the upload.",
+        "original_missing": "GeoLens didn't find the upload where the job records it, or an archive.",
+        "archive_unverified": "An archive exists, but it may be incomplete.",
+        "other": "The archive couldn't be confirmed."
+      },
+      "retry": "Retry archive",
+      "retrying": "Retrying...",
+      "retryFailed": "Could not retry the archive.",
+      "retryResult": {
+        "archived": "The original is archived.",
+        "owed": "The archive copy failed. GeoLens will retry it automatically.",
+        "held": "Nothing changed: GeoLens still can't archive the upload from where the job records it.",
+        "released": "This upload was already released.",
+        "not_held": "This job no longer holds an upload."
+      },
+      "releaseOpen": "Release upload...",
+      "release": {
+        "title": "Release the staged upload?",
+        "description": "The original of \"{{name}}\" isn't archived. {{reason}} Releasing deletes nothing now and changes nothing else about the dataset. It lets the cleanup sweep, which runs every five minutes, delete this job's staged upload from its next pass on, and lets the retention purge remove the job later. Anything already archived stays with the dataset.",
+        "mountCheck": "Before you release a job whose upload GeoLens didn't find, check that the upload staging volume is mounted and readable. A volume that isn't mounted looks empty.",
+        "confirmPrompt": "Type the dataset name to confirm:",
+        "confirmIdPrompt": "Type the dataset ID to confirm:",
+        "confirm": "Release upload",
+        "releasing": "Releasing...",
+        "readableTitle": "The upload still exists",
+        "readableDescription": "GeoLens can still read the staged upload of \"{{name}}\", but no retry can archive it. Releasing stops GeoLens keeping the files below. Copy them first if you may need them.",
+        "readableLocation": "Files that can still be read:",
+        "readableConfirm": "Release and delete upload",
+        "done": "Upload released.",
+        "readable": "Upload released. The cleanup sweeps delete the files they cover.",
+        "archived": "The archive was found and confirmed. Nothing was released.",
+        "notHeld": "This job no longer holds an upload. Nothing was released.",
+        "deletedByCleanup": "A coming cleanup pass deletes this file, and it can't be recovered.",
+        "keptByCleanup": "No cleanup pass is sure to delete this file. Remove it yourself if you no longer need it."
+      },
+      "errors": {
+        "title_mismatch": "The name doesn't match the dataset's title.",
+        "original_readable": "The upload can still be read. Retry the archive instead.",
+        "archive_owed": "The archive is owed and retried automatically, so there is nothing to release.",
+        "archive_storage_unavailable": "Storage couldn't say whether the upload or the archive is there. Nothing changed; try again later.",
+        "failed": "Could not release the upload.",
+        "datasetLoad": "Couldn't load the dataset's name. Close this dialog and try again.",
+        "upload_changed": "The files changed since they were listed. Check the list and type the name again.",
+        "upload_changed_id": "The files changed since they were listed. Check the list and type the dataset ID again."
+      },
+      "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes."
     }
   },
   "audit": {
@@ -564,7 +617,8 @@
         "manage_collections": "Manage Collections",
         "use_ai_chat": "AI Chat",
         "manage_users": "Manage Users",
-        "manage_settings": "Manage Settings"
+        "manage_settings": "Manage Settings",
+        "transfer_workspace": "Export workspace"
       }
     },
     "envOnly": {
@@ -599,6 +653,11 @@
       "bannerColorInfo": "Info (blue)",
       "bannerColorSuccess": "Success (green)",
       "bannerColorDestructive": "Alert (red)",
+      "popupMediaLoading": "Popup Images and Videos",
+      "popupMediaLoadingDescription": "Whether feature popups load images and videos from other sites at once or only after a click. Media on this site's own address always loads. By default, public share links and embeds ask even for signed-in viewers, and the app itself loads at once for signed-in people.",
+      "popupMediaLoadingAuto": "Ask on public links, embeds and when signed out",
+      "popupMediaLoadingAsk": "Always ask first",
+      "popupMediaLoadingAlways": "Always load at once",
       "publicAppUrl": "Public App URL",
       "publicAppUrlDescription": "The browser-facing GeoLens URL. Use the frontend origin without the /api suffix.",
       "publicApiUrl": "Public API URL",

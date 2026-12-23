@@ -3,7 +3,8 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
-import { useAdminJobs } from '@/hooks/use-admin';
+import { useAdminJobs, useJobsRefreshWhile } from '@/hooks/use-admin';
+import { queryKeys } from '@/lib/query-keys';
 import type { AdminJobListResponse } from '@/types/api';
 
 const mockListAdminJobs = vi.fn();
@@ -91,5 +92,51 @@ describe('useAdminJobs polling (#2033)', () => {
 
     await waitFor(() => expect(result.current.data?.jobs[0].review_state).toBe('resolved'));
     expect(mockListAdminJobs).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('useJobsRefreshWhile', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('refetches the jobs every 15 seconds only while active', async () => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { rerender } = renderHook(({ active }) => useJobsRefreshWhile(active), {
+      wrapper,
+      initialProps: { active: true },
+    });
+
+    // test-wait: two refresh periods on fake timers.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.admin.allJobs });
+
+    rerender({ active: false });
+    // test-wait: two more periods, with nothing left to refresh.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops refreshing ten minutes after it started', async () => {
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    renderHook(() => useJobsRefreshWhile(true), { wrapper });
+
+    // test-wait: the whole ten-minute window on fake timers.
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(invalidate).toHaveBeenCalledTimes(40);
+    // test-wait: five minutes past the window.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(invalidate).toHaveBeenCalledTimes(40);
   });
 });

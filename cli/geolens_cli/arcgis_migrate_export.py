@@ -89,13 +89,13 @@ _APP_REBUILD = (
     "equivalent are listed in data.json."
 )
 _STORY_INTRO = (
-    "Maps carry over. GeoLens stories are API-only for now (chapters with "
-    "map scenes and Markdown blocks, draft and publish, no web editor yet); "
+    "Maps carry over, and a published StoryMap becomes a GeoLens story: a "
+    "private draft to review and publish in the story editor; "
 )
 NOTES: dict[str, str] = {
     "StoryMap": (
-        _STORY_INTRO + "the story text and images are in story.md to recreate "
-        "through the API or reuse in a site or docs."
+        _STORY_INTRO + "story.md keeps the story text and images to reuse in a "
+        "site or docs."
     ),
     "Feature Collection": (
         "data.json holds its layers as ArcGIS JSON, which GeoLens does not "

@@ -1,6 +1,6 @@
-"""Serve the export download and 3D Tiles files uncompressed, by path.
+"""Serve the export downloads and 3D Tiles files uncompressed, by path.
 
-Both answer with a strong ETag over the stored bytes, and ``GZipMiddleware``
+Each answers with a strong ETag over the stored bytes, and ``GZipMiddleware``
 would compress a 200 under that same tag, so one validator would name two
 representations. Dropping gzip from ``Accept-Encoding`` is the opt-out it reads.
 The offer the client made is kept under ``ORIGINAL_ACCEPT_ENCODING_KEY`` for a
@@ -16,12 +16,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 ORIGINAL_ACCEPT_ENCODING_KEY = "geolens.accept_encoding"
 
 _UNCOMPRESSED_PATH_RE = re.compile(
-    r"^(?:/api)?/datasets/[^/]+/(?:export/?|tiles3d/.*)\Z", re.DOTALL
+    r"^(?:/api)?(?:/datasets/[^/]+/(?:export/?|tiles3d/.*)"
+    r"|/admin/workspace/exports/[^/]+/files/[^/]+)\Z",
+    re.DOTALL,
 )
 
 
 class NoCompressionByPathMiddleware:
-    """Strip gzip from Accept-Encoding for the export download and 3D Tiles files."""
+    """Strip gzip from Accept-Encoding for the export downloads and 3D Tiles files."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

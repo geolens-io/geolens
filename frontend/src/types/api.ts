@@ -248,6 +248,8 @@ export type AdminJobResponse = components['schemas']['AdminJobResponse'];
 
 export type AdminJobListResponse = components['schemas']['AdminJobListResponse'];
 
+export type ArchiveHoldResponse = components['schemas']['ArchiveHoldResponse'];
+
 export type UploadResponse = components['schemas']['UploadResponse'];
 
 export type JobStatusResponse = components['schemas']['JobStatusResponse'];
@@ -544,6 +546,7 @@ export type MapLayerResponse = Omit<
         title?: string;
         value_labels?: Record<string, string>;
         semantic_role?: string | null;
+        units?: string | null;
       }[]
     | null;
   dataset_sample_values?: Record<string, unknown[]> | null;
@@ -671,6 +674,7 @@ export type SharedLayerResponse = Omit<
         value_labels?: Record<string, string>;
         semantic_role?: string | null;
         domain_type?: string | null;
+        units?: string | null;
       }[]
     | null;
   filter?: FilterSpecification | null;

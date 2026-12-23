@@ -37,7 +37,8 @@ class AttributeMetadataUpdate:
     Attributes:
         title (None | str | Unset): Human-friendly column display name
         description (None | str | Unset):
-        units (None | str | Unset): Measurement units, e.g. meters, kg
+        units (None | str | Unset): Measurement units, e.g. meters, kg. `epoch_seconds` or `epoch_milliseconds` marks an
+            integer column with the temporal role as a Unix timestamp, shown as a date and time.
         semantic_role (AttributeMetadataUpdateSemanticRoleType0 | None | Unset): Column role: geometry, identifier,
             measure, etc.
         domain_type (AttributeMetadataUpdateDomainTypeType0 | None | Unset): Value domain: continuous, categorical,

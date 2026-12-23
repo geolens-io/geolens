@@ -8,7 +8,7 @@ from functools import partial
 
 import structlog
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import (
     APIRouter,
@@ -53,6 +53,11 @@ from app.processing.ingest.layer_guard import (
     reject_option_like_layer_name,
     validate_commit_layer_name,
 )
+from app.processing.ingest.manifest_schemas import (
+    MANIFEST_SOURCE_EXTENSIONS,
+    ManifestDatasetKey,
+)
+from app.processing.ingest.manifest_service import check_manifest_upload
 from app.processing.ingest.ogr import (
     IngestionError,
     detect_geometry_columns,
@@ -118,6 +123,7 @@ from app.processing.ingest.presigned import (
     admit_presigned_tileset,
     finalize_presigned_object,
     lock_presigned_job,
+    raise_if_over_max_upload_size,
     require_completable_presigned_job,
     require_signable_job_lifetime,
     should_assemble_multipart,
@@ -150,6 +156,7 @@ from app.platform.jobs.defer_guard import (
     make_ingest_job_failed_rollback,
 )
 from app.platform.jobs import ledger
+from app.platform.jobs.models import MANIFEST_UPLOAD_CREDIT_FIELD, MANIFEST_UPLOAD_ONLY
 from app.platform.dataset_origin import PORTAL_LINK_KEYS
 from app.platform.portal_link import (
     PortalLink,
@@ -186,6 +193,11 @@ logger = structlog.get_logger(__name__)
 
 # Each bulk-register item holds a pooled connection while it runs.
 _BULK_REGISTER_CONCURRENCY = 4
+
+UploadDatasetKey = Annotated[
+    ManifestDatasetKey | None,
+    Query(description="Only this manifest entry can use a credited raster upload."),
+]
 
 # A table in the data schema has no owner until it is registered, so only an
 # administrator may list, claim or alter one.
@@ -268,6 +280,25 @@ async def _refuse_upload(db: AsyncSession, filename: str, kind: str | None) -> N
         ) from exc
 
 
+async def _upload_quota(
+    db: AsyncSession,
+    user: Identity,
+    request: Request,
+    key: str | None,
+    filename: str,
+    size: int,
+) -> dict:
+    if (
+        key is not None
+        and Path(filename).suffix.lower() in MANIFEST_SOURCE_EXTENSIONS["raster_cog"]
+    ):
+        binding = await check_manifest_upload(db, user, request, key, size)
+        if binding is not None:
+            return binding
+    await check_upload_quota(db, user.id, size, request)
+    return {}
+
+
 @router.get(
     "/upload/config",
     response_model=UploadConfigResponse,
@@ -297,6 +328,7 @@ async def request_presigned_upload(
     http_request: Request,
     user: Identity = Depends(require_permission("upload")),
     db: AsyncSession = Depends(get_db),
+    manifest_dataset_key: UploadDatasetKey = None,
 ) -> PresignedUploadResponse:
     """Request presigned URL(s) for direct-to-S3 file upload."""
     if settings.storage_provider != "s3":
@@ -309,37 +341,30 @@ async def request_presigned_upload(
     staged_name = safe_upload_basename(request.filename)
     await _refuse_upload(db, request.filename, request.kind)
 
-    # Reject files exceeding configured size limit at request time
-    max_size_mb = await UPLOAD_MAX_SIZE_MB.get(db)
-    max_size_bytes = max_size_mb * 1024 * 1024
-    if request.file_size > max_size_bytes:
-        size_mb = round(request.file_size / (1024 * 1024), 1)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={
-                "code": "file_size_exceeded",
-                "message": (
-                    f"File size ({size_mb} MB) exceeds the maximum allowed "
-                    f"({max_size_mb} MB)."
-                ),
-                "size_mb": size_mb,
-                "limit_mb": max_size_mb,
-            },
-        )
-
-    await check_upload_quota(db, user.id, request.file_size, http_request)
-
+    size = request.file_size
+    raise_if_over_max_upload_size(size, await UPLOAD_MAX_SIZE_MB.get(db), declared=True)
+    binding = await _upload_quota(
+        db, user, http_request, manifest_dataset_key, request.filename, size
+    )
     job = await create_ingest_job(db, request.filename, "", user.id)
     storage = get_storage()
     s3_key = f"staging/{job.id}/{staged_name}"
     physical_s3_key = resolve_current_storage_key(s3_key)
     threshold = settings.presigned_multipart_threshold_mb * 1024 * 1024
-    # Gate only, return discarded — refuses a dead-lifetime job
-    # before an upload id is initiated; each URL still computes its own
-    # expiration inside the signing thread.
+    # Reject expired jobs before initiating multipart storage. Each URL
+    # gets its own expiration in the signing thread.
     require_signable_job_lifetime(job.created_at)
 
-    if request.file_size > threshold:
+    multipart = size > threshold
+    job.user_metadata = {
+        "presigned": True,
+        "multipart": multipart,
+        "s3_key": s3_key,
+        "expected_size": size,
+        **({"file_type": request.kind} if request.kind else {}),
+        **binding,
+    }
+    if multipart:
         upload_id: str | None = None
         try:
             upload_id, initiation_cancel = await run_in_thread_draining_capture_cancel(
@@ -349,7 +374,7 @@ async def request_presigned_upload(
             )
             if initiation_cancel is not None:
                 raise initiation_cancel
-            num_parts = math.ceil(request.file_size / PART_SIZE)
+            num_parts = math.ceil(size / PART_SIZE)
             urls = [
                 # Each part's expiration is computed INSIDE the
                 # signing thread — see `sign_url_with_deadline` for why the
@@ -382,14 +407,7 @@ async def request_presigned_upload(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Storage service unavailable",
             ) from exc
-        job.user_metadata = {
-            "presigned": True,
-            "s3_key": s3_key,
-            "upload_id": upload_id,
-            "multipart": True,
-            "expected_size": request.file_size,
-            **({"file_type": request.kind} if request.kind else {}),
-        }
+        job.user_metadata = {**job.user_metadata, "upload_id": upload_id}
         try:
             await db.commit()
         except BaseException:
@@ -429,13 +447,6 @@ async def request_presigned_upload(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Storage service unavailable",
             ) from exc
-        job.user_metadata = {
-            "presigned": True,
-            "s3_key": s3_key,
-            "multipart": False,
-            "expected_size": request.file_size,
-            **({"file_type": request.kind} if request.kind else {}),
-        }
         await db.commit()
         return PresignedUploadResponse(
             job_id=job.id,
@@ -471,10 +482,20 @@ async def complete_presigned_upload(
             detail="Job is not a presigned upload",
         )
 
-    # An abandoned presigned upload is marked failed by the
-    # stale-pending reaper after an hour, the same hour its PUT URL stays
-    # valid — this door can reach the terminal-job case without stamping it.
     require_completable_presigned_job(job, restart_hint="Start a new upload.")
+
+    manifest_quota = None
+    if credit := um.get(MANIFEST_UPLOAD_CREDIT_FIELD):
+        if job.created_by != user.id:
+            raise HTTPException(status_code=404, detail="Job not found")
+        manifest_quota = partial(
+            check_manifest_upload,
+            db,
+            user,
+            http_request,
+            credit["key"],
+            expected_id=credit["dataset_id"],
+        )
 
     storage = get_storage()
     s3_key = um["s3_key"]
@@ -527,9 +548,6 @@ async def complete_presigned_upload(
                 detail="Upload completion failed — the upload session may have expired. Please try again.",
             ) from exc
 
-    # Completion contract (exists check, size gate, drained
-    # freeze, content validation) shared with the reupload door so the two
-    # cannot drift — see the docstring for postconditions.
     frozen_key = await finalize_presigned_object(
         db=db,
         storage=storage,
@@ -539,6 +557,7 @@ async def complete_presigned_upload(
         filename=job.source_filename or "",
         user_id=user.id,
         request=http_request,
+        manifest_quota=manifest_quota,
     )
     if um.get("file_type") == TILESET_FILE_TYPE:
         await admit_presigned_tileset(
@@ -553,10 +572,7 @@ async def complete_presigned_upload(
         await admit_presigned_pointcloud(storage, job, frozen_key=frozen_key)
 
     job.file_path = frozen_key
-    # The presigned path must stamp file_type — on S3 every
-    # upload goes through it, so without it every GeoTIFF would fall through
-    # to the vector branch (422 at preview, wrong commit dispatch).
-    _stamp_raster_metadata(job, job.source_filename)
+    job.user_metadata = raster_stamped_metadata(job.user_metadata, job.source_filename)
     await db.commit()
 
     # Delete AFTER commit, never before — deleting first would leave a
@@ -590,26 +606,6 @@ def _pending_upload_update(job_id: uuid.UUID):
     )
 
 
-def _stamp_raster_metadata(job: "IngestJob", filename: str | None) -> None:
-    """Stamp ``user_metadata["file_type"] = "raster"`` from the filename.
-
-    ``file_type`` is the raster discriminator for three consumers — the
-    preview branch below, ``_pick_commit_subclass``, and the ingest dispatch
-    in ``queue_ingest_job`` — so every upload endpoint has to set it before
-    the job is previewable or committable.
-
-    The stamp does no I/O. It does not download the object or run
-    ``validate_raster_crs``, which a presigned completion cannot afford:
-    presigned uploads exist for the multi-GB case, and preview downloads
-    the same object seconds later anyway. ``ingest_raster`` reads the
-    CRS from the raster's own metadata rather than from anything stamped
-    here, so nothing is lost by skipping the check. Both upload
-    endpoints can therefore afford the stamp, including a presigned
-    completion request.
-    """
-    job.user_metadata = raster_stamped_metadata(job.user_metadata, filename)
-
-
 @router.post(
     "/upload",
     response_model=UploadResponse,
@@ -627,11 +623,12 @@ async def upload_file(
     kind: str | None = Form(
         None, pattern="^(tiles3d|pointcloud)$", description=UPLOAD_KIND_DESCRIPTION
     ),
+    manifest_dataset_key: UploadDatasetKey = None,
 ) -> UploadResponse:
     """Upload a geospatial file for staging.
 
-    Validates the file extension, creates an ingest job, and saves the file
-    to staging. Does NOT auto-queue ingestion -- use preview then commit.
+    Preview and commit to import a new dataset. If the upload receives byte
+    credit for replacing a raster, only its manifest entry can claim it.
     """
     if not file.filename:
         raise HTTPException(
@@ -641,17 +638,15 @@ async def upload_file(
     try:
         await _refuse_upload(db, file.filename, kind)
 
-        # Enforce max_file_size_bytes at HTTP entry, as the presigned
-        # path does at request time.
-        max_size_mb = await UPLOAD_MAX_SIZE_MB.get(db)
-        max_size_bytes = max_size_mb * 1024 * 1024
-
-        # Per-user quota check before any staging or job creation.
-        incoming_bytes = file.size if file.size is not None else 0
-        await check_upload_quota(db, user.id, incoming_bytes, request)
+        max_size_bytes = await UPLOAD_MAX_SIZE_MB.get(db) * 1024 * 1024
+        binding = await _upload_quota(
+            db, user, request, manifest_dataset_key, file.filename, file.size or 0
+        )
 
         job = await create_ingest_job(db, file.filename, "", user.id)
         job_id = job.id
+        if binding:
+            job.user_metadata = {**(job.user_metadata or {}), **binding}
         job_metadata = job.user_metadata
         # Committed BEFORE the spooled body is staged, so no pooled
         # connection is held across the staging copy or put, the validation
@@ -768,14 +763,14 @@ async def _preview_raster(
             pass
     except CodedRefusal as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=refusal_detail(exc),
         ) from None
     except Exception as exc:  # broad: any failed probe is a failed preview
         kind = exc.kind if isinstance(exc, probe.RasterProbeError) else None
         logger.warning("raster_preview failed", job_id=str(job.id), kind=kind)
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "raster_preview_failed",
                 "message": str(exc)
@@ -967,6 +962,8 @@ async def commit_import(
     """
     job = await get_job_or_404(db, job_id, user)
 
+    if (job.user_metadata or {}).get(MANIFEST_UPLOAD_CREDIT_FIELD):
+        raise HTTPException(status_code=400, detail=MANIFEST_UPLOAD_ONLY)
     if job.status != "pending":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1117,6 +1114,8 @@ async def commit_fan_out(
     Unknown layers and a full dataset quota return 422. Requires upload permission.
     """
     job = await get_job_or_404(db, job_id, user)
+    if (job.user_metadata or {}).get(MANIFEST_UPLOAD_CREDIT_FIELD):
+        raise HTTPException(status_code=400, detail=MANIFEST_UPLOAD_ONLY)
     link = resolve_portal_link(request.item_id, request.portal_url)
     if job.status == "fanned_out":
         previous = replay_fan_out(job, request)

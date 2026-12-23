@@ -106,6 +106,8 @@ const CURRENT_AUDIT_ACTIONS = [
   'group.delete',
   'group.remove_member',
   'group.rename',
+  'job.archive_release',
+  'job.archive_retry',
   'job.cancel',
   'job.cleanup_stale',
   'job.retry',
@@ -179,6 +181,15 @@ const CURRENT_AUDIT_ACTIONS = [
   'user.reject',
   'user.update',
   'user.verify_email',
+  'workspace_export.downloaded',
+  'workspace_export.expired',
+  'workspace_export.failed',
+  'workspace_export.finished',
+  'workspace_export.refused',
+  'workspace_export.requested',
+  'workspace_export.started',
+  'workspace_import.failed',
+  'workspace_import.refused',
 ] as const;
 
 export function AuditLogViewer() {

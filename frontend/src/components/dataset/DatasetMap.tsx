@@ -289,7 +289,6 @@ export const DatasetMap = memo(function DatasetMap({
   // state above.
   const autoSaveInFlightRef = useRef<Geometry | null>(null);
   const [editingAttributes, setEditingAttributes] = useState(false);
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const discardActionRef = useRef<(() => void) | null>(null);
 
@@ -300,10 +299,9 @@ export const DatasetMap = memo(function DatasetMap({
   const setMode = useDrawingStore((s) => s.setMode);
   const clearDrawing = useDrawingStore((s) => s.clearDrawing);
   const selectedFeature = useDrawingStore((s) => s.selectedFeature);
+  const [deleteTarget, setDeleteTarget] = useState<typeof selectedFeature>(null);
   const isEditDirty = useDrawingStore((s) => s.isEditDirty);
   const setHasUnsavedMapWork = useDrawingStore((s) => s.setHasUnsavedMapWork);
-  const canEditRef = useRef(canEdit);
-  canEditRef.current = canEdit;
   const sessionEpoch = useDrawingStore((s) => s.sessionEpoch);
   // Whether the session belongs to THIS map's dataset; a render before the
   // stale-session effect runs must not show controls for another dataset.
@@ -410,6 +408,7 @@ export const DatasetMap = memo(function DatasetMap({
 
   const {
     saveAndRefresh,
+    hasCreateConflict,
     performDeselect,
     handleSaveEdit,
     handleDeleteFeature,
@@ -576,7 +575,7 @@ export const DatasetMap = memo(function DatasetMap({
         // open a discard dialog for a feature the user can't see.
         if (isEditableTarget(e.target)) return;
         // Discarding now would end the session under the write in flight.
-        if (isFeatureMutationPending) return;
+        if (isFeatureMutationPending || selectedFeature?.conflicted) return;
         const hasSketchInProgress = canUndo && useDrawingStore.getState().activeMode !== 'select';
         if (selectedFeature) {
           if (useDrawingStore.getState().isEditDirty) {
@@ -741,6 +740,7 @@ export const DatasetMap = memo(function DatasetMap({
       // each map wires it here in onLoad.
       map.setTransformRequest(buildTileTransformRequest({
         getTileConfig: () => tileConfigRef.current,
+        retryRasterPreview: tileKind === 'raster',
       }));
 
       // Suppress missing-image warnings from basemap sprites (e.g. circle-11)
@@ -916,7 +916,7 @@ export const DatasetMap = memo(function DatasetMap({
     setEditingAttributes(false);
     // The delete/discard confirmation dialogs reference a selectedFeature that
     // was just cleared; left open they would dangle (Delete is a no-op).
-    setDeleteConfirmOpen(false);
+    setDeleteTarget(null);
     setDiscardConfirmOpen(false);
     discardActionRef.current = null;
     // A create in progress (saveAndRefresh) may have put a not-yet-committed
@@ -984,8 +984,8 @@ export const DatasetMap = memo(function DatasetMap({
   }, [canEdit, isDrawing, hasUnsavedWork, isFeatureMutationPending, finishDrawingSession]);
   // A delete confirmed before rights were lost must not reappear if they return.
   useEffect(() => {
-    if (!canEdit) setDeleteConfirmOpen(false);
-  }, [canEdit]);
+    if (!canEdit || deleteTarget !== selectedFeature) setDeleteTarget(null);
+  }, [canEdit, deleteTarget, selectedFeature]);
 
   const handleCloseDrawing = useCallback(() => {
     if (isFeatureMutationPending) return;
@@ -1240,11 +1240,17 @@ export const DatasetMap = memo(function DatasetMap({
           onSaveEdit={handleSaveEdit}
           onCancelEdit={handleDeselect}
           onEditAttributes={() => setEditingAttributes(true)}
-          onDeleteFeature={() => setDeleteConfirmOpen(true)}
+          onDeleteFeature={() => setDeleteTarget(selectedFeature)}
           onUndo={handleUndo}
           canUndo={canUndo}
           isMutating={isFeatureMutationPending}
-          selectionNotice={selectedFeature != null && selectedFeature.tdId === orphanedSelectionTdIdRef.current ? (
+          selectionNotice={selectedFeature?.conflicted ? (
+            <UnsavedEditNotice
+              message={t('map.featureChanged')}
+              onDiscard={handleDeselect}
+              disabled={isFeatureMutationPending}
+            />
+          ) : selectedFeature != null && selectedFeature.tdId === orphanedSelectionTdIdRef.current ? (
             <UnsavedEditNotice
               message={t('map.editLostOnReloadNotice')}
               onDiscard={() => requestDiscardConfirmation(performDeselect)}
@@ -1264,6 +1270,8 @@ export const DatasetMap = memo(function DatasetMap({
 
       {/* Attribute form dialog (new feature creation) */}
       <AttributeForm
+        session={pendingGeometry}
+        conflictMessage={pendingGeometry && hasCreateConflict(pendingGeometry) ? t('map.attributeConflict') : undefined}
         open={canEdit && pendingGeometry !== null && pendingGeometry !== autoSavingGeometry}
         onOpenChange={(open) => {
           if (!open) setPendingGeometry(null);
@@ -1275,24 +1283,33 @@ export const DatasetMap = memo(function DatasetMap({
 
       {/* Attribute form dialog (edit existing feature) */}
       <AttributeForm
-        open={canEdit && editingAttributes}
+        session={editingAttributes ? selectedFeature?.tdId : null}
+        open={canEdit && editingAttributes && selectedFeature !== null}
         onOpenChange={(open) => {
           if (!open) setEditingAttributes(false);
         }}
         columns={columnInfo ?? []}
         onSubmit={async (properties) => {
-          // A stale result may belong to a different identity's own open
-          // editor. A write refused after this map lost edit rights stays
-          // open as unsaved work, to leave through the discard notice.
+          // Keep a refused draft for correction unless table replacement
+          // removed its target. A stale result cannot close another editor.
           const { applied, refused } = await handleEditAttributeSubmit(properties);
-          if (applied && !(refused && !canEditRef.current)) setEditingAttributes(false);
+          if (applied && (!refused || !useDrawingStore.getState().selectedFeature)) {
+            setEditingAttributes(false);
+          }
         }}
-        onCancel={() => setEditingAttributes(false)}
+        onCancel={() => {
+          setEditingAttributes(false);
+          if (selectedFeature?.conflicted) handleDeselect();
+        }}
+        conflictMessage={selectedFeature?.conflicted ? t('map.attributeConflict') : undefined}
         initialValues={selectedFeature?.properties}
       />
 
       {/* Delete confirmation dialog */}
-      <AlertDialog open={canEdit && deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+      <AlertDialog
+        open={canEdit && deleteTarget !== null && deleteTarget === selectedFeature}
+        onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('map.deleteFeatureTitle')}</AlertDialogTitle>
@@ -1310,8 +1327,8 @@ export const DatasetMap = memo(function DatasetMap({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                handleDeleteFeature();
-                setDeleteConfirmOpen(false);
+                if (deleteTarget === useDrawingStore.getState().selectedFeature) handleDeleteFeature();
+                setDeleteTarget(null);
               }}
             >
               {t('common:delete')}

@@ -1,4 +1,5 @@
 import { abortInflightRefresh, apiFetch, apiFetchHeader, ApiError, tryRefresh } from '@/api/client';
+import i18n from '@/i18n/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 import type { TokenResponse } from '@/types/api';
 
@@ -153,6 +154,48 @@ describe('apiFetch', () => {
     expect(result).toBeUndefined();
   });
 
+  describe('response body failures', () => {
+    function interruptedResponse(error: Error, status = 200) {
+      const body = new ReadableStream({
+        pull(controller) { controller.error(error); },
+      }, { highWaterMark: 0 });
+      return new Response(body, { status });
+    }
+
+    it.each([
+      [new TypeError('Connection reset'), 'common:errors.networkUnavailable'],
+      [new DOMException('Timed out', 'TimeoutError'), 'common:errors.requestTimeout'],
+    ] as const)('normalizes %s while reading a successful response without retrying', async (error, key) => {
+      mockFetch.mockResolvedValueOnce(interruptedResponse(error));
+      const result = apiFetch('/test/');
+      await expect(result).rejects.toBeInstanceOf(ApiError);
+      await expect(result).rejects.toMatchObject({ status: 0, message: i18n.t(key) });
+      expect(mockFetch).toHaveBeenCalledOnce();
+    });
+
+    it('preserves explicit cancellation while reading the response', async () => {
+      const abort = new DOMException('Cancelled', 'AbortError');
+      mockFetch.mockResolvedValueOnce(interruptedResponse(abort));
+      await expect(apiFetch('/test/')).rejects.toBe(abort);
+    });
+
+    it('preserves malformed JSON as a syntax error', async () => {
+      mockFetch.mockResolvedValueOnce(new Response('{'));
+      await expect(apiFetch('/test/')).rejects.toMatchObject({ name: 'SyntaxError' });
+    });
+
+    it.each([403, 404])('keeps HTTP %i when its error body fails', async (status) => {
+      mockFetch.mockResolvedValueOnce(interruptedResponse(new TypeError('Connection reset'), status));
+      await expect(apiFetch('/test/')).rejects.toMatchObject({ status });
+      expect(mockFetch).toHaveBeenCalledOnce();
+    });
+
+    it('returns null for an expected 404 even when its body fails', async () => {
+      mockFetch.mockResolvedValueOnce(interruptedResponse(new TypeError('Connection reset'), 404));
+      await expect(apiFetch('/test/', { expected404: true })).resolves.toBeNull();
+    });
+  });
+
   it('classifies an unmapped JSON detail instead of displaying backend prose', async () => {
     mockFetch.mockResolvedValueOnce(errorResponse(400, 'Name is required'));
 
@@ -196,6 +239,21 @@ describe('apiFetch', () => {
       expect((e as ApiError).message).toContain(text);
       expect((e as ApiError).status).toBe(422);
     }
+  });
+
+  it('keeps the problem body field errors on the ApiError', async () => {
+    const errors = [{ loc: ['body', 'username'], type: 'missing', ctx: {} }];
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({
+        type: 'about:blank',
+        title: 'Validation Error',
+        status: 422,
+        detail: 'body.username: Field required',
+        errors,
+      }, 422),
+    );
+
+    await expect(apiFetch('/test/')).rejects.toMatchObject({ status: 422, fieldErrors: errors });
   });
 
   it('localizes a FastAPI 422 detail array without exposing raw JSON', async () => {

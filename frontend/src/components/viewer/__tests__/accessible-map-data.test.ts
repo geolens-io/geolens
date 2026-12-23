@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MapGeoJSONFeature } from 'maplibre-gl';
 import type { SharedLayerResponse } from '@/types/api';
-import { toAccessibleMapFeatures } from '../accessible-map-data';
+import { formatMapDataValue, toAccessibleMapFeatures } from '../accessible-map-data';
 
 function makeLayer(overrides: Partial<SharedLayerResponse> = {}): SharedLayerResponse {
   return {
@@ -55,6 +55,48 @@ function makeFeature(overrides: Partial<MapGeoJSONFeature> = {}): MapGeoJSONFeat
 }
 
 describe('toAccessibleMapFeatures', () => {
+  it('marks timestamp columns and formats the popup title with them', () => {
+    const ms = 1_700_000_000_000;
+    const layer = makeLayer({
+      column_info: [
+        { name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_milliseconds' },
+        { name: 'speed', type: 'integer', semantic_role: 'temporal' },
+      ],
+      popup_config: { enabled: true, expression: '{time} / {speed}', visible_fields: null },
+    });
+    const result = toAccessibleMapFeatures(
+      [makeFeature({ properties: { time: ms, speed: 25 } })],
+      (mapLayerId) => mapLayerId === 'viewer-layer-layer-1' ? layer : null,
+    );
+    const shown = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(ms);
+
+    expect(result.features[0].epochUnits).toEqual(new Map([['time', 'milliseconds']]));
+    expect(result.features[0].title).toBe(`${shown} / 25`);
+    expect(formatMapDataValue(ms, 'en', 'T', 'F', false, 'milliseconds')).toBe(shown);
+    expect(formatMapDataValue(ms, 'en', 'T', 'F', false)).toBe(String(ms));
+  });
+
+  it('formats timestamp titles only for the items kept under the cap', () => {
+    const layer = makeLayer({
+      column_info: [{ name: 'time', type: 'bigint', semantic_role: 'temporal', units: 'epoch_seconds' }],
+      popup_config: { enabled: true, expression: '{time}', visible_fields: null },
+    });
+    const features = [1, 2, 3, 4, 5].map((id) =>
+      makeFeature({ id, properties: { time: 1_700_000_000 + id } }),
+    );
+    const formatter = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      const result = toAccessibleMapFeatures(features, () => layer, 2);
+
+      expect(result.total).toBe(5);
+      expect(result.features).toHaveLength(2);
+      expect(result.features[0].title).not.toBeNull();
+      expect(formatter).toHaveBeenCalledTimes(2);
+    } finally {
+      formatter.mockRestore();
+    }
+  });
+
   it('provides a de-duplicated geometry and public-attribute alternative', () => {
     const layer = makeLayer();
     const feature = makeFeature();
@@ -75,6 +117,7 @@ describe('toAccessibleMapFeatures', () => {
         bounds: [-76.5, 39.1, -75.2, 40.4],
         properties: [['name', 'Market Street'], ['speed', 25]],
         ungroupedKeys: new Set(),
+        epochUnits: new Map(),
         datasetId: layer.dataset_id,
         gid: 7,
         columnNames: null,

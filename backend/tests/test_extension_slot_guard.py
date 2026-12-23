@@ -50,6 +50,7 @@ class TestSingleSlotConflictGuard:
             "entitlement",
             "connectors",
             "data_serving",
+            "workspace_transfer_policy",
         ],
     )
     def test_duplicate_single_slot_raises(self, slot_key):
@@ -274,6 +275,8 @@ class TestSingleSlotKeySet:
                 "connectors",
                 "data_serving",
                 "scheduled_refresh_lifecycle",
+                "storage_provider_factory",
+                "workspace_transfer_policy",
             }
         )
         assert SINGLE_SLOT_KEYS == expected, (

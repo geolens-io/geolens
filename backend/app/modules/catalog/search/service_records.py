@@ -17,6 +17,7 @@ import structlog
 
 from app.core.config import settings
 from app.core.geo import extent_to_bbox, shown_extent, shows_mosaic_size
+from app.core.identity import Identity
 from app.core.pointcloud import POINTCLOUD_MEDIA_TYPE, pointcloud_path
 from app.core.raster_bands import band_display_name, stac_band_nodata
 from app.core.temporal import rfc3339_bound
@@ -40,7 +41,10 @@ from app.modules.catalog.search.record_metadata import (
     build_themes,
     build_time,
 )
-from app.modules.catalog.sources.provenance import derive_last_edited
+from app.modules.catalog.sources.provenance import (
+    derive_last_edited,
+    shows_account_identity,
+)
 from app.platform.dataset_origin import classify_origin, project_unknown
 from app.platform.export_formats import ExportFormat
 from app.standards.distributions import cog_download_path, is_publishable_url
@@ -316,6 +320,7 @@ def dataset_to_ogc_record(
     preferred_languages: Sequence[str] | None = None,
     lineage_summary: str | None = None,
     vrt_extents: Mapping[uuid.UUID, object | None] | None = None,
+    viewer: Identity | None = None,
 ) -> dict:
     """Convert a Dataset ORM object to an OGC Record GeoJSON Feature dict.
 
@@ -324,7 +329,8 @@ def dataset_to_ogc_record(
     the derived-from titles against. Omitted when the caller doesn't supply
     it: missing is recoverable, leaked is not. A VRT shows only what
     ``vrt_extents`` (``visible_vrt_extents``) holds for it (``shown_extent``),
-    never its stored extent or ``spatial_extent_geojson``.
+    never its stored extent or ``spatial_extent_geojson``. ``updated_by_display``
+    is null unless ``viewer`` may see account names (``shows_account_identity``).
     """
     record = dataset.record
     extent = shown_extent(record, dataset.id, vrt_extents)
@@ -430,7 +436,9 @@ def dataset_to_ogc_record(
             "keywords": keywords,
             "created": record.created_at.isoformat() if record.created_at else None,
             "updated": record.updated_at.isoformat() if record.updated_at else None,
-            "updated_by_display": last_edited.display,
+            "updated_by_display": (
+                last_edited.display if shows_account_identity(viewer) else None
+            ),
             "never_edited": last_edited.never_edited,
             "crs": f"EPSG:{dataset.srid}" if dataset.srid else None,
             "record_type": getattr(record, "record_type", "vector_dataset"),
@@ -564,6 +572,9 @@ def dataset_to_ogc_record(
             raster_meta=raster_meta,
         ),
     }
+    # Set only by the catalog's Needs attention filter.
+    if (reasons := getattr(dataset, "_attention_reasons", None)) is not None:
+        ogc_record["properties"]["attention_reasons"] = reasons
 
     if raster_meta and record_type in RASTER_FAMILY_RECORD_TYPES:
         if raster_meta.get("epsg") is not None:

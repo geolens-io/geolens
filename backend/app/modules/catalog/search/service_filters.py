@@ -70,6 +70,7 @@ class SearchFilters:
     geometry_geojson: str | None = None
 
     # search_datasets-only fields
+    needs_attention: bool = False
     cql2_filter: str | None = None
     cql2_filter_lang: str = "cql2-text"
     sort_by: str = "relevance"

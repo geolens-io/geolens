@@ -33,7 +33,11 @@ from app.platform.catalog_locks import (
     bump_tile_cache_version_on,
 )
 from app.core.record_types import RASTER_FAMILY_RECORD_TYPES, capabilities
-from app.modules.audit.schemas import AuditLogListResponse, AuditLogResponse
+from app.modules.audit.schemas import (
+    AuditLogListResponse,
+    AuditLogResponse,
+    stored_property_values,
+)
 from app.modules.audit.service import (
     AuditEvent,
     audit_emit,
@@ -198,6 +202,7 @@ async def create_empty_dataset_endpoint(
     return dataset_to_response(
         dataset,
         actors_by_id=actors_by_id,
+        viewer=user,
         base_url=await get_dataset_service_url(db, request=request),
         # Access-checked prose. A dataset created here has no
         # provenance to redact, and the helper says so without a query.
@@ -624,6 +629,7 @@ async def update_dataset_metadata(
     response = dataset_to_response(
         dataset,
         actors_by_id=actors_by_id,
+        viewer=user,
         vrt_extents=await visible_vrt_extents(db, [dataset_id], user, user_roles),
         base_url=await get_dataset_service_url(db, request=request),
         # "owner of the output" does not imply access to what
@@ -1016,8 +1022,9 @@ async def get_dataset_history(
             detail="Dataset not found",
         )
 
-    # Visibility check. Full actor/detail history is owner/admin-only; public
-    # readers keep the event timeline without PII or internal metadata.
+    # Visibility check. Full actor/detail history, with feature edits' old and
+    # new values, is for the current owner and admins; everyone else keeps the
+    # event timeline without PII, values or internal metadata.
     user_roles = await check_dataset_access_or_anonymous(db, dataset, dataset_id, user)
     can_view_full_history = bool(
         user and (dataset.record.created_by == user.id or "admin" in user_roles)
@@ -1045,6 +1052,9 @@ async def get_dataset_history(
                 details=log.details if can_view_full_history else None,
                 ip_address=log.ip_address if can_view_full_history else None,
                 created_at=log.created_at,
+                property_values=stored_property_values(log.details)
+                if can_view_full_history
+                else None,
             )
             for log in logs
         ],

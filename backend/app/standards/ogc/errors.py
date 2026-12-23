@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.coded_errors import CodedValueError
 from app.core.logging_config import safe_access_log_path
 from app.core.url_redaction import redact_query_credentials
+from app.standards.ogc.field_errors import MAX_FIELD_ERRORS, field_errors, safe_ctx
 from app.standards.ogc.utils import standards_api_path
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -32,6 +33,26 @@ def _absent_not_defaulted(schema: dict[str, Any]) -> None:
     # An unset code is left out of the body, so a published default would tell
     # generated clients the member is always present.
     schema.pop("default", None)
+
+
+class ProblemFieldError(BaseModel):
+    loc: list[str | int] = Field(
+        description=(
+            "Where the problem is: the request part (`body`, `query`, `path`, "
+            "`header` or `cookie`), then the declared parameter, field names and "
+            "list indexes. The path stops before any part the schema doesn't "
+            "name, such as a dictionary key or an unexpected field."
+        )
+    )
+    type: str = Field(
+        description="The pydantic error type, such as `missing` or `string_too_short`."
+    )
+    ctx: dict[str, int | float] = Field(
+        description=(
+            "The declared limit the value broke, such as `min_length` or `ge`. "
+            "Empty when the error has none. Never holds the submitted value."
+        )
+    )
 
 
 class ProblemDetail(BaseModel):
@@ -70,6 +91,17 @@ class ProblemDetail(BaseModel):
             json_schema_extra=_absent_not_defaulted,
         ),
     ] = None
+    errors: Annotated[
+        list[ProblemFieldError] | SkipJsonSchema[None],
+        Field(
+            description=(
+                "One entry per failed field on a request validation error (422), "
+                f"at most {MAX_FIELD_ERRORS}. Absent on the OGC API, STAC and "
+                "DCAT routes, and on every other error."
+            ),
+            json_schema_extra=_absent_not_defaulted,
+        ),
+    ] = None
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -88,15 +120,12 @@ class ProblemDetail(BaseModel):
     def _omit_unset_members(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        # Bodies without a code, action or map list keep the shape they had
-        # before those members existed.
+        # Bodies without a code, action, map list or field errors keep the
+        # shape they had before those members existed.
         data = handler(self)
-        if self.code is None:
-            data.pop("code", None)
-        if self.action is None:
-            data.pop("action", None)
-        if self.shared_maps is None:
-            data.pop("shared_maps", None)
+        for member in ("code", "action", "shared_maps", "errors"):
+            if getattr(self, member) is None:
+                data.pop(member, None)
         return data
 
 
@@ -276,6 +305,26 @@ ERROR_RESPONSES_WRITE = {
 }
 
 
+class FieldValidationError(HTTPException):
+    """A 422 a handler raises after its own validation, naming the fields.
+
+    ``detail`` is answered as given. Each ``(loc, type, ctx)`` becomes an
+    ``errors`` entry, with ``ctx`` cut to its numeric limits; every ``loc``
+    part must be a name the server defines, never one the caller chose.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        field_errors: list[tuple[list[str | int], str, dict[str, Any] | None]],
+    ) -> None:
+        super().__init__(status_code=422, detail=detail)
+        self.field_errors = [
+            {"loc": loc, "type": type_, "ctx": safe_ctx(ctx)}
+            for loc, type_, ctx in field_errors[:MAX_FIELD_ERRORS]
+        ]
+
+
 def _serialize_detail(detail: object) -> str:
     """Serialize non-JSON HTTPException detail to a safe fallback string.
 
@@ -401,6 +450,7 @@ def register_error_handlers(app: FastAPI) -> None:
                 title=_status_title(exc.status_code),
                 status=exc.status_code,
                 detail=detail,
+                errors=getattr(exc, "field_errors", None),
             ).model_dump(),
             media_type="application/problem+json",
             headers=exc.headers,
@@ -432,7 +482,8 @@ def register_error_handlers(app: FastAPI) -> None:
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        status_code = 400 if _is_standards_path(request) else 422
+        standards = _is_standards_path(request)
+        status_code = 400 if standards else 422
         coded = _coded_detail(exc)
         detail: str | dict[str, str] = (
             coded
@@ -448,6 +499,13 @@ def register_error_handlers(app: FastAPI) -> None:
                 title=_status_title(status_code),
                 status=status_code,
                 detail=detail,
+                # The standards' conformance classes define their own error
+                # bodies, so they keep the plain problem document.
+                errors=(
+                    None
+                    if standards
+                    else field_errors(exc.errors(), request.scope.get("route"))
+                ),
             ).model_dump(),
             media_type="application/problem+json",
         )

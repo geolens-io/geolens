@@ -580,7 +580,7 @@ async def register(
     await enforce_email_domain_gate(db, body.email)
     if not body.email and await ALLOWED_EMAIL_DOMAINS.get_uncached(db):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="An email address in an allowed domain is required to sign up",
         )
 
