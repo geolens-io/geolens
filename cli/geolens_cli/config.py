@@ -166,8 +166,8 @@ class InstanceUrlWithCredentials(ValueError):
     """
 
     message = (
-        "Instance URL must not include a username or password. "
-        "Pass the URL without them, for example https://geolens.example.com."
+        "Instance URL must be a valid http or https URL without a username or "
+        "password, for example https://geolens.example.com."
     )
 
     def __init__(self) -> None:
@@ -175,33 +175,40 @@ class InstanceUrlWithCredentials(ValueError):
 
 
 class InvalidInstanceUrl(ValueError):
-    """An instance URL cannot be parsed."""
+    """An instance URL cannot be parsed, or its port is not usable.
 
-    message = "Instance URL is not valid. Check the URL and its port."
-
-    def __init__(self) -> None:
-        super().__init__(self.message)
+    The message must not repeat the URL, which can hold a password.
+    """
 
 
 def instance_url_has_credentials(url: str) -> bool:
-    """Return True when ``url`` embeds a username or password."""
+    """Return True when ``url`` embeds a username or password.
+
+    An empty ``@`` or ``:@`` holds neither, and httpx sends no Basic auth for it.
+    """
     from urllib.parse import urlsplit
 
     try:
         parts = urlsplit(url)
     except ValueError:
         return False
-    return parts.username is not None or parts.password is not None
+    return bool(parts.username or parts.password)
 
 
 def without_instance_credentials(url: str) -> str:
-    """Return ``url`` without any userinfo, for display in messages."""
+    """Return ``url`` without any userinfo, for display in messages.
+
+    A URL without a host gets a fixed label: in ``user:password@host`` the
+    password is not parsed as userinfo, so it could not be removed.
+    """
     from urllib.parse import urlsplit, urlunsplit
 
     try:
         parts = urlsplit(url)
         _ = parts.port
     except ValueError:
+        return "the saved profile"
+    if not parts.netloc:
         return "the saved profile"
     netloc = parts.netloc.rsplit("@", 1)[-1]
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
@@ -228,10 +235,11 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
 
     Performs, in order:
       * strip surrounding whitespace;
+      * reject a URL that cannot be parsed, or whose port is unusable;
       * reject embedded usernames or passwords unless ``allow_credentials``
         (only local logout needs that key to remove an affected profile).
-        This check runs before the scheme check so a mixed-case scheme such
-        as ``HTTPS://`` cannot make the scheme error echo the password;
+        This check runs before the scheme check because ``active_instance()``
+        passes a URL with an unsupported scheme through unchanged;
       * reject non-http(s) schemes via ValueError;
       * strip trailing slashes;
       * auto-append the required ``/api`` path prefix when missing,
@@ -246,18 +254,25 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
     url = url.strip()
     if not url:
         raise ValueError("Instance URL must not be empty")
-    if not allow_credentials and instance_url_has_credentials(url):
-        raise InstanceUrlWithCredentials()
 
     from urllib.parse import urlsplit
 
     try:
         parts = urlsplit(url)
+    except ValueError:
+        raise InvalidInstanceUrl(
+            "Instance URL must be a valid http or https URL."
+        ) from None
+    try:
         _ = parts.port
     except ValueError:
-        raise InvalidInstanceUrl() from None
+        raise InvalidInstanceUrl(
+            "Instance URL port must be a number from 0 to 65535."
+        ) from None
+    if not allow_credentials and instance_url_has_credentials(url):
+        raise InstanceUrlWithCredentials()
     if not url.startswith(("http://", "https://")):
-        raise ValueError("Instance URL must use http or https scheme.")
+        raise ValueError("Instance URL must be a valid http or https URL.")
     url = url.rstrip("/")
     if not _has_api_prefix(url):
         url = f"{url}/api"

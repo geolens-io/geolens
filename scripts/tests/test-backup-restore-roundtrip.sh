@@ -2150,6 +2150,8 @@ echo ""
 # Drive a scheduled cycle and a same-day startup against the same catalog.
 # The fake CLI stores actual bytes so the surviving remote set can be restored.
 storage_loss_case() (
+    # macOS tar adds AppleDouble files that make temporary uploads look durable.
+    export COPYFILE_DISABLE=1
     export BACKUP_DIR="$WORKDIR/storage-$1" STAGING_DIR="$WORKDIR/objects-$1"
     export BACKUP_S3_ENABLED="$1" STORAGE_PROVIDER=local BACKUP_RETENTION_DAILY=1 BACKUP_RETENTION_WEEKLY=1
     export S3_BUCKET=fixture AWS_USE_INSTANCE_PROFILE=true REMOTE="$WORKDIR/remote"
@@ -2174,6 +2176,8 @@ elif args[:2] == ["s3", "cp"] and args[3] == "-":
         shutil.copyfileobj(archive, sys.stdout.buffer)
 elif args[:2] == ["s3", "cp"]:
     dest = root / args[3].split("fixture/", 1)[1]
+    if os.environ.get("FAIL_STAGING_UPLOAD") and dest.name.startswith("staging-"):
+        sys.exit("Staging upload failed")
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(args[2], dest)
 elif args[:2] == ["s3", "rm"]:
@@ -2297,6 +2301,204 @@ DATE
         loss_db_sql 'DROP TABLE catalog.story_assets'
     }
     cache_loss_case
+
+    workspace_provider_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/$1" REMOTE="$REMOTE/$1"
+        local -x STAGING_DIR="$WORKDIR/switch-$BACKUP_S3_ENABLED-$1" NOW=20261206_210000
+        local prefix="workspace/exports/$2" tier="$BACKUP_DIR/daily"
+        local volume=0123456789abcdef0123456789abcdef good="$NOW"
+        local failed="$prefix/report.json.geolens-v1-$volume"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$BACKUP_DIR" "$STAGING_DIR/$prefix" "$STAGING_DIR/seeds"
+        printf '%s\n' "$volume" > "$STAGING_DIR/.geolens-workspace-volume-v1"
+        printf seed > "$STAGING_DIR/seeds/source.csv"
+        cycle --run-backup || fail "local seed backup failed before switch to $1"
+        cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
+        mv "$STAGING_DIR/seeds/source.csv" "$BACKUP_DIR/seed"
+        NOW=20261213_210000
+        if STORAGE_PROVIDER="$1" cycle --run-backup; then fail "$1 volume identifier masked seed loss"; fi
+        grep -q 'expected staging files are missing' "$BACKUP_DIR/log" || fail "$1 seed loss was not detected"
+        cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "$1 seed loss moved the catalog marker"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" ./seeds/source.csv)" = seed ] || fail "$1 seed backup lost"
+        mv "$BACKUP_DIR/seed" "$STAGING_DIR/seeds/source.csv"
+        printf operator > "$STAGING_DIR/$prefix/workspace.json"
+        printf unfinished > "$STAGING_DIR/$failed"
+        NOW=20261213_220000
+        STORAGE_PROVIDER="$1" cycle --run-backup || fail "$1 backup with a local seed failed"
+        tar xzf "$tier/staging-$NOW.tar.gz" -C "$BACKUP_DIR"
+        cmp "$STAGING_DIR/seeds/source.csv" "$BACKUP_DIR/seeds/source.csv" || fail "$1 dropped the seed"
+        cmp "$STAGING_DIR/$prefix/workspace.json" "$BACKUP_DIR/$prefix/workspace.json" || fail "$1 dropped operator data"
+        [ ! -e "$BACKUP_DIR/$failed" ] && [ -s "$STAGING_DIR/$failed" ] || fail "$1 mishandled failed export bytes"
+    }
+
+    workspace_replacement_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/replacement" REMOTE="$REMOTE/replacement"
+        local -x STAGING_DIR="$WORKDIR/replacement-$BACKUP_S3_ENABLED" NOW=20261206_210000
+        local good="$NOW" tier="$BACKUP_DIR/daily" marker=.geolens-workspace-volume-v1
+        local prefix="workspace/exports/$1" volume=0123456789abcdef0123456789abcdef
+        local key="$prefix/workspace.json.geolens-v1-$volume"
+        mkdir -p "$BACKUP_DIR" "$STAGING_DIR/seeds"
+        printf '%s\n' fedcba9876543210fedcba9876543210 > "$STAGING_DIR/$marker"
+        printf seed > "$STAGING_DIR/seeds/source.csv"
+        cycle --run-backup || fail "seed backup before volume replacement failed"
+        cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then
+            # Only the offsite history can detect this loss.
+            tier="$REMOTE/backups/daily"
+            mv "$BACKUP_DIR/daily" "$BACKUP_DIR/saved-daily"
+            mv "$BACKUP_DIR/weekly" "$BACKUP_DIR/saved-weekly"
+        fi
+        mv "$STAGING_DIR" "$STAGING_DIR.saved"
+        mkdir -p "$STAGING_DIR/$prefix"
+        printf '%s\n' "$volume" > "$STAGING_DIR/$marker"
+        printf ready > "$STAGING_DIR/$key"
+        loss_db_sql "INSERT INTO catalog.workspace_exports VALUES ('$1', 'ready', NULL);
+            INSERT INTO catalog.workspace_export_files VALUES ('$1', 0, 'workspace.json', '$key', NULL);"
+        NOW=20261213_210000
+        if cycle --run-backup; then fail "ready export masked a missing source volume"; fi
+        grep -q 'expected staging files are missing' "$BACKUP_DIR/log" || fail "replacement loss undetected"
+        cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "replacement moved the marker"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" ./seeds/source.csv)" = seed ] || fail "old seed evicted"
+        [ ! -e "$tier/staging-$NOW.tar.gz" ] || fail "replacement archive published as complete"
+        [ "$(tar xOzf "$tier/partial-staging-$NOW.tar.gz" "./$key")" = ready ] || fail "partial export lost"
+        mv "$STAGING_DIR.saved/seeds" "$STAGING_DIR/seeds"
+        NOW=20261213_220000
+        cycle --run-backup || fail "restoring the seed did not unblock backups"
+        [ "$(tar xOzf "$tier/staging-$NOW.tar.gz" "./$key")" = ready ] || fail "restored backup lost the export"
+    }
+
+    workspace_expiry_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/expiry" REMOTE="$REMOTE/expiry"
+        local -x STAGING_DIR="$WORKDIR/expiry-$BACKUP_S3_ENABLED" NOW=20261206_210000
+        local -x BACKUP_RETENTION_DAILY=2 BACKUP_RETENTION_WEEKLY=2
+        local id="$1" prefix="workspace/exports/$1" tier="$BACKUP_DIR/daily"
+        local volume=0123456789abcdef0123456789abcdef marker=.geolens-workspace-volume-v1
+        local key="$prefix/workspace.json.geolens-v1-$volume"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        mkdir -p "$BACKUP_DIR" "$STAGING_DIR/$prefix"
+        loss_db_sql "DELETE FROM catalog.workspace_export_files;
+            DELETE FROM catalog.workspace_exports WHERE id <> '$id';
+            INSERT INTO catalog.workspace_export_files VALUES
+                ('$id', 0, 'workspace.json', '$key', NULL);"
+        printf '%s\n' "$volume" > "$STAGING_DIR/$marker"
+        printf 'ready' > "$STAGING_DIR/$key"
+        cycle --run-backup || fail "ready export alone blocked a backup"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then
+            local prior="$NOW" destination
+            mv "$BACKUP_DIR/daily" "$BACKUP_DIR/saved-daily"
+            mv "$BACKUP_DIR/weekly" "$BACKUP_DIR/saved-weekly"
+            mv "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/saved-marker"
+            NOW=20261206_210030
+            if FAIL_STAGING_UPLOAD=1 cycle --run-backup; then fail "failed ready upload reported success"; fi
+            for destination in "$REMOTE/backups/daily" "$REMOTE/backups/weekly"; do
+                [ -s "$destination/${LOSS_DB}_$NOW.dump" ] && [ -s "$destination/globals-$NOW.sql" ] \
+                    && [ ! -e "$destination/staging-$NOW.tar.gz" ] || fail "expected only the staging upload to fail"
+                [ -s "$destination/${LOSS_DB}_$prior.dump" ] && [ -s "$destination/globals-$prior.sql" ] \
+                    || fail "repeat upload failure displaced the complete offsite set"
+                [ "$(tar xOzf "$destination/staging-$prior.tar.gz" "./$key")" = ready ] \
+                    || fail "repeat upload failure lost the only offsite export"
+            done
+        fi
+        NOW=20261206_210100
+        cycle --run-backup || fail "the previous backup of the same ready export blocked a repeat"
+        local good="$NOW"
+        cp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected"
+        rm "$STAGING_DIR/$key"
+        # Even failed cycles can leave a newer dump for the day and week.
+        # Keep the ready backup in a period of its own across the restore.
+        NOW=20261213_211000
+        if cycle --run-backup; then fail "accepted deletion before expiry committed"; fi
+        loss_db_sql "DELETE FROM catalog.workspace_export_files;
+            UPDATE catalog.workspace_exports SET status = 'expired' WHERE id = '$id';"
+        mv "$STAGING_DIR" "$STAGING_DIR.saved"
+        NOW=20261213_212000
+        if cycle --run-backup; then fail "expiry masked a missing mount"; fi
+        cmp "$BACKUP_DIR/.last-good-dump" "$BACKUP_DIR/expected" || fail "loss advanced the catalog marker"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" "./$key")" = ready ] \
+            || fail "loss displaced the last ready export"
+        mv "$STAGING_DIR.saved" "$STAGING_DIR"
+        NOW=20261213_213000
+        cycle --run-backup || fail "confirmed expiry blocked a backup"
+        [ -s "$tier/staging-$good.tar.gz" ] || fail "restore test needs ready export history"
+        pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$LOSS_DB" --clean --if-exists \
+            --no-owner --exit-on-error "$tier/${LOSS_DB}_$NOW.dump" || fail "post-expiry restore failed"
+        STAGING_DIR="$BACKUP_DIR/restored"
+        mkdir "$STAGING_DIR"
+        tar xzf "$tier/staging-$NOW.tar.gz" -C "$STAGING_DIR"
+        [ "$(cat "$STAGING_DIR/$marker")" = "$volume" ] || fail "post-expiry backup lost its volume identifier"
+        NOW=20261213_214000
+        cycle --run-backup || fail "restored post-expiry backup could not back up again"
+        [ "$(tar xOzf "$tier/staging-$good.tar.gz" "./$key")" = ready ] \
+            || fail "restored backup did not retain the earlier ready export"
+    }
+
+    workspace_export_case() {
+        local -x BACKUP_DIR="$BACKUP_DIR/workspace" REMOTE="$REMOTE/workspace"
+        local -x STAGING_DIR="$WORKDIR/workspace-objects-$BACKUP_S3_ENABLED" NOW=20261206_180000
+        local tier="$BACKUP_DIR/daily" restored="$BACKUP_DIR/restored"
+        if [ "$BACKUP_S3_ENABLED" = true ]; then tier="$REMOTE/backups/daily"; fi
+        local ready=00000000-0000-4000-8000-000000000001 running=00000000-0000-4000-8000-000000000002
+        local expired=00000000-0000-4000-8000-000000000003 other=00000000-0000-4000-8000-000000000004
+        local tenant=00000000-0000-4000-8000-000000000005 operator=00000000-0000-4000-8000-000000000006
+        local root=workspace/exports
+        local scoped="tenants/$tenant/$root/$other" users="$root/$ready/objects/users.json"
+        loss_db_sql "
+            CREATE TABLE catalog.workspace_exports (id uuid PRIMARY KEY, status text, tenant_id uuid);
+            CREATE TABLE catalog.workspace_export_files (
+                export_id uuid REFERENCES catalog.workspace_exports, position integer,
+                path text, storage_key text, tenant_id uuid, PRIMARY KEY (export_id, position)
+            );
+            INSERT INTO catalog.workspace_exports VALUES
+                ('$ready', 'ready', NULL), ('$running', 'running', NULL),
+                ('$expired', 'expired', NULL), ('$other', 'ready', '$tenant');
+            INSERT INTO catalog.workspace_export_files VALUES
+                ('$ready', 0, 'objects/users.json', '$users', NULL),
+                ('$ready', 1, 'files/' || repeat('a', 64), 'assets/original.dat', NULL),
+                ('$ready', 2, 'workspace.json', '$root/$ready/workspace.json', NULL),
+                ('$other', 0, 'workspace.json', '$root/$other/workspace.json', '$tenant');"
+
+        mkdir -p "$restored" "$STAGING_DIR/assets" "$STAGING_DIR/$scoped" \
+            "$STAGING_DIR/$root/$ready/objects" "$STAGING_DIR/$root/$running/data" \
+            "$STAGING_DIR/$root/$running/objects/datasets" \
+            "$STAGING_DIR/$root/$expired" "$STAGING_DIR/$root/$operator"
+        local key
+        local keep=("$users" "$root/$ready/workspace.json" "$scoped/workspace.json" \
+            assets/original.dat "$root/$running/seed.csv" "$root/$operator/workspace.json")
+        local omit=("$root/$running/workspace.json" "$root/$expired/workspace.json" \
+            "$root/$running/data/$other.parquet" "$root/$running/objects/datasets/$other.json" \
+            "$root/$ready/report.json" "$scoped/report.json" "$users.0123456789abcdef0123456789abcdef.tmp")
+        for key in "${keep[@]}" "${omit[@]}"; do
+            printf '%s\n' "$key" > "$STAGING_DIR/$key"
+        done
+        cycle --run-backup || fail "workspace export backup failed"
+        pg_restore -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$LOSS_DB" --clean --if-exists \
+            --no-owner --exit-on-error "$tier/${LOSS_DB}_$NOW.dump" || fail "workspace catalog restore failed"
+        tar xzf "$tier/staging-$NOW.tar.gz" -C "$restored"
+        for key in "${keep[@]}"; do
+            cmp "$STAGING_DIR/$key" "$restored/$key" || fail "workspace backup lost $key"
+        done
+        for key in "${omit[@]}"; do
+            [ ! -e "$restored/$key" ] || fail "workspace backup included unfinished or stale $key"
+        done
+
+        # An export references the original in place and owns only its generated files.
+        rm "$STAGING_DIR/assets/original.dat"
+        NOW=20261206_190000
+        cycle --run-backup || fail "workspace export required a deleted original"
+        tar xOzf "$tier/staging-$NOW.tar.gz" "./$users" | cmp - "$STAGING_DIR/$users" \
+            || fail "workspace backup lost the generated object after original removal"
+        rm "$STAGING_DIR/$users"
+        NOW=20261206_200000
+        if cycle --run-backup; then fail "backup accepted a missing ready workspace object"; fi
+        grep -q 'lacks 1 referenced file' "$BACKUP_DIR/log" || fail "missing workspace object was not detected"
+        workspace_expiry_case "$ready"
+        loss_db_sql "UPDATE catalog.workspace_exports SET status = 'failed' WHERE id = '$ready';"
+        workspace_provider_case s3 "$ready"
+        workspace_provider_case azure "$ready"
+        workspace_replacement_case "$running"
+        loss_db_sql 'DROP TABLE catalog.workspace_export_files, catalog.workspace_exports'
+    }
+    workspace_export_case
 
     NOW=20261213_020000
     mkdir -p "$STAGING_DIR/assets"

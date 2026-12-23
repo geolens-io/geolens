@@ -55,7 +55,6 @@ class TestNormalizeInstanceUrlCredentials:
             "https://probeuser:probepass@geolens.example.org/api",
             "https://probeuser@geolens.example.org/api",
             "https://:probepass@geolens.example.org",
-            "https://@geolens.example.org/api",
             "http://probeuser:probepass@geolens.example.org",
             "HTTPS://probeuser:probepass@geolens.example.org/api",
         ],
@@ -67,6 +66,12 @@ class TestNormalizeInstanceUrlCredentials:
         assert message == _config.InstanceUrlWithCredentials.message
         assert "probeuser" not in message
         assert "probepass" not in message
+
+    @pytest.mark.parametrize("userinfo", ["@", ":@"])
+    def test_accepts_an_empty_username_and_password(self, userinfo: str) -> None:
+        url = f"https://{userinfo}geolens.example.org/api"
+        assert _config.normalize_instance_url(url) == url
+        assert not _config.instance_url_has_credentials(url)
 
     def test_at_sign_outside_netloc_is_not_credentials(self) -> None:
         url = "https://geolens.example.org/api?contact=a@b.example"
@@ -235,6 +240,16 @@ class TestLogoutWithEmbeddedCredentials:
                 "session_revoked": False,
             }
 
+    @pytest.mark.parametrize("scheme", ["", "https:/"])
+    def test_logout_does_not_echo_a_password_in_an_override_without_a_host(
+        self, runner, tmp_xdg_home, mock_keyring, scheme: str
+    ) -> None:
+        override = f"{scheme}probeuser:probepass@geolens.example.org"
+        result = runner.invoke(app, ["--instance", override, "logout"])
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        assert "the saved profile" in _all_output(result)
+
     def test_logout_of_an_affected_override_preserves_the_clean_default(
         self, runner, tmp_xdg_home, mock_keyring
     ) -> None:
@@ -391,13 +406,15 @@ class TestLogoutWithEmbeddedCredentials:
         assert credentials.read_bytes() == bad_bytes
 
 
-INVALID_URLS = [
-    "https://[::1",
-    "https://geolens.example.org:notaport/api",
-    "HTTPS://[::1",
-    "HTTPS://geolens.example.org:notaport/api",
-]
-INVALID_MESSAGE = "Instance URL is not valid. Check the URL and its port."
+UNPARSEABLE_MESSAGE = "Instance URL must be a valid http or https URL."
+BAD_PORT_MESSAGE = "Instance URL port must be a number from 0 to 65535."
+INVALID_MESSAGES = {
+    "https://[::1": UNPARSEABLE_MESSAGE,
+    "https://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
+    "HTTPS://[::1": UNPARSEABLE_MESSAGE,
+    "HTTPS://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
+}
+INVALID_URLS = list(INVALID_MESSAGES)
 
 
 class TestUnparseableInstanceUrls:
@@ -415,7 +432,7 @@ class TestUnparseableInstanceUrls:
         with pytest.raises(_config.InvalidInstanceUrl) as excinfo:
             _config.normalize_instance_url(url)
         message = str(excinfo.value)
-        assert message == INVALID_MESSAGE
+        assert message == INVALID_MESSAGES[url]
         assert url not in message
 
     @pytest.mark.parametrize("url", INVALID_URLS)
@@ -436,13 +453,13 @@ class TestUnparseableInstanceUrls:
         result = runner.invoke(app, args)
         assert result.exit_code == 2, result.output
         output = _all_output(result)
-        assert INVALID_MESSAGE in output
+        assert INVALID_MESSAGES[url] in output
         assert url not in output
         assert "Traceback" not in output
         assert mock_keyring == {}
         assert not _config.config_path().exists()
         if json_mode:
-            assert INVALID_MESSAGE in _json_error(result)["error"]
+            assert INVALID_MESSAGES[url] in _json_error(result)["error"]
 
     @pytest.mark.parametrize("json_mode", [False, True])
     @pytest.mark.parametrize("url", INVALID_URLS)
@@ -460,13 +477,13 @@ class TestUnparseableInstanceUrls:
         result = runner.invoke(app, args)
         assert result.exit_code == 2, result.output
         output = _all_output(result)
-        assert INVALID_MESSAGE in output
+        assert INVALID_MESSAGES[url] in output
         assert url not in output
         assert "Traceback" not in output
         assert _config.config_path().read_bytes() == before
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
         if json_mode:
-            assert INVALID_MESSAGE in _json_error(result)["error"]
+            assert INVALID_MESSAGES[url] in _json_error(result)["error"]
 
     @pytest.mark.parametrize("json_mode", [False, True])
     @pytest.mark.parametrize("url", INVALID_URLS)
@@ -480,13 +497,13 @@ class TestUnparseableInstanceUrls:
         result = runner.invoke(app, args)
         assert result.exit_code == 2, result.output
         output = _all_output(result)
-        assert INVALID_MESSAGE in output
+        assert INVALID_MESSAGES[url] in output
         assert url not in output
         assert "Traceback" not in output
         assert _config.load_config().instance == CLEAN_INSTANCE
         assert mock_keyring[("geolens", CLEAN_INSTANCE)] == "tok-clean"
         if json_mode:
-            assert INVALID_MESSAGE in _json_error(result)["error"]
+            assert INVALID_MESSAGES[url] in _json_error(result)["error"]
 
     @pytest.mark.parametrize("json_mode", [False, True])
     @pytest.mark.parametrize("url", INVALID_URLS)
@@ -500,14 +517,14 @@ class TestUnparseableInstanceUrls:
         result = runner.invoke(app, args)
         assert result.exit_code == 2, result.output
         output = _all_output(result)
-        assert INVALID_MESSAGE in output
+        assert INVALID_MESSAGES[url] in output
         assert "geolens logout" in output
         assert url not in output
         assert "Traceback" not in output
         assert _config.config_path().read_bytes() == before
         assert mock_keyring[("geolens", url)] == "tok-affected"
         if json_mode:
-            assert INVALID_MESSAGE in _json_error(result)["error"]
+            assert INVALID_MESSAGES[url] in _json_error(result)["error"]
 
     @pytest.mark.parametrize("json_mode", [False, True])
     @pytest.mark.parametrize("url", INVALID_URLS)

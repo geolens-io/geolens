@@ -4,14 +4,18 @@ Creates an empty PostGIS table with typed geometry column, runs the full
 ingestion post-processing pipeline, and registers the layer as a catalog dataset.
 """
 
+import hashlib
+import json
 import uuid
 
 import structlog
 from sqlalchemy import exists, func, or_, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.expression import Executable
 
+from app.core.db.sqlstate import TABLE_ABSENT, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
 from app.core.text import escape_ilike
@@ -281,15 +285,51 @@ async def create_layer(
     return dataset
 
 
+async def column_version(
+    session: AsyncSession, dataset: Dataset, column_name: str
+) -> str | None:
+    """Bind a drop preview to the physical column and all live data edits."""
+    if not COLUMN_NAME_RE.fullmatch(column_name) or column_name in RESERVED_COLUMNS:
+        return None
+    # Binding the tenant schema selects its reader, which has no catalog
+    # grants. Resolve the namespace before reading the dataset revision.
+    namespace_oid = await session.scalar(
+        text("SELECT oid FROM pg_namespace WHERE nspname = :schema"),
+        {"schema": tenant_data_schema(current_tenant_var.get())},
+    )
+    # A domain change can preserve the base type, and a scale change can
+    # round stored values without changing the declared type OID.
+    result = await session.execute(
+        text(
+            "SELECT a.attrelid, a.attnum, a.atttypid, a.atttypmod, d.data_revision "
+            "FROM catalog.datasets d "
+            "JOIN pg_class c ON c.relnamespace = :namespace_oid AND c.relname = d.table_name "
+            "JOIN pg_attribute a ON a.attrelid = c.oid "
+            "WHERE d.id = :dataset_id AND d.table_name = :table "
+            "AND a.attname = :column AND a.attnum > 0 AND NOT a.attisdropped"
+        ),
+        {
+            "namespace_oid": namespace_oid,
+            "dataset_id": dataset.id,
+            "table": dataset.table_name,
+            "column": column_name,
+        },
+    )
+    identity = result.one_or_none()
+    if identity is None:
+        return None
+    binding = (str(dataset.id), dataset.table_name, column_name, *identity)
+    return hashlib.sha256(json.dumps(binding).encode()).hexdigest()
+
+
 async def count_maps_referencing_column(
     session: AsyncSession, dataset_id: uuid.UUID, column_name: str
 ) -> int:
     """Count distinct saved maps that reference the column.
 
-    Warns before a rename/drop breaks a saved map's data-driven style, filter,
-    label, popup or dashboard widget. Text-scans the layer JSONB configs and
-    the dashboard widgets on this dataset's layers for the quoted column name,
-    so the count is approximate but scoped to this dataset.
+    The count is approximate. It includes quoted names in this dataset's
+    layer and dashboard widget settings, plus {column} placeholders in
+    popup titles, label text and icon names.
     """
     if not COLUMN_NAME_RE.match(column_name):
         return 0
@@ -304,7 +344,13 @@ async def count_maps_referencing_column(
             "OR COALESCE(layout::text, '') LIKE :pat ESCAPE '\\' "
             "OR COALESCE(\"filter\"::text, '') LIKE :pat ESCAPE '\\' "
             "OR COALESCE(label_config::text, '') LIKE :pat ESCAPE '\\' "
-            "OR COALESCE(popup_config::text, '') LIKE :pat ESCAPE '\\') "
+            "OR COALESCE(popup_config::text, '') LIKE :pat ESCAPE '\\' "
+            "OR (jsonb_typeof(popup_config -> 'expression') = 'string' "
+            "AND strpos(popup_config ->> 'expression', :token) > 0) "
+            "OR (jsonb_typeof(layout -> 'text-field') = 'string' "
+            "AND strpos(layout ->> 'text-field', :token) > 0) "
+            "OR (jsonb_typeof(layout -> 'icon-image') = 'string' "
+            "AND strpos(layout ->> 'icon-image', :token) > 0)) "
             "UNION "
             "SELECT m.id FROM catalog.maps m "
             "JOIN catalog.map_layers ml ON ml.map_id = m.id AND ml.dataset_id = :ds "
@@ -314,7 +360,7 @@ async def count_maps_referencing_column(
             "WHERE w ->> 'layer_id' = ml.id::text "
             "AND w::text LIKE :pat ESCAPE '\\'"
             ") AS refs(map_id)"
-        ).bindparams(ds=dataset_id, pat=pattern)
+        ).bindparams(ds=dataset_id, pat=pattern, token=f"{{{column_name}}}")
     )
     return int(result.scalar_one())
 
@@ -585,10 +631,44 @@ async def alter_column_type(
     return column_info
 
 
+class ColumnChanged(ValueError):
+    """The column or dataset no longer matches the drop preview."""
+
+    code = "column_changed"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The column or dataset changed. Review the latest data before removing the column."
+        )
+
+
+async def _check_drop_version(
+    session: AsyncSession, dataset: Dataset, column_name: str, expected: str
+) -> None:
+    # Take the ALTER's lock before comparing. This waits out replacements and
+    # live edits (including their revision bumps) without holding catalog rows.
+    table = get_catalog_port().quote_table(dataset.table_name)
+    try:
+        await bounded_row_lock(
+            session,
+            # codeql[py/sql-injection] table via quote_table
+            text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"),
+            message=_TABLE_BUSY,
+        )
+    except DBAPIError as exc:
+        if sqlstate(exc) not in TABLE_ABSENT:
+            raise
+        raise ColumnChanged() from exc
+    if await column_version(session, dataset, column_name) != expected:
+        raise ColumnChanged()
+
+
 async def drop_column(
     session: AsyncSession,
     dataset: Dataset,
     column_name: str,
+    *,
+    expected_column_version: str | None = None,
 ) -> list[dict]:
     """Drop a column from an existing layer's PostGIS table.
 
@@ -606,7 +686,14 @@ async def drop_column(
 
     existing_names = {c["name"] for c in (dataset.column_info or [])}
     if column_name not in existing_names:
+        if expected_column_version is not None:
+            raise ColumnChanged()
         raise ValueError(f"Column {column_name!r} does not exist on this layer.")
+
+    if expected_column_version is not None:
+        await _check_drop_version(
+            session, dataset, column_name, expected_column_version
+        )
 
     table_ref = get_catalog_port().quote_table(dataset.table_name)
     ddl = f"ALTER TABLE {table_ref} DROP COLUMN {quote_ident_for_text(column_name)}"

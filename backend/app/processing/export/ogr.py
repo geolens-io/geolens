@@ -478,15 +478,24 @@ def _source_args(
     where: str | None,
     bbox: list[float] | None,
     *,
+    filter_columns: list[dict] | None,
     use_xy: bool,
     kml: bool,
     kml_repair: KmlRepair | None,
 ) -> list[str]:
-    """How ogr2ogr reads the selected rows: the table, a SELECT or repaired rows."""
+    """How ogr2ogr reads the selected rows: the table, a SELECT or repaired rows.
+
+    Raises:
+        ValueError: ``where`` fails validation or comes without ``filter_columns``.
+    """
     args: list[str] = []
-    # Both -where and -sql hand the text to PostgreSQL, so only the validated
-    # condition, re-rendered from its parse, goes in.
-    row_filter = canonical_where(where) if where else None
+    row_filter = None
+    if where is not None:
+        if not filter_columns:
+            raise ValueError("Cannot filter: no column info available")
+        # Both -where and -sql hand the text to PostgreSQL, so only the validated
+        # condition, re-rendered from its parse, goes in.
+        row_filter = canonical_where(where, [str(c["name"]) for c in filter_columns])
     if bbox and (bbox[0] > bbox[2] or use_xy or kml):
         # -spat takes one rectangle, so a crossing box would become the
         # complement band, and -spat_srs is refused alongside -sql. KML reads
@@ -518,6 +527,7 @@ async def run_ogr2ogr_export(
     target_srs: str | None = None,
     bbox: list[float] | None = None,
     where: str | None = None,
+    filter_columns: list[dict] | None = None,
     format_key: str = "",
     pmtiles_maxzoom: int | None = None,
     deadline: float | None = None,
@@ -540,6 +550,8 @@ async def run_ogr2ogr_export(
         bbox: [minx, miny, maxx, maxy] in WGS84; a west>east box crosses
             the antimeridian and only applies to spatial layers.
         where: Optional SQL WHERE clause for attribute filtering.
+        filter_columns: The table's live columns, as ``get_column_info`` reads
+            them. Required with ``where``, whose every name must be one of them.
         format_key: Format key from FORMAT_MAP for format-specific options.
         deadline: ``time.monotonic()`` stamp for the whole request; None
             outside a request (see ``export_subprocess_timeout_seconds``).
@@ -558,6 +570,7 @@ async def run_ogr2ogr_export(
             geometry (``_kml_repaired_args``) instead of the table.
 
     Raises:
+        ValueError: If ``where`` fails validation, before any process starts.
         ExportError: If ogr2ogr exits with non-zero code.
     """
     from app.processing.ingest.metadata import _validate_table_name
@@ -592,6 +605,7 @@ async def run_ogr2ogr_export(
             table_name,
             where,
             bbox,
+            filter_columns=filter_columns,
             use_xy=use_xy,
             kml=kml,
             kml_repair=kml_repair,
@@ -687,6 +701,7 @@ async def run_ogr2ogr_export(
             target_srs=target_srs,
             bbox=bbox,
             where=where,
+            filter_columns=filter_columns,
             format_key=format_key,
             deadline=deadline,
             spatial_index=False,

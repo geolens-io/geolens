@@ -30,7 +30,7 @@ T = TypeVar(
 
 @_attrs_define
 class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
-    """A written GeoJSON Feature, plus the dataset's committed tile version.
+    """A saved edit with its new feature version.
 
     Attributes:
         id (int):
@@ -45,6 +45,8 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
         tile_cache_version (int | None | Unset): The dataset's tile_cache_version after this write committed. Send it as
             the tile routes' `_v` query parameter when reloading tiles, so a request that reaches a different API worker is
             forced to re-read the dataset instead of serving that worker's own cached snapshot.
+        feature_version (None | str | Unset): Opaque row version to send as expected_feature_version with a later edit
+            or delete.
     """
 
     id: int
@@ -60,6 +62,7 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
     ) = UNSET
     table_id: None | str | Unset = UNSET
     tile_cache_version: int | None | Unset = UNSET
+    feature_version: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,6 +107,12 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
         else:
             tile_cache_version = self.tile_cache_version
 
+        feature_version: None | str | Unset
+        if isinstance(self.feature_version, Unset):
+            feature_version = UNSET
+        else:
+            feature_version = self.feature_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -120,6 +129,8 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
             field_dict["table_id"] = table_id
         if tile_cache_version is not UNSET:
             field_dict["tile_cache_version"] = tile_cache_version
+        if feature_version is not UNSET:
+            field_dict["feature_version"] = feature_version
 
         return field_dict
 
@@ -208,6 +219,15 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
             d.pop("tile_cache_version", UNSET)
         )
 
+        def _parse_feature_version(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        feature_version = _parse_feature_version(d.pop("feature_version", UNSET))
+
         patch_single_feature_datasets_dataset_id_features_gid_patch_geo_json_feature = (
             cls(
                 id=id,
@@ -216,6 +236,7 @@ class PatchSingleFeatureDatasetsDatasetIdFeaturesGidPatchGeoJSONFeature:
                 geometry=geometry,
                 table_id=table_id,
                 tile_cache_version=tile_cache_version,
+                feature_version=feature_version,
             )
         )
 

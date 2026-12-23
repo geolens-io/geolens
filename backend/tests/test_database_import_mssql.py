@@ -1177,29 +1177,30 @@ async def test_a_2d_copy_of_a_measured_table_past_the_limit_still_refreshes(
         await _admin(f"DROP TABLE IF EXISTS dbo.{name}")
 
 
-async def test_the_reader_is_granted_the_copy_before_anything_reads_it(
+async def test_measured_copy_is_processed_before_the_reader_grant(
     client: AsyncClient, editor_auth_header, configured, test_db_session, monkeypatch
 ):
-    """In multi_tenant mode every read of the copy runs as the tenant reader,
-    which holds no grant until one is made."""
+    from app.processing.ingest import metadata
+
     order: list[str] = []
 
-    def recording(name):
-        real = getattr(database_import, name)
+    def recording(module, name):
+        real = getattr(module, name)
 
         async def call(*args, **kwargs):
             order.append(name)
             return await real(*args, **kwargs)
 
-        monkeypatch.setattr(database_import, name, call)
+        monkeypatch.setattr(module, name, call)
 
-    for name in ("_grant_reader", "_mercator_refuses_m", "_store_2d"):
-        recording(name)
+    for name in ("_mercator_refuses_m", "_store_2d"):
+        recording(database_import, name)
+    recording(metadata, "grant_reader_access")
     name = await _spatial_table("gr", ["LINESTRING (0 84 NULL 10, 0 86 NULL 20)"])
     try:
         kwargs = await _import(client, editor_auth_header, name)
         job = await _job(test_db_session, kwargs["job_id"])
         assert job.status == "complete", job.error_message
-        assert order == ["_grant_reader", "_mercator_refuses_m", "_store_2d"]
+        assert order == ["_mercator_refuses_m", "_store_2d", "grant_reader_access"]
     finally:
         await _admin(f"DROP TABLE IF EXISTS dbo.{name}")

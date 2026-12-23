@@ -116,7 +116,7 @@ def _read_credentials_file() -> dict:
     # An unreadable file (PermissionError or any OSError) is reported the same
     # way as an unparseable one: neither can be trusted.
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise CredentialsFileCorrupt(path, str(exc)) from exc
     try:

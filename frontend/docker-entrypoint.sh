@@ -8,6 +8,57 @@ rm -rf "$runtime_html"
 mkdir -p "$runtime_html"
 cp -R /opt/geolens/html/. "$runtime_html/"
 
+# The browser-facing URLs are written into a JavaScript string in
+# env-config.js and, for PUBLIC_APP_URL, into an HTML attribute through a sed
+# replacement, so only the characters a base URL needs are accepted. An empty
+# value is left as it is; "path" also accepts a path on this origin (/api).
+runtime_url() {
+  _name="$1"
+  _shapes="an http:// or https:// URL"
+  if [ "${2:-}" = path ]; then
+    _shapes="$_shapes or a path such as /api"
+  fi
+  _value=""
+  eval "_value=\${$_name:-}"
+  # RFC 3986 sub-delimiters other than &. Expanded unquoted, the bracket reads
+  # them literally; quoted inside it, busybox ash also matches a backslash.
+  _sub="!\$'()*+,;="
+  # env-config.js holds a literal & in a base URL path as plain text, and %26
+  # can change the route, so a path may hold it; the scheme and the authority
+  # (userinfo, host, port) may not. A browser skips extra slashes before the
+  # authority, so http:///r&d/api has the host r&d.
+  _auth=""
+  case "$_value" in
+    [hH][tT][tT][pP]://* | [hH][tT][tT][pP][sS]://*)
+      _rest="${_value#*://}"
+      _rest="${_rest#"${_rest%%[!/]*}"}"
+      _auth="${_rest%%/*}"
+      ;;
+  esac
+  _amp=""
+  if [ "${2:-}" = path ]; then
+    _amp="&"
+    case "$_auth" in *"&"*) _amp="" ;; esac
+  fi
+  # busybox ash matches a "" pattern when the value starts with invalid UTF-8.
+  if [ -z "$_value" ]; then return 0; fi
+  case "$_value" in
+    *[!]A-Za-z0-9:/._~%@${_sub}${_amp}[-]*) ;;
+    # A browser refuses an empty host, as in https:/// or https://u@:8443.
+    [hH][tT][tT][pP]://?* | [hH][tT][tT][pP][sS]://?*)
+      case "${_auth##*@}" in "" | :*) ;; *) return 0 ;; esac ;;
+    # A browser reads //api as the host api, not a path on this origin.
+    //*) ;;
+    /*) if [ "${2:-}" = path ]; then return 0; fi ;;
+  esac
+  # The value can hold a credential, so it stays out of the log.
+  echo "ERROR: $_name must be $_shapes, using only letters, digits and : / . - _ ~ % @ [ ] ! \$ ' ( ) * + , ; =, and & only in an API_BASE_URL or TILE_BASE_URL path" >&2
+  exit 1
+}
+runtime_url API_BASE_URL path
+runtime_url TILE_BASE_URL path
+runtime_url PUBLIC_APP_URL
+
 # Generate runtime config from environment variables. The explicit variable
 # list avoids clobbering nginx variables like $uri.
 envsubst '$API_BASE_URL $TILE_BASE_URL' \
