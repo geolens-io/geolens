@@ -307,7 +307,7 @@ class DefaultCatalogPort:
         return PART_SIZE
 
     def safe_content_disposition(self, filename):  # type: ignore[no-untyped-def]
-        from app.processing.export.service import safe_content_disposition
+        from app.platform.http.content_disposition import safe_content_disposition
 
         return safe_content_disposition(filename)
 

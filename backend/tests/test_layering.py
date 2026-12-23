@@ -2815,10 +2815,8 @@ def test_private_module_import_allowlist_is_current() -> None:
 # Platform defaults may delegate into processing through deferred imports.
 # These existing module-scope exceptions are shrink only.
 _PLATFORM_PROCESSING_IMPORT_BURNDOWN: dict[str, set[str]] = {
-    # Upload/config API composition: these platform routers queue ingest work and
-    # reuse the export Content-Disposition sanitizer. Resolvable by moving the
-    # routers under processing/ or crossing via a core port.
-    "config_ops/router.py": {"app.processing.export.service"},
+    # Upload API composition: this platform router queues ingest work. Resolvable
+    # by moving it under processing/ or crossing via a core port.
     "jobs/router.py": {
         "app.processing.ingest.schemas",
         "app.processing.ingest.service",

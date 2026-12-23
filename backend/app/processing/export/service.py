@@ -239,19 +239,6 @@ def normalize_gpkg_timestamps(path: str) -> None:
         _stamp_gpkg_header_counters(path)
 
 
-def safe_content_disposition(filename: str) -> str:
-    """Build Content-Disposition header with RFC 5987 encoding for non-ASCII filenames.
-
-    The ASCII ``filename=`` maps quotes, backslashes and control characters to ``_``.
-    """
-    ascii_name = "".join(
-        "_" if c in '"\\' or ord(c) < 0x20 or ord(c) == 0x7F else c
-        for c in filename.encode("ascii", "replace").decode()
-    )
-    encoded = quote(filename)
-    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded}"
-
-
 def file_response_content_disposition(filename: str) -> str:
     """Restate starlette ``FileResponse``'s Content-Disposition rule.
 

@@ -32,7 +32,7 @@ from app.platform.config_ops.service import (
     import_config,
     validate_connectivity,
 )
-from app.processing.export.service import safe_content_disposition
+from app.platform.http.content_disposition import safe_content_disposition
 from app.standards.ogc.errors import (
     CONFIG_APPLY_UNAVAILABLE_RESPONSE,
     CONFLICT_RESPONSE,

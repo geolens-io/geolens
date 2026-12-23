@@ -1,6 +1,6 @@
 """The download header can't be broken out of by the filename it carries."""
 
-from app.processing.export.service import safe_content_disposition
+from app.platform.http.content_disposition import safe_content_disposition
 
 
 def test_quote_backslash_and_controls_become_underscores():

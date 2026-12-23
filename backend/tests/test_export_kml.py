@@ -200,6 +200,7 @@ async def test_columns_named_like_kml_elements_stay_attributes(
 async def test_export_of_a_very_long_title_still_writes_and_keeps_the_download_name(
     test_db_session, monkeypatch, tmp_path, fmt
 ):
+    from app.platform.http.content_disposition import safe_content_disposition
     from app.processing.export import service as export_service
 
     monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
@@ -215,7 +216,7 @@ async def test_export_of_a_very_long_title_still_writes_and_keeps_the_download_n
     assert len(os.path.basename(path).encode()) <= 255
     assert os.path.getsize(path) > 0
     assert filename.startswith("東京都")
-    assert len(export_service.safe_content_disposition(filename)) < 1024
+    assert len(safe_content_disposition(filename)) < 1024
 
 
 @pytest.mark.anyio
@@ -242,10 +243,8 @@ async def test_pmtiles_export_names_the_tileset_after_the_dataset(
 
 @pytest.mark.parametrize("fmt", ["geojson", "shp", "parquet", "pmtiles"])
 def test_download_header_stays_small_for_a_500_character_cjk_title(fmt):
-    from app.processing.export.service import (
-        export_descriptor,
-        safe_content_disposition,
-    )
+    from app.platform.http.content_disposition import safe_content_disposition
+    from app.processing.export.service import export_descriptor
 
     filename, _media = export_descriptor("東" * 500, fmt)
 

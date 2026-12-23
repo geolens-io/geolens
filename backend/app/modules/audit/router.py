@@ -46,11 +46,11 @@ from app.modules.audit.service import (
 )
 from app.platform.audit import record_stream_outcome
 from app.platform.binary_response import binary_response
+from app.platform.http.content_disposition import safe_content_disposition
 from app.core.identity import Identity
 from app.modules.auth.dependencies import get_current_active_user, require_permission
 from app.core.csv_safety import escape_csv_formula
 from app.core.dependencies import get_client_ip, get_db
-from app.processing.export.service import safe_content_disposition
 from app.standards.ogc.errors import ERROR_RESPONSES_AUTH
 
 logger = structlog.stdlib.get_logger(__name__)

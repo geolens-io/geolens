@@ -54,7 +54,6 @@ from app.modules.auth.dependencies import (
 from app.platform.ratelimit import limiter
 from app.modules.auth.models import User
 from app.modules.auth.schemas import RoleName, UserResponse
-from app.processing.export.service import safe_content_disposition
 from app.core.db.read_snapshot import release_for_wait
 from app.core.ai_credentials import anthropic_configured
 from app.core.config import settings as app_settings
@@ -73,6 +72,7 @@ from app.modules.admin.router_operations import router as operations_router
 from app.platform.audit import record_stream_outcome
 from app.platform.binary_response import binary_response
 from app.platform.extensions import get_catalog_port
+from app.platform.http.content_disposition import safe_content_disposition
 from app.platform.jobs.defer_guard import (
     DeferFailed,
     defer_with_orphan_guard,
