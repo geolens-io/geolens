@@ -9,6 +9,8 @@ and releases use semantic versioning.
 
 ### Added
 
+- A host app can provide a COG download handler for the dataset page and
+  import results through `CogDownloadContext`.
 - On a single-tenant server, administrators with `transfer_workspace` can
   export the whole workspace or selected datasets, maps and stories with
   `geolens workspace export`. The package can include other people's private
