@@ -737,13 +737,17 @@ async def download_file(
 
     # Prepare the first chunk without holding a connection. Even a conditional
     # request or a storage error must pass review before we return its result.
-    response = await _prepare_download(request, file)
+    response = refusal = None
+    try:
+        response = await _prepare_download(request, file)
+    except HTTPException as exc:
+        refusal = exc
     try:
         async with side_session(holding=db) as write:
             if key is not None:
                 record_api_key(write, key)
             first = await _review_download(write, export_id, user, ip_address)
-            if first and response.status_code in (200, 206):
+            if first and response is not None and response.status_code in (200, 206):
                 await write.execute(
                     update(WorkspaceExport)
                     .where(WorkspaceExport.id == export_id)
@@ -765,17 +769,15 @@ async def download_file(
                 )
             await write.commit()
     except BaseException:  # broad: Starlette never gets this stream to close
-        if isinstance(response, Response):
+        if response is not None:
             await discard_stored_bytes(response)
         raise
-    if isinstance(response, HTTPException):
-        raise response
+    if refusal is not None:
+        raise refusal
     return response
 
 
-async def _prepare_download(
-    request: Request, file: WorkspaceExportFile
-) -> Response | HTTPException:
+async def _prepare_download(request: Request, file: WorkspaceExportFile) -> Response:
     etag = strong_etag(file.sha256)
     try:
         not_modified = evaluate_preconditions(
@@ -793,27 +795,25 @@ async def _prepare_download(
             headers={"Cache-Control": "private, no-store"},
             strict=True,
         )
-    except HTTPException as exc:
-        return exc
     except StoredObjectMissing:
-        return coded(
+        raise coded(
             status.HTTP_410_GONE,
             "workspace_file_gone",
             "The file was removed from storage after the export, as when a "
             "raster is replaced. Run the export again.",
             position=file.position,
-        )
+        ) from None
     except StoredObjectUnreadable:
         logger.warning(
             "workspace_export_file_unreadable",
             export_id=str(file.export_id),
             position=file.position,
         )
-        return coded(
+        raise coded(
             status.HTTP_502_BAD_GATEWAY,
             "workspace_storage_unavailable",
             "Storage didn't answer. Try again.",
-        )
+        ) from None
 
 
 @router.delete(

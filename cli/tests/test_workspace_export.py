@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from geolens_cli import config, main, workspace_export
@@ -205,7 +206,8 @@ def test_keep_on_server_help_explains_retention(runner):
     result = _run(runner, "--help")
 
     assert result.exit_code == 0
-    help_text = " ".join(result.output.replace("│", " ").split())
+    # Typer colors its help when GITHUB_ACTIONS is set.
+    help_text = " ".join(Text.from_ansi(result.output).plain.replace("│", " ").split())
     assert "--keep-on-server" in help_text
     assert "until expiry" in help_text
     assert "doesn't preserve deleted rasters or story images" in help_text

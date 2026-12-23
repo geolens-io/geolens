@@ -1666,6 +1666,38 @@ async def test_deleting_a_ready_export_removes_only_its_own_files(
     assert gone.status_code == 410
 
 
+@pytest.mark.parametrize("broken", ["iter_object_pages", "delete"])
+async def test_a_storage_failure_during_a_delete_can_be_retried(
+    exports, admin_auth_header, queue, test_db_session, world, monkeypatch, broken
+):
+    admin, made = world
+    state = await _ready(
+        exports, admin_auth_header, queue, test_db_session, admin, made
+    )
+    url = f"{EXPORTS}/{state['id']}"
+
+    async def fail(*args, **kwargs):
+        raise OSError("storage is away")
+        yield
+
+    async def fail_delete(*args, **kwargs):
+        raise OSError("storage is away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            get_storage(), broken, fail_delete if broken == "delete" else fail
+        )
+        answer = await exports.delete(url, headers=admin_auth_header)
+    assert answer.status_code == 502, answer.text
+    assert "workspace_storage_unavailable" in answer.text
+    status = await exports.get(url, headers=admin_auth_header)
+    assert status.json()["status"] == "ready"
+
+    answer = await exports.delete(url, headers=admin_auth_header)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["status"] == "expired"
+
+
 async def test_deleting_an_unknown_export_is_404(exports, admin_auth_header, world):
     answer = await exports.delete(
         f"{EXPORTS}/{uuid.uuid4()}", headers=admin_auth_header

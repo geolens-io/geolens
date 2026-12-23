@@ -28,7 +28,7 @@ from app.core.tenancy import is_multi_tenant
 from app.platform.storage.local import LocalStorageProvider
 from app.platform.storage.provider import get_storage
 from app.platform.storage.raster_relay import is_remote_asset_uri
-from app.platform.storage.reap import delete_prefix
+from app.platform.storage.reap import PrefixDeleteError, delete_prefix
 from app.platform.storage.titiler_url import resolve_current_storage_key
 
 if TYPE_CHECKING:
@@ -77,9 +77,17 @@ def export_prefix(export_id: uuid.UUID) -> str:
 
 
 async def delete_export_prefix(export_id: uuid.UUID) -> None:
-    """Delete the files an export wrote under its own storage prefix."""
+    """Delete the files an export wrote under its own storage prefix.
+
+    Any storage failure raises ``PrefixDeleteError``, a failed listing included.
+    """
     tenant_id = current_tenant_var.get() if is_multi_tenant() else None
-    await delete_prefix(export_prefix(export_id), tenant_id=tenant_id)
+    try:
+        await delete_prefix(export_prefix(export_id), tenant_id=tenant_id)
+    except PrefixDeleteError:
+        raise
+    except Exception as exc:  # broad: each storage provider raises its own errors
+        raise PrefixDeleteError("could not list the export's files") from exc
 
 
 def _local_volume(storage: LocalStorageProvider) -> str:
