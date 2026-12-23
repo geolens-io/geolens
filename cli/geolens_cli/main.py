@@ -167,14 +167,9 @@ class AppState:
             raise typer.Exit(EXIT_AUTH) from exc
 
         if resolved.value is not None:
-            try:
-                resolved.value.encode("ascii")
-            except UnicodeEncodeError:
-                # httpx encodes header values as ASCII and raises
-                # UnicodeEncodeError from deep inside the generated client.
-                # Refuse before any client is built so every command reports
-                # the offending input instead of a traceback.
-                self.output.error(_non_ascii_credential_error(resolved))
+            problem = _credential_format_problem(resolved.value)
+            if problem is not None:
+                self.output.error(_stored_credential_error(resolved, problem))
                 raise typer.Exit(EXIT_USAGE) from None
 
         if resolved.kind == "bearer":
@@ -188,23 +183,58 @@ class AppState:
         return make_client(instance)
 
 
-def _non_ascii_credential_error(resolved: _auth.ResolvedCredential) -> str:
+def _credential_format_problem(value: object) -> Optional[str]:
+    """Return why a credential cannot be sent as an HTTP header, if it cannot."""
+    # A hand-edited credentials.toml can hold a number or another TOML type.
+    if not isinstance(value, str):
+        return "non_string"
+    if value != value.strip():
+        return "whitespace"
+    try:
+        value.encode("ascii")
+    except UnicodeEncodeError:
+        return "non_ascii"
+    return None
+
+
+def _supplied_credential_error(option: str, problem: str) -> str:
+    label = "API key" if option == "--api-key" else "token"
+    if problem == "whitespace":
+        return (
+            f"{option} must not start or end with whitespace. "
+            f"Pass the {label} without surrounding spaces."
+        )
+    return (
+        f"{option} must use only ASCII characters. "
+        f"Pass a {label} that can be sent in an HTTP header."
+    )
+
+
+def _stored_credential_error(resolved: _auth.ResolvedCredential, problem: str) -> str:
     if resolved.provenance == "env":
+        if problem == "whitespace":
+            return (
+                "GEOLENS_TOKEN starts or ends with whitespace. Set GEOLENS_TOKEN "
+                "to a value without surrounding whitespace or unset it to use the "
+                "stored login."
+            )
         return (
             "GEOLENS_TOKEN contains characters that cannot be sent in an HTTP "
             "header. Set GEOLENS_TOKEN to an ASCII value or unset it to use the "
             "stored login."
         )
-    if resolved.kind == "api_key":
+    label = "API key" if resolved.kind == "api_key" else "bearer token"
+    if problem == "non_string":
+        return f"The stored {label} must be a string. Run `geolens login` again."
+    if problem == "whitespace":
         return (
-            "The stored API key contains characters that cannot be sent in an "
-            "HTTP header. Run `geolens login` again with an API key that uses "
-            "only ASCII characters."
+            f"The stored {label} starts or ends with whitespace. Run "
+            "`geolens login` again with a value without surrounding spaces."
         )
     return (
-        "The stored bearer token contains characters that cannot be sent in an "
-        "HTTP header. Run `geolens login` again with a token that uses only "
-        "ASCII characters."
+        f"The stored {label} contains characters that cannot be sent in an HTTP "
+        "header. Run `geolens login` again with a value that uses only ASCII "
+        "characters."
     )
 
 
@@ -1104,12 +1134,16 @@ def login(
         except ValueError as exc:
             state.output.error(str(exc))
             raise typer.Exit(EXIT_USAGE) from exc
-        # The check sends the secret in an HTTP header, which carries ASCII only.
-        if token is not None and not token.isascii():
-            state.output.error("--token must contain only ASCII characters")
+
+    if token is not None:
+        problem = _credential_format_problem(token)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--token", problem))
             raise typer.Exit(EXIT_USAGE)
-        if api_key is not None and not api_key.isascii():
-            state.output.error("--api-key must contain only ASCII characters")
+    if api_key is not None:
+        problem = _credential_format_problem(api_key)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--api-key", problem))
             raise typer.Exit(EXIT_USAGE)
 
     if api_key:
