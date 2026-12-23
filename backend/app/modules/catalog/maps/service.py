@@ -33,6 +33,7 @@ from app.modules.catalog.maps.service_groups import (
 from app.modules.catalog.maps.service_images import (
     clear_map_images,
     map_ids_drawing_dataset,
+    store_map_image,
     touch_maps_after_dataset_delete,
 )
 from app.modules.catalog.maps.service_links import links_retired_last
@@ -42,6 +43,7 @@ from app.modules.catalog.maps.service_history import (
 )
 from app.modules.catalog.maps.service_layer_input import insert_imported_layers
 from app.modules.catalog.maps.service_layers import (
+    _readable_terrain,
     add_layer,
     bulk_check_dataset_access,
     lock_layer_move_ends,
@@ -54,6 +56,7 @@ from app.modules.catalog.maps.service_layers import (
     terrain_dataset_ids_visible_to,
 )
 from app.modules.catalog.maps.service_public import (
+    _reject_non_public_datasets,
     _validate_share_token,
     create_share_token,
     find_embedded_maps_using_dataset,
@@ -110,6 +113,7 @@ __all__ = [
     "lock_map_for_asset_write",
     "map_asset_publication",
     "map_ids_drawing_dataset",
+    "store_map_image",
     "new_map_asset_key",
     "record_map_history_event",
     "list_map_history",
@@ -142,6 +146,8 @@ __all__ = [
     "filter_layer_rows_by_dataset_visibility",
     "terrain_dataset_ids_visible_to",
     "_infer_layer_type",
+    "_readable_terrain",
+    "_reject_non_public_datasets",
     "_validate_share_token",
     "with_visible_vrt_extents",
     "with_attribute_display",

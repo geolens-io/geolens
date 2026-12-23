@@ -115,6 +115,54 @@ async def terrain_dataset_ids_visible_to(
     return allowed
 
 
+async def _readable_terrain(
+    db: AsyncSession,
+    user: Identity,
+    terrain_config: object,
+    stored: object = None,
+    *,
+    refuse: bool = True,
+) -> object:
+    """Return ``terrain_config`` when ``user`` may bind its DEM.
+
+    The caller may bind a DEM it can read, or the one the map already binds.
+    Otherwise this answers 403, or returns None with ``refuse=False``. A DEM
+    that doesn't exist is treated the same way, so the answer doesn't tell the
+    caller whether a dataset it can't read exists.
+
+    The DEM's row is not held. A refusing caller's write is judged on it
+    again once it has waited on the rows it changes; a caller that passes
+    ``refuse=False`` calls this after that wait instead.
+    """
+    if isinstance(terrain_config, dict):
+        dem_id = terrain_config.get("source_dataset_id")
+    else:
+        dem_id = getattr(terrain_config, "source_dataset_id", None)
+    stored_id = stored.get("source_dataset_id") if isinstance(stored, dict) else None
+    if dem_id is None or str(dem_id) == str(stored_id):
+        return terrain_config
+    try:
+        parsed = uuid.UUID(str(dem_id))
+    except ValueError:
+        parsed = None
+    if parsed is not None and parsed in await bulk_check_dataset_access(
+        db, [parsed], user, await get_user_roles(db, user)
+    ):
+        if refuse:
+            expect_dataset_read(db, user, [parsed], _terrain_refusal)
+        return terrain_config
+    if not refuse:
+        return None
+    raise _terrain_refusal({parsed} if parsed is not None else set())
+
+
+def _terrain_refusal(dataset_ids: set[uuid.UUID]) -> Exception:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Cannot access the terrain dataset",
+    )
+
+
 _LAYER_LOCK_TIMEOUT = "2s"
 
 

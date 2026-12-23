@@ -16,11 +16,6 @@ from app.modules.catalog.authorization import (
     check_public_visibility_allowed,
     get_user_roles,
 )
-from app.modules.catalog.maps._router_helpers import (
-    _layer_patch_history_actions,
-    _readable_terrain,
-    _reject_non_public_datasets,
-)
 from app.modules.catalog.maps.author_key import map_author_key_id, refuse_map_author_key
 from app.platform.map_bookmarks import stored_bookmarks
 from app.modules.catalog.maps.models import Map, MapLayer
@@ -28,6 +23,8 @@ from app.modules.catalog.maps.schemas import MapCreate, MapUpdate, MapVisibility
 from app.modules.catalog.maps.service import (
     LayerRow,
     RestrictedWithoutGroupsError,
+    _readable_terrain,
+    _reject_non_public_datasets,
     bulk_check_dataset_access,
     create_map,
     lock_map_layers,
@@ -35,6 +32,7 @@ from app.modules.catalog.maps.service import (
     update_map,
     validate_public_visibility,
 )
+from app.modules.catalog.maps.service_history import _layer_patch_history_actions
 from app.modules.catalog.maps.service_links import retire_dropped_embed_tokens
 from app.modules.catalog.write_recheck import expect_caller_row
 from app.platform.request_credential import api_key_audit_details

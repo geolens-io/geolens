@@ -65,6 +65,6 @@ async def test_verify_image_bytes_runs_off_the_event_loop(
 def test_map_image_uploads_verify_on_the_decode_threads() -> None:
     import inspect
 
-    from app.modules.catalog.maps.router import store_map_image
+    from app.modules.catalog.maps.service_images import store_map_image
 
     assert "await verify_image_bytes(" in inspect.getsource(store_map_image)

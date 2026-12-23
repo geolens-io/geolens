@@ -31,17 +31,14 @@ from app.modules.catalog.maps.schemas import (
 )
 from app.modules.catalog.maps.service import (
     LayerRow,
-    bulk_check_dataset_access,
     filter_layer_rows_by_dataset_visibility,
     terrain_dataset_ids_visible_to,
-    validate_public_visibility,
     with_attribute_display,
 )
 from app.modules.catalog.maps.sharing import StoredImage, readable_stored_images
 from app.modules.catalog.maps.dashboard import render_dashboard
 from app.modules.catalog.maps.style_json import project_terrain_config
 from app.modules.catalog.sources.provenance import shows_account_identity
-from app.modules.catalog.write_recheck import expect_dataset_read
 from app.platform.extensions import get_permission_extension
 from app.platform.extensions.reader_theme import current_reader_theme
 from app.platform.http.ranges import stored_object_response
@@ -193,79 +190,6 @@ def _layer_history_name(layer: MapLayer, dataset_name: str | None = None) -> str
 
 def _layer_rows_by_id(layer_rows: list[LayerRow]) -> dict[uuid.UUID, LayerRow]:
     return {row.layer.id: row for row in layer_rows}
-
-
-def _style_config_mentions_symbol(value: object) -> bool:
-    if not isinstance(value, dict):
-        return False
-    stack: list[object] = [value]
-    symbol_keys = {"symbol", "icon", "icon_id", "iconColor", "sprite_id"}
-    while stack:
-        current = stack.pop()
-        if isinstance(current, dict):
-            for key, item in current.items():
-                key_text = str(key)
-                if key_text in symbol_keys or key_text.lower() in {
-                    "symbol",
-                    "icon",
-                    "icon_id",
-                    "sprite_id",
-                    "render_mode",
-                }:
-                    return True
-                if isinstance(item, str) and item.lower() == "symbol":
-                    return True
-                stack.append(item)
-        elif isinstance(current, list):
-            stack.extend(current)
-    return False
-
-
-def _layer_patch_history_actions(patch: dict) -> list[tuple[str, str]]:
-    actions: list[tuple[str, str]] = []
-    if "display_name" in patch:
-        actions.append(("layer.rename", "Renamed layer"))
-    if "visible" in patch:
-        state = "shown" if patch["visible"] else "hidden"
-        actions.append(("layer.visibility_update", f"Layer {state}"))
-    if "opacity" in patch:
-        actions.append(("layer.opacity_update", "Changed layer opacity"))
-    if "filter" in patch:
-        actions.append(("layer.filter_update", "Updated layer filter"))
-    if "label_config" in patch:
-        actions.append(("layer.label_update", "Updated layer labels"))
-    if "popup_config" in patch:
-        actions.append(("layer.popup_update", "Updated layer popup"))
-    if "style_config" in patch and _style_config_mentions_symbol(patch["style_config"]):
-        actions.append(("layer.symbol_update", "Updated symbol styling"))
-
-    style_fields = {"paint", "layout", "style_config", "layer_type", "show_in_legend"}
-    if style_fields & set(patch):
-        actions.append(("layer.style_update", "Updated layer style"))
-    if "sort_order" in patch:
-        actions.append(("layer.reorder", "Reordered layer"))
-    return actions
-
-
-async def _reject_non_public_datasets(
-    db: AsyncSession, map_obj: Map, reader: Identity
-) -> None:
-    """Raise 400 when a public map has a non-public dataset ``reader`` can read.
-
-    Publishing runs the same check, but a map that is already public only
-    meets it again when its layers change.
-    """
-    if map_obj.visibility != "public":
-        return
-    non_public = await validate_public_visibility(db, map_obj.id, reader)
-    if non_public:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "message": "A public map can't contain non-public datasets",
-                "datasets": ", ".join(non_public),
-            },
-        )
 
 
 async def _stored_image_cache_control(
@@ -456,52 +380,4 @@ async def _visible_map_response(
             db, map_obj.terrain_config, [layer.dataset_id for layer in layers], user
         ),
         stored_images_readable=await _stored_images_readable(db, map_obj, user),
-    )
-
-
-async def _readable_terrain(
-    db: AsyncSession,
-    user: Identity,
-    terrain_config: object,
-    stored: object = None,
-    *,
-    refuse: bool = True,
-) -> object:
-    """Return ``terrain_config`` when ``user`` may bind its DEM.
-
-    The caller may bind a DEM it can read, or the one the map already binds.
-    Otherwise this answers 403, or returns None with ``refuse=False``. A DEM
-    that doesn't exist is treated the same way, so the answer doesn't tell the
-    caller whether a dataset it can't read exists.
-
-    The DEM's row is not held. A refusing caller's write is judged on it
-    again once it has waited on the rows it changes; a caller that passes
-    ``refuse=False`` calls this after that wait instead.
-    """
-    if isinstance(terrain_config, dict):
-        dem_id = terrain_config.get("source_dataset_id")
-    else:
-        dem_id = getattr(terrain_config, "source_dataset_id", None)
-    stored_id = stored.get("source_dataset_id") if isinstance(stored, dict) else None
-    if dem_id is None or str(dem_id) == str(stored_id):
-        return terrain_config
-    try:
-        parsed = uuid.UUID(str(dem_id))
-    except ValueError:
-        parsed = None
-    if parsed is not None and parsed in await bulk_check_dataset_access(
-        db, [parsed], user, await get_user_roles(db, user)
-    ):
-        if refuse:
-            expect_dataset_read(db, user, [parsed], _terrain_refusal)
-        return terrain_config
-    if not refuse:
-        return None
-    raise _terrain_refusal({parsed} if parsed is not None else set())
-
-
-def _terrain_refusal(dataset_ids: set[uuid.UUID]) -> Exception:
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Cannot access the terrain dataset",
     )

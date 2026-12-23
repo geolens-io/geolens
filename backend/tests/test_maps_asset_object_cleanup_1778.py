@@ -239,9 +239,9 @@ class TestOverlappingReplacements:
         )
         seed_key = await _the_object("maps/thumbnails", map_id)
 
-        import app.modules.catalog.maps.router as router_module
+        from app.modules.catalog.maps import service_images
 
-        original_lock = router_module.lock_map_for_asset_write
+        original_lock = service_images.lock_map_for_asset_write
         lock_acquired = asyncio.Event()
         release_lock = asyncio.Event()
 
@@ -252,7 +252,7 @@ class TestOverlappingReplacements:
                 await release_lock.wait()
             return result
 
-        monkeypatch.setattr(router_module, "lock_map_for_asset_write", _hooked_lock)
+        monkeypatch.setattr(service_images, "lock_map_for_asset_write", _hooked_lock)
 
         first = asyncio.create_task(
             client.put(
@@ -313,9 +313,9 @@ class TestOverlappingReplacements:
             headers=admin_auth_header,
         )
 
-        import app.modules.catalog.maps.router as router_module
+        from app.modules.catalog.maps import service_images
 
-        original_lock = router_module.lock_map_for_asset_write
+        original_lock = service_images.lock_map_for_asset_write
         lock_acquired = asyncio.Event()
         release_lock = asyncio.Event()
 
@@ -326,7 +326,7 @@ class TestOverlappingReplacements:
                 await release_lock.wait()
             return result
 
-        monkeypatch.setattr(router_module, "lock_map_for_asset_write", _hooked_lock)
+        monkeypatch.setattr(service_images, "lock_map_for_asset_write", _hooked_lock)
 
         first = asyncio.create_task(
             client.put(
@@ -584,7 +584,7 @@ def test_every_cleanup_caller_takes_the_row_lock_1778() -> None:
         "clear_unstamped_images.py::_clear_map",
         "manifest_apply.py::_apply_map",
         "router.py::delete_map_endpoint",
-        "router.py::store_map_image",
+        "service_images.py::store_map_image",
         "service_images.py::touch_maps_after_dataset_delete",
     }, sorted(callers)
     unlocked = [
@@ -908,7 +908,7 @@ class TestAFailedPublishLeavesNoObject:
             raise OSError("commit failed after the object was written")
 
         monkeypatch.setattr(
-            "app.modules.catalog.maps.router._record_image_capture", _raise
+            "app.modules.catalog.maps.service_images._record_image_capture", _raise
         )
 
         with pytest.raises(OSError):
@@ -929,7 +929,7 @@ class TestAFailedPublishLeavesNoObject:
             raise OSError("commit failed after the object was written")
 
         monkeypatch.setattr(
-            "app.modules.catalog.maps.router._record_image_capture", _raise
+            "app.modules.catalog.maps.service_images._record_image_capture", _raise
         )
 
         for _ in range(3):
@@ -958,7 +958,7 @@ class TestAFailedPublishLeavesNoObject:
             raise OSError("commit failed after the object was written")
 
         monkeypatch.setattr(
-            "app.modules.catalog.maps.router._record_image_capture", _raise
+            "app.modules.catalog.maps.service_images._record_image_capture", _raise
         )
         with pytest.raises(OSError):
             await client.put(
@@ -1050,7 +1050,7 @@ _LEDGER_PACKAGES = {
         "map_asset_publication",
         {"put"},
         {
-            "router.py::store_map_image",
+            "service_images.py::store_map_image",
             "sprites.py::create_icon_asset",
         },
         2,

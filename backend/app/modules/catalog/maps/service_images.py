@@ -1,26 +1,246 @@
-"""Clearing the stored images of maps whose layers changed under them."""
+"""Storing a map's images, and clearing those of maps whose layers changed under them."""
 
+import base64
 import time
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 import structlog
 from fastapi import HTTPException, status
+from PIL import UnidentifiedImageError
 from sqlalchemy import Row, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import Identity
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.service_crud import (
+    check_map_ownership,
     discard_map_asset_objects,
+    get_map,
     lock_map_for_asset_write,
+    new_map_asset_key,
 )
 from app.modules.catalog.maps.service_layers import touch_map
-from app.modules.catalog.write_recheck import system_write
+from app.modules.catalog.maps.sharing import (
+    current_image_fingerprint,
+    legacy_sibling_to_clear,
+)
+from app.modules.catalog.write_recheck import (
+    refuse_stale_write,
+    stale_write_error,
+    system_write,
+)
+from app.platform.request_credential import refuse_publish_key
+from app.platform.storage.publication import asset_publication as map_asset_publication
+from app.platform.storage.titiler_url import (
+    resolve_current_storage_key as _map_asset_storage_key,
+)
 
 logger = structlog.stdlib.get_logger(__name__)
 
 _DATASET_DELETE_MAP_BUDGET_S = 2.0
+
+
+async def _record_image_capture(
+    db: AsyncSession, map_id: uuid.UUID, **image_columns: str | None
+) -> None:
+    """Persist a captured map image without marking the map edited.
+
+    ``updated_at`` is the edit timestamp and ``thumbnail_updated_at`` the
+    thumbnail cache version, so a lazy backfill must not bump the former and
+    reorder the gallery.
+
+    Setting ``updated_at`` to its own value suppresses its
+    ``onupdate=func.now()``; dropping the assignment isn't enough, since any
+    row update bumps it.
+
+    ``synchronize_session=False``: both callers return 204 and never read the
+    ORM object back.
+
+    Does not commit: callers commit so each can mark its publication first.
+    """
+    await db.execute(
+        update(Map)
+        .where(Map.id == map_id)
+        .values(
+            thumbnail_updated_at=datetime.now(UTC),
+            updated_at=Map.updated_at,
+            **image_columns,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
+@dataclass(frozen=True)
+class _MapImageKind:
+    """What differs between the thumbnail and social-card uploads."""
+
+    storage_prefix: str
+    uri_field: str
+    sibling_field: str
+    label: str
+    publish_key_target: str
+
+
+# Pillow names a JPEG that carries a multi-picture segment MPO.
+_MAP_IMAGE_EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "MPO": "jpg"}
+
+_MAP_IMAGE_KINDS = {
+    "thumbnail": _MapImageKind(
+        storage_prefix="maps/thumbnails",
+        uri_field="thumbnail_uri",
+        sibling_field="og_image_uri",
+        label="Thumbnail",
+        publish_key_target="thumbnail",
+    ),
+    "og_image": _MapImageKind(
+        storage_prefix="maps/og-images",
+        uri_field="og_image_uri",
+        sibling_field="thumbnail_uri",
+        label="OG image",
+        publish_key_target="preview image",
+    ),
+}
+
+
+async def store_map_image(
+    db: AsyncSession,
+    map_id: uuid.UUID,
+    data_uri: str,
+    kind: Literal["thumbnail", "og_image"],
+    user: Identity,
+    *,
+    expected_updated_at: datetime | None = None,
+) -> None:
+    """Decode, verify and store one map image, then point the map at it.
+
+    With ``expected_updated_at``, a map written since that value, read under
+    the asset lock, is refused with 409 ``stale_write`` and nothing is stored.
+    So is an upload whose map changed the datasets it draws meanwhile.
+
+    Shared by the thumbnail and social-card uploads: data-URI parse, base64,
+    image verification, storage write and publication all behave the same;
+    only the key prefix, the map column and the wording differ per kind.
+    """
+    from app.modules.catalog.stories.images import verify_image_bytes
+    from app.platform.storage.provider import get_storage
+
+    spec = _MAP_IMAGE_KINDS[kind]
+
+    map_obj = await get_map(db, map_id)
+    if map_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Map not found",
+        )
+    await check_map_ownership(map_obj, user, db)
+    if getattr(map_obj, spec.uri_field):
+        refuse_publish_key(
+            db, f"A publish key can't replace a map's {spec.publish_key_target}"
+        )
+
+    if not data_uri.startswith("data:image/"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Body must be a data:image/ URI",
+        )
+    # Format: data:image/jpeg;base64,<payload>
+    if ";base64," not in data_uri:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Body must be a base64-encoded data URI",
+        )
+    try:
+        header, encoded = data_uri.split(",", 1)
+        image_bytes = base64.b64decode(encoded)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid data URI or base64 encoding",
+        )
+
+    # Image.verify() rejects random bytes, truncated images and unreadable
+    # headers before anything is stored. It runs on the story decode threads,
+    # never on the event loop.
+    try:
+        image_format = await verify_image_bytes(image_bytes)
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+        logger.warning(
+            f"{kind}_upload_invalid_image",
+            map_id=str(map_id),
+            byte_length=len(image_bytes),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{spec.label} payload is not a valid image",
+        )
+
+    # PNG and JPEG are stored under the extension of the format the bytes
+    # carry; any other format keeps the one its declared media type gives.
+    ext = _MAP_IMAGE_EXTENSIONS.get(
+        image_format or "", "jpg" if "jpeg" in header else "png"
+    )
+    # A fresh key per write, never one of two names per map. It records the
+    # datasets and mosaic sources drawn now; the read gate withholds it on change.
+    fingerprint = await current_image_fingerprint(db, map_id)
+    storage_key = new_map_asset_key(
+        spec.storage_prefix, map_id, ext, fingerprint=fingerprint
+    )
+
+    storage = get_storage()
+    # Object and row publish together: a failure in the update/commit would
+    # leave the image with nothing pointing at it, and since keys are never
+    # reused, every retry would add another.
+    async with map_asset_publication() as publication:
+        physical_key = _map_asset_storage_key(storage_key)
+        # Recorded before the write, since a PUT can land and still fail the
+        # client. Rollback removes what this request wrote or no-ops.
+        publication.record(physical_key)
+        try:
+            await storage.put(physical_key, image_bytes)
+        except Exception:  # broad: storage backend (S3/MinIO/local) can throw varied SDK/I/O errors; map to 502
+            logger.exception(f"{kind}_upload_failed", map_id=str(map_id))
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"{spec.label} storage unavailable",
+            )
+
+        # The previous-key read and new-key write happen under the row lock,
+        # so two overlapping uploads can't each delete the object the other is
+        # about to point at. Taken after the storage write: holding it across
+        # the PUT would let a stalled backend block every other writer.
+        locked = await lock_map_for_asset_write(db, map_id)
+        refuse_stale_write(locked.updated_at, expected_updated_at)
+        if await current_image_fingerprint(db, map_id) != fingerprint:
+            raise stale_write_error()
+        previous_key = getattr(locked, spec.uri_field)
+        if previous_key:
+            refuse_publish_key(
+                db, f"A publish key can't replace a map's {spec.publish_key_target}"
+            )
+
+        # Once this image is fresh, nothing else would withhold an unstamped
+        # sibling that may show the layers the replaced one did.
+        cleared = legacy_sibling_to_clear(
+            previous_key, getattr(locked, spec.sibling_field), fingerprint
+        )
+        columns = {spec.uri_field: storage_key}
+        if cleared:
+            columns[spec.sibling_field] = None
+        await _record_image_capture(db, map_id, **columns)
+        # Commit is the boundary, marked before it —
+        # an outcome that never comes back deletes nothing.
+        publication.committing()
+        await db.commit()
+        publication.settled()
+
+    await discard_map_asset_objects(
+        db, map_id, [key for key in (previous_key, cleared) if key != storage_key]
+    )
 
 
 async def clear_map_images(
