@@ -231,11 +231,10 @@ and releases use semantic versioning.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds
-  meanwhile. Regenerate link now also keeps an embed token on a map whose layers
-  are all public. The new routes are
-  `POST /api/maps/{id}/embed-tokens/{token_id}/rotate/` and
-  `POST /api/maps/{id}/share/rotate/`. Each returns the new raw tokens and, if
-  it refuses, changes nothing.
+  meanwhile. On an all-public map, Regenerate link now replaces an unrestricted
+  embed token instead of only revoking it. The new routes return the raw tokens
+  they create and change nothing if they refuse: `POST /api/maps/{id}/share/rotate/`
+  and `POST /api/maps/{id}/embed-tokens/{token_id}/rotate/`.
 - A newly built filtered export checks the table's current columns, not the
   stored metadata, in every format, as GeoParquet already did. A filter on a
   column the table no longer has answers 400, and a filter on a column that the
