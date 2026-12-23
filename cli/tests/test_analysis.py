@@ -1760,8 +1760,8 @@ def test_initial_unreadable_materialize_200_keeps_source_dataset(
     assert "Traceback" not in result.output
     assert "<html>" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
-        assert payload["job_id"] == ""
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] is None
         assert payload["dataset_id"] is None
         assert payload["url"] is None
         assert payload["status"] == "unreadable"
@@ -1834,8 +1834,8 @@ def test_initial_unreadable_materialize_5xx_reports_unknown_outcome(
     assert "<html>" not in result.output
     assert "Traceback" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
-        assert payload["job_id"] == ""
+        payload = json.loads(result.stdout)
+        assert payload["job_id"] is None
         assert payload["dataset_id"] is None
         assert payload["url"] is None
         assert payload["status"] == "unreadable"

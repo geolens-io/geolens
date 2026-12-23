@@ -639,7 +639,7 @@ class TestReplaceSingleLayerHappyPath:
         assert "Traceback" not in result.output
         assert "<html>" not in result.output
         if json_mode:
-            payload = json.loads(result.output)
+            payload = json.loads(result.stdout)
             assert payload["status"] == "unreadable"
             assert "before retrying" in payload["error_message"]
             assert payload["job_id"] == str(JOB_ID)
@@ -704,7 +704,7 @@ class TestReplaceSingleLayerHappyPath:
         assert "SECRET_BODY" not in result.output
         assert "<html>" not in result.output
         if json_mode:
-            payload = json.loads(result.output)
+            payload = json.loads(result.stdout)
             assert payload["status"] == "unreadable"
             assert "before retrying" in payload["error_message"]
             assert payload["job_id"] == str(JOB_ID)
@@ -1815,7 +1815,7 @@ def test_initial_unreadable_replace_202_keeps_job_and_dataset(
     assert "Traceback" not in result.output
     assert "<html>" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
+        payload = json.loads(result.stdout)
         assert payload["job_id"] == str(JOB_ID)
         assert payload["dataset_id"] == str(DATASET_ID)
         assert payload["status"] == "unreadable"
@@ -1889,7 +1889,7 @@ def test_initial_unreadable_replace_5xx_reports_unknown_outcome(
     assert "<html>" not in result.output
     assert "Traceback" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
+        payload = json.loads(result.stdout)
         assert payload["job_id"] == str(JOB_ID)
         assert payload["dataset_id"] == str(DATASET_ID)
         assert payload["status"] == "unreadable"

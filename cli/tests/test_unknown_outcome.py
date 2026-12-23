@@ -22,6 +22,7 @@ import pytest
 
 import geolens
 from geolens_cli import auth as _auth
+from geolens_cli import publish as _publish
 from geolens_cli import refresh as _refresh
 from geolens_cli._sdk_helpers import (
     EXIT_AUTH,
@@ -201,7 +202,11 @@ def check(result, exit_code: int, ids: list[str], json_mode: bool) -> dict | Non
         assert known in text
     message = json.loads(result.stdout)["error_message"] if json_mode else text
     assert "before retrying" in message
-    return json.loads(result.stdout) if json_mode else None
+    if not json_mode:
+        return None
+    # The error object on stderr is there with or without the report on stdout.
+    assert json.loads(result.stderr)["ok"] is False
+    return json.loads(result.stdout)
 
 
 @pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
@@ -267,6 +272,7 @@ def test_a_readable_server_error_on_a_start_keeps_its_ids(
     assert "Server error (503): Task queue unavailable." in result.output
     if report is not None:
         assert report["stopped_because"] == "server_error"
+        assert report["job_id"] == (JOB if JOB in ids else None)
     assert len(server.seen) == 1
 
 
@@ -437,19 +443,43 @@ def test_a_token_that_expires_before_the_last_read_exits_3_with_the_job_id(
         (lambda: html(404), EXIT_SERVER, "poll_failed"),
         (lambda: html(502), EXIT_SERVER, "poll_failed"),
         (lambda: problem(404), EXIT_GENERIC, "poll_failed"),
+        (lambda: problem(503), EXIT_SERVER, "poll_failed"),
+        (lambda: html(401), EXIT_AUTH, "token_expired"),
+        (lambda: problem(401), EXIT_AUTH, "token_expired"),
         (lambda: lost(httpx.DecodingError), EXIT_SERVER, "poll_failed"),
         (lambda: lost(httpx.ReadError), EXIT_NETWORK, "network_error"),
         (lambda: lost(httpx.ConnectError), EXIT_NETWORK, "network_error"),
     ],
     ids=[
-        *("html-200", "html-404", "html-502", "404"),
+        *("html-200", "html-404", "html-502", "404", "503", "html-401", "401"),
         *("undecodable", "dropped", "refused"),
     ],
 )
+@pytest.mark.parametrize("seen", [None, "running"], ids=["first-read", "later-read"])
 def test_a_failed_job_read_keeps_the_job_id(
-    runner, server, commands, command, reply, exit_code, reason, json_mode
+    runner,
+    server,
+    commands,
+    monkeypatch,
+    command,
+    reply,
+    exit_code,
+    reason,
+    json_mode,
+    seen,
 ):
-    server.routes[JOB_STATUS] = reply()
+    failing = reply()
+    earlier = [job_status(seen)] if seen else []
+
+    def read(request):
+        if earlier:
+            return earlier.pop()
+        return failing(request) if callable(failing) else failing
+
+    server.routes[JOB_STATUS] = read
+    monkeypatch.setitem(
+        _publish.resolve_dataset_id.__kwdefaults__, "sleep", lambda _seconds: None
+    )
     flags = ["--json"] if json_mode else []
 
     result = runner.invoke(app, [*flags, *commands[command]])
@@ -463,8 +493,13 @@ def test_a_failed_job_read_keeps_the_job_id(
         assert report["dataset_id"] is None
         assert report["status"] == "unreadable"
         assert report["stopped_because"] == reason
+        if callable(failing):
+            assert json.loads(result.stderr)["ok"] is False
     else:
         assert JOB in result.stderr
+        if reason != "token_expired":
+            assert "was accepted" in result.stderr
+            assert "before retrying" in result.stderr
 
 
 @pytest.mark.parametrize("command", ["publish", "replace"])
@@ -644,6 +679,7 @@ def test_apply_says_what_a_lost_reply_may_have_done(
         report = json.loads(result.stdout)
         assert report["status"] == "unreadable"
         assert "before retrying" in report["error"]
+        assert json.loads(result.stderr)["ok"] is False
 
     dry = runner.invoke(app, [*flags, "apply", "--dry-run", str(MANIFEST)])
 

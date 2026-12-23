@@ -204,6 +204,17 @@ def _web_origin(instance: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
+def reported_status(status: str | None, reason: str | None) -> str:
+    """The ``status`` to report for a wait that ended without a dataset.
+
+    ``unreadable`` when a failed read ended it, even after earlier reads
+    succeeded: the job may have moved on from the last status seen.
+    """
+    if status is None or reason in ("network_error", "poll_failed", "token_expired"):
+        return "unreadable"
+    return status
+
+
 @dataclass(frozen=True)
 class PollOutcome:
     """Result of a ``resolve_dataset_id`` poll.

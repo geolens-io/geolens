@@ -12,12 +12,12 @@ from __future__ import annotations
 import getpass
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import redirect_stderr
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, NoReturn, Optional
 from urllib.parse import urlsplit
 
 import typer
@@ -850,6 +850,8 @@ def apply_manifest_command(
         # A server error may still have used the uploads, so they are kept
         # and reported; any other refusal did not use them.
         cancelled, failed, kept_here = [], [], []
+        if exc.undecodable and state.json_mode:
+            state.output.error(exc.message)
         if exc.exit_code == EXIT_SERVER:
             kept_here = list(created_uploads)
         else:
@@ -866,19 +868,22 @@ def apply_manifest_command(
             uncertain=exc.exit_code == EXIT_SERVER and not dry_run,
         )
     except typer.Exit as exc:
-        if not dry_run and request_was_sent(exc):
+        if request_was_sent(exc) and (created_uploads or not dry_run):
             # The request may have reached the server. Its error is on stderr
             # already, but a JSON report needs it too.
-            reason = f"Network error: {type(exc.__context__).__name__}. "
+            message = f"Network error: {type(exc.__context__).__name__}"
+            if not dry_run:
+                advice = _manifest_apply.MAY_HAVE_APPLIED
+                message = f"{message}. {advice}" if state.json_mode else advice
             _fail_manifest_apply(
                 state,
-                (reason if state.json_mode else "")
-                + _manifest_apply.MAY_HAVE_APPLIED,
+                message,
                 exc.exit_code,
                 [],
                 [],
+                printed=dry_run,
                 kept=list(created_uploads),
-                uncertain=True,
+                uncertain=not dry_run,
             )
         if created_uploads and connect_failed(exc):
             # The server never saw the request, so the uploads are spare. One
@@ -1718,6 +1723,7 @@ def publish(
         publish_exit_code = EXIT_GENERIC
         publish_extras_skipped: list[str] = []
         wait_outcome_known = False
+        publish_undecodable = False
         if commit_unknown is not None:
             publish_status = "unreadable"
             publish_stopped_because = commit_unknown.stopped_because
@@ -1796,7 +1802,7 @@ def publish(
                 else:
                     effective_status = outcome.status
                     reason = outcome.stopped_because
-                publish_status = effective_status or "unreadable"
+                publish_status = _publish.reported_status(effective_status, reason)
                 publish_stopped_because = reason
                 if reason == "terminal" and effective_status == "failed":
                     publish_failure = (
@@ -1853,9 +1859,13 @@ def publish(
                     # which would hide a 5xx outage from scripts; use the status
                     # matrix unwrap() uses.
                     publish_exit_code = outcome.poll_failed_exit_code
+                    publish_undecodable = (
+                        outcome.unreadable and outcome.http_status is None
+                    )
                     publish_failure = (
-                        f"Publish job {job_id}'s status could not be read "
-                        f"({outcome.detail}). Check GET /jobs/{job_id}."
+                        f"Publish job {job_id} was accepted, but its status "
+                        f"could not be read ({outcome.detail}). Check it before "
+                        f"retrying: GET /jobs/{job_id}."
                     )
                 elif reason == "network_error":
                     publish_exit_code = EXIT_NETWORK
@@ -1914,6 +1924,12 @@ def publish(
 
     if state.json_mode:
         state.output.json(payload)
+        if publish_failure and (
+            commit_unknown.exit_code != EXIT_NETWORK
+            if commit_unknown is not None
+            else publish_undecodable
+        ):
+            state.output.error(publish_failure)
     else:
         if publish_failure:
             state.output.error(publish_failure)
@@ -2081,22 +2097,17 @@ def refresh(
             f"{exc.describe('The refresh reply')} Check whether the refresh of "
             f"dataset {dataset_uuid} started before retrying."
         )
-        if state.json_mode:
-            state.output.json(
-                {
-                    "run_id": None,
-                    "job_id": None,
-                    "dataset_id": str(dataset_uuid),
-                    "origin_kind": None,
-                    "trigger": None,
-                    "status": "unreadable",
-                    "error_message": message,
-                    "stopped_because": exc.stopped_because,
-                }
-            )
-        else:
-            state.output.error(message)
-        raise typer.Exit(exc.exit_code) from None
+        payload = {
+            "run_id": None,
+            "job_id": None,
+            "dataset_id": str(dataset_uuid),
+            "origin_kind": None,
+            "trigger": None,
+            "status": "unreadable",
+            "error_message": message,
+            "stopped_because": exc.stopped_because,
+        }
+        _fail_unknown_start(state, payload, exc)
 
     poll = None
     if wait:
@@ -2124,6 +2135,8 @@ def refresh(
         )
     if state.json_mode:
         state.output.json(payload)
+        if poll is not None and poll.status == "unreadable" and not poll.error_printed:
+            state.output.error(payload["error_message"])
     elif poll is None:
         state.output.success(
             f"Refresh queued for dataset {payload['dataset_id']} "
@@ -2151,6 +2164,21 @@ def refresh(
         if poll.status == "blocked":
             raise typer.Exit(EXIT_BLOCKED)
         raise typer.Exit(poll.exit_code or EXIT_GENERIC)
+
+
+def _fail_unknown_start(
+    state: AppState, payload: Mapping[str, Any], exc: WorkOutcomeUnknown
+) -> NoReturn:
+    """Report a start whose outcome is unknown, and exit.
+
+    With ``--json`` the error goes to stderr as well as the report to stdout.
+    ``call_sdk`` has already printed one there when no reply arrived.
+    """
+    if state.json_mode:
+        state.output.json(payload)
+    if not state.json_mode or exc.exit_code != EXIT_NETWORK:
+        state.output.error(payload["error_message"])
+    raise typer.Exit(exc.exit_code)
 
 
 def _check_accepted_work(poll: _refresh.RefreshPollResult) -> str:
@@ -2366,11 +2394,7 @@ def replace(
         payload["status"] = "unreadable"
         payload["stopped_because"] = commit_unknown.stopped_because
         payload["error_message"] = message
-        if state.json_mode:
-            state.output.json(payload)
-        else:
-            state.output.error(message)
-        raise typer.Exit(commit_unknown.exit_code)
+        _fail_unknown_start(state, payload, commit_unknown)
 
     if not wait:
         if state.json_mode:
@@ -2410,6 +2434,8 @@ def replace(
 
     if state.json_mode:
         state.output.json(payload)
+        if poll.status == "unreadable" and not poll.error_printed:
+            state.output.error(payload["error_message"])
     elif poll.succeeded:
         state.output.success(
             f"Replace complete for dataset {dataset_uuid} (job {job_id})"
@@ -2700,21 +2726,16 @@ def analysis_materialize(
             f"{exc.describe('The analysis materialize reply')} Check whether the "
             f"job for dataset {dataset_id} started before retrying."
         )
-        if state.output.json_mode:
-            state.output.json(
-                {
-                    "job_id": "",
-                    "dataset_id": None,
-                    "url": None,
-                    "status": "unreadable",
-                    "stopped_because": exc.stopped_because,
-                    "source_dataset_id": dataset_id,
-                    "error_message": message,
-                }
-            )
-        else:
-            state.output.error(message)
-        raise typer.Exit(exc.exit_code) from None
+        payload = {
+            "job_id": None,
+            "dataset_id": None,
+            "url": None,
+            "status": "unreadable",
+            "stopped_because": exc.stopped_because,
+            "source_dataset_id": dataset_id,
+            "error_message": message,
+        }
+        _fail_unknown_start(state, payload, exc)
     job_id = str(getattr(response, "job_id", "") or "")
 
     if not wait:
@@ -2743,6 +2764,7 @@ def analysis_materialize(
     materialize_failure: Optional[str] = None
     materialize_message: Optional[str] = None
     materialize_exit_code = EXIT_GENERIC
+    materialize_undecodable = False
     late_status: Optional[str] = None
     snapshot_token_expired = False
     if resolved is None:
@@ -2794,7 +2816,7 @@ def analysis_materialize(
             else:
                 effective_status = outcome.status
                 reason = outcome.stopped_because
-            materialize_status = effective_status or "unreadable"
+            materialize_status = _publish.reported_status(effective_status, reason)
             materialize_stopped_because = reason
             if reason == "terminal" and effective_status == "failed":
                 materialize_failure = (
@@ -2834,9 +2856,13 @@ def analysis_materialize(
                 # Don't collapse every non-200 into the generic exit code, which would
                 # hide a 5xx outage from scripts; use the status matrix unwrap() uses.
                 materialize_exit_code = outcome.poll_failed_exit_code
+                materialize_undecodable = (
+                    outcome.unreadable and outcome.http_status is None
+                )
                 materialize_failure = (
-                    f"Analysis job {job_id}'s status could not be read "
-                    f"({outcome.detail}). Check GET /jobs/{job_id}."
+                    f"Analysis job {job_id} was accepted, but its status could "
+                    f"not be read ({outcome.detail}). Check it before retrying: "
+                    f"GET /jobs/{job_id}."
                 )
             elif reason == "network_error":
                 materialize_exit_code = EXIT_NETWORK
@@ -2868,6 +2894,8 @@ def analysis_materialize(
     }
     if state.output.json_mode:
         state.output.json(payload)
+        if materialize_failure and materialize_undecodable:
+            state.output.error(materialize_failure)
     else:
         if materialize_failure:
             state.output.error(materialize_failure)

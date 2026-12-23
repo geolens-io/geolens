@@ -53,6 +53,7 @@ class RefreshPollResult:
     ``status`` is ``"unreadable"`` when a status read failed and ended the wait
     while the accepted work may go on. Then ``exit_code`` is the command's exit
     code and ``stopped_because`` says why, in ``publish.PollOutcome``'s terms.
+    ``error_printed`` means the failed read already printed an error.
     """
 
     status: str
@@ -61,6 +62,7 @@ class RefreshPollResult:
     run_id: str | None = None
     exit_code: int | None = None
     stopped_because: str | None = None
+    error_printed: bool = False
 
     @property
     def succeeded(self) -> bool:
@@ -80,7 +82,11 @@ def _unreadable_poll(
     if code == EXIT_AUTH:
         reason = "token_expired"
     return RefreshPollResult(
-        status="unreadable", run_id=run_id, exit_code=code, stopped_because=reason
+        status="unreadable",
+        run_id=run_id,
+        exit_code=code,
+        stopped_because=reason,
+        error_printed=isinstance(exc, typer.Exit),
     )
 
 

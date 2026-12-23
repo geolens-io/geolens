@@ -211,12 +211,18 @@ def find_local_source_uris(document: Mapping[str, Any]) -> list[str]:
 
 
 class ManifestApplyRequestError(Exception):
-    """Raised when the backend apply request fails before a response body applies."""
+    """Raised when the backend apply request fails before a response body applies.
 
-    def __init__(self, message: str, *, exit_code: int) -> None:
+    ``undecodable`` means a reply arrived whose body could not be decoded.
+    """
+
+    def __init__(
+        self, message: str, *, exit_code: int, undecodable: bool = False
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.exit_code = exit_code
+        self.undecodable = undecodable
 
 
 class _Unset:
@@ -361,7 +367,9 @@ def post_manifest_apply(
             )
         except UnreadableReply:
             raise ManifestApplyRequestError(
-                _unreadable_apply_reply(None, dry_run=dry_run), exit_code=EXIT_SERVER
+                _unreadable_apply_reply(None, dry_run=dry_run),
+                exit_code=EXIT_SERVER,
+                undecodable=True,
             ) from None
     status_code = int(response.status_code)
     unreadable = _unreadable_apply_reply(status_code, dry_run=dry_run)

@@ -1630,6 +1630,34 @@ def test_a_request_error_other_than_connect_reports_the_kept_uploads(
         assert "Kept upload(s)" in result.output
 
 
+@pytest.mark.parametrize("json_mode", [True, False])
+@pytest.mark.parametrize("error", ["ReadError", "DecodingError"])
+def test_a_lost_dry_run_reply_reports_the_kept_uploads(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, error, json_mode
+) -> None:
+    import httpx
+
+    sdk = FakeSdk(FakeResponse(200, _response()))
+    monkeypatch.setattr(AppState, "sdk", lambda _self: sdk)
+    _post_raises(monkeypatch, getattr(httpx, error)("down"))
+    path = _write_manifest(tmp_path, _v2_document())
+
+    result = runner.invoke(
+        app, [*(["--json"] if json_mode else []), "apply", "--dry-run", str(path)]
+    )
+
+    assert result.exit_code == 4
+    assert cancels == []
+    assert "may have applied" not in result.output
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["kept_uploads"] == [str(JOB_ID)]
+        assert report["error"] == f"Network error: {error}"
+        assert "status" not in report
+    else:
+        assert "Kept upload(s)" in result.output and str(JOB_ID) in result.output
+
+
 @pytest.mark.parametrize("cancel_ok", [True, False])
 def test_a_connect_failure_on_apply_cancels_the_uploads(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancel_ok

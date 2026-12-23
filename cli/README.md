@@ -30,12 +30,13 @@ After a sharing change or an unchanged import, the CLI asks the server to cancel
 
 ## Exit codes and retries
 
-Exit code 4 means the CLI got no usable reply over the network, and 5 means a server error or an unreadable reply to a request that may have started work. Code 4 covers both a refused connection, where nothing was sent, and a lost reply, where the server may be working. A script should not retry on 4 or 5 alone. Run the command with `--json` and check `status` in the output first:
+Exit code 4 means the CLI got no usable reply over the network. Code 5 means a server error, an unreadable reply to a request that may have started work, or a status read of accepted work that got a server error or an unreadable reply. Code 4 covers both a refused connection, where nothing was sent, and a lost reply, where the server may be working. A script should not retry on 4 or 5 alone. Run the command with `--json` and check `status` in the output first:
 
 - `"status": "unreadable"`: the work may have started or be running. Check it in GeoLens before running the command again. The output has the IDs the CLI knows.
+- Exit 5 without that status: the server failed before any work started, or `workspace export` couldn't read the status of an export it was following. You can run the command again, and `workspace export` follows the same export.
 - Exit 4 without that status: the command started no work that a rerun would repeat, so you can run it again. A `workspace export` or `arcgis migrate` that had already started continues from its saved state.
 
-This applies to `publish`, `replace`, `refresh`, `analysis materialize`, `workspace export`, `arcgis migrate` and `apply`. `admin users import` names a user who may exist under `unconfirmed` instead.
+This applies to `publish`, `replace`, `refresh`, `analysis materialize`, `workspace export`, `arcgis migrate` and `apply`. `admin users import` has no `status`. If it stops while creating a user, `unconfirmed` names the user who may exist. If the server answers a create with an error, the user is under `failed`, and `error` says they may exist.
 
 ## Migrate from ArcGIS
 

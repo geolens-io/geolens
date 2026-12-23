@@ -870,7 +870,7 @@ class TestRefreshWait:
         assert "Traceback" not in result.output
         assert "<html>" not in result.output
         if json_mode:
-            payload = json.loads(result.output)
+            payload = json.loads(result.stdout)
             assert payload["status"] == "unreadable"
             assert "before retrying" in payload["error_message"]
             assert payload["dataset_id"] == str(DATASET_ID)
@@ -925,7 +925,7 @@ class TestRefreshWait:
         assert "SECRET_BODY" not in result.output
         assert "<html>" not in result.output
         if json_mode:
-            payload = json.loads(result.output)
+            payload = json.loads(result.stdout)
             assert payload["status"] == "unreadable"
             assert "before retrying" in payload["error_message"]
             assert payload["dataset_id"] == str(DATASET_ID)
@@ -2191,7 +2191,7 @@ def test_initial_unreadable_refresh_202_keeps_dataset_id(
     assert "Traceback" not in result.output
     assert "<html>" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
+        payload = json.loads(result.stdout)
         assert payload["dataset_id"] == str(DATASET_ID)
         assert payload["job_id"] is None
         assert payload["run_id"] is None
@@ -2255,7 +2255,7 @@ def test_initial_unreadable_refresh_5xx_reports_unknown_outcome(
     assert "<html>" not in result.output
     assert "Traceback" not in result.output
     if json_mode:
-        payload = json.loads(result.output)
+        payload = json.loads(result.stdout)
         assert payload["dataset_id"] == str(DATASET_ID)
         assert payload["status"] == "unreadable"
         assert payload["stopped_because"] == "unreadable_reply"
