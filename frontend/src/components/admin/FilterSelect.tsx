@@ -42,7 +42,8 @@ export function FilterSelect({ label, value, onChange, options, className, ariaL
             an accessible name (WCAG 4.1.2). When a caller intentionally omits the
             visible label, fall back to the localized `ariaLabel`. */}
         <SelectTrigger
-          className="h-8 w-auto min-w-[140px]"
+          size="sm"
+          className="w-auto min-w-[140px]"
           aria-labelledby={label ? labelId : undefined}
           aria-label={label ? undefined : ariaLabel}
         >

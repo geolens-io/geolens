@@ -448,7 +448,9 @@ describe('DatasetPage editable affordance integration', () => {
       rerender(<DatasetPage />);
     };
     show(new ApiError('Detail unavailable', status));
-    expect(screen.getByText('Detail unavailable')).toBeVisible();
+    expect(
+      screen.getByText(status === 404 ? /you may not have access to it/ : 'Detail unavailable'),
+    ).toBeVisible();
     expect(screen.getByRole('heading', { name: status === 404 ? 'Dataset not found' : 'Failed to load' })).toBeVisible();
     expect(document.title).not.toContain('World Countries');
     expect(screen.queryByRole('tab')).toBeNull();

@@ -9,6 +9,7 @@
     "loading": "Cargando conjunto de datos...",
     "errorTitle": "Conjunto de datos no encontrado",
     "errorMessage": "No se pudo cargar el conjunto de datos solicitado.",
+    "notFoundMessage": "Es posible que se haya eliminado o que no tenga acceso a él.",
     "backToSearch": "Volver a la búsqueda",
     "mapPreview": "Vista previa del mapa",
     "export": "Exportar",
@@ -728,6 +729,17 @@
     "remove": "Eliminar palabra clave {{keyword}}"
   },
   "attributeMetadata": {
+    "roles": {
+      "identifier": "Identificador",
+      "measure": "Medida",
+      "categorical": "Categórico",
+      "temporal": "Temporal",
+      "geometry": "Geometría",
+      "category": "Categoría",
+      "label": "Etiqueta",
+      "foreign_key": "Clave externa",
+      "other": "Otro"
+    },
     "title": "Metadatos de atributos",
     "fieldName": "Campo",
     "attrTitle": "Título",
@@ -842,9 +854,13 @@
   },
   "relatedDatasets": {
     "title": "Conjuntos de datos relacionados",
-    "featureCount": "{{count}} elementos",
-    "featureCount_one": "{{count}} elemento",
-    "featureCount_other": "{{count}} elementos",
+    "featureCount": "{{count, number}} elementos",
+    "featureCount_one": "{{count, number}} elemento",
+    "featureCount_other": "{{count, number}} elementos",
+    "featureCount_many": "{{count, number}} de elementos",
+    "rowCount_one": "{{count, number}} fila",
+    "rowCount_many": "{{count, number}} de filas",
+    "rowCount_other": "{{count, number}} filas",
     "bandCount_one": "{{count}} banda",
     "bandCount_other": "{{count}} bandas",
     "similarDatasets": "Conjuntos de datos similares",

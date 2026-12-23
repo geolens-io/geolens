@@ -53,15 +53,18 @@ export function AppLayout() {
     // Bottom padding reserves the space a floating launcher covers, footer included.
     <div
       className={cn(
-        'flex flex-col pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[var(--floating-dock-inset,0px)]',
+        'group/shell flex flex-col pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[var(--floating-dock-inset,0px)]',
         isMapRoute ? 'h-dvh overflow-hidden' : 'min-h-screen',
       )}
     >
       <SkipToContent />
       {/* Inside the flex shell so h-dvh map routes lose height to the banner
-          instead of overflowing the viewport */}
-      <SiteBanner />
-      <NewVersionBanner />
+          instead of overflowing the viewport. The admin sidebar is fixed and
+          would cover the start of the text, so the banners make room for it. */}
+      <div className="md:group-has-data-[slot=sidebar]/shell:ps-64 md:group-has-[[data-slot=sidebar][data-state=collapsed]]/shell:ps-12">
+        <SiteBanner />
+        <NewVersionBanner />
+      </div>
       <Navbar />
       <main
         id="main-content"

@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { formatDate, formatBytes, formatResolution, formatNodata } from '@/lib/format';
+import { formatDate, formatBytes, formatGsd, formatNumber, formatNodata } from '@/lib/format';
+import { computeRasterGsd } from '@/lib/geo-utils';
 import { resolveProvenanceIdentity } from '@/lib/provenance-attribution';
 import { ChevronDown } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -39,6 +40,8 @@ import { getSourceFormatLabel } from '@/i18n/labels';
 import { cn } from '@/lib/utils';
 import { vrtRasterStatusColors } from '@/lib/status-colors';
 import { recordTypeCapabilities } from '@/lib/record-types';
+
+const PIXEL_SIZE: Intl.NumberFormatOptions = { maximumSignificantDigits: 6 };
 
 /** Compact key-value row for sidebar cards — grid layout matching design */
 // Analysis operations the backend writes; each has a label in the builder's analysis tools.
@@ -222,7 +225,8 @@ export function OverviewTab({
   onSummaryDirtyChange,
   onTabChange,
 }: OverviewTabProps) {
-  const { t } = useTranslation('dataset');
+  const { t, i18n } = useTranslation('dataset');
+  const rasterGsd = computeRasterGsd(dataset.raster?.res_x, dataset.raster?.res_y);
 
   const unknownLabel = t('metadata.provenanceUnknown', { defaultValue: 'Unknown' });
   const restrictedLabel = t('metadata.provenanceRestricted', { defaultValue: 'Restricted user' });
@@ -496,8 +500,16 @@ export function OverviewTab({
                     {t('overview.resolution', { defaultValue: 'Resolution' })}
                   </span>
                   <p className="font-medium font-mono">
-                    {formatResolution(dataset.raster.res_x)} x {formatResolution(dataset.raster.res_y)}
+                    {rasterGsd != null
+                      ? `${formatNumber(dataset.raster.res_x, PIXEL_SIZE)} x ${formatNumber(dataset.raster.res_y, PIXEL_SIZE)}`
+                      : notAvailableLabel}
                   </p>
+                  {/* The payload doesn't name a projected CRS's unit, so only degrees get a ground distance. */}
+                  {rasterGsd != null && dataset.raster.crs_is_geographic && (
+                    <p className="text-xs text-muted-foreground">
+                      {formatGsd(rasterGsd, { isGeographic: true }, i18n.language)}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <span className="text-muted-foreground">
@@ -539,7 +551,7 @@ export function OverviewTab({
                   </span>
                   <p className="font-medium">
                     {dataset.raster.width != null && dataset.raster.height != null
-                      ? `${dataset.raster.width} x ${dataset.raster.height} px`
+                      ? `${formatNumber(dataset.raster.width)} x ${formatNumber(dataset.raster.height)} px`
                       : notAvailableLabel}
                   </p>
                 </div>
@@ -573,7 +585,7 @@ export function OverviewTab({
                           {dataset.raster.bands.map((band, i) => (
                             <TableRow key={i}>
                               <TableCell>{band.index || i + 1}</TableCell>
-                              <TableCell>{band.dtype}</TableCell>
+                              <TableCell>{band.dtype || t('common:notSpecified')}</TableCell>
                               <TableCell title={band.nodata != null ? String(band.nodata) : undefined}>{formatNodata(band.nodata)}</TableCell>
                               <TableCell>{band.color_interp && band.color_interp !== 'undefined' ? band.color_interp : t('common:notSpecified', { defaultValue: 'Not specified' })}</TableCell>
                             </TableRow>

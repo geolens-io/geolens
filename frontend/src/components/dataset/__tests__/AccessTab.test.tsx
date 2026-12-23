@@ -225,6 +225,35 @@ describe('AccessTab', () => {
     expect(screen.getByText('https://tiles.example.com/{z}/{x}/{y}.png')).toBeInTheDocument();
   });
 
+  it.each([
+    ['raster_dataset', true, true],
+    ['raster_dataset', false, false],
+    ['vrt_dataset', true, false],
+  ] as const)('stored file of a %s with connection details %s: COG route shown is %s', (recordType, connected, shown) => {
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          { id: 'file-1', record_id: 'rec-1', distribution_type: 'download', format: 'geotiff', url: 'rasters/ds-1/abc/source' },
+        ],
+        total: 1,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(
+      <AccessTab
+        dataset={makeDataset({
+          record_type: recordType,
+          raster: {
+            connect: connected ? { download_url: null, tile_url: 'https://tiles.example.com/x', s3_uri: null } : null,
+          } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    expect(screen.queryAllByText(/\/datasets\/ds-1\/download\/cog$/)).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByText(/rasters\/ds-1/)).not.toBeInTheDocument();
+  });
+
   it('explains every level of the visibility ladder, restricted included', () => {
     render(<AccessTab dataset={makeDataset({ visibility: 'restricted' })} canEdit />);
     expect(screen.getByText(/Private = .* Restricted = .* Internal = .* Public = /)).toBeInTheDocument();

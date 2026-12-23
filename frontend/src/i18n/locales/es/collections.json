@@ -34,10 +34,11 @@
   "card": {
     "datasetCount_one": "{{count}} conjunto de datos",
     "datasetCount_other": "{{count}} conjuntos de datos",
-    "created": "Creado {{date}}",
+    "updated": "Actualizada {{date}}",
     "temporalPresent": "presente",
     "emptyBadge": "Vacía",
-    "emptyHint": "Esta colección aún no tiene conjuntos de datos."
+    "emptyHint": "Esta colección aún no tiene conjuntos de datos.",
+    "noOpenable": "No hay conjuntos de datos que pueda abrir"
   },
   "createDialog": {
     "title": "Crear colección",
@@ -72,8 +73,9 @@
     "emptyDescription": "Los conjuntos de datos agregados a esta colección aparecerán aquí.",
     "filterPlaceholder": "Filtrar conjuntos de datos por nombre...",
     "noMatch": "Ningún conjunto de datos coincide con \"{{filter}}\"",
-    "featureCount_one": "{{count}} entidad",
-    "featureCount_other": "{{count}} entidades",
+    "featureCount_one": "{{count, number}} entidad",
+    "featureCount_many": "{{count, number}} de entidades",
+    "featureCount_other": "{{count, number}} entidades",
     "removeNamed": "Eliminar {{name}} de la colección"
   },
   "membership": {

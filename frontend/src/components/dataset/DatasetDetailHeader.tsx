@@ -140,7 +140,7 @@ export function DatasetDetailHeader({
             )}
           </h1>
           {statsLine && (
-            <div className="flex items-center gap-1.5 text-sm text-muted-foreground flex-wrap">
+            <div className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground flex-wrap">
               {statsLine}
             </div>
           )}

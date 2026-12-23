@@ -431,7 +431,7 @@
     "moreColumns_other": "+{{count}} weitere Spalten",
     "noSampleData": "Keine Beispieldaten verfügbar",
     "geometryDetected": "Geometriespalten erkannt",
-    "nonSpatial": "Nicht-raeumliche Tabelle"
+    "nonSpatial": "Nicht-räumliche Tabelle"
   },
   "metadata": {
     "title": "Importeinstellungen",
@@ -460,11 +460,11 @@
     "geometryColumns": "Geometriespalten",
     "geometryMode": "Modus",
     "autoDetected": "Automatisch erkannt",
-    "manualOverride": "Manuelle Ueberschreibung",
-    "nonSpatial": "Als nicht-raeumlich importieren",
+    "manualOverride": "Manuelle Überschreibung",
+    "nonSpatial": "Als nicht-räumlich importieren",
     "embeddedGeometry": "Verwende eingebettete Geometrie",
     "embeddedGeometryHelp": "Diese Quelle enthält bereits native Geometrie, daher übernimmt GeoLens sie beim Import.",
-    "xColumn": "X (Laengengrad)",
+    "xColumn": "X (Längengrad)",
     "yColumn": "Y (Breitengrad)",
     "wktColumn": "WKT-Spalte",
     "latLng": "Lat/Lng",
@@ -661,7 +661,7 @@
   },
   "rail": {
     "stageTitle": "Dateien bereitstellen",
-    "stageDesc": "Dateien ablegen oder auswählen. Noch kein Commit; Sie können beliebige vor der Erkennung entfernen.",
+    "stageDesc": "Dateien ablegen oder auswählen. Noch nichts übernommen; Sie können beliebige vor der Erkennung entfernen.",
     "reviewTitle": "Erkennung prüfen",
     "reviewDesc": "Geometrietyp, KRS, Schema und Vorschau für jede Datei bestätigen.",
     "importTitle": "Importieren & katalogisieren",
@@ -675,7 +675,7 @@
     "tableLabel": "Tabellarisch",
     "tableDesc": "als verbindbare Tabelle aufgenommen. Optional Geometriespalten beim Import angeben.",
     "tip": "Tipp",
-    "tipText": "Mehrere Dateien gleichzeitig ablegen, um einen Stapel zu erstellen. Jede Datei wird ein eigener Datensatz; Sie können Metadaten vor dem Commit prüfen und anpassen.",
+    "tipText": "Mehrere Dateien gleichzeitig ablegen, um einen Stapel zu erstellen. Jede Datei wird ein eigener Datensatz; Sie können Metadaten vor der Übernahme prüfen und anpassen.",
     "registerHint": "Bestehende Infrastruktur registrieren",
     "stacHint": "Import aus STAC",
     "serviceHint": "Remote-Services verbinden",

@@ -58,7 +58,11 @@ describe('DatasetPage load failures', () => {
 
     render(<DatasetPage />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Dataset not found');
+    expect(screen.getByRole('heading', { level: 1, name: 'Dataset not found' })).toBeInTheDocument();
+    expect(screen.getAllByText('Dataset not found')).toHaveLength(1);
+    expect(
+      screen.getByText('It may have been deleted, or you may not have access to it.'),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /retry|try again/i })).not.toBeInTheDocument();
     expect(useValidation).toHaveBeenLastCalledWith(undefined);
     expect(useDatasetJobStatus).toHaveBeenLastCalledWith(null);

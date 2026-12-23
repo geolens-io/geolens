@@ -193,6 +193,20 @@ describe('DatasetWriteKeys', () => {
     await waitFor(() => expect(mockRevoke).toHaveBeenCalledWith('ds-1', 'key-1'));
   });
 
+  it('says "Last used" only for a key that was used', async () => {
+    mockList.mockResolvedValue([
+      makeKey(),
+      makeKey({ id: 'key-2', name: 'Nightly sync', last_used_at: new Date().toISOString() }),
+    ]);
+    render(<DatasetWriteKeys datasetId="ds-1" canCreate />);
+
+    const used = (await screen.findByText('Nightly sync')).closest('li') as HTMLElement;
+    expect(used).toHaveTextContent(/Last used/);
+    const unused = screen.getByText('Survey webhook').closest('li') as HTMLElement;
+    expect(unused).toHaveTextContent(/Never used/);
+    expect(unused).not.toHaveTextContent(/Last used/);
+  });
+
   it('names the creator of a key someone else made', async () => {
     mockList.mockResolvedValue([
       makeKey(),

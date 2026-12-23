@@ -561,7 +561,7 @@ export function AttributeMetadataTable({ datasetId, canEdit, active = true, onDi
                   {attr.field_name}
                   {attr.semantic_role && (
                     <Badge variant="outline" className="text-2xs px-1 py-0">
-                      {attr.semantic_role}
+                      {t(`attributeMetadata.roles.${attr.semantic_role}`, { defaultValue: attr.semantic_role })}
                     </Badge>
                   )}
                 </div>

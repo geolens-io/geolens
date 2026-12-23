@@ -3,6 +3,7 @@ import { Menu } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { useScrollFade } from '@/hooks/use-scroll-fade';
 import { cn } from '@/lib/utils';
 import type { StoryChapter } from '@/types/api';
 import { chapterTitle } from './StoryChapterBody';
@@ -27,27 +28,7 @@ export function StoryNavBar({ title, chapters, active, onSelect, collapsed }: St
   }, [active, collapsed]);
 
   const [listEl, setListEl] = useState<HTMLOListElement | null>(null);
-  const [fade, setFade] = useState({ start: false, end: false });
-  // The fade only marks a side that has tabs hidden past it.
-  useEffect(() => {
-    if (!listEl || collapsed) return;
-    const update = () => {
-      const max = listEl.scrollWidth - listEl.clientWidth;
-      const offset = Math.abs(listEl.scrollLeft);
-      const next = { start: offset > 1, end: max - offset > 1 };
-      setFade((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
-    };
-    update();
-    listEl.addEventListener('scroll', update, { passive: true });
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    observer?.observe(listEl);
-    // The list keeps its box when a tab grows, as when a font loads; the tabs report that.
-    for (const tab of listEl.children) observer?.observe(tab);
-    return () => {
-      listEl.removeEventListener('scroll', update);
-      observer?.disconnect();
-    };
-  }, [listEl, collapsed, chapters]);
+  const fade = useScrollFade(collapsed ? null : listEl, chapters);
 
   const list = (
     <ol
@@ -56,9 +37,7 @@ export function StoryNavBar({ title, chapters, active, onSelect, collapsed }: St
         collapsed
           ? 'min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4'
           : 'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 scroll-px-8 story-floating-scroll',
-        !collapsed && fade.start && !fade.end && '[mask-image:linear-gradient(to_right,transparent,black_2rem)]',
-        !collapsed && !fade.start && fade.end && '[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]',
-        !collapsed && fade.start && fade.end && '[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]',
+        fade,
       )}
     >
       {chapters.map((chapter, i) => (

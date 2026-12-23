@@ -34,10 +34,11 @@
   "card": {
     "datasetCount_one": "{{count}} 个数据集",
     "datasetCount_other": "{{count}} 个数据集",
-    "created": "创建于 {{date}}",
+    "updated": "更新于 {{date}}",
     "temporalPresent": "至今",
     "emptyBadge": "空",
-    "emptyHint": "该集合还没有数据集。"
+    "emptyHint": "该集合还没有数据集。",
+    "noOpenable": "没有您可以打开的数据集"
   },
   "sort": {
     "label": "排序方式",
@@ -78,8 +79,9 @@
     "emptyDescription": "添加到此集合的数据集将显示在这里。",
     "filterPlaceholder": "按名称筛选数据集...",
     "noMatch": "没有数据集匹配“{{filter}}”",
-    "featureCount_one": "{{count}} 个要素",
-    "featureCount_other": "{{count}} 个要素",
+    "featureCount_one": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
+    "featureCount_other": "{{count, number}} 个要素",
     "removeNamed": "将 {{name}} 从集合中移除"
   },
   "membership": {

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { formatNumber } from '@/lib/format';
 
 interface PaginationProps {
   total: number;
@@ -40,7 +41,7 @@ export function Pagination({ total, offset, limit, onPageChange }: PaginationPro
   return (
     <nav aria-label={t('pagination.label')} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
       <span className="text-sm text-muted-foreground">
-        {t('pagination.showing', { start, end, total })}
+        {t('pagination.showing', { start: formatNumber(start), end: formatNumber(end), total: formatNumber(total) })}
       </span>
 
       <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">

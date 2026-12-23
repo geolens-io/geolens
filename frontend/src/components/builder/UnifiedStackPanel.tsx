@@ -587,7 +587,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
             id={`basemap-group-children-${basemapGroup.id}`}
             data-testid={`basemap-group-children-${basemapGroup.id}`}
             className="ms-7 border-s border-dashed border-[var(--border)] ps-3"
-            role="list"
+            role="group"
             aria-label={t('unifiedStack.basemapSublayers')}
           >
             {basemapGroup.sublayers.map((sub) => (
@@ -665,24 +665,26 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
           (case-insensitive substring) and disables drag to prevent sort_order
           corruption. */}
       {!isEmpty && (
-        <div className="shrink-0 px-3 pb-2 relative" data-testid="layer-search-container">
-          <Search
-            className="absolute start-5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            data-testid="layer-search-input"
-            aria-label={t('unifiedStack.searchAriaLabel', { defaultValue: 'Filter layers by name' })}
-            placeholder={t('unifiedStack.searchPlaceholder', { defaultValue: 'Filter layers…' })}
-            value={layerSearch}
-            onChange={(e) => handleLayerSearchChange(e.target.value)}
-            className={cn(
-              'w-full h-7 rounded-sm border border-[var(--border)] bg-[var(--surface-1,var(--background))]',
-              'ps-7 pe-2 text-xs text-foreground placeholder:text-muted-foreground',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            )}
-          />
+        <div className="shrink-0 px-3 pb-2" data-testid="layer-search-container">
+          <div className="relative">
+            <Search
+              className="absolute start-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              data-testid="layer-search-input"
+              aria-label={t('unifiedStack.searchAriaLabel', { defaultValue: 'Filter layers by name' })}
+              placeholder={t('unifiedStack.searchPlaceholder', { defaultValue: 'Filter layers…' })}
+              value={layerSearch}
+              onChange={(e) => handleLayerSearchChange(e.target.value)}
+              className={cn(
+                'w-full h-7 rounded-sm border border-[var(--border)] bg-[var(--surface-1,var(--background))]',
+                'ps-7 pe-2 text-xs text-foreground placeholder:text-muted-foreground',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              )}
+            />
+          </div>
         </div>
       )}
 
@@ -695,7 +697,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
           for selection state. */}
       <div
         ref={stackPanelRef}
-        className="flex-1 overflow-y-auto"
+        className="relative flex-1 overflow-y-auto"
         aria-label={t('unifiedStack.listboxLabel', { defaultValue: 'Map layers' })}
       >
         {/* The ephemeral preview, pinned at the very top: the overlay paints
@@ -792,7 +794,8 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
                           id={`folder-group-children-${layer.id}`}
                           data-testid={`folder-group-children-${layer.id}`}
                           className="ms-7 border-s border-dashed border-[var(--border)] ps-3"
-                          role="list"
+                          role="group"
+                          aria-label={layer.display_name ?? layer.dataset_name}
                         >
                           {children.map((child) => {
                             // Child visibility under search comes

@@ -151,8 +151,16 @@ export function HistoryPanel({ mapId, limit = 50, className }: HistoryPanelProps
   }
 
   return (
-    <div className={cn('h-full overflow-y-auto px-3.5 py-3', className)}>
-      <ol aria-label={t('history.timelineLabel', { defaultValue: 'Map edit history' })}>
+    <div
+      className={cn(
+        'h-full overflow-y-auto px-3.5 py-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        className,
+      )}
+      role="region"
+      aria-label={t('history.timelineLabel', { defaultValue: 'Map edit history' })}
+      tabIndex={0} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable when it overflows
+    >
+      <ol>
         {events.map((event) => (
           <HistoryEntry key={event.id} event={event} />
         ))}

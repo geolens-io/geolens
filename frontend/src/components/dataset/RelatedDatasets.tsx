@@ -45,7 +45,7 @@ export function RelatedDatasets({ datasetId }: RelatedDatasetsProps) {
               <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
                 <RecordTypeBadge recordType={item.record_type ?? 'vector_dataset'} />
                 {item.feature_count != null && (
-                  <span>{t('relatedDatasets.featureCount', { count: item.feature_count, defaultValue: '{{count}} features' })}</span>
+                  <span>{t(item.record_type === 'table' ? 'relatedDatasets.rowCount' : 'relatedDatasets.featureCount', { count: item.feature_count })}</span>
                 )}
                 {item.band_count != null && !item.feature_count && (
                   <span>{t('relatedDatasets.bandCount', { count: item.band_count })}</span>

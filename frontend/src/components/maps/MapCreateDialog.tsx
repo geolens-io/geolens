@@ -32,6 +32,7 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [aiPrompt, setAiPrompt] = useState('');
+  const [tab, setTab] = useState('manual');
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressLabel, setProgressLabel] = useState('');
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
       setName('');
       setDescription('');
       setAiPrompt('');
+      setTab('manual');
       setIsGenerating(false);
       setProgressLabel('');
       setGenerateError(null);
@@ -157,18 +159,22 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="manual">
-          <TabsList className="w-full">
-            <TabsTrigger value="manual">{t('mapCreate.tabManual')}</TabsTrigger>
-            {aiAvailable && (
+        <Tabs value={aiAvailable ? tab : 'manual'} onValueChange={setTab}>
+          {aiAvailable && (
+            <TabsList className="w-full">
+              <TabsTrigger value="manual">{t('mapCreate.tabManual')}</TabsTrigger>
               <TabsTrigger value="ai">
                 <Sparkles className="me-1 size-3.5" />
                 {t('mapCreate.tabAI')}
               </TabsTrigger>
-            )}
-          </TabsList>
+            </TabsList>
+          )}
 
-          <TabsContent value="manual">
+          <TabsContent
+            value="manual"
+            // Without a tab to label it, the form is not a tab panel.
+            {...(!aiAvailable && { role: undefined, 'aria-labelledby': undefined, tabIndex: undefined })}
+          >
             <form onSubmit={handleManualSubmit} className="space-y-4 pt-2">
               <div className="space-y-2">
                 <Label htmlFor="map-name">{t('mapCreate.nameLabel')}</Label>

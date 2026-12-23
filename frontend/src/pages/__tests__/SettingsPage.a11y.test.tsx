@@ -30,7 +30,7 @@ vi.mock('@/i18n/config', () => ({
 // ── mock auth ────────────────────────────────────────────────────────────────
 vi.mock('@/hooks/use-auth', () => ({
   useAuth: () => ({
-    user: { username: 'testuser', roles: ['user'] },
+    user: { username: 'testuser', roles: ['admin'] },
     token: 'tok',
     isAdmin: false,
     isEditor: false,
@@ -61,5 +61,14 @@ describe('GLUX-002: SettingsPage control semantics', () => {
     // Removing the FieldLabel + id binding makes this assertion fail.
     const languageControl = screen.getByLabelText('settings.language.title');
     expect(languageControl).toBeInTheDocument();
+  });
+});
+
+describe('SettingsPage role', () => {
+  it('shows the role label, not the stored role name', () => {
+    render(<SettingsPage />);
+
+    expect(screen.getByText('roles.admin')).toBeInTheDocument();
+    expect(screen.queryByText('admin')).not.toBeInTheDocument();
   });
 });

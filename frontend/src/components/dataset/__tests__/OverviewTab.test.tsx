@@ -191,7 +191,7 @@ describe('OverviewTab Table Name row', () => {
       }),
     );
 
-    expect(screen.getByText('1100 x 100 px')).toBeInTheDocument();
+    expect(screen.getByText('1,100 x 100 px')).toBeInTheDocument();
   });
 
   it('hides the row for a 3D Tiles dataset', () => {
@@ -244,5 +244,36 @@ describe('OverviewTab derived-from row', () => {
   it('adds no row for a dataset that was not derived', () => {
     renderOverview(makeDataset({ derived_from: null } as Partial<DatasetResponse>));
     expect(screen.queryByTestId('dataset-derived-from')).not.toBeInTheDocument();
+  });
+});
+
+describe('OverviewTab raster properties', () => {
+  it('explains a resolution in degrees, separates pixel counts and fills a blank band type', () => {
+    renderOverview(makeDataset({
+      record_type: 'raster_dataset',
+      raster: {
+        res_x: 1 / 60, res_y: 1 / 60, epsg: 4326, crs_is_geographic: true,
+        width: 21600, height: 10800, band_count: 1,
+        bands: [{ index: 1, dtype: '', nodata: null, color_interp: 'gray' }],
+      } as unknown as DatasetResponse['raster'],
+    }));
+
+    expect(screen.getByText('0.0166667 x 0.0166667')).toBeInTheDocument();
+    expect(screen.getByText('60″ (≈1.9 km)')).toBeInTheDocument();
+    expect(screen.getByText('21,600 x 10,800 px')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Not specified' })).toBeInTheDocument();
+  });
+
+  it('shows both axes of a projected resolution as stored, without guessing the unit', () => {
+    renderOverview(makeDataset({
+      record_type: 'raster_dataset',
+      raster: {
+        res_x: 1.5, res_y: 2.25, epsg: 2263, crs_is_geographic: false,
+        width: 100, height: 100, band_count: 1, bands: [],
+      } as unknown as DatasetResponse['raster'],
+    }));
+
+    expect(screen.getByText('1.5 x 2.25')).toBeInTheDocument();
+    expect(screen.queryByText(/≈/)).not.toBeInTheDocument();
   });
 });

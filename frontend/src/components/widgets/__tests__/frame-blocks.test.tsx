@@ -97,6 +97,8 @@ describe('frame block renderer', () => {
     expect(frame).toHaveAttribute('src', URL_ON_MEDIA);
     expect(frame).toHaveAttribute('loading', 'lazy');
     expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-popups');
+    // Otherwise a page that sets no background shows dark text on a dark theme.
+    expect(frame).toHaveClass('bg-white');
     expect(frame).toHaveAttribute('referrerpolicy', 'strict-origin');
     // A frame the browser blocks still leaves the reader a way to the page.
     expect(screen.getByText(/If the frame stays empty, open the original/)).toBeInTheDocument();

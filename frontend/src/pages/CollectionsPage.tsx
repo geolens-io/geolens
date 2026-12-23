@@ -102,10 +102,10 @@ export function CollectionsPage() {
           title={t('title')}
           actions={data || isEditor ? (
             <>
-              {data && !loading ? <Badge variant="secondary">{data.total}</Badge> : undefined}
+              {data && !loading ? <Badge variant="secondary" className="readout">{data.total}</Badge> : undefined}
               {/* Hidden when empty: the empty state provides the primary CTA. */}
               {isEditor && !empty && (
-                <Button onClick={() => setCreateOpen(true)}>
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
                   <Plus className="h-4 w-4 me-1" />
                   {t('newCollection')}
                 </Button>
@@ -130,7 +130,7 @@ export function CollectionsPage() {
             />
           </div>
           <Select value={sortBy} onValueChange={(v) => { pageScrollPending.current = false; setSortBy(v as typeof sortBy); setSkip(0); }}>
-            <SelectTrigger className="w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
+            <SelectTrigger className="w-auto min-w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -228,7 +228,7 @@ export function DatasetWriteKeys({
                       {key.user_id !== currentUserId && (
                         <>{t('writeKeys.createdBy', { name: key.username })} · </>
                       )}
-                      {t('admin:apiKeys.created', { date: formatDate(key.created_at) })} · {t('admin:apiKeys.lastUsed')} {formatLastUsedRelativeTime(key.last_used_at, t)}
+                      {t('admin:apiKeys.created', { date: formatDate(key.created_at) })} · {key.last_used_at && `${t('admin:apiKeys.lastUsed')} `}{formatLastUsedRelativeTime(key.last_used_at, t)}
                     </div>
                   </div>
                   <Button

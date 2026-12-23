@@ -457,3 +457,24 @@ describe('API key expiry', () => {
     expect(screen.queryByText('admin:apiKeys.active')).not.toBeInTheDocument();
   });
 });
+
+describe('MyApiKeySection last use', () => {
+  beforeEach(() => {
+    vi.mocked(useCreateMyApiKey).mockReturnValue(
+      defaultCreateMutation as unknown as ReturnType<typeof useCreateMyApiKey>,
+    );
+    vi.mocked(useRevokeMyApiKey).mockReturnValue(
+      defaultRevokeMutation as unknown as ReturnType<typeof useRevokeMyApiKey>,
+    );
+  });
+
+  it('drops the "Last used" prefix from a key that was never used', () => {
+    vi.mocked(useMyApiKeys).mockReturnValue({
+      data: [makeKey({ last_used_at: null })],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useMyApiKeys>);
+    render(<MyApiKeySection />);
+
+    expect(screen.getByText(/admin:apiKeys\.neverUsed/)).not.toHaveTextContent('admin:apiKeys.lastUsed');
+  });
+});

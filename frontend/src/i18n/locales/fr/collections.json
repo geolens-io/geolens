@@ -34,10 +34,11 @@
   "card": {
     "datasetCount_one": "{{count}} jeu de données",
     "datasetCount_other": "{{count}} jeux de données",
-    "created": "Créé le {{date}}",
+    "updated": "Mise à jour le {{date}}",
     "temporalPresent": "présent",
     "emptyBadge": "Vide",
-    "emptyHint": "Cette collection n'a pas encore de jeux de données."
+    "emptyHint": "Cette collection n'a pas encore de jeux de données.",
+    "noOpenable": "Aucun jeu de données que vous puissiez ouvrir"
   },
   "createDialog": {
     "title": "Créer une collection",
@@ -72,8 +73,9 @@
     "emptyDescription": "Les jeux de données ajoutés à cette collection apparaîtront ici.",
     "filterPlaceholder": "Filtrer les jeux de données par nom...",
     "noMatch": "Aucun jeu de données ne correspond à \"{{filter}}\"",
-    "featureCount_one": "{{count}} entité",
-    "featureCount_other": "{{count}} entités",
+    "featureCount_one": "{{count, number}} entité",
+    "featureCount_many": "{{count, number}} entités",
+    "featureCount_other": "{{count, number}} entités",
     "removeNamed": "Retirer {{name}} de la collection"
   },
   "membership": {

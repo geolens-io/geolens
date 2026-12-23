@@ -141,7 +141,7 @@ export function MapsPage() {
         }
       />
 
-      <Tabs value={mode} onValueChange={handleModeChange}>
+      <Tabs value={mode} onValueChange={handleModeChange} className="gap-4">
         {/* Hug the list: the scroll fade sits at the wrapper's end, which on a
             full-width wrapper is an empty box past the last tab. */}
         <TabsList aria-label={t('stories:list.modeLabel')} wrapperClassName="self-start max-w-full">
@@ -152,9 +152,9 @@ export function MapsPage() {
         <TabsContent value="maps" className="space-y-4">
         {/* Browse toolbar */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-64">
+          <div className="relative min-w-[200px] flex-1">
             <FieldLabel htmlFor="maps-search">{t('maps.searchPlaceholder')}</FieldLabel>
-            <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               id="maps-search"
               placeholder={t('maps.searchPlaceholder')}
@@ -166,7 +166,7 @@ export function MapsPage() {
 
           <Select value={sortBy} onValueChange={handleSortChange}>
             <SelectTrigger
-              className="w-[160px]"
+              className="w-auto min-w-[160px]"
               aria-label={t('maps.sortBy')}
             >
               <SelectValue placeholder={t('maps.sortBy')} />
@@ -181,7 +181,7 @@ export function MapsPage() {
           {user && (
             <Select value={visibility} onValueChange={setVisibility}>
               <SelectTrigger
-                className="w-[140px]"
+                className="w-auto min-w-[140px]"
                 aria-label={t('maps.visibility')}
               >
                 <SelectValue placeholder={t('maps.visibility')} />
@@ -200,12 +200,12 @@ export function MapsPage() {
             type="single"
             value={viewMode}
             onValueChange={handleViewChange}
-            className="ms-auto"
+            className="p-[3px]"
           >
-            <ToggleGroupItem value="list" size="icon" aria-label={t('maps.listView')}>
+            <ToggleGroupItem value="list" size="sm" className="pointer-coarse:min-w-11" aria-label={t('maps.listView')}>
               <LayoutList className="h-4 w-4" />
             </ToggleGroupItem>
-            <ToggleGroupItem value="grid" size="icon" aria-label={t('maps.gridView')}>
+            <ToggleGroupItem value="grid" size="sm" className="pointer-coarse:min-w-11" aria-label={t('maps.gridView')}>
               <LayoutGrid className="h-4 w-4" />
             </ToggleGroupItem>
           </ToggleGroup>

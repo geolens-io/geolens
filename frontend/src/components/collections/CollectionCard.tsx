@@ -4,6 +4,8 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { BBoxPreview } from '@/components/layout/BBoxPreview';
 import { formatDate } from '@/lib/format';
+import { useCanMutate } from '@/hooks/use-can-mutate';
+import { useAuthStore } from '@/stores/auth-store';
 import type { CollectionResponse } from '@/types/api';
 
 interface CollectionCardProps {
@@ -12,7 +14,13 @@ interface CollectionCardProps {
 
 export function CollectionCard({ collection }: CollectionCardProps) {
   const { t } = useTranslation('collections');
-  const isEmpty = collection.dataset_count === 0;
+  const isEditor = useAuthStore((s) => s.isEditor());
+  const canMutate = useCanMutate(collection);
+  const canManage = isEditor && canMutate;
+  const hasNoDatasets = collection.dataset_count === 0;
+  // The count covers only what this viewer may open, so only a manager is told
+  // the collection is empty.
+  const isEmpty = hasNoDatasets && canManage;
   const bbox =
     collection.extent_bbox && collection.extent_bbox.length >= 4
       ? (collection.extent_bbox as [number, number, number, number])
@@ -44,7 +52,7 @@ export function CollectionCard({ collection }: CollectionCardProps) {
         <div className="flex items-start justify-between gap-3">
           <Link
             to={`/collections/${collection.id}`}
-            className="line-clamp-1 text-lg font-semibold text-foreground transition-colors hover:text-primary"
+            className="line-clamp-1 text-base font-semibold text-foreground transition-colors hover:text-primary"
           >
             {collection.name}
           </Link>
@@ -65,16 +73,19 @@ export function CollectionCard({ collection }: CollectionCardProps) {
             {t('card.emptyHint', { defaultValue: 'This collection has no datasets yet.' })}
           </p>
         )}
+        {hasNoDatasets && !canManage && (
+          <p className="mt-1.5 text-sm text-muted-foreground">{t('card.noOpenable')}</p>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="text-xs">
+          <Badge variant="secondary" className="text-xs font-mono tracking-wide">
             {t('card.datasetCount', { count: collection.dataset_count })}
           </Badge>
           {temporal && (
             <span className="text-xs text-muted-foreground">{temporal}</span>
           )}
           <span className="text-xs text-muted-foreground">
-            {t('card.created', { date: formatDate(collection.created_at) })}
+            {t('card.updated', { date: formatDate(collection.updated_at) })}
           </span>
         </div>
       </div>

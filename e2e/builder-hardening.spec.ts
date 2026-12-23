@@ -416,7 +416,7 @@ test.describe('Builder residual-risk hardening', () => {
       await expect(page.getByTestId('builder-save-status')).not.toHaveAttribute('data-save-status', 'failed');
 
       await page.getByRole('button', { name: /history/i }).click();
-      await expect(page.getByRole('list', { name: /map edit history/i })).toContainText(/Updated map settings/i, { timeout: 10_000 });
+      await expect(page.getByRole('region', { name: /map edit history/i })).toContainText(/Updated map settings/i, { timeout: 10_000 });
     } finally {
       await deleteMap(request, mapId);
     }
