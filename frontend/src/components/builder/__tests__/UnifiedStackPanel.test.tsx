@@ -332,8 +332,7 @@ describe('UnifiedStackPanel — basemap group rendering', () => {
     );
 
     // Children container rendered
-    const container = screen.getByTestId('basemap-group-children-basemap-group');
-    expect(container).toBeInTheDocument();
+    expect(screen.getByTestId('basemap-group-children-basemap-group')).toHaveAttribute('role', 'group');
 
     // Sublayer names appear
     expect(screen.getByText('Roads')).toBeInTheDocument();

@@ -41,6 +41,8 @@ import { cn } from '@/lib/utils';
 import { vrtRasterStatusColors } from '@/lib/status-colors';
 import { recordTypeCapabilities } from '@/lib/record-types';
 
+const PIXEL_SIZE: Intl.NumberFormatOptions = { maximumSignificantDigits: 6 };
+
 /** Compact key-value row for sidebar cards — grid layout matching design */
 // Analysis operations the backend writes; each has a label in the builder's analysis tools.
 const OPERATION_LABEL_KEYS: Record<string, string> = {
@@ -499,16 +501,15 @@ export function OverviewTab({
                   </span>
                   <p className="font-medium font-mono">
                     {rasterGsd != null
-                      ? formatGsd(
-                          rasterGsd,
-                          {
-                            isGeographic: dataset.raster.crs_is_geographic,
-                            crs: dataset.raster.epsg != null ? `EPSG:${dataset.raster.epsg}` : null,
-                          },
-                          i18n.language,
-                        )
+                      ? `${formatNumber(dataset.raster.res_x, PIXEL_SIZE)} x ${formatNumber(dataset.raster.res_y, PIXEL_SIZE)}`
                       : notAvailableLabel}
                   </p>
+                  {/* The payload doesn't name a projected CRS's unit, so only degrees get a ground distance. */}
+                  {rasterGsd != null && dataset.raster.crs_is_geographic && (
+                    <p className="text-xs text-muted-foreground">
+                      {formatGsd(rasterGsd, { isGeographic: true }, i18n.language)}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <span className="text-muted-foreground">

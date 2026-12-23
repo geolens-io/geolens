@@ -673,7 +673,7 @@
       "branding": {
         "title": "Image de marque",
         "description": "Contrôlez la visibilité de la marque GeoLens dans l'application",
-        "showBadge": "Afficher le libelle de pied de page \"Powered by GeoLens\""
+        "showBadge": "Afficher le libellé de pied de page \"Powered by GeoLens\""
       }
     },
     "network": {

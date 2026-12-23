@@ -203,9 +203,10 @@ function CopyableUrl({
           resources download through the authenticated fetch flow (needed for
           private/unpublished datasets); an external URL from a manual
           distribution is a plain link instead — it is not ours to attach a
-          bearer token to. A tile-template row (see isFetchable above) gets no download action at all, and neither does
-          one of this instance's own API rows: copy remains the only way to
-          get the value, since a single fetch would not return the dataset. */}
+          bearer token to. A tile-template row (see isFetchable above) gets no
+          download action at all, and neither does one of this instance's own
+          API rows: copy remains the only way to get the value, since a single
+          fetch would not return the dataset. */}
       {isFetchable &&
         !isOwnApiEndpoint &&
         (isSameOriginApiResource ? (

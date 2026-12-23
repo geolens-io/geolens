@@ -431,7 +431,7 @@
     "moreColumns_other": "+{{count}} weitere Spalten",
     "noSampleData": "Keine Beispieldaten verfügbar",
     "geometryDetected": "Geometriespalten erkannt",
-    "nonSpatial": "Nicht-raeumliche Tabelle"
+    "nonSpatial": "Nicht-räumliche Tabelle"
   },
   "metadata": {
     "title": "Importeinstellungen",
@@ -460,11 +460,11 @@
     "geometryColumns": "Geometriespalten",
     "geometryMode": "Modus",
     "autoDetected": "Automatisch erkannt",
-    "manualOverride": "Manuelle Ueberschreibung",
-    "nonSpatial": "Als nicht-raeumlich importieren",
+    "manualOverride": "Manuelle Überschreibung",
+    "nonSpatial": "Als nicht-räumlich importieren",
     "embeddedGeometry": "Verwende eingebettete Geometrie",
     "embeddedGeometryHelp": "Diese Quelle enthält bereits native Geometrie, daher übernimmt GeoLens sie beim Import.",
-    "xColumn": "X (Laengengrad)",
+    "xColumn": "X (Längengrad)",
     "yColumn": "Y (Breitengrad)",
     "wktColumn": "WKT-Spalte",
     "latLng": "Lat/Lng",

@@ -620,7 +620,7 @@ restart and what to do when an upgrade fails partway.
   offers a reload instead of staying incomplete.
 - The map builder no longer scrolls into blank space when a map has a dashboard.
   Tab strips fade only where more tabs are hidden, the API key list keeps a
-  stable order with active keys first, and a missing dataset's page says why it
+  stable order with revoked keys last, and a missing dataset's page says why it
   may not open. Map history and the DuckDB snippet scroll with the keyboard.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
@@ -634,8 +634,8 @@ restart and what to do when an upgrade fails partway.
 - A collection whose datasets you can't open says so instead of claiming that it
   has no datasets yet.
 - German, Spanish, French and Chinese pages translate a column's role, and
-  feature counts use the language's number format. French texts say
-  "téléverser" for uploads and have their accents back.
+  feature counts use the language's number format. French no longer calls an
+  upload a download, and missing accents and umlauts are back.
 
 ### Security
 

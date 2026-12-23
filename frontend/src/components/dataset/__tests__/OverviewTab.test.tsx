@@ -248,7 +248,7 @@ describe('OverviewTab derived-from row', () => {
 });
 
 describe('OverviewTab raster properties', () => {
-  it('gives the resolution a unit, separates pixel counts and fills a blank band type', () => {
+  it('explains a resolution in degrees, separates pixel counts and fills a blank band type', () => {
     renderOverview(makeDataset({
       record_type: 'raster_dataset',
       raster: {
@@ -258,8 +258,22 @@ describe('OverviewTab raster properties', () => {
       } as unknown as DatasetResponse['raster'],
     }));
 
+    expect(screen.getByText('0.0166667 x 0.0166667')).toBeInTheDocument();
     expect(screen.getByText('60″ (≈1.9 km)')).toBeInTheDocument();
     expect(screen.getByText('21,600 x 10,800 px')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'Not specified' })).toBeInTheDocument();
+  });
+
+  it('shows both axes of a projected resolution as stored, without guessing the unit', () => {
+    renderOverview(makeDataset({
+      record_type: 'raster_dataset',
+      raster: {
+        res_x: 1.5, res_y: 2.25, epsg: 2263, crs_is_geographic: false,
+        width: 100, height: 100, band_count: 1, bands: [],
+      } as unknown as DatasetResponse['raster'],
+    }));
+
+    expect(screen.getByText('1.5 x 2.25')).toBeInTheDocument();
+    expect(screen.queryByText(/≈/)).not.toBeInTheDocument();
   });
 });

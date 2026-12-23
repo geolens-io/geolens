@@ -26,6 +26,17 @@ describe('CollectionCard with no countable datasets', () => {
     expect(screen.queryByText('Empty')).not.toBeInTheDocument();
   });
 
+  it('tells an editor who does not own the collection only that there is nothing they can open', () => {
+    useAuthStore.setState({
+      token: 'token',
+      user: { id: 'editor-2', username: 'other', roles: ['editor'] } as never,
+    });
+    render(<CollectionCard collection={collection} />);
+
+    expect(screen.getByText('No datasets you can open')).toBeInTheDocument();
+    expect(screen.queryByText('Empty')).not.toBeInTheDocument();
+  });
+
   it('tells a manager the collection is empty', () => {
     useAuthStore.setState({
       token: 'token',
