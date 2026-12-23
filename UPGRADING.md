@@ -969,7 +969,9 @@ same addresses in `GEOLENS_INSTANCE`. Check scripts and saved logins.
 When the CLI can't read a server reply, some commands now exit 5 instead of
 1 or 4. A script that retries on 4 or 5 should run these commands with
 `--json` and check `status` first: `unreadable` means the work may have
-started. The 1.38.0 changelog lists the exceptions.
+started. `geolens admin users import` has no `status`: check `unconfirmed`,
+which names the user who may already exist. The 1.38.0 changelog lists the
+other exception.
 
 ## PostgreSQL 18.7 in the bundled database
 
