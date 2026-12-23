@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`geolens login --token/--api-key --verify` checks the credential with
 `/auth/me` before storing it, and leaves the existing login alone when the
-check fails. Without `--verify`, login stores the credential and sends no
-request."""
+check fails. Without `--verify`, login stores a well-formed credential and sends
+no request."""
 
 from __future__ import annotations
 
@@ -506,8 +506,9 @@ NOT_ASCII = {"accented": "\u00e9", "no-break-space": "\u00a0", "curly-quote": "\
 @source
 @output_mode
 @pytest.mark.parametrize("character", list(NOT_ASCII.values()), ids=list(NOT_ASCII))
+@pytest.mark.parametrize("verify", [False, True], ids=["offline", "verify"])
 def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
-    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, character
+    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, character, verify
 ):
     _seed_existing_login(mock_keyring)
     before = _stored_state(mock_keyring)
@@ -515,12 +516,19 @@ def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
     ascii_part = secrets.token_urlsafe(24)
     secret = ascii_part[:12] + character + ascii_part[12:]
 
-    result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=from_stdin,
+        json_mode=json_mode,
+        verify=verify,
+    )
 
     assert fake_geolens.seen == [], result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
-    assert f"{option} must contain only ASCII characters" in result.output
+    assert f"{option} must use only ASCII characters" in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, "ASCII")
     assert _stored_state(mock_keyring) == before
@@ -538,6 +546,10 @@ def test_without_verify_the_credential_is_stored_without_any_request(
     runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin, prior_login
 ):
     # A script can set up a profile before the server is reachable.
+    def fail_client(*_args, **_kwargs):
+        pytest.fail("offline login must not build an HTTP client")
+
+    monkeypatch.setattr("geolens_cli.main.make_client", fail_client)
     _prepare_profile(prior_login, mock_keyring)
     fake_geolens.routes[ME] = _unreachable
     secret = secrets.token_urlsafe(24)
@@ -553,26 +565,6 @@ def test_without_verify_the_credential_is_stored_without_any_request(
         _config.config_path().read_text()
         == f'[default]\ninstance = "{GEOLENS_INSTANCE}"\n'
     )
-    monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
-    assert (active.kind, active.value) == (kind, secret)
-
-
-@credential
-@source
-def test_without_verify_a_secret_that_is_not_ascii_is_stored_without_any_request(
-    runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin
-):
-    fake_geolens.routes[ME] = USER
-    ascii_part = secrets.token_urlsafe(24)
-    secret = ascii_part[:12] + NOT_ASCII["accented"] + ascii_part[12:]
-    kind, stored_line = OPTIONS[option]
-
-    result = _login(runner, option, secret, from_stdin=from_stdin, verify=False)
-
-    assert fake_geolens.seen == [], result.output
-    assert result.exit_code == 0, result.output
-    assert stored_line in result.output
     monkeypatch.delenv("GEOLENS_TOKEN")
     active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
     assert (active.kind, active.value) == (kind, secret)
