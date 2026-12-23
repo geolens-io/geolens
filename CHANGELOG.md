@@ -622,6 +622,8 @@ restart and what to do when an upgrade fails partway.
   Tab strips fade only where more tabs are hidden, the API key list keeps a
   stable order with active keys first, and a missing dataset's page says why it
   may not open. Map history and the DuckDB snippet scroll with the keyboard.
+- On admin pages, the sidebar no longer covers the start of the site banner or
+  of the notice that a new version is available.
 
 ### Security
 
