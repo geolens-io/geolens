@@ -936,7 +936,7 @@ def _post(server: Server, request: Request, *, dry_run: bool = False) -> dict[st
                 raise
             message = f"{message.rstrip('.')}. {_MAY_HAVE_STARTED}"
         raise MayHaveStarted(stop.code, message) from None
-    if dry_run and response.status_code == 200:
+    if dry_run and 200 <= response.status_code < 300:
         return _object(response) or {}
     if 200 <= response.status_code < 300:
         started = _object(response)

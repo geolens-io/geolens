@@ -409,6 +409,19 @@ def test_a_misshapen_estimate_starts_nothing(runner, server, estimate):
     assert "Nothing was exported" in result.stderr
 
 
+@pytest.mark.parametrize("status", [200, 201, 202])
+def test_an_unreadable_estimate_does_not_say_an_export_started(runner, server, status):
+    server.fake.routes[f"POST {EXPORTS}"] = httpx.Response(
+        status, text="<html>reply-marker</html>"
+    )
+    result = _run(runner, "pkg", input="y\n")
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert "could not be read. Nothing was exported." in result.stderr
+    assert "may have started" not in result.output
+    assert len(server.fake.seen) == 1
+
+
 @pytest.mark.parametrize(
     "change",
     [

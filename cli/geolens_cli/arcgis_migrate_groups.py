@@ -36,10 +36,12 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
+from ._sdk_helpers import EXIT_SERVER
 from .arcgis_migrate_session import (
     GeoLensError,
     ItemFailed,
     MigrationContext,
+    OutcomeUnknown,
     WriteRaced,
     writable,
 )
@@ -181,24 +183,32 @@ def _taken(groups: Iterable[Any], name: str) -> bool:
 
 
 def _create(geolens: Any, name: str) -> Any | None:
-    """The new group, or None when the name is taken."""
+    """The new group, or None when the name is taken.
+
+    ``OutcomeUnknown`` on any server error: one can follow the commit, and a
+    rerun would then take the name as another group's.
+    """
     from geolens.api.admin import create_group_admin_groups_post as create
     from geolens.models.group_write import GroupWrite
 
+    uncertain = (
+        f'The group "{name[:MAX_NAME]}" may have been created. If GeoLens '
+        "has it and it has no members, delete it before running again, or "
+        "the rerun creates one under another name."
+    )
     try:
         return geolens.call(
             create.sync_detailed,
             body=GroupWrite(name=name[:MAX_NAME]),
             expected=201,
-            uncertain=(
-                f'The group "{name[:MAX_NAME]}" may have been created. If GeoLens '
-                "has it and it has no members, delete it before running again, or "
-                "the rerun creates one under another name."
-            ),
+            uncertain=uncertain,
         )
     except GeoLensError as exc:
         if exc.status == 409:
             return None
+        if exc.status >= 500:
+            message = f"{str(exc).rstrip('.')}. {uncertain}"
+            raise OutcomeUnknown(message, EXIT_SERVER) from None
         raise
 
 

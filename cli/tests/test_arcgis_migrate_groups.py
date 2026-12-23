@@ -404,6 +404,31 @@ def test_a_name_another_group_holds_is_never_joined(runner, tmp_path, team):
     assert api.shares == [(d, [CREATED]) for d in DATASETS]
 
 
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_server_error_on_a_group_create_says_the_group_may_exist(
+    runner, tmp_path, team, committed
+):
+    service = _service(team)
+    api = GroupsApi(team, service, [])
+
+    def fail(seen):
+        if committed:
+            api.create(seen)
+        return (503, _problem(503, "Please retry."))
+
+    team.routes["POST /admin/groups/"] = fail
+    result, payload = _run(runner, _write(tmp_path, members=["agol_bob"]))
+
+    assert result.exit_code == 5, result.output
+    assert payload["status"] == "unreadable"
+    assert payload["error"] == (
+        'HTTP 503: Please retry. The group "Planners" may have been created. If '
+        "GeoLens has it and it has no members, delete it before running again, or "
+        "the rerun creates one under another name."
+    )
+    assert [s.method for s in team.seen if s.method != "GET"] == ["POST"]
+
+
 def test_an_unmapped_group_leaves_the_item_private(runner, tmp_path, team):
     service = _service(team)
     api = GroupsApi(team, service, existing=[])
