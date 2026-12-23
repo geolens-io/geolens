@@ -19,13 +19,15 @@ vi.mock('@/api/maps', async (importOriginal) => {
     publishMap: vi.fn(),
     setMapGroups: vi.fn(),
     checkMapVisibility: vi.fn(),
+    getMapShareToken: vi.fn(),
+    rotateShareToken: vi.fn(),
   };
 });
 
 import { ApiError } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
-import { listMaps, getMapAccess, getMap, deleteMap, createMap, publishMap, setMapGroups, checkMapVisibility } from '@/api/maps';
-import { useMaps, useMapAccess, useMap, useDeleteMap, useCreateMap, usePublishMap, useSetMapGroups, useLayersHiddenFromMapGroups } from '@/hooks/use-maps';
+import { listMaps, getMapAccess, getMap, deleteMap, createMap, publishMap, setMapGroups, checkMapVisibility, getMapShareToken, rotateShareToken } from '@/api/maps';
+import { useMaps, useMapAccess, useMap, useDeleteMap, useCreateMap, usePublishMap, useSetMapGroups, useLayersHiddenFromMapGroups, useMapShareToken, useRotateShareToken } from '@/hooks/use-maps';
 import { queryKeys } from '@/lib/query-keys';
 import type { MapVisibility } from '@/types/api';
 
@@ -457,6 +459,35 @@ describe('map audience cache', () => {
     });
 
     expect(qc.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ visibility: 'private', groups: [] });
+  });
+});
+
+describe('useRotateShareToken', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ['a rotation', () => vi.mocked(rotateShareToken).mockResolvedValueOnce({ token: 'new' } as never)],
+    ['a failure, whose link may be gone', () => vi.mocked(rotateShareToken).mockRejectedValueOnce(new Error('lost'))],
+  ])('reads the share link and embed tokens again after %s', async (_name, answer) => {
+    vi.mocked(getMapShareToken).mockResolvedValue(null);
+    answer();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(queryKeys.maps.embedTokens('map-1'), { tokens: [], total: 0 });
+    const { result } = renderHookWithWrapper(
+      () => ({ link: useMapShareToken('map-1'), rotate: useRotateShareToken() }),
+      { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> },
+    );
+    await waitFor(() => expect(result.current.link.isSuccess).toBe(true));
+
+    await act(async () => {
+      await result.current.rotate.mutateAsync('map-1').catch(() => undefined);
+    });
+
+    expect(rotateShareToken).toHaveBeenCalledWith('map-1');
+    await waitFor(() => expect(getMapShareToken).toHaveBeenCalledTimes(2));
+    expect(qc.getQueryState(queryKeys.maps.embedTokens('map-1'))?.isInvalidated).toBe(true);
+    // The share dialog says what failed, once.
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });
 

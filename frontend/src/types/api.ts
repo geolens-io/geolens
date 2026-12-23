@@ -697,6 +697,7 @@ export type SharedMapResponse = Omit<
 };
 
 export type ShareTokenResponse = components['schemas']['ShareTokenResponse'];
+export type ShareTokenRotatedResponse = components['schemas']['ShareTokenRotatedResponse'];
 
 export type MapAccessResponse = components['schemas']['MapAccessResponse'];
 export type MapStoriesResponse = components['schemas']['MapStoriesResponse'];

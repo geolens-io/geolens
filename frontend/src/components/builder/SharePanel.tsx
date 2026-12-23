@@ -42,9 +42,9 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { usePublishMap, useMapAudienceBusy, useCreateShareToken, useRevokeShareToken, useMapShareToken, useUpdateShareToken, useLayersHiddenFromMapGroups } from '@/hooks/use-maps';
+import { usePublishMap, useMapAudienceBusy, useCreateShareToken, useRevokeShareToken, useRotateShareToken, useMapShareToken, useUpdateShareToken, useLayersHiddenFromMapGroups } from '@/hooks/use-maps';
 import { checkMapVisibility, nonPublicDatasetsFromError } from '@/api/maps';
-import { useCreateEmbedToken, useMapEmbedTokens, useUpdateEmbedToken, useRevokeEmbedToken } from '@/components/builder/hooks/use-embed-tokens';
+import { useCreateEmbedToken, useMapEmbedTokens, useUpdateEmbedToken, useRotateEmbedToken } from '@/components/builder/hooks/use-embed-tokens';
 import { normalizeOrigin, WildcardOriginError } from '@/lib/builder/url-normalize';
 // Reuse the same audience-visibility check as the layer-stack badge.
 import { isLayerHiddenFromMapAudience } from '@/components/builder/map-stack';
@@ -70,12 +70,6 @@ function isDomainLockUnenforceable(err: unknown): err is ApiError {
 /** The active, unexpired embed token in a map's list, if any. */
 function findActiveEmbedToken(tokens: EmbedTokenResponse[] | undefined): EmbedTokenResponse | undefined {
   return tokens?.find((token) => token.is_active && new Date(token.expires_at) > new Date());
-}
-
-/** The domain lock a token minted to replace `token` must carry, or undefined for none. */
-function replacementOrigins(token: EmbedTokenResponse | undefined): string[] | undefined {
-  const origins = token?.allowed_origins;
-  return origins && origins.length > 0 ? [...origins] : undefined;
 }
 
 /**
@@ -781,9 +775,9 @@ function useShareTokens({
 }) {
   const { t } = useTranslation('builder');
   const createShareToken = useCreateShareToken();
-  const revokeShareToken = useRevokeShareToken();
+  const rotateShareToken = useRotateShareToken();
   const createEmbedToken = useCreateEmbedToken();
-  const revokeEmbedToken = useRevokeEmbedToken();
+  const rotateEmbedToken = useRotateEmbedToken();
 
   const [hasNonPublic, setHasNonPublic] = useState(false);
   const [embedTokenRaw, setEmbedTokenRaw] = useState<string | null>(null);
@@ -802,24 +796,6 @@ function useShareTokens({
 
   const embedTokensQuery = useMapEmbedTokens(open && (hasShareToken || probeEmbedTokens) ? mapId : undefined);
   const activeEmbedToken = findActiveEmbedToken(embedTokensQuery.data?.tokens);
-  // The domains of an embed token this panel revoked to replace, kept until a
-  // replacement is minted, so a retry after a failed rotation keeps the lock.
-  // A reload in between loses them.
-  const pendingOriginsRef = useRef<string[] | undefined>(undefined);
-
-  /**
-   * The embed token the server lists now as not revoked, or null when the list
-   * can't be read. No browser-clock expiry check: a fast clock must not hide a
-   * still-valid locked token whose policy a replacement has to keep.
-   */
-  async function readActiveEmbedToken(): Promise<{ token: EmbedTokenResponse | undefined } | null> {
-    try {
-      const { data } = await embedTokensQuery.refetch({ throwOnError: true });
-      return data ? { token: data.tokens.find((token) => token.is_active) } : null;
-    } catch {
-      return null;
-    }
-  }
   const resolvedEmbedTokenId = activeEmbedToken?.id ?? null;
   // Memoized so the array reference only changes when the data does: `?? []`
   // would produce a new [] each render, firing the sync useEffect in
@@ -864,11 +840,10 @@ function useShareTokens({
     }
     try {
       // Allowed origins are managed via the chip input in ShareLinkSettings;
-      // none at creation time unless this replaces a token the panel revoked.
-      const promise = createEmbedToken.mutateAsync({ mapId, allowedOrigins: pendingOriginsRef.current });
+      // none at creation time.
+      const promise = createEmbedToken.mutateAsync({ mapId });
       inflightEmbedCreate.current = promise;
       const tokenResult = await promise;
-      pendingOriginsRef.current = undefined;
       setEmbedTokenRaw(tokenResult.raw_token);
     } catch {
       toast.error(t('share.embedTokenFailed'));
@@ -880,44 +855,28 @@ function useShareTokens({
   async function getLink() {
     if (hasShareToken) {
       const check = await runVisibilityCheck();
-      if (check?.has_non_public || pendingOriginsRef.current) await createEmbed();
+      if (check?.has_non_public) await createEmbed();
       return;
     }
     try {
       const created = await createShareToken.mutateAsync({ mapId });
       setRawShareToken(created.share_url ? created.token : null);
       const check = await runVisibilityCheck();
-      if (check?.has_non_public || pendingOriginsRef.current) await createEmbed();
+      if (check?.has_non_public) await createEmbed();
     } catch {
       toast.error(t('toasts.shareLinkFailed'));
     }
   }
 
   async function regenerateLink() {
-    // Revoking the share link also revokes the embed token. The list is read
-    // again because another tab may have locked it since; without it the
-    // replacement's lock is unknown, and minting it unlocked would make a
-    // domain-locked embed frameable anywhere.
-    const current = await readActiveEmbedToken();
-    if (!current) {
-      toast.error(t('toasts.shareLinkFailed'));
-      return;
-    }
-    // A token still listed is the one being replaced, so its domains as they
-    // are now win, even none. The kept ones apply only when an earlier revoke
-    // already committed and left no token.
-    const allowedOrigins = current.token ? replacementOrigins(current.token) : pendingOriginsRef.current;
-    // Before the DELETE: its response can be lost after the revoke commits.
-    pendingOriginsRef.current = allowedOrigins;
     try {
-      await revokeShareToken.mutateAsync(mapId);
-      setEmbedTokenRaw(null);
-      const created = await createShareToken.mutateAsync({ mapId });
-      setRawShareToken(created.share_url ? created.token : null);
+      const rotated = await rotateShareToken.mutateAsync(mapId);
+      setRawShareToken(rotated.share_url ? rotated.token : null);
+      setEmbedTokenRaw(rotated.embed_token?.raw_token ?? null);
       const check = await runVisibilityCheck();
-      if (check?.has_non_public || allowedOrigins) {
-        const tokenResult = await createEmbedToken.mutateAsync({ mapId, allowedOrigins });
-        pendingOriginsRef.current = undefined;
+      if (check?.has_non_public && !rotated.embed_token) {
+        // Not createEmbed: it would skip on a token listed before the rotation.
+        const tokenResult = await createEmbedToken.mutateAsync({ mapId });
         setEmbedTokenRaw(tokenResult.raw_token);
       }
       toast.success(t('toasts.shareLinkCreated', { defaultValue: 'Share link created' }));
@@ -926,13 +885,10 @@ function useShareTokens({
     }
   }
 
-  // A revoke or a reset ends sharing and the domain lock with it, so a later
-  // Generate starts unlocked as it would without a failed rotation before.
   function onRevoked() {
     setRawShareToken(null);
     setEmbedTokenRaw(null);
     setHasNonPublic(false);
-    pendingOriginsRef.current = undefined;
   }
 
   /** Clear all locally-held token state — used when a map leaves public visibility. */
@@ -940,29 +896,13 @@ function useShareTokens({
     setHasNonPublic(false);
     setEmbedTokenRaw(null);
     setRawShareToken(null);
-    pendingOriginsRef.current = undefined;
   }
 
   // Regenerate embed token when the raw value was lost.
   async function regenerateEmbed() {
     if (!activeEmbedToken) return;
-    // Read again: another tab may have changed the token's domains since.
-    const current = await readActiveEmbedToken();
-    // No active token left (another tab revoked it) means no domains to copy,
-    // and minting one without them would drop the lock.
-    if (!current?.token) {
-      toast.error(t('share.embedTokenFailed'));
-      return;
-    }
-    // The token's domains as they are now, even none, not ones kept from an
-    // earlier attempt that never revoked it.
-    const allowedOrigins = replacementOrigins(current.token);
-    // Before the DELETE: its response can be lost after the revoke commits.
-    pendingOriginsRef.current = allowedOrigins;
     try {
-      await revokeEmbedToken.mutateAsync({ mapId, tokenId: current.token.id });
-      const tokenResult = await createEmbedToken.mutateAsync({ mapId, allowedOrigins });
-      pendingOriginsRef.current = undefined;
+      const tokenResult = await rotateEmbedToken.mutateAsync({ mapId, tokenId: activeEmbedToken.id });
       setEmbedTokenRaw(tokenResult.raw_token);
       toast.success(t('share.embedTokenRegenerated', { defaultValue: 'Embed token regenerated' }));
     } catch {
@@ -990,9 +930,9 @@ function useShareTokens({
     clearSharedState,
     // Mutation objects exposed so the presentation layer can read isPending.
     shareMutation: createShareToken,
-    revokeShareMutation: revokeShareToken,
+    rotateShareMutation: rotateShareToken,
     embedMutation: createEmbedToken,
-    revokeEmbedMutation: revokeEmbedToken,
+    rotateEmbedMutation: rotateEmbedToken,
   };
 }
 
@@ -1119,7 +1059,7 @@ export function ShareDialog({
   const handleRegenerateEmbedToken = tokens.regenerateEmbed;
   const handleRevoked = tokens.onRevoked;
   const createShareToken = tokens.shareMutation;
-  const revokeShareToken = tokens.revokeShareMutation;
+  const rotateShareToken = tokens.rotateShareMutation;
   // The embed snippet splits from the share link here, on what a wrong origin
   // COSTS. An unrestricted embed degrades: from a non-canonical but real origin
   // it still loads and draws. A DOMAIN-LOCKED one does not: the shell's own API
@@ -1144,7 +1084,7 @@ export function ShareDialog({
   const lockedPreviewBlockedByOrigin = isDomainLocked && trustedAppBaseUrl !== null;
 
   const createEmbedToken = tokens.embedMutation;
-  const revokeEmbedToken = tokens.revokeEmbedMutation;
+  const rotateEmbedToken = tokens.rotateEmbedMutation;
 
   const isPublic = visibility === 'public';
   const canUseAdvancedSharing = isEnterprise;
@@ -1692,9 +1632,9 @@ export function ShareDialog({
                           size="sm"
                           className="h-7 text-xs"
                           onClick={handleRegenerateShareLink}
-                          disabled={revokeShareToken.isPending || createShareToken.isPending}
+                          disabled={rotateShareToken.isPending || createShareToken.isPending}
                         >
-                          {(revokeShareToken.isPending || createShareToken.isPending) ? (
+                          {(rotateShareToken.isPending || createShareToken.isPending) ? (
                             <Loader2 className="h-3 w-3 animate-spin me-1.5" />
                           ) : (
                             <RotateCcw className="h-3 w-3 me-1.5" />
@@ -1834,9 +1774,9 @@ export function ShareDialog({
                           size="sm"
                           className="h-7 text-xs"
                           onClick={handleRegenerateEmbedToken}
-                          disabled={revokeEmbedToken.isPending || createEmbedToken.isPending}
+                          disabled={rotateEmbedToken.isPending || createEmbedToken.isPending}
                         >
-                          {(revokeEmbedToken.isPending || createEmbedToken.isPending) ? (
+                          {(rotateEmbedToken.isPending || createEmbedToken.isPending) ? (
                             <Loader2 className="h-3 w-3 animate-spin me-1.5" />
                           ) : (
                             <RotateCcw className="h-3 w-3 me-1.5" />

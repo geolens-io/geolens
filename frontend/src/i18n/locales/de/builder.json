@@ -659,7 +659,7 @@
     "revokeShareLink": "Freigabelink widerrufen",
     "restrictToDomains": "Auf Domains beschränken",
     "visibilityLabel": "Kartensichtbarkeit: {{status}}",
-    "embedTokenFailed": "Fehler beim Erstellen des Embed-Tokens. Domainbeschränkung wird möglicherweise nicht angewendet.",
+    "embedTokenFailed": "Fehler beim Erstellen des Embed-Tokens.",
     "openShareLink": "In neuem Tab öffnen",
     "summaryExpires": "Läuft ab",
     "summaryNever": "Nie",

@@ -40,12 +40,13 @@ export async function updateEmbedTokenOrigins(
   );
 }
 
-export async function revokeEmbedToken(
+/** Replaces an active token with one that keeps its name and allowed origins. */
+export async function rotateEmbedToken(
   mapId: string,
   tokenId: string,
-): Promise<EmbedTokenResponse> {
-  return apiFetch<EmbedTokenResponse>(
-    `/maps/${encodeURIComponent(mapId)}/embed-tokens/${encodeURIComponent(tokenId)}/`,
-    { method: 'DELETE' },
+): Promise<EmbedTokenCreatedResponse> {
+  return apiFetch<EmbedTokenCreatedResponse>(
+    `/maps/${encodeURIComponent(mapId)}/embed-tokens/${encodeURIComponent(tokenId)}/rotate/`,
+    { method: 'POST' },
   );
 }

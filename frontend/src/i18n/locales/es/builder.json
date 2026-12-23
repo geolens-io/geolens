@@ -659,7 +659,7 @@
     "revokeShareLink": "Revocar enlace compartido",
     "restrictToDomains": "Restringir a dominios",
     "visibilityLabel": "Visibilidad del mapa: {{status}}",
-    "embedTokenFailed": "Error al crear el token de inserción. Es posible que la restricción de dominio no se aplique.",
+    "embedTokenFailed": "Error al crear el token de inserción.",
     "openShareLink": "Abrir en nueva pestaña",
     "summaryExpires": "Caduca",
     "summaryNever": "Nunca",

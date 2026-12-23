@@ -5,15 +5,15 @@ vi.mock('@/api/embed-tokens', () => ({
   createEmbedToken: vi.fn(),
   listEmbedTokens: vi.fn(),
   updateEmbedTokenOrigins: vi.fn(),
-  revokeEmbedToken: vi.fn(),
+  rotateEmbedToken: vi.fn(),
 }));
 
-import { createEmbedToken, listEmbedTokens, revokeEmbedToken } from '@/api/embed-tokens';
-import { useCreateEmbedToken, useMapEmbedTokens, useRevokeEmbedToken } from '@/components/builder/hooks/use-embed-tokens';
+import { createEmbedToken, listEmbedTokens, rotateEmbedToken } from '@/api/embed-tokens';
+import { useCreateEmbedToken, useMapEmbedTokens, useRotateEmbedToken } from '@/components/builder/hooks/use-embed-tokens';
 
 const mockCreateEmbedToken = vi.mocked(createEmbedToken);
 const mockListEmbedTokens = vi.mocked(listEmbedTokens);
-const mockRevokeEmbedToken = vi.mocked(revokeEmbedToken);
+const mockRotateEmbedToken = vi.mocked(rotateEmbedToken);
 
 describe('useMapEmbedTokens', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -60,24 +60,27 @@ describe('useCreateEmbedToken', () => {
   });
 });
 
-describe('useRevokeEmbedToken', () => {
+describe('useRotateEmbedToken', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('calls revokeEmbedToken on mutate', async () => {
-    mockRevokeEmbedToken.mockResolvedValueOnce({} as never);
+  it('calls rotateEmbedToken on mutate', async () => {
+    const rotated = { id: 't2', raw_token: 'et_new' };
+    mockRotateEmbedToken.mockResolvedValueOnce(rotated as never);
 
-    const { result } = renderHook(() => useRevokeEmbedToken());
+    const { result } = renderHook(() => useRotateEmbedToken());
 
-    await result.current.mutateAsync({ mapId: 'm1', tokenId: 't1' });
-
-    expect(mockRevokeEmbedToken).toHaveBeenCalledWith('m1', 't1');
+    await expect(result.current.mutateAsync({ mapId: 'm1', tokenId: 't1' })).resolves.toEqual(rotated);
+    expect(mockRotateEmbedToken).toHaveBeenCalledWith('m1', 't1');
   });
 
-  it('returns error state on failure', async () => {
-    mockRevokeEmbedToken.mockRejectedValueOnce(new Error('Not found'));
+  it('reads the token list again after a failure, whose token may be gone', async () => {
+    mockListEmbedTokens.mockResolvedValue({ tokens: [], total: 0 });
+    mockRotateEmbedToken.mockRejectedValueOnce(new Error('Not found'));
 
-    const { result } = renderHook(() => useRevokeEmbedToken());
+    const { result } = renderHook(() => ({ list: useMapEmbedTokens('m1'), rotate: useRotateEmbedToken() }));
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
 
-    await expect(result.current.mutateAsync({ mapId: 'm1', tokenId: 'bad' })).rejects.toThrow('Not found');
+    await expect(result.current.rotate.mutateAsync({ mapId: 'm1', tokenId: 'gone' })).rejects.toThrow('Not found');
+    await waitFor(() => expect(mockListEmbedTokens).toHaveBeenCalledTimes(2));
   });
 });
