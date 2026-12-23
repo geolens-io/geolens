@@ -236,6 +236,11 @@ and releases use semantic versioning.
   CSV with `xy=true` adds no coordinate columns when the table has its own
   `longitude` or `latitude`, and negative numbers in a numeric column that the
   metadata missed are written unchanged.
+- The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
+  value that contains a character outside ASCII, naming the input to replace
+  with exit code 2 in text and JSON modes instead of failing with a traceback
+  when a request header is built. Existing stored settings stay in place, and
+  logout still removes the affected profile locally.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - On the Structure tab, tabbing through a field description without changing
