@@ -58,7 +58,8 @@ class ExportSource:
     """What a conversion reads, copied before the session is released.
 
     ``column_info`` holds the table's live columns for a CSV or a filtered
-    export, so stored metadata never decides either, else the stored metadata.
+    ogr2ogr export, so stored metadata never decides either, else the stored
+    metadata.
     """
 
     title: str
