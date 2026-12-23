@@ -67,6 +67,17 @@ function isDomainLockUnenforceable(err: unknown): err is ApiError {
   );
 }
 
+/**
+ * The message of the backend's refusal to rotate an embed token whose creator
+ * can no longer sign in, which names the way out. Already localized by apiFetch.
+ */
+function embedMinterGoneMessage(err: unknown): string | undefined {
+  return err instanceof ApiError &&
+    classifyApiError(err.body, err.status).key === 'errors.embedMinterGone'
+    ? err.message
+    : undefined;
+}
+
 /** The active, unexpired embed token in a map's list, if any. */
 function findActiveEmbedToken(tokens: EmbedTokenResponse[] | undefined): EmbedTokenResponse | undefined {
   return tokens?.find((token) => token.is_active && new Date(token.expires_at) > new Date());
@@ -880,8 +891,8 @@ function useShareTokens({
         setEmbedTokenRaw(tokenResult.raw_token);
       }
       toast.success(t('toasts.shareLinkCreated', { defaultValue: 'Share link created' }));
-    } catch {
-      toast.error(t('toasts.shareLinkFailed'));
+    } catch (err) {
+      toast.error(embedMinterGoneMessage(err) ?? t('toasts.shareLinkFailed'));
     }
   }
 
@@ -905,8 +916,8 @@ function useShareTokens({
       const tokenResult = await rotateEmbedToken.mutateAsync({ mapId, tokenId: activeEmbedToken.id });
       setEmbedTokenRaw(tokenResult.raw_token);
       toast.success(t('share.embedTokenRegenerated', { defaultValue: 'Embed token regenerated' }));
-    } catch {
-      toast.error(t('share.embedTokenFailed'));
+    } catch (err) {
+      toast.error(embedMinterGoneMessage(err) ?? t('share.embedTokenFailed'));
     }
   }
 

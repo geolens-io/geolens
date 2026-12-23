@@ -92,7 +92,8 @@ async def _hold_map_for_mint(db: AsyncSession, map_obj: Any, user: Identity) -> 
     # Waits out a change to the layers' datasets, so the scope leaves out a
     # dataset deleted meanwhile.
     await lock_layer_datasets(db, map_obj.id)
-    # The token row references its minter's account.
+    # The token row references the caller's account, unless a rotation keeps
+    # another minter, whose row the service takes.
     expect_caller_row(db, user)
     # Read under the lock that sharing with groups and visibility changes also
     # take, so a map going restricted can't gain a token after that revoked its
@@ -337,9 +338,12 @@ async def rotate_embed_token_endpoint(
 ) -> EmbedTokenCreatedResponse:
     """Replace an active embed token with one that keeps its name and allowed origins.
 
-    The new token covers the map's current layers and lasts 30 days. The old
-    one stops working in the same transaction, and a refused rotation leaves it
-    as it was.
+    The new token lasts 30 days. Rotated by the account that created the old
+    one, it covers the map's current layers. Rotated by anyone else, it stays
+    that creator's token and covers no layer the old one didn't, and the
+    rotation answers 409 when that creator can no longer sign in. The old one
+    stops working in the same transaction, and a refused rotation leaves it as
+    it was.
     """
     map_obj = await get_map(db, map_id)
     if map_obj is None:

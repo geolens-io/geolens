@@ -48,6 +48,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   "This map's dashboard holds widgets this version of GeoLens can't read, so a layer can't move to a dataset that people who can't read its current dataset can read. Remove the layer's widgets in the GeoLens that added them, or keep the layer on its dataset.":
     'errors.dashboardLayerMoveRefused',
   'Another change to this map is in progress. Retry shortly.': 'errors.mapChangeInProgress',
+  'The account that created this embed token can no longer sign in, so a replacement would read nothing. Revoke the token and create a new one.':
+    'errors.embedMinterGone',
   'Share the map with a group before making it restricted.': 'errors.mapRestrictedNeedsGroups',
   'You can share a dataset only with groups you belong to.': 'errors.groupNotJoined',
   'You can share a map only with groups you belong to.': 'errors.groupNotJoined',

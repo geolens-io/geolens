@@ -40,6 +40,7 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.catalog.authorization import datasets_account_can_read
 from app.modules.catalog.write_recheck import (
     Standing,
+    hold_account_row,
     recheck_after_locks,
     system_write,
 )
@@ -454,6 +455,19 @@ class EmbedScopeNotVisibleError(Exception):
     """
 
 
+class EmbedMinterGoneError(Exception):
+    """A rotation would keep a minter whose account is deleted or refused at
+    sign-in, so the replacement would read nothing."""
+
+
+# Keep this wording stable: frontend/src/lib/error-map.ts matches it to show
+# the way out, where an unmapped 409 gets a generic message.
+EMBED_MINTER_GONE = (
+    "The account that created this embed token can no longer sign in, so a "
+    "replacement would read nothing. Revoke the token and create a new one."
+)
+
+
 @contextmanager
 def mint_refusals() -> Iterator[None]:
     """Answer what the block's mint of an embed token or share link raises as
@@ -464,6 +478,10 @@ def mint_refusals() -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(e),
+        )
+    except EmbedMinterGoneError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=EMBED_MINTER_GONE
         )
     # The map's layers reach a dataset this caller can no longer see, so there
     # is no scope they may freeze into an anonymous tile capability. Same 403
@@ -490,18 +508,31 @@ def mint_refusals() -> Iterator[None]:
         )
 
 
-async def _assert_scope_visible_to_minter(
+async def _assert_scope_visible_to_caller(
     db: AsyncSession,
     dataset_ids: tuple[uuid.UUID, ...],
     user_id: uuid.UUID,
     standing: Standing,
 ) -> None:
-    """Refuse a mint whose scope reaches past what the minter can see, on
-    the roles the mint was judged with."""
+    """Refuse a mint whose scope reaches past what its caller ``user_id`` can
+    see, on the roles the mint was judged with."""
     roles = standing.roles if standing.identity is not None else None
     readable = await datasets_account_can_read(db, dataset_ids, user_id, roles=roles)
     if any(dataset_id not in readable for dataset_id in dataset_ids):
         raise EmbedScopeNotVisibleError()
+
+
+async def _refuse_minter_gone(db: AsyncSession, minter_id: uuid.UUID | None) -> None:
+    """Refuse a rotation that keeps a minter who is deleted or whom sign-in
+    would refuse. Call with the minter's account row held, which keeps the
+    account from being deleted before the rotation commits."""
+    from app.modules.auth.models import User
+
+    account = None
+    if minter_id is not None:
+        account = await db.get(User, minter_id, populate_existing=True)
+    if account is None or not account.is_active or account.status != "active":
+        raise EmbedMinterGoneError()
 
 
 async def create_embed_token(
@@ -512,12 +543,20 @@ async def create_embed_token(
     expires_in_days: int = 30,
     name: str | None = None,
     allowed_origins: list[str] | None = None,
+    replacing: EmbedToken | None = None,
 ) -> tuple[EmbedToken, str]:
     """Create an embed token with a frozen dataset scope snapshot.
 
     Revokes any existing active token for the map first (one active token
     per map). Returns (token_record, raw_token); the raw token is only
     available at creation.
+
+    Every read through a token is judged on its minter's access. The minter
+    is the caller ``user_id``, except in a mint for ``replacing``, the map's
+    active token that another account minted: that one keeps ``replacing``'s
+    minter and covers only layers ``replacing`` covered, so it reaches
+    nothing ``replacing`` didn't. Its caller must see its whole scope too,
+    and it raises ``EmbedMinterGoneError`` for a minter who can't sign in.
     """
     if not is_enterprise() and (expires_in_days != 30 or bool(allowed_origins)):
         raise ValueError(ADVANCED_SHARING_ERROR)
@@ -526,6 +565,11 @@ async def create_embed_token(
     # nothing, whether or not its caller rolls back.
     map_scope = await get_map_embed_scope(db, map_id)
     scoped_ids = map_scope.dataset_ids if map_scope else ()
+    minter_id: uuid.UUID | None = user_id
+    if replacing is not None:
+        minter_id = replacing.created_by
+        covered = {str(dataset_id) for dataset_id in replacing.scoped_dataset_ids}
+        scoped_ids = tuple(d for d in scoped_ids if str(d) in covered)
 
     if not scoped_ids:
         raise ValueError("Map has no layers to scope")
@@ -542,14 +586,19 @@ async def create_embed_token(
             .with_for_update()
         )
     ).all()
-    # The minter's account is waited for here, ahead of the generation, so
-    # no other revocation queues behind that wait.
+    # The token row references its minter's account, which is waited for
+    # here, ahead of the generation, so no other revocation queues behind
+    # that wait. The judgement takes the caller's.
+    if minter_id is not None and minter_id != user_id:
+        await hold_account_row(db, minter_id)
     standing = await recheck_after_locks(db)
+    if replacing is not None:
+        await _refuse_minter_gone(db, minter_id)
     if replaced:
         standing = await _judge_holding_generation(db)
-    # The scope's datasets are not held, so the minter's sight of them is
+    # The scope's datasets are not held, so the caller's sight of them is
     # read after the last wait too.
-    await _assert_scope_visible_to_minter(db, scoped_ids, user_id, standing)
+    await _assert_scope_visible_to_caller(db, scoped_ids, user_id, standing)
     revoked_hashes: list[str] = []
     for old_token in replaced:
         old_token.is_active = False
@@ -576,7 +625,7 @@ async def create_embed_token(
         scoped_dataset_ids=dataset_ids,
         allowed_origins=allowed_origins or None,
         expires_at=expires_at,
-        created_by=user_id,
+        created_by=minter_id,
         tenant_id=token_tenant_id,
     )
     db.add(token)
@@ -731,12 +780,20 @@ async def rotate_embed_token(
     """Replace the map's active embed token, or its active ``token_id``, with
     a new one that keeps its name and allowed origins. None if there is none.
 
+    A token ``user_id`` minted is replaced as their own mint would replace
+    it, covering the map's current layers. Another account's keeps its minter
+    and gains no layer (``create_embed_token``), so the replacement reads
+    what the replaced token could. One whose minter is deleted or can't sign
+    in is not replaced: neither token would read anything.
+
     Call holding the map row, which every write to those origins takes, so
     none committed meanwhile is lost. Raises what ``mint_refusals`` answers.
     Does NOT commit: the raw token is only in the returned response, which is
     complete before the caller does.
     """
-    current = await get_active_embed_token(db, token_id, map_id)
+    # Locked, so the replacement keeps what is committed now: a new name or
+    # origin list, and the minter, which deleting an account clears.
+    current = await get_active_embed_token(db, token_id, map_id, lock=True)
     if current is None:
         return None
     await assert_domain_lock_is_enforceable(db, request, current.allowed_origins)
@@ -746,6 +803,7 @@ async def rotate_embed_token(
         user_id,
         name=current.name,
         allowed_origins=current.allowed_origins,
+        replacing=None if current.created_by == user_id else current,
     )
     details = {"map_id": str(map_id)}
     await audit_emit(

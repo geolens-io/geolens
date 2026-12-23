@@ -708,6 +708,13 @@ restart and what to do when an upgrade fails partway.
   URLs can still be a path such as the default `/api`. See
   [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
   (thanks @Nitjsefnie, #4643)
+- Rotating an embed token, or regenerating a share link that has one, no longer
+  gives the new embed token the access of the person who rotated it. Unless its
+  creator rotates it, the new token keeps the old one's creator and covers no
+  layer the old one didn't. When the creator rotates their own token it covers
+  the map's current layers with the creator's access, as a new token from them
+  would. A rotation by someone else answers 409 when the creator's account is
+  deleted or can't sign in: revoke the token and create a new one.
 
 ## [1.37.0] - 2026-12-12
 
