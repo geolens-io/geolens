@@ -34,17 +34,89 @@ async def _count_queries(session, coro_factory):
     return result, counter.count
 
 
+async def _add_dataset_with_assets(session, owner_id, assets: dict[str, int]) -> None:
+    """Insert one raster record + dataset + assets, flushed but not committed."""
+    from app.modules.catalog.datasets.domain.models import Dataset, Record
+    from app.processing.raster.models import DatasetAsset
+
+    record = Record(
+        title=f"quota-{uuid.uuid4().hex[:8]}",
+        record_type="raster_dataset",
+        created_by=owner_id,
+    )
+    session.add(record)
+    await session.flush()
+
+    dataset = Dataset(
+        record_id=record.id,
+        table_name=f"quota_{uuid.uuid4().hex[:12]}",
+    )
+    session.add(dataset)
+    await session.flush()
+
+    session.add_all(
+        DatasetAsset(
+            dataset_id=dataset.id,
+            key=key,
+            href=f"https://example.invalid/{uuid.uuid4()}/{key}",
+            size_bytes=size_bytes,
+        )
+        for key, size_bytes in assets.items()
+    )
+    await session.flush()
+
+
 async def test_bulk_usage_matches_single_user_usage(test_db_session) -> None:
-    """The batched aggregate must agree with the per-user one it replaces."""
+    """Exact totals from real rows, not the aggregate compared with itself.
+
+    The single-user reader delegates to the bulk aggregate, so agreement
+    between the two proves nothing on its own. These rows pin the totals:
+    several counted assets on one dataset (dropping the DISTINCT would
+    count it once per asset), a thumbnail that must not count toward
+    bytes, a collection that must not count as a dataset (dropping the
+    record-type filter would count it), and a second user's dataset that
+    must stay in that user's total only.
+    """
     from app.modules.auth.models import User
+    from app.modules.catalog.datasets.domain.models import Record
 
     user = User(username=f"quota-{uuid.uuid4().hex[:8]}", password_hash="x")
-    test_db_session.add(user)
+    other = User(username=f"quota-{uuid.uuid4().hex[:8]}", password_hash="x")
+    test_db_session.add_all([user, other])
+    await test_db_session.flush()
+
+    await _add_dataset_with_assets(
+        test_db_session,
+        user.id,
+        {
+            "data": 1000,
+            "vrt_overview": 200,
+            "archived_original:original": 300,
+            "retained_cog:attempt": 400,
+            "thumbnail": 9999,
+        },
+    )
+    test_db_session.add(
+        Record(
+            title=f"quota-{uuid.uuid4().hex[:8]}",
+            record_type="collection",
+            created_by=user.id,
+        )
+    )
+    await _add_dataset_with_assets(
+        test_db_session,
+        other.id,
+        {"data": 5000, "thumbnail": 777},
+    )
     await test_db_session.flush()
 
     single = await get_user_quota_usage(test_db_session, user.id)
-    bulk = await get_user_quota_usage_bulk(test_db_session, [user.id])
+    bulk = await get_user_quota_usage_bulk(test_db_session, [user.id, other.id])
 
+    assert bulk[user.id].bytes_used == 1900
+    assert bulk[user.id].dataset_count == 1
+    assert bulk[other.id].bytes_used == 5000
+    assert bulk[other.id].dataset_count == 1
     assert bulk[user.id] == single
 
 

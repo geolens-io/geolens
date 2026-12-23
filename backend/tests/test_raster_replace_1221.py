@@ -3388,11 +3388,9 @@ class TestOwnerlessDatasetsAreExemptAtEverySeam:
     async def test_a_null_identity_reads_as_zero_usage(self, test_db_session) -> None:
         """The mechanism the whole policy rests on, at its source.
 
-        `get_user_quota_usage` filters `records.created_by = :user_id`, and
-        `= NULL` is never true, so a NULL identity matches no rows at all. Every
-        other seam reads its usage through this aggregate, which is why one
-        filter delivers the exemption to all of them without an `is None`
-        branch anywhere.
+        `get_user_quota_usage` returns zero usage for a NULL identity without
+        querying the catalog. Every other per-user seam reads its usage here,
+        so the same ownerless exemption applies throughout.
         """
         from app.modules.quota.service import get_user_quota_usage
 
