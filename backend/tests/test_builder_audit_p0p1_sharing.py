@@ -23,11 +23,13 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from app.core.config import settings
-from app.modules.catalog.maps.models import Map, MapLayer
+from app.modules.audit.models import AuditLog
+from app.modules.catalog.maps.models import Map, MapLayer, MapShareToken
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.schemas import ADVANCED_SHARING_ERROR
 from app.modules.embed_tokens.service import (
@@ -37,7 +39,7 @@ from app.modules.embed_tokens.service import (
 from app.platform.cache import init_cache
 from app.platform.cache.provider import get_cache
 
-from tests.factories import create_dataset, get_user_id
+from tests.factories import create_dataset, create_user, get_user_id
 
 BASEMAP_CONFIG_PAYLOAD = {
     "label_mode": "subtle",
@@ -285,6 +287,236 @@ class TestP001EmbedRevokeWiring:
         assert (
             await validate_embed_token_access(raw, dataset_id, test_db_session) is False
         )
+
+
+# ---------------------------------------------------------------------------
+# Link rotation
+# ---------------------------------------------------------------------------
+
+
+class TestShareLinkRotation:
+    """POST /maps/{id}/share/rotate/ replaces the link and the embed token."""
+
+    async def _shared_map(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        headers: dict,
+        *,
+        created_by: uuid.UUID,
+        expires_in_days: int | None = None,
+    ) -> tuple[uuid.UUID, uuid.UUID, str]:
+        """The ids of a public map with a live link and of its layer's
+        dataset, and the raw link token."""
+        dataset_id, map_obj, _layer = await _public_map_with_layer(
+            session, created_by=created_by
+        )
+        shared = await client.post(
+            f"/maps/{map_obj.id}/share/",
+            json={"expires_in_days": expires_in_days},
+            headers=headers,
+        )
+        assert shared.status_code == 200, shared.text
+        return map_obj.id, dataset_id, shared.json()["token"]
+
+    async def _embed(
+        self, session: AsyncSession, map_id: uuid.UUID, uid: uuid.UUID, **kwargs
+    ) -> tuple[uuid.UUID, str]:
+        token, raw = await create_embed_token(session, map_id, uid, **kwargs)
+        await session.commit()
+        return token.id, raw
+
+    async def _embed_rows(self, session: AsyncSession, map_id: uuid.UUID) -> list:
+        """Each of the map's embed tokens as committed, oldest first."""
+        return (
+            await session.execute(
+                select(EmbedToken.id, EmbedToken.is_active, EmbedToken.allowed_origins)
+                .where(EmbedToken.map_id == map_id)
+                .order_by(EmbedToken.created_at)
+            )
+        ).all()
+
+    async def test_the_link_and_the_embed_token_are_replaced_together(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        clean_tables,
+        enterprise_edition,
+    ):
+        init_cache()
+        uid = await get_user_id(test_db_session, settings.geolens_admin_username)
+        map_id, dataset_id, old_link = await self._shared_map(
+            test_db_session, client, admin_auth_header, created_by=uid
+        )
+        origins = ["https://a.example", "https://b.example"]
+        old_id, old_raw = await self._embed(
+            test_db_session, map_id, uid, name="Partner", allowed_origins=origins
+        )
+
+        resp = await client.post(
+            f"/maps/{map_id}/share/rotate/", headers=admin_auth_header
+        )
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["share_url"] == f"/m/{body['token']}"
+        assert body["is_active"] is True
+        assert (await client.get(f"/maps/shared/{old_link}")).status_code == 404
+        assert (await client.get(f"/maps/shared/{body['token']}")).status_code == 200
+        embed = body["embed_token"]
+        assert (embed["name"], embed["allowed_origins"]) == ("Partner", origins)
+        assert await self._embed_rows(test_db_session, map_id) == [
+            (old_id, False, origins),
+            (uuid.UUID(embed["id"]), True, origins),
+        ]
+        framed = Request(
+            {"type": "http", "headers": [(b"origin", b"https://a.example")]}
+        )
+        assert not await validate_embed_token_access(
+            old_raw, dataset_id, test_db_session, framed
+        )
+        assert await validate_embed_token_access(
+            embed["raw_token"], dataset_id, test_db_session, framed
+        )
+        audited = (
+            await test_db_session.execute(
+                select(AuditLog.action, AuditLog.resource_id).where(
+                    AuditLog.resource_id.in_([map_id, old_id, uuid.UUID(embed["id"])])
+                )
+            )
+        ).all()
+        # Only the first link was made through the API, so its embed token has no row.
+        assert sorted(audited) == sorted(
+            [
+                ("map.share", map_id),
+                ("map.revoke_share", map_id),
+                ("map.share", map_id),
+                ("embed_token.revoke", old_id),
+                ("embed_token.create", uuid.UUID(embed["id"])),
+            ]
+        )
+
+    async def test_an_unexpired_expiry_is_kept_and_a_lapsed_one_cleared(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        clean_tables,
+        community_edition,
+    ):
+        uid = await get_user_id(test_db_session, settings.geolens_admin_username)
+        map_id, _ds, _link = await self._shared_map(
+            test_db_session,
+            client,
+            admin_auth_header,
+            created_by=uid,
+            expires_in_days=7,
+        )
+        stored = select(MapShareToken.expires_at).where(MapShareToken.map_id == map_id)
+        expires_at = await test_db_session.scalar(stored)
+
+        kept = await client.post(
+            f"/maps/{map_id}/share/rotate/", headers=admin_auth_header
+        )
+
+        assert kept.status_code == 200, kept.text
+        assert datetime.fromisoformat(kept.json()["expires_at"]) == expires_at
+        assert kept.json()["embed_token"] is None
+
+        await test_db_session.execute(
+            update(MapShareToken)
+            .where(MapShareToken.map_id == map_id)
+            .values(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+        )
+        await test_db_session.commit()
+        cleared = await client.post(
+            f"/maps/{map_id}/share/rotate/", headers=admin_auth_header
+        )
+
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["expires_at"] is None
+        assert await test_db_session.scalar(stored) is None
+        link = await client.get(f"/maps/shared/{cleared.json()['token']}")
+        assert link.status_code == 200, link.text
+
+    async def test_without_a_live_link_a_lone_embed_token_is_left_alone(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        clean_tables,
+    ):
+        uid = await get_user_id(test_db_session, settings.geolens_admin_username)
+        dataset_id, map_obj, _layer = await _public_map_with_layer(
+            test_db_session, created_by=uid
+        )
+        map_id = map_obj.id
+        token_id, raw = await self._embed(test_db_session, map_id, uid)
+
+        resp = await client.post(
+            f"/maps/{map_id}/share/rotate/", headers=admin_auth_header
+        )
+
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"] == "No active share token found"
+        assert await self._embed_rows(test_db_session, map_id) == [
+            (token_id, True, None)
+        ]
+        assert await validate_embed_token_access(raw, dataset_id, test_db_session)
+
+    async def test_a_map_that_is_not_public_is_refused(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        clean_tables,
+    ):
+        uid = await get_user_id(test_db_session, settings.geolens_admin_username)
+        _ds, map_obj, _layer = await _public_map_with_layer(
+            test_db_session, created_by=uid
+        )
+        map_obj.visibility = "internal"
+        await test_db_session.commit()
+
+        resp = await client.post(
+            f"/maps/{map_obj.id}/share/rotate/", headers=admin_auth_header
+        )
+
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == "Map must be public before sharing"
+
+    async def test_a_refused_embed_token_leaves_the_link_live(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        clean_tables,
+    ):
+        """The owner can no longer read one of the map's layers, so its embed
+        token can't be replaced and the link isn't either."""
+        owner_headers, owner_id = await create_user(client, admin_auth_header, "editor")
+        uid = uuid.UUID(str(owner_id))
+        map_id, dataset_id, link = await self._shared_map(
+            test_db_session, client, owner_headers, created_by=uid
+        )
+        token_id, raw = await self._embed(test_db_session, map_id, uid)
+        admin_id = await get_user_id(test_db_session, settings.geolens_admin_username)
+        hidden = await create_dataset(
+            test_db_session, created_by=admin_id, visibility="private"
+        )
+        test_db_session.add(MapLayer(map_id=map_id, dataset_id=hidden.id, sort_order=1))
+        await test_db_session.commit()
+
+        resp = await client.post(f"/maps/{map_id}/share/rotate/", headers=owner_headers)
+
+        assert resp.status_code == 403, resp.text
+        assert "cannot access" in resp.json()["detail"]["message"]
+        assert (await client.get(f"/maps/shared/{link}")).status_code == 200
+        assert await self._embed_rows(test_db_session, map_id) == [
+            (token_id, True, None)
+        ]
+        assert await validate_embed_token_access(raw, dataset_id, test_db_session)
 
 
 # ---------------------------------------------------------------------------

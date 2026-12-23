@@ -1053,6 +1053,7 @@ from .share_token_request_expires_in_days_type_0 import (
     ShareTokenRequestExpiresInDaysType0,
 )
 from .share_token_response import ShareTokenResponse
+from .share_token_rotated_response import ShareTokenRotatedResponse
 from .shared_layer_response import SharedLayerResponse
 from .shared_layer_response_column_info_type_0_item import (
     SharedLayerResponseColumnInfoType0Item,
@@ -1998,6 +1999,7 @@ __all__ = (
     "ShareTokenRequest",
     "ShareTokenRequestExpiresInDaysType0",
     "ShareTokenResponse",
+    "ShareTokenRotatedResponse",
     "SourceHealthResponse",
     "SourceHealthResponseSourceHealth",
     "SSEActionsEvent",

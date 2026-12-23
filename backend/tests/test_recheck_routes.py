@@ -33,6 +33,7 @@ from app.modules.catalog.maps.models import (
 )
 from app.modules.embed_tokens.models import EmbedToken
 from app.platform.cache import revocation
+from app.platform.write_fence import system_write
 from app.processing.raster.models import RasterAsset, VrtGeneration
 from tests.factories import create_dataset
 from tests.test_dataset_group_grants import _new_group
@@ -119,6 +120,11 @@ ROUTE_CASES: dict[str, Any] = {
         f"/maps/{s['map']}/share/",
         {"expires_in_days": 1},
     ),
+    "rotate_map_share_endpoint": lambda s: (
+        "POST",
+        f"/maps/{s['map']}/share/rotate/",
+        None,
+    ),
     "revoke_map_share_endpoint": lambda s: ("DELETE", f"/maps/{s['map']}/share/", None),
     "create_embed_token_endpoint": lambda s: (
         "POST",
@@ -129,6 +135,11 @@ ROUTE_CASES: dict[str, Any] = {
         "PATCH",
         f"/maps/{s['map']}/embed-tokens/{s['embed_token']}/",
         {"allowed_origins": None},
+    ),
+    "rotate_embed_token_endpoint": lambda s: (
+        "POST",
+        f"/maps/{s['map']}/embed-tokens/{s['embed_token']}/rotate/",
+        None,
     ),
     "revoke_embed_token_endpoint": lambda s: (
         "DELETE",
@@ -318,6 +329,8 @@ _EMBED_WRITES = {
         name: ROUTE_CASES[name]
         for name in (
             "update_embed_token_endpoint",
+            "rotate_embed_token_endpoint",
+            "rotate_map_share_endpoint",
             "revoke_embed_token_endpoint",
             "bulk_revoke",
         )
@@ -402,6 +415,104 @@ async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
         response = await mint
 
     assert response.status_code == 201, response.text
+
+
+async def _active_tokens(map_id: str) -> list:
+    """The id and origins of each active embed token of the map, as committed."""
+    async with db_module.async_session() as session:
+        rows = await session.execute(
+            select(EmbedToken.id, EmbedToken.allowed_origins).where(
+                EmbedToken.map_id == uuid.UUID(map_id),
+                EmbedToken.is_active.is_(True),
+            )
+        )
+        return rows.all()
+
+
+@pytest.mark.usefixtures("enterprise_edition")
+@pytest.mark.parametrize(
+    "route", ["rotate_embed_token_endpoint", "rotate_map_share_endpoint"]
+)
+async def test_a_rotation_keeps_origins_committed_while_it_waits_on_the_map(
+    client: AsyncClient,
+    people: dict,  # noqa: F811
+    stage: dict,
+    route: str,
+) -> None:
+    owner_headers, _ = people["owner"]
+    method, url, body = ROUTE_CASES[route](stage)
+    origins = ["https://added-elsewhere.example"]
+
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            select(Map.id)
+            .where(Map.id == uuid.UUID(stage["map"]))
+            .with_for_update(key_share=True)
+        )
+        with system_write(holder, "a test's stand-in for another tab"):
+            await holder.execute(
+                sa.update(EmbedToken)
+                .where(EmbedToken.id == uuid.UUID(stage["embed_token"]))
+                .values(allowed_origins=origins)
+            )
+        rotation = asyncio.create_task(
+            client.request(method, url, json=body, headers=owner_headers)
+        )
+        try:
+            await _until_blocked(holder, rotation)
+        finally:
+            await holder.commit()
+        response = await rotation
+
+    rotated = await _ok(response)
+    token = rotated.get("embed_token", rotated)
+    assert token["allowed_origins"] == origins
+    assert await _active_tokens(stage["map"]) == [(uuid.UUID(token["id"]), origins)]
+
+
+@pytest.mark.usefixtures("enterprise_edition")
+async def test_two_rotations_of_one_embed_token_leave_one_with_its_origins(
+    client: AsyncClient,
+    people: dict,  # noqa: F811
+    stage: dict,
+) -> None:
+    owner_headers, _ = people["owner"]
+    origins = ["https://allowed.example"]
+    await _ok(
+        await client.patch(
+            f"/maps/{stage['map']}/embed-tokens/{stage['embed_token']}/",
+            json={"allowed_origins": origins},
+            headers=owner_headers,
+        )
+    )
+    method, url, body = ROUTE_CASES["rotate_embed_token_endpoint"](stage)
+
+    async with db_module.async_session() as holder:
+        # Both are admitted and wait here before either replaces the token.
+        await holder.execute(
+            select(Map.id)
+            .where(Map.id == uuid.UUID(stage["map"]))
+            .with_for_update(key_share=True)
+        )
+        rotations = [
+            asyncio.create_task(
+                client.request(method, url, json=body, headers=owner_headers)
+            )
+            for _ in range(2)
+        ]
+        try:
+            await _until_blocked(holder, rotations[0])
+        finally:
+            await holder.commit()
+        responses = await asyncio.gather(*rotations)
+
+    won, lost = sorted(responses, key=lambda response: response.status_code)
+    assert won.status_code == 201, won.text
+    # Past the bound on its wait for the map, the second answers 409 instead.
+    assert lost.status_code in (404, 409), lost.text
+    assert await _active_tokens(stage["map"]) == [
+        (uuid.UUID(won.json()["id"]), origins)
+    ]
 
 
 async def test_the_same_writes_go_through_for_an_admin_who_keeps_the_role(

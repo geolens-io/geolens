@@ -183,6 +183,47 @@ async def test_a_map_shared_with_groups_refuses_every_mint(
         assert refused.json()["detail"] == RESTRICTED_MAP_EMBED_REFUSED
 
 
+@pytest.mark.parametrize(
+    ("audience", "status", "detail"),
+    [
+        ("groups", 409, RESTRICTED_MAP_EMBED_REFUSED),
+        ("public setting", 403, PUBLIC_VISIBILITY_DENIED),
+    ],
+)
+async def test_a_rotation_is_refused_where_a_mint_is_and_leaves_its_token_alone(
+    client: AsyncClient,
+    test_db_session,
+    editor,
+    public_visibility_setting,
+    audience: str,
+    status: int,
+    detail: str,
+):
+    map_id, dataset_id = await _map_with_layer(
+        client, test_db_session, editor["headers"], editor["id"], "private"
+    )
+    minted = await _mint(client, map_id, editor["headers"])
+    assert minted.status_code == 201, minted.text
+    # Written directly: sharing with groups would revoke the token first.
+    if audience == "groups":
+        await _set_visibility(test_db_session, map_id, "restricted")
+    else:
+        await public_visibility_setting.turn(True)
+
+    refused = await client.post(
+        f"/maps/{map_id}/embed-tokens/{minted.json()['id']}/rotate/",
+        headers=editor["headers"],
+    )
+
+    assert (refused.status_code, refused.json()["detail"]) == (status, detail)
+    # Its map open to it again, the token still serves.
+    await _set_visibility(test_db_session, map_id, "private")
+    await public_visibility_setting.turn(False)
+    assert await validate_embed_token_access(
+        minted.json()["raw_token"], dataset_id, test_db_session
+    )
+
+
 async def test_a_token_stops_serving_once_its_map_is_restricted(
     client: AsyncClient, test_db_session, editor
 ):

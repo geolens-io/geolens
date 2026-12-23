@@ -45,9 +45,11 @@ from app.modules.catalog.maps._router_helpers import (
     _build_frame_ancestors,
     _layers_from_tuples,
 )
+from app.modules.catalog.maps.models import MapShareToken
 from app.modules.catalog.maps.schemas import (
     ShareTokenRequest,
     ShareTokenResponse,
+    ShareTokenRotatedResponse,
     SharedMapResponse,
     VisibilityCheckResponse,
 )
@@ -62,6 +64,7 @@ from app.modules.catalog.maps.service import (
     get_map,
     get_map_with_layers,
     get_shared_map,
+    lock_layer_datasets,
     lock_map_layers,
     map_group_layer_gaps,
     revoke_share_token_by_map,
@@ -69,7 +72,11 @@ from app.modules.catalog.maps.service import (
     validate_public_visibility,
 )
 from app.modules.catalog.maps.style_json import build_maplibre_style
-from app.modules.embed_tokens.service import revoke_embed_tokens_by_map
+from app.modules.embed_tokens.service import (
+    mint_refusals,
+    revoke_embed_tokens_by_map,
+    rotate_embed_token,
+)
 from app.platform.cache.scope import public_cache_control
 from app.platform.extensions.reader_theme import current_reader_theme
 from app.platform.request_credential import refuse_publish_key
@@ -354,6 +361,36 @@ async def get_map_share_token_endpoint(
     )
 
 
+async def _shared_link(
+    db: AsyncSession, request: Request, user: Identity, token_obj: MapShareToken
+) -> ShareTokenResponse:
+    """Audit the share and answer with its link. Call before the commit: the
+    raw token exists only in this response, so an app URL lookup that fails
+    afterwards would strand a token nobody can read."""
+    map_id = token_obj.map_id
+    await audit_emit(
+        db,
+        AuditEvent(
+            user_id=user.id,
+            action="map.share",
+            resource_type="map",
+            resource_id=map_id,
+            details={"token_hint": token_obj.token_hint},
+            ip_address=request.client.host if request.client else None,
+        ),
+    )
+    app_url = await get_browser_reachable_app_url(db, request=request)
+    raw_token = getattr(token_obj, "_raw_token", None)
+    return ShareTokenResponse(
+        token=raw_token or token_obj.token_hint,
+        share_url=f"/m/{raw_token}" if raw_token else None,
+        share_url_absolute=_app_link(app_url, f"/m/{raw_token}") if raw_token else None,
+        viewer_url=_app_link(app_url, f"/maps/{map_id}"),
+        expires_at=token_obj.expires_at,
+        is_active=token_obj.is_active,
+    )
+
+
 @router.post(
     "/{map_id}/share/",
     response_model=ShareTokenResponse,
@@ -394,30 +431,61 @@ async def share_map_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    response = await _shared_link(db, request, user, token_obj)
+    await db.commit()
+    return response
+
+
+@router.post(
+    "/{map_id}/share/rotate/",
+    response_model=ShareTokenRotatedResponse,
+    summary="Rotate a map share link",
+)
+async def rotate_map_share_endpoint(
+    map_id: uuid.UUID,
+    request: Request,
+    user: Identity = Depends(require_permission("edit_metadata")),
+    db: AsyncSession = Depends(get_db),
+) -> ShareTokenRotatedResponse:
+    """Replace a public map's active share link and, if it has one, its active embed token.
+
+    The link keeps an expiry that hasn't passed and loses one that has. The new
+    embed token keeps the old one's name and allowed origins, covers the map's
+    current layers and lasts 30 days. The old tokens stop working in the same
+    transaction, and a refused rotation leaves both as they were.
+    """
+    map_obj = await get_map(db, map_id)
+    if map_obj is None:
+        raise HTTPException(status_code=404, detail="Map not found")
+    await check_map_ownership(map_obj, user, db)
+    # Every lock comes before the first write, in an embed token mint's order.
+    await lock_map_layers(db, map_id)
+    await lock_layer_datasets(db, map_id)
+    expect_caller_row(db, user)
+    # A visibility change takes the map row too, so this reads the last one.
+    await db.refresh(map_obj, ["visibility"])
+    if map_obj.visibility not in ANONYMOUS_MAP_VISIBILITIES:
+        raise HTTPException(status_code=400, detail="Map must be public before sharing")
+    if await get_active_share_token(db, map_id) is None:
+        raise HTTPException(status_code=404, detail="No active share token found")
+    with mint_refusals():
+        embed_token = await rotate_embed_token(db, request, map_id, user.id)
+        await revoke_share_token_by_map(db, map_id)
+        token_obj = await create_share_token(db, map_id, user.id)
     await audit_emit(
         db,
         AuditEvent(
             user_id=user.id,
-            action="map.share",
+            action="map.revoke_share",
             resource_type="map",
             resource_id=map_id,
-            details={"token_hint": token_obj.token_hint},
+            details={},
             ip_address=request.client.host if request.client else None,
         ),
     )
-    # Resolved before the commit: the raw token exists only in this response, so
-    # a lookup that fails afterwards would strand a token nobody can read.
-    app_url = await get_browser_reachable_app_url(db, request=request)
+    link = await _shared_link(db, request, user, token_obj)
     await db.commit()
-    raw_token = getattr(token_obj, "_raw_token", None)
-    return ShareTokenResponse(
-        token=raw_token or token_obj.token_hint,
-        share_url=f"/m/{raw_token}" if raw_token else None,
-        share_url_absolute=_app_link(app_url, f"/m/{raw_token}") if raw_token else None,
-        viewer_url=_app_link(app_url, f"/maps/{map_id}"),
-        expires_at=token_obj.expires_at,
-        is_active=token_obj.is_active,
-    )
+    return ShareTokenRotatedResponse(**link.model_dump(), embed_token=embed_token)
 
 
 @router.patch(

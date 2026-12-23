@@ -4807,6 +4807,30 @@ export interface paths {
         patch: operations["update_embed_token_endpoint_maps__map_id__embed_tokens__token_id___patch"];
         trace?: never;
     };
+    "/maps/{map_id}/embed-tokens/{token_id}/rotate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate an embed token
+         * @description Replace an active embed token with one that keeps its name and allowed origins.
+         *
+         *     The new token covers the map's current layers and lasts 30 days. The old
+         *     one stops working in the same transaction, and a refused rotation leaves it
+         *     as it was.
+         */
+        post: operations["rotate_embed_token_endpoint_maps__map_id__embed_tokens__token_id__rotate__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/maps/{map_id}/groups/": {
         parameters: {
             query?: never;
@@ -5019,6 +5043,31 @@ export interface paths {
          *     A fixed-day preset is always available. Null clears expiration.
          */
         patch: operations["update_map_share_token_endpoint_maps__map_id__share__patch"];
+        trace?: never;
+    };
+    "/maps/{map_id}/share/rotate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate a map share link
+         * @description Replace a public map's active share link and, if it has one, its active embed token.
+         *
+         *     The link keeps an expiry that hasn't passed and loses one that has. The new
+         *     embed token keeps the old one's name and allowed origins, covers the map's
+         *     current layers and lasts 30 days. The old tokens stop working in the same
+         *     transaction, and a refused rotation leaves both as they were.
+         */
+        post: operations["rotate_map_share_endpoint_maps__map_id__share_rotate__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/maps/{map_id}/stories/": {
@@ -17382,6 +17431,38 @@ export interface components {
              * @default true
              */
             is_active: boolean;
+        };
+        /** ShareTokenRotatedResponse */
+        ShareTokenRotatedResponse: {
+            /**
+             * Token
+             * @description Raw token on create, hint on retrieve
+             */
+            token: string;
+            /**
+             * Share Url
+             * @description Full shareable URL — only returned on create
+             */
+            share_url?: string | null;
+            /**
+             * Share Url Absolute
+             * @description share_url on the public app URL; create only
+             */
+            share_url_absolute?: string | null;
+            /**
+             * Viewer Url
+             * @description The map page on the public app URL
+             */
+            viewer_url?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** @description The new embed token, or null if the map had no active one */
+            embed_token?: components["schemas"]["EmbedTokenCreatedResponse"] | null;
         };
         /** SharedLayerResponse */
         SharedLayerResponse: {
@@ -43702,6 +43783,112 @@ export interface operations {
             };
         };
     };
+    rotate_embed_token_endpoint_maps__map_id__embed_tokens__token_id__rotate__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                map_id: string;
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbedTokenCreatedResponse"];
+                };
+            };
+            /** @description Bad request — invalid payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks write access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict — resource state prevents the operation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     set_map_groups_endpoint_maps__map_id__groups__put: {
         parameters: {
             query?: never;
@@ -44921,6 +45108,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShareTokenResponse"];
+                };
+            };
+            /** @description Bad request — invalid payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks write access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Conflict — resource state prevents the operation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    rotate_map_share_endpoint_maps__map_id__share_rotate__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                map_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareTokenRotatedResponse"];
                 };
             };
             /** @description Bad request — invalid payload */

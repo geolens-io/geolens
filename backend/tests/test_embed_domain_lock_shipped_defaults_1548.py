@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import public_urls
@@ -506,6 +507,47 @@ async def test_an_existing_token_still_gets_the_refusal(
 
     assert resp.status_code == 422, resp.text
     assert "PUBLIC_APP_URL" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("rotated", ["embed token", "share link"])
+async def test_a_refused_rotation_leaves_the_locked_token_and_the_link_live(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session: AsyncSession,
+    public_app_url,
+    enterprise_edition,
+    rotated: str,
+):
+    """A lock minted before the deployment's URL changed can't be reissued."""
+    public_app_url(COMPOSE_DEFAULT_APP_URL)
+    user_id = await get_user_id(test_db_session, "admin")
+    map_obj = await _create_map(test_db_session, created_by=user_id, with_layer=True)
+    token, _raw = await _existing_token(
+        test_db_session,
+        map_id=map_obj.id,
+        created_by=user_id,
+        allowed_origins=[CUSTOMER_ORIGIN],
+    )
+    await test_db_session.commit()
+    shared = await client.post(f"/maps/{map_obj.id}/share/", headers=admin_auth_header)
+    assert shared.status_code == 200, shared.text
+    path = "share" if rotated == "share link" else f"embed-tokens/{token.id}"
+
+    resp = await client.post(
+        f"/maps/{map_obj.id}/{path}/rotate/",
+        headers={**admin_auth_header, "Origin": SELF_HOSTED_ORIGIN},
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert "PUBLIC_APP_URL" in resp.json()["detail"]
+    stored = await test_db_session.execute(
+        select(EmbedToken.id, EmbedToken.is_active, EmbedToken.allowed_origins).where(
+            EmbedToken.map_id == map_obj.id
+        )
+    )
+    assert stored.all() == [(token.id, True, [CUSTOMER_ORIGIN])]
+    link = await client.get(f"/maps/shared/{shared.json()['token']}")
+    assert link.status_code == 200, link.text
 
 
 def test_the_precondition_never_precedes_authorization_or_existence():

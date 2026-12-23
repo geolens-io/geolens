@@ -4,11 +4,14 @@ import json
 import math
 import secrets
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 from urllib.parse import urlparse
 
 import structlog
+from fastapi import HTTPException, status
 from sqlalchemy import event, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +36,7 @@ from app.platform.cache.revocation import (
     hold_revocation_generation,
     is_usable_generation,
 )
+from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.catalog.authorization import datasets_account_can_read
 from app.modules.catalog.write_recheck import (
     Standing,
@@ -42,6 +46,8 @@ from app.modules.catalog.write_recheck import (
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.schemas import (
     ADVANCED_SHARING_ERROR,
+    EmbedTokenCreatedResponse,
+    EmbedTokenResponse,
     _normalize_origin,
 )
 from app.modules.catalog.maps.sharing import (
@@ -448,6 +454,41 @@ class EmbedScopeNotVisibleError(Exception):
     """
 
 
+@contextmanager
+def mint_refusals() -> Iterator[None]:
+    """Answer what the block's mint of an embed token raises as an HTTP refusal."""
+    try:
+        yield
+    except DomainLockNotEnforceableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(e),
+        )
+    # The map's layers reach a dataset this caller can no longer see, so there
+    # is no scope they may freeze into an anonymous tile capability. Same 403
+    # shape as the maps router's sibling refusals, and distinct from the 400
+    # licensing refusal below so a client can tell the two apart.
+    except EmbedScopeNotVisibleError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": (
+                    "Cannot create an embed token: map contains datasets you "
+                    "cannot access"
+                ),
+                # Deliberately empty (shape parity with siblings): naming
+                # the datasets here would disclose ids the caller was never
+                # told about.
+                "datasets": [],
+            },
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+
 async def _assert_scope_visible_to_minter(
     db: AsyncSession,
     dataset_ids: tuple[uuid.UUID, ...],
@@ -652,12 +693,13 @@ async def revoke_embed_tokens_for_dropped_datasets(
 
 async def get_active_embed_token(
     db: AsyncSession,
-    token_id: uuid.UUID,
+    token_id: uuid.UUID | None,
     map_id: uuid.UUID,
     *,
     lock: bool = False,
 ) -> EmbedToken | None:
     """Load the active token a write targets, or None if there is none.
+    Without a ``token_id`` that is the map's one active token.
 
     Shared by the router's initial 404 check and update_embed_token's
     write-time check, so "which token does this PATCH mean" cannot drift
@@ -666,14 +708,68 @@ async def get_active_embed_token(
     ``lock`` the token's row is taken, which a use counter update can hold.
     """
     query = select(EmbedToken).where(
-        EmbedToken.id == token_id,
         EmbedToken.map_id == map_id,
         EmbedToken.is_active.is_(True),
     )
+    if token_id is not None:
+        query = query.where(EmbedToken.id == token_id)
     if lock:
         query = query.with_for_update()
     result = await db.execute(query.execution_options(populate_existing=True))
     return result.scalar_one_or_none()
+
+
+async def rotate_embed_token(
+    db: AsyncSession,
+    request: Request,
+    map_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    token_id: uuid.UUID | None = None,
+) -> EmbedTokenCreatedResponse | None:
+    """Replace the map's active embed token, or its active ``token_id``, with
+    a new one that keeps its name and allowed origins. None if there is none.
+
+    Call holding the map row, which every write to those origins takes, so
+    none committed meanwhile is lost. Raises what ``mint_refusals`` answers.
+    Does NOT commit: the raw token is only in the returned response, which is
+    complete before the caller does.
+    """
+    current = await get_active_embed_token(db, token_id, map_id)
+    if current is None:
+        return None
+    await assert_domain_lock_is_enforceable(db, request, current.allowed_origins)
+    token, raw_token = await create_embed_token(
+        db,
+        map_id,
+        user_id,
+        name=current.name,
+        allowed_origins=current.allowed_origins,
+    )
+    details = {"map_id": str(map_id)}
+    await audit_emit(
+        db,
+        AuditEvent(
+            user_id=user_id,
+            action="embed_token.revoke",
+            resource_type="embed_token",
+            resource_id=current.id,
+            details=details,
+        ),
+    )
+    await audit_emit(
+        db,
+        AuditEvent(
+            user_id=user_id,
+            action="embed_token.create",
+            resource_type="embed_token",
+            resource_id=token.id,
+            details=details,
+        ),
+    )
+    await db.refresh(token)
+    fields = EmbedTokenResponse.model_validate(token).model_dump()
+    return EmbedTokenCreatedResponse(**fields, raw_token=raw_token)
 
 
 async def update_embed_token(

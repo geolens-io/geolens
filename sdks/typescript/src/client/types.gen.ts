@@ -13832,6 +13832,48 @@ export type ShareTokenResponse = {
 };
 
 /**
+ * ShareTokenRotatedResponse
+ */
+export type ShareTokenRotatedResponse = {
+    /**
+     * Token
+     *
+     * Raw token on create, hint on retrieve
+     */
+    token: string;
+    /**
+     * Share Url
+     *
+     * Full shareable URL — only returned on create
+     */
+    share_url?: string | null;
+    /**
+     * Share Url Absolute
+     *
+     * share_url on the public app URL; create only
+     */
+    share_url_absolute?: string | null;
+    /**
+     * Viewer Url
+     *
+     * The map page on the public app URL
+     */
+    viewer_url?: string | null;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Is Active
+     */
+    is_active?: boolean;
+    /**
+     * The new embed token, or null if the map had no active one
+     */
+    embed_token?: EmbedTokenCreatedResponse | null;
+};
+
+/**
  * SharedLayerResponse
  */
 export type SharedLayerResponse = {
@@ -32239,6 +32281,72 @@ export type UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses = 
 
 export type UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponse = UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses[keyof UpdateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdPatchResponses];
 
+export type RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostData = {
+    body?: never;
+    path: {
+        /**
+         * Map Id
+         */
+        map_id: string;
+        /**
+         * Token Id
+         */
+        token_id: string;
+    };
+    query?: never;
+    url: '/maps/{map_id}/embed-tokens/{token_id}/rotate/';
+};
+
+export type RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostErrors = {
+    /**
+     * Bad request — invalid payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks write access
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostError = RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostErrors[keyof RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostErrors];
+
+export type RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostResponses = {
+    /**
+     * Successful Response
+     */
+    201: EmbedTokenCreatedResponse;
+};
+
+export type RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostResponse = RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostResponses[keyof RotateEmbedTokenEndpointMapsMapIdEmbedTokensTokenIdRotatePostResponses];
+
 export type SetMapGroupsEndpointMapsMapIdGroupsPutData = {
     body: MapGroupsUpdate;
     path: {
@@ -33018,6 +33126,68 @@ export type ShareMapEndpointMapsMapIdSharePostResponses = {
 };
 
 export type ShareMapEndpointMapsMapIdSharePostResponse = ShareMapEndpointMapsMapIdSharePostResponses[keyof ShareMapEndpointMapsMapIdSharePostResponses];
+
+export type RotateMapShareEndpointMapsMapIdShareRotatePostData = {
+    body?: never;
+    path: {
+        /**
+         * Map Id
+         */
+        map_id: string;
+    };
+    query?: never;
+    url: '/maps/{map_id}/share/rotate/';
+};
+
+export type RotateMapShareEndpointMapsMapIdShareRotatePostErrors = {
+    /**
+     * Bad request — invalid payload
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks write access
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Conflict — resource state prevents the operation
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type RotateMapShareEndpointMapsMapIdShareRotatePostError = RotateMapShareEndpointMapsMapIdShareRotatePostErrors[keyof RotateMapShareEndpointMapsMapIdShareRotatePostErrors];
+
+export type RotateMapShareEndpointMapsMapIdShareRotatePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ShareTokenRotatedResponse;
+};
+
+export type RotateMapShareEndpointMapsMapIdShareRotatePostResponse = RotateMapShareEndpointMapsMapIdShareRotatePostResponses[keyof RotateMapShareEndpointMapsMapIdShareRotatePostResponses];
 
 export type ListMapStoriesEndpointMapsMapIdStoriesGetData = {
     body?: never;

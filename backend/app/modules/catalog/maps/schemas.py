@@ -35,7 +35,10 @@ from app.modules.catalog.maps.sharing_policy import (
 from app.modules.catalog.maps.visibility_contract import (
     restricted_map_visibility_opted_in,
 )
-from app.modules.embed_tokens.schemas import ADVANCED_SHARING_ERROR
+from app.modules.embed_tokens.schemas import (
+    ADVANCED_SHARING_ERROR,
+    EmbedTokenCreatedResponse,
+)
 from app.platform.extensions.reader_theme import ReaderTheme
 
 LEGACY_BUILDER_PAINT_KEYS = {
@@ -1555,6 +1558,13 @@ class ShareTokenResponse(BaseModel):
     )
     expires_at: datetime | None = None
     is_active: bool = True
+
+
+class ShareTokenRotatedResponse(ShareTokenResponse):
+    embed_token: EmbedTokenCreatedResponse | None = Field(
+        default=None,
+        description="The new embed token, or null if the map had no active one",
+    )
 
 
 class MapAccessResponse(BaseModel):
