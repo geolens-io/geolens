@@ -37,7 +37,8 @@
     "created": "Créé le {{date}}",
     "temporalPresent": "présent",
     "emptyBadge": "Vide",
-    "emptyHint": "Cette collection n'a pas encore de jeux de données."
+    "emptyHint": "Cette collection n'a pas encore de jeux de données.",
+    "noOpenable": "Aucun jeu de données que vous puissiez ouvrir"
   },
   "createDialog": {
     "title": "Créer une collection",

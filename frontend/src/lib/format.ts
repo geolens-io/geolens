@@ -146,14 +146,6 @@ export function formatGsd(
   return `${arc} (≈${formatMetersGsd(gsd * METERS_PER_DEGREE, locale)})`;
 }
 
-/** Format raster resolution: 2 decimals for values >= 0.01, otherwise 6. */
-export function formatResolution(value: number | null | undefined): string {
-  if (value == null) return '—';
-  const abs = Math.abs(value);
-  const digits = abs >= 0.01 ? 2 : 6;
-  return value.toLocaleString(i18n.language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
-
 /** Format nodata values: truncate long floats to exponential notation. */
 export function formatNodata(value: number | string | null | undefined): string {
   if (value == null) return i18n.t('common:none');

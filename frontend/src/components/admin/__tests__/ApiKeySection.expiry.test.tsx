@@ -159,3 +159,12 @@ describe('ApiKeySection expiry', () => {
     expect(name.parentElement).toHaveClass('flex-wrap');
   });
 });
+
+describe('ApiKeySection last use', () => {
+  it('drops the "Last used" prefix from a key that was never used', () => {
+    listing([makeKey()]);
+    render(<ApiKeySection userId="u1" />);
+
+    expect(screen.getByText(/apiKeys\.neverUsed/)).not.toHaveTextContent('apiKeys.lastUsed');
+  });
+});

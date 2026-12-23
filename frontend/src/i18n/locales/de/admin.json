@@ -334,7 +334,7 @@
     "disabled": "Deaktiviert",
     "sendSampleValuesDescription": "Beispielwerte in LLM-Anfragen einbeziehen für bessere Ergebnisse. Für datenschutzsensible Datensätze deaktivieren.",
     "semanticSearch": "Semantische Suche",
-    "semanticSearchDescription": "Vektorbasierte Ahnlichkeitssuche neben der Stichwortsuche aktivieren",
+    "semanticSearchDescription": "Vektorbasierte Ähnlichkeitssuche neben der Stichwortsuche aktivieren",
     "embeddingCoverage": "Embedding-Abdeckung",
     "generateMissing": "Fehlende Embeddings generieren",
     "generating": "Wird generiert...",

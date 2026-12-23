@@ -299,3 +299,14 @@ describe('AttributeMetadataTable timestamp picker', () => {
     expect(mutateAsync).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('AttributeMetadataTable column roles', () => {
+  it('translates a known role and prints an unknown one as stored', () => {
+    depth = { units: null, semantic_role: 'bespoke' };
+    render(<AttributeMetadataTable datasetId="ds-1" canEdit={false} />);
+
+    expect(screen.getByText('Identifier')).toBeInTheDocument();
+    expect(screen.getByText('bespoke')).toBeInTheDocument();
+    expect(screen.queryByText('identifier')).not.toBeInTheDocument();
+  });
+});

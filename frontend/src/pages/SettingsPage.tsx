@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { roleLabel } from '@/components/admin/role-label';
 import { PageShell } from '@/components/layout/PageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -44,7 +45,7 @@ export function SettingsPage() {
                   <p className="font-medium">{user?.username}</p>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="text-sm text-muted-foreground">{t('settings.profile.role')}:</span>
-                    <Badge variant="secondary">{user?.roles?.[0]}</Badge>
+                    <Badge variant="secondary">{user?.roles?.[0] && roleLabel((key) => t(key, { ns: 'admin' }), user.roles[0])}</Badge>
                   </div>
                 </div>
               </div>

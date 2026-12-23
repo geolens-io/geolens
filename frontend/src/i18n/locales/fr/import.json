@@ -2,7 +2,7 @@
   "title": "Importer des données",
   "tabs": {
     "label": "Sources d’importation",
-    "upload": "Télécharger un fichier",
+    "upload": "Téléverser un fichier",
     "url": "URL de fichier",
     "register": "Enregistrer une table",
     "service": "URL de service",
@@ -62,7 +62,7 @@
     "startOver": "Recommencer",
     "duplicateSkipped": "Fichier en double ignoré : {{name}}",
     "importStarted": "Importation lancée",
-    "uploadFailed": "Échec du téléchargement",
+    "uploadFailed": "Échec du téléversement",
     "commitFailed": "Échec du lancement de l'importation",
     "bulkCommitFailed": "Échec de la validation",
     "hintCrs": "Vérifiez que le fichier possède un système de référence de coordonnées (CRS/SRID) valide",
@@ -123,7 +123,7 @@
     },
     "archiveFailed": {
       "title": "Échec de l'archivage du fichier original",
-      "description": "Le jeu de données a été importé avec succès, mais la copie du fichier source original vers le stockage durable a échoué. Le jeu de données reste interrogeable ; retéléchargez-le si vous avez besoin de restaurer le fichier original."
+      "description": "Le jeu de données a été importé avec succès, mais la copie du fichier source original vers le stockage durable a échoué. Le jeu de données reste interrogeable ; téléversez-le à nouveau si vous avez besoin de restaurer le fichier original."
     },
     "temporalParseErrors": {
       "title": "Champs temporels supprimés",
@@ -430,7 +430,7 @@
     "moreColumns_one": "+{{count}} colonne supplémentaire",
     "moreColumns_other": "+{{count}} colonnes supplémentaires",
     "noSampleData": "Aucune donnée d'exemple disponible",
-    "geometryDetected": "Colonnes de geometrie detectees",
+    "geometryDetected": "Colonnes de géométrie détectées",
     "nonSpatial": "Table non spatiale"
   },
   "metadata": {
@@ -457,9 +457,9 @@
     "resamplingHelp": "Méthode pour la génération des aperçus. Auto sélectionne selon le type de données.",
     "nodataLabel": "Valeur NoData",
     "nodataHelp": "Remplacer ou attribuer une valeur NoData pour ce raster.",
-    "geometryColumns": "Colonnes de geometrie",
+    "geometryColumns": "Colonnes de géométrie",
     "geometryMode": "Mode",
-    "autoDetected": "Detection automatique",
+    "autoDetected": "Détection automatique",
     "manualOverride": "Remplacement manuel",
     "nonSpatial": "Importer comme non spatial",
     "embeddedGeometry": "Utilisation de la géométrie intégrée",
@@ -586,8 +586,8 @@
     "noExtent": "aucune ; le volume n'est pas géoréférencé"
   },
   "bulk": {
-    "uploading_one": "Téléchargement de {{count}} fichier...",
-    "uploading_other": "Téléchargement de {{count}} fichiers...",
+    "uploading_one": "Téléversement de {{count}} fichier...",
+    "uploading_other": "Téléversement de {{count}} fichiers...",
     "fileCount_one": "{{count}} fichier prêt pour l'importation",
     "fileCount_other": "{{count}} fichiers prêts pour l'importation",
     "importAllDefaults": "Tout importer avec les paramètres par défaut",
@@ -610,7 +610,7 @@
     "kindVector": "Jeu spatial",
     "kindTable": "Table non spatiale",
     "openDataset": "Ouvrir le jeu de données",
-    "uploadMore": "Télécharger plus",
+    "uploadMore": "Téléverser plus",
     "rasterDatasetsReady": "{{count}} jeux de données raster prêts",
     "createVrtMosaic": "Créer un mosaïque VRT",
     "importAsVrt": "Importer en mosaïque VRT",

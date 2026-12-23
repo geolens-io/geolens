@@ -691,6 +691,17 @@
     }
   },
   "attributeMetadata": {
+    "roles": {
+      "identifier": "标识符",
+      "measure": "度量",
+      "categorical": "分类型",
+      "temporal": "时间",
+      "geometry": "几何",
+      "category": "类别",
+      "label": "标签",
+      "foreign_key": "外键",
+      "other": "其他"
+    },
     "title": "属性元数据",
     "fieldName": "字段",
     "attrTitle": "标题",
@@ -748,9 +759,13 @@
   "relatedDatasets": {
     "title": "相关数据集",
     "similarDatasets": "相似数据集",
-    "featureCount": "{{count}} 个要素",
-    "featureCount_one": "{{count}} 个要素",
-    "featureCount_other": "{{count}} 个要素",
+    "featureCount": "{{count, number}} 个要素",
+    "featureCount_one": "{{count, number}} 个要素",
+    "featureCount_other": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
+    "rowCount_one": "{{count, number}} 行",
+    "rowCount_many": "{{count, number}} 行",
+    "rowCount_other": "{{count, number}} 行",
     "bandCount_one": "{{count}} 个波段",
     "bandCount_other": "{{count}} 个波段",
     "similarityMatch": "匹配度 {{percent}}%"

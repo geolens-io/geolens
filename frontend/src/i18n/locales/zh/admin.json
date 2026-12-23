@@ -391,7 +391,7 @@
     "sectionInference": "推理（LLM）",
     "sectionSemanticSearch": "语义搜索与嵌入",
     "sectionApiKeys": "API 密钥状态",
-    "apiKeysEnvOnlyNote": "API 密钥只能通过环境变量（ANTHROPIC_API_KEY、OPENAI_API_KEY）设置，无法在本页面更改。下方其他所有 AI 设置均支持管理员覆盖。",
+    "apiKeysEnvOnlyNote": "API 密钥只能通过环境变量（ANTHROPIC_API_KEY、OPENAI_API_KEY）设置，无法在本页面更改。其他所有 AI 设置均支持管理员覆盖。",
     "usedForInference": "推理",
     "availableNotSelected": "可用",
     "inference": "推理",

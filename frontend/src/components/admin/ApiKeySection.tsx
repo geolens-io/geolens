@@ -216,7 +216,7 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
                   <ApiKeyScopeBadge scope={key.scope} />
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {t('apiKeys.created', { date: formatDate(key.created_at) })} · {t('apiKeys.lastUsed')} {formatLastUsedRelativeTime(key.last_used_at, t)}
+                  {t('apiKeys.created', { date: formatDate(key.created_at) })} · {key.last_used_at && `${t('apiKeys.lastUsed')} `}{formatLastUsedRelativeTime(key.last_used_at, t)}
                   {key.expires_at && (
                     <>
                       {' · '}

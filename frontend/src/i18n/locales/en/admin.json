@@ -391,7 +391,7 @@
     "sectionInference": "Inference (LLM)",
     "sectionSemanticSearch": "Semantic Search & Embeddings",
     "sectionApiKeys": "API Key Status",
-    "apiKeysEnvOnlyNote": "API keys can only be set via environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY) and cannot be changed from this page. All other AI settings below are admin-overridable.",
+    "apiKeysEnvOnlyNote": "API keys can only be set via environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY) and cannot be changed from this page. All other AI settings are admin-overridable.",
     "usedForInference": "Inference",
     "availableNotSelected": "Available",
     "inference": "Inference",

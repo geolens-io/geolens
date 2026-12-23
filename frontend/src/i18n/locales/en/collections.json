@@ -37,7 +37,8 @@
     "created": "Created {{date}}",
     "temporalPresent": "present",
     "emptyBadge": "Empty",
-    "emptyHint": "This collection has no datasets yet."
+    "emptyHint": "This collection has no datasets yet.",
+    "noOpenable": "No datasets you can open"
   },
   "sort": {
     "label": "Sort by",
