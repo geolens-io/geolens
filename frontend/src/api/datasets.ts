@@ -251,7 +251,8 @@ export async function downloadCog(id: string): Promise<void> {
   const downloadToken = await mintDownloadToken(id);
   const url = new URL(`${API_BASE}/datasets/${encodeURIComponent(id)}/download/cog`, window.location.origin);
   url.searchParams.set('token', downloadToken);
-  window.open(url.toString(), '_blank');
+  // The token request can outlive the click's permission to open a tab.
+  if (!window.open(url.toString(), '_blank')) throw new Error(i18n.t('dataset:distributions.downloadFailed'));
 }
 
 export async function updateDataset(

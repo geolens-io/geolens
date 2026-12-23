@@ -32,6 +32,7 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [aiPrompt, setAiPrompt] = useState('');
+  const [tab, setTab] = useState('manual');
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressLabel, setProgressLabel] = useState('');
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
       setName('');
       setDescription('');
       setAiPrompt('');
+      setTab('manual');
       setIsGenerating(false);
       setProgressLabel('');
       setGenerateError(null);
@@ -157,7 +159,7 @@ export function MapCreateDialog({ open, onOpenChange }: MapCreateDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="manual">
+        <Tabs value={aiAvailable ? tab : 'manual'} onValueChange={setTab}>
           {aiAvailable && (
             <TabsList className="w-full">
               <TabsTrigger value="manual">{t('mapCreate.tabManual')}</TabsTrigger>

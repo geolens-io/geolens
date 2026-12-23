@@ -1,5 +1,5 @@
 import { apiFetch } from '@/api/client';
-import { getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setDatasetRetention, setTargetStatus, updateAttribute } from '@/api/datasets';
+import { downloadCog, getDatasetRows, reuploadCommit, reuploadDataset, reuploadPreview, setDatasetRetention, setTargetStatus, updateAttribute } from '@/api/datasets';
 import type {
   ReuploadCommitResponse,
   ReuploadResponse,
@@ -31,6 +31,19 @@ it('sends the preview binding with the retention save', async () => {
     method: 'PUT',
     body: JSON.stringify({ retention, binding_token: 'preview' }),
   });
+});
+
+it('reports a raster download whose tab the browser blocked', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  mockApiFetch.mockResolvedValueOnce({ token: 'download-token' });
+
+  await expect(downloadCog('dataset-1')).rejects.toThrow('Failed to download.');
+  expect(open).toHaveBeenCalledWith(expect.stringContaining('/datasets/dataset-1/download/cog?token=download-token'), '_blank');
+
+  open.mockReturnValue({} as Window);
+  mockApiFetch.mockResolvedValueOnce({ token: 'download-token' });
+  await expect(downloadCog('dataset-1')).resolves.toBeUndefined();
+  open.mockRestore();
 });
 
 // The app talks only to the target-status endpoint.

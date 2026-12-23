@@ -84,4 +84,16 @@ describe('MapCreateDialog without AI', () => {
     expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
+
+  it('goes back to the form when AI becomes unavailable on the AI tab', async () => {
+    const props = { open: true, onOpenChange: vi.fn() };
+    const { rerender } = render(<MapCreateDialog {...props} />);
+    await userEvent.click(screen.getByRole('tab', { name: /AI/ }));
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
+
+    vi.mocked(useAIAvailability).mockReturnValue({ isAIAvailable: false } as ReturnType<typeof useAIAvailability>);
+    rerender(<MapCreateDialog {...props} />);
+
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
+  });
 });
