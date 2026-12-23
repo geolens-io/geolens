@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.modules.admin.router import router as admin_router
+from app.modules.workspace.router import router as workspace_export_router
 from app.processing.ai.query_router import router as query_router
 from app.processing.ai.router import router as ai_router
 from app.modules.audit.router import audit_datasets_router, router as audit_router
@@ -111,6 +112,7 @@ api_router.include_router(desktop_router)
 api_router.include_router(auth_router)
 api_router.include_router(groups_router)
 api_router.include_router(admin_router)
+api_router.include_router(workspace_export_router)
 api_router.include_router(audit_router)
 api_router.include_router(audit_datasets_router)
 api_router.include_router(ingest_router)

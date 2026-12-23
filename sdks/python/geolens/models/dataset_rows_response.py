@@ -40,6 +40,8 @@ class DatasetRowsResponse:
         table_id (None | str | Unset): Opaque id of the data table these rows were read from. Send it as the `table_id`
             query parameter of a feature write or batch delete to have it refused if a reupload or overwrite replaced the
             table since.
+        feature_versions (list[None | str] | None | Unset): With `with_feature_versions=true`, editors receive versions
+            in row order, with null for each unavailable or ambiguous version.
     """
 
     columns: list[ColumnChange]
@@ -50,6 +52,7 @@ class DatasetRowsResponse:
     sortable_columns: list[str] | Unset = UNSET
     bboxes: list[list[float] | None] | None | Unset = UNSET
     table_id: None | str | Unset = UNSET
+    feature_versions: list[None | str] | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -102,6 +105,19 @@ class DatasetRowsResponse:
         else:
             table_id = self.table_id
 
+        feature_versions: list[None | str] | None | Unset
+        if isinstance(self.feature_versions, Unset):
+            feature_versions = UNSET
+        elif isinstance(self.feature_versions, list):
+            feature_versions = []
+            for feature_versions_type_0_item_data in self.feature_versions:
+                feature_versions_type_0_item: None | str
+                feature_versions_type_0_item = feature_versions_type_0_item_data
+                feature_versions.append(feature_versions_type_0_item)
+
+        else:
+            feature_versions = self.feature_versions
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -121,6 +137,8 @@ class DatasetRowsResponse:
             field_dict["bboxes"] = bboxes
         if table_id is not UNSET:
             field_dict["table_id"] = table_id
+        if feature_versions is not UNSET:
+            field_dict["feature_versions"] = feature_versions
 
         return field_dict
 
@@ -211,6 +229,36 @@ class DatasetRowsResponse:
 
         table_id = _parse_table_id(d.pop("table_id", UNSET))
 
+        def _parse_feature_versions(data: object) -> list[None | str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                feature_versions_type_0 = []
+                _feature_versions_type_0 = data
+                for feature_versions_type_0_item_data in _feature_versions_type_0:
+
+                    def _parse_feature_versions_type_0_item(data: object) -> None | str:
+                        if data is None:
+                            return data
+                        return cast(None | str, data)
+
+                    feature_versions_type_0_item = _parse_feature_versions_type_0_item(
+                        feature_versions_type_0_item_data
+                    )
+
+                    feature_versions_type_0.append(feature_versions_type_0_item)
+
+                return feature_versions_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[None | str] | None | Unset, data)
+
+        feature_versions = _parse_feature_versions(d.pop("feature_versions", UNSET))
+
         dataset_rows_response = cls(
             columns=columns,
             rows=rows,
@@ -220,6 +268,7 @@ class DatasetRowsResponse:
             sortable_columns=sortable_columns,
             bboxes=bboxes,
             table_id=table_id,
+            feature_versions=feature_versions,
         )
 
         dataset_rows_response.additional_properties = d

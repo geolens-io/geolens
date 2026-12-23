@@ -4,8 +4,10 @@ import asyncio
 import os
 import shutil
 import uuid
-from contextlib import ExitStack
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, closing, contextmanager, suppress
 from datetime import datetime, timezone
+from itertools import batched
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO
 
@@ -20,6 +22,19 @@ _STREAM_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 # Matches the ListObjectsV2 default so a consumer's per-page budget behaves
 # the same on every backend.
 _OBJECT_PAGE_SIZE = 1000
+
+
+@contextmanager
+def _pinned_directory(base: Path, relative: Path) -> Iterator[int]:
+    # A directory can be swapped for a link between listing and deletion.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        parent = os.open(base, flags)
+        stack.callback(os.close, parent)
+        for part in relative.parts:
+            parent = os.open(part, flags, dir_fd=parent)
+            stack.callback(os.close, parent)
+        yield parent
 
 
 class LocalStorageProvider:
@@ -213,21 +228,30 @@ class LocalStorageProvider:
             raise ValueError("Storage deletion requires an object key")
 
         def _unlink() -> None:
-            # A directory can be swapped for a link between listing and deletion.
-            # Pin each parent before descending. unlink itself never follows a link.
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            with ExitStack() as stack:
-                parent = os.open(base, flags)
-                stack.callback(os.close, parent)
-                for part in path.parts[:-1]:
-                    parent = os.open(part, flags, dir_fd=parent)
-                    stack.callback(os.close, parent)
+            with _pinned_directory(base, path.parent) as parent:
                 os.unlink(path.name, dir_fd=parent)
 
         try:
             await asyncio.to_thread(_unlink)
         except FileNotFoundError:
             pass
+
+    async def remove_empty_directories(self, keys: Iterable[str]) -> None:
+        """Try only the named directories in the supplied bottom-up order."""
+
+        def _remove() -> None:
+            base = self.base_dir.resolve()
+            for key in keys:
+                path = self._resolve_contained(key, follow_symlinks=False).relative_to(
+                    base
+                )
+                if not path.name:
+                    raise ValueError("Storage deletion requires a directory key")
+                # rmdir fails atomically if a late writer added anything.
+                with suppress(OSError), _pinned_directory(base, path.parent) as parent:
+                    os.rmdir(path.name, dir_fd=parent)
+
+        await run_in_thread_draining(_remove)
 
     async def prune_empty_dirs(self, prefix: str) -> int:
         """Remove empty directories under ``prefix``. Returns how many went.
@@ -299,6 +323,27 @@ class LocalStorageProvider:
             ]
 
         return await asyncio.to_thread(_list)
+
+    async def iter_child_directories(self, prefix: str) -> AsyncIterator[str]:
+        """Yield immediate directory names, including empty ones, without following links."""
+
+        def _names() -> Iterator[str]:
+            base = self.base_dir.resolve()
+            root = self._resolve_contained(prefix, follow_symlinks=False)
+            with _pinned_directory(base, root.relative_to(base)) as parent:
+                with os.scandir(parent) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            yield entry.name
+
+        with closing(_names()) as names:
+            pages = batched(names, _OBJECT_PAGE_SIZE)
+            try:
+                while page := await run_in_thread_draining(next, pages, ()):
+                    for name in page:
+                        yield name
+            except FileNotFoundError:
+                return
 
     def _walk_in_key_order(
         self, root: Path, resolved_base: Path, start_after: str | None

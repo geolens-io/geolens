@@ -1,5 +1,6 @@
-import { useState, useMemo, useRef, useEffect, useCallback, useId, type ReactNode } from 'react';
+import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   useTable,
   tableFeatures,
@@ -12,6 +13,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
+import { useTableActivity, useTableDraft } from './hooks/use-table-draft';
 import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useDeleteFeatures, useUpdateFeature } from '@/hooks/use-features';
 import { useDebouncedValue } from '@/hooks/use-debounce';
@@ -40,6 +42,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { formatNumber } from '@/lib/format';
+import { queryKeys } from '@/lib/query-keys';
 import { formatMutationError } from '@/lib/error-map';
 import { coerceAttributeValue } from '@/lib/attribute-values';
 import { valueLabelFor, type ValueLabels } from '@/lib/value-labels';
@@ -87,9 +90,17 @@ function refusalCode(err: unknown): string | undefined {
   return (err.body as { code?: string } | undefined)?.code;
 }
 
+function authIdentityOf(state: ReturnType<typeof useAuthStore.getState>): string {
+  return `${state.sessionEpoch}:${state.user?.id ?? ''}`;
+}
+
 interface EditingCell {
+  scope: { datasetId: string; authIdentity: string };
+  tableId: string | null;
   rowGid: number;
+  featureVersion?: string;
   column: string;
+  initialValue: string;
 }
 
 /** One entry of AttributeTable's `columns` prop. */
@@ -105,6 +116,10 @@ interface AttributeTableColumn {
 export interface AttributeTableProps {
   datasetId: string;
   canEdit?: boolean;
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  /** The height of the unsaved-draft notice above the rows, 0 without one, so a host that caps the table's height can make room. */
+  onNoticeHeightChange?: (height: number) => void;
   compact?: boolean;
   /** CQL2-JSON filter expression sent as the rows request's `filter` param. */
   cql2Filter?: string;
@@ -181,8 +196,23 @@ function orderColumns<T extends { name: string }>(
 /** Postgres numeric types get a decimal input mode on touch keyboards. */
 const NUMERIC_COL_TYPES = /^(smallint|integer|bigint|numeric|decimal|real|double precision)/;
 
+/** Whether an editor that mounts takes focus: always, only if no other element has it, or never. */
+type FocusOnOpen = boolean | 'if-free';
+
+/** Where the caret was in an edit whose input has unmounted. */
+interface EditCaret {
+  cell: EditingCell;
+  range: Parameters<HTMLInputElement['setSelectionRange']>;
+}
+
 function InlineCellEditor({
-  initialValue,
+  cell,
+  inputRef,
+  draftRef,
+  caretRef,
+  focusOnOpenRef,
+  clearError,
+  onTyped,
   label,
   colType,
   error,
@@ -191,7 +221,13 @@ function InlineCellEditor({
   isSaving,
   compact,
 }: {
-  initialValue: string;
+  cell: EditingCell;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  draftRef: React.RefObject<string>;
+  caretRef: React.RefObject<EditCaret | null>;
+  focusOnOpenRef: React.RefObject<FocusOnOpen>;
+  clearError: () => void;
+  onTyped: (typed: boolean) => void;
   label: string;
   colType: string;
   error?: string | null;
@@ -200,23 +236,37 @@ function InlineCellEditor({
   isSaving: boolean;
   compact: boolean;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(initialValue);
+  const { initialValue } = cell;
   const errorId = useId();
 
-  // Keyed on isSaving, not []. The saving branch below swaps the
-  // input out for a spinner, and a save that fails leaves the editor open.
-  // The editor is not remounted on re-render, so re-focus explicitly when the
-  // input comes back.
+  // A virtual row can remount on tab return. Focusing it again would
+  // interrupt keyboard tab navigation and could trigger another blur save.
   useEffect(() => {
-    if (isSaving) return;
+    if (isSaving || !focusOnOpenRef.current) return;
+    if (focusOnOpenRef.current === 'if-free' && document.activeElement !== document.body) return;
+    focusOnOpenRef.current = 'if-free';
     inputRef.current?.focus();
-    inputRef.current?.select();
-  }, [isSaving]);
+    // Selecting a draft in progress would let the next key erase it.
+    if (caretRef.current?.cell !== cell) inputRef.current?.select();
+  }, [isSaving, focusOnOpenRef, inputRef, caretRef, cell]);
+
+  const attachInput = useCallback((input: HTMLInputElement) => {
+    inputRef.current = input;
+    if (caretRef.current?.cell === cell) input.setSelectionRange(...caretRef.current.range);
+    return () => {
+      inputRef.current = null;
+      caretRef.current = {
+        cell,
+        range: [input.selectionStart, input.selectionEnd, input.selectionDirection ?? undefined],
+      };
+    };
+  }, [inputRef, caretRef, cell]);
 
   // An unchanged value is a cancel, not a save: a no-op PATCH would bump
   // updated_at, roll the tile version and write an attribute.edit audit event.
-  const commit = () => {
+  const commit = (blur?: React.FocusEvent) => {
+    if (blur && error) return;
+    const value = draftRef.current;
     if (value === initialValue) {
       onCancel();
       return;
@@ -241,9 +291,13 @@ function InlineCellEditor({
   return (
     <>
       <Input
-        ref={inputRef}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
+        ref={attachInput}
+        defaultValue={draftRef.current}
+        onChange={(e) => {
+          draftRef.current = e.target.value;
+          onTyped(e.target.value !== initialValue);
+          if (error) clearError();
+        }}
         onBlur={commit}
         onKeyDown={handleKeyDown}
         // The input must fit inside the fixed row height for its
@@ -269,6 +323,9 @@ function InlineCellEditor({
 export function AttributeTable({
   datasetId,
   canEdit = false,
+  active = true,
+  onDirtyChange,
+  onNoticeHeightChange,
   compact = false,
   cql2Filter,
   onlyGid,
@@ -284,9 +341,21 @@ export function AttributeTable({
   display,
 }: AttributeTableProps) {
   const { t } = useTranslation('dataset');
+  const queryClient = useQueryClient();
   const [cursorHistory, setCursorHistory] = useState<number[]>([0]);
   const cursor = cursorHistory[cursorHistory.length - 1];
+  const activity = useTableActivity(active);
+  const focusOnOpen = useRef<FocusOnOpen>(false);
+  useLayoutEffect(() => {
+    if (!active) focusOnOpen.current = false;
+  }, [active]);
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
+  // A later cell may already be open when a blur save is refused.
+  const [conflicts, setConflicts] = useState<(EditingCell & { draft: string; error?: string })[]>([]);
+  const [pendingSaves, setPendingSaves] = useState(0);
+  // The cell whose text differs from the stored value; an untouched one isn't unsaved.
+  const [typedCell, setTypedCell] = useState<EditingCell | null>(null);
+  useTableDraft((!!editingCell && typedCell === editingCell) || pendingSaves > 0 || conflicts.length > 0, onDirtyChange);
   const [editError, setEditError] = useState<string | null>(null);
   const parentRef = useRef<HTMLDivElement>(null);
   const deleteConfirmedRef = useRef(false);
@@ -298,18 +367,48 @@ export function AttributeTable({
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const updateFeature = useUpdateFeature();
   const deleteFeatures = useDeleteFeatures();
-  const [selection, setSelection] = useState<ReadonlySet<number>>(() => new Set());
+  const [selection, setSelection] = useState<ReadonlyMap<number, string | undefined>>(() => new Map());
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const authIdentity = useAuthStore((state) => `${state.sessionEpoch}:${state.user?.id ?? ''}`);
+  const authIdentity = useAuthStore(authIdentityOf);
   const requestScopeRef = useRef({ datasetId, authIdentity });
+  // Refetches can remount a cell. Keep the text above the table rows without
+  // rendering every visible row on each keystroke.
+  const draftRef = useRef('');
+  const editorRef = useRef<HTMLInputElement>(null);
+  const caretRef = useRef<EditCaret>(null);
+  const savingCellRef = useRef<EditingCell | null>(null);
+  // Per row, the versions this person's saves replaced and the last one returned,
+  // so their next edit or delete of the row isn't taken for a conflict.
+  const ownSaves = useRef(new Map<number, { replaced: Set<string>; latest: string }>());
+  const rowSaves = useRef(new Map<number, Promise<void>>());
   if (
     requestScopeRef.current.datasetId !== datasetId
     || requestScopeRef.current.authIdentity !== authIdentity
   ) {
     requestScopeRef.current = { datasetId, authIdentity };
+    draftRef.current = '';
+    savingCellRef.current = null;
+    ownSaves.current = new Map();
+    rowSaves.current = new Map();
+    setConflicts([]);
+    setPendingSaves(0);
+    setEditingCell(null);
+    setEditError(null);
   }
   const editingCellRef = useRef(editingCell);
   editingCellRef.current = editingCell;
+  const latestVersion = useCallback((gid: number, version: string | undefined) => {
+    const own = ownSaves.current.get(gid);
+    return own && version !== undefined && own.replaced.has(version) ? own.latest : version;
+  }, []);
+  // Leaving an editor normally saves it. A rejected edit, or one kept while its
+  // tab was hidden, has no blur left to do that, so nothing else may replace it.
+  const holdsDraft = useCallback(() => {
+    const cell = editingCellRef.current;
+    return !!cell && savingCellRef.current !== cell && draftRef.current !== cell.initialValue;
+  }, []);
 
   // Debounce filters to avoid hammering the API on every keystroke
   const debouncedFilters = useDebouncedValue(columnFilters, 300);
@@ -338,17 +437,16 @@ export function AttributeTable({
     setCursorHistory([0]);
   }
 
-  // When the row set moves (page, filter, sort, page size), an open cell
-  // editor would silently lose its in-progress edit as the row leaves, so
-  // close it and clear any error. The new rows start at the top; keep the
-  // horizontal position.
+  // The conflict notice lives outside the virtual rows so its draft survives
+  // a refresh, filter or sort that moves the edited row off this page.
   useEffect(() => {
+    if (holdsDraft()) return;
     setEditingCell(null);
     setEditError(null);
     if (parentRef.current) parentRef.current.scrollTop = 0;
-  }, [datasetId, cursor, activeFilters, sort, pageSize, cql2Filter, onlyGid]);
+  }, [datasetId, cursor, activeFilters, sort, pageSize, cql2Filter, onlyGid, holdsDraft]);
 
-  const { data, error, isLoading, isFetching, isError, isPlaceholderData } = useDatasetRows(
+  const { data, error, isLoading, isFetching, isError, isPlaceholderData, refetch } = useDatasetRows(
     datasetId,
     pageSize,
     cursor,
@@ -356,7 +454,7 @@ export function AttributeTable({
     sort,
     cql2Filter,
     onlyGid,
-    rowsRequest,
+    { ...rowsRequest, withFeatureVersions: canEdit, enabled: active },
   );
   // A schema edit, in GeoLens or on a live table, can drop or retype the sorted
   // column, and the server reports that as a 400 whose text depends on where it
@@ -370,72 +468,144 @@ export function AttributeTable({
   // replacement table reuses gids. Like paging above, it is reset during
   // render so no frame offers to delete rows the user did not select.
   const selectionScope = JSON.stringify([
-    datasetId, authIdentity, pagingScope, pageSize, cursor, data?.table_id,
+    datasetId, authIdentity, pagingScope, pageSize, cursor, data?.table_id, canEdit,
   ]);
   const [selectedScope, setSelectedScope] = useState(selectionScope);
   if (selectedScope !== selectionScope) {
     setSelectedScope(selectionScope);
-    setSelection(new Set());
+    setSelection(new Map());
   }
-  // A bigint gid past 2^53 arrives rounded, so it could name another row.
-  const pageGids = useMemo(
-    () => (data?.rows ?? []).map((row) => row.gid as number).filter(Number.isSafeInteger),
-    [data?.rows],
+  const versions = data?.feature_versions;
+  // Only legacy servers omit the field. Null versions and rounded or
+  // repeated gids cannot identify one row for either edit or delete.
+  const page = useMemo(() => {
+    const rows = new Map<number, string | undefined>();
+    if (versions !== undefined && (!Array.isArray(versions) || versions.length !== data?.rows.length)) {
+      return rows;
+    }
+    const seen = new Set<number>();
+    data?.rows.forEach((row, index) => {
+      const gid = row.gid as number;
+      if (!Number.isSafeInteger(gid)) return;
+      if (seen.has(gid)) {
+        rows.delete(gid);
+        return;
+      }
+      seen.add(gid);
+      if (versions === undefined) {
+        rows.set(gid, undefined);
+        return;
+      }
+      const version = versions[index];
+      if (typeof version === 'string' && version.length > 0) rows.set(gid, version);
+    });
+    return rows;
+  }, [data?.rows, versions]);
+  // A refresh can unmount the input without firing blur. A submitted draft
+  // already has a write in flight and follows that write's outcome instead.
+  if (
+    editingCell && editingCell.scope === requestScopeRef.current && savingCellRef.current !== editingCell
+    && data && canEdit && !isPlaceholderData
+    && (!page.has(editingCell.rowGid) || !data.columns.some((col) => col.name === editingCell.column))
+  ) {
+    const draft = draftRef.current;
+    if (draft !== editingCell.initialValue) setConflicts([...conflicts, { ...editingCell, draft }]);
+    setEditingCell(null);
+    setEditError(null);
+  }
+  const selectable = canEdit && page.size > 0;
+  // Never shrink a batch or silently adopt someone else's version on refetch.
+  const staleSelection = selection.size > 0 && [...selection].some(
+    ([gid, version]) => !page.has(gid) || latestVersion(gid, page.get(gid)) !== latestVersion(gid, version),
   );
   const selectedGids = useMemo(
-    () => pageGids.filter((gid) => selection.has(gid)),
-    [selection, pageGids],
+    () => staleSelection ? [] : [...page.keys()].filter((gid) => selection.has(gid)),
+    [selection, page, staleSelection],
   );
-  const selectable = canEdit && pageGids.length > 0;
-  // A refetch can drop every selected row, e.g. deleted by someone else,
-  // while the confirmation is open; there is then nothing to confirm.
-  if (deleteConfirmOpen && selectedGids.length === 0) setDeleteConfirmOpen(false);
+  if (deleteConfirmOpen && (!active || !selectable || !selectedGids.length)) setDeleteConfirmOpen(false);
+  useEffect(() => {
+    if (staleSelection) {
+      setSelection(new Map());
+      toast.error(t('attributes.rowsChanged'));
+    }
+  }, [staleSelection, t]);
 
   const toggleRow = useCallback((gid: number, checked: boolean) => {
     setSelection((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(gid);
+      const next = new Map(prev);
+      if (checked) next.set(gid, page.get(gid));
       else next.delete(gid);
       return next;
     });
-  }, []);
+  }, [page]);
 
   const togglePage = useCallback((checked: boolean) => {
-    setSelection(new Set(checked ? pageGids : []));
-  }, [pageGids]);
+    setSelection(checked ? new Map(page) : new Map());
+  }, [page]);
 
   const handleDeleteRows = useCallback(async () => {
     const gids = selectedGids;
     const submittedScope = requestScopeRef.current;
+    if (
+      !gids.length
+      || selectionRef.current !== selection
+      || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
+    ) return;
     try {
       const result = await deleteFeatures.mutateAsync({
         datasetId,
         gids,
         tableId: data?.table_id,
+        featureVersions: versions === undefined ? undefined : gids.map((gid) => latestVersion(gid, selection.get(gid))!),
       });
-      if (requestScopeRef.current !== submittedScope) return;
-      setSelection((prev) => new Set([...prev].filter((gid) => !gids.includes(gid))));
+      if (requestScopeRef.current !== submittedScope || selectionRef.current !== selection) return;
+      setSelection(new Map());
       toast.success(t('attributes.rowsDeleted', {
         count: result.deleted,
         formattedCount: formatNumber(result.deleted),
       }));
     } catch (err) {
-      if (requestScopeRef.current !== submittedScope) return;
+      if (requestScopeRef.current !== submittedScope || selectionRef.current !== selection) return;
       const code = refusalCode(err);
-      if (code === 'dataset_replaced') toast.error(t('map.featureDatasetReplaced'));
+      if (code === 'feature_changed' || code === 'feature_ids_repeat') {
+        for (const gid of gids) ownSaves.current.delete(gid);
+        setSelection(new Map());
+        toast.error(t('attributes.rowsChanged'));
+      } else if (code === 'dataset_replaced') toast.error(t('map.featureDatasetReplaced'));
       else if (code === 'feature_not_found') toast.error(t('attributes.deleteRowsMissing'));
       else toast.error(formatMutationError('dataset:attributes.deleteRowsFailed', err));
     }
-  }, [selectedGids, datasetId, data?.table_id, deleteFeatures, t]);
+  }, [selectedGids, selection, datasetId, data?.table_id, versions, latestVersion, deleteFeatures, t]);
 
   const handleFilterChange = useCallback((colName: string, value: string) => {
     setColumnFilters((prev) => ({ ...prev, [colName]: value }));
   }, []);
 
-  const handleCellSave = useCallback(async (rowGid: number, column: string, colType: string, newValue: string) => {
-    const submittedDatasetId = datasetId;
-    const submittedScope = requestScopeRef.current;
-    const submittedCell = editingCellRef.current;
+  const tableId = data?.table_id ?? null;
+  const handleCellSave = useCallback(async (submittedCell: EditingCell, colType: string, newValue: string) => {
+    const submittedScope = submittedCell.scope;
+    // Blur can run after the store changes but before React retires the input.
+    if (
+      editingCellRef.current !== submittedCell
+      || requestScopeRef.current !== submittedScope
+      || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
+    ) return;
+    // A refetch can reuse both the gid and the column for an unrelated row.
+    if (submittedCell.tableId !== tableId) {
+      const msg = t('map.featureDatasetReplaced');
+      setEditError(msg);
+      toast.error(msg);
+      return;
+    }
+    const reportConflict = (error?: string) => {
+      if (activity.current === false) toast.error(error ?? t('attributes.rowChanged'));
+      setConflicts((current) => [...current, { ...submittedCell, draft: newValue, error }]);
+      setEditingCell((current) => current === submittedCell ? null : current);
+    };
+    if (!page.has(submittedCell.rowGid) || (submittedCell.featureVersion === undefined && versions !== undefined)) {
+      reportConflict();
+      return;
+    }
     // The inline editor is a plain text input; coerce to the
     // column's wire type instead of sending a string into a typed column.
     const coerced = coerceAttributeValue(newValue, colType);
@@ -448,15 +618,35 @@ export function AttributeTable({
       return; // keep the editor open so the value can be corrected
     }
     setEditError(null);
-    // Keep the cell in edit mode through the await so the saving spinner
-    // (InlineCellEditor isSaving) renders; clearing editingCell first made that
-    // branch unreachable and showed the stale value.
+    savingCellRef.current = submittedCell;
+    setPendingSaves((count) => count + 1);
+    // Saves to one row go out in turn, each with the version the last returned.
+    const gid = submittedCell.rowGid;
+    const earlierSave = rowSaves.current.get(gid);
+    let settle!: () => void;
+    const thisSave = new Promise<void>((resolve) => { settle = resolve; });
+    rowSaves.current.set(gid, thisSave);
     try {
-      await updateFeature.mutateAsync({
-        datasetId: submittedDatasetId,
-        gid: rowGid,
-        properties: { [column]: coerced.value },
+      if (earlierSave) {
+        await earlierSave;
+        if (
+          requestScopeRef.current !== submittedScope
+          || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
+        ) return;
+      }
+      const featureVersion = latestVersion(gid, submittedCell.featureVersion);
+      const saved = await updateFeature.mutateAsync({
+        datasetId,
+        gid,
+        tableId: submittedCell.tableId,
+        featureVersion,
+        properties: { [submittedCell.column]: coerced.value },
       });
+      if (requestScopeRef.current === submittedScope && featureVersion && saved.feature_version) {
+        const own = ownSaves.current.get(gid);
+        const replaced = new Set(own?.latest === featureVersion ? own.replaced : []).add(featureVersion);
+        ownSaves.current.set(gid, { replaced, latest: saved.feature_version });
+      }
       if (
         requestScopeRef.current !== submittedScope
         || editingCellRef.current !== submittedCell
@@ -466,32 +656,41 @@ export function AttributeTable({
     } catch (err) {
       if (
         requestScopeRef.current !== submittedScope
-        || editingCellRef.current !== submittedCell
+        || authIdentityOf(useAuthStore.getState()) !== submittedScope.authIdentity
       ) return;
-      // Surface the backend's specific reason (geometry-type
-      // mismatch, unknown column, …) instead of a generic toast, and keep the
-      // editor open so the value can be corrected rather than silently reverting.
-      const msg = formatMutationError('dataset:attributes.editFailed', err);
-      setEditError(msg);
-      toast.error(msg);
+      const code = refusalCode(err);
+      if (code === 'feature_changed' || code === 'feature_ids_repeat') {
+        ownSaves.current.delete(gid);
+        // A late refresh can mark the old version fresh again. Stop refreshes
+        // without interrupting the first load of a page the user just opened.
+        const queryKey = queryKeys.datasets.rowsPrefix(datasetId);
+        void queryClient.cancelQueries({ queryKey, predicate: (query) => query.state.data !== undefined });
+        void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+        reportConflict();
+        return;
+      }
+      const replaced = code === 'dataset_replaced';
+      if (replaced) void refetch();
+      const message = replaced
+        ? t('map.featureDatasetReplaced')
+        : formatMutationError('dataset:attributes.editFailed', err);
+      if (editingCellRef.current !== submittedCell) {
+        // Its editor is gone, so the text would be lost. Nothing says the row
+        // changed or whether the write arrived, so show the failure itself.
+        if (err instanceof ApiError && err.status !== 401) reportConflict(message);
+        return;
+      }
+      focusOnOpen.current = !!activity.current && document.activeElement === document.body && 'if-free';
+      setEditError(message);
+      toast.error(message);
+    } finally {
+      settle();
+      if (rowSaves.current.get(gid) === thisSave) rowSaves.current.delete(gid);
+      if (requestScopeRef.current === submittedScope) setPendingSaves((count) => count - 1);
+      if (savingCellRef.current === submittedCell) savingCellRef.current = null;
     }
-  }, [datasetId, updateFeature, t]);
+  }, [activity, datasetId, tableId, page, versions, latestVersion, updateFeature, queryClient, refetch, t]);
 
-  // Everything the cell renderer needs that changes render to render, read
-  // through one ref so `columnDefs` below never has to list it.
-  //
-  // TanStack's `<table.FlexRender cell={cell} />` renders `columnDef.cell` as
-  // the React component TYPE, so a new `columnDefs` array is a new element type at
-  // every cell position and React remounts the cell subtree, resetting
-  // InlineCellEditor's `value` to the stored value. Depending on
-  // `handleCellSave` would do exactly that: its deps carry the object
-  // react-query's useMutation returns, rebuilt on EVERY render (react-query
-  // 5.101 useMutation.ts), so any re-render would throw away what the user
-  // typed into an open editor, and Enter would hit commit()'s value ===
-  // initialValue branch and close without a PATCH or validation message.
-  //
-  // The ref is written in this render pass, before FlexRender renders the
-  // cells that read it, as for `editingCell`.
   // What the `columns` prop adds: header titles, and its value labels merged
   // over the `valueLabels` prop.
   const { titleByName, valueLabels: effectiveValueLabels } = useMemo(() => {
@@ -505,14 +704,21 @@ export function AttributeTable({
     }
     return { titleByName: titles, valueLabels: labels };
   }, [valueLabelsProp, columnSpec]);
+  // TanStack renders columnDef.cell as a React component type. Rebuilding
+  // the definitions on every mutation render would remount the input and
+  // reset its focus and selection.
   const cellRenderState = {
     editingCell,
     editError,
-    isSaving: updateFeature.isPending,
-    canEdit,
+    isSaving: pendingSaves > 0 && !!editingCell && savingCellRef.current === editingCell,
+    tableId,
+    page,
+    canEdit: canEdit && !isPlaceholderData,
+    hasConflict: conflicts.length > 0,
     compact,
     valueLabels: effectiveValueLabels,
     onSave: handleCellSave,
+    returnToDraft,
   };
   const cellRenderRef = useRef(cellRenderState);
   cellRenderRef.current = cellRenderState;
@@ -554,22 +760,31 @@ export function AttributeTable({
       cell: (info) => {
         const {
           editingCell: currentEdit,
+          tableId: currentTableId,
+          page,
+          hasConflict,
           editError: cellError,
           isSaving,
           canEdit: cellsEditable,
           compact: isCompact,
           valueLabels: labelsByColumn,
           onSave,
+          returnToDraft,
         } = cellRenderRef.current;
         const rowData = info.row.original;
         const gid = rowData.gid as number;
-        const isEditing =
-          currentEdit?.rowGid === gid && currentEdit?.column === col.name;
+        const editable = cellsEditable && page.has(gid) && !NON_EDITABLE_COLUMNS.has(col.name);
 
-        if (isEditing) {
+        if (editable && currentEdit && currentEdit.rowGid === gid && currentEdit.column === col.name) {
           return (
             <InlineCellEditor
-              initialValue={String(info.getValue() ?? '')}
+              cell={currentEdit}
+              inputRef={editorRef}
+              draftRef={draftRef}
+              caretRef={caretRef}
+              focusOnOpenRef={focusOnOpen}
+              clearError={() => setEditError(null)}
+              onTyped={(typed) => setTypedCell(typed ? currentEdit : null)}
               label={t('attributes.cellEditorLabel', {
                 column: col.name,
                 gid,
@@ -577,7 +792,7 @@ export function AttributeTable({
               })}
               colType={col.type}
               error={cellError}
-              onSave={(val) => onSave(gid, col.name, col.type, val)}
+              onSave={(val) => onSave(currentEdit, col.type, val)}
               onCancel={() => {
                 setEditError(null);
                 setEditingCell(null);
@@ -592,7 +807,7 @@ export function AttributeTable({
         const storedValue = String(rawValue ?? '');
         const cellValue = formatValue ? formatValue(col.name, rawValue) : storedValue;
         const codeLabel = valueLabelFor(labelsByColumn?.get(col.name), rawValue);
-        if (cellsEditable && !NON_EDITABLE_COLUMNS.has(col.name)) {
+        if (editable && !hasConflict) {
           // The code shows beside its label on hover and focus, and screen
           // readers always read it.
           const shown = codeLabel === undefined ? cellValue : (
@@ -607,7 +822,20 @@ export function AttributeTable({
             <button
               type="button"
               className="group/cell flex items-center gap-1 rounded-sm px-0.5 -mx-0.5 text-start hover:bg-muted/50 w-full"
-              onClick={() => setEditingCell({ rowGid: gid, column: col.name })}
+              onClick={() => {
+                if (returnToDraft()) return;
+                setEditError(null);
+                focusOnOpen.current = true;
+                draftRef.current = storedValue;
+                setEditingCell({
+                  scope: requestScopeRef.current,
+                  rowGid: gid,
+                  column: col.name,
+                  tableId: currentTableId,
+                  featureVersion: page.get(gid),
+                  initialValue: storedValue,
+                });
+              }}
             >
               <span className="truncate">{shown}</span>
               <Pencil className="h-2.5 w-2.5 shrink-0 text-muted-foreground/0 group-hover/cell:text-muted-foreground/50" />
@@ -668,7 +896,7 @@ export function AttributeTable({
       data: data?.rows ?? [],
       columns: columnDefs,
       state: { sorting, columnVisibility: visibility },
-      onSortingChange: setSorting,
+      onSortingChange: (updater) => { if (!returnToDraft()) setSorting(updater); },
       onColumnVisibilityChange: setColumnVisibility,
       manualSorting: true,
       enableMultiSort: false,
@@ -697,6 +925,12 @@ export function AttributeTable({
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns imperative helpers; this component keeps virtualizer state local.
   const virtualizer = useVirtualizer({
     count: rows.length,
+    enabled: active,
+    // Re-enabling the virtualizer starts a new window. Restore the open
+    // editor even if its row has moved since the tab was hidden.
+    initialOffset: () => editingCell
+      ? Math.max(0, rows.findIndex((row) => row.original.gid === editingCell.rowGid)) * rowHeight
+      : 0,
     getScrollElement: () => parentRef.current,
     estimateSize: () => rowHeight,
     overscan: 8,
@@ -709,17 +943,29 @@ export function AttributeTable({
   const selectedIndex = selectedGid == null
     ? -1
     : rows.findIndex((row) => row.original.gid === selectedGid);
-  useEffect(() => {
+  const scrollToRow = useCallback((index: number) => {
     const scroller = parentRef.current;
-    if (selectedIndex < 0 || !scroller) return;
+    if (index < 0 || !scroller) return;
     const headerHeight = scroller.querySelector('thead')?.offsetHeight ?? 0;
-    const top = headerHeight + selectedIndex * rowHeight;
+    const top = headerHeight + index * rowHeight;
     if (top - headerHeight < scroller.scrollTop) {
       scroller.scrollTop = top - headerHeight;
     } else if (top + rowHeight > scroller.scrollTop + scroller.clientHeight) {
       scroller.scrollTop = top + rowHeight - scroller.clientHeight;
     }
-  }, [selectedIndex, rowHeight]);
+  }, [rowHeight]);
+  useEffect(() => scrollToRow(selectedIndex), [selectedIndex, scrollToRow]);
+
+  function returnToDraft() {
+    if (!canEdit || !editingCell || !holdsDraft()) return false;
+    // A hidden column or a row outside the window mounts its editor after this;
+    // a mounted one is focused below, and a later remount must not insist.
+    focusOnOpen.current = editorRef.current ? 'if-free' : true;
+    setColumnVisibility((current) => ({ ...current, [editingCell.column]: true }));
+    scrollToRow(rows.findIndex((row) => row.original.gid === editingCell.rowGid));
+    editorRef.current?.focus();
+    return true;
+  }
 
   // TanStack Virtual (virtual-core 3.17.x) leaves estimateSize out of its
   // measurement-cache deps (getMeasurementOptions covers count/padding/
@@ -817,6 +1063,41 @@ export function AttributeTable({
     </Button>
   ) : null;
 
+  const conflict = canEdit ? conflicts[0] : null;
+  const conflictId = useId();
+  const conflictNotice = useRef<HTMLDivElement>(null);
+  const conflictInput = useRef<HTMLInputElement>(null);
+  const hasNotice = !!conflict;
+  useLayoutEffect(() => {
+    const notice = conflictNotice.current;
+    if (!hasNotice || !notice || !onNoticeHeightChange) return;
+    const report = () => onNoticeHeightChange(notice.offsetHeight);
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(notice);
+    return () => {
+      observer.disconnect();
+      onNoticeHeightChange(0);
+    };
+  }, [hasNotice, onNoticeHeightChange]);
+  useEffect(() => {
+    if (activity.current && conflict && !editingCell) {
+      conflictInput.current?.focus({ preventScroll: true });
+      conflictInput.current?.select();
+    }
+  }, [activity, conflict, editingCell]);
+  useEffect(() => {
+    if (active && conflict && !editingCell) {
+      conflictNotice.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
+  }, [active, conflict, editingCell]);
+
+  const discardConflict = () => {
+    setConflicts((current) => current.slice(1));
+    parentRef.current?.focus();
+    void refetch();
+  };
+
   // The root is a shrinkable flex column: inside a height-bounded parent
   // (DataTab) the scroll region absorbs the overflow, so the toolbar and the
   // pagination bar stay on screen. A renderHeader caller owns the header row,
@@ -841,6 +1122,31 @@ export function AttributeTable({
             </div>
           </div>
         ) : null
+      )}
+      {conflict && (
+        <div ref={conflictNotice} className="flex shrink-0 flex-wrap items-end gap-2 rounded-md border border-destructive p-2 text-sm">
+          <p id={conflictId} role="alert" className="w-full text-destructive">{conflict.error ?? t('attributes.rowChanged')}</p>
+          <label htmlFor={`${conflictId}-draft`} className="min-w-0 flex-1 basis-48 break-words">
+            {t('attributes.cellEditorLabel', { column: conflict.column, gid: conflict.rowGid })}
+            <Input
+              id={`${conflictId}-draft`}
+              ref={conflictInput}
+              value={conflict.draft}
+              readOnly
+              aria-invalid="true"
+              aria-describedby={conflictId}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
+            />
+          </label>
+          <Button type="button" variant="outline" onClick={discardConflict} className="h-auto max-w-full whitespace-normal">
+            {t('attributes.discardAndRefresh')}
+          </Button>
+        </div>
       )}
       {/* Paging, filters and a moving map refetch; the delay announces only where the count settles. */}
       {display?.announceCount && data && <LiveAnnouncement text={countText} delayMs={1000} />}
@@ -882,13 +1188,11 @@ export function AttributeTable({
   const cellClass = compact ? 'h-7 py-0 text-xs' : 'h-11 py-0';
   const lastItem = virtualItems[virtualItems.length - 1];
   const paddingTop = virtualItems[0]?.start ?? 0;
-  const paddingBottom = lastItem
-    ? virtualizer.getTotalSize() - (lastItem.start + lastItem.size)
-    : 0;
+  const paddingBottom = virtualizer.getTotalSize() - (lastItem ? lastItem.start + lastItem.size : 0);
   const visibleColumnCount = table.getVisibleLeafColumns().length + (selectable ? 1 : 0);
   const pageChecked = selectedGids.length === 0
     ? false
-    : selectedGids.length === pageGids.length
+    : selectedGids.length === page.size
       ? true
       : 'indeterminate';
 
@@ -912,7 +1216,15 @@ export function AttributeTable({
         role="region"
         aria-label={t('attributes.tableLabel')}
         tabIndex={0} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable
-        className="relative min-h-0 overflow-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className={cn(
+          'relative min-h-0 overflow-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+          // Scrolling to an open editor clears the sticky header and its filter row.
+          canEdit && 'scroll-pt-20',
+          // A notice can squeeze this region to nothing until the host makes
+          // room, and the virtualizer would unmount the open editor. Room for
+          // the header and a row has to be there before the notice is.
+          canEdit && editingCell && 'min-h-36',
+        )}
       >
         <table data-slot="table" className="w-max min-w-full caption-bottom text-sm">
           <TableHeader className="sticky top-0 z-10 bg-muted">
@@ -977,6 +1289,8 @@ export function AttributeTable({
                       aria-label={t('attributes.filterColumn', { column: header.column.id })}
                       value={columnFilters[header.column.id] ?? ''}
                       onChange={(e) => handleFilterChange(header.column.id, e.target.value)}
+                      readOnly={canEdit && holdsDraft()}
+                      onClick={returnToDraft}
                       placeholder={t('attributes.filter')}
                       // size={1} drops the input's 20-character intrinsic width,
                       // so the header text and cell values size the column.
@@ -1033,7 +1347,7 @@ export function AttributeTable({
                           <Checkbox
                             aria-label={t('attributes.selectRow', { gid })}
                             checked={selectedGids.includes(gid)}
-                            disabled={isPlaceholderData || !Number.isSafeInteger(gid)}
+                            disabled={isPlaceholderData || !page.has(gid)}
                             onCheckedChange={(value) => toggleRow(gid, value === true)}
                           />
                         </TableCell>
@@ -1080,7 +1394,8 @@ export function AttributeTable({
             <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleteFeatures.isPending}
+              // Opening this saves an open cell, whose row may be one of these.
+              disabled={!deleteConfirmOpen || deleteFeatures.isPending || pendingSaves > 0}
               onClick={() => {
                 deleteConfirmedRef.current = true;
                 handleDeleteRows();
@@ -1104,6 +1419,7 @@ export function AttributeTable({
               <Select
                 value={String(pageSize)}
                 onValueChange={(val) => {
+                  if (returnToDraft()) return;
                   setPageSize(Number(val));
                   setCursorHistory([0]);
                 }}
@@ -1129,7 +1445,7 @@ export function AttributeTable({
           <Button
             variant="outline"
             size="sm"
-            onClick={handlePreviousPage}
+            onClick={() => { if (!returnToDraft()) handlePreviousPage(); }}
             disabled={cursorHistory.length <= 1 || isPlaceholderData}
           >
             {t('attributes.previous')}
@@ -1137,7 +1453,7 @@ export function AttributeTable({
           <Button
             variant="outline"
             size="sm"
-            onClick={handleNextPage}
+            onClick={() => { if (!returnToDraft()) handleNextPage(); }}
             // Placeholder rows belong to the previous page or order, so their
             // cursor would pair the old position with the new query.
             disabled={data?.next_cursor == null || isPlaceholderData}

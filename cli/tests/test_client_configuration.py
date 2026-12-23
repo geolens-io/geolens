@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sys
 from pathlib import Path
 
@@ -32,6 +33,8 @@ ENV_VARS = (
     "no_proxy",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
+    "GEOLENS_INSTANCE",
+    "GEOLENS_TOKEN",
 )
 
 
@@ -99,6 +102,7 @@ def _configure_failure(monkeypatch, tmp_path: Path, scenario: str):
     ["socks_proxy", "invalid_proxy_port", "unknown_proxy_scheme", "missing_ca"],
 )
 @pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize("option", [None, "--token", "--api-key"])
 def test_command_reports_unusable_client_environment(
     runner,
     tmp_xdg_home,
@@ -107,15 +111,26 @@ def test_command_reports_unusable_client_environment(
     tmp_path,
     scenario,
     json_mode,
+    option,
 ):
     _seed_login()
     before = _snapshot(tmp_xdg_home)
     phrases, forbidden = _configure_failure(monkeypatch, tmp_path, scenario)
 
-    args = ["--json", "whoami"] if json_mode else ["whoami"]
+    args = ["--json"] if json_mode else []
+    if option is None:
+        args.append("whoami")
+    else:
+        secret = secrets.token_urlsafe(24)
+        args += ["login", INSTANCE, option, secret, "--verify"]
+        forbidden += (secret,)
     result = runner.invoke(app, args)
 
     assert result.exit_code == EXIT_USAGE, result.output
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
+    other_setting = "PROXY" if scenario == "missing_ca" else "SSL_CERT"
+    assert other_setting not in result.output
     if json_mode:
         payload = json.loads(result.output)
         assert payload["ok"] is False

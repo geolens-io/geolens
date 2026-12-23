@@ -455,6 +455,7 @@ class Column(_Model):
 
 class TableFacts(_Model):
     srid: int | None = Field(ge=1, le=999_999)
+    epsg: int | None = _absent_when_none(strict=True, gt=0)
     geometry_type: Annotated[str, AfterValidator(pg.check_geometry_type)] | None
     dimensions: Literal["XY", "XYZ", "XYM", "XYZM"] | None
     key: Literal["gid"] | None

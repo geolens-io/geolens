@@ -123,11 +123,11 @@ release_install_lock() {
       *) status_file="" ;;
     esac
     warn "  (unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory .$status_file ps -a migrate api worker)"
-    warn "A missing container is inconclusive. Ask the database operator to verify the migration has stopped. See RUNBOOK.md section 10."
+    warn "A missing container is inconclusive. Ask the database operator to verify the migration has stopped. See RUNBOOK.md section 10 from this installer's release."
     warn "Only after confirming no installer, upgrade or migration is running, run this from the install directory."
     warn "  rmdir backups/pre-upgrade/in-progress"
   else
-    rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10."
+    rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10 from this installer's release."
   fi
 }
 
@@ -136,7 +136,7 @@ release_install_lock() {
 claim_install_lock() {
   recovery="$PROJECT_ROOT/backups/pre-upgrade"
   install_lock="$recovery/in-progress"
-  hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery."
+  hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery, both from this installer's release."
   [ ! -L "$recovery" ] || fail "Refusing a symlink at $recovery. $hint"
   (umask 077 && mkdir -p "$recovery" && mkdir "$install_lock") \
     || fail "Cannot claim $install_lock. Another install or upgrade may be running. $hint"
@@ -756,6 +756,42 @@ wait_for_healthy() {
   return 2
 }
 
+offer_upgrade() {
+  notice="A newer GeoLens release (v$1) is available (installed: v$2)."
+  # Earlier helpers can restart writers before rollback is complete, and an
+  # upgrade that fails needs all three files to get back.
+  compatible=true
+  for helper in scripts/upgrade.sh scripts/restore.sh scripts/lib/common.sh; do
+    { [ -f "$helper" ] &&
+      grep -Fxq '# GeoLens installer handoff: rollback record and restore --keep-stopped' "$helper"; } || compatible=false
+  done
+  if [ "$compatible" = false ] || [ ! -x scripts/upgrade.sh ] || [ ! -x scripts/restore.sh ]; then
+    steps="No compatible set of upgrade helpers found. Follow 'Stage the upgrade helpers' in UPGRADING.md from the release that supplied this installer."
+    [ "$DO_UPGRADE" = false ] || fail "Cannot upgrade to v$1. $steps"
+    say "$notice"
+    say "$steps"
+    return
+  fi
+
+  if [ "$DO_UPGRADE" = true ]; then
+    say "Upgrading GeoLens from v$2 to v$1."
+  elif [ "$HAS_TTY" = true ]; then
+    printf '%s\n' "$notice" >/dev/tty
+    printf 'Upgrade now? [y/N]: ' >/dev/tty
+    IFS= read -r _ans </dev/tty || _ans=""
+    case "$_ans" in
+      y|Y|yes|YES) ;;
+      *) say "Skipping upgrade; restarting the installed version (v$2)."; return ;;
+    esac
+  else
+    say "$notice"
+    say "Run './scripts/upgrade.sh' (or re-run the installer with --upgrade) to upgrade."
+    return
+  fi
+  release_install_lock
+  exec sh scripts/upgrade.sh "$1"
+}
+
 # The entire imperative install sequence lives in main() and is
 # invoked by a single `main "$@"` on the LAST line. `sh` parses the whole
 # function body before executing it, so a truncated `curl ... | sh` download
@@ -952,7 +988,7 @@ main() {
         [ -f docker-compose.prod.yml ] || fail "The installed docker-compose.prod.yml is missing. Restore it before restarting."
         RELEASE_VERSION="${installed_version#v}"
         [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != latest ] \
-          || fail "Set GEOLENS_VERSION in .env to the installed version before restarting, or run scripts/upgrade.sh."
+          || fail "Set GEOLENS_VERSION in .env to the installed version before restarting or upgrading."
         ;;
     esac
   elif [ "$IN_PLACE" = true ] && ! git symbolic-ref -q HEAD >/dev/null 2>&1; then
@@ -966,7 +1002,7 @@ main() {
     installed_version="$RELEASE_VERSION"
     latest_tag="$(resolve_latest_remote_tag "$REPO_URL")" || latest_tag=""
     if [ -z "$latest_tag" ]; then
-      [ "$DO_UPGRADE" = false ] || fail "Could not resolve a stable release. Run scripts/upgrade.sh with an explicit version."
+      [ "$DO_UPGRADE" = false ] || fail "Could not resolve a stable release. Check access to the release source and retry."
       warn "Could not check for new releases. Keeping GeoLens $installed_version."
     fi
     latest_version="${latest_tag#v}"
@@ -983,36 +1019,7 @@ main() {
           print "no"
         }')"
       if [ "$newer" = "yes" ]; then
-        if [ "$DO_UPGRADE" = "true" ]; then
-          say "A newer GeoLens release (v${latest_version}) is available — upgrading from v${installed_version}."
-          if [ -x scripts/upgrade.sh ]; then
-            release_install_lock
-            exec sh scripts/upgrade.sh "$latest_version"
-          else
-            fail "scripts/upgrade.sh not found in this checkout; cannot --upgrade. Update the checkout first (git fetch --tags && git checkout v${latest_version})."
-          fi
-        elif [ "$HAS_TTY" = "true" ]; then
-          printf 'A newer GeoLens release (v%s) is available (installed: v%s).\n' "$latest_version" "$installed_version" >/dev/tty
-          printf 'Upgrade now? [y/N]: ' >/dev/tty
-          IFS= read -r _ans </dev/tty || _ans=""
-          case "$_ans" in
-            y|Y|yes|YES)
-              if [ -x scripts/upgrade.sh ]; then
-                release_install_lock
-                exec sh scripts/upgrade.sh "$latest_version"
-              else
-                warn "scripts/upgrade.sh not found; update the checkout first (git fetch --tags && git checkout v${latest_version}), then re-run."
-              fi
-              ;;
-            *)
-              say "Skipping upgrade; restarting the installed version (v${installed_version})."
-              ;;
-          esac
-        else
-          # Non-interactive (curl | sh): never surprise-upgrade. Notify and continue.
-          say "Notice: a newer GeoLens release (v${latest_version}) is available (installed: v${installed_version})."
-          say "        Run './scripts/upgrade.sh' (or re-run the installer with --upgrade) to upgrade."
-        fi
+        offer_upgrade "$latest_version" "$installed_version"
       fi
     fi
   fi

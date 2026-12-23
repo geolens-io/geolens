@@ -113,8 +113,8 @@ def _client_configuration_error(
         )
     if isinstance(exc, ValueError):
         return ClientConfigurationError(
-            "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY is "
-            "not valid. Check the proxy URL."
+            "The proxy settings are not valid. Check HTTP_PROXY, HTTPS_PROXY, "
+            "ALL_PROXY and NO_PROXY."
         )
     if not isinstance(exc, OSError):
         import httpx
@@ -127,8 +127,8 @@ def _client_configuration_error(
                     "The instance URL is not valid. Check the URL and its port."
                 )
             return ClientConfigurationError(
-                "The proxy configured in HTTP_PROXY, HTTPS_PROXY or ALL_PROXY "
-                "has an invalid URL or port. Check the proxy URL."
+                "The proxy settings have an invalid URL or port. Check "
+                "HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY."
             )
     return ClientConfigurationError(
         "The CA bundle configured in SSL_CERT_FILE or SSL_CERT_DIR could not "

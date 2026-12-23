@@ -45,10 +45,11 @@ export const queryKeys = {
       cql2Filter?: string,
       gid?: number,
       // An embed token reads a narrower column set than the reader's own identity.
-      request?: { withBbox?: boolean; embedToken?: string },
+      request?: { withBbox?: boolean; embedToken?: string; withFeatureVersions?: boolean },
     ) => [
       'dataset-rows', id, limit, cursor, filters, sort, cql2Filter,
       ...(gid === undefined ? [] : [gid]),
+      ...(request?.withFeatureVersions ? ['versioned'] : []),
       ...(request?.withBbox || request?.embedToken
         ? [{ withBbox: !!request.withBbox, embed: request.embedToken ?? null }]
         : []),

@@ -62,15 +62,16 @@ async def compute_table_content_digest(
         FROM {table} AS staged
         ORDER BY row_digest
         """
-    ).execution_options(yield_per=1000)
+    )
 
     digest = hashlib.sha256()
     digest.update(b"geolens-staged-content-v1\0")
     digest.update(b"spatial\0" if has_geometry else b"nonspatial\0")
     result = await session.stream(statement)
     try:
-        async for row_digest in result.scalars():
-            digest.update(bytes(row_digest))
+        async for batch in result.scalars().partitions(1000):
+            for row_digest in batch:
+                digest.update(bytes(row_digest))
     finally:
         await result.close()
     return digest.hexdigest()

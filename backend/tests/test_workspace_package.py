@@ -174,6 +174,7 @@ def _objects() -> dict[str, dict]:
     vector = _dataset(VECTOR, VECTOR_RECORD, "vector_dataset")
     vector["table"] = {
         "srid": 2263,
+        "epsg": 2263,
         "geometry_type": "MULTIPOLYGON",
         "dimensions": "XY",
         "key": "gid",
@@ -1405,6 +1406,31 @@ def test_two_primary_distributions_are_invalid():
 def test_system_column_names_fail(name):
     error = _refusal(lambda: _parse_vector(_with_column(name)))
     assert (error.code, error.where) == ("invalid", "/table/columns/3/name")
+
+
+@pytest.mark.parametrize("code", [True, 0, -4326, "4326", 4326.0])
+def test_table_epsg_requires_a_positive_integer(code):
+    assert _object_refusal(_set(V, "table", "epsg", code)) == (
+        "invalid",
+        V,
+        "/table/epsg",
+    )
+
+
+def test_table_epsg_is_optional_and_separate_from_the_srid():
+    def omit_epsg(objects):
+        del objects[V]["table"]["epsg"]
+
+    for files in (_package(omit_epsg), _package(_set(V, "table", "epsg", None))):
+        dataset, _ = _parse_vector(files)
+        assert dataset.table.epsg is None
+        assert "epsg" not in json.loads(dump(dataset))["table"]
+    files = _package(_set(V, "table", "epsg", 4326))
+    dataset, unknown = _parse_vector(files)
+    assert unknown == []
+    assert dataset.table.srid == 2263
+    assert dataset.table.epsg == 4326
+    assert dump(dataset) == files[V]
 
 
 def test_a_geometry_type_passes_in_any_case():
