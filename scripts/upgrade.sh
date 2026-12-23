@@ -150,6 +150,7 @@ fi
 
 BACKUP_DIR="$PROJECT_ROOT/backups/pre-upgrade"
 LOCK="$BACKUP_DIR/in-progress"
+# GeoLens installer handoff: rollback record and restore --keep-stopped
 RECORD="$BACKUP_DIR/rollback.txt"
 private_file() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] &&
@@ -168,7 +169,7 @@ status_hint() {
       warn "Check project $_owner before retrying, restoring or starting either release:"
       warn "  docker compose -p $_owner --project-directory $(shell_quote "$PROJECT_ROOT") $COMPOSE_FLAGS ps -a migrate api worker" ;;
   esac
-  warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10."
+  warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10 from this script's release."
 }
 if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
   status_hint
@@ -297,6 +298,9 @@ env_value_into POSTGRES_DB POSTGRES_DB .env || true
 [ -n "$POSTGRES_DB" ] || POSTGRES_DB="geolens"
 
 TARGET_TAG="v${TARGET_VERSION}"
+# The release sync leaves the installed RUNBOOK.md alone, so that copy can
+# describe an older recovery.
+RUNBOOK_URL="https://github.com/geolens-io/geolens/blob/${TARGET_TAG}/RUNBOOK.md"
 TARGET_REF="refs/tags/$TARGET_TAG"
 
 # --- Step 2.5: refuse to cross a PostgreSQL major --------------
@@ -403,7 +407,7 @@ if [ -n "$target_pg_major" ] && [ -n "$current_pg_major" ] \
   say "The supported path is dump -> fresh volume -> restore:"
   say ""
   say "  RUNBOOK.md section 6 - Major PostgreSQL version upgrade"
-  say "  https://github.com/geolens-io/geolens/blob/${TARGET_TAG}/RUNBOOK.md"
+  say "  $RUNBOOK_URL"
   say ""
   say "Nothing was changed. Your database is untouched and still on PostgreSQL ${current_pg_major}."
   fail "Refusing to upgrade across a PostgreSQL major version."
@@ -585,7 +589,7 @@ MIGRATION_STATE=before
 cleanup_upgrade() {
   _env_snapshot_cleanup 2>/dev/null || true
   if [ "$MIGRATION_STATE" != unknown ] && [ "$MIGRATION_STATE" != starting ]; then
-    rmdir "$LOCK" || warn "Could not release $LOCK. See RUNBOOK.md section 10."
+    rmdir "$LOCK" || warn "Could not release $LOCK. See RUNBOOK.md section 10 from this script's release."
   fi
 }
 trap cleanup_upgrade EXIT
@@ -606,14 +610,14 @@ rollback_record() {
     "revision=$SOURCE_REVISION" "dump=${BACKUP_FILE##*/}"
 }
 if [ -e "$RECORD" ] || [ -L "$RECORD" ]; then
-  private_file "$RECORD" || fail "Unsafe or empty $RECORD. See RUNBOOK.md section 10."
+  private_file "$RECORD" || fail "Unsafe or empty $RECORD. See RUNBOOK.md section 10 from this script's release."
   if [ "$EXTERNAL_DB" = 0 ]; then
     SOURCE_REVISION="$(sed -n 's/^revision=//p' "$RECORD")"
     _dump="$(sed -n 's/^dump=//p' "$RECORD")"
     case "$_dump" in
       */*) fail "Unsafe dump path in $RECORD." ;;
       "$DUMP_PREFIX"????????_??????.dump) BACKUP_FILE="$BACKUP_DIR/$_dump" ;;
-      *) fail "Another upgrade is open in $RECORD. See RUNBOOK.md section 10." ;;
+      *) fail "Another upgrade is open in $RECORD. See RUNBOOK.md section 10 from this script's release." ;;
     esac
     case "$SOURCE_REVISION" in
       ''|*[!a-zA-Z0-9_,.-]*) fail "Invalid source revision in $RECORD." ;;
@@ -621,7 +625,36 @@ if [ -e "$RECORD" ] || [ -L "$RECORD" ]; then
     private_file "$BACKUP_FILE" || fail "Missing or unsafe original dump in $RECORD. Do not replace it with a retry snapshot."
   fi
   rollback_record | cmp -s - "$RECORD" \
-    || fail "The open upgrade in $RECORD does not match this project or release. See RUNBOOK.md section 10."
+    || fail "The open upgrade in $RECORD does not match this project or release. See RUNBOOK.md section 10 from this script's release."
+  # A finished rollback looks like a retry until its record is archived. The
+  # original dump would then discard everything written since.
+  warn "Use the RUNBOOK.md from this release, not an older installed copy: $RUNBOOK_URL"
+  for _writer in api worker; do
+    _writer_ids="$(compose ps -aq "$_writer" 2>/dev/null)" \
+      || fail "Could not check whether $_writer is stopped. Nothing was changed."
+    for _writer_id in $_writer_ids; do
+      _writer_state="$(docker inspect --format 'state={{.State.Status}}' "$_writer_id" 2>/dev/null)" || _writer_state=""
+      case "$_writer_state" in
+        state=created|state=exited|state=dead) ;;
+        *)
+          warn "$_writer may be running while $RECORD is open, so the original dump or backup may lack recent edits."
+          fail "Nothing was changed. See 'If anything was written before you archived the record' in RUNBOOK.md section 10." ;;
+      esac
+    done
+  done
+  # Stopped containers say nothing about what ran earlier, so only the operator
+  # can confirm that the original dump or backup still holds everything.
+  warn "$RECORD is open. A retry keeps its original dump or backup as the way back."
+  warn "Edits, imports and scheduled worker jobs since then are not in it."
+  warn "Answer no if you restored the database or started api or worker since then."
+  _tty="${GEOLENS_UPGRADE_TTY:-/dev/tty}"
+  _unwritten=""
+  if (printf '' >>"$_tty") 2>/dev/null; then
+    printf 'Has every writer stayed stopped since the failed attempt? Type yes to retry: ' >>"$_tty"
+    read -r _unwritten <"$_tty" || _unwritten=""
+  fi
+  [ "$_unwritten" = yes ] \
+    || fail "Not retried without that confirmation from a terminal. Nothing was changed. See 'If anything was written before you archived the record' in RUNBOOK.md section 10."
   RETRY=1
   say "Retrying the open upgrade recorded in $RECORD."
 fi
@@ -999,10 +1032,13 @@ report_restore() {
   # Without --no-deps this would also launch the migration.
   if compose up -d --no-deps api worker >/dev/null 2>&1 && writers_ready; then
     say "Restored GeoLens ${ROLLBACK_VERSION}: api + worker are running again."
+    say "If you stopped backup and are not retrying now, restart it ($RUNBOOK_URL, section 10)."
   else
     warn "Could not confirm api + worker readiness on GeoLens ${ROLLBACK_VERSION}."
     warn "  docker compose $COMPOSE_FLAGS logs api worker"
   fi
+  [ "$EXTERNAL_DB" = 0 ] \
+    || warn "Your backup may now lack recent edits. Stop api + worker and take a new one before you retry."
 }
 
 say "Step 2/5: stopping api + worker — the upgrade outage starts here"
@@ -1059,6 +1095,9 @@ say ""
 print_rollback() {
   say ""
   say "=============================== ROLLBACK ==============================="
+  say "RUNBOOK.md below means this release's copy. The upgrade doesn't replace the one"
+  say "in this directory, and older copies lack these steps:"
+  say "  $RUNBOOK_URL"
   if [ "$EXTERNAL_DB" = 0 ]; then
     say "Original database revision: $SOURCE_REVISION. A retry snapshot may contain later migrations."
   fi
@@ -1080,25 +1119,39 @@ print_rollback() {
   else
     say "     unset COMPOSE_PROJECT_NAME"
   fi
-  # Removed, not stopped: restore.sh restarts api and worker, which starts the
-  # new release's containers it finds and, through depends_on, its migrate
-  # one-shot; either would migrate the restored data forward again. A backup
-  # run during the restore would dump the upgraded database as the newest one.
+  # Starting the upgraded containers could migrate the restored data forward.
   say "2. Confirm migrate has stopped in project $PROJECT before removing any containers:"
   say "     $_rollback_compose ps -a migrate"
   say "   Then remove the new release's migrate, api, worker and backup containers:"
   say "     $_rollback_compose rm -sf migrate api worker backup"
+  say "   Stop any remaining writers. Save separate copies of the current catalog and storage."
   if [ "$EXTERNAL_DB" = "1" ]; then
-    say "3. Stop any other writer to the external database, then restore it from"
-    say "   the backup you took before this upgrade."
+    say "3. Restore the external database from the last backup you took before the"
+    say "   attempt that created rollback.txt."
+    say "   It lacks everything written since it was taken. If any writer has run since,"
+    say "   first follow 'If anything was written before you archived the record' in"
+    say "   RUNBOOK.md section 10. Take a new backup before another attempt."
   else
-    say "3. Restore the pre-upgrade database dump:"
-    say "     $(shell_quote "$SCRIPT_DIR/restore.sh") $(shell_quote "$BACKUP_FILE")"
+    say "3. Restore the pre-upgrade database dump."
+    say "   It lacks everything written since it was taken. If any writer has run since,"
+    say "   first follow 'If anything was written before you archived the record' in"
+    say "   RUNBOOK.md section 10."
+    say "     $(shell_quote "$SCRIPT_DIR/restore.sh") --keep-stopped $(shell_quote "$BACKUP_FILE")"
     say "   Use the matching restore helper from this release. It needs room for a second"
     say "   database. Helpers before 1.36 overwrite the database in place."
   fi
-  say "4. Bring the previous version back up:"
-  say "     $_rollback_compose up -d"
+  say "4. After a successful restore, follow RUNBOOK.md section 2,"
+  say "   'Reconcile storage after restore or rollback'. While every writer is still"
+  say "   stopped, archive the rollback record so that no later edit depends on this dump:"
+  say "     mv -i $(shell_quote "$RECORD") $(shell_quote "$BACKUP_DIR")/rollback_\$(date +%Y%m%d_%H%M%S).txt"
+  say "   Then start the previous version without its worker."
+  say "     $_rollback_compose up -d --scale backup=0 --scale worker=0"
+  say "5. Restored retention rules and queued jobs run as soon as the worker starts."
+  say "   Check both (RUNBOOK.md section 10, 'Start the old worker last'), then start it."
+  say "     $_rollback_compose up -d --scale backup=0"
+  say "6. Verify the application (RUNBOOK.md section 10, 'Close the upgrade')."
+  say "   If previously enabled, start backup last. It runs immediately."
+  say "     $_rollback_compose up -d backup"
   say ""
   if [ "$EXTERNAL_DB" = "1" ]; then
     say "Note: 'alembic downgrade' is NOT a supported rollback — restore your backup."
@@ -1106,7 +1159,7 @@ print_rollback() {
     say "Note: 'alembic downgrade' is NOT a supported rollback — restore the dump."
   fi
   if [ -f "$RECORD" ]; then
-    say "After verifying the upgrade or rollback, close it by archiving $RECORD (RUNBOOK.md section 10)."
+    say "Once you verify the upgrade, archive $RECORD (RUNBOOK.md section 10, 'Close the upgrade')."
   fi
   say "======================================================================="
 }

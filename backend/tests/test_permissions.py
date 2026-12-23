@@ -22,6 +22,7 @@ class TestDefaultPermissions:
         assert viewer["manage_collections"] is False
         assert viewer["manage_users"] is False
         assert viewer["manage_settings"] is False
+        assert viewer["transfer_workspace"] is False
 
     def test_default_permissions_editor(self):
         from app.modules.auth.permissions import DEFAULT_ROLE_PERMISSIONS
@@ -35,6 +36,7 @@ class TestDefaultPermissions:
         assert editor["use_ai_chat"] is True
         assert editor["manage_users"] is False
         assert editor["manage_settings"] is False
+        assert editor["transfer_workspace"] is False
 
     def test_default_permissions_admin(self):
         from app.modules.auth.permissions import (
@@ -43,6 +45,7 @@ class TestDefaultPermissions:
         )
 
         admin = DEFAULT_ROLE_PERMISSIONS["admin"]
+        assert admin["transfer_workspace"] is True
         # MANAGE_TENANTS is False for per-tenant admins —
         # it is a fleet-superadmin-only capability granted out-of-band.
         # All other admin capabilities are True.
@@ -58,8 +61,7 @@ class TestDefaultPermissions:
     def test_all_capabilities_complete(self):
         from app.modules.auth.permissions import ALL_CAPABILITIES
 
-        assert len(ALL_CAPABILITIES) == 9
-        expected = {
+        assert ALL_CAPABILITIES == [
             "upload",
             "create_layers",
             "export",
@@ -69,8 +71,8 @@ class TestDefaultPermissions:
             "manage_users",
             "manage_settings",
             "manage_tenants",  # fleet superadmin capability
-        }
-        assert set(ALL_CAPABILITIES) == expected
+            "transfer_workspace",
+        ]
 
 
 class TestGetEffectivePermissions:
@@ -136,6 +138,7 @@ class TestGetEffectivePermissions:
 
         result = await get_effective_permissions(test_db_session)
         assert result["viewer"]["upload"] is True
+        assert result["admin"]["transfer_workspace"] is True
 
         # Cleanup: reset to defaults
         resp = await client.post(
@@ -200,7 +203,7 @@ class TestGetEffectivePermissions:
             False,
             True,
         )
-        assert "transfer_workspace" not in result["viewer"]
+        assert result["viewer"]["transfer_workspace"] is False
 
 
 class TestSettingsIntegration:
@@ -218,7 +221,7 @@ class TestSettingsIntegration:
         keys = [item["key"] for item in perm_items]
         assert "role_permissions" in keys
 
-        # PUT to update viewer export to False (but keep admin caps intact)
+        # Revoke viewer data export and administrator workspace transfer.
         custom = {
             "viewer": {
                 "upload": False,
@@ -249,6 +252,7 @@ class TestSettingsIntegration:
                 "use_ai_chat": True,
                 "manage_users": True,
                 "manage_settings": True,
+                "transfer_workspace": False,
             },
         }
         resp = await client.put(
@@ -265,6 +269,10 @@ class TestSettingsIntegration:
         rp = next(i for i in perm_items if i["key"] == "role_permissions")
         assert rp["value"]["viewer"]["export"] is False
         assert rp["source"] == "overridden"
+
+        resp = await client.get("/auth/me/permissions/", headers=admin_auth_header)
+        assert resp.status_code == 200
+        assert resp.json()["permissions"]["transfer_workspace"] is False
 
         # Cleanup
         await client.post(
@@ -455,7 +463,8 @@ class TestRequirePermission:
         data = resp.json()
         assert "permissions" in data
         perms = data["permissions"]
-        assert len(perms) == 9
+        assert len(perms) == 10
+        assert perms["transfer_workspace"] is True
         for cap, val in perms.items():
             if cap == "manage_tenants":
                 # fleet-superadmin only; False for per-tenant admins
@@ -472,6 +481,7 @@ class TestRequirePermission:
         assert perms["upload"] is True
         assert perms["manage_users"] is False
         assert perms["manage_settings"] is False
+        assert perms["transfer_workspace"] is False
 
         # Viewer should have export=True, upload=False
         resp = await client.get("/auth/me/permissions/", headers=viewer_auth_header)
@@ -479,6 +489,7 @@ class TestRequirePermission:
         perms = resp.json()["permissions"]
         assert perms["export"] is True
         assert perms["upload"] is False
+        assert perms["transfer_workspace"] is False
 
     @pytest.mark.anyio
     async def test_me_permissions_honors_overlay_denial(

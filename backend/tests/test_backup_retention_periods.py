@@ -361,6 +361,7 @@ def _cycle(
     refuse_links: bool = False,
     globals_fail: bool = False,
     marker_publish_fails: bool = False,
+    setup: str = "",
     psql_row: str | None = f"1|0|{_ID_A}",
 ) -> tuple[subprocess.CompletedProcess, Path]:
     bin_dir = tmp_path / "bin"
@@ -393,7 +394,7 @@ def _cycle(
     marker_idx = source.index("# Entry point")
     definitions = source[: source.rindex("# ---", 0, marker_idx)]
     # A permissive caller umask proves the script sets its own.
-    harness = f"umask 022\n{definitions}\nrun_backup\n"
+    harness = f"umask 022\n{definitions}\n{setup}\nrun_backup\n"
     result = subprocess.run(
         ["bash", "-c", harness],
         capture_output=True,
@@ -468,6 +469,75 @@ class TestOffsiteMarker:
         assert result.returncode == 0, result.stdout + result.stderr
         assert (backup_dir / ".last-success").is_file()
         assert not (backup_dir / ".last-offsite-success").exists()
+
+
+@pytest.mark.parametrize("offsite", [False, True])
+@pytest.mark.parametrize("acknowledged", [False, True])
+def test_marker_only_archive_survives_failed_copies(
+    tmp_path: Path, acknowledged: bool, offsite: bool
+):
+    import tarfile
+
+    previous, current = "20261206_210000", "20261206_210100"
+    marker = ".geolens-workspace-volume-v1"
+    volume = b"a" * 32 + b"\n"
+    (tmp_path / marker).write_bytes(volume)
+    local = tmp_path / "backups"
+    remote = tmp_path / "bucket"
+    # No daily history or catalog marker to pin the older dump.
+    local.mkdir()
+    tiers = [remote / "daily", remote / "weekly"] if offsite else [local / "weekly"]
+    for tier in tiers:
+        _seed(tier, [f"geolens_{previous}.dump", f"globals-{previous}.sql"])
+        with tarfile.open(tier / f"staging-{previous}.tar.gz", "w:gz") as tar:
+            tar.add(tmp_path / marker, arcname="./" + marker)
+    acknowledgment = local / ".allow-empty-staging"
+    if acknowledged:
+        acknowledgment.touch()
+
+    setup = r"""
+export COPYFILE_DISABLE=1
+rm "$STAGING_DIR/object.tif"
+cp "$BACKUP_DIR/../.geolens-workspace-volume-v1" "$STAGING_DIR/"
+date() {
+    if [ "$1" = "+%Y%m%d_%H%M%S" ]; then echo 20261206_210100; else command date "$@"; fi
+}
+if [ "$BACKUP_S3_ENABLED" = false ]; then
+    ln() { [[ "$1" != */staging-*.tar.gz ]] && command ln "$@"; }
+    cp() { [[ "$1" != */staging-*.tar.gz ]] && command cp "$@"; }
+fi
+bucket="$BACKUP_DIR/../bucket"
+s3_list_prefix() {
+    (cd "$bucket/$1" && printf '%s\0' *) > "$2"
+}
+aws() {
+    case "$1 $2" in
+        "configure set") return 0 ;;
+        "s3 rm") rm "$bucket/${3#*/backups/}" ;;
+        "s3 cp")
+            if [ "$4" = - ]; then cat "$bucket/${3#*/backups/}"
+            elif [[ "$3" = */staging-*.tar.gz ]]; then return 1
+            else cp "$3" "$bucket/${4#*/backups/}"
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+"""
+    result, _ = _cycle(tmp_path, s3_enabled=offsite, setup=setup)
+    assert result.returncode != 0
+    failure = "S3 upload failed for" if offsite else "could not write the weekly object"
+    assert failure in result.stdout
+    assert "expected staging files are missing" not in result.stdout
+    assert acknowledgment.exists() == acknowledged
+    assert (local / "daily" / f"staging-{current}.tar.gz").is_file()
+    for tier in tiers:
+        assert (tier / f"geolens_{current}.dump").is_file()
+        assert (tier / f"globals-{current}.sql").is_file()
+        assert not (tier / f"staging-{current}.tar.gz").exists()
+        assert (tier / f"geolens_{previous}.dump").is_file()
+        assert (tier / f"globals-{previous}.sql").is_file()
+        with tarfile.open(tier / f"staging-{previous}.tar.gz") as tar:
+            assert tar.extractfile("./" + marker).read() == volume
 
 
 def _seed_earlier_good_set(backup_dir: Path, ids: str) -> tuple[str, set[str]]:
@@ -677,3 +747,112 @@ if sys.platform == "darwin" and peak > limit:
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("offsite", [False, True])
+def test_empty_after_expiry_requires_both_receipts_and_catalog_owner(tmp_path, offsite):
+    import io
+    import tarfile
+
+    prefix = f"workspace/exports/{_ID_A}/"
+    marker = ".geolens-workspace-volume-v1"
+    receipt = {marker: b"a" * 32 + b"\n"}
+    files = {prefix + "workspace.json.geolens-v1-" + "a" * 32: b"ready"}
+    inventory = tmp_path / "keys"
+
+    def archive(name, entries):
+        path = tmp_path / name
+        with tarfile.open(path, "w:gz") as tar:
+            for key, data in entries.items():
+                member = tarfile.TarInfo("./" + key)
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        return path
+
+    def history(
+        previous,
+        current=receipt,
+        expired=prefix,
+        provider="local",
+        ready=(),
+        error=None,
+    ):
+        inventory.write_text(
+            (f"expired:{expired}\n" if expired else "")
+            + "workspace\n"
+            + "".join(key.encode().hex() + "\n" for key in ready)
+        )
+        old = archive("prior", previous)
+        harness = "set -euo pipefail\n" + _extract_function("verify_staging_files")
+        harness += '\nverify_staging_files "$1" "$2" "$2.db"\nverify_staging_files "$3" "" "$2.db"'
+        (tmp_path / "keys.db").unlink(missing_ok=True)
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                harness,
+                "_",
+                str(archive("today", current)) if current else "",
+                str(inventory),
+                "-" if offsite else str(old),
+            ],
+            input=old.read_bytes() if offsite else None,
+            capture_output=True,
+            env={"PATH": "/usr/bin:/bin", "STORAGE_PROVIDER": provider},
+        )
+        if error:
+            assert result.returncode != 0
+            assert error in result.stderr
+            return None
+        assert result.returncode == 0, result.stderr
+        expected = b"metadata" if current else b"empty"
+        assert result.stdout.splitlines()[0] == (b"exports" if ready else expected)
+        return result.stdout.splitlines()[1]
+
+    prior = receipt | files
+    older = {marker: b"b" * 32 + b"\n", "seeds/one.csv": b"operator"}
+    for missing in (files, files | {marker: older[marker]}):
+        history(
+            older,
+            current=missing,
+            expired="",
+            ready=files,
+            error=b"Missing or mismatched workspace volume identifier",
+        )
+    history(
+        older,
+        current=receipt,
+        expired="",
+        ready=files,
+        error=b"Staging archive lacks 1 referenced file",
+    )
+    assert history(older, current=prior, expired="", ready=files) == b"durable"
+    assert history(prior, current=prior, expired="", ready=files) == b"exports"
+    newer = {f"workspace/exports/{_ID_B}/report.json.geolens-v1-" + "a" * 32: b"report"}
+    assert history(prior | newer, current=receipt | newer, ready=newer) == b"exports"
+    assert history(prior, current=receipt | newer, ready=newer) == b"empty"
+    assert (
+        history(prior, current=receipt | newer, expired="", ready=newer) == b"durable"
+    )
+    assert (
+        history(prior, current=receipt | {"exports/scratch": b"temporary"}) == b"empty"
+    )
+    with tarfile.open(tmp_path / "today") as tar:
+        assert tar.getnames() == ["./" + marker]
+        restored = {marker: tar.extractfile("./" + marker).read()}
+    assert history(prior, current=restored) == b"empty"
+    assert history(prior, current={marker: b"b" * 32 + b"\n"}) == b"durable"
+    assert history(receipt | {prefix + "workspace.json": b"operator"}) == b"durable"
+    assert history(prior, current={}) == b"durable"
+    assert history(prior, expired="") == b"durable"
+    assert history(prior, expired=f"tenants/{_ID_B}/{prefix}") == b"durable"
+    assert history(files) == b"durable"
+    assert history(prior | {prefix + "notes": b"operator"}) == b"durable"
+    assert history(prior | {"seeds/one.csv": b"data"}) == b"durable"
+    assert history(prior | {marker: b"operator file"}) == b"durable"
+    for provider in ("s3", "azure"):
+        assert (
+            history(receipt | {"seeds/one.csv": b"data"}, provider=provider)
+            == b"durable"
+        )
+        assert history(prior, provider=provider) == b"empty"

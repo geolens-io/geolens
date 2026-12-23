@@ -9,6 +9,14 @@ and releases use semantic versioning.
 
 ### Added
 
+- On a single-tenant server, administrators with `transfer_workspace` can
+  export the whole workspace or selected datasets, maps and stories with
+  `geolens workspace export`. The package can include other people's private
+  content. The API adds `POST /admin/workspace/exports`, `GET` and `DELETE`
+  on `/admin/workspace/exports/{export_id}`, and
+  `GET /admin/workspace/exports/{export_id}/files/{position}`. Only the
+  requester can download files. Workspace import remains disabled.
+  See [Workspace exports](RUNBOOK.md#13-workspace-exports).
 - An integer column can be marked as a Unix timestamp, in seconds or
   milliseconds, on the dataset's Structure tab. Map popups and their titles
   then show it as a date and time with its time zone instead of a plain number.
@@ -54,14 +62,15 @@ and releases use semantic versioning.
   DCAT error bodies don't change, and clients that ignore the new member keep
   working. `detail` changes only for settings, as described under Security. The
   Create User form and the AI settings tab mark the fields the server refused.
-- An administrator can retry or release, from **Admin > Jobs**, an import whose
-  original GeoLens couldn't archive and kept for review. Retry archives the
-  upload once it is back. Release, after typing the dataset's title, stops
-  keeping the upload, so the cleanup sweeps delete it; it is audited, refused
-  while a retry could still archive the upload, and asks a second time, listing
-  every copy storage can still read, when there is one. A dataset with a blank
-  title is released by typing its id. An upload that changes while its archive is
-  kept is archived again. New routes:
+- In **Admin > Jobs**, administrators can retry or release an upload that
+  GeoLens couldn't archive. Retry archives the original once it's back.
+  Release lets the next cleanup sweep delete the upload. To confirm, enter
+  the dataset title. If the title is empty or spans multiple lines, the
+  dialog asks for the dataset ID instead. GeoLens records the release in
+  the audit log and refuses it while a retry could still archive the upload.
+  If any copies remain readable, the dialog lists them and asks again.
+  GeoLens archives the upload again if it changes during copying.
+  The new routes are
   `POST /api/admin/jobs/{id}/archive/retry` and `.../archive/release`.
 - `python -m scripts.repair_restored_bindings --as-service <dataset_id>` records
   a service copy restored from a version kept before 1.27, as `--as-upload`
@@ -86,6 +95,17 @@ and releases use semantic versioning.
   changed in GeoLens, which the report says. Classic Story Maps still get only
   `story.md`. The state file moves to version 8, which earlier versions of the
   CLI refuse.
+- `geolens login --verify` checks a `--token` or `--api-key` credential with
+  the server's `/auth/me` before storing it. If the check fails, login stores
+  nothing and keeps the existing login: a rejected credential exits 3, an
+  unreachable server or a reply not from a GeoLens server (such as a 500 or 503
+  whose body is not GeoLens's) exits 4, any other server error exits 5 and any
+  other answer but success exits 1. A proxy environment variable that is not
+  valid, or an instance URL that is not valid, has no host name or contains a
+  username or password, or whose port is not a number from 0 to 65535, exits 2
+  before any request. A dataset-scoped API key is refused by `/auth/me`, so
+  store it without `--verify`. Without `--verify`, login stores the credential
+  without contacting the server, as before.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -102,6 +122,11 @@ and releases use semantic versioning.
 
 ### Changed
 
+- Before upgrading, move your files out of the [directories reserved for
+  workspace exports](UPGRADING.md#upgrade). Cleanup can delete them, and
+  local backups can skip files whose names match generated export files.
+  During [rollback](UPGRADING.md#rollback), keep writers and backups stopped
+  until you reconcile storage with the restored catalog.
 - Saving or importing a rate limit, the OGC page size or the upload size limit
   now refuses `true`, `false` and fractions such as `50.5`. Before, they were
   turned into whole numbers. Values already saved keep working.
@@ -112,10 +137,12 @@ and releases use semantic versioning.
   maps (shared links and embeds included) and stories, and
   `created_by_display` never gives a name (`Restricted user`, or `Unknown` or
   `System` as before). Lineage sentences that analysis tools write no longer
-  name the account (`..., created on <date>.`), and migration 0119 removes the
-  name from existing ones that still read as generated. Signed-in users and API
-  keys see the fields as before. Contacts, attribution and organizations typed
-  into the metadata are unchanged.
+  name the account (`..., created on <date>.`). Migration 0119 removes the name
+  from unchanged generated sentences. It stops if row security applies to the
+  migration role on `catalog.records`, even if policies allow every row. The
+  role must also be able to alter the table to pause the `updated_at` trigger.
+  Signed-in users and API keys see the fields as before. Contacts, attribution
+  and organizations typed into the metadata are unchanged.
 - GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
   already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
   so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
@@ -145,6 +172,8 @@ and releases use semantic versioning.
   Managed re-uploads verify the original column before transferring a rule.
   Migration 0114, restoring a previous version and restoring a logical
   database dump with the updated restore script also pause retention.
+  Migration 0114 stops if row-level security applies to the migration
+  role on `catalog.datasets`.
   Dataset responses show the old setting to owners and admins in
   `paused_retention` and return `retention: null` until someone saves it
   again. See [Upgrading](UPGRADING.md#review-paused-row-retention).
@@ -198,13 +227,49 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- A newly built filtered export checks the table's current columns, not the
+  stored metadata, in every format, as GeoParquet already did. A filter on a
+  column the table no longer has answers 400, and a filter on a column that the
+  metadata missed works. If a column is dropped outside GeoLens, an identical
+  GET or HEAD can still use the cached file for up to 60 seconds. A filtered
+  CSV with `xy=true` adds no coordinate columns when the table has its own
+  `longitude` or `latitude`, and negative numbers in a numeric column that the
+  metadata missed are written unchanged.
+- The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
+  value that contains a character outside ASCII, naming the input to replace
+  with exit code 2 in text and JSON modes instead of failing with a traceback
+  when a request header is built. Existing stored settings stay in place, and
+  logout still removes the affected profile locally.
 - The CLI rejects a token or API key with surrounding whitespace or
-  non-ASCII characters at login before storing it, and reports the same usage
-  error (exit code 2 in text and JSON modes) when a saved value or
-  `GEOLENS_TOKEN` cannot be sent in an HTTP header. The offending value is not
-  printed, the previous login stays in place, and local logout still works.
+  non-ASCII characters at login before storing it, with or without `--verify`,
+  and keeps the previous login. A saved value or `GEOLENS_TOKEN` with
+  surrounding whitespace, or a saved value that is not a string, gets a usage
+  error too (exit code 2 in text and JSON modes). The offending value is not
+  printed, and local logout still works.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
+- On the Structure tab, tabbing through a field description without changing
+  it no longer overwrites someone else’s edit. If a save fails, you can retry
+  without retyping your changes.
+- Changing an integer field’s timestamp format twice in quick succession
+  now keeps your last choice. An earlier format change can no longer clear
+  units you entered while it was saving.
+- When a version 2 publish manifest sets a map's view, GeoLens limits zoom
+  to 22 and pitch to 60 degrees. The dry run and the publish both report
+  warning `A076` with the values that changed. Views kept from an earlier
+  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
+  which saves the view on screen.
+- On the Structure tab, if someone changes or replaces a field while you
+  edit it, you can review the current value and keep or discard your draft.
+  Attribute responses now include `attribute_version`. Pass it as the optional
+  `expected_attribute_version` query parameter when updating or resetting
+  field metadata. A mismatch returns 409 with `detail.code` set to
+  `attribute_changed`, and a removed field returns 404. Requests without a
+  version work as before.
+- The data and field tables keep a refused edit while you switch dataset tabs,
+  so you can copy it before reviewing the other person's change. A save that
+  fails for another reason keeps your text too, even after you open another
+  cell. Leaving the dataset asks first while an edit is unsaved.
 - The story reader's chapter tab strip keeps a thin horizontal scrollbar below
   the tabs instead of drawing it over the chapter titles when the tabs
   overflow, and pads the tabs so the keyboard focus ring is not clipped; the
@@ -215,6 +280,8 @@ and releases use semantic versioning.
   `geolens login` refuses to replace the file. Before, invalid TOML was read as
   no config (exit 2 or 3, and `login` replaced it), most other cases ended in a
   traceback, and a non-string `username` was ignored.
+- Opening a public page while signed out no longer checks an earlier
+  analysis job for a new thumbnail. The check resumes after sign-in.
 - Network errors such as an undecodable body or too many redirects exit 4
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
@@ -228,6 +295,17 @@ and releases use semantic versioning.
   may have been made, and what to check before trying again, after a non-JSON
   success, a 500, 502 or 504, an undecodable reply or redirect loop, or a
   timeout or dropped connection once the request was sent.
+- Editing a feature saves only the attributes you change. Each new feature
+  starts with a fresh form, and selecting a feature without moving it no
+  longer rewrites its coordinates. The data table also checks that the
+  dataset still uses the same table before saving a cell.
+- The attribute table no longer offers editing on a dataset registered from a
+  view that PostgreSQL can't update or delete through, such as a join view or
+  a materialized view. Pages of such a view also load faster for editors,
+  because GeoLens no longer computes row versions for them. An edit sent
+  through the API anyway answers 400 instead of 500.
+- The Python SDK keeps the 1.37 positional argument order for dataset,
+  retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
   `GET /api/catalog/collections/` accepts `search`, `sort_by` and `sort_dir`
   and returns the matching total. The API still lists new collections first
@@ -236,16 +314,31 @@ and releases use semantic versioning.
   and records the change in the audit log. Renaming a collection to an
   existing name returns HTTP 409.
 - A collection's date range stays open when a visible dataset is ongoing.
+- `geolens apply` can replace a raster from a local file when its owner is at
+  the storage limit. For a version 2 manifest, the CLI sends the dataset key
+  with the upload. The two upload endpoints accept it as the optional query
+  parameter `manifest_dataset_key`. An upload that receives credit for the
+  existing raster can only replace that raster through the manifest.
+  The file size limit and the storage check on the converted raster still apply.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.
+- Before you delete a column, the Structure tab now counts saved maps that
+  use the column in a popup title, label or icon template.
+- The Structure tab asks you to review a column again if another edit in
+  GeoLens changed the data or replaced the column while you were deciding
+  whether to delete it. The column references API returns `column_version`.
+  Pass it as `expected_column_version` on DELETE to get a 409
+  (`column_changed`) when the preview is stale. The parameter is optional.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
 - Restoring a database with `scripts/restore.sh` isolates its cached tiles and
   downloads from earlier edits, even when the same version numbers recur.
   For a [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage),
   use `--keep-stopped` to keep workers from processing pending deletions
-  before you restore the files.
+  before you restore the files. The extraction command now checks that
+  `upload_staging` is empty so files from a later backup cannot mix with
+  the restored data.
 - The worker retries storage cleanup if a dataset deletion commits and the
   API exits or the object store fails.
 - A missing or emptied staging volume can no longer displace the last backup
@@ -264,11 +357,20 @@ and releases use semantic versioning.
   are unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
-  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
-  verifying the upgrade or rollback.
+  stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
+  after verifying a successful upgrade, or before starting any writer after a
+  rollback.
 - Fresh installs and upgrades from the official repository now default to
   the latest stable GitHub Release. Re-running the installer keeps the saved
   image version and Compose project. It stops if an upgrade is still open.
+  If the installed upgrade helper is missing or incompatible, the installer
+  directs you to [stage the upgrade helpers](UPGRADING.md#stage-the-upgrade-helpers).
+- `scripts/upgrade.sh` no longer retries an open upgrade while the API or worker
+  may be running, and asks on a terminal whether anything has written since the
+  failed attempt. After a rollback, [archive the record](RUNBOOK.md#archive-the-rollback-record)
+  so the next attempt takes a new dump that includes later edits. The printed
+  rollback steps now start the old worker only after you check
+  [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
@@ -281,6 +383,15 @@ and releases use semantic versioning.
   access checks pass and the readable layers have changed, a layer or
   dashboard replacement with these IDs returns 409 `stale_write`. The builder
   sends the IDs for dashboard edits and ArcGIS migration sends them on updates.
+- When two people edit the same feature, the second editor can review the
+  conflict without losing their draft. Edits to other features can still
+  save. Editors get `feature_version` on single reads and updates. Send
+  `expected_feature_version` on PUT, PATCH or DELETE to check it. The rows
+  API accepts `with_feature_versions=true` and returns `feature_versions` in
+  row order. A null version means the server could not identify the row
+  reliably. For batch deletion, send `expected_feature_versions` in the same
+  order as the IDs. A stale version returns 409 (`feature_changed`)
+  and cancels the whole write. All version checks are optional for API clients.
 - When a concurrent edit prevents GeoLens from recording which layers or
   terrain an editor saw, `GET /api/maps/{id}` returns 409
   `catalog_lock_conflict`. Retry the read. Reopening an unchanged view
@@ -327,6 +438,8 @@ and releases use semantic versioning.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
+- In Admin settings, resetting a field no longer erases text you type while
+  the reset finishes, even if you switch tabs and come back.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
@@ -390,6 +503,14 @@ and releases use semantic versioning.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- In `multi_tenant` mode, streamed reads use the tenant role for every
+  batch. Refreshes can compare incoming rows with live data and skip a
+  new version when the data is unchanged.
+- In `multi_tenant` mode, vector imports can detect geometry before the
+  reader has access to the table. Replacements can record the previous
+  version without giving the data writer access to the catalog.
+- When a vector replacement keeps the live table, the reader loses access
+  to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
@@ -424,12 +545,25 @@ and releases use semantic versioning.
 - Database builds now install Debian security updates and use `setpriv` to
   start PostgreSQL as the `postgres` user. Compose pins TiTiler and Valkey by
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
+  Upgrading the bundled production Valkey clears service credentials that
+  queued imports and refreshes still need; [let those jobs finish
+  first](UPGRADING.md#upgrade).
 - The bundled database moves to PostgreSQL 18.7, and a build that would
   install an older server fails. An upgrade restarts the database once; see
   [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the
   optional index rebuild.
 - Raster processing no longer loads GDAL's netCDF, HDF4, GRIB and HDF5-based
   drivers. Only GeoTIFF uploads reach it, so no import changes.
+- The frontend container stops at start when `API_BASE_URL`,
+  `TILE_BASE_URL` or `PUBLIC_APP_URL` is set and lacks a host or an `http://` or
+  `https://` scheme, or holds a character other than letters, digits and
+  `: / . - _ ~ % @ [ ] ! $ ' ( ) * + , ; =`, plus `&` in the path of either
+  base URL. Unset or empty, each works as before. These values are written
+  into `env-config.js` and the link-preview image tag, where a double quote,
+  `<`, `|`, a line break or, in the link-preview tag, `&` broke the page or
+  added markup to it. The log names the setting, not the value. The two base
+  URLs can still be a path such as the default `/api`. See
+  [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
 
 ## [1.37.0] - 2026-12-12
 

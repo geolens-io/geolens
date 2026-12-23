@@ -65,6 +65,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   stale_never_committed: 'errors.jobFailureStaleNeverCommitted',
   stale_never_queued: 'errors.jobFailureStaleNeverQueued',
   transfer_orphaned: 'errors.jobFailureTransferOrphaned',
+  transfer_refused: 'errors.jobFailureTransferRefused',
   upload_abandoned: 'errors.jobFailureUploadAbandoned',
   user_cancelled: 'errors.jobFailureUserCancelled',
   vrt_member_band_count_differs: 'errors.jobFailureVrtMemberBandCountDiffers',
@@ -78,6 +79,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   vrt_member_unreadable: 'errors.jobFailureVrtMemberUnreadable',
   wfs_short: 'errors.jobFailureWfsShort',
   worker_lost: 'errors.jobFailureWorkerLost',
+  workspace_export_failed: 'errors.jobFailureWorkspaceExportFailed',
 };
 
 /**

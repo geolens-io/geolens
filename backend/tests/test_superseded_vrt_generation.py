@@ -29,6 +29,9 @@ from app.processing.ingest.publish_followups import run_owed_publish_followups
 from app.processing.ingest.tasks_raster_common import PublishObservation
 from app.processing.raster.models import RasterAsset, VrtGeneration
 from tests.test_publish_followups import _make_due
+from tests.test_publish_followups import (
+    _only_this_tests_followups as _only_this_tests_followups,
+)
 from tests.test_raster_replace_1221 import (
     _make_live_raster,
     _make_vrt_parent,
@@ -158,10 +161,7 @@ async def _owed(job_id) -> dict | None:
 
 @contextmanager
 def _completion_steps(vrt_id):
-    """Record each catalog cache purge, and each refresh of ``vrt_id``'s embedding, the follow-ups run, in order.
-
-    A sweep also runs records other tests left due, so only this VRT's embedding counts.
-    """
+    """Record each catalog cache purge, and each refresh of ``vrt_id``'s embedding, the follow-ups run, in order."""
     steps: list[str] = []
 
     async def _cache() -> None:

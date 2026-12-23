@@ -169,6 +169,41 @@ def test_stored_or_env_credential_is_rejected_before_any_request(
     assert mock_keyring == {}
 
 
+@pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize(
+    "kind,field,label",
+    [
+        ("bearer", "bearer_token", "stored bearer token"),
+        ("api_key", "api_key", "stored API key"),
+    ],
+)
+def test_saved_integer_is_rejected_before_client_setup(
+    runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode, kind, field, label
+):
+    _config.write_default_instance(INSTANCE, None)
+    number = "23719"
+    _config.credentials_path().write_text(
+        f'["{INSTANCE}"]\nactive_kind = "{kind}"\n{field} = {number}\n',
+        encoding="utf-8",
+    )
+    before = _snapshot(tmp_xdg_home)
+    monkeypatch.setattr("geolens_cli.main.make_client", _fail_make_client)
+
+    args = ["--json", "whoami"] if json_mode else ["whoami"]
+    result = runner.invoke(app, args)
+
+    _assert_error_output(
+        result,
+        json_mode,
+        phrases=(label, "must be a string", "geolens login"),
+        forbidden=(number, "AttributeError"),
+    )
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
+    assert _snapshot(tmp_xdg_home) == before
+    assert mock_keyring == {}
+
+
 def test_login_accepts_a_valid_ascii_credential(
     runner, tmp_xdg_home, mock_keyring, monkeypatch
 ):

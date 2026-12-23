@@ -29,22 +29,22 @@ class OGCCollectionMetadata:
         title (str): Human-readable collection title.
         links (list[OGCLink]): Collection navigation links (self, items, queryables, etc.).
         description (None | str | Unset): Collection description.
-        license_ (None | str | Unset): The dataset's license, as its catalog record gives it.
         extent (None | OGCCollectionMetadataExtentType0 | Unset): Spatial and temporal extent (OGC API Features extent
             object).
         item_type (str | Unset): Type of items in the collection: 'feature' for vector feature collections, 'coverage'
             for raster/VRT collections (which expose tiles instead of feature items). Default: 'feature'.
         crs (list[str] | Unset): Coordinate reference systems supported for items in this collection.
+        license_ (None | str | Unset): The dataset's license, as its catalog record gives it.
     """
 
     id: str
     title: str
     links: list[OGCLink]
     description: None | str | Unset = UNSET
-    license_: None | str | Unset = UNSET
     extent: None | OGCCollectionMetadataExtentType0 | Unset = UNSET
     item_type: str | Unset = "feature"
     crs: list[str] | Unset = UNSET
+    license_: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -67,12 +67,6 @@ class OGCCollectionMetadata:
         else:
             description = self.description
 
-        license_: None | str | Unset
-        if isinstance(self.license_, Unset):
-            license_ = UNSET
-        else:
-            license_ = self.license_
-
         extent: dict[str, Any] | None | Unset
         if isinstance(self.extent, Unset):
             extent = UNSET
@@ -87,6 +81,12 @@ class OGCCollectionMetadata:
         if not isinstance(self.crs, Unset):
             crs = self.crs
 
+        license_: None | str | Unset
+        if isinstance(self.license_, Unset):
+            license_ = UNSET
+        else:
+            license_ = self.license_
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -98,14 +98,14 @@ class OGCCollectionMetadata:
         )
         if description is not UNSET:
             field_dict["description"] = description
-        if license_ is not UNSET:
-            field_dict["license"] = license_
         if extent is not UNSET:
             field_dict["extent"] = extent
         if item_type is not UNSET:
             field_dict["itemType"] = item_type
         if crs is not UNSET:
             field_dict["crs"] = crs
+        if license_ is not UNSET:
+            field_dict["license"] = license_
 
         return field_dict
 
@@ -137,15 +137,6 @@ class OGCCollectionMetadata:
 
         description = _parse_description(d.pop("description", UNSET))
 
-        def _parse_license_(data: object) -> None | str | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(None | str | Unset, data)
-
-        license_ = _parse_license_(d.pop("license", UNSET))
-
         def _parse_extent(
             data: object,
         ) -> None | OGCCollectionMetadataExtentType0 | Unset:
@@ -169,15 +160,24 @@ class OGCCollectionMetadata:
 
         crs = cast(list[str], d.pop("crs", UNSET))
 
+        def _parse_license_(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        license_ = _parse_license_(d.pop("license", UNSET))
+
         ogc_collection_metadata = cls(
             id=id,
             title=title,
             links=links,
             description=description,
-            license_=license_,
             extent=extent,
             item_type=item_type,
             crs=crs,
+            license_=license_,
         )
 
         ogc_collection_metadata.additional_properties = d
