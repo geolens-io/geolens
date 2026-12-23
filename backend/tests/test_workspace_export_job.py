@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncMappingResult
 from app.core.db.tenant_session import current_tenant_var
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, TRANSFER_WORKSPACE
 from app.core.tiles3d import TILESET_ENTRY_POINT, tileset_attempt_prefix
+from app.core.version import app_version
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import ApiKey, Role, User, UserRole
 from app.modules.catalog.datasets.domain.models import (
@@ -335,6 +336,10 @@ async def test_a_story_alone_exports_a_package_that_checks(
     files = await read_package(test_db_session, ids[0])
     assert list(files)[-1] == pkg.MANIFEST_PATH
     manifest, objects = check(files)
+    assert manifest.generator.geolens == app_version() != "unknown"
+    assert manifest.generator.postgis == await test_db_session.scalar(
+        text("SELECT postgis_lib_version()")
+    )
     assert {str(entry.path) for entry in manifest.files} >= {
         f"objects/datasets/{dataset_id}.json",
         f"objects/maps/{map_id}.json",

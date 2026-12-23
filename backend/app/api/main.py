@@ -38,6 +38,7 @@ from app.core.async_io import run_in_thread_draining
 from app.core.db.tenant_session import tenant_job_context
 from app.core.logging_config import setup_logging
 from app.core.tenancy import is_multi_tenant
+from app.core.version import app_version
 from app.api.no_compress_paths import NoCompressionByPathMiddleware
 from app.core.runtime.staging import (
     EXPORTS_PERIODIC_SWEEP_AGE_SECONDS,
@@ -730,25 +731,9 @@ _OPENAPI_TAGS = [
 _is_production = settings.is_production
 
 
-# Read from the installed backend distribution metadata so
-# `make version-check` can enforce that all version sites agree. The fallback
-# below covers a source checkout with no `uv pip install -e .`; `make bump`
-# rewrites it.
-_FALLBACK_APP_VERSION = "1.38.0"
-
-
-def _resolve_app_version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("geolens-backend")
-    except PackageNotFoundError:
-        return _FALLBACK_APP_VERSION
-
-
 app = FastAPI(
     title="GeoLens API",
-    version=_resolve_app_version(),
+    version=app_version(),
     summary="PostGIS-native geospatial data catalog with OGC API Features and Records support",
     description=_DESCRIPTION,
     # FastAPI adds the root path to ``servers`` only when serving

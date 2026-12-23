@@ -511,8 +511,8 @@ def _write_full_repo_fixture(
     paths["BACKEND_PYPROJECT"] = write(
         "backend/pyproject.toml", f'[project]\nname = "x"\nversion = "{version}"\n'
     )
-    paths["MAIN_PY"] = write(
-        "backend/app/api/main.py", f'_FALLBACK_APP_VERSION = "{version}"\n'
+    paths["VERSION_PY"] = write(
+        "backend/app/core/version.py", f'_FALLBACK_APP_VERSION = "{version}"\n'
     )
     paths["OPENAPI_PATH"] = write(
         "backend/openapi.json", json.dumps({"info": {"version": version}}) + "\n"
@@ -592,7 +592,7 @@ def _write_full_repo_fixture(
 def _patch_bv_sites(root: pathlib.Path, changelog_path: pathlib.Path) -> None:
     bv_main_module.REPO_ROOT = root
     bv_main_module.BACKEND_PYPROJECT = root / "backend" / "pyproject.toml"
-    bv_main_module.MAIN_PY = root / "backend" / "app" / "api" / "main.py"
+    bv_main_module.VERSION_PY = root / "backend" / "app" / "core" / "version.py"
     bv_main_module.OPENAPI_PATH = root / "backend" / "openapi.json"
     bv_main_module.FRONTEND_PACKAGE = root / "frontend" / "package.json"
     bv_main_module.ROOT_PACKAGE = root / "package.json"

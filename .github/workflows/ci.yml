@@ -1239,7 +1239,7 @@ jobs:
 
   # ---------- version coherence ----------
   # Assert every version site agrees (backend/cli/sdks×2/root+frontend
-  # package.json/openapi.json info.version/main.py fallback constant/the 5
+  # package.json/openapi.json info.version/core/version.py fallback constant/the 5
   # lockfiles that embed the package's own version). Blocks a
   # release where one site silently drifted from the rest. Pure stdlib (tomllib
   # + json + re); no DB, no Docker, runs on every push/PR.

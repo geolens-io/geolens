@@ -25,7 +25,7 @@ backstop.
 
 Sites checked:
   - backend/pyproject.toml                  [project].version (canonical)
-  - backend/app/api/main.py                 _FALLBACK_APP_VERSION constant
+  - backend/app/core/version.py             _FALLBACK_APP_VERSION constant
   - backend/openapi.json                    info.version
   - frontend/package.json                   .version
   - package.json                            (root) .version
@@ -69,7 +69,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 BACKEND_PYPROJECT = REPO_ROOT / "backend" / "pyproject.toml"
-MAIN_PY = REPO_ROOT / "backend" / "app" / "api" / "main.py"
+VERSION_PY = REPO_ROOT / "backend" / "app" / "core" / "version.py"
 OPENAPI_PATH = REPO_ROOT / "backend" / "openapi.json"
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 ROOT_PACKAGE = REPO_ROOT / "package.json"
@@ -136,7 +136,7 @@ def _openapi_version(path: Path) -> str:
     return json.loads(path.read_text())["info"]["version"]
 
 
-def _main_fallback_version(path: Path) -> str:
+def _fallback_version(path: Path) -> str:
     m = re.search(
         r'^_FALLBACK_APP_VERSION = "([^"]*)"$', path.read_text(), re.MULTILINE
     )
@@ -375,7 +375,7 @@ def main() -> int:
     sites[f"{_rel(BACKEND_PYPROJECT)} ([project].version)"] = _pyproject_version(
         BACKEND_PYPROJECT
     )
-    sites[f"{_rel(MAIN_PY)} (_FALLBACK_APP_VERSION)"] = _main_fallback_version(MAIN_PY)
+    sites[f"{_rel(VERSION_PY)} (_FALLBACK_APP_VERSION)"] = _fallback_version(VERSION_PY)
     sites[f"{_rel(OPENAPI_PATH)} (info.version)"] = _openapi_version(OPENAPI_PATH)
     sites[f"{_rel(FRONTEND_PACKAGE)} (.version)"] = _package_json_version(
         FRONTEND_PACKAGE

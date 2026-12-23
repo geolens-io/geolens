@@ -5746,12 +5746,13 @@ async def test_without_package_metadata_the_key_carries_the_release_version(
     import importlib.metadata
 
     from app.api import main
+    from app.core import version
 
     def _missing(name):
         raise importlib.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(importlib.metadata, "version", _missing)
-    monkeypatch.setattr(main.app, "version", main._resolve_app_version())
+    monkeypatch.setattr(main.app, "version", version.app_version())
 
     dataset = await _dataset(test_db_session, "No Metadata")
     assert (
@@ -5775,5 +5776,5 @@ async def test_without_package_metadata_the_key_carries_the_release_version(
             exporter_version=version,
         )
 
-    assert stored_selection == _selection(main._FALLBACK_APP_VERSION)
+    assert stored_selection == _selection(version._FALLBACK_APP_VERSION)
     assert stored_selection != _selection("source")
