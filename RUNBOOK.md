@@ -84,6 +84,19 @@ The guide's
 [Backup destinations](https://docs.getgeolens.com/guides/admin/backups/#backup-destinations)
 section lists the file names and formats.
 
+GeoLens reserves `workspace/exports/<uuid>/` and
+`tenants/<tenant-id>/workspace/exports/<uuid>/` for workspace exports.
+Move operator files such as manifest sources out of these directories before
+using exports. Cleanup of a failed, cancelled or refused export can remove
+that export's entire directory, including operator files.
+
+With local storage, the backup service checks for the generated files of
+ready exports listed in the dump. It skips other generated files when the
+live catalog identifies the export and tenant. If the export row is missing
+or the catalog predates the export tables, backups can include unfinished
+files. A directory name alone cannot establish ownership. Follow the
+[restore checks](#reconcile-storage-after-restore-or-rollback) before restarting backups.
+
 If staging previously held files to keep and now has none, the cycle fails.
 The backup service checks older archives for files, including offsite archives
 when uploads are enabled. The backup role needs `s3:GetObject` for those
@@ -100,8 +113,8 @@ restore point.
 With `STORAGE_PROVIDER=local`, the dump and the list of expected files share a
 PostgreSQL snapshot. The backup checks the archive for each key the catalog
 stores for datasets, rasters, map images and icons, and story assets. If a
-replacement removes an old key before the archive captures it, the cycle
-fails. Retry after writes settle. The check covers only the paths recorded
+replacement or a deletion removes a key before the archive captures it, the
+cycle fails. Retry after writes settle. The check covers only the paths recorded
 directly in the catalog. For example, it checks the entry JSON for a 3D Tiles
 dataset. You still need to verify the tiles it links to, the contents of
 files replaced in place and any temporary ingest files.
@@ -655,12 +668,19 @@ script can restart workers without pausing row retention after a logical
 restore. For dumps that include migration 0114, this can delete rows from
 a different table that inherited the saved table identifier.
 
-For a database-only restore, use the command below. If you also need to
-restore files, follow the [full restore procedure](#step-by-step-full-restore-db--object-storage)
-and pass `--keep-stopped` from the start.
+Before restoring or rolling back the database, run `docker compose stop backup`.
+The backup service takes a dump on startup. `restore.sh` stops the API and
+worker but leaves backup alone. Stop other writers and keep separate copies
+of the current catalog and storage.
+
+If you also need to restore files, follow the
+[full restore procedure](#step-by-step-full-restore-db--object-storage).
+For a database-only restore, substitute the path to your dump below.
+After the restore succeeds, [reconcile storage](#reconcile-storage-after-restore-or-rollback)
+before running the restart command printed by `restore.sh`.
 
 ```bash
-./scripts/restore.sh <dump-file>
+./scripts/restore.sh --keep-stopped './restore/geolens_<YYYYmmdd_HHMMSS>.dump'
 ```
 
 `scripts/restore.sh` is the **canonical operator-facing restore entry point**. It:
@@ -896,17 +916,61 @@ Then run `scripts/restore.sh` as in
 Step 7 of the [canonical entry point](#canonical-restore-entry-point) rebuilds
 the grants and `data.*` ownership a restored dump lacks.
 
+### Reconcile storage after restore or rollback
+
+Keep backups and writers stopped. A database-only restore or rollback can
+leave newer files in storage, including output from jobs missing from the
+restored catalog. This also applies if the database has no export tables.
+
+1. Compare the saved catalog and storage with the recovery point. Keep
+   newer files and anything of uncertain ownership separately, outside the
+   active volume or bucket. Preserve operator data. Before deleting a file,
+   confirm the export ID, tenant and file ownership against the saved catalog.
+2. Check the files that live catalog items need at the recovery point.
+   Recover missing or damaged files from the matching backup before proceeding.
+3. For each ready export, verify file sizes and SHA-256 checksums against
+   `catalog.workspace_export_files`, including originals outside the export
+   directory. Recover missing or damaged files generated under
+   `workspace/exports/<uuid>/` from the matching backup before proceeding.
+   An export can still reference a file that someone later replaced or
+   deleted. If only the export needs that version and the matching backup
+   lacks it, record the export ID and missing file, treat the export as
+   unusable and continue the restore. Never recover deliberately deleted data
+   or overwrite a live file to repair a stale export.
+
+Return to your restore procedure to start the application. Once you verify
+recovery, resume Compose backups with `docker compose up -d backup` if
+previously enabled. Check the first new archive locally and offsite if
+configured before discarding the saved copies.
+
+### Retry a failed archive copy
+
+If a copy or validation fails and you created `./restore` for that attempt,
+move the whole directory aside, including hidden files. The globals file
+can contain role password verifiers. Keep the saved directory private.
+
+```bash
+saved=$(mktemp -d ./restore-attempt.XXXXXXXX) &&
+mv ./restore "$saved/"
+```
+
+Stop if either command fails. Otherwise, repeat the copy step from the
+start so it creates a fresh `./restore`.
+
 ### Step-by-step: full restore (DB + object storage)
 
-Keep every API replica and worker stopped through extraction. A backup can
-contain both a pending deletion and the files it covers. A worker that starts
+Run `docker compose stop backup` before copying the backup set. Keep a copy
+of the current catalog and storage. Keep every API replica and worker
+stopped through extraction. A backup can contain both a pending deletion
+and the files it covers. A worker that starts
 against an empty volume can mark the deletion complete, leaving those files
 behind when you extract the archive.
 
 The default backup service writes to `/backups/daily` in the `backup_data`
 volume. Set `project` to the Compose project name from `docker volume ls` and
 `stamp` to the timestamp you chose in [Finding the dump to restore](#finding-the-dump-to-restore).
-Use an empty host directory. Stop if any command fails.
+Stop if any command fails. Before repeating step 0,
+[save the failed attempt](#retry-a-failed-archive-copy).
 
 ```bash
 # 0. Copy the complete backup set to the host.
@@ -925,13 +989,28 @@ tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
 
 On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
-before restoring the database. Check the target volume name first. Docker
-can create a new volume if you mistype it.
+before restoring the database. Prepare an empty `upload_staging` volume.
+Keep the previous volume or a separate copy of its contents until you verify
+the restore. Extracting over existing files can leave newer objects in the
+next backup even when the restored database has no record of them.
+Check the target volume name first. Docker can create a new volume if you
+mistype it.
 
 ```bash
 docker volume inspect "${project:?}_upload_staging" &&
-./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump" &&
-docker run --rm -i -v "${project:?}_upload_staging:/staging" alpine tar xzf - -C /staging \
+./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
+```
+
+Once the database restore succeeds, extract the matching archive. The
+command checks the mounted volume for existing entries, including hidden
+files, before reading the archive from the host.
+
+```bash
+docker run --rm -i -v "${project:?}_upload_staging:/staging" -w /staging alpine sh -ec '
+  entries=$(find . -mindepth 1 -prune -print)
+  [ -z "$entries" ] || { echo "upload_staging is not empty" >&2; exit 1; }
+  tar xzf -
+' \
   < "./restore/staging-${stamp:?}.tar.gz"
 ```
 
@@ -939,7 +1018,8 @@ Verify the extracted files and finish any separate bucket recovery before
 starting services. If the archive is missing or extraction fails, leave the
 writers stopped. Use the matching archive from a complete backup set.
 
-After verification, run the `docker compose start` command printed by
+After [reconciling storage](#reconcile-storage-after-restore-or-rollback),
+run the `docker compose start` command printed by
 `restore.sh`. It lists only services that were running before the restore.
 If Compose could not report the previous state, start only the services
 you confirmed were running. On a fresh installation, bring up the stack with
@@ -1003,8 +1083,9 @@ separately. Give a test restore its own object storage before running workers.
 
 **Step 1: Restore the database from a provider snapshot or PITR.**
 
-Stop the API, workers and tile seeders first. Keep them stopped until you
-verify the restored files in step 2. Once the database is back,
+Run `docker compose stop backup` first. Stop the API, workers and tile seeders.
+Keep them stopped until you verify the restored files in step 2. Keep a
+separate copy of the current catalog and storage. Once the database is back,
 [rotate its cache namespace](#rotate-the-cache-namespace-after-a-manual-restore).
 
 | Provider | Documentation entry point |
@@ -1019,23 +1100,31 @@ After restoration, verify that the DB is reachable and extensions are present
 
 **Step 2: Restore the object-storage archive into the `upload_staging` volume.**
 
-The GeoLens backup container archives the local `upload_staging` volume as
-`staging-<YYYYmmdd_HHMMSS>.tar.gz` inside the `backup_data` named volume. Copy it
-out to the host, then extract:
+Choose the staging archive for the recovery point. Prepare an empty
+`upload_staging` volume and keep the previous files separately. Set `project`
+to the Compose project name and `stamp` to the archive timestamp. Copy the
+archive from `backup_data` to a new directory on the host. Stop if any command
+fails. Before repeating the copy,
+[save the failed attempt](#retry-a-failed-archive-copy).
 
 ```bash
-# Replace <project> with your Compose project name (see `docker volume ls`).
-mkdir -p ./restore && chmod 700 ./restore && \
-docker run --rm \
-  -v <project>_backup_data:/backups:ro \
+project='<project>'
+stamp='<YYYYmmdd_HHMMSS>'
+docker volume inspect "${project:?}_upload_staging" &&
+mkdir -m 700 ./restore &&
+docker run --rm -e stamp="${stamp:?}" -e owner="$(id -u):$(id -g)" \
+  -v "${project:?}_backup_data:/backups:ro" \
   -v "$(pwd)/restore":/out \
-  alpine sh -c 'cp /backups/daily/staging-<YYYYmmdd_HHMMSS>.tar.gz /out/; ls -lh /out'
-
-docker run --rm \
-  -v <project>_upload_staging:/staging \
-  -v "$(pwd)/restore":/restore:ro \
-  alpine sh -c 'cd /staging && tar xzf /restore/staging-<YYYYmmdd_HHMMSS>.tar.gz'
+  alpine sh -ec 'archive="staging-${stamp}.tar.gz"
+                 cp "/backups/daily/$archive" /out/
+                 chown "$owner" "/out/$archive"' &&
+tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
 ```
+
+After the copy succeeds, run only the `docker run --rm -i` extraction command
+in [the full restore procedure](#step-by-step-full-restore-db--object-storage).
+Keep services stopped until extraction succeeds and you
+[reconcile storage](#reconcile-storage-after-restore-or-rollback).
 
 **Step 3: Boot the application against the recovered database.**
 
@@ -2046,7 +2135,14 @@ docker compose stop backup
 
 ### 1. Assess scope
 
-Determine what was lost:
+For managed Postgres, check the database and available recovery points
+with your provider. Check for missing uploads, then follow the
+[provider recovery steps](#step-by-step-full-restore-managed-db-mode).
+Those steps include copying and extracting the staging archive. Resume at
+[step 5](#5-verify-row-counts-and-application-boot).
+
+For bundled Postgres, answer these questions before choosing a dump.
+
 - Is the database intact? (`docker compose exec db psql -U geolens -c '\l'`)
 - Are uploaded source files (in `upload_staging`) missing?
 - What is the latest backup timestamp? (`docker run --rm -v <project>_backup_data:/backups:ro alpine sh -c 'ls -lt /backups/daily/*.dump' | head -5`, with your Compose project name from `docker volume ls` as `<project>`)
@@ -2084,33 +2180,38 @@ replace that day's good dump with a dump of the damaged or half-restored
 database, and could prune files while you copy them. Retention keeps the dump named
 in `/backups/.last-good-dump` until a database holding at least half of its
 sampled catalog records replaces it, but a half-restored database can reach
-that. `restore.sh` leaves the backup service stopped. Copy out that day's
+that. `restore.sh` does not manage the backup service. Copy out that day's
 whole backup set too if the one you plan to restore is older.
 
 If the daily dump is corrupt, fall back to a weekly backup under
 `/backups/weekly/`, or to a pre-upgrade dump under `backups/pre-upgrade/`.
+Move the first `./restore` directory aside before copying another backup set.
 
 ### 3. Restore the database
 
-For bundled Postgres, use the timestamp from step 2.
 If you only need the database, use the [database-only procedure](#canonical-restore-entry-point)
-and skip step 4.
+and resume at step 5. For a full restore, keep the previous files separately
+and prepare an empty `upload_staging` volume. Use the project and timestamp
+from step 2.
 
 ```bash
+docker volume inspect "${project:?}_upload_staging" &&
 ./scripts/restore.sh --keep-stopped "./restore/geolens_${stamp:?}.dump"
 ```
 
-For managed Postgres, follow the [provider recovery steps](#step-by-step-full-restore-managed-db-mode).
-
 ### 4. Restore object storage
 
-Keep workers and the API stopped. For bundled Postgres, follow the
-[full restore procedure](#step-by-step-full-restore-db--object-storage)
+After the database restore succeeds, keep workers and the API stopped.
+Follow the [full restore procedure](#step-by-step-full-restore-db--object-storage)
 from archive extraction onward. Verify the restored files before running
 the restart command printed by `restore.sh`. If extraction fails, leave
 the services stopped.
 
 ### 5. Verify row counts and application boot
+
+For managed Postgres, run the SQL below in your provider's SQL console,
+then run `docker compose ps` on the host. For bundled Postgres, run both
+commands on the host.
 
 ```bash
 # Quick row-count sanity check (restore.sh also runs this automatically)
@@ -3321,17 +3422,25 @@ set the exact version you ran before (the upgrade script prints it): `latest` no
 names the new release.
 Remove the new release's containers with
 `docker compose --project-directory . rm -sf migrate api worker backup`.
-Otherwise `restore.sh` can restart a new-release container and migrate the
-restored data forward again.
+Otherwise a new-release container can migrate the restored data forward
+again. Stop any remaining writers and save separate copies of the current
+catalog and storage before restoring.
 
-For the bundled database use `"$helpers/restore.sh"` with the recorded dump
-(§2). The staged script keeps the upgraded database as
+For the bundled database, set `dump` to the filename after `dump=` and run
+`"${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"`.
+The staged script keeps the upgraded database as
 `<db>_before_restore_<timestamp>` and prints the command to drop it. For an
 external database the record says `revision=external` and `dump=` is empty.
-Stop any remaining writers and restore your own backup from before the first
-attempt. After a successful restore, run
-`docker compose --project-directory . up -d`. `alembic downgrade` is not a
-supported rollback (§7).
+Restore your own backup from before the first attempt. `alembic downgrade`
+is not a supported rollback (§7).
+
+After the restore succeeds,
+[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback)
+before starting the previous release with
+`docker compose --project-directory . up -d --scale backup=0`.
+The backup service takes a dump on startup. Once the checks below pass,
+resume backups with `docker compose --project-directory . up -d backup`
+if previously enabled.
 
 ### Close the upgrade
 

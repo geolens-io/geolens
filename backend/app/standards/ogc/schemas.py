@@ -49,10 +49,6 @@ class OGCCollectionMetadata(BaseModel):
     )
     title: str = Field(description="Human-readable collection title.")
     description: str | None = Field(default=None, description="Collection description.")
-    license: str | None = Field(
-        default=None,
-        description="The dataset's license, as its catalog record gives it.",
-    )
     extent: dict | None = Field(
         default=None,
         description="Spatial and temporal extent (OGC API Features extent object).",
@@ -71,6 +67,10 @@ class OGCCollectionMetadata(BaseModel):
     )
     links: list[OGCLink] = Field(
         description="Collection navigation links (self, items, queryables, etc.)."
+    )
+    license: str | None = Field(
+        default=None,
+        description="The dataset's license, as its catalog record gives it.",
     )
 
 

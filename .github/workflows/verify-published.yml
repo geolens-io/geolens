@@ -200,8 +200,10 @@ jobs:
           EVIDENCE: ${{ steps.images.outputs.evidence }}
         run: |
           TAG="$VERSION"
-          ASSETS=$(jq -r '.assets[].name' release.json)
-          if ! printf '%s\n' "${ASSETS}" | grep -Fqx 'install.sh.intoto.jsonl'; then
+          bundle=$(jq -er '
+            if any(.assets[]; .name == "install.sh.intoto.jsonl") then "present" else "missing" end
+          ' release.json)
+          if [ "$bundle" = missing ]; then
             echo "::warning::${TAG} has no install.sh.intoto.jsonl, so the install script's provenance was not checked"
             echo "missing=true" >> "$GITHUB_OUTPUT"
             exit 0

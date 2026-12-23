@@ -244,6 +244,8 @@ _CONFIG_SHARED_ENGINE_MODULES = {
 # forces a fresh per-loop connection. (v1043 Pytest Parallel Isolation fix.)
 _DISPOSE_SHARED_ENGINE_MODULES = {
     "test_worker",
+    # Runs worker main() through test_worker's helper, under anyio.
+    "test_worker_loops",
     "test_schema_skew_guard",
     # validate_embed_token_access's usage-bump opens its own side
     # session via app.core.db.async_session (the shared pooled engine)

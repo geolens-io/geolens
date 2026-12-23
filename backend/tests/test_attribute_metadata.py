@@ -9,16 +9,19 @@ Requirements:
   - Alembic migrations must be applied (88-01 attribute_metadata migration)
 """
 
+import asyncio
 import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import AttributeMetadata, Dataset
 
-from tests.factories import get_user_id
+from tests.factories import create_user, get_user_id
+from tests.lock_wait import await_lock_wait_query
 
 
 # ---------------------------------------------------------------------------
@@ -872,7 +875,482 @@ class TestAttributeNullAndValidation:
 # ---------------------------------------------------------------------------
 
 
+class TestAttributeVersion:
+    async def test_tenant_reader_needs_no_catalog_grants_for_attribute_versions(
+        self, test_db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    ):
+        import app.core.db as db_module
+        from app.core.db.tenant_schema import tenant_reader_role
+        from app.core.db.tenant_session import (
+            install_tenant_session_hook,
+            tenant_job_context,
+        )
+        from app.modules.auth.models import User
+        from app.modules.catalog.datasets.api.router_metadata import (
+            list_attributes_endpoint,
+            reset_attribute_endpoint,
+            update_attribute_endpoint,
+        )
+        from app.modules.catalog.datasets.domain.schemas import AttributeMetadataUpdate
+
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        tenant = "00000000-0000-0000-0000-000000000001"
+        table = f"data_t_{tenant.replace('-', '_')}.{ds.table_name}"
+        ds.tenant_id = uuid.UUID(tenant)
+        await session.execute(
+            text(f"CREATE TABLE {table} AS SELECT 'Tenant sample'::text AS name")
+        )
+        await session.commit()
+        install_tenant_session_hook(db_module.engine)
+        try:
+            with monkeypatch.context() as scoped:
+                scoped.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+                with tenant_job_context(tenant):
+                    role, catalog = (
+                        await session.execute(
+                            text(
+                                f"SELECT current_user, has_schema_privilege('catalog', 'USAGE') FROM {table}"
+                            )
+                        )
+                    ).one()
+                    assert role == tenant_reader_role(tenant)
+                    assert not catalog
+                    user = await session.get(User, admin_id)
+                    listed = await list_attributes_endpoint(
+                        ds.id, include_removed=False, user=user, db=session
+                    )
+                    field = next(a for a in listed.attributes if a.field_name == "name")
+                    assert field.attribute_version
+                    saved = await update_attribute_endpoint(
+                        ds.id,
+                        field.id,
+                        AttributeMetadataUpdate(description="Edited"),
+                        expected_attribute_version=field.attribute_version,
+                        user=user,
+                        db=session,
+                    )
+                    assert saved.description == "Edited"
+                    assert saved.attribute_version != field.attribute_version
+                    reset = await reset_attribute_endpoint(
+                        ds.id,
+                        field.id,
+                        expected_attribute_version=saved.attribute_version,
+                        user=user,
+                        db=session,
+                    )
+                    assert reset.description is None
+                    assert reset.example_values == ["Tenant sample"]
+        finally:
+            await session.rollback()
+            await session.execute(text(f"DROP TABLE {table}"))
+            await session.commit()
+
+    @pytest.mark.parametrize("action", ["patch", "reset"])
+    async def test_losing_admin_while_waiting_on_the_attribute_refuses_the_write(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        action: str,
+    ):
+        from tests.write_recheck_races import _move_to_role, delete_users
+
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        await _set_attribute(
+            session,
+            ds.id,
+            "name",
+            description="Confirmed",
+            user_modified_fields=["description"],
+        )
+        await session.commit()
+        listed = await client.get(
+            f"/datasets/{ds.id}/attributes/", headers=admin_auth_header
+        )
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"/datasets/{ds.id}/attributes/{before['id']}/"
+        headers, writer = await create_user(client, admin_auth_header, "admin")
+        writer_id = uuid.UUID(writer)
+        try:
+            await session.execute(
+                select(AttributeMetadata.id)
+                .where(AttributeMetadata.id == uuid.UUID(before["id"]))
+                .with_for_update()
+            )
+            pid = await session.scalar(text("SELECT pg_backend_pid()"))
+            async with asyncio.TaskGroup() as tasks:
+                waiting = tasks.create_task(
+                    client.post(f"{path}reset/", headers=headers)
+                    if action == "reset"
+                    else client.patch(
+                        path, json={"description": "Late"}, headers=headers
+                    )
+                )
+                await await_lock_wait_query(blocked_by=pid)
+                await session.execute(_move_to_role(writer_id, "editor"))
+                await session.commit()
+
+            assert waiting.result().status_code == 403
+            assert (await client.get(path, headers=admin_auth_header)).json() == before
+            audit = select(AuditLog.id).where(
+                AuditLog.resource_id == ds.id,
+                AuditLog.action.in_(["attribute.edit", "attribute.reset"]),
+            )
+            assert await session.scalar(audit) is None
+        finally:
+            await delete_users(writer_id)
+
+    @pytest.mark.parametrize("action", ["patch", "reset"])
+    async def test_conditional_write_returns_the_version_before_a_concurrent_rebuild(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        action: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        from app.modules.catalog.datasets.api import router_metadata
+
+        session = test_db_session
+        headers = admin_auth_header
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        # Reset skips sampling a geometry field, so no sample holds the table.
+        await _set_attribute(
+            session, ds.id, "geom", data_type="geometry", description="Original"
+        )
+        await session.commit()
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "geom"
+        )
+        path = f"/datasets/{ds.id}/attributes/{before['id']}/"
+        params = {"expected_attribute_version": before["attribute_version"]}
+
+        async def rebuild():
+            await session.execute(
+                text(f"ALTER TABLE data.{ds.table_name} RENAME TO {ds.table_name}_old")
+            )
+            await session.execute(
+                text(
+                    f"CREATE TABLE data.{ds.table_name} (LIKE data.{ds.table_name}_old)"
+                )
+            )
+            await session.commit()
+
+        emit = router_metadata.audit_emit
+
+        async def rebuild_before_commit(db, audit):
+            await emit(db, audit)
+            pid = await db.scalar(text("SELECT pg_backend_pid()"))
+            replacing = tasks.create_task(rebuild())
+            blocked = tasks.create_task(await_lock_wait_query(blocked_by=pid))
+            await asyncio.wait(
+                (replacing, blocked), return_when=asyncio.FIRST_COMPLETED
+            )
+            if replacing.done():
+                blocked.cancel()
+
+        monkeypatch.setattr(router_metadata, "audit_emit", rebuild_before_commit)
+        async with asyncio.TaskGroup() as tasks:
+            saved = (
+                await client.post(f"{path}reset/", params=params, headers=headers)
+                if action == "reset"
+                else await client.patch(
+                    path, json={"description": "Edited"}, params=params, headers=headers
+                )
+            )
+        assert saved.status_code == 200
+        assert saved.json()["description"] == (None if action == "reset" else "Edited")
+        current = (await client.get(path, headers=headers)).json()
+        assert current["attribute_version"] != saved.json()["attribute_version"]
+        assert current == {
+            **saved.json(),
+            "attribute_version": current["attribute_version"],
+        }
+        stale = await client.patch(
+            path,
+            json={"description": "Late"},
+            params={"expected_attribute_version": saved.json()["attribute_version"]},
+            headers=headers,
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"]["code"] == "attribute_changed"
+
+    @pytest.mark.parametrize("action", ["patch", "empty", "reset"])
+    async def test_checks_for_competing_edits_after_the_catalog_wait(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        action: str,
+    ):
+        session = test_db_session
+        headers = admin_auth_header
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        url = f"/datasets/{ds.id}/attributes/"
+        listed = await client.get(url, headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"{url}{before['id']}/"
+        assert (await client.get(path, headers=headers)).json() == before
+        version = before["attribute_version"]
+        assert version
+        params = {"expected_attribute_version": version}
+        await session.execute(
+            select(Dataset.id).where(Dataset.id == ds.id).with_for_update()
+        )
+        pid = await session.scalar(text("SELECT pg_backend_pid()"))
+        async with asyncio.TaskGroup() as tasks:
+            waiting = tasks.create_task(
+                client.post(f"{path}reset/", params=params, headers=headers)
+                if action == "reset"
+                else client.patch(
+                    path,
+                    json={} if action == "empty" else {"description": "Late"},
+                    params=params,
+                    headers=headers,
+                )
+            )
+            await await_lock_wait_query(blocked_by=pid)
+            await _set_attribute(
+                session,
+                ds.id,
+                "name",
+                description="Confirmed",
+                user_modified_fields=["description"],
+            )
+            await session.commit()
+
+        assert waiting.result().status_code == 409
+        assert waiting.result().json()["detail"]["code"] == "attribute_changed"
+        current = (await client.get(path, headers=headers)).json()
+        assert current["description"] == "Confirmed"
+        assert current["user_modified_fields"] == ["description"]
+        assert current["attribute_version"] != version
+        audit = select(AuditLog.id).where(
+            AuditLog.resource_id == ds.id,
+            AuditLog.action.in_(["attribute.edit", "attribute.reset"]),
+        )
+        assert await session.scalar(audit) is None
+
+    async def test_same_name_and_type_on_a_rebuilt_table_require_a_fresh_version(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        session = test_db_session
+        headers = admin_auth_header
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        url = f"/datasets/{ds.id}/attributes/"
+        listed = await client.get(url, headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"{url}{before['id']}/"
+
+        # A registered relation can be rebuilt between catalog refreshes.
+        await session.execute(
+            text(f"ALTER TABLE data.{ds.table_name} RENAME TO {ds.table_name}_old")
+        )
+        await session.execute(
+            text(f"CREATE TABLE data.{ds.table_name} (LIKE data.{ds.table_name}_old)")
+        )
+        await session.commit()
+        stale = await client.patch(
+            path,
+            json={"title": "Late"},
+            params={"expected_attribute_version": before["attribute_version"]},
+            headers=headers,
+        )
+        assert stale.status_code == 409
+        current = (await client.get(path, headers=headers)).json()
+        assert current["title"] == before["title"]
+        assert current["attribute_version"] != before["attribute_version"]
+
+    async def test_an_empty_edit_without_a_version_waits_for_no_lock(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+    ):
+        session = test_db_session
+        headers = admin_auth_header
+        ds = await _create_dataset_with_attributes(
+            session, created_by=await get_user_id(session, "admin")
+        )
+        await session.commit()
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        before = listed.json()["attributes"][0]
+        await session.execute(
+            text("SELECT 1 FROM catalog.datasets WHERE id = :id FOR UPDATE"),
+            {"id": ds.id},
+        )
+
+        response = await client.patch(
+            f"/datasets/{ds.id}/attributes/{before['id']}/", json={}, headers=headers
+        )
+
+        assert response.status_code == 200
+        assert response.json() == before
+
+    async def test_an_empty_edit_never_pairs_old_values_with_a_newer_version(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        monkeypatch,
+    ):
+        from app.modules.catalog.datasets.api import router_metadata
+
+        session = test_db_session
+        headers = admin_auth_header
+        ds = await _create_dataset_with_attributes(
+            session, created_by=await get_user_id(session, "admin")
+        )
+        await session.commit()
+        read_versions = router_metadata.attribute_versions
+
+        async def after_a_competing_edit(*args):
+            await _set_attribute(session, ds.id, "name", title="Confirmed")
+            await session.commit()
+            return await read_versions(*args)
+
+        listed = await client.get(f"/datasets/{ds.id}/attributes/", headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"/datasets/{ds.id}/attributes/{before['id']}/"
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                router_metadata, "attribute_versions", after_a_competing_edit
+            )
+            response = await client.patch(path, json={}, headers=headers)
+
+        assert response.status_code == 200
+        assert response.json() == (await client.get(path, headers=headers)).json()
+        assert response.json()["title"] == "Confirmed"
+
+    async def test_list_batches_versions_for_fields_without_a_physical_column(
+        self, test_db_session: AsyncSession
+    ):
+        from app.modules.catalog.datasets.api.router_metadata import (
+            list_attributes_endpoint,
+        )
+
+        session = test_db_session
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        conn = (await session.connection()).sync_connection
+        count = 0
+
+        def tick(*args):
+            nonlocal count
+            count += 1
+
+        async def measure():
+            nonlocal count
+            count = 0
+            event.listen(conn, "before_cursor_execute", tick)
+            try:
+                result = await list_attributes_endpoint(
+                    ds.id, include_removed=False, user=None, db=session
+                )
+            finally:
+                event.remove(conn, "before_cursor_execute", tick)
+            return result.attributes, count
+
+        small, base_count = await measure()
+        session.add_all(
+            AttributeMetadata(dataset_id=ds.id, field_name=f"extra_{i}")
+            for i in range(40)
+        )
+        await session.flush()
+        wide, wide_count = await measure()
+        assert len(wide) == len(small) + 40
+        assert wide_count == base_count
+        assert all(a.attribute_version for a in wide)
+        assert len({a.attribute_version for a in wide}) == len(wide)
+
+
 class TestAttributeCurrentFlag:
+    @pytest.mark.parametrize("versioned", [True, False])
+    @pytest.mark.parametrize("action", ["patch", "reset"])
+    async def test_drop_while_waiting_refuses_only_a_versioned_edit(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session: AsyncSession,
+        action: str,
+        versioned: bool,
+    ):
+        from app.modules.catalog.layers.service import drop_column
+
+        session = test_db_session
+        headers = admin_auth_header
+        admin_id = await get_user_id(session, "admin")
+        ds = await _create_dataset_with_attributes(session, created_by=admin_id)
+        await _set_attribute(
+            session,
+            ds.id,
+            "name",
+            description="City name",
+            user_modified_fields=["description"],
+        )
+        await session.commit()
+        url = f"/datasets/{ds.id}/attributes/"
+        listed = await client.get(url, headers=headers)
+        before = next(
+            a for a in listed.json()["attributes"] if a["field_name"] == "name"
+        )
+        path = f"{url}{before['id']}/"
+        params = (
+            {"expected_attribute_version": before["attribute_version"]}
+            if versioned
+            else {}
+        )
+
+        # PATCH waits on the catalog rows. Reset first waits to sample the table.
+        await drop_column(session, ds, "name")
+        pid = await session.scalar(text("SELECT pg_backend_pid()"))
+        async with asyncio.TaskGroup() as tasks:
+            waiting = tasks.create_task(
+                client.patch(
+                    path, json={"description": "Late"}, params=params, headers=headers
+                )
+                if action == "patch"
+                else client.post(f"{path}reset/", params=params, headers=headers)
+            )
+            await await_lock_wait_query(blocked_by=pid)
+            await session.commit()
+
+        if not versioned:
+            assert waiting.result().status_code == 200
+            assert waiting.result().json()["is_current"] is False
+            return
+        assert waiting.result().status_code == 404
+        retained = await client.get(path, headers=headers)
+        assert retained.json() == {
+            **before,
+            "is_current": False,
+            "attribute_version": None,
+        }
+        audit = select(AuditLog.id).where(
+            AuditLog.resource_id == ds.id,
+            AuditLog.action.in_(["attribute.edit", "attribute.reset"]),
+        )
+        assert await session.scalar(audit) is None
+
     async def test_list_excludes_removed_by_default(
         self,
         client: AsyncClient,

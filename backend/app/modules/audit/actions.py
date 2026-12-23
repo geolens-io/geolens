@@ -171,7 +171,9 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         "user.update",
         "user.verify_email",
         "workspace_export.failed",
+        "workspace_export.finished",
         "workspace_export.refused",
+        "workspace_export.started",
         "workspace_import.failed",
         "workspace_import.refused",
     }

@@ -24,7 +24,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from app.processing.export.ogr import bbox_where_sql
+from app.processing.export.ogr import KmlRepair, bbox_where_sql
 
 # Fiji-ish: 170°E .. 170°W, i.e. minx > maxx.
 CROSSING_BBOX = [170.0, -20.0, -170.0, -15.0]
@@ -78,6 +78,27 @@ class TestBboxWhereSql:
 # ---------------------------------------------------------------------------
 # ogr2ogr command shape — no DB, no GDAL
 # ---------------------------------------------------------------------------
+
+
+_POP = [{"name": "pop", "type": "integer"}]
+
+# Every way the command can read the selected rows.
+_READING_SHAPES = {
+    "where": {},
+    "where-spat": {"bbox": EAST_HALF_BBOX},
+    "where-crossing-bbox": {"bbox": CROSSING_BBOX},
+    "fgb": {"format_key": "fgb"},
+    "xy": {"format_key": "csv", "xy": True},
+    "xy-bbox": {"format_key": "csv", "xy": True, "bbox": EAST_HALF_BBOX},
+    "kml": {"format_key": "kml"},
+    "kml-bbox": {"format_key": "kml", "bbox": EAST_HALF_BBOX},
+    "kml-repair": {"format_key": "kml", "kml_repair": KmlRepair("gid")},
+    "kml-repair-bbox": {
+        "format_key": "kmz",
+        "kml_repair": KmlRepair("gid"),
+        "bbox": CROSSING_BBOX,
+    },
+}
 
 
 class TestExportCommandShape:
@@ -143,7 +164,9 @@ class TestExportCommandShape:
 
     @pytest.mark.anyio
     async def test_crossing_bbox_ands_the_caller_where(self, captured, tmp_path):
-        await self._run(tmp_path, bbox=CROSSING_BBOX, where="pop > 15")
+        await self._run(
+            tmp_path, bbox=CROSSING_BBOX, where="pop > 15", filter_columns=_POP
+        )
         cmd = captured[0]
         assert cmd.count("-where") == 1
         where = cmd[cmd.index("-where") + 1]
@@ -154,10 +177,12 @@ class TestExportCommandShape:
     async def test_where_reaches_ogr2ogr_as_its_canonical_render(
         self, captured, tmp_path
     ):
-        await self._run(tmp_path, where="pop>15")
+        await self._run(tmp_path, where="pop>15", filter_columns=_POP)
         # The CSV pass rewrites the file ogr2ogr would have written.
         (tmp_path / "out.geojson").write_text("")
-        await self._run(tmp_path, where="pop>15", format_key="csv", xy=True)
+        await self._run(
+            tmp_path, where="pop>15", filter_columns=_POP, format_key="csv", xy=True
+        )
         assert captured[0][captured[0].index("-where") + 1] == '("pop" > 15)'
         sql = captured[1][captured[1].index("-sql") + 1]
         assert sql.endswith(' WHERE ("pop" > 15)')
@@ -194,6 +219,7 @@ class TestExportCommandShape:
             format_key="fgb",
             bbox=CROSSING_BBOX,
             where="pop > 15",
+            filter_columns=_POP,
         )
 
         assert len(commands) == 2
@@ -204,10 +230,57 @@ class TestExportCommandShape:
 
     @pytest.mark.anyio
     async def test_no_bbox_leaves_the_caller_where_alone(self, captured, tmp_path):
-        await self._run(tmp_path, where="pop > 15")
+        await self._run(tmp_path, where="pop > 15", filter_columns=_POP)
         cmd = captured[0]
         assert cmd[cmd.index("-where") + 1] == '("pop" > 15)'
         assert "-spat" not in cmd
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    async def test_a_filter_without_the_tables_columns_starts_no_process(
+        self, captured, tmp_path, shape
+    ):
+        # The CSV pass would rewrite the file ogr2ogr wrote.
+        (tmp_path / "out.geojson").write_text("")
+        with pytest.raises(ValueError):
+            await self._run(tmp_path, where="nope > 1", **_READING_SHAPES[shape])
+        assert captured == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    @pytest.mark.parametrize("name", ["nope", "Pop", "ctid", "roads", "t"])
+    async def test_a_filter_on_another_name_starts_no_process(
+        self, captured, tmp_path, shape, name
+    ):
+        (tmp_path / "out.geojson").write_text("")
+        with pytest.raises(ValueError, match=f"^Unknown column: {name}$"):
+            await self._run(
+                tmp_path,
+                where=f'pop > 1 OR "{name}" IS NOT NULL',
+                filter_columns=_POP,
+                **_READING_SHAPES[shape],
+            )
+        assert captured == []
+
+    @pytest.mark.anyio
+    async def test_an_empty_filter_is_refused_rather_than_dropped(
+        self, captured, tmp_path
+    ):
+        with pytest.raises(ValueError, match="Empty WHERE"):
+            await self._run(tmp_path, where="", filter_columns=_POP)
+        assert captured == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("shape", _READING_SHAPES)
+    async def test_a_filter_on_the_tables_columns_reaches_ogr2ogr(
+        self, captured, tmp_path, shape
+    ):
+        (tmp_path / "out.geojson").write_text("")
+        await self._run(
+            tmp_path, where="pop > 1", filter_columns=_POP, **_READING_SHAPES[shape]
+        )
+        (cmd,) = captured
+        assert sum('("pop" > 1)' in arg for arg in cmd) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -236,10 +309,8 @@ _ROWS = {
     "outside_lat_band": ("LINESTRING(174 40, 176 40)", 50),
 }
 
-# column_info for the where-clause validator (export_dataset rejects a filter
-# when it has no column metadata to check the identifiers against).
+# The table's columns, which export_dataset needs to check a filter's names.
 _COLUMN_INFO = [
-    {"name": "gid", "type": "integer"},
     {"name": "name", "type": "varchar"},
     {"name": "pop", "type": "integer"},
 ]
