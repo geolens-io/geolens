@@ -638,8 +638,13 @@ _BENIGN_WRITING_GET_ROUTES: dict[str, str] = {
 }
 
 
+# The first download records a timestamp and an audit event. The workspace
+# dependency refuses lesser keys and requires X-Api-Key even for a full key.
+_WORKSPACE_DOWNLOAD = "/admin/workspace/exports/{export_id}/files/{position}"
+
+
 def _get_routes_with_write_markers() -> dict[str, set[str]]:
-    """GET routes whose handler source shows a write guard or a commit.
+    """GET routes whose handler source shows a write guard, commit, or audit.
 
     Source inspection, one level deep, same shape and same limits as
     test_rule1_structural.py: a write reached through a service helper is
@@ -650,12 +655,16 @@ def _get_routes_with_write_markers() -> dict[str, set[str]]:
     from fastapi.routing import APIRoute, iter_route_contexts
 
     from app.api.main import app
+    from app.api.openapi_contract import _dependency_uses
+    from app.modules.workspace.access import workspace_administrator
 
     found: dict[str, set[str]] = {}
     for ctx in iter_route_contexts(app.routes):
         route = ctx.route
         if not isinstance(route, APIRoute) or "GET" not in (route.methods or set()):
             continue
+        if ctx.path == _WORKSPACE_DOWNLOAD:
+            assert _dependency_uses(route.dependant, {workspace_administrator})
         fn = route.endpoint
         while hasattr(fn, "__wrapped__"):
             fn = fn.__wrapped__
@@ -666,9 +675,12 @@ def _get_routes_with_write_markers() -> dict[str, set[str]]:
         markers = set()
         if "check_dataset_write_access" in source:
             markers.add("write_guard")
-        if "db.commit(" in source or "session.commit(" in source:
+        if any(
+            marker in source
+            for marker in ("db.commit(", "session.commit(", "write.commit(")
+        ):
             markers.add("commit")
-        if "audit_emit(" in source:
+        if "audit_emit(" in source or "audit_emit_required(" in source:
             markers.add("audit")
         if markers:
             found.setdefault(ctx.path, set()).update(markers)
@@ -676,7 +688,7 @@ def _get_routes_with_write_markers() -> dict[str, set[str]]:
 
 
 def test_every_writing_get_route_is_classified():
-    """A GET that writes has to be named, in one bucket or the other.
+    """A GET that writes must be classified by how it handles read-only keys.
 
     The whole method rule rests on GET being safe. It mostly is, and where it
     is not — `?refresh=true` on the validate route recomputes the quality score
@@ -687,15 +699,16 @@ def test_every_writing_get_route_is_classified():
     from app.modules.auth.dependencies import _READ_ONLY_KEY_WRITING_GET_ROUTES
 
     found = set(_get_routes_with_write_markers())
-    classified = set(_READ_ONLY_KEY_WRITING_GET_ROUTES) | set(
-        _BENIGN_WRITING_GET_ROUTES
+    classified = (
+        set(_READ_ONLY_KEY_WRITING_GET_ROUTES)
+        | set(_BENIGN_WRITING_GET_ROUTES)
+        | {_WORKSPACE_DOWNLOAD}
     )
 
     unclassified = found - classified
     assert not unclassified, (
-        "these GET routes write or gate on write access and are classified "
-        "neither as read-only-refused nor as benign; decide which, in "
-        f"_READ_ONLY_KEY_WRITING_GET_ROUTES or _BENIGN_WRITING_GET_ROUTES: "
+        "these GET routes write or gate on write access. Classify them as "
+        "benign or verify where they refuse read-only keys: "
         f"{sorted(unclassified)}"
     )
 

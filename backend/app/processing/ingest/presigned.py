@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -138,20 +139,19 @@ def sign_url_with_deadline(storage_method, created_at: datetime, *args):
     return storage_method(*args, require_signable_job_lifetime(created_at))
 
 
-def raise_if_over_max_upload_size(actual_size: int, max_size_mb: int) -> None:
-    """Raise the canonical oversize 422 for a completed presigned upload.
-
-    The pre-copy fast path and the authoritative post-copy check both raise
-    it, so a client that trips either sees the same status and wording.
-    """
+def raise_if_over_max_upload_size(
+    actual_size: int, max_size_mb: int, *, declared: bool = False
+) -> None:
+    """Check the declared or measured size against the same per-file limit."""
     if actual_size > max_size_mb * 1024 * 1024:
         size_mb = round(actual_size / (1024 * 1024), 1)
+        label = "File size" if declared else "Uploaded file size"
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "file_size_exceeded",
                 "message": (
-                    f"Uploaded file size ({size_mb} MB) exceeds "
+                    f"{label} ({size_mb} MB) exceeds "
                     f"the maximum allowed ({max_size_mb} MB)."
                 ),
                 "size_mb": size_mb,
@@ -170,6 +170,7 @@ async def verify_completed_presigned_upload(
     request: Request,
     job_id: uuid.UUID,
     replacing_dataset_id: uuid.UUID | None = None,
+    manifest_quota: Callable[[int], Awaitable[dict | None]] | None = None,
 ) -> int:
     """Verify a completed direct-to-object-storage upload before accepting it.
 
@@ -179,7 +180,8 @@ async def verify_completed_presigned_upload(
     replace.
 
     ``replacing_dataset_id`` names the dataset a reupload door replaces;
-    None means a creation.
+    a credited manifest upload instead rechecks its binding and the frozen
+    size through ``manifest_quota``. All other uploads count as creations.
 
     ``user_id`` is the owner on the replacement path (the reupload door
     passes ``dataset.record.created_by``) and the uploader on the creation
@@ -215,7 +217,9 @@ async def verify_completed_presigned_upload(
             )
 
     try:
-        if replacing_dataset_id is not None:
+        if manifest_quota is not None:
+            await manifest_quota(actual_size)
+        elif replacing_dataset_id is not None:
             await check_replacement_quota(
                 db, user_id, actual_size, request, dataset_id=replacing_dataset_id
             )
@@ -404,6 +408,7 @@ async def finalize_presigned_object(
     user_id: uuid.UUID | None,
     request: Request,
     replacing_dataset_id: uuid.UUID | None = None,
+    manifest_quota: Callable[[int], Awaitable[dict | None]] | None = None,
 ) -> str:
     """Freeze, verify and validate a completed presigned upload.
 
@@ -492,6 +497,7 @@ async def finalize_presigned_object(
             request=request,
             job_id=job_id,
             replacing_dataset_id=replacing_dataset_id,
+            manifest_quota=manifest_quota,
         )
         await validate_presigned_content(
             storage,

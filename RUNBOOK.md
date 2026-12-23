@@ -25,6 +25,7 @@ documentation.
 10. [Routine version upgrade: outage and rollback](#10-routine-version-upgrade-outage-and-rollback)
 11. [Secret rotation](#11-secret-rotation)
 12. [Password sign-in throttled for an account](#12-password-sign-in-throttled-for-an-account)
+13. [Workspace exports](#13-workspace-exports)
 
 ---
 
@@ -87,23 +88,41 @@ section lists the file names and formats.
 GeoLens reserves `workspace/exports/<uuid>/` and
 `tenants/<tenant-id>/workspace/exports/<uuid>/` for workspace exports.
 Move operator files such as manifest sources out of these directories before
-using exports. Cleanup of a failed, cancelled or refused export can remove
-that export's entire directory, including operator files.
+using exports. Cleanup can remove the entire export directory, including
+operator files.
+
+The first local export creates `.geolens-workspace-volume-v1` in the
+storage root. The worker appends `.geolens-v1-<volume-id>` to the storage
+keys of files it generates locally. Package paths stay the same.
 
 With local storage, the backup service checks for the generated files of
 ready exports listed in the dump. It skips other generated files when the
 live catalog identifies the export and tenant. If the export row is missing
-or the catalog predates the export tables, backups can include unfinished
-files. A directory name alone cannot establish ownership. Follow the
+or the catalog predates the export tables, a suffixed file stops the backup,
+even after a switch to S3 or Azure. Unfinished files without a suffix can
+enter the archive. Follow the
 [restore checks](#reconcile-storage-after-restore-or-rollback) before restarting backups.
 
-If staging previously held files to keep and now has none, the cycle fails.
-The backup service checks older archives for files, including offsite archives
-when uploads are enabled. The backup role needs `s3:GetObject` for those
-archives. If a read fails or an archive is corrupt, the cycle fails and stops
-pruning both local and offsite backups. New dumps can still accumulate. Check
-free space while you restore access or recover the damaged archive. Pruning
-resumes automatically once the service can verify the history.
+A staging archive can contain just the volume marker after exports expire.
+To recognize an expired export in an older archive, the backup service
+needs matching markers in the archive and on the volume, the same ID in
+the file suffix and an expired catalog row for that export and tenant.
+Treat older files without that evidence as missing until you account for
+them. A marker alone cannot establish that you recovered the source files.
+
+The backup service checks for missing files when staging is empty or
+holds no durable files beyond the volume marker and generated files for
+ready exports. Without the empty staging acknowledgment described below,
+each check can read and decompress every retained daily and weekly staging
+archive. With `BACKUP_S3_ENABLED=true`, this includes offsite copies as
+well as local ones. Grant the backup role `s3:GetObject` on the offsite
+archives and budget for download time and data transfer charges.
+
+If the check finds missing files, the cycle fails. A corrupt or unreadable
+archive also fails the cycle and suspends local and offsite pruning.
+New dumps can still accumulate. Check free space while you restore access
+or recover the damaged archive. Pruning resumes automatically once the
+service can verify the history.
 
 Retention keeps the latest dump with both globals and a staging archive in
 each local and offsite tier. A newer dump without its files can still appear
@@ -132,9 +151,10 @@ First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
 storage and its backups before running
 `docker compose exec backup touch /backups/.allow-empty-staging`.
-This allows empty staging until the next archive with files to keep.
-Temporary exports leave the acknowledgment in place. A missing file that
-the local catalog references still fails the cycle.
+This skips the history check until a verified archive contains other
+durable files. The volume marker and generated files for ready exports
+alone leave the acknowledgment in place. A missing file that the local
+catalog references still fails the cycle.
 
 The globals dump is the piece a database-only `pg_dump` can never give back, and
 it is what makes the fresh-cluster role reconstruction in [§ 2](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -661,11 +681,13 @@ restore-test instance its own storage, or keep its worker stopped.
 
 ### Canonical restore entry point
 
-**Before restoring an upgraded installation**, copy `scripts/restore.sh` and
-`scripts/lib/common.sh` from the target release into the installation.
-`scripts/upgrade.sh` leaves the existing restore script in place. An older
-script can restart workers without pausing row retention after a logical
-restore. For dumps that include migration 0114, this can delete rows from
+**Before restoring an upgraded installation**, check that
+`./scripts/restore.sh` with no arguments prints a usage line that lists
+`--keep-stopped`. `scripts/upgrade.sh` leaves the existing restore script in
+place until you [close the upgrade](#close-the-upgrade), and an older script
+refuses the option. Use the [staged helpers](UPGRADING.md#stage-the-upgrade-helpers)
+instead, and don't drop the option. An older script can restart workers
+without pausing row retention after a logical restore. For dumps that include migration 0114, this can delete rows from
 a different table that inherited the saved table identifier.
 
 Before restoring or rolling back the database, run `docker compose stop backup`.
@@ -926,9 +948,17 @@ restored catalog. This also applies if the database has no export tables.
    newer files and anything of uncertain ownership separately, outside the
    active volume or bucket. Preserve operator data. Before deleting a file,
    confirm the export ID, tenant and file ownership against the saved catalog.
-2. Check the files that live catalog items need at the recovery point.
+2. If the matching staging archive contains the hidden volume marker,
+   restore it even if it is the only file. Keep the original storage keys.
+   If a local export file has a suffix but the marker is missing or
+   mismatched, recover the marker from the original volume or its backup
+   before restarting. Never invent an ID.
+3. For a dump from `backups/pre-upgrade/`, the matching backup is the
+   [recovery set](UPGRADING.md#save-a-recovery-set) saved before the upgrade.
+   `restore.sh` warns that such a dump has no archive beside it.
+   Check the files that live catalog items need at the recovery point.
    Recover missing or damaged files from the matching backup before proceeding.
-3. For each ready export, verify file sizes and SHA-256 checksums against
+4. For each ready export, verify file sizes and SHA-256 checksums against
    `catalog.workspace_export_files`, including originals outside the export
    directory. Recover missing or damaged files generated under
    `workspace/exports/<uuid>/` from the matching backup before proceeding.
@@ -937,6 +967,12 @@ restored catalog. This also applies if the database has no export tables.
    lacks it, record the export ID and missing file, treat the export as
    unusable and continue the restore. Never recover deliberately deleted data
    or overwrite a live file to repair a stale export.
+
+If you changed `STORAGE_PROVIDER`, check both locations. Downloads and
+cleanup use only the active provider. Recover bucket or container objects
+from their separate backups and verify the copied keys on the active
+provider. A staging backup can skip local export files left behind after
+a switch. Keep the old volume and its marker until you verify recovery.
 
 Return to your restore procedure to start the application. Once you verify
 recovery, resume Compose backups with `docker compose up -d backup` if
@@ -970,13 +1006,17 @@ The default backup service writes to `/backups/daily` in the `backup_data`
 volume. Set `project` to the Compose project name from `docker volume ls` and
 `stamp` to the timestamp you chose in [Finding the dump to restore](#finding-the-dump-to-restore).
 Stop if any command fails. Before repeating step 0,
-[save the failed attempt](#retry-a-failed-archive-copy).
+[save the failed attempt](#retry-a-failed-archive-copy). Dump names start with
+`POSTGRES_DB`, so change the `geolens_` prefix below if yours differs. If the
+backup has no staging archive, check that you expected that, then
+[leave it out](#2-select-the-newest-valid-dump).
 
 ```bash
 # 0. Copy the complete backup set to the host.
 project='<project>'
 stamp='<YYYYmmdd_HHMMSS>'
 # The globals file contains role password verifiers.
+docker volume inspect "${project:?}_backup_data" &&
 mkdir -m 700 ./restore &&
 docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
   -v "${project:?}_backup_data:/backups:ro" \
@@ -986,6 +1026,14 @@ docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
                  cp "geolens_${stamp}.dump" "staging-${stamp}.tar.gz" "globals-${stamp}.sql" /out/
                  chown "$owner" /out/*' &&
 tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
+```
+
+If you [saved a recovery set](UPGRADING.md#save-a-recovery-set) before an
+upgrade, set `project` and `stamp` as above and copy that set instead. Use its
+dump, globals file and archive together.
+
+```bash
+[ ! -e ./restore ] && cp -Rp "backups/recovery-${stamp:?}" ./restore
 ```
 
 On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -1760,9 +1808,9 @@ two or four. These runs repeated bursts of distinct cold tiles for at least
 
 | API processes | Render slots per process | API pool + overflow per process | Connections | Tiles per burst | Vector p95 |
 |---|---|---|---|---|---|
-| 1 | 4 | 10 + 3 | 46 | 12 | 407 ms |
-| 2 | 4 | 10 + 3 | 71 | 12 | 1,257 ms |
-| 4 | 2 | 2 + 1 | 73 | 4 | 206 ms |
+| 1 | 4 | 10 + 3 | 47 | 12 | 407 ms |
+| 2 | 4 | 10 + 3 | 72 | 12 | 1,257 ms |
+| 4 | 2 | 2 + 1 | 74 | 4 | 206 ms |
 
 With four processes, bursts of eight and twelve distinct tiles each drew
 a 429 in the first cycle. Twelve simultaneous requests for the same cold
@@ -1785,7 +1833,10 @@ backups apart from imports or use a larger host before adding processes.
 Run this query against the target PostgreSQL cluster before deploying.
 Replace the values with the proposed number of API processes across all
 replicas, worker processes, concurrent imports per worker, API and worker
-ORM pool sizes including overflow, tile pool size and extra clients.
+ORM pool sizes including overflow, tile pool size, notification listeners
+and extra clients. For `listeners`, count one per worker across the deployment
+plus one more for each single-tenant worker that consumes `ingest`. Use zero
+when `DB_USE_EXTERNAL_POOLER=true` disables notifications.
 If only `TILE_POOL_MIN_SIZE` is set, use the larger of that minimum and four.
 Include other applications, monitoring, backups and any concurrent seed jobs
 in the last number. The query adds two ordinary connections for operations.
@@ -1794,11 +1845,11 @@ external pooler, count its server connections and any clients that bypass
 it separately.
 
 ```sql
-WITH proposed(api, workers, imports, api_orm, worker_orm, tiles, extra) AS (
-    VALUES (2, 1, 1, 13, 13, 4, 0)
+WITH proposed(api, workers, imports, api_orm, worker_orm, tiles, listeners, extra) AS (
+    VALUES (2, 1, 1, 13, 13, 4, 2, 0)
 ), budget AS (
     SELECT api * (api_orm + tiles + 3 + 1 + 4)
-         + workers * (worker_orm + 3 + 1 + 1 + imports) + 2 + extra AS needed,
+         + workers * (worker_orm + 3 + 1 + imports) + listeners + 2 + extra AS needed,
            current_setting('max_connections')::int
          - current_setting('superuser_reserved_connections')::int
          - COALESCE(current_setting('reserved_connections', true)::int, 0) AS ordinary
@@ -1809,12 +1860,13 @@ SELECT needed, ordinary, ordinary - needed AS spare FROM budget;
 
 Each API process allows three queue connections, one readiness probe and
 four direct GDAL exports in addition to its pools. A worker allows three
-queue connections, a listener, a probe and one direct GDAL client per import.
-With the bundled settings, one, two and three API processes need 46, 71 and
-96 connections respectively. Only 77 of 80 slots are available to ordinary
-roles. Check role and database limits too. If spare capacity runs out, lower
-pool sizes or process counts and repeat the check. Keep an admin connection
-available and verify that readiness probes still succeed during the trial.
+queue connections, a probe and one direct GDAL client per import in addition
+to its ORM pool and listeners. With the bundled settings, one, two and three
+API processes need 47, 72 and 97 connections respectively. Only 77 of 80 slots
+are available to ordinary roles. Check role and database limits too. If spare
+capacity runs out, lower pool sizes or process counts and repeat the check.
+Keep an admin connection available and verify that readiness probes still
+succeed during the trial.
 
 ### API worker memory & recycling
 
@@ -2966,18 +3018,19 @@ volume on local storage, or under that prefix in your bucket on S3/MinIO.
 
 ### When a vector archive fails
 
-Until its archive is confirmed, the staged upload may be the only copy of the
-original, so GeoLens holds on to it. The job's metadata carries
-`archive_pending` from the moment the dataset publishes until the archive is
-confirmed, and `archive_failed` with an `archive_error` message once an
-attempt has failed. To see them, open **Admin > Jobs**, find the import job and
-expand its row: the **User Metadata** block lists `archive_failed`, for a
-job GeoLens has stopped retrying `archive_review` (below), and for a job an
-administrator released `archive_released`. `archive_pending`
-and `archive_error` are internal and not shown there; the query below reads
-them from the database.
+When a new vector dataset publishes, GeoLens sets `archive_pending`.
+Once the worker copies the original to storage, it can clear that flag
+and remove the staged upload. Workspace exports still omit the original
+until GeoLens confirms the copy and clears `publish_followups.archive_key`.
 
-While either flag is set and the dataset still exists:
+If the copy fails, GeoLens records `archive_failed` and an `archive_error`
+message. In **Admin > Jobs**, expand the import job. **User Metadata**
+shows `archive_failed`, `archive_review` if GeoLens stopped retrying (below)
+and `archive_released` if an administrator released the upload. The query
+below lists held jobs and shows `archive_error`. The Jobs page shows
+neither `archive_pending` nor `archive_error`.
+
+While `archive_pending` or `archive_failed` is set and the dataset still exists:
 
 - the retention purge keeps the job, however old it is;
 - the retention purge, the object-storage staging reconciliation and the local
@@ -3267,11 +3320,13 @@ also what makes the pre-upgrade dump a snapshot with no lost writes: `pg_dump`
 does not block writers, so anything acknowledged while it runs would be missing
 from the file you would restore from.
 
-Three services stay up for the whole upgrade:
+The other services behave as follows:
 
 | Service | During the outage |
 | --- | --- |
-| `db` | Up. The dump and the migrations both need it. |
+| `db` | Up for the dump and the migrations. The script recreates it in between if its image or mounted files changed. |
+| `valkey` | Up until the final start, which recreates it if its image changed. |
+| `backup` | Stopped, if you [saved a recovery set](UPGRADING.md#save-a-recovery-set) first. The final start brings it back. |
 | `frontend` | Up, still serving the previous release's UI shell. |
 | `titiler` | Up, but it is only reachable through `api`, so raster tiles stop with it. |
 
@@ -3297,8 +3352,9 @@ otherwise the largest part of an upgrade.
 
 | Failure | State it leaves behind |
 | --- | --- |
-| Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run. |
-| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. |
+| Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run, or [resume backups](#resume-backups-without-upgrading) if you put the upgrade off. If you stopped the writers yourself for an external database, [start them](#if-the-script-itself-dies-mid-way) too. |
+| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. It never restarts `backup`. If the writers came back and the database is external, take a new backup with both stopped before you rerun. If you put the upgrade off, [resume backups](#resume-backups-without-upgrading). |
+| Interrupted before the migration, for example with Ctrl-C during the dump | The API and worker can stay stopped without a message. Nothing was migrated. That attempt's dump can be incomplete, so ignore it. Re-run, or [start the writers](#if-the-script-itself-dies-mid-way). |
 | Docker loses the migration result | Leaves both writers stopped and blocks further attempts. The script prints the Compose project and a status command. |
 | Migration exits non-zero | Leaves both writers stopped, keeps the old pin and prints the rollback instructions. |
 | Full stack startup fails or loses contact with Docker | Keeps the new pin and the lock. Compose may have started `migrate` again or started some writers. Check their status before taking action. |
@@ -3359,7 +3415,9 @@ If the source version is unknown, leave both writers stopped. Otherwise
 set `GEOLENS_VERSION` in `.env` to the exact release and enter that same
 version below, without a leading `v`. The API can run migrations at startup,
 so a floating pin or an exported target could change the database.
-`--no-deps` skips the separate `migrate` service.
+`--no-deps` skips the separate `migrate` service. If the attempt left a
+rollback record, [archive it](#archive-the-rollback-record) before you start
+the writers.
 
 ```bash
 unset GEOLENS_VERSION COMPOSE_FILE
@@ -3371,8 +3429,10 @@ else
 fi
 ```
 
-After verifying the writers, archive any rollback record from that attempt.
-The next upgrade needs a fresh dump to include new writes.
+The next upgrade needs a fresh dump to include what these writers save.
+
+If you stopped `backup` and are not retrying now,
+[resume backups](#resume-backups-without-upgrading) as well.
 
 **The migration failed.** Read the logs. For a bundled database, check which
 revisions committed using the database container's environment.
@@ -3382,8 +3442,18 @@ docker compose --project-directory . exec -T db \
   sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM catalog.alembic_version"'
 ```
 
-Fix the cause and retry `"$helpers/upgrade.sh" "$target"` with the same
-staged helper and exact target, or roll back as described below. For an
+If `backups/pre-upgrade/rollback.txt` is missing, don't retry yet. An older
+script made the attempt, so [start from its dump](#if-an-older-script-made-the-failed-attempt).
+
+Keep both writers stopped between attempts and leave `rollback.txt` in place.
+Fix the cause and retry `"${helpers:?}/upgrade.sh" "${target:?}"` with the same
+staged helper and exact target, or roll back as described below. The original
+dump lacks anything written after it, so the helper refuses to retry while the
+API or worker may be running. It then asks, on a terminal, whether every writer
+has stayed stopped since the failed attempt. It can't check that itself. Count
+scheduled worker jobs and other database clients as well as people. If any of
+them ran, answer no and follow
+[these steps](#if-anything-was-written-before-you-archived-the-record). For an
 external database, keep the original backup and include
 `--external-db-backup-taken` on each retry. For a bundled database the
 helper checks the original dump and writes a separate `_retry_` snapshot.
@@ -3412,6 +3482,10 @@ copy of any later writes or account corrections you need to reapply.
 cat backups/pre-upgrade/rollback.txt
 ```
 
+If you already closed the upgrade, use its archived
+`backups/pre-upgrade/rollback_<timestamp>.txt` instead. Check `source=` and
+`target=`, since earlier upgrades leave the same kind of file.
+
 If an older script left no record, identify the initial verified dump from
 the first attempt's log. Check its revision in a separate restore if in doubt.
 File timestamps cannot tell you which schema the old release can read.
@@ -3431,20 +3505,122 @@ For the bundled database, set `dump` to the filename after `dump=` and run
 The staged script keeps the upgraded database as
 `<db>_before_restore_<timestamp>` and prints the command to drop it. For an
 external database the record says `revision=external` and `dump=` is empty.
-Restore your own backup from before the first attempt. `alembic downgrade`
-is not a supported rollback (§7).
+Restore the last backup you took before the attempt that created that record.
+`alembic downgrade` is not a supported rollback (§7).
 
 After the restore succeeds,
-[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback)
-before starting the previous release with
-`docker compose --project-directory . up -d --scale backup=0`.
-The backup service takes a dump on startup. Once the checks below pass,
-resume backups with `docker compose --project-directory . up -d backup`
-if previously enabled.
+[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+While every writer is still stopped, [archive the rollback record](#archive-the-rollback-record).
+Apply any setting the [upgrade guide](UPGRADING.md#rollback) lists for the old
+release. Then start the previous release without its worker or backups:
+`docker compose --project-directory . up -d --scale backup=0 --scale worker=0`.
+[Check retention rules and queued jobs](#start-the-old-worker-last), then
+start the worker with `docker compose --project-directory . up -d --scale backup=0`.
+The backup service takes a dump on startup. Once you
+[close the upgrade](#close-the-upgrade), resume backups with
+`docker compose --project-directory . up -d backup` if previously enabled.
+
+#### If an older script made the failed attempt
+
+`upgrade.sh` from 1.37 and earlier saves no `rollback.txt`. After a failed
+migration it can also start the old API and worker again. Without the record,
+the staged helper would treat your retry as a first attempt and record the
+partly migrated database as the one to roll back to. The old release can't
+start on that database.
+
+[Stage the helpers](UPGRADING.md#stage-the-upgrade-helpers), then put the
+database back before you run them.
+
+1. Set `GEOLENS_VERSION` in `.env` to the exact version you ran before, if it
+   is missing or says `latest`. The next step removes the containers that show it.
+2. Remove the writers, so that no container can migrate or change the data.
+
+   ```bash
+   docker compose --project-directory . rm -sf migrate api worker backup
+   ```
+
+3. Stop any other database clients that write to the catalog, then save separate
+   copies of the current catalog and storage. Restoring the dump discards
+   everything written since the failed attempt.
+4. For the bundled database, set `dump` to the file that attempt created. Its
+   log names it, as `<db>_pre_<old>_to_<new>_<timestamp>.dump`. After several
+   failed attempts, use the dump from the first one that ran a migration. For
+   an external database, restore the backup you took before that attempt instead.
+
+   ```bash
+   "${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
+   ```
+
+5. [Reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+6. Fix the cause of the failure and run the staged helper. It takes a new dump
+   and saves the record. For an external database, take a new backup first.
+
+#### Resume backups without upgrading
+
+If you stopped `backup` and are not retrying now, start it once both writers
+are ready. Set `source_version` to the exact release they run. `--no-deps`
+matters because `backup` depends on `migrate`, which could migrate the
+database. Keep `backup` stopped if any migration may have run.
+
+```bash
+GEOLENS_VERSION="${source_version:?}" docker compose --project-directory . up -d --no-deps backup
+```
+
+Wait for `Backup cycle complete` in its log.
+
+#### Archive the rollback record
+
+While `rollback.txt` exists, the helper offers to retry that upgrade with the
+first dump as the way back. That suits an attempt that failed with every writer
+still stopped. Once a writer has run, returning to that dump discards what it
+wrote. After a rollback, archive the record **before the first writer starts**,
+even if you plan to try the same version again. The next attempt then takes a
+new dump. Keep the dumps, since the archived record still names the original.
+For an external database the helper takes no dump. Take a new backup with every
+writer stopped before the next attempt, and don't reuse the earlier one.
+
+```bash
+mv -i backups/pre-upgrade/rollback.txt \
+  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+```
+
+#### Start the old worker last
+
+A restored database has the row retention rules and queued jobs it had before
+the upgrade. Migration 0114 pauses those rules, but the restore undoes that.
+A waiting retention job deletes expired rows as soon as the old worker starts,
+without waiting for the next scheduled sweep. List both while the worker is
+stopped. For an external database, run the SQL in your provider's console.
+
+```bash
+docker compose --project-directory . exec -T db \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT id, table_name, retention_column, retention_days
+FROM catalog.datasets WHERE retention_column IS NOT NULL;
+SELECT id, queue_name, task_name, status, scheduled_at
+FROM catalog.procrastinate_jobs WHERE status IN ('todo', 'doing') ORDER BY id;
+SQL
+```
+
+If the first query reports that `retention_column` doesn't exist, the old
+release has no row retention. Otherwise review each rule with the dataset's
+owner in the UI or API. Turn off any rule that shouldn't run yet. That discards
+its column and days, so note them first. Cancel imports that shouldn't run
+again under **Admin > Jobs**. Start the worker once every remaining rule and
+job may proceed.
 
 ### Close the upgrade
 
-After the upgrade or rollback, check that both writers can reach the
+**GeoLens has no maintenance mode that blocks writes.** The upgrade helper ends
+by starting the whole stack, so people can edit and the worker runs queued and
+scheduled jobs before you have checked anything. A rollback has the same window
+once the API is up. To check the result before people can edit, block access to
+the app at your reverse proxy or firewall before you start, except from your own
+address, and stop scripts and other database clients. That doesn't stop the
+worker. A rollback after this point loses whatever was written since the dump,
+unless you [recover it first](#if-anything-was-written-before-you-archived-the-record).
+
+Check that both writers can reach the
 database. Docker's health checks only test liveness. Both of the following
 commands should print `200`.
 
@@ -3455,14 +3631,73 @@ docker compose --project-directory . exec -T worker python -B -c \
   'import urllib.request; print(urllib.request.urlopen("http://localhost:8001/health/ready", timeout=3).status)'
 ```
 
-Check that you can open a dataset, then archive the record before starting
-a different upgrade. The original dump and retry snapshots remain on disk
-until you remove them.
+Check that you can open a dataset. Then install the staged helpers, so that
+later restores and upgrades use a matching set. The upgrade helper goes last,
+because the installer refuses the set while any of the three lacks its
+compatibility marker. The marker can't tell one compatible release from another,
+so if a command fails, run the block again until it succeeds. It does nothing if
+you ran the upgrade from `scripts/`.
 
 ```bash
-mv -i backups/pre-upgrade/rollback.txt \
-  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+[ "${helpers:?}" -ef scripts ] || {
+  install -m 644 "$helpers/lib/common.sh" scripts/lib/common.sh &&
+    install -m 755 "$helpers/restore.sh" scripts/restore.sh &&
+    install -m 755 "$helpers/upgrade.sh" scripts/upgrade.sh
+}
 ```
+
+After an upgrade, [archive the record](#archive-the-rollback-record) now. After
+a rollback you have already done so. Then reopen access. If backups were
+enabled, check that the service has written a new dump, globals file and any
+required staging archive. Keep the [recovery set](UPGRADING.md#save-a-recovery-set)
+until then, and its ArcGIS state copies for as long as you might resume a
+migration. After a rollback, resume only from a duplicate of the copy saved with
+the restored database.
+
+#### If anything was written before you archived the record
+
+This covers edits, imports and worker jobs that ran after the dump named in
+`rollback.txt`, or after your own backup of an external database. Neither has
+them.
+
+If the database is healthy on the old release and no newer migration has run
+since those writes, archive the record. The next attempt takes a new dump. For
+an external database, take a new backup yourself with every writer stopped.
+
+Otherwise **do not restore any dump yet**.
+
+1. Stop the API, worker, backup and every other writer.
+2. Preserve what you have. Dump the live database to a new file. Keep every
+   `<db>_before_restore_<timestamp>` database, every file in
+   `backups/pre-upgrade/` and a separate copy of the uploaded files.
+3. Find a candidate. It is usually the first `_retry_` file taken after the last
+   write, since a later one can hold part of a migration. An earlier `_retry_`
+   file is not a candidate. For an external database, use a backup or recovery
+   point of your own from that time and go to step 4. If nothing was taken after
+   the last write, as after a successful upgrade, go to step 6. For the bundled
+   database, set `snapshot` to the file's name and read its revision.
+
+   ```bash
+   docker compose --project-directory . exec -T db \
+     pg_restore -a -n catalog -t alembic_version -f - < "backups/pre-upgrade/${snapshot:?}"
+   ```
+
+   A revision that differs from `revision=` in the record rules the candidate
+   out. A match doesn't prove that it holds the edits or that the old release
+   can run on it.
+4. Test the candidate away from this installation. Restore it into a separate
+   install of the old release that has its own database and storage, and leave
+   the worker stopped. Look for specific edits you know were made, and open the
+   datasets they belong to.
+5. If the test passes, compare the candidate with the dump from step 2 and note
+   any later writes. Then use the candidate in place of the original dump and
+   follow the rollback steps from the start.
+6. If the test fails or there is no candidate, keep the live database in place
+   and fix the problem on the current release if you can. To roll back anyway,
+   first restore the dump from step 2 into a separate install of the release it
+   came from, with the worker stopped, and export the datasets that changed.
+   After the rollback, import them and redo by hand any changes to maps,
+   permissions and settings.
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 
@@ -3705,3 +3940,197 @@ If you're locked out, try these ways back in, in order:
    doesn't sign anyone in. A browser remembers at most 5 accounts; one
    already at that limit is refused, and the link still works in a private
    window.
+
+---
+
+## 13. Workspace exports
+
+GeoLens writes a `geolens-workspace` package in format `1.0`, separate
+from the publish manifest. Workspace import is disabled. Keep
+[regular backups](#1-backup-architecture) for disaster recovery.
+
+Use a single-tenant server and an administrator with **Export workspace**
+(`transfer_workspace`) in Admin > Settings > Permissions. The ordinary
+dataset export permission is separate. Sign in as that administrator or
+send their full-scope API key in the `X-Api-Key` header. The worker
+rechecks access at job start. If the server has an approval rule, it runs
+on submission, at job start and on every download request, including ranges.
+
+### Choose what to export
+
+From a private directory, choose an unused output name. To export the whole
+workspace, run `geolens workspace export catalog-copy`. To export a single
+map and its data to an uncompressed ZIP, set `MAP_ID` to the map's UUID and
+run `geolens workspace export map.zip --zip --map "${MAP_ID:?}"`.
+
+Combine or repeat `--dataset`, `--map` and `--story` to select items. Stories
+bring their maps, maps bring layer and terrain datasets, and mosaics bring
+their members. Select both ends of a relationship to include it. Collections
+list only the datasets in scope. Add `--no-originals` to skip archived uploads.
+
+Check the estimated size and the counts of other people's items before
+confirming. For unattended JSON output, `--json --yes` skips this check.
+
+The package can contain private data, unpublished edits, group membership
+and email addresses. It records owners and sharing without changing anyone's
+access on the server. Anyone with the files can read them. Protect partial
+downloads as well as the finished package. SHA-256 checksums detect damage.
+The CLI neither signs nor encrypts the package.
+
+### Plan space and check the result
+
+The worker reads the catalog and local table rows at one PostgreSQL
+snapshot. Large exports can delay vacuum cleanup. Leave room in
+`UPLOAD_STAGING_DIR` for the largest Parquet file or tileset ZIP and in
+server storage for all generated JSON, Parquet and tileset archives.
+The estimate uses catalog sizes and can miss originals. On the client,
+allow space for the full download plus a second copy if using `--zip`.
+The CLI refuses an output folder that can't publish the package safely,
+such as one on an exFAT disk on macOS, before it starts the export.
+
+The manifest (`workspace.json`) lists up to 200,000 files. The manifest and
+`report.json` can each reach 64 MiB. Each JSON file under `objects/` can
+reach 10 MiB, with 128 MiB total for those files and the report. The
+validator limits nesting to 64 levels. It rejects an estimated count over
+2.5 million values per JSON file or 8 million across objects and report.
+
+The worker also checks the catalog rows it keeps as it reads them. It stops
+if those rows exceed 256 MiB as compact UTF-8 JSON or an estimated 16 million
+values. The worker can use more than 256 MiB of memory. The catalog can
+include data the package omits, such as a published story identical to its
+draft. If the export fails with `too_large`, try smaller selections.
+
+Check `report.json` for missing or unverified originals, shortened URLs,
+omitted relationships and columns written as text. The worker exports
+registered table rows to Parquet. Check for `rows_renumbered` before
+relying on `gid`. For remote rasters, the package holds only a reference
+to the data. It includes dashboard settings, story images and the published
+story when it differs from the draft. Version history, saved searches,
+audit and refresh logs, server settings, account passwords, API keys,
+embed tokens and share links stay on the server.
+
+The report shows `original_pending` if the export omitted an original
+while awaiting archive confirmation. For a new vector dataset, confirmation
+usually takes five to ten minutes after publication. If you see
+`original_pending` or `original_too_new`, start a fresh export with an
+unused output name once GeoLens confirms the archive and the stored file
+is more than a minute old. Resuming a download keeps the same snapshot.
+If `original_pending` persists, see
+[When a vector archive fails](#when-a-vector-archive-fails).
+
+In `objects/datasets/<id>.json`, `files.original` gives the path to the
+original in the package, or `null` if omitted. GeoLens doesn't save a
+source checksum for the first upload of a vector dataset, so an included
+original from that upload has `files.original_verified` set to `false` and
+the report shows `original_unverified`. Before relying on that copy,
+compare its SHA-256 checksum with that of the file you uploaded.
+
+The database stores the manifest's `source.instance_id` on first use.
+A clone restored from that database keeps the same ID, so lineage alone
+can't distinguish the two servers.
+
+### Read exported geometry
+
+For the `catalog-copy` directory above, use `jq` to list geometry warnings
+by dataset ID. Use the ID to match the rows in `data/<id>.parquet` with
+the table description in `objects/datasets/<id>.json`.
+
+```sh
+jq -r '.entries[] | select(.kind == "dataset" and (.field == "geom" or .field == "srid"))
+  | [.id, .field, .code] | @tsv' catalog-copy/report.json
+```
+
+The `geom` column holds the exact well-known binary (WKB) from PostGIS in
+the stored coordinate reference system (CRS). GeoLens writes simple XY
+and XYZ features as GeoParquet 1.1. Read `columns.geom.crs` from the
+`geo` metadata. For plain Parquet, read the `geolens:geometry` metadata
+instead. This JSON object has `encoding` set to `WKB` and a `crs` field.
+Both formats store `crs` as PROJJSON when GeoLens can resolve the EPSG
+definition and as null otherwise.
+
+In the dataset JSON, `table.srid` is the source database's spatial
+reference ID (SRID). The optional `table.epsg` matches `crs.id.code` in
+the file when `crs.id.authority` is `EPSG`. A local alias for EPSG:4326
+keeps its own `table.srid` and has `table.epsg` set to `4326`. GeoLens
+omits `table.epsg` for nonspatial tables and when it can't resolve an
+EPSG code.
+
+| Field | Code | What to do |
+|---|---|---|
+| `geom` | `geometry_as_wkb` | A measure (M), curve or other unsupported type, even inside a collection, makes the whole file plain Parquet with no `geo` key. Decode `geom` with a WKB reader that supports those features. |
+| `geom` | `mixed_dimensions` | Read each geometry's own dimensions. The dataset's `table.dimensions` lists all axes present across the rows. A 2D point stays 2D alongside a 3D point. |
+| `srid` | `crs_not_epsg` | Look up `table.srid` in the source database's `spatial_ref_sys`. GeoLens kept the number but couldn't supply an EPSG definition. A local SRID can mean something different on another server. |
+| `srid` | `crs_unknown` | Confirm the CRS with the data owner before plotting or reprojecting. Both `table.srid` and `crs` are null. Never assume EPSG:4326. |
+
+WKB alone carries no SRID. If the catalog lacks one, GeoLens uses the
+single positive SRID found in the rows. For an empty table or a column
+containing only nulls, it uses the column's declared SRID if available.
+Conflicting SRIDs stop the export with `mixed_srid`. Check the source rows
+against the catalog before retrying.
+
+### Run and monitor an export through the API
+
+Paths are relative to the API root (`/api` behind the bundled proxy).
+An authorized administrator can inspect or cancel another administrator's
+export and delete its files. Only the requester can download them.
+
+1. Send `POST /admin/workspace/exports` with `{"dry_run":true}` for an
+   estimate (200). Omit `dry_run` to queue the job (202). An empty body
+   exports everything with originals. The JSON body accepts up to 1 MiB.
+   To narrow the scope, set `selection` to an array of 1 to 10,000 UUIDs.
+   Set `include_originals` to `false` to leave out archived uploads.
+2. Save the export `id` and the separate `job_id`. Poll
+   `GET /admin/workspace/exports/{export_id}` for progress, the report
+   and any `error` or `refusal`. Only one export can be queued or running
+   at a time. A second start returns 409.
+3. Once `ready`, fetch `GET /admin/workspace/exports/{export_id}/files/{position}`
+   at `manifest_position` first. Verify the manifest's SHA-256 against
+   `package_id`. Fetch the other files by their zero-based index in its
+   `files` list and check each size and SHA-256. Preserve the original
+   bytes, including JSON. Resume with `Range` and the strong ETag in
+   `If-Range`. Disable compression on this route at any additional proxy.
+
+For the first file or byte range the server accepts (HTTP 200 or 206),
+it records `downloaded_at` and the download audit event before sending
+any bytes. A failed storage read before the response starts, a failed
+precondition or a 304 response leaves both unset. A transfer can still
+stop partway through, so verify the size and checksum of each file.
+
+If you send `If-None-Match` with the TypeScript SDK, leave `throwOnError`
+off and check `notModified(result)` before handling `result.error`. A 304
+means your copy is current. With `throwOnError` enabled, the SDK throws
+an empty object for that response.
+
+### Cancel, resume or clean up
+
+- The CLI exits on Ctrl-C or after ten minutes waiting for a worker.
+  In either case the server job continues. If it stays queued, check
+  the [worker configuration](UPGRADING.md#workspace-exports). A worker
+  must consume `ingest` to start its separate `workspace` consumer.
+  To resume, keep `OUTPUT.partial` intact and repeat the same command
+  against the same server.
+  The file `OUTPUT.partial/.geolens-export.json` records the export ID.
+- To cancel a queued or running job, send
+  `DELETE /admin/workspace/exports/{export_id}`. The worker stops at its
+  next check if it misses the abort. On 409, read the status again before
+  retrying. The same request on a finished export deletes its files.
+- If a worker dies during an export, the API marks the job as failed
+  once more than an hour has passed since its last heartbeat (or its
+  start if it never sent one). The API checks every five minutes.
+  A later hourly cleanup on `ingest` removes the files. If no worker
+  consumes that queue, the files can remain indefinitely.
+  A failed job won't retry. Fix the reported cause, such as a table
+  replacement during the export, and repeat the command for a new snapshot.
+  The CLI can reuse downloaded files with matching checksums.
+- The CLI requests deletion after a verified download unless you pass
+  `--keep-on-server`. Ready exports expire after seven days. Download and
+  verify the whole package before deleting or replacing source data. The
+  server reads stored rasters and story images directly from live storage.
+  If a file disappears or the export expires (410), run the command again
+  for a new snapshot. A retry can't recover deleted data. If you selected
+  a deleted dataset by ID, the server rejects that selection (422).
+- An hourly task on `ingest` removes expired exports' files and retries
+  cleanup after failed or cancelled jobs. If deletion returns 502,
+  check storage access and retry the DELETE. Cleanup removes
+  the export's own files and file list, leaving the live assets, status
+  record and report in place.

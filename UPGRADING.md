@@ -67,39 +67,151 @@ retrying the upgrade.
 
 Before upgrading, move any operator files, such as manifest sources, out of
 `workspace/exports/<uuid>/` and `tenants/<id>/workspace/exports/<uuid>/`.
-GeoLens reserves these paths for workspace exports. Cleanup of a failed,
-cancelled or refused export can delete the entire directory, including your
-files. When the live catalog identifies the export and tenant, [local
-backups](RUNBOOK.md#what-each-backup-cycle-captures) skip files with generated
-names such as `workspace.json` unless the dump lists them as part of a ready
-export.
+GeoLens reserves these paths for workspace exports. Deleting an export, or
+cleaning up one that failed, was cancelled or expired, can delete the entire
+directory, including your files. When the live catalog identifies the export
+and tenant, [local backups](RUNBOOK.md#what-each-backup-cycle-captures) skip
+files with generated names such as `workspace.json` unless the dump lists them
+as part of a ready export.
+
+Before upgrading to 1.38, pause new credentialed service imports, re-uploads
+and manual refreshes. Let those jobs finish before starting the upgrade.
+Queued jobs survive in PostgreSQL, but their one-time credentials sit in the
+shared cache. Recreating the bundled Valkey clears them. In any other cache
+they expire after 15 minutes with no worker running. If a job reports that its
+credential expired or a refresh records `credential_expired`, start the
+operation again with a valid service credential.
+
+If you run the scheduled `backup` service, [save a recovery set](#save-a-recovery-set)
+and leave the service stopped. The helper starts it after the migration
+succeeds. If the upgrade fails or you put it off, nothing restarts it for you.
+Follow the [recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+to resume backups. After a restore,
+[reconcile storage](RUNBOOK.md#reconcile-storage-after-restore-or-rollback) first.
+
+After upgrading, check that a matching dump and globals file, any required
+file archive, and `/backups/.last-success` are all newer than the new backup
+container's start time. Docker can report the service healthy using the old
+marker.
 
 If you use `BACKUP_S3_ENABLED=true`, check that the backup role has
 `s3:GetObject` on `backups/daily/staging-*.tar.gz` and
-`backups/weekly/staging-*.tar.gz`. When staging is empty, the backup service
-reads those archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
+`backups/weekly/staging-*.tar.gz`. The backup service can read all those
+archives to [check for missing files](RUNBOOK.md#what-each-backup-cycle-captures).
 An unreadable archive fails that check.
 
-Before upgrading to 1.38 with the bundled production Valkey, pause new
-credentialed service imports, re-uploads and manual refreshes. Let those jobs
-finish before starting the upgrade. Recreating Valkey clears the one-time
-credentials still waiting for workers, even though the queued jobs survive in
-PostgreSQL. If a job reports that its credential expired or a refresh records
-`credential_expired`, start the operation again with a valid service credential.
+### Workspace exports
+
+Before stopping services or running migrations, [cancel any queued or
+running workspace export](RUNBOOK.md#13-workspace-exports) and wait for the
+worker to stop reading. A running export holds a PostgreSQL snapshot and
+can block a schema change. Stopping the CLI leaves the job on the server.
+
+Migration `0120_workspace_transfers` adds the transfer tables. On a rolling
+upgrade, migrate before starting the new workers. Update all workers that
+consume `ingest` before accepting exports. Older workers can't run the
+cleanup task on that queue. Wait until all API replicas and the frontend
+proxy are current before using the new CLI command. An older API returns
+404. The new proxy explicitly disables compression for export downloads
+to preserve byte ranges. Disable compression on this route at any other proxy.
+
+If you run the backup service, replace it with the new version before the
+first local export. Older versions can archive unfinished exports.
+
+Check that the worker can create hard links and run `fsync` on files and
+directories in `upload_staging`. Reserve `.geolens-workspace-volume-v1` in
+the volume root. Preserve this hidden file when moving storage and follow the
+[restore checks](RUNBOOK.md#reconcile-storage-after-restore-or-rollback)
+if you change providers.
+
+Each single-tenant worker that consumes `ingest` starts a separate
+`workspace` queue consumer with one slot, in addition to
+`WORKER_CONCURRENCY`. Keep `ingest` on at least one worker. **Do not add
+`workspace` to `WORKER_QUEUES`.** Budget one extra PostgreSQL listener
+connection per such worker unless `DB_USE_EXTERNAL_POOLER=true` disables
+notifications. Allow pool capacity for the export itself, including the
+snapshot, table reader and concurrent schema checks.
+
+Review **Export workspace** in Admin > Settings > Permissions. The new
+`transfer_workspace` permission defaults to on for administrators, even
+with a saved matrix that lacks the entry. GeoLens ignores stored grants
+to other roles and rejects them on save. Remove those grants from any
+configuration you plan to import.
+
+### Save a recovery set
+
+The dump that `scripts/upgrade.sh` takes covers the database only. Backup
+rotation keeps one set per day, so the first backup after the upgrade replaces
+any earlier set from that day. Before the first attempt, copy a complete set
+out of the backup volume.
+
+1. Stop ArcGIS migrations. Pause uploads, imports and refreshes until you
+   finish the upgrade, and let running jobs finish. The upgrade reopens the app
+   as soon as it succeeds. To check it first, [block access](RUNBOOK.md#close-the-upgrade)
+   at your proxy or firewall.
+2. Restart the backup service, which takes a backup at once, and follow its
+   log.
+
+   ```bash
+   docker compose --project-directory . restart backup
+   docker compose --project-directory . logs --since 1m --follow backup
+   ```
+
+   Once that cycle prints `Backup cycle complete`, press Ctrl+C and run
+   `docker compose --project-directory . stop backup`.
+3. Copy that cycle's dump, globals file and staging archive with step 0 of the
+   [full restore](RUNBOOK.md#step-by-step-full-restore-db--object-storage). The
+   three names carry the same timestamp, which you set as `stamp`. The cycle can
+   finish without an archive when uploads live in a bucket or there are none
+   yet. Then copy the set
+   [without one](RUNBOOK.md#2-select-the-newest-valid-dump).
+4. Copy the state file of every ArcGIS migration into `./restore` as well.
+   Give each copy a name that identifies its plan.
+5. In the same shell, move the set to a private directory that rotation can't
+   reach.
+
+```bash
+[ ! -e "backups/recovery-${stamp:?}" ] && mkdir -p backups &&
+  mv ./restore "backups/recovery-$stamp"
+```
+
+For an external database or a storage bucket, record the matching recovery
+point with your provider. If you don't run the backup service, copy the
+`upload_staging` volume with your own tools while the API and worker are
+stopped. Keep the set until you have verified the upgrade or rollback and a
+newer backup. Keep the ArcGIS state copies for as long as you might resume a
+migration.
 
 ### Stage the upgrade helpers
 
-Before the first attempt on an older install, including 1.35 and 1.36,
-get a trusted copy of the release containing these instructions in a
-separate directory. Check that its upgrade script records `rollback.txt`.
-The installed helper does not update itself. Run the staged helper directly
-so the installer cannot delegate to the older copy. The current installer
-refuses to restart or hand off an upgrade while the lock or rollback record
-exists. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
-if a previous attempt left either one behind.
+For older installs, including 1.37 and earlier, get a trusted copy of
+the release containing these instructions in a separate directory.
+Follow that copy's `UPGRADING.md` and `RUNBOOK.md` from here on. The upgrade
+doesn't replace the ones in your installation, and an older runbook can send you
+to the wrong dump.
 
-From the install directory, set `release_dir` to the absolute path of that
-separate release. Copy all three files together. The private directory must
+```bash
+# target is the exact version, without the leading v. release_dir must not exist yet.
+target='<X.Y.Z>'
+release_dir="$HOME/geolens-release-$target"
+git clone --depth 1 --branch "v$target" \
+  https://github.com/geolens-io/geolens.git "$release_dir"
+```
+
+Run the staged helper directly. The installed helper doesn't update
+itself. The installer only offers an upgrade if it recognizes an executable
+helper that records the rollback and keeps writers stopped during restore.
+It also refuses to restart or hand off an upgrade while the lock or
+rollback record exists. Follow
+[the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+if a previous attempt left either one behind. If an attempt with the
+installed 1.37 helper or an older one failed during the migration, it left no
+record. Stage the helpers below, then
+[restore its dump](RUNBOOK.md#if-an-older-script-made-the-failed-attempt)
+before you run them.
+
+From the install directory, with `release_dir` still set to that absolute path,
+stage the helpers. Copy all three files together. The private directory must
 sit beside `scripts/` so that the helpers find the installation's `.env` and
 the release sync can replace `scripts/lib` without changing the staged copy.
 
@@ -113,9 +225,14 @@ helpers="$(mktemp -d "$PWD/.upgrade.XXXXXX")" &&
 ```
 
 Continue only if the command prints the directory. Keep that path through
-all retries and any rollback. Set `helpers` to it again in a new shell.
-Set `target` to the exact version you want, without the leading `v`. For a
-bundled database run the following command.
+all retries and any rollback. In a new shell, set `helpers` to it and `target`
+to the same version again.
+[Closing the upgrade](RUNBOOK.md#close-the-upgrade) installs these three files
+in `scripts/`. Until then the installed `restore.sh` can be a version that
+refuses `--keep-stopped`. **Never drop that option to get past the error.**
+An older script can restart the worker before the files are back and let it
+delete rows under a restored retention rule.
+For a bundled database run the following command.
 
 ```bash
 "$helpers/upgrade.sh" "${target:?}"
@@ -135,7 +252,7 @@ In a git checkout the script first fetches the target release tag so the
 compose files and mounted scripts match it. If that fetch fails, the script
 stops before changing anything; retry once the network is back. To upgrade with
 the compose files, scripts and `db/postgresql.conf` already on disk instead, add
-`--keep-current-files` (`"$helpers/upgrade.sh" --keep-current-files "$target"`) and
+`--keep-current-files` (`"$helpers/upgrade.sh" --keep-current-files "${target:?}"`) and
 review those files against the release afterwards.
 
 The script pulls the images while the app keeps serving, stops `api` and
@@ -149,16 +266,19 @@ Keep `backups/pre-upgrade/rollback.txt` and the original dump through all
 retries. The record identifies the source release and database revision.
 If the migration fails or Docker loses its exit status, the script leaves
 both writers stopped. Follow [the recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
-before retrying. After you verify the upgrade or rollback,
-[archive the record](RUNBOOK.md#close-the-upgrade) to close the upgrade.
+before retrying. [Archive the record](RUNBOOK.md#archive-the-rollback-record)
+once you have verified a successful upgrade. After a rollback, archive it before
+you start any writer.
 
 That dump reads only `POSTGRES_DB` in the bundled `db` container. When
 `MIGRATION_DATABASE_URL_OVERRIDE` or `DATABASE_URL_OVERRIDE`, from your shell or
 `.env`, points the migration at another server or database, the script takes no
 dump and stops before changing anything. Stop `api` and `worker`, back that
 database up (or rely on your provider's point-in-time recovery), then rerun with
-`"$helpers/upgrade.sh" --external-db-backup-taken "$target"`. A rollback
-restores from that original backup. The API
+`"$helpers/upgrade.sh" --external-db-backup-taken "${target:?}"`. If an attempt
+stops before any migration runs, the script can start the writers again. Stop
+them and take a new backup before you rerun. A rollback restores the last backup
+taken before the attempt that created `rollback.txt`. The API
 also migrates `DATABASE_URL_OVERRIDE` when it starts, unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set, so the
 script stops when that names a different database from the migration URL. When
@@ -168,11 +288,35 @@ fact two databases, both are migrated, and `GEOLENS_API_RUN_MIGRATIONS=false`
 leaves the migration to the migrate step. The script does not see these variables when a Compose
 override file sets them.
 
-**Rolling upgrades with raster workers.** Pause raster replacements and let
-all old workers finish their jobs, including cleanup. Stop those workers
-before resuming replacements on the new version. An old worker can delete
-an original file that a newer worker has just archived. The standard
-`scripts/upgrade.sh` procedure already stops the worker.
+**Rolling upgrades with raster workers.** Pause raster replacements, including
+local uploads, presigned upload requests and retries for manifest replacements.
+Let existing worker jobs finish, including cleanup, and take all old API
+instances and workers out of service. Before resuming replacements, verify
+that every serving API instance and worker is running the new version. An
+old worker can delete an original file that a newer worker has just archived.
+The standard `scripts/upgrade.sh` procedure already stops the API and worker.
+
+Older API versions cannot tell which raster a pending upload was credited
+against. If you need to roll back, follow the [pre-upgrade restore procedure](#rollback).
+
+Catalog storage quota is separate from temporary staging usage. Concurrent
+retries can use extra staging space until cleanup. See the runbook for
+[abandoned multipart upload cleanup](RUNBOOK.md#abandoned-multipart-uploads-bucket-hygiene).
+
+**Open dataset edits.** Ask editors to finish or copy unsaved drafts somewhere
+they can recover them before closing or reloading old tabs. Once every API
+instance and the web app are upgraded, have editors reload the app and reopen
+the dataset before resuming edits. If a version check returns 409, keep the
+draft and review the current feature, field metadata or column preview before
+deciding whether to retry.
+
+The 1.38 API offers optional version checks for feature updates and deletes
+(including batch deletes), field metadata updates and resets, and column
+deletion using the version from its references preview. Update API clients to
+send the version from the read the edit is based on. A request that omits the
+version can still overwrite a newer edit, reset field metadata or delete a
+feature or column. An API instance older than 1.38 ignores the version and
+reports success, so pause competing edits until every instance is upgraded.
 
 **Open map drafts.** Before the upgrade, ask editors to finish any open map edits. For drafts
 that span the upgrade, reopen the map after all API instances have upgraded
@@ -251,6 +395,16 @@ otherwise it leaves the layers as they are. Don't delete a migrated map to
 redo it: a rerun reports it as gone and doesn't create it again. A
 `style.json` exported earlier lists layers in the reverse of their draw order;
 export it again.
+
+Before upgrading the server or the CLI, stop ArcGIS migrations and copy each
+state file into the [recovery set](#save-a-recovery-set). Use the path you
+passed to `--state`, or the default `arcgis-migration-state.json` next to the
+plan. Which file to resume with depends on the database. While it still holds
+what the newer CLI wrote, use the latest state file and a CLI that can read it,
+because an older copy can repeat those writes. After restoring the pre-upgrade
+database, resume with a duplicate of the copy saved with it. A newer file lists
+items the restored database doesn't have, and a rerun won't create them again.
+See [Resuming and reports](cli/README.md#resuming-and-reports).
 
 The default number of simultaneous tile renders falls from ten to four per
 API process for each of the separate vector and raster budgets. An explicit
@@ -844,6 +998,10 @@ If row-level security applies to that role, PostgreSQL stops the migration
 before Alembic marks it complete. Keep workers stopped and retry with the
 authorized migration account. Leave the row security policies in place.
 
+The old worker keeps deleting expired rows until it stops, and the upgrade
+can't bring those rows back. If any must survive, turn off the rule or
+[save a recovery set](#save-a-recovery-set) before the next sweep.
+
 Migration 0114 pauses every existing row retention policy. The old setting
 names a date column but cannot identify which table and column the owner
 chose. On each affected dataset, an owner or admin with `edit_metadata`
@@ -894,8 +1052,8 @@ policy even if the old type returns before the refresh finishes. Restoring
 a previous version also pauses retention because someone could have changed
 the archived table. Check the date column and save again to resume.
 
-Before a logical database restore, replace `scripts/restore.sh` and
-`scripts/lib/common.sh` with the target release's copies.
+Before a logical database restore, use the [staged helpers](#stage-the-upgrade-helpers)
+or the copies that [closing the upgrade](RUNBOOK.md#close-the-upgrade) installs.
 `scripts/upgrade.sh` leaves the old restore script in place. Older scripts
 can restart workers with retention still active. Follow
 [the restore procedure](RUNBOOK.md#canonical-restore-entry-point).
@@ -1089,6 +1247,12 @@ For the bundled database, use the original `dump=` filename from
 `backups/pre-upgrade/rollback.txt`. A newer `_retry_` snapshot may contain
 revisions the old release cannot read.
 
+The restore removes everything written since that dump from the live database.
+That includes edits made after a successful upgrade or an earlier rollback,
+and the results of scheduled worker jobs. If any writer has run since,
+[recover those writes](RUNBOOK.md#if-anything-was-written-before-you-archived-the-record)
+before restoring anything. Have editors save their drafts outside the app.
+
 Run these from the install directory with the Compose files the install uses
 (`-f` flags, or `COMPOSE_FILE` in `.env`). `--project-directory .` keeps Compose
 on the install's project when `COMPOSE_FILE` lists a file in another directory,
@@ -1123,15 +1287,43 @@ For an external database, restore your own backup instead.
 
 For step 4, wait for the restore to succeed, then
 [reconcile storage with the restored catalog](RUNBOOK.md#reconcile-storage-after-restore-or-rollback).
-Start the previous version with backups disabled.
+While every writer is still stopped, [archive the rollback record](RUNBOOK.md#archive-the-rollback-record),
+even if you plan to try the same version again. Otherwise a later upgrade could
+return to this dump and lose the edits made in between.
+
+Unless you set your own `TILE_POOL_MAX_SIZE`, add `TILE_POOL_MAX_SIZE=10` to
+`.env` for the rollback and remove it before you upgrade again. The 1.38 Compose
+file sizes Titiler for four renders per API process and the old API sends up to
+ten, so heavy raster use can return 429 without it.
+
+To resume an ArcGIS migration against the restored database, use a duplicate of
+the state file you saved with it. The newer file lists items that database
+doesn't have.
+
+Start the previous version without its worker or backups.
+
+```bash
+docker compose --project-directory . up -d --scale backup=0 --scale worker=0
+```
+
+For step 5, [check retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last)
+before starting the worker. The restored database has the rules and jobs from
+before the upgrade, and the old worker acts on them as soon as it starts.
 
 ```bash
 docker compose --project-directory . up -d --scale backup=0
 ```
 
-The backup service takes a dump on startup. After the
-[application checks](RUNBOOK.md#close-the-upgrade) pass, resume backups
-with `docker compose --project-directory . up -d backup` if previously enabled.
+For step 6, [close the upgrade](RUNBOOK.md#close-the-upgrade). GeoLens can't
+block writes for you while you check it.
+
+The backup service takes a dump on startup. Once those checks pass, resume
+backups with `docker compose --project-directory . up -d backup` if previously
+enabled.
+
+Have everyone reload the app before they save. The old release ignores the
+version checks from 1.38, so a tab left open can still overwrite field metadata
+or delete a column.
 
 If `.env` said `GEOLENS_VERSION=latest` before the upgrade, `scripts/upgrade.sh`
 reads the release the running api image reports and prints it in step 1. When it
@@ -1141,7 +1333,7 @@ version you ran before in step 1.
 
 `restore.sh` takes a custom-format (`-Fc`) dump; never feed one to `psql`.
 
-The 1.36 `restore.sh` never restores over the upgraded database. It restores into a new
+Since 1.36, `restore.sh` never restores over the upgraded database. It restores into a new
 one, swaps it in once the restore succeeds, and then reapplies and checks the
 database grants. If anything fails, it puts the upgraded database back under
 its name, exactly as it was; a copy that was already swapped in is kept, with

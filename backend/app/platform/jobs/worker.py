@@ -19,7 +19,6 @@ from sqlalchemy import func, select, text
 
 from app.core.config import settings
 from app.core.logging_config import setup_logging
-from app.core.permissions import WORKSPACE_TRANSFER_ENABLED
 from app.core.runtime.gdal_env import configure_gdal_s3_env
 from app.core.runtime.staging import (
     ensure_staging_ready,
@@ -672,6 +671,7 @@ async def main() -> None:
     import app.modules.catalog.collections.models  # noqa: F401
     import app.processing.embeddings.models  # noqa: F401
 
+    from app.core.tenancy import is_multi_tenant
     from app.observability.metrics.jobs import update_job_metrics
     from app.observability.metrics.memory import update_memory_metrics
     from app.observability.metrics.pool import update_pool_metrics
@@ -805,7 +805,7 @@ async def main() -> None:
                     ]
                     # An hour-long transfer would hold the import loop's slot.
                     # Tied to `ingest`, so split queues get it in one worker.
-                    if WORKSPACE_TRANSFER_ENABLED and "ingest" in queues:
+                    if "ingest" in queues and not is_multi_tenant():
                         loops.append(
                             dict(
                                 shared,

@@ -38,6 +38,21 @@ vi.mock('@/hooks/use-unsaved-guard', () => ({
 const table = vi.hoisted(() => ({
   enabled: false,
   rowCount: 1,
+  // TanStack Query keeps a page's identity between renders. A new one each time
+  // would remount every cell, and a click could land on a detached button.
+  pages: new Map<string, object>(),
+  page(cursor: number) {
+    const key = `${cursor}/${this.rowCount}`;
+    if (!this.pages.has(key)) this.pages.set(key, {
+      columns: [{ name: 'population', type: 'integer' }],
+      rows: Array.from({ length: this.rowCount }, (_, index) => ({
+        gid: cursor + index + 1, population: cursor ? 200 : 100 + index,
+      })),
+      feature_versions: Array(this.rowCount).fill('before'),
+      approximate_total: this.rowCount + 1, next_cursor: cursor ? null : this.rowCount,
+    });
+    return this.pages.get(key);
+  },
   saveRow: vi.fn(),
   refresh: vi.fn(),
   saveField: vi.fn(),
@@ -74,14 +89,7 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useUpdateAttribute: () => ({ mutateAsync: table.saveField }),
   useDatasetHistory: () => ({ data: { history: [], total: 0 }, isLoading: false }),
   useDatasetRows: (_id: string, _limit: number, cursor: number) => ({
-    data: {
-      columns: [{ name: 'population', type: 'integer' }],
-      rows: Array.from({ length: table.rowCount }, (_, index) => ({
-        gid: cursor + index + 1, population: cursor ? 200 : 100 + index,
-      })),
-      feature_versions: Array(table.rowCount).fill('before'),
-      approximate_total: table.rowCount + 1, next_cursor: cursor ? null : table.rowCount,
-    },
+    data: table.page(cursor),
     refetch: table.refresh,
   }),
   // Mounted at the page level now.

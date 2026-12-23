@@ -1358,19 +1358,16 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Reservation, quota and staging share the apply transaction boundaries.
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes a sharing change.
-    "backend/app/processing/ingest/manifest_service.py": 1601,
+    "backend/app/processing/ingest/manifest_service.py": 1599,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held.
     "backend/app/processing/ingest/manifest_dataset_fields.py": 1364,
-    # One map's check, plan and write: the styling decision, layer matching, the
-    # history event, the share link and the result's visibility, groups and
-    # removed layers share the row lock the apply holds, which is also where its
-    # groups are planned, its moved layers are judged or wait for their
-    # source's job, and a dry run judges a layer, or a move, on a dataset the
-    # same request publishes.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1268,
+    # Dry run and apply share a plan for the view, layers and sharing.
+    # An apply holds the map lock from that decision through the write,
+    # history event and share link.
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1259,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1110,
@@ -1417,7 +1414,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
     # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1708,
+    "backend/app/processing/ingest/router.py": 1707,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1499,7 +1496,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # refuses a view whose gid repeats, with a code a client can localize, or
     # that lacks a gid or geom_4326, which only a table can be given, or an
     # analysis output its job still records, which only the analysis registers.
-    "backend/app/processing/ingest/service.py": 1839,
+    "backend/app/processing/ingest/service.py": 1836,
     # The PostGIS strategy: geometry and gid repair, the snapshot measurement and
     # its catalog writes, the feature id flag among them. The repair writes only
     # to a table, never to a view, materialized view or foreign table.
@@ -1525,7 +1522,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Single and batch feature writes share the dataset guards, error mapping
     # and catalog refresh. Edits and deletes check optional row versions, and
     # creates handle idempotent repeats and dry runs.
-    "backend/app/modules/catalog/features/router.py": 1856,
+    "backend/app/modules/catalog/features/router.py": 1864,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,

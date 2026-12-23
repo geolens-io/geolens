@@ -15,10 +15,10 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import batched
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import ARRAY, Select, Uuid, any_, literal, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -432,6 +432,19 @@ _BY_DATASET_RECORD = (
 )
 
 
+class ObjectCounts(TypedDict):
+    datasets: int
+    maps: int
+    stories: int
+    owned_by_others: int
+    private_to_others: int
+
+
+class DownloadCounts(ObjectCounts):
+    files: int
+    estimated_bytes: int
+
+
 @dataclass
 class Catalog:
     """Every catalog row the package needs, read at the snapshot."""
@@ -461,6 +474,30 @@ class Catalog:
     users: dict[Any, Any] = field(default_factory=dict)
     groups: dict[Any, Any] = field(default_factory=dict)
     group_members: dict[Any, list[Any]] = field(default_factory=dict)
+
+    def object_counts(self, requester: uuid.UUID | None) -> ObjectCounts:
+        """Count the objects actually packaged, including dependencies."""
+
+        def objects() -> Iterator[tuple[Any, bool]]:
+            for row in self.datasets:
+                yield row, row["record_status"] != "published"
+            for row in self.maps:
+                yield row, False
+            for row in self.stories:
+                yield row, row["published_at"] is None
+
+        others = private = 0
+        for row, unpublished in objects():
+            if row["created_by"] != requester:
+                others += 1
+                private += row["visibility"] == "private" or unpublished
+        return ObjectCounts(
+            datasets=len(self.datasets),
+            maps=len(self.maps),
+            stories=len(self.stories),
+            owned_by_others=others,
+            private_to_others=private,
+        )
 
 
 def _grouped(rows: list[Any], key: str) -> dict[Any, list[Any]]:

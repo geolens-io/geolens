@@ -25,6 +25,7 @@ from app.modules.audit.service import AuditEvent, audit_emit
 from app.core.db.feature_ids import FEATURE_IDS_REPEAT
 from app.core.db.sqlstate import (
     BAD_QUERY_INPUT,
+    READ_ONLY_RELATION,
     TABLE_ABSENT,
     is_caller_type_fault,
     is_lock_conflict,
@@ -221,6 +222,13 @@ def _feature_write_db_error(exc: DBAPIError) -> HTTPException:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Feature could not be written: a value is incompatible with a "
             "column's type or constraints.",
+        )
+    if state in READ_ONLY_RELATION:
+        logger.warning("feature.write refused by the database", sqlstate=state)
+        return HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The database doesn't accept this edit. The dataset may be a "
+            "read-only view, or the field may be computed.",
         )
     logger.error("feature.write unexpected DB error", sqlstate=state, exc_info=exc)
     return HTTPException(

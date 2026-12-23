@@ -9,6 +9,14 @@ and releases use semantic versioning.
 
 ### Added
 
+- On a single-tenant server, administrators with `transfer_workspace` can
+  export the whole workspace or selected datasets, maps and stories with
+  `geolens workspace export`. The package can include other people's private
+  content. The API adds `POST /admin/workspace/exports`, `GET` and `DELETE`
+  on `/admin/workspace/exports/{export_id}`, and
+  `GET /admin/workspace/exports/{export_id}/files/{position}`. Only the
+  requester can download files. Workspace import remains disabled.
+  See [Workspace exports](RUNBOOK.md#13-workspace-exports).
 - An integer column can be marked as a Unix timestamp, in seconds or
   milliseconds, on the dataset's Structure tab. Map popups and their titles
   then show it as a date and time with its time zone instead of a plain number.
@@ -87,6 +95,17 @@ and releases use semantic versioning.
   changed in GeoLens, which the report says. Classic Story Maps still get only
   `story.md`. The state file moves to version 8, which earlier versions of the
   CLI refuse.
+- `geolens login --verify` checks a `--token` or `--api-key` credential with
+  the server's `/auth/me` before storing it. If the check fails, login stores
+  nothing and keeps the existing login: a rejected credential exits 3, an
+  unreachable server or a reply not from a GeoLens server (such as a 500 or 503
+  whose body is not GeoLens's) exits 4, any other server error exits 5 and any
+  other answer but success exits 1. A proxy environment variable that is not
+  valid, or an instance URL that is not valid, has no host name or contains a
+  username or password, or whose port is not a number from 0 to 65535, exits 2
+  before any request. A dataset-scoped API key is refused by `/auth/me`, so
+  store it without `--verify`. Without `--verify`, login stores the credential
+  without contacting the server, as before.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -217,6 +236,17 @@ and releases use semantic versioning.
   numeric column that the metadata missed are written unchanged. If a column
   changes outside GeoLens, an identical GET or HEAD can still use the cached
   file for up to 60 seconds.
+- The CLI refuses a stored bearer token, stored API key or `GEOLENS_TOKEN`
+  value that contains a character outside ASCII, naming the input to replace
+  with exit code 2 in text and JSON modes instead of failing with a traceback
+  when a request header is built. Existing stored settings stay in place, and
+  logout still removes the affected profile locally.
+- The CLI rejects a token or API key with surrounding whitespace or
+  non-ASCII characters at login before storing it, with or without `--verify`,
+  and keeps the previous login. A saved value or `GEOLENS_TOKEN` with
+  surrounding whitespace, or a saved value that is not a string, gets a usage
+  error too (exit code 2 in text and JSON modes). The offending value is not
+  printed, and local logout still works.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - On the Structure tab, tabbing through a field description without changing
@@ -225,6 +255,11 @@ and releases use semantic versioning.
 - Changing an integer field’s timestamp format twice in quick succession
   now keeps your last choice. An earlier format change can no longer clear
   units you entered while it was saving.
+- When a version 2 publish manifest sets a map's view, GeoLens limits zoom
+  to 22 and pitch to 60 degrees. The dry run and the publish both report
+  warning `A076` with the values that changed. Views kept from an earlier
+  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
+  which saves the view on screen.
 - On the Structure tab, if someone changes or replaces a field while you
   edit it, you can review the current value and keep or discard your draft.
   Attribute responses now include `attribute_version`. Pass it as the optional
@@ -246,6 +281,8 @@ and releases use semantic versioning.
   `geolens login` refuses to replace the file. Before, invalid TOML was read as
   no config (exit 2 or 3, and `login` replaced it), most other cases ended in a
   traceback, and a non-string `username` was ignored.
+- Opening a public page while signed out no longer checks an earlier
+  analysis job for a new thumbnail. The check resumes after sign-in.
 - Network errors such as an undecodable body or too many redirects exit 4
   instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
   prompting.
@@ -263,6 +300,11 @@ and releases use semantic versioning.
   starts with a fresh form, and selecting a feature without moving it no
   longer rewrites its coordinates. The data table also checks that the
   dataset still uses the same table before saving a cell.
+- The attribute table no longer offers editing on a dataset registered from a
+  view that PostgreSQL can't update or delete through, such as a join view or
+  a materialized view. Pages of such a view also load faster for editors,
+  because GeoLens no longer computes row versions for them. An edit sent
+  through the API anyway answers 400 instead of 500.
 - The Python SDK keeps the 1.37 positional argument order for dataset,
   retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
@@ -273,6 +315,12 @@ and releases use semantic versioning.
   and records the change in the audit log. Renaming a collection to an
   existing name returns HTTP 409.
 - A collection's date range stays open when a visible dataset is ongoing.
+- `geolens apply` can replace a raster from a local file when its owner is at
+  the storage limit. For a version 2 manifest, the CLI sends the dataset key
+  with the upload. The two upload endpoints accept it as the optional query
+  parameter `manifest_dataset_key`. An upload that receives credit for the
+  existing raster can only replace that raster through the manifest.
+  The file size limit and the storage check on the converted raster still apply.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.
@@ -310,11 +358,20 @@ and releases use semantic versioning.
   are unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
-  stopped. [Archive the rollback record](RUNBOOK.md#close-the-upgrade) after
-  verifying the upgrade or rollback.
+  stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
+  after verifying a successful upgrade, or before starting any writer after a
+  rollback.
 - Fresh installs and upgrades from the official repository now default to
   the latest stable GitHub Release. Re-running the installer keeps the saved
   image version and Compose project. It stops if an upgrade is still open.
+  If the installed upgrade helper is missing or incompatible, the installer
+  directs you to [stage the upgrade helpers](UPGRADING.md#stage-the-upgrade-helpers).
+- `scripts/upgrade.sh` no longer retries an open upgrade while the API or worker
+  may be running, and asks on a terminal whether anything has written since the
+  failed attempt. After a rollback, [archive the record](RUNBOOK.md#archive-the-rollback-record)
+  so the next attempt takes a new dump that includes later edits. The printed
+  rollback steps now start the old worker only after you check
+  [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

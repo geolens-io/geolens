@@ -12712,6 +12712,50 @@ export type RenameColumnRequest = {
 };
 
 /**
+ * ReportEntry
+ */
+export type ReportEntry = {
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Id
+     */
+    id: string | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Field
+     */
+    field: string | null;
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Count
+     */
+    count: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * ReportObject
+ *
+ * ``report.json``: what the export left out or changed, and why.
+ */
+export type ReportObject = {
+    /**
+     * Entries
+     */
+    entries: Array<ReportEntry>;
+    [key: string]: unknown;
+};
+
+/**
  * ResendVerificationRequest
  */
 export type ResendVerificationRequest = {
@@ -17098,6 +17142,202 @@ export type VrtStatusResponse = {
 };
 
 /**
+ * WorkspaceExportCounts
+ */
+export type WorkspaceExportCounts = {
+    /**
+     * Datasets
+     */
+    datasets: number;
+    /**
+     * Maps
+     */
+    maps: number;
+    /**
+     * Stories
+     */
+    stories: number;
+    /**
+     * Files
+     */
+    files: number;
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Owned By Others
+     */
+    owned_by_others: number;
+    /**
+     * Private To Others
+     */
+    private_to_others: number;
+};
+
+/**
+ * WorkspaceExportError
+ */
+export type WorkspaceExportError = {
+    /**
+     * Code
+     */
+    code: string | null;
+    /**
+     * Message
+     */
+    message: string | null;
+};
+
+/**
+ * WorkspaceExportEstimate
+ */
+export type WorkspaceExportEstimate = {
+    estimate: WorkspaceExportCounts;
+};
+
+/**
+ * WorkspaceExportJob
+ */
+export type WorkspaceExportJob = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Progress
+     */
+    progress: number | null;
+    /**
+     * Current Step
+     */
+    current_step: string | null;
+};
+
+/**
+ * WorkspaceExportRefusal
+ */
+export type WorkspaceExportRefusal = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Retry At
+     */
+    retry_at: string | null;
+};
+
+/**
+ * WorkspaceExportResult
+ */
+export type WorkspaceExportResult = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued' | 'running' | 'ready' | 'failed' | 'cancelled' | 'refused' | 'expired';
+};
+
+/**
+ * WorkspaceExportStarted
+ */
+export type WorkspaceExportStarted = {
+    estimate: WorkspaceExportCounts;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued';
+    /**
+     * Job Id
+     */
+    job_id: string;
+};
+
+/**
+ * WorkspaceExportStatus
+ */
+export type WorkspaceExportStatus = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Status
+     */
+    status: 'queued' | 'running' | 'ready' | 'failed' | 'cancelled' | 'refused' | 'expired';
+    /**
+     * Requested By
+     */
+    requested_by: string | null;
+    /**
+     * Selection
+     */
+    selection: Array<string> | null;
+    /**
+     * Include Originals
+     */
+    include_originals: boolean;
+    /**
+     * Requested At
+     */
+    requested_at: string;
+    /**
+     * Started At
+     */
+    started_at: string | null;
+    /**
+     * Finished At
+     */
+    finished_at: string | null;
+    /**
+     * Failed At
+     */
+    failed_at: string | null;
+    /**
+     * Downloaded At
+     *
+     * Time the server first accepted a file or byte range (HTTP 200 or 206). Recorded before sending bytes, even if delivery later fails.
+     */
+    downloaded_at: string | null;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+    job: WorkspaceExportJob | null;
+    error: WorkspaceExportError | null;
+    refusal: WorkspaceExportRefusal | null;
+    report: ReportObject | null;
+    /**
+     * Files
+     */
+    files: number;
+    /**
+     * Manifest Position
+     */
+    manifest_position: number | null;
+    /**
+     * Package Id
+     */
+    package_id: string | null;
+};
+
+/**
  * ZmDroppedDetail
  *
  * How many source features had Z or M values that the copy doesn't keep.
@@ -19520,6 +19760,303 @@ export type ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses = {
 };
 
 export type ResetUserPasswordAdminUsersUserIdResetPasswordPostResponse = ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses[keyof ResetUserPasswordAdminUsersUserIdResetPasswordPostResponses];
+
+export type StartExportAdminWorkspaceExportsPostData = {
+    /**
+     * WorkspaceExportRequest
+     */
+    body?: {
+        /**
+         * Selection
+         */
+        selection?: Array<string> | null;
+        /**
+         * Include Originals
+         */
+        include_originals?: boolean;
+        /**
+         * Dry Run
+         */
+        dry_run?: boolean;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/workspace/exports';
+};
+
+export type StartExportAdminWorkspaceExportsPostErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * An export is queued or running (detail.code is workspace_export_active). When known, detail.export_id identifies that export.
+     */
+    409: ProblemDetail;
+    /**
+     * The request body exceeds 1 MiB.
+     */
+    413: ProblemDetail;
+    /**
+     * Invalid body (detail.code is workspace_body_invalid) or unknown selection (workspace_selection_unknown). For an unknown selection, detail.ids lists the missing IDs.
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * The database or job queue is unavailable. A queue failure sets detail.code to queue_unavailable.
+     */
+    503: ProblemDetail;
+};
+
+export type StartExportAdminWorkspaceExportsPostError = StartExportAdminWorkspaceExportsPostErrors[keyof StartExportAdminWorkspaceExportsPostErrors];
+
+export type StartExportAdminWorkspaceExportsPostResponses = {
+    /**
+     * Dry run estimate
+     */
+    200: WorkspaceExportEstimate;
+    /**
+     * Export queued
+     */
+    202: WorkspaceExportStarted;
+};
+
+export type StartExportAdminWorkspaceExportsPostResponse = StartExportAdminWorkspaceExportsPostResponses[keyof StartExportAdminWorkspaceExportsPostResponses];
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}';
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Cancellation failed. See detail.status for the current state.
+     */
+    409: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Storage could not delete all the files. Retry the request.
+     */
+    502: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteError = DeleteExportAdminWorkspaceExportsExportIdDeleteErrors[keyof DeleteExportAdminWorkspaceExportsExportIdDeleteErrors];
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: WorkspaceExportResult;
+};
+
+export type DeleteExportAdminWorkspaceExportsExportIdDeleteResponse = DeleteExportAdminWorkspaceExportsExportIdDeleteResponses[keyof DeleteExportAdminWorkspaceExportsExportIdDeleteResponses];
+
+export type GetExportAdminWorkspaceExportsExportIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}';
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Forbidden — caller lacks access to this resource
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetError = GetExportAdminWorkspaceExportsExportIdGetErrors[keyof GetExportAdminWorkspaceExportsExportIdGetErrors];
+
+export type GetExportAdminWorkspaceExportsExportIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: WorkspaceExportStatus;
+};
+
+export type GetExportAdminWorkspaceExportsExportIdGetResponse = GetExportAdminWorkspaceExportsExportIdGetResponses[keyof GetExportAdminWorkspaceExportsExportIdGetResponses];
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetData = {
+    body?: never;
+    headers?: {
+        Range?: string;
+        'If-Range'?: string;
+        'If-Match'?: string;
+        'If-None-Match'?: string;
+    };
+    path: {
+        /**
+         * Export Id
+         */
+        export_id: string;
+        /**
+         * Position
+         */
+        position: number;
+    };
+    query?: never;
+    url: '/admin/workspace/exports/{export_id}/files/{position}';
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors = {
+    /**
+     * Inactive user
+     */
+    400: ProblemDetail;
+    /**
+     * Unauthorized — missing or invalid credentials
+     */
+    401: ProblemDetail;
+    /**
+     * Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time.
+     */
+    403: ProblemDetail;
+    /**
+     * Not found
+     */
+    404: ProblemDetail;
+    /**
+     * The export is not ready. See detail.status for its state.
+     */
+    409: ProblemDetail;
+    /**
+     * Run the export again. The export expired (detail.code is workspace_export_expired) or a file or its download metadata is missing (workspace_file_gone).
+     */
+    410: ProblemDetail;
+    /**
+     * Precondition failed — the caller's If-Match no longer matches the current representation
+     */
+    412: ProblemDetail;
+    /**
+     * Invalid or unsatisfiable byte range.
+     */
+    416: ProblemDetail;
+    /**
+     * Validation error
+     */
+    422: ProblemDetail;
+    /**
+     * Too many requests — retry after the advertised interval
+     */
+    429: ProblemDetail;
+    /**
+     * Internal server error
+     */
+    500: ProblemDetail;
+    /**
+     * Storage could not read the file.
+     */
+    502: ProblemDetail;
+    /**
+     * Service unavailable — the database could not serve the request
+     */
+    503: ProblemDetail;
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetError = DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors[keyof DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetErrors];
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses = {
+    /**
+     * Complete file
+     */
+    200: Blob | File;
+    /**
+     * Requested byte range
+     */
+    206: Blob | File;
+};
+
+export type DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponse = DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses[keyof DownloadFileAdminWorkspaceExportsExportIdFilesPositionGetResponses];
 
 export type AiAvailabilityEndpointAiAvailabilityGetData = {
     body?: never;
@@ -29061,7 +29598,14 @@ export type BulkRegisterTablesIngestRegisterBulkPostResponse = BulkRegisterTable
 export type UploadFileIngestUploadPostData = {
     body: BodyUploadFileIngestUploadPost;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Manifest Dataset Key
+         *
+         * Only this manifest entry can use a credited raster upload.
+         */
+        manifest_dataset_key?: string | null;
+    };
     url: '/ingest/upload';
 };
 
@@ -29179,7 +29723,14 @@ export type GetUploadConfigIngestUploadConfigGetResponse = GetUploadConfigIngest
 export type RequestPresignedUploadIngestUploadPresignedPostData = {
     body: PresignedUploadRequest;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Manifest Dataset Key
+         *
+         * Only this manifest entry can use a credited raster upload.
+         */
+        manifest_dataset_key?: string | null;
+    };
     url: '/ingest/upload/presigned';
 };
 

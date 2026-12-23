@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GeoLens installer handoff: rollback record and restore --keep-stopped
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
