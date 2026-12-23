@@ -966,6 +966,10 @@ prompt. A `config.toml` that isn't valid stops commands that need the saved
 instance, and `geolens login` no longer replaces it. The MCP server refuses the
 same addresses in `GEOLENS_INSTANCE`. Check scripts and saved logins.
 
+When the CLI can't read a server reply, some commands now exit 5 instead of
+1 or 4. Before a script retries on 4 or 5, run the command with `--json` and
+check `status`: `unreadable` means the work may have started.
+
 ## PostgreSQL 18.7 in the bundled database
 
 From 1.38 the bundled database runs PostgreSQL 18.7 or later. This is a minor
