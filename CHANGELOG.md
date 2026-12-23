@@ -402,8 +402,7 @@ restart and what to do when an upgrade fails partway.
   traceback, and a non-string `username` was ignored.
 - Opening a public page while signed out no longer checks an earlier
   analysis job for a new thumbnail. The check resumes after sign-in.
-- Too many redirects exit 4 instead of a traceback. An empty `--token` or
-  `--api-key` exits 2 instead of prompting.
+- An empty `--token` or `--api-key` exits 2 instead of prompting.
 - MCP tools report a success status whose body isn't JSON as an error naming
   the API path, instead of a JSON decode error. Map tools also say the change
   may have been made, and what to check before trying again, after a non-JSON
