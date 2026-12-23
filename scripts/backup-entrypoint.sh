@@ -447,16 +447,18 @@ backup_staging() {
         return 0
     fi
     log "Archiving object storage: $(basename "$archive")" >&2
-    local tar_rc=0 tar_errors
+    local tar_rc=0 tar_errors find_errors
     tar_errors="$(mktemp)" || return 1
+    find_errors="$(mktemp)" || { rm -f "$tar_errors"; return 1; }
     # Write to .tmp and rename on success, same as the dump — a
     # container killed mid-tar (OOM, `compose stop`, disk full) would
     # otherwise leave a truncated archive under the final name, unverified
     # and indistinguishable from a good one until restore.sh tries to
     # extract it.
     # Feed tar individual entries so it cannot discover new files under a
-    # directory after filtering. A partial listing is fatal even if tar succeeds.
-    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0) | \
+    # directory after filtering. A partial listing is fatal even if tar succeeds,
+    # unless the listing only missed folders that no longer exist.
+    (cd "$STAGING_DIR" && LC_ALL=C find . -mindepth 1 -print0 2> "$find_errors") | \
         PGHOST="${POSTGRES_HOST:-}" PGUSER="${POSTGRES_USER:-}" PGDATABASE="${POSTGRES_DB:-}" python3 -c '
 import re, sqlite3, subprocess, sys
 
@@ -534,18 +536,24 @@ if empty:
             "$tar_errors"; then
             tar_rc=1
         fi
-        if [ "${status[0]}" -ne 0 ]; then
+        # A worker can remove a scratch folder after find has read its name.
+        if [ "${status[0]}" -ne 0 ] && {
+            [ ! -s "$find_errors" ] || LC_ALL=C grep -qvE \
+                '^([^ ]*/)?find: .+: No such file or directory$' "$find_errors"
+        }; then
             tar_rc=2
         elif [ "${status[1]}" -eq 3 ] && [ "$tar_rc" -eq 0 ]; then
-            rm -f "${archive}.tmp" "$tar_errors"
+            rm -f "${archive}.tmp" "$tar_errors" "$find_errors"
             log "Staging dir ${STAGING_DIR} is empty — skipping object-storage archive" >&2
             return 0
         elif [ "${status[1]}" -ne 0 ]; then
             tar_rc=2
+        elif [ "${status[0]}" -ne 0 ] && [ "$tar_rc" -eq 0 ]; then
+            tar_rc=1
         fi
     }
-    cat "$tar_errors" >&2
-    rm -f "$tar_errors"
+    cat "$find_errors" "$tar_errors" >&2
+    rm -f "$find_errors" "$tar_errors"
     # Exit 1 means "some files differ": api/worker wrote to staging
     # mid-archive. The archive is written and every quiescent file
     # in it is sound; files caught mid-write are re-archived next cycle.
