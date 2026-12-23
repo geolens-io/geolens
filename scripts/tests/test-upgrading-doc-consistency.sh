@@ -61,14 +61,19 @@ for d in "$DOC" "$ROOT/RUNBOOK.md"; do
     /#reconcile-storage-after-restore-or-rollback/ { checked = NR }
     /docker compose --project-directory \. up -d/ {
       if (!start) start = NR
-      if (/up -d --scale backup=0/) app = NR
+      if (/up -d --scale backup=0 --scale worker=0/) api = NR
+      else if (/up -d --scale backup=0/) app = NR
       if (/up -d backup/) backup = NR
     }
-    END { exit !(checked && checked < start && start == app && app < backup) }
+    /#archive-the-rollback-record/ { archive = NR }
+    /#start-the-old-worker-last/ { queue = NR }
+    /#close-the-upgrade/ { if (!closed) closed = NR }
+    END { exit !(checked && checked < archive && archive < start && start == api && api < queue &&
+                 queue < app && app < closed && closed < backup) }
   ' "$d"; then
-    ok "$(basename "$d") reconciles rollback storage before starting the app and resumes backup separately"
+    ok "$(basename "$d") archives the rollback before any writer starts and resumes backup last"
   else
-    bad "$(basename "$d") can start backup before rollback verification"
+    bad "$(basename "$d") can start the worker or backup before the rollback checks"
   fi
   if grep -q 'unset COMPOSE_PROJECT_NAME' "$d"; then
     ok "$(basename "$d") clears a project name the upgrade ran without"
@@ -79,6 +84,17 @@ for d in "$DOC" "$ROOT/RUNBOOK.md"; do
     ok "$(basename "$d") clears an exported GEOLENS_VERSION in the rollback"
   else
     bad "$(basename "$d") leaves an exported GEOLENS_VERSION in the rollback"
+  fi
+done
+
+# After a rollback the record has to go before any writer starts. Verifying the
+# rollback first means running the old release with the record still open.
+for d in UPGRADING.md RUNBOOK.md CHANGELOG.md; do
+  if tr -s ' \n' ' ' < "$ROOT/$d" | grep -Eiq \
+      'verif[a-z]* the upgrade or rollback, \[?archive|archive the (rollback )?record\]\([^)]*\) (after|once)[^.]* the upgrade or (the )?rollback'; then
+    bad "$d archives the record only after the rollback is running"
+  else
+    ok "$d never waits for a running rollback before archiving the record"
   fi
 done
 
@@ -144,6 +160,54 @@ else
   bad "the documented helper staging procedure did not produce a usable set"
 fi
 
+# Closing the upgrade has to leave a set that accepts the documented restore
+# command. An older installed script refuses --keep-stopped.
+section() { awk -v head="$1" '$0 == head { on = 1; next } on && /^##/ { exit } on' "$ROOT/$2"; }
+section '### Close the upgrade' RUNBOOK.md | sed -n '/^\[ "${helpers:?}" -ef scripts \]/,/^```/p' | sed '/^```/d' > "$work/close"
+section '#### Archive the rollback record' RUNBOOK.md | sed -n '/^mv -i /,/^```/p' | sed '/^```/d' > "$work/archive"
+if (
+  cd "$work/install" || exit 1
+  mkdir -p scripts/lib backups/pre-upgrade
+  printf 'exit 92\n' > scripts/restore.sh
+  printf 'exit 93\n' > scripts/lib/common.sh
+  chmod 755 scripts/upgrade.sh
+  chmod 644 scripts/restore.sh
+  echo dump=first.dump > backups/pre-upgrade/rollback.txt
+  helpers="$(echo "$PWD"/.upgrade.*)"
+  [ -s "$work/close" ] && [ -s "$work/archive" ] || exit 1
+  # An interrupted copy must leave the old upgrade helper, which the installer
+  # refuses, and running the block again must finish the set.
+  mv "$helpers/restore.sh" "$work/held"
+  ! . "$work/close" && grep -qx 'exit 91' scripts/upgrade.sh || exit 1
+  mv "$work/held" "$helpers/restore.sh"
+  chmod 600 "$helpers/upgrade.sh" "$helpers/restore.sh"
+  . "$work/close" || exit 1
+  for f in upgrade.sh restore.sh lib/common.sh; do cmp "scripts/$f" "$ROOT/scripts/$f" || exit 1; done
+  [ -x scripts/upgrade.sh ] && [ -x scripts/restore.sh ] && ./scripts/restore.sh 2>&1 | grep -q -- '--keep-stopped' || exit 1
+  helpers="$PWD/scripts"
+  . "$work/close" && cmp scripts/restore.sh "$ROOT/scripts/restore.sh" || exit 1
+  . "$work/archive" && [ ! -e backups/pre-upgrade/rollback.txt ] &&
+    grep -qx dump=first.dump backups/pre-upgrade/rollback_*.txt
+) >/dev/null 2>&1; then
+  ok "closing the upgrade installs the matching helpers and archives the record"
+else
+  bad "closing the upgrade leaves an old helper or an open record"
+fi
+
+sed -n '/^\[ ! -e "backups\/recovery-/,/^```/p' "$DOC" | sed '/^```/d' > "$work/save"
+if (
+  cd "$work/install" || exit 1
+  stamp=20260728_000000
+  mkdir restore && echo first > restore/globals && [ -s "$work/save" ] || exit 1
+  . "$work/save" && grep -qx first "backups/recovery-$stamp/globals" && [ ! -e restore ] || exit 1
+  mkdir restore && echo second > restore/globals
+  ! . "$work/save" && grep -qx first "backups/recovery-$stamp/globals" && grep -qx second restore/globals
+) >/dev/null 2>&1; then
+  ok "saving a recovery set never replaces or nests into an earlier one"
+else
+  bad "saving a recovery set can disturb an earlier one"
+fi
+
 cat > "$work/bin/docker" <<'SH'
 #!/bin/sh
 printf '%s %s %s\n' "${GEOLENS_VERSION:-}" "${COMPOSE_FILE:-from-dotenv}" "$*" >> "$DOCKER_LOG"
@@ -162,6 +226,20 @@ if (
   ok "manual writer restart rejects missing and floating pins and ignores conflicting exports"
 else
   bad "manual restart did not require the exact source and installed Compose files"
+fi
+
+section '#### Resume backups without upgrading' RUNBOOK.md | sed -n '/^GEOLENS_VERSION=/p' > "$work/backup"
+if (
+  cd "$work/install" || exit 1
+  export PATH="$work/bin:$PATH" DOCKER_LOG="$work/backup-commands" GEOLENS_VERSION=9.9.9
+  unset COMPOSE_FILE source_version
+  bash "$work/backup" >/dev/null 2>&1 && exit 1
+  source_version=1.37.0 bash "$work/backup"
+  [ "$(cat "$DOCKER_LOG" 2>/dev/null)" = "1.37.0 from-dotenv compose --project-directory . up -d --no-deps backup" ]
+); then
+  ok "resuming backup needs the exact source version and never starts migrate"
+else
+  bad "resuming backup can start migrate or an unknown release"
 fi
 
 echo "1..$((PASS + FAIL))"

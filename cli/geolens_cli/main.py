@@ -50,6 +50,7 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    ClientConfigurationError,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
@@ -104,11 +105,21 @@ class AppState:
         trailing-slash or missing-/api variant resolves to the identical
         stored credential key. config.instance is already canonical (login
         normalized it before storing) so it is returned as-is.
+
+        A URL with embedded credentials is refused rather than used: httpx
+        would send its userinfo as Basic auth instead of the stored
+        credential, and output would echo the password.
         """
         raw = self.instance_override or _config.get_instance_from_env()
         if raw:
             try:
                 return _config.normalize_instance_url(raw)
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
+                self.output.error(str(exc))
+                raise typer.Exit(EXIT_USAGE) from exc
             except ValueError:
                 # Malformed override (e.g. bad scheme): pass it through verbatim
                 # so downstream login/sdk surface the original error instead of
@@ -120,7 +131,56 @@ class AppState:
                 f"{exc.problem}. Fix or move the file, then try again."
             )
             raise typer.Exit(EXIT_GENERIC) from exc
+        if self.config.instance is not None:
+            try:
+                _config.normalize_instance_url(self.config.instance)
+            except (
+                _config.InstanceUrlWithCredentials,
+                _config.InvalidInstanceUrl,
+            ) as exc:
+                self.output.error(
+                    f"{exc} Run `geolens logout` to remove the saved profile, "
+                    "then `geolens login` with a clean URL."
+                )
+                raise typer.Exit(EXIT_USAGE) from exc
+            except ValueError:
+                # Other malformed stored values keep the old pass-through.
+                pass
         return self.config.instance
+
+    def logout_instance(self) -> tuple[Optional[str], bool]:
+        """Return the instance to clear and whether its URL embeds credentials.
+
+        active_instance() refuses embedded credentials because httpx would
+        send them as Basic auth. Logout still has to clear such a saved
+        profile locally, so it resolves the same credential key without that
+        refusal and tells the caller to skip the server revoke.
+        """
+        raw = self.instance_override or _config.get_instance_from_env()
+        if raw:
+            embedded = _config.instance_url_has_credentials(raw)
+            try:
+                return (
+                    _config.normalize_instance_url(raw, allow_credentials=embedded),
+                    embedded,
+                )
+            except ValueError:
+                return _config.legacy_logout_instance_url(raw), True
+        if self.config_error is not None:
+            exc = self.config_error
+            self.output.error(
+                f"{exc.problem}. Fix or move the file, then try again."
+            )
+            raise typer.Exit(EXIT_GENERIC) from exc
+        stored = self.config.instance
+        if not stored:
+            return stored, False
+        embedded = _config.instance_url_has_credentials(stored)
+        try:
+            _config.normalize_instance_url(stored, allow_credentials=True)
+        except ValueError:
+            return stored, True
+        return stored, embedded
 
     def sdk(self):
         """Lazy-construct an authenticated SDK client for the active instance.
@@ -166,15 +226,82 @@ class AppState:
             )
             raise typer.Exit(EXIT_AUTH) from exc
 
-        if resolved.kind == "bearer":
-            return make_client(
-                instance, bearer_token=resolved.value, provenance=resolved.provenance
+        if resolved.value is not None:
+            problem = _credential_format_problem(resolved.value)
+            if problem is not None:
+                self.output.error(_stored_credential_error(resolved, problem))
+                raise typer.Exit(EXIT_USAGE) from None
+
+        try:
+            if resolved.kind == "bearer":
+                return make_client(
+                    instance,
+                    bearer_token=resolved.value,
+                    provenance=resolved.provenance,
+                )
+            if resolved.kind == "api_key":
+                return make_client(
+                    instance, api_key=resolved.value, provenance=resolved.provenance
+                )
+            return make_client(instance)
+        except ClientConfigurationError as exc:
+            self.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from None
+
+
+def _credential_format_problem(value: object) -> Optional[str]:
+    """Return why a credential cannot be sent as an HTTP header, if it cannot."""
+    # A hand-edited credentials.toml can hold a number or another TOML type.
+    if not isinstance(value, str):
+        return "non_string"
+    if value != value.strip():
+        return "whitespace"
+    try:
+        value.encode("ascii")
+    except UnicodeEncodeError:
+        return "non_ascii"
+    return None
+
+
+def _supplied_credential_error(option: str, problem: str) -> str:
+    label = "API key" if option == "--api-key" else "token"
+    if problem == "whitespace":
+        return (
+            f"{option} must not start or end with whitespace. "
+            f"Pass the {label} without surrounding spaces."
+        )
+    return (
+        f"{option} must use only ASCII characters. "
+        f"Pass a {label} that can be sent in an HTTP header."
+    )
+
+
+def _stored_credential_error(resolved: _auth.ResolvedCredential, problem: str) -> str:
+    if resolved.provenance == "env":
+        if problem == "whitespace":
+            return (
+                "GEOLENS_TOKEN starts or ends with whitespace. Set GEOLENS_TOKEN "
+                "to a value without surrounding whitespace or unset it to use the "
+                "stored login."
             )
-        if resolved.kind == "api_key":
-            return make_client(
-                instance, api_key=resolved.value, provenance=resolved.provenance
-            )
-        return make_client(instance)
+        return (
+            "GEOLENS_TOKEN contains characters that cannot be sent in an HTTP "
+            "header. Set GEOLENS_TOKEN to an ASCII value or unset it to use the "
+            "stored login."
+        )
+    label = "API key" if resolved.kind == "api_key" else "bearer token"
+    if problem == "non_string":
+        return f"The stored {label} must be a string. Run `geolens login` again."
+    if problem == "whitespace":
+        return (
+            f"The stored {label} starts or ends with whitespace. Run "
+            "`geolens login` again with a value without surrounding spaces."
+        )
+    return (
+        f"The stored {label} contains characters that cannot be sent in an HTTP "
+        "header. Run `geolens login` again with a value that uses only ASCII "
+        "characters."
+    )
 
 
 def _version_callback(value: bool) -> None:
@@ -921,10 +1048,9 @@ def _verify_credential(
     plain ``call_sdk()``: a refresh-retry would spend the stored login's
     refresh token on a credential that may be about to be rejected.
 
-    An instance URL the HTTP client refuses (a mistyped IP address, say) is
-    reported on ``output`` and exits ``EXIT_USAGE`` without a request. So is a
-    proxy environment variable it refuses, which raises ``httpx.InvalidURL`` or
-    ``ValueError``.
+    An instance URL (a mistyped IP address, say), proxy setting or CA bundle
+    setting the HTTP client refuses is reported on ``output`` and exits
+    ``EXIT_USAGE`` without a request.
 
     A reply GeoLens would not send (from a mistyped URL: an HTML page, JSON of
     another shape, or a redirect to a location httpx cannot parse) is reported
@@ -940,8 +1066,8 @@ def _verify_credential(
     fetch_me = me_auth_me_get.sync_detailed
     try:
         client = make_client(instance, **credential).client
-    except (httpx.InvalidURL, ValueError):
-        output.error("Invalid instance URL or proxy environment variable")
+    except ClientConfigurationError as exc:
+        output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from None
     # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
     try:
@@ -1028,11 +1154,7 @@ def login(
     try:
         instance = _config.normalize_instance_url(instance_url)
     except ValueError as exc:
-        # With --verify, no URL in the message: its userinfo can hold a credential.
-        if verify and (token is not None or api_key is not None):
-            state.output.error("Instance URL must be a valid http or https URL")
-        else:
-            state.output.error(str(exc))
+        state.output.error(str(exc))
         raise typer.Exit(2)
 
     if token and api_key:
@@ -1056,29 +1178,20 @@ def login(
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
     if verify and (token or api_key):
-        # No request can use this port; httpx raises InvalidURL on a non-number.
-        try:
-            urlsplit(instance).port
-        except ValueError:
-            # No URL in the message: its userinfo can hold a credential.
-            state.output.error("Instance URL port must be a number from 0 to 65535")
-            raise typer.Exit(EXIT_USAGE) from None
         if not urlsplit(instance).hostname:
             # No URL in the message: its path or query can hold a credential.
             state.output.error("Instance URL must include a host name")
             raise typer.Exit(EXIT_USAGE)
-        # The check could pass on the URL's credentials instead of the supplied one.
-        try:
-            _config.reject_userinfo(instance)
-        except ValueError as exc:
-            state.output.error(str(exc))
-            raise typer.Exit(EXIT_USAGE) from exc
-        # The check sends the secret in an HTTP header, which carries ASCII only.
-        if token is not None and not token.isascii():
-            state.output.error("--token must contain only ASCII characters")
+
+    if token is not None:
+        problem = _credential_format_problem(token)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--token", problem))
             raise typer.Exit(EXIT_USAGE)
-        if api_key is not None and not api_key.isascii():
-            state.output.error("--api-key must contain only ASCII characters")
+    if api_key is not None:
+        problem = _credential_format_problem(api_key)
+        if problem is not None:
+            state.output.error(_supplied_credential_error("--api-key", problem))
             raise typer.Exit(EXIT_USAGE)
 
     if api_key:
@@ -1147,11 +1260,17 @@ def login(
     from geolens.api.auth import login_auth_login_post
     from geolens.models.body_login_auth_login_post import BodyLoginAuthLoginPost
 
+    # Build the client before prompting so unusable proxy or CA settings fail
+    # without consuming input, even when stdin is closed. make_client() bounds
+    # the request timeout, so `geolens login` cannot hang on a host that
+    # accepts a connection and then stalls.
+    try:
+        sdk = make_client(instance)
+    except ClientConfigurationError as exc:
+        state.output.error(str(exc))
+        raise typer.Exit(EXIT_USAGE) from None
     username = typer.prompt("Username")
     password = getpass.getpass("Password: ")
-    # make_client() bounds the request timeout, so `geolens login` cannot hang on
-    # a host that accepts a connection and then stalls.
-    sdk = make_client(instance)
     body = BodyLoginAuthLoginPost(username=username, password=password)
     resp = call_sdk(login_auth_login_post.sync_detailed, client=sdk.client, body=body)
     token_response = unwrap(resp, expected=200)
@@ -1238,11 +1357,23 @@ def _revoke_server_session(instance: str) -> bool:
 def logout(ctx: typer.Context) -> None:
     """Revoke the stored session on the server, then delete local credentials."""
     state: AppState = ctx.obj
-    instance = state.active_instance()
+    instance, embedded_credentials = state.logout_instance()
     if not instance:
         state.output.error("No active instance — nothing to log out from.")
         raise typer.Exit(2)
-    session_revoked = _revoke_server_session(instance)
+    label = (
+        _config.without_instance_credentials(instance)
+        if embedded_credentials
+        else instance
+    )
+    # A URL with embedded credentials is never sent to the server: httpx
+    # would turn its userinfo into Basic auth. Local logout still clears the
+    # saved profile without any network request. API-key profiles have no
+    # browser session to revoke, so clearing one still counts as revoked.
+    if embedded_credentials:
+        session_revoked = _auth.stored_api_key_profile(instance)
+    else:
+        session_revoked = _revoke_server_session(instance)
     try:
         _auth.delete_credentials(instance)
     except _auth.CredentialsFileCorrupt as exc:
@@ -1257,7 +1388,7 @@ def logout(ctx: typer.Context) -> None:
         raise typer.Exit(EXIT_GENERIC) from exc
     except _auth.KeyringCredentialUndeletable as exc:
         state.output.error(
-            f"Could not remove the stored credentials for {instance} from the "
+            f"Could not remove the stored credentials for {label} from the "
             "OS keyring, which may be locked or unavailable in this session, "
             "so they are still stored. Unlock the keyring, or run "
             "`geolens logout` where it is available, and try again."
@@ -1276,13 +1407,13 @@ def logout(ctx: typer.Context) -> None:
     if state.json_mode:
         state.output.json(
             {
-                "message": f"Logged out of {instance}",
+                "message": f"Logged out of {label}",
                 "ok": True,
                 "session_revoked": session_revoked,
             }
         )
         return
-    state.output.success(f"Logged out of {instance}")
+    state.output.success(f"Logged out of {label}")
     if not session_revoked:
         state.output.warn(
             "The server did not confirm the session ended, so it may still be "

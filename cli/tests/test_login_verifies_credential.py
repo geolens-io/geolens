@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`geolens login --token/--api-key --verify` checks the credential with
 `/auth/me` before storing it, and leaves the existing login alone when the
-check fails. Without `--verify`, login stores the credential and sends no
-request."""
+check fails. Without `--verify`, login stores a well-formed credential and sends
+no request."""
 
 from __future__ import annotations
 
@@ -506,8 +506,9 @@ NOT_ASCII = {"accented": "\u00e9", "no-break-space": "\u00a0", "curly-quote": "\
 @source
 @output_mode
 @pytest.mark.parametrize("character", list(NOT_ASCII.values()), ids=list(NOT_ASCII))
+@pytest.mark.parametrize("verify", [False, True], ids=["offline", "verify"])
 def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
-    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, character
+    runner, fake_geolens, mock_keyring, option, from_stdin, json_mode, character, verify
 ):
     _seed_existing_login(mock_keyring)
     before = _stored_state(mock_keyring)
@@ -515,12 +516,19 @@ def test_a_secret_that_is_not_ascii_is_refused_before_any_request(
     ascii_part = secrets.token_urlsafe(24)
     secret = ascii_part[:12] + character + ascii_part[12:]
 
-    result = _login(runner, option, secret, from_stdin=from_stdin, json_mode=json_mode)
+    result = _login(
+        runner,
+        option,
+        secret,
+        from_stdin=from_stdin,
+        json_mode=json_mode,
+        verify=verify,
+    )
 
     assert fake_geolens.seen == [], result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
-    assert f"{option} must contain only ASCII characters" in result.output
+    assert f"{option} must use only ASCII characters" in result.output
     if json_mode:
         _assert_only_a_json_error(result.output, "ASCII")
     assert _stored_state(mock_keyring) == before
@@ -538,6 +546,10 @@ def test_without_verify_the_credential_is_stored_without_any_request(
     runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin, prior_login
 ):
     # A script can set up a profile before the server is reachable.
+    def fail_client(*_args, **_kwargs):
+        pytest.fail("offline login must not build an HTTP client")
+
+    monkeypatch.setattr("geolens_cli.main.make_client", fail_client)
     _prepare_profile(prior_login, mock_keyring)
     fake_geolens.routes[ME] = _unreachable
     secret = secrets.token_urlsafe(24)
@@ -558,32 +570,10 @@ def test_without_verify_the_credential_is_stored_without_any_request(
     assert (active.kind, active.value) == (kind, secret)
 
 
-@credential
-@source
-def test_without_verify_a_secret_that_is_not_ascii_is_stored_without_any_request(
-    runner, fake_geolens, mock_keyring, monkeypatch, option, from_stdin
-):
-    fake_geolens.routes[ME] = USER
-    ascii_part = secrets.token_urlsafe(24)
-    secret = ascii_part[:12] + NOT_ASCII["accented"] + ascii_part[12:]
-    kind, stored_line = OPTIONS[option]
-
-    result = _login(runner, option, secret, from_stdin=from_stdin, verify=False)
-
-    assert fake_geolens.seen == [], result.output
-    assert result.exit_code == 0, result.output
-    assert stored_line in result.output
-    monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
-    assert (active.kind, active.value) == (kind, secret)
-
-
-@pytest.mark.parametrize("userinfo", ["", "{u}:{p}@"], ids=["plain-url", "userinfo"])
 def test_verify_with_the_password_login_asks_only_for_the_token(
-    runner, fake_geolens, mock_keyring, monkeypatch, userinfo
+    runner, fake_geolens, mock_keyring, monkeypatch
 ):
     # That login already gets its token from the server, so --verify adds nothing.
-    instance_url, _ = _fill_userinfo(f"https://{userinfo}geolens.example.org/api")
     access_token = secrets.token_urlsafe(24)
     fake_geolens.routes["POST /auth/login"] = {
         "access_token": access_token,
@@ -593,7 +583,9 @@ def test_verify_with_the_password_login_asks_only_for_the_token(
     }
     monkeypatch.setattr("getpass.getpass", lambda _prompt: "pw")
 
-    result = runner.invoke(app, ["login", instance_url, "--verify"], input="operator\n")
+    result = runner.invoke(
+        app, ["login", GEOLENS_INSTANCE, "--verify"], input="operator\n"
+    )
 
     assert _request_paths(fake_geolens) == [
         urlsplit(GEOLENS_INSTANCE).path + "/auth/login"
@@ -601,8 +593,34 @@ def test_verify_with_the_password_login_asks_only_for_the_token(
     assert result.exit_code == 0, result.output
     assert "Logged in to" in result.output
     monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(instance_url)
+    active = _auth.resolve_active_credential(GEOLENS_INSTANCE)
     assert (active.kind, active.value) == ("bearer", access_token)
+
+
+@output_mode
+@pytest.mark.parametrize("options", [[], ["--verify"]], ids=["plain", "verify"])
+def test_the_password_login_refuses_a_url_with_a_username_or_password(
+    runner, fake_geolens, mock_keyring, monkeypatch, json_mode, options
+):
+    def no_prompt(_prompt):
+        raise AssertionError("a refused URL must not lead to a password prompt")
+
+    monkeypatch.setattr("getpass.getpass", no_prompt)
+    instance_url, url_parts = _fill_userinfo("https://{u}:{p}@geolens.example.org/api")
+    args = ["--json"] if json_mode else []
+
+    result = runner.invoke(
+        app, [*args, "login", instance_url, *options], input="operator\n"
+    )
+
+    assert fake_geolens.seen == [], result.output
+    assert result.exit_code == 2, result.output
+    assert "username or password" in result.output
+    assert _stored_state(mock_keyring) == (None, None, {})
+    for hidden in url_parts:
+        assert hidden not in result.output
+    if json_mode:
+        _assert_only_a_json_error(result.output, "username or password")
 
 
 BAD_PORT_URLS = {
@@ -656,32 +674,25 @@ def test_verify_refuses_an_unusable_port_before_any_request(
 
 
 @credential
-def test_without_verify_a_port_that_is_not_a_number_is_stored_as_given(
-    runner, fake_geolens, mock_keyring, monkeypatch, option
+def test_without_verify_a_port_that_is_not_a_number_is_refused(
+    runner, fake_geolens, mock_keyring, option
 ):
-    # Nothing checks the port without --verify; a later command meets it.
-    instance_url = BAD_PORT_URLS["not-a-number"]
     secret = secrets.token_urlsafe(24)
-    kind, stored_line = OPTIONS[option]
 
     result = _login(
         runner,
         option,
         secret,
         from_stdin=False,
-        instance_url=instance_url,
+        instance_url=BAD_PORT_URLS["not-a-number"],
         verify=False,
     )
 
     assert fake_geolens.seen == [], result.output
-    assert result.exit_code == 0, result.output
-    assert f"{stored_line} {instance_url}" in result.output
-    assert (
-        _config.config_path().read_text() == f'[default]\ninstance = "{instance_url}"\n'
-    )
-    monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(instance_url)
-    assert (active.kind, active.value) == (kind, secret)
+    assert result.exit_code == 2, result.output
+    assert "port must be a number from 0 to 65535" in result.output
+    assert _stored_state(mock_keyring) == (None, None, {})
+    assert secret not in result.output
 
 
 @credential
@@ -823,7 +834,7 @@ USERINFO_URLS = {
     "accented-user": "https://{u}\u00e9@geolens.example.org/api",
     "ipv6-host": "https://{u}:{p}@[::1]:80/api",
 }
-# URLs login cannot use at all; its usual error for them repeats the URL.
+# URLs login cannot use at all, even without the username and password.
 INVALID_USERINFO_URLS = {
     "upper-case-scheme": "HTTPS://{u}:{p}@geolens.example.org/api",
     "no-scheme": "{u}:{p}@geolens.example.org",
@@ -963,7 +974,8 @@ def test_verify_refuses_a_url_the_http_client_cannot_use(
         _assert_only_a_json_error(result.output)
     # JSON escapes some of these characters, so look in the decoded message.
     message = json.loads(result.output)["error"] if json_mode else result.output
-    assert "Invalid instance URL or proxy environment variable" in message
+    assert "instance URL" in message
+    assert "proxy" not in message.lower()
     assert instance_url.split("/")[2] not in message
     assert secret not in message
 
@@ -1031,22 +1043,24 @@ def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
     assert _stored_state(mock_keyring) == before
-    assert "Invalid instance URL or proxy environment variable" in result.output
+    assert variable in result.output
+    assert "SSL_CERT" not in result.output
     assert hidden not in result.output
     assert secret not in result.output
     if json_mode:
         _assert_only_a_json_error(result.output)
 
 
+@pytest.mark.parametrize("name", ["ftp", "no-scheme"])
 @pytest.mark.parametrize(
     "options",
     [["--token", "{s}"], ["--api-key", "{s}"], ["--verify"]],
     ids=["token", "api-key", "password-login-with-verify"],
 )
-def test_a_login_that_checks_no_supplied_credential_names_the_invalid_url(
-    runner, fake_geolens, mock_keyring, options
+def test_a_login_that_checks_no_supplied_credential_does_not_echo_the_invalid_url(
+    runner, fake_geolens, mock_keyring, options, name
 ):
-    instance_url, _ = _fill_userinfo(INVALID_USERINFO_URLS["ftp"])
+    instance_url, url_parts = _fill_userinfo(INVALID_USERINFO_URLS[name])
     secret = secrets.token_urlsafe(24)
     args = ["--json", "login", instance_url]
     args += [option.replace("{s}", secret) for option in options]
@@ -1055,10 +1069,10 @@ def test_a_login_that_checks_no_supplied_credential_names_the_invalid_url(
 
     assert fake_geolens.seen == [], result.output
     assert result.exit_code == 2, result.output
-    _assert_only_a_json_error(
-        result.output,
-        f"Instance URL must use http or https scheme: got {instance_url!r}",
-    )
+    _assert_only_a_json_error(result.output, "must be a valid http or https URL")
+    assert _stored_state(mock_keyring) == (None, None, {})
+    for hidden in (*url_parts, secret):
+        assert hidden not in result.output
 
 
 @credential
@@ -1090,13 +1104,11 @@ def test_verify_checks_the_supplied_credential_at_a_url_with_empty_userinfo(
 
 
 @credential
-def test_without_verify_a_url_with_a_username_and_password_is_stored_as_given(
-    runner, fake_geolens, mock_keyring, monkeypatch, option
+def test_without_verify_a_url_with_a_username_and_password_is_refused(
+    runner, fake_geolens, mock_keyring, option
 ):
-    user, password = secrets.token_hex(6), secrets.token_urlsafe(12)
-    instance_url = f"https://{user}:{password}@geolens.example.org/api"
+    instance_url, url_parts = _fill_userinfo("https://{u}:{p}@geolens.example.org/api")
     secret = secrets.token_urlsafe(24)
-    kind, stored_line = OPTIONS[option]
 
     result = _login(
         runner,
@@ -1108,14 +1120,11 @@ def test_without_verify_a_url_with_a_username_and_password_is_stored_as_given(
     )
 
     assert fake_geolens.seen == [], result.output
-    assert result.exit_code == 0, result.output
-    assert stored_line in result.output
-    assert (
-        _config.config_path().read_text() == f'[default]\ninstance = "{instance_url}"\n'
-    )
-    monkeypatch.delenv("GEOLENS_TOKEN")
-    active = _auth.resolve_active_credential(instance_url)
-    assert (active.kind, active.value) == (kind, secret)
+    assert result.exit_code == 2, result.output
+    assert "username or password" in result.output
+    assert _stored_state(mock_keyring) == (None, None, {})
+    for hidden in (*url_parts, secret):
+        assert hidden not in result.output
 
 
 @credential

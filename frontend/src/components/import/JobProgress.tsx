@@ -24,7 +24,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ApiError } from '@/api/client';
-import { downloadCog, getCogDownloadUrl } from '@/api/datasets';
+import { getCogDownloadUrl } from '@/api/datasets';
+import { useCogDownload } from '@/hooks/cog-download';
 import { IngestWarningsBanner } from './IngestWarningsBanner';
 import { usePermissions } from '@/hooks/use-permissions';
 
@@ -97,6 +98,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgressProps) {
+  const downloadCog = useCogDownload();
   const { can } = usePermissions();
   const { t } = useTranslation('import');
   const { data: job, isLoading, isError, error, refetch, isFetching } = useJobStatus(jobId);

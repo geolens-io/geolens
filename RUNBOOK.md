@@ -563,6 +563,11 @@ before the first migration: migration `0001_baseline` verifies `postgis`,
 `pg_trgm`, `vector` and `unaccent` and aborts if any is missing rather than
 creating them.
 
+The bundled database runs with `jit = off`. Other PostgreSQL servers have JIT on
+by default, and compiling a large catalog search can then take seconds. Turn it
+off for the GeoLens database with `ALTER DATABASE geolens SET jit = off;`, which
+applies to new connections.
+
 A deployment that only pulls images, such as an ECS task, has no checkout to run
 the script from. The `geolens-backup` image has `psql` and carries `init-db.sh`
 and the role reconciler at `/scripts`. Its entrypoint is the backup loop, so
@@ -681,11 +686,13 @@ restore-test instance its own storage, or keep its worker stopped.
 
 ### Canonical restore entry point
 
-**Before restoring an upgraded installation**, copy `scripts/restore.sh` and
-`scripts/lib/common.sh` from the target release into the installation.
-`scripts/upgrade.sh` leaves the existing restore script in place. An older
-script can restart workers without pausing row retention after a logical
-restore. For dumps that include migration 0114, this can delete rows from
+**Before restoring an upgraded installation**, check that
+`./scripts/restore.sh` with no arguments prints a usage line that lists
+`--keep-stopped`. `scripts/upgrade.sh` leaves the existing restore script in
+place until you [close the upgrade](#close-the-upgrade), and an older script
+refuses the option. Use the [staged helpers](UPGRADING.md#stage-the-upgrade-helpers)
+instead, and don't drop the option. An older script can restart workers
+without pausing row retention after a logical restore. For dumps that include migration 0114, this can delete rows from
 a different table that inherited the saved table identifier.
 
 Before restoring or rolling back the database, run `docker compose stop backup`.
@@ -951,7 +958,10 @@ restored catalog. This also applies if the database has no export tables.
    If a local export file has a suffix but the marker is missing or
    mismatched, recover the marker from the original volume or its backup
    before restarting. Never invent an ID.
-3. Check the files that live catalog items need at the recovery point.
+3. For a dump from `backups/pre-upgrade/`, the matching backup is the
+   [recovery set](UPGRADING.md#save-a-recovery-set) saved before the upgrade.
+   `restore.sh` warns that such a dump has no archive beside it.
+   Check the files that live catalog items need at the recovery point.
    Recover missing or damaged files from the matching backup before proceeding.
 4. For each ready export, verify file sizes and SHA-256 checksums against
    `catalog.workspace_export_files`, including originals outside the export
@@ -1001,13 +1011,17 @@ The default backup service writes to `/backups/daily` in the `backup_data`
 volume. Set `project` to the Compose project name from `docker volume ls` and
 `stamp` to the timestamp you chose in [Finding the dump to restore](#finding-the-dump-to-restore).
 Stop if any command fails. Before repeating step 0,
-[save the failed attempt](#retry-a-failed-archive-copy).
+[save the failed attempt](#retry-a-failed-archive-copy). Dump names start with
+`POSTGRES_DB`, so change the `geolens_` prefix below if yours differs. If the
+backup has no staging archive, check that you expected that, then
+[leave it out](#2-select-the-newest-valid-dump).
 
 ```bash
 # 0. Copy the complete backup set to the host.
 project='<project>'
 stamp='<YYYYmmdd_HHMMSS>'
 # The globals file contains role password verifiers.
+docker volume inspect "${project:?}_backup_data" &&
 mkdir -m 700 ./restore &&
 docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
   -v "${project:?}_backup_data:/backups:ro" \
@@ -1017,6 +1031,14 @@ docker run --rm -e stamp="$stamp" -e owner="$(id -u):$(id -g)" \
                  cp "geolens_${stamp}.dump" "staging-${stamp}.tar.gz" "globals-${stamp}.sql" /out/
                  chown "$owner" /out/*' &&
 tar tzf "./restore/staging-${stamp}.tar.gz" >/dev/null
+```
+
+If you [saved a recovery set](UPGRADING.md#save-a-recovery-set) before an
+upgrade, set `project` and `stamp` as above and copy that set instead. Use its
+dump, globals file and archive together.
+
+```bash
+[ ! -e ./restore ] && cp -Rp "backups/recovery-${stamp:?}" ./restore
 ```
 
 On a fresh cluster, [replay the globals dump](#role-reconstruction-after-a-fresh-cluster-restore)
@@ -1051,7 +1073,9 @@ writers stopped. Use the matching archive from a complete backup set.
 
 After [reconciling storage](#reconcile-storage-after-restore-or-rollback),
 run the `docker compose start` command printed by
-`restore.sh`. It lists only services that were running before the restore.
+`restore.sh`. It lists only services that were running before the restore, and
+prints no command if you had already stopped them; then run
+`docker compose start` with the ones you normally run, such as `api worker`.
 If Compose could not report the previous state, start only the services
 you confirmed were running. On a fresh installation, bring up the stack with
 `docker compose up -d api worker frontend`.
@@ -1791,9 +1815,9 @@ two or four. These runs repeated bursts of distinct cold tiles for at least
 
 | API processes | Render slots per process | API pool + overflow per process | Connections | Tiles per burst | Vector p95 |
 |---|---|---|---|---|---|
-| 1 | 4 | 10 + 3 | 46 | 12 | 407 ms |
-| 2 | 4 | 10 + 3 | 71 | 12 | 1,257 ms |
-| 4 | 2 | 2 + 1 | 73 | 4 | 206 ms |
+| 1 | 4 | 10 + 3 | 47 | 12 | 407 ms |
+| 2 | 4 | 10 + 3 | 72 | 12 | 1,257 ms |
+| 4 | 2 | 2 + 1 | 74 | 4 | 206 ms |
 
 With four processes, bursts of eight and twelve distinct tiles each drew
 a 429 in the first cycle. Twelve simultaneous requests for the same cold
@@ -3303,11 +3327,13 @@ also what makes the pre-upgrade dump a snapshot with no lost writes: `pg_dump`
 does not block writers, so anything acknowledged while it runs would be missing
 from the file you would restore from.
 
-Three services stay up for the whole upgrade:
+The other services behave as follows:
 
 | Service | During the outage |
 | --- | --- |
-| `db` | Up. The dump and the migrations both need it. |
+| `db` | Up for the dump and the migrations. The script recreates it in between if its image or mounted files changed. |
+| `valkey` | Up until the final start, which recreates it if its image changed. |
+| `backup` | Stopped, if you [saved a recovery set](UPGRADING.md#save-a-recovery-set) first. The final start brings it back. |
 | `frontend` | Up, still serving the previous release's UI shell. |
 | `titiler` | Up, but it is only reachable through `api`, so raster tiles stop with it. |
 
@@ -3333,8 +3359,9 @@ otherwise the largest part of an upgrade.
 
 | Failure | State it leaves behind |
 | --- | --- |
-| Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run. |
-| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. |
+| Release-file sync or image pull | Nothing stopped, nothing migrated, `.env` unchanged. Fix and re-run, or [resume backups](#resume-backups-without-upgrading) if you put the upgrade off. If you stopped the writers yourself for an external database, [start them](#if-the-script-itself-dies-mid-way) too. |
+| Cannot stop the writers, read the source revision, verify the dump or recreate the database container | On a first attempt the script tries to restart the previous release and checks the health of both writers. On a retry it leaves them stopped. It never restarts `backup`. If the writers came back and the database is external, take a new backup with both stopped before you rerun. If you put the upgrade off, [resume backups](#resume-backups-without-upgrading). |
+| Interrupted before the migration, for example with Ctrl-C during the dump | The API and worker can stay stopped without a message. Nothing was migrated. That attempt's dump can be incomplete, so ignore it. Re-run, or [start the writers](#if-the-script-itself-dies-mid-way). |
 | Docker loses the migration result | Leaves both writers stopped and blocks further attempts. The script prints the Compose project and a status command. |
 | Migration exits non-zero | Leaves both writers stopped, keeps the old pin and prints the rollback instructions. |
 | Full stack startup fails or loses contact with Docker | Keeps the new pin and the lock. Compose may have started `migrate` again or started some writers. Check their status before taking action. |
@@ -3395,7 +3422,9 @@ If the source version is unknown, leave both writers stopped. Otherwise
 set `GEOLENS_VERSION` in `.env` to the exact release and enter that same
 version below, without a leading `v`. The API can run migrations at startup,
 so a floating pin or an exported target could change the database.
-`--no-deps` skips the separate `migrate` service.
+`--no-deps` skips the separate `migrate` service. If the attempt left a
+rollback record, [archive it](#archive-the-rollback-record) before you start
+the writers.
 
 ```bash
 unset GEOLENS_VERSION COMPOSE_FILE
@@ -3407,8 +3436,10 @@ else
 fi
 ```
 
-After verifying the writers, archive any rollback record from that attempt.
-The next upgrade needs a fresh dump to include new writes.
+The next upgrade needs a fresh dump to include what these writers save.
+
+If you stopped `backup` and are not retrying now,
+[resume backups](#resume-backups-without-upgrading) as well.
 
 **The migration failed.** Read the logs. For a bundled database, check which
 revisions committed using the database container's environment.
@@ -3418,8 +3449,18 @@ docker compose --project-directory . exec -T db \
   sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version_num FROM catalog.alembic_version"'
 ```
 
-Fix the cause and retry `"$helpers/upgrade.sh" "$target"` with the same
-staged helper and exact target, or roll back as described below. For an
+If `backups/pre-upgrade/rollback.txt` is missing, don't retry yet. An older
+script made the attempt, so [start from its dump](#if-an-older-script-made-the-failed-attempt).
+
+Keep both writers stopped between attempts and leave `rollback.txt` in place.
+Fix the cause and retry `"${helpers:?}/upgrade.sh" "${target:?}"` with the same
+staged helper and exact target, or roll back as described below. The original
+dump lacks anything written after it, so the helper refuses to retry while the
+API or worker may be running. It then asks, on a terminal, whether every writer
+has stayed stopped since the failed attempt. It can't check that itself. Count
+scheduled worker jobs and other database clients as well as people. If any of
+them ran, answer no and follow
+[these steps](#if-anything-was-written-before-you-archived-the-record). For an
 external database, keep the original backup and include
 `--external-db-backup-taken` on each retry. For a bundled database the
 helper checks the original dump and writes a separate `_retry_` snapshot.
@@ -3448,6 +3489,10 @@ copy of any later writes or account corrections you need to reapply.
 cat backups/pre-upgrade/rollback.txt
 ```
 
+If you already closed the upgrade, use its archived
+`backups/pre-upgrade/rollback_<timestamp>.txt` instead. Check `source=` and
+`target=`, since earlier upgrades leave the same kind of file.
+
 If an older script left no record, identify the initial verified dump from
 the first attempt's log. Check its revision in a separate restore if in doubt.
 File timestamps cannot tell you which schema the old release can read.
@@ -3467,20 +3512,122 @@ For the bundled database, set `dump` to the filename after `dump=` and run
 The staged script keeps the upgraded database as
 `<db>_before_restore_<timestamp>` and prints the command to drop it. For an
 external database the record says `revision=external` and `dump=` is empty.
-Restore your own backup from before the first attempt. `alembic downgrade`
-is not a supported rollback (§7).
+Restore the last backup you took before the attempt that created that record.
+`alembic downgrade` is not a supported rollback (§7).
 
 After the restore succeeds,
-[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback)
-before starting the previous release with
-`docker compose --project-directory . up -d --scale backup=0`.
-The backup service takes a dump on startup. Once the checks below pass,
-resume backups with `docker compose --project-directory . up -d backup`
-if previously enabled.
+[reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+While every writer is still stopped, [archive the rollback record](#archive-the-rollback-record).
+Apply any setting the [upgrade guide](UPGRADING.md#rollback) lists for the old
+release. Then start the previous release without its worker or backups:
+`docker compose --project-directory . up -d --scale backup=0 --scale worker=0`.
+[Check retention rules and queued jobs](#start-the-old-worker-last), then
+start the worker with `docker compose --project-directory . up -d --scale backup=0`.
+The backup service takes a dump on startup. Once you
+[close the upgrade](#close-the-upgrade), resume backups with
+`docker compose --project-directory . up -d backup` if previously enabled.
+
+#### If an older script made the failed attempt
+
+`upgrade.sh` from 1.37 and earlier saves no `rollback.txt`. After a failed
+migration it can also start the old API and worker again. Without the record,
+the staged helper would treat your retry as a first attempt and record the
+partly migrated database as the one to roll back to. The old release can't
+start on that database.
+
+[Stage the helpers](UPGRADING.md#stage-the-upgrade-helpers), then put the
+database back before you run them.
+
+1. Set `GEOLENS_VERSION` in `.env` to the exact version you ran before, if it
+   is missing or says `latest`. The next step removes the containers that show it.
+2. Remove the writers, so that no container can migrate or change the data.
+
+   ```bash
+   docker compose --project-directory . rm -sf migrate api worker backup
+   ```
+
+3. Stop any other database clients that write to the catalog, then save separate
+   copies of the current catalog and storage. Restoring the dump discards
+   everything written since the failed attempt.
+4. For the bundled database, set `dump` to the file that attempt created. Its
+   log names it, as `<db>_pre_<old>_to_<new>_<timestamp>.dump`. After several
+   failed attempts, use the dump from the first one that ran a migration. For
+   an external database, restore the backup you took before that attempt instead.
+
+   ```bash
+   "${helpers:?}/restore.sh" --keep-stopped "backups/pre-upgrade/${dump:?}"
+   ```
+
+5. [Reconcile storage with the restored catalog](#reconcile-storage-after-restore-or-rollback).
+6. Fix the cause of the failure and run the staged helper. It takes a new dump
+   and saves the record. For an external database, take a new backup first.
+
+#### Resume backups without upgrading
+
+If you stopped `backup` and are not retrying now, start it once both writers
+are ready. Set `source_version` to the exact release they run. `--no-deps`
+matters because `backup` depends on `migrate`, which could migrate the
+database. Keep `backup` stopped if any migration may have run.
+
+```bash
+GEOLENS_VERSION="${source_version:?}" docker compose --project-directory . up -d --no-deps backup
+```
+
+Wait for `Backup cycle complete` in its log.
+
+#### Archive the rollback record
+
+While `rollback.txt` exists, the helper offers to retry that upgrade with the
+first dump as the way back. That suits an attempt that failed with every writer
+still stopped. Once a writer has run, returning to that dump discards what it
+wrote. After a rollback, archive the record **before the first writer starts**,
+even if you plan to try the same version again. The next attempt then takes a
+new dump. Keep the dumps, since the archived record still names the original.
+For an external database the helper takes no dump. Take a new backup with every
+writer stopped before the next attempt, and don't reuse the earlier one.
+
+```bash
+mv -i backups/pre-upgrade/rollback.txt \
+  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+```
+
+#### Start the old worker last
+
+A restored database has the row retention rules and queued jobs it had before
+the upgrade. Migration 0114 pauses those rules, but the restore undoes that.
+A waiting retention job deletes expired rows as soon as the old worker starts,
+without waiting for the next scheduled sweep. List both while the worker is
+stopped. For an external database, run the SQL in your provider's console.
+
+```bash
+docker compose --project-directory . exec -T db \
+  sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT id, table_name, retention_column, retention_days
+FROM catalog.datasets WHERE retention_column IS NOT NULL;
+SELECT id, queue_name, task_name, status, scheduled_at
+FROM catalog.procrastinate_jobs WHERE status IN ('todo', 'doing') ORDER BY id;
+SQL
+```
+
+If the first query reports that `retention_column` doesn't exist, the old
+release has no row retention. Otherwise review each rule with the dataset's
+owner in the UI or API. Turn off any rule that shouldn't run yet. That discards
+its column and days, so note them first. Cancel imports that shouldn't run
+again under **Admin > Jobs**. Start the worker once every remaining rule and
+job may proceed.
 
 ### Close the upgrade
 
-After the upgrade or rollback, check that both writers can reach the
+**GeoLens has no maintenance mode that blocks writes.** The upgrade helper ends
+by starting the whole stack, so people can edit and the worker runs queued and
+scheduled jobs before you have checked anything. A rollback has the same window
+once the API is up. To check the result before people can edit, block access to
+the app at your reverse proxy or firewall before you start, except from your own
+address, and stop scripts and other database clients. That doesn't stop the
+worker. A rollback after this point loses whatever was written since the dump,
+unless you [recover it first](#if-anything-was-written-before-you-archived-the-record).
+
+Check that both writers can reach the
 database. Docker's health checks only test liveness. Both of the following
 commands should print `200`.
 
@@ -3491,14 +3638,73 @@ docker compose --project-directory . exec -T worker python -B -c \
   'import urllib.request; print(urllib.request.urlopen("http://localhost:8001/health/ready", timeout=3).status)'
 ```
 
-Check that you can open a dataset, then archive the record before starting
-a different upgrade. The original dump and retry snapshots remain on disk
-until you remove them.
+Check that you can open a dataset. Then install the staged helpers, so that
+later restores and upgrades use a matching set. The upgrade helper goes last,
+because the installer refuses the set while any of the three lacks its
+compatibility marker. The marker can't tell one compatible release from another,
+so if a command fails, run the block again until it succeeds. It does nothing if
+you ran the upgrade from `scripts/`.
 
 ```bash
-mv -i backups/pre-upgrade/rollback.txt \
-  "backups/pre-upgrade/rollback_$(date +%Y%m%d_%H%M%S).txt"
+[ "${helpers:?}" -ef scripts ] || {
+  install -m 644 "$helpers/lib/common.sh" scripts/lib/common.sh &&
+    install -m 755 "$helpers/restore.sh" scripts/restore.sh &&
+    install -m 755 "$helpers/upgrade.sh" scripts/upgrade.sh
+}
 ```
+
+After an upgrade, [archive the record](#archive-the-rollback-record) now. After
+a rollback you have already done so. Then reopen access. If backups were
+enabled, check that the service has written a new dump, globals file and any
+required staging archive. Keep the [recovery set](UPGRADING.md#save-a-recovery-set)
+until then, and its ArcGIS state copies for as long as you might resume a
+migration. After a rollback, resume only from a duplicate of the copy saved with
+the restored database.
+
+#### If anything was written before you archived the record
+
+This covers edits, imports and worker jobs that ran after the dump named in
+`rollback.txt`, or after your own backup of an external database. Neither has
+them.
+
+If the database is healthy on the old release and no newer migration has run
+since those writes, archive the record. The next attempt takes a new dump. For
+an external database, take a new backup yourself with every writer stopped.
+
+Otherwise **do not restore any dump yet**.
+
+1. Stop the API, worker, backup and every other writer.
+2. Preserve what you have. Dump the live database to a new file. Keep every
+   `<db>_before_restore_<timestamp>` database, every file in
+   `backups/pre-upgrade/` and a separate copy of the uploaded files.
+3. Find a candidate. It is usually the first `_retry_` file taken after the last
+   write, since a later one can hold part of a migration. An earlier `_retry_`
+   file is not a candidate. For an external database, use a backup or recovery
+   point of your own from that time and go to step 4. If nothing was taken after
+   the last write, as after a successful upgrade, go to step 6. For the bundled
+   database, set `snapshot` to the file's name and read its revision.
+
+   ```bash
+   docker compose --project-directory . exec -T db \
+     pg_restore -a -n catalog -t alembic_version -f - < "backups/pre-upgrade/${snapshot:?}"
+   ```
+
+   A revision that differs from `revision=` in the record rules the candidate
+   out. A match doesn't prove that it holds the edits or that the old release
+   can run on it.
+4. Test the candidate away from this installation. Restore it into a separate
+   install of the old release that has its own database and storage, and leave
+   the worker stopped. Look for specific edits you know were made, and open the
+   datasets they belong to.
+5. If the test passes, compare the candidate with the dump from step 2 and note
+   any later writes. Then use the candidate in place of the original dump and
+   follow the rollback steps from the start.
+6. If the test fails or there is no candidate, keep the live database in place
+   and fix the problem on the current release if you can. To roll back anyway,
+   first restore the dump from step 2 into a separate install of the release it
+   came from, with the worker stopped, and export the datasets that changed.
+   After the rollback, import them and redo by hand any changes to maps,
+   permissions and settings.
 
 ### Upgrading past the header-auth job queue (v1.18.2)
 

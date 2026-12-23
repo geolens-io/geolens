@@ -864,7 +864,9 @@ async def delete_export(
         )
     except PrefixDeleteError:
         await db.rollback()
-        logger.warning("workspace_export_delete_failed", export_id=str(export_id))
+        logger.warning(
+            "workspace_export_delete_failed", export_id=str(export_id), exc_info=True
+        )
         raise coded(
             status.HTTP_502_BAD_GATEWAY,
             "workspace_storage_unavailable",

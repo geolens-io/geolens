@@ -44,8 +44,19 @@ def conversions(monkeypatch):
 
 
 async def test_a_resume_after_xy_stops_applying_gets_the_whole_file(
-    client: AsyncClient, admin_auth_header: dict, test_db_session, conversions
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    conversions,
+    monkeypatch,
 ):
+    columns = [{"name": "name", "type": "text"}]
+
+    async def _columns(*args, **kwargs):
+        return columns
+
+    # The dataset has no table behind it to read the columns from.
+    monkeypatch.setattr("app.processing.export.selection.get_column_info", _columns)
     headers = {**admin_auth_header, "Accept-Encoding": "identity"}
     dataset = await create_dataset(
         test_db_session,
@@ -54,7 +65,7 @@ async def test_a_resume_after_xy_stops_applying_gets_the_whole_file(
         theme_category=[],
         visibility="public",
         geometry_type="Point",
-        column_info=[{"name": "name", "type": "text"}],
+        column_info=columns,
         record_type="vector_dataset",
     )
     url = f"/datasets/{dataset.id}/export?format=csv&xy=true"
@@ -65,11 +76,12 @@ async def test_a_resume_after_xy_stops_applying_gets_the_whole_file(
 
     # The replacement brings its own longitude and latitude columns.
     conversions.body = bytes(reversed(conversions.body))
-    dataset.column_info = [
+    columns = [
         {"name": "name", "type": "text"},
         {"name": "longitude", "type": "double precision"},
         {"name": "latitude", "type": "double precision"},
     ]
+    dataset.column_info = columns
     dataset.bump_tile_cache_version()
     test_db_session.add(dataset)
     await test_db_session.commit()

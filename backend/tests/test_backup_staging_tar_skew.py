@@ -444,14 +444,24 @@ def test_archive_copy_retry_preserves_failed_attempt(
     tmp_path: Path, heading: str, failure: str
 ):
     copy = _runbook_command(heading)
+    # An interactive zsh runs a comment line as a command, which breaks the chain.
+    assert "&&\n#" not in copy
     # Substitute a local directory for the backup volume. Run the actual
     # copy commands and host validation, without a Docker daemon.
-    copy = copy.replace("/backups/daily", "daily").replace(
-        "/out", "../restore" if heading == _FULL_RESTORE else "restore"
+    out = "../restore" if heading == _FULL_RESTORE else "restore"
+    copy = re.sub(r"(?<!:)/out", out, copy.replace("/backups/daily", "daily")).replace(
+        "<project>", "recovery_test"
     )
+    # Like Docker, know only the volumes of the project that exists.
     docker = """
     docker() {
-        if [ "$1" = volume ]; then return 0; fi
+        if [ "$1" = volume ]; then
+            case "$3" in
+                recovery_test_backup_data|recovery_test_upload_staging) return 0 ;;
+            esac
+            return 1
+        fi
+        case " $* " in *" -v recovery_test_backup_data:/backups:ro "*) ;; *) return 125 ;; esac
         owner="$(id -u):$(id -g)" stamp="$stamp" sh -ec "${!#}"
     }
     """
@@ -476,8 +486,13 @@ def test_archive_copy_retry_preserves_failed_attempt(
             text=True,
         )
 
-    assert run(copy).returncode != 0
     restore = tmp_path / "restore"
+    for project in ("", "other"):
+        wrong = copy.replace("project='recovery_test'", f"project='{project}'")
+        assert wrong != copy
+        assert run(wrong).returncode != 0
+        assert not restore.exists()
+    assert run(copy).returncode != 0
     assert restore.is_dir()
     (restore / ".note").write_text("keep")
     with tarfile.open(archive, "w:gz"):
@@ -525,7 +540,7 @@ def test_matching_restore_keeps_newer_files_out_of_next_backup(
                 "-c",
                 "project=test; stamp=20260728_000000\n"
                 'docker() { (cd staging && sh -ec "${!#}"); }\n'
-                + _runbook_command(_FULL_RESTORE, 2),
+                + _runbook_command(_FULL_RESTORE, -1),
             ],
             cwd=tmp_path,
             env={"PATH": "/usr/bin:/bin", "COPYFILE_DISABLE": "1"},

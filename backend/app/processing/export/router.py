@@ -601,7 +601,7 @@ async def export_dataset_endpoint(
         dataset, format=format, target_crs=target_crs, bbox=bbox
     )
     with_xy, live_columns = await selection.decide_xy(
-        db, dataset, xy=xy, format=format, where=where, schema=data_schema
+        db, dataset, xy=xy, format=format, schema=data_schema
     )
 
     # Looked up before the bounded counts and the parquet planner, which would
