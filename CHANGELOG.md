@@ -41,9 +41,10 @@ distribution with an unsupported type answers 422; and the settings 422 no
 longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
-the MCP server refuses the same URLs, both described below. `docker compose
-stop` lets the API and worker finish their work, though not on the stop that
-replaces the 1.37 containers.
+the MCP server refuses the same URLs, both described below. The CLI's exit
+codes also change when it can't read a server reply, so check scripts that
+retry on 4 or 5. `docker compose stop` lets the API and worker finish their
+work, though not on the stop that replaces the 1.37 containers.
 
 Read `UPGRADING.md` before you start. It covers running jobs, service imports
 that hold credentials, the reserved export directories, the PostgreSQL 18.7
@@ -401,9 +402,7 @@ restart and what to do when an upgrade fails partway.
   traceback, and a non-string `username` was ignored.
 - Opening a public page while signed out no longer checks an earlier
   analysis job for a new thumbnail. The check resumes after sign-in.
-- Network errors such as an undecodable body or too many redirects exit 4
-  instead of a traceback. An empty `--token` or `--api-key` exits 2 instead of
-  prompting.
+- An empty `--token` or `--api-key` exits 2 instead of prompting.
 - MCP tools report a success status whose body isn't JSON as an error naming
   the API path, instead of a JSON decode error. Map tools also say the change
   may have been made, and what to check before trying again, after a non-JSON
@@ -649,9 +648,10 @@ restart and what to do when an upgrade fails partway.
 - When part of a shared map or the map builder fails to download, the page
   offers a reload instead of staying incomplete.
 - The map builder no longer scrolls into blank space when a map has a dashboard.
-  Tab strips fade only where more tabs are hidden, the API key list keeps a
-  stable order with revoked keys last, and a missing dataset's page says why it
-  may not open. Map history and the DuckDB snippet scroll with the keyboard.
+  Tab strips fade only where more tabs are hidden, your own API key list in
+  Settings keeps a stable order with revoked keys last, and a missing dataset's
+  page says why it may not open. Map history and the DuckDB snippet scroll with
+  the keyboard.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
 - The Collections and Maps pages use the same sizes and spacing for their
@@ -661,6 +661,12 @@ restart and what to do when an upgrade fails partway.
   readable in dark mode when the page sets no colors of its own.
 - A raster dataset's Access tab lists its GeoTIFF with a download link that
   works. It used to show the file's storage key, which no address serves.
+- A raster dataset's Overview tab shows its pixel size with up to six
+  significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
+  When the size is in degrees, the tab also gives the approximate ground
+  distance.
+- If the browser blocks the tab that a GeoTIFF download opens, GeoLens shows an
+  error. Before, nothing happened.
 - Dark mode now covers the browser's own controls, such as scroll bars and date
   pickers, and the Map data button on a shared map is no longer see-through.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
