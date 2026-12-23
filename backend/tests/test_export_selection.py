@@ -483,18 +483,21 @@ async def test_check_selection_refuses_a_filter_on_a_table_with_no_columns(name)
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("format", _OGR_FORMATS)
 @pytest.mark.parametrize("bbox", [None, [0.0, 0.0, 1.0, 1.0]])
-async def test_an_unfiltered_selection_reads_no_columns(bbox):
+async def test_only_a_csv_reads_the_columns_without_a_filter(format, bbox):
     db = _TableDb("pop")
-    await selection.check_selection(
+    _plan, live_columns = await selection.check_selection(
         db,
-        _dataset(feature_count=None),
-        format=ExportFormat.geojson,
+        _dataset(feature_count=None, column_info=[{"name": "gone"}]),
+        format=format,
         bbox=bbox,
         where=None,
         schema="data",
     )
-    assert db.column_reads == 0
+    names = live_columns and [c["name"] for c in live_columns]
+    assert names == (["pop"] if format == ExportFormat.csv else None)
+    assert db.column_reads == (format == ExportFormat.csv)
 
 
 class _Processes(list):
@@ -706,8 +709,8 @@ async def test_the_route_filters_by_the_tables_columns_up_to_the_conversion(
     assert argv[argv.index("-where") + 1] == f"({where})"
 
 
-def _xy_key(dataset, where: str, *, xy: bool) -> str:
-    """The cache key of an ``xy=true`` CSV whose coordinate columns are added or not."""
+def _xy_key(dataset, where: str | None, *, xy: bool, xy_requested: bool = True) -> str:
+    """The cache key of a CSV whose coordinate columns are added or not."""
     return selection.artifact_selection(
         dataset,
         dataset_id=_DATASET_ID,
@@ -717,17 +720,19 @@ def _xy_key(dataset, where: str, *, xy: bool) -> str:
         where=where,
         exporter_version="1",
         xy=xy,
-        xy_requested=True,
+        xy_requested=xy_requested,
     ).key
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize("xy", [False, True])
 @pytest.mark.parametrize("name", ["longitude", "latitude", "Longitude", "LATITUDE"])
-async def test_a_filtered_csv_keeps_a_coordinate_column_the_metadata_missed(
-    route_status, processes, name
+async def test_a_csv_keeps_a_coordinate_column_the_metadata_missed(
+    route_status, processes, name, xy, filtered
 ):
     """Neither column is generated, the key says so, and the value is unchanged."""
-    where = f'"{name}" < 0'
+    where = f'"{name}" < 0' if filtered else None
     stale, right = _route_dataset("pop"), _route_dataset("pop", name)
     processes.output = f"pop,{name}\n5,-122.4\n"
     for dataset in (stale, right):
@@ -738,44 +743,49 @@ async def test_a_filtered_csv_keeps_a_coordinate_column_the_metadata_missed(
                 dataset,
                 format=ExportFormat.csv,
                 where=where,
-                xy=True,
+                xy=xy,
                 method=method,
             )
             assert status == 200
     for argv in processes:
         assert "-sql" not in argv
         assert "data.t_points" in argv
-        assert argv[argv.index("-where") + 1] == f"({where})"
+        assert ("-where" in argv) is filtered
+        if filtered:
+            assert argv[argv.index("-where") + 1] == f"({where})"
         with open(argv[3]) as out:
             assert out.read() == processes.output
     assert len(processes) == 2
     keys = {key for key, _reads in route_status.lookups}
-    assert keys == {_xy_key(stale, where, xy=False)}
+    assert keys == {_xy_key(stale, where, xy=False, xy_requested=xy)}
     assert keys != {_xy_key(stale, where, xy=True)}
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize("where", [None, "pop > 1"])
+@pytest.mark.parametrize("xy", [False, True])
 @pytest.mark.parametrize("name", ["longitude", "Latitude"])
-async def test_a_filtered_csv_adds_coordinates_the_table_no_longer_has(
-    route_status, processes, name, method
+async def test_a_csv_adds_coordinates_the_table_no_longer_has(
+    route_status, processes, name, xy, where, method
 ):
+    """Only when asked to, as for a table that never had the column."""
     dataset = _route_dataset("pop", name)
     status = await route_status(
         _TableDb("pop"),
         dataset,
         format=ExportFormat.csv,
-        where="pop > 1",
-        xy=True,
+        where=where,
+        xy=xy,
         method=method,
     )
     assert status == 200
     assert [key for key, _reads in route_status.lookups] == [
-        _xy_key(dataset, "pop > 1", xy=True)
+        _xy_key(dataset, where, xy=xy, xy_requested=xy)
     ]
     assert len(processes) == (method == "GET")
     for argv in processes:
-        assert " AS longitude, " in argv[argv.index("-sql") + 1]
+        assert any(" AS longitude, " in arg for arg in argv) is xy
 
 
 @pytest.mark.anyio
@@ -785,7 +795,7 @@ async def test_the_coordinate_decision_reads_the_requests_schema():
         _dataset(),
         xy=True,
         format=ExportFormat.csv,
-        where="longitude < 0",
+        where=None,
         schema="tenant_a",
     )
     assert with_xy is False
@@ -793,46 +803,80 @@ async def test_the_coordinate_decision_reads_the_requests_schema():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
 @pytest.mark.parametrize("hit", [False, True])
+@pytest.mark.parametrize("where", [None, "pop > 1"])
 @pytest.mark.parametrize(
-    ("format", "where", "xy", "before_lookup", "built"),
+    ("format", "xy", "geometry_type", "before_lookup"),
     [
-        (ExportFormat.csv, "pop > 1", True, 1, 1),
-        (ExportFormat.csv, "pop > 1", False, 0, 1),
-        (ExportFormat.csv, None, True, 0, 0),
-        (ExportFormat.geojson, "pop > 1", True, 0, 1),
+        (ExportFormat.csv, True, "Point", 1),
+        (ExportFormat.csv, False, "Point", 0),
+        (ExportFormat.csv, True, "Polygon", 0),
+        (ExportFormat.csv, True, None, 0),
+        (ExportFormat.geojson, True, "Point", 0),
     ],
 )
 async def test_the_route_reads_the_columns_at_most_once(
-    route_status, format, where, xy, before_lookup, built, hit
+    route_status, format, where, xy, geometry_type, before_lookup, hit, method
 ):
-    """Before the cache lookup only for a filtered CSV asking for coordinates."""
+    """Before the cache lookup only for a CSV of points asking for coordinates."""
     db = _TableDb("pop")
+    dataset = _route_dataset("pop")
+    dataset.geometry_type = geometry_type
     status = await route_status(
-        db, _route_dataset("pop"), format=format, where=where, xy=xy, hit=hit
+        db, dataset, format=format, where=where, xy=xy, method=method, hit=hit
     )
     assert status == 200
     assert [reads for _key, reads in route_status.lookups] == [before_lookup]
+    built = where is not None or format == ExportFormat.csv
     assert db.column_reads == (before_lookup if hit else built)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("where", "written"),
-    [("code < 0", "pop,code\n\t-5,-7\n"), (None, "pop,code\n-5,\t-7\n")],
-)
-async def test_a_filtered_csv_takes_its_numeric_columns_from_the_table(
-    route_status, processes, where, written
+@pytest.mark.parametrize("xy", [False, True])
+@pytest.mark.parametrize("where", [None, "code < 0"])
+async def test_a_csv_takes_its_numeric_columns_from_the_table(
+    route_status, processes, where, xy
 ):
     """A signed number is left unescaped only in a column whose type is numeric."""
-    processes.output = "pop,code\n-5,-7\n"
+    processes.output = "pop,code,depth,note\n-5,-7,-2.5,=1+1\n"
     status = await route_status(
-        _TableDb("pop", "code", pop="text"),
-        _route_dataset("pop", "code", code="text"),
+        _TableDb("pop", "code", "depth", "note", pop="text", note="text"),
+        _route_dataset("pop", "code", "gone", code="text"),
         format=ExportFormat.csv,
         where=where,
+        xy=xy,
     )
     assert status == 200
     (argv,) = processes
     with open(argv[3]) as out:
-        assert out.read() == written
+        assert out.read() == "pop,code,depth,note\n\t-5,-7,-2.5,\t=1+1\n"
+
+
+@pytest.mark.anyio
+async def test_a_csv_of_a_table_with_no_columns_ignores_the_stored_ones(
+    route_status, processes
+):
+    """An empty live list is the answer, not a reason to read again or fall back."""
+    db = _TableDb()
+    dataset = _route_dataset("longitude")
+    status = await route_status(
+        db, dataset, format=ExportFormat.csv, where=None, xy=True
+    )
+    assert status == 200
+    assert route_status.lookups == [(_xy_key(dataset, None, xy=True), 1)]
+    assert db.column_reads == 1
+
+
+@pytest.mark.anyio
+async def test_a_csv_of_a_table_with_no_columns_has_no_numeric_ones(
+    route_status, processes
+):
+    processes.output = "pop\n-5\n"
+    status = await route_status(
+        _TableDb(), _route_dataset("pop"), format=ExportFormat.csv, where=None
+    )
+    assert status == 200
+    (argv,) = processes
+    with open(argv[3]) as out:
+        assert out.read() == "pop\n\t-5\n"

@@ -279,7 +279,44 @@ class TestCsvCoordinatesFilters:
 @pytest.mark.requires_ogr2ogr
 @pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="ogr2ogr not available")
 class TestCsvCoordinatesStaleMetadata:
+    async def _export(
+        self, client, headers, session, monkeypatch, tmp_path, *, stored, live, **params
+    ):
+        """The header and the only row of a CSV whose table has ``live`` columns."""
+        from app.processing.export import service as export_service
+
+        monkeypatch.setattr(
+            export_service.settings, "upload_staging_dir", str(tmp_path)
+        )
+        table = await _make_table(session, "Point", 4326, [("=1+1", "POINT (1 2)")])
+        try:
+            for column in live:
+                await session.execute(
+                    text(f"ALTER TABLE data.{table} ADD COLUMN {column}")
+                )
+            await session.commit()
+            dataset = await _dataset(
+                session,
+                "Stale columns",
+                table_name=table,
+                geometry_type="POINT",
+                column_info=[{"name": "name", "type": "character varying"}, *stored],
+            )
+            response = await client.get(
+                f"/datasets/{dataset.id}/export",
+                params={"format": "csv", **params},
+                headers=headers,
+            )
+        finally:
+            await _drop_table(session, table)
+        assert response.status_code == 200, response.text
+        header, row = csv.reader(io.StringIO(response.text))
+        assert row[header.index("name")] == "\t=1+1"
+        return header, row
+
     @pytest.mark.anyio
+    @pytest.mark.parametrize("filtered", [False, True])
+    @pytest.mark.parametrize("xy", [{}, {"xy": "true"}])
     @pytest.mark.parametrize("name", ["longitude", "latitude"])
     async def test_a_coordinate_column_the_metadata_missed_is_kept(
         self,
@@ -289,42 +326,49 @@ class TestCsvCoordinatesStaleMetadata:
         monkeypatch,
         tmp_path,
         name,
+        xy,
+        filtered,
     ):
-        from app.processing.export import service as export_service
-
-        monkeypatch.setattr(
-            export_service.settings, "upload_staging_dir", str(tmp_path)
+        header, row = await self._export(
+            client,
+            admin_auth_header,
+            test_db_session,
+            monkeypatch,
+            tmp_path,
+            stored=[],
+            live=[f"{name} double precision DEFAULT -122.5"],
+            **xy,
+            **({"where": f"{name} < 0"} if filtered else {}),
         )
-        table = await _make_table(
-            test_db_session, "Point", 4326, [("a", "POINT (1 2)")]
-        )
-        try:
-            await test_db_session.execute(
-                text(
-                    f"ALTER TABLE data.{table} "
-                    f"ADD COLUMN {name} double precision DEFAULT -122.5"
-                )
-            )
-            await test_db_session.commit()
-            dataset = await _dataset(
-                test_db_session,
-                f"Stale {name}",
-                table_name=table,
-                geometry_type="POINT",
-                column_info=[{"name": "name", "type": "character varying"}],
-            )
-            response = await client.get(
-                f"/datasets/{dataset.id}/export",
-                params={"format": "csv", "xy": "true", "where": f"{name} < 0"},
-                headers=admin_auth_header,
-            )
-        finally:
-            await _drop_table(test_db_session, table)
-        assert response.status_code == 200, response.text
-        header, row = csv.reader(io.StringIO(response.text))
         coordinates = [h for h in header if h.startswith(("longitude", "latitude"))]
         assert coordinates == [name]
         assert row[header.index(name)] == "-122.5"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("name", ["longitude", "latitude"])
+    async def test_a_coordinate_column_the_table_lost_is_generated(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        monkeypatch,
+        tmp_path,
+        name,
+    ):
+        header, row = await self._export(
+            client,
+            admin_auth_header,
+            test_db_session,
+            monkeypatch,
+            tmp_path,
+            stored=[{"name": name, "type": "double precision"}],
+            live=[],
+            xy="true",
+        )
+        coordinates = [h for h in header if h.startswith(("longitude", "latitude"))]
+        assert coordinates == ["longitude", "latitude"]
+        assert float(row[header.index("longitude")]) == pytest.approx(1)
+        assert float(row[header.index("latitude")]) == pytest.approx(2)
 
 
 class TestSelectionKey:
@@ -419,11 +463,17 @@ class TestXyParameterGate:
         admin_auth_header: dict,
         test_db_session,
         recorder,
+        monkeypatch,
         geometry_type,
         columns,
         fmt,
         expected,
     ):
+        async def _columns(*args, **kwargs):
+            return columns
+
+        # The dataset has no table behind it to read the columns from.
+        monkeypatch.setattr("app.processing.export.selection.get_column_info", _columns)
         dataset = await _dataset(
             test_db_session,
             f"Xy {geometry_type} {fmt} {expected}",
