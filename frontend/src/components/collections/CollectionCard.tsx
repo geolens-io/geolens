@@ -4,6 +4,8 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { BBoxPreview } from '@/components/layout/BBoxPreview';
 import { formatDate } from '@/lib/format';
+import { useCanMutate } from '@/hooks/use-can-mutate';
+import { useAuthStore } from '@/stores/auth-store';
 import type { CollectionResponse } from '@/types/api';
 
 interface CollectionCardProps {
@@ -12,7 +14,13 @@ interface CollectionCardProps {
 
 export function CollectionCard({ collection }: CollectionCardProps) {
   const { t } = useTranslation('collections');
-  const isEmpty = collection.dataset_count === 0;
+  const isEditor = useAuthStore((s) => s.isEditor());
+  const canMutate = useCanMutate(collection);
+  const canManage = isEditor && canMutate;
+  const hasNoDatasets = collection.dataset_count === 0;
+  // The count covers only what this viewer may open, so only a manager is told
+  // the collection is empty.
+  const isEmpty = hasNoDatasets && canManage;
   const bbox =
     collection.extent_bbox && collection.extent_bbox.length >= 4
       ? (collection.extent_bbox as [number, number, number, number])
@@ -64,6 +72,9 @@ export function CollectionCard({ collection }: CollectionCardProps) {
           <p className="mt-1.5 text-sm text-muted-foreground">
             {t('card.emptyHint', { defaultValue: 'This collection has no datasets yet.' })}
           </p>
+        )}
+        {hasNoDatasets && !canManage && (
+          <p className="mt-1.5 text-sm text-muted-foreground">{t('card.noOpenable')}</p>
         )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">

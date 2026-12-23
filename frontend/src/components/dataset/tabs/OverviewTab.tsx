@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { formatDate, formatBytes, formatResolution, formatNodata } from '@/lib/format';
+import { formatDate, formatBytes, formatGsd, formatNumber, formatNodata } from '@/lib/format';
+import { computeRasterGsd } from '@/lib/geo-utils';
 import { resolveProvenanceIdentity } from '@/lib/provenance-attribution';
 import { ChevronDown } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -222,7 +223,8 @@ export function OverviewTab({
   onSummaryDirtyChange,
   onTabChange,
 }: OverviewTabProps) {
-  const { t } = useTranslation('dataset');
+  const { t, i18n } = useTranslation('dataset');
+  const rasterGsd = computeRasterGsd(dataset.raster?.res_x, dataset.raster?.res_y);
 
   const unknownLabel = t('metadata.provenanceUnknown', { defaultValue: 'Unknown' });
   const restrictedLabel = t('metadata.provenanceRestricted', { defaultValue: 'Restricted user' });
@@ -496,7 +498,16 @@ export function OverviewTab({
                     {t('overview.resolution', { defaultValue: 'Resolution' })}
                   </span>
                   <p className="font-medium font-mono">
-                    {formatResolution(dataset.raster.res_x)} x {formatResolution(dataset.raster.res_y)}
+                    {rasterGsd != null
+                      ? formatGsd(
+                          rasterGsd,
+                          {
+                            isGeographic: dataset.raster.crs_is_geographic,
+                            crs: dataset.raster.epsg != null ? `EPSG:${dataset.raster.epsg}` : null,
+                          },
+                          i18n.language,
+                        )
+                      : notAvailableLabel}
                   </p>
                 </div>
                 <div>
@@ -539,7 +550,7 @@ export function OverviewTab({
                   </span>
                   <p className="font-medium">
                     {dataset.raster.width != null && dataset.raster.height != null
-                      ? `${dataset.raster.width} x ${dataset.raster.height} px`
+                      ? `${formatNumber(dataset.raster.width)} x ${formatNumber(dataset.raster.height)} px`
                       : notAvailableLabel}
                   </p>
                 </div>
@@ -573,7 +584,7 @@ export function OverviewTab({
                           {dataset.raster.bands.map((band, i) => (
                             <TableRow key={i}>
                               <TableCell>{band.index || i + 1}</TableCell>
-                              <TableCell>{band.dtype}</TableCell>
+                              <TableCell>{band.dtype || t('common:notSpecified')}</TableCell>
                               <TableCell title={band.nodata != null ? String(band.nodata) : undefined}>{formatNodata(band.nodata)}</TableCell>
                               <TableCell>{band.color_interp && band.color_interp !== 'undefined' ? band.color_interp : t('common:notSpecified', { defaultValue: 'Not specified' })}</TableCell>
                             </TableRow>

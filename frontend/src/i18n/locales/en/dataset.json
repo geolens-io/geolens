@@ -690,6 +690,17 @@
     }
   },
   "attributeMetadata": {
+    "roles": {
+      "identifier": "Identifier",
+      "measure": "Measure",
+      "categorical": "Categorical",
+      "temporal": "Temporal",
+      "geometry": "Geometry",
+      "category": "Category",
+      "label": "Label",
+      "foreign_key": "Foreign key",
+      "other": "Other"
+    },
     "title": "Attribute Metadata",
     "fieldName": "Field",
     "attrTitle": "Title",
@@ -747,9 +758,13 @@
   "relatedDatasets": {
     "title": "Related Datasets",
     "similarDatasets": "Similar datasets",
-    "featureCount": "{{count}} features",
-    "featureCount_one": "{{count}} feature",
-    "featureCount_other": "{{count}} features",
+    "featureCount": "{{count, number}} features",
+    "featureCount_one": "{{count, number}} feature",
+    "featureCount_other": "{{count, number}} features",
+    "featureCount_many": "{{count, number}} features",
+    "rowCount_one": "{{count, number}} row",
+    "rowCount_many": "{{count, number}} rows",
+    "rowCount_other": "{{count, number}} rows",
     "bandCount_one": "{{count}} band",
     "bandCount_other": "{{count}} bands",
     "similarityMatch": "{{percent}}% match"

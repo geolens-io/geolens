@@ -1743,3 +1743,11 @@ describe('SourcePanel', () => {
     });
   });
 });
+
+describe('SourcePanel feature count', () => {
+  it('leaves the line out when the dataset has no count', () => {
+    render(<SourcePanel dataset={makeDataset({ feature_count: null })} />);
+
+    expect(screen.queryByText('Feature count')).not.toBeInTheDocument();
+  });
+});

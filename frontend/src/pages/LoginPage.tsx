@@ -182,8 +182,8 @@ export function LoginPage() {
     navigate('/');
   }, [navigate]);
 
+  const from = (location.state as { from?: string } | null)?.from;
   if (token) {
-    const from = (location.state as { from?: string } | null)?.from;
     return <Navigate to={postSignInPath(from)} replace />;
   }
 
@@ -284,8 +284,10 @@ export function LoginPage() {
             <h2 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
               {t('signIn')}
             </h2>
-            {!configLoading && showPasswordForm && (
-              <p className="mt-1 text-sm text-muted-foreground">{t('signInHint')}</p>
+            {(from || (!configLoading && showPasswordForm)) && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                {from ? t('common:errors.authenticationRequired') : t('signInHint')}
+              </p>
             )}
           </div>
 

@@ -937,9 +937,11 @@ export function SourcePanel({
                 {formatDateTimeSmart(dataset.last_checked_at ?? null)}
               </SourceMetric>
             )}
-            <SourceMetric label={t('sourcePanel.featureCount')}>
-              {formatNumber(dataset.feature_count)}
-            </SourceMetric>
+            {dataset.feature_count != null && (
+              <SourceMetric label={t('sourcePanel.featureCount')}>
+                {formatNumber(dataset.feature_count)}
+              </SourceMetric>
+            )}
             {hasRemoteSource && (
               <>
               <SourceMetric label={t('sourcePanel.health')}>

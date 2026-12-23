@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { formatNumber } from '@/lib/format';
 
 interface DataTablePaginationProps {
   page: number;
@@ -25,7 +26,7 @@ export function DataTablePagination({
   return (
     <div className="mt-4 flex items-center justify-between">
       <span className="text-xs text-muted-foreground">
-        {t('pagination.showing', { start: rangeStart, end: rangeEnd, total })}
+        {t('pagination.showing', { start: formatNumber(rangeStart), end: formatNumber(rangeEnd), total: formatNumber(total) })}
       </span>
       <div className="flex gap-2">
         <Button

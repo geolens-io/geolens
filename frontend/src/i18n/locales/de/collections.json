@@ -37,7 +37,8 @@
     "created": "Erstellt {{date}}",
     "temporalPresent": "heute",
     "emptyBadge": "Leer",
-    "emptyHint": "Diese Sammlung enthält noch keine Datensätze."
+    "emptyHint": "Diese Sammlung enthält noch keine Datensätze.",
+    "noOpenable": "Keine Datensätze, die Sie öffnen können"
   },
   "createDialog": {
     "title": "Sammlung erstellen",

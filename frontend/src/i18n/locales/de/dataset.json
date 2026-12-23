@@ -197,14 +197,14 @@
     "added": "{{name}} hinzugefügt. Zum Übernehmen speichern.",
     "removed": "{{name}} entfernt. Zum Übernehmen speichern.",
     "save": "Gruppen speichern",
-    "saved": "Gruppen gespeichert. Dieser Datensatz ist jetzt {{visibility}}.",
+    "saved": "Gruppen gespeichert. Dieser Datensatz ist jetzt „{{visibility}}“.",
     "failed": "Gruppen konnten nicht gespeichert werden",
     "loadFailed": "Ihre Gruppen konnten nicht geladen werden",
-    "effectPrivateEmpty": "Dieser Datensatz ist Privat. Fügen Sie eine Gruppe hinzu und speichern Sie, damit er Eingeschränkt wird.",
-    "effectToRestricted": "Durch Speichern wird dieser Datensatz Eingeschränkt: Nur Sie, Administratoren und Mitglieder dieser Gruppen können ihn öffnen.",
-    "effectRestricted": "Dieser Datensatz ist Eingeschränkt. Durch Speichern ändert sich, welche Gruppen ihn öffnen können.",
-    "effectToPrivate": "Durch Speichern wird die letzte Gruppe entfernt. Der Datensatz wird Privat, sofern keine anderen Zugriffsfreigaben bestehen.",
-    "effectKept": "Dieser Datensatz ist {{visibility}}, daher ändert Speichern nicht, wer ihn öffnen kann. Die Gruppen bleiben erhalten."
+    "effectPrivateEmpty": "Dieser Datensatz ist „Privat“. Fügen Sie eine Gruppe hinzu und speichern Sie, damit er „Eingeschränkt“ wird.",
+    "effectToRestricted": "Durch Speichern wird dieser Datensatz „Eingeschränkt“: Nur Sie, Administratoren und Mitglieder dieser Gruppen können ihn öffnen.",
+    "effectRestricted": "Dieser Datensatz ist „Eingeschränkt“. Durch Speichern ändert sich, welche Gruppen ihn öffnen können.",
+    "effectToPrivate": "Durch Speichern wird die letzte Gruppe entfernt. Der Datensatz wird „Privat“, sofern keine anderen Zugriffsfreigaben bestehen.",
+    "effectKept": "Dieser Datensatz ist „{{visibility}}“, daher ändert Speichern nicht, wer ihn öffnen kann. Die Gruppen bleiben erhalten."
   },
   "export": {
     "gpkg": "GeoPackage",
@@ -728,6 +728,17 @@
     "remove": "Schlüsselwort {{keyword}} entfernen"
   },
   "attributeMetadata": {
+    "roles": {
+      "identifier": "Kennung",
+      "measure": "Messwert",
+      "categorical": "Kategorial",
+      "temporal": "Zeitlich",
+      "geometry": "Geometrie",
+      "category": "Kategorie",
+      "label": "Beschriftung",
+      "foreign_key": "Fremdschlüssel",
+      "other": "Sonstige"
+    },
     "title": "Attribut-Metadaten",
     "fieldName": "Feld",
     "attrTitle": "Titel",
@@ -842,9 +853,13 @@
   },
   "relatedDatasets": {
     "title": "Verwandte Datensätze",
-    "featureCount": "{{count}} Elemente",
-    "featureCount_one": "{{count}} Element",
-    "featureCount_other": "{{count}} Elemente",
+    "featureCount": "{{count, number}} Elemente",
+    "featureCount_one": "{{count, number}} Element",
+    "featureCount_other": "{{count, number}} Elemente",
+    "featureCount_many": "{{count, number}} Elemente",
+    "rowCount_one": "{{count, number}} Zeile",
+    "rowCount_many": "{{count, number}} Zeilen",
+    "rowCount_other": "{{count, number}} Zeilen",
     "bandCount_one": "{{count}} Band",
     "bandCount_other": "{{count}} Bänder",
     "similarDatasets": "Ähnliche Datensätze",

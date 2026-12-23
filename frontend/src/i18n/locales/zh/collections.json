@@ -37,7 +37,8 @@
     "created": "创建于 {{date}}",
     "temporalPresent": "至今",
     "emptyBadge": "空",
-    "emptyHint": "该集合还没有数据集。"
+    "emptyHint": "该集合还没有数据集。",
+    "noOpenable": "没有您可以打开的数据集"
   },
   "sort": {
     "label": "排序方式",

@@ -37,7 +37,8 @@
     "created": "Creado {{date}}",
     "temporalPresent": "presente",
     "emptyBadge": "Vacía",
-    "emptyHint": "Esta colección aún no tiene conjuntos de datos."
+    "emptyHint": "Esta colección aún no tiene conjuntos de datos.",
+    "noOpenable": "No hay conjuntos de datos que pueda abrir"
   },
   "createDialog": {
     "title": "Crear colección",

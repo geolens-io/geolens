@@ -1,0 +1,39 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { render, screen } from '@/test/test-utils';
+import { useAuthStore } from '@/stores/auth-store';
+import type { CollectionResponse } from '@/types/api';
+import { CollectionCard } from '../CollectionCard';
+
+const collection = {
+  id: 'c-1',
+  name: 'Parks',
+  description: 'Green space',
+  dataset_count: 0,
+  created_by: 'owner-1',
+  created_at: '2026-01-01T00:00:00Z',
+  extent_bbox: null,
+  temporal_start: null,
+  temporal_end: null,
+} as CollectionResponse;
+
+describe('CollectionCard with no countable datasets', () => {
+  beforeEach(() => useAuthStore.setState({ token: null, user: null }));
+
+  it('tells a visitor only that there is nothing they can open', () => {
+    render(<CollectionCard collection={collection} />);
+
+    expect(screen.getByText('No datasets you can open')).toBeInTheDocument();
+    expect(screen.queryByText('Empty')).not.toBeInTheDocument();
+  });
+
+  it('tells a manager the collection is empty', () => {
+    useAuthStore.setState({
+      token: 'token',
+      user: { id: 'owner-1', username: 'owner', roles: ['editor'] } as never,
+    });
+    render(<CollectionCard collection={collection} />);
+
+    expect(screen.getByText('Empty')).toBeInTheDocument();
+    expect(screen.queryByText('No datasets you can open')).not.toBeInTheDocument();
+  });
+});
