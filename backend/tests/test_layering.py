@@ -1525,7 +1525,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Single and batch feature writes share the dataset guards, error mapping
     # and catalog refresh. Edits and deletes check optional row versions, and
     # creates handle idempotent repeats and dry runs.
-    "backend/app/modules/catalog/features/router.py": 1863,
+    "backend/app/modules/catalog/features/router.py": 1864,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,

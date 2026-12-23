@@ -208,11 +208,6 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- The attribute table no longer offers editing on a dataset registered from a
-  view that PostgreSQL can't update or delete through, such as a join view or
-  a materialized view. Pages of such a view also load faster for editors,
-  because GeoLens no longer computes row versions for them. An edit sent
-  through the API anyway answers 400 instead of 500.
 - A newly built filtered export checks the table's current columns, not the
   stored metadata, in every format, as GeoParquet already did. A filter on a
   column the table no longer has answers 400, and a filter on a column that the
@@ -267,6 +262,11 @@ and releases use semantic versioning.
   starts with a fresh form, and selecting a feature without moving it no
   longer rewrites its coordinates. The data table also checks that the
   dataset still uses the same table before saving a cell.
+- The attribute table no longer offers editing on a dataset registered from a
+  view that PostgreSQL can't update or delete through, such as a join view or
+  a materialized view. Pages of such a view also load faster for editors,
+  because GeoLens no longer computes row versions for them. An edit sent
+  through the API anyway answers 400 instead of 500.
 - The Python SDK keeps the 1.37 positional argument order for dataset,
   retention, OGC collection and record responses.
 - The Collections page can find and sort collections beyond the first 200.
