@@ -617,7 +617,8 @@
         "manage_collections": "管理集合",
         "use_ai_chat": "AI 聊天",
         "manage_users": "管理用户",
-        "manage_settings": "管理设置"
+        "manage_settings": "管理设置",
+        "transfer_workspace": "导出工作空间"
       }
     },
     "envOnly": {

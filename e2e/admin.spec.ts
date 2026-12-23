@@ -160,6 +160,25 @@ test.describe('Admin Panel', () => {
     await expect(page.getByRole('button', { name: 'Save' })).toBeVisible();
   });
 
+  test('settings: keyboard focus keeps the workspace export permission in view', async ({ page }) => {
+    for (const width of [390, 820]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/admin/settings/permissions');
+
+      const matrix = page.getByRole('region', { name: 'Role Permissions' });
+      const capability = 'Export workspace';
+      const row = matrix.getByRole('row').filter({ hasText: capability });
+      const admin = row.getByRole('checkbox', { name: `${capability} for Admin` });
+      await matrix.getByRole('checkbox', { name: 'Manage Settings for Editor' }).focus();
+      await tabUntilFocused(page, admin);
+      await expect(row.getByText(capability, { exact: true })).toBeInViewport({ ratio: 1 });
+      for (const role of ['Viewer', 'Editor', 'Admin']) {
+        await expect(row.getByText(role, { exact: true })).toBeInViewport({ ratio: 1 });
+        await expect(row.getByRole('checkbox', { name: `${capability} for ${role}` })).toBeInViewport({ ratio: 1 });
+      }
+    }
+  });
+
   test('settings: auth page loads', async ({ page }) => {
     await page.goto('/admin/settings/auth');
 

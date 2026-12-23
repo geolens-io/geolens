@@ -124,16 +124,12 @@ def _main_settings(queues: str):
     ]
 
 
-def _transfers_on():
-    return patch.object(worker_module, "WORKSPACE_TRANSFER_ENABLED", True)
-
-
 # --- What main() starts ---
 
 
-async def test_main_starts_only_todays_loop_while_transfers_are_off():
+async def test_multi_tenant_workers_run_only_the_configured_queues():
     task_app = await _run_worker_main(
-        patch.object(worker_module, "WORKSPACE_TRANSFER_ENABLED", False),
+        patch.object(settings, "geolens_tenancy_mode", "multi_tenant"),
         *_main_settings("ingest,raster"),
     )
 
@@ -152,9 +148,7 @@ async def test_main_starts_only_todays_loop_while_transfers_are_off():
 
 async def test_main_adds_a_transfer_loop_with_the_same_windows():
     with patch.object(worker_module, "stalled_worker_seconds", return_value=4321):
-        task_app = await _run_worker_main(
-            _transfers_on(), *_main_settings("ingest,raster")
-        )
+        task_app = await _run_worker_main(*_main_settings("ingest,raster"))
 
     shared = dict(
         listen_notify=False,
@@ -170,7 +164,7 @@ async def test_main_adds_a_transfer_loop_with_the_same_windows():
 
 
 async def test_a_worker_without_ingest_gets_no_transfer_loop():
-    task_app = await _run_worker_main(_transfers_on(), *_main_settings("raster"))
+    task_app = await _run_worker_main(*_main_settings("raster"))
 
     assert [c.kwargs["queues"] for c in task_app.run_worker_async.await_args_list] == [
         ["raster"]
@@ -329,7 +323,6 @@ async def test_the_refresh_lifecycle_stops_after_both_loops(app, how, escaped_si
 
     main = asyncio.create_task(
         _run_worker_main(
-            _transfers_on(),
             *_main_settings("ingest"),
             patch("app.processing.ingest.tasks.task_app", task_app),
             patch(

@@ -582,7 +582,8 @@
         "manage_collections": "Gestionar colecciones",
         "use_ai_chat": "Chat IA",
         "manage_users": "Gestionar usuarios",
-        "manage_settings": "Gestionar configuración"
+        "manage_settings": "Gestionar configuración",
+        "transfer_workspace": "Exportar espacio de trabajo"
       }
     },
     "general": {

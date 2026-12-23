@@ -711,6 +711,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/workspace/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate or start a workspace export
+         * @description Start an export of the chosen datasets, maps and stories, or of the
+         *     whole workspace when ``selection`` is left out. ``dry_run`` answers with
+         *     the estimate alone and starts nothing. The optional JSON body may be
+         *     up to 1 MiB. An empty body requests a full export with originals.
+         *
+         *     All workspace operations require an administrator with
+         *     ``transfer_workspace``. API keys must have full scope and be sent in
+         *     ``X-Api-Key``.
+         */
+        post: operations["start_export_admin_workspace_exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/workspace/exports/{export_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the status of a workspace export
+         * @description Status, the job's progress, the report, and how many files there are.
+         *     ``workspace.json`` is the last file, at ``manifest_position``, and its
+         *     SHA-256 is ``package_id``.
+         */
+        get: operations["get_export_admin_workspace_exports__export_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a workspace export or delete its files
+         * @description Cancel a queued or running export, or delete a finished one's files.
+         *     The export's row stays, so its status and report remain readable.
+         */
+        delete: operations["delete_export_admin_workspace_exports__export_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/workspace/exports/{export_id}/files/{position}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a file from a workspace export
+         * @description One file of a ready export, by its position in ``workspace.json``'s
+         *     ``files``. Only the administrator who asked for the export may download
+         *     it. The approval rule is asked before every request, ranges included.
+         *     Complete files and byte ranges use ``application/octet-stream``, including
+         *     JSON files. The ETag is the file's SHA-256. Use ``Range`` and ``If-Range``
+         *     to resume a download.
+         */
+        get: operations["download_file_admin_workspace_exports__export_id__files__position__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ai/availability/": {
         parameters: {
             query?: never;
@@ -16460,6 +16539,33 @@ export interface components {
              */
             new_name: string;
         };
+        /** ReportEntry */
+        ReportEntry: {
+            /** Kind */
+            kind: string;
+            /** Id */
+            id: string | null;
+            /** Name */
+            name: string;
+            /** Field */
+            field: string | null;
+            /** Code */
+            code: string;
+            /** Count */
+            count: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ReportObject
+         * @description ``report.json``: what the export left out or changed, and why.
+         */
+        ReportObject: {
+            /** Entries */
+            entries: components["schemas"]["ReportEntry"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** ResendVerificationRequest */
         ResendVerificationRequest: {
             /**
@@ -19826,6 +19932,136 @@ export interface components {
             active_generation?: components["schemas"]["VrtActiveGeneration"] | null;
             /** Source Health */
             source_health: components["schemas"]["VrtSourceHealth"][];
+        };
+        /** WorkspaceExportCounts */
+        WorkspaceExportCounts: {
+            /** Datasets */
+            datasets: number;
+            /** Maps */
+            maps: number;
+            /** Stories */
+            stories: number;
+            /** Files */
+            files: number;
+            /** Bytes */
+            bytes: number;
+            /** Owned By Others */
+            owned_by_others: number;
+            /** Private To Others */
+            private_to_others: number;
+        };
+        /** WorkspaceExportError */
+        WorkspaceExportError: {
+            /** Code */
+            code: string | null;
+            /** Message */
+            message: string | null;
+        };
+        /** WorkspaceExportEstimate */
+        WorkspaceExportEstimate: {
+            estimate: components["schemas"]["WorkspaceExportCounts"];
+        };
+        /** WorkspaceExportJob */
+        WorkspaceExportJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /** Progress */
+            progress: number | null;
+            /** Current Step */
+            current_step: string | null;
+        };
+        /** WorkspaceExportRefusal */
+        WorkspaceExportRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Retry At */
+            retry_at: string | null;
+        };
+        /** WorkspaceExportResult */
+        WorkspaceExportResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "ready" | "failed" | "cancelled" | "refused" | "expired";
+        };
+        /** WorkspaceExportStarted */
+        WorkspaceExportStarted: {
+            estimate: components["schemas"]["WorkspaceExportCounts"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "queued";
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+        };
+        /** WorkspaceExportStatus */
+        WorkspaceExportStatus: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "ready" | "failed" | "cancelled" | "refused" | "expired";
+            /** Requested By */
+            requested_by: string | null;
+            /** Selection */
+            selection: string[] | null;
+            /** Include Originals */
+            include_originals: boolean;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Failed At */
+            failed_at: string | null;
+            /**
+             * Downloaded At
+             * @description Time the server first accepted a file or byte range (HTTP 200 or 206). Recorded before sending bytes, even if delivery later fails.
+             */
+            downloaded_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            job: components["schemas"]["WorkspaceExportJob"] | null;
+            error: components["schemas"]["WorkspaceExportError"] | null;
+            refusal: components["schemas"]["WorkspaceExportRefusal"] | null;
+            report: components["schemas"]["ReportObject"] | null;
+            /** Files */
+            files: number;
+            /** Manifest Position */
+            manifest_position: number | null;
+            /** Package Id */
+            package_id: string | null;
         };
         /**
          * ZmDroppedDetail
@@ -23601,6 +23837,536 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    start_export_admin_workspace_exports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** Selection */
+                    selection?: string[] | null;
+                    /**
+                     * Include Originals
+                     * @default true
+                     */
+                    include_originals?: boolean;
+                    /**
+                     * Dry Run
+                     * @default false
+                     */
+                    dry_run?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Dry run estimate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportEstimate"];
+                };
+            };
+            /** @description Export queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportStarted"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time. */
+            403: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description An export is queued or running (detail.code is workspace_export_active). When known, detail.export_id identifies that export. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The request body exceeds 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invalid body (detail.code is workspace_body_invalid) or unknown selection (workspace_selection_unknown). For an unknown selection, detail.ids lists the missing IDs. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The database or job queue is unavailable. A queue failure sets detail.code to queue_unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    get_export_admin_workspace_exports__export_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportStatus"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    delete_export_admin_workspace_exports__export_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceExportResult"];
+                };
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Forbidden — caller lacks access to this resource */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Cancellation failed. See detail.status for the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Storage could not delete all the files. Retry the request. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Service unavailable — the database could not serve the request */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    download_file_admin_workspace_exports__export_id__files__position__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+                "If-Range"?: string;
+                "If-Match"?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                export_id: string;
+                position: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete file */
+            200: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    "Content-Length"?: number;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Requested byte range */
+            206: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    "Content-Length"?: number;
+                    /** @example bytes 0-9/20 */
+                    "Content-Range"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description If-None-Match matches the current file. */
+            304: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Inactive user */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unauthorized — missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Access denied. A transfer policy refusal includes detail.code and detail.message, with Retry-After when the policy gives a retry time. */
+            403: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The export is not ready. See detail.status for its state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Run the export again. The export expired (detail.code is workspace_export_expired) or a file or its download metadata is missing (workspace_file_gone). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Precondition failed — the caller's If-Match no longer matches the current representation */
+            412: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Invalid or unsatisfiable byte range. */
+            416: {
+                headers: {
+                    "Accept-Ranges"?: "bytes";
+                    /** @example bytes *\/20 */
+                    "Content-Range"?: string;
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many requests — retry after the advertised interval */
+            429: {
+                headers: {
+                    /** @description Seconds until the request may be retried */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Storage could not read the file. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

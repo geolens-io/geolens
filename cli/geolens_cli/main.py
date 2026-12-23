@@ -42,6 +42,7 @@ from . import publish as _publish
 from . import refresh as _refresh
 from . import replace as _replace
 from . import scan as _scan
+from . import workspace_export as _workspace_export
 from ._sdk_helpers import (
     EXIT_AUTH,
     EXIT_BLOCKED,
@@ -71,6 +72,7 @@ admin_app = typer.Typer(no_args_is_help=True, help="Administration commands")
 app.add_typer(admin_app, name="admin")
 admin_users_app = typer.Typer(no_args_is_help=True, help="GeoLens user commands")
 admin_app.add_typer(admin_users_app, name="users")
+app.add_typer(_workspace_export.app, name="workspace")
 
 
 @dataclass

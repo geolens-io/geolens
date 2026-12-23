@@ -29,7 +29,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.db.tenant_session import current_tenant_var, tenant_task
+from app.core.db.tenant_session import tenant_task
 from app.core.failure_reason import FixedReason
 from app.modules.audit.service import audit_emit_required
 from app.modules.workspace import package as pkg
@@ -46,14 +46,16 @@ from app.modules.workspace.export_files import (
     TABLE_KINDS,
     FileGone,
     Files,
-    export_prefix,
+    delete_export_prefix,
     files_not_accounted,
     list_dataset_files,
 )
 from app.modules.workspace.export_request import (
     Catalog,
     CatalogTooLarge,
+    DownloadCounts,
     Estimate,
+    ObjectCounts,
     Scope,
     UnknownSelection,
     estimate,
@@ -90,7 +92,6 @@ from app.platform.jobs.heartbeat import (
     stop_ingest_job_heartbeat,
 )
 from app.platform.jobs.models import IngestJob
-from app.platform.storage.reap import delete_prefix
 from app.processing.export.parquet_rows import ValueChanged
 from app.processing.ingest.tasks import task_app
 from app.processing.ingest.tasks_common import _current_tenant_schema
@@ -229,9 +230,7 @@ async def _remove_written(ids: _Ids) -> None:
             )
         if status not in ("failed", "cancelled", "refused"):
             return
-        await delete_prefix(
-            export_prefix(ids.export), tenant_id=current_tenant_var.get()
-        )
+        await delete_export_prefix(ids.export)
     except Exception:  # broad: a later cleanup of expired exports removes the rest
         logger.warning("workspace_export_cleanup_failed", export_id=str(ids.export))
 
@@ -456,9 +455,10 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
             ]
         )
     manifest = _manifest(catalog, built, files, selection, instance_id, snapshot_at)
+    counts = catalog.object_counts(inputs.requested_by)
     del catalog, objects, built, tables, dataset_files, relationships
     data = await _finish_package(files, encoded, manifest)
-    await _complete(session, ids, files, data, report, inputs.requested_by)
+    await _complete(session, ids, files, data, report, counts, inputs.requested_by)
 
 
 async def _export(
@@ -852,6 +852,7 @@ async def _complete(
     files: Files,
     manifest: bytes,
     report: Report,
+    counts: ObjectCounts,
     requested_by: uuid.UUID | None,
 ) -> None:
     """Write ``workspace.json`` last, then finish the job and the export together."""
@@ -884,7 +885,12 @@ async def _complete(
             status="ready",
             finished_at=func.now(),
             expires_at=func.now() + text(f"interval '{EXPORT_LIFETIME.days} days'"),
-            report={"entries": report.entries},
+            report={
+                "entries": report.entries,
+                "download_counts": DownloadCounts(
+                    **counts, files=len(rows), estimated_bytes=sum(f.size for f in rows)
+                ),
+            },
         )
         .returning(WorkspaceExport.id)
         .execution_options(synchronize_session=False)

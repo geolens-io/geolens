@@ -294,11 +294,15 @@ ALLOWLIST: dict[str, str] = {
         "upload-gated physical-table registration; select is a dedupe existence check"
     ),
     # ---------------------------------------------------------------------
-    # The IngestJob sweep. These eight handlers fetch a job
-    # row and none of them calls a CATALOG guard, because a job is owned by
-    # the user who created it rather than reached through a dataset's
-    # visibility. Each names the check it does apply instead.
+    # Job access depends on the creator or an operator capability.
+    # Dataset visibility cannot authorize these reads.
     # ---------------------------------------------------------------------
+    "app.modules.workspace.router.get_export": (
+        "transfer_workspace grants progress reads for the export's linked job"
+    ),
+    "app.modules.workspace.router.delete_export": (
+        "transfer_workspace grants cancellation of the export's linked job"
+    ),
     # Ops-only stale-job reaper; gated by require_mode_permission
     # (manage_users single-tenant, manage_tenants multi-tenant). It acts on
     # the whole stale set on a clock, never on a caller-named row, and its
@@ -1047,6 +1051,27 @@ def _scan_effective(fn: Any, source: str) -> tuple[list[str], set[str], bool]:
     return fetch_lines, guards, map_fetch
 
 
+def _assert_workspace_export_guard(route: Any) -> None:
+    """The workspace gate must require the transfer capability on every export."""
+    from app.core.permissions import TRANSFER_WORKSPACE
+    from app.modules.auth.dependencies import require_permission
+    from app.modules.workspace.access import workspace_administrator
+
+    gates = [
+        dep
+        for dep in route.dependant.dependencies
+        if dep.call is workspace_administrator
+    ]
+    assert len(gates) == 1, route.path
+    check = require_permission(TRANSFER_WORKSPACE)
+    assert any(
+        getattr(child.call, "__code__", None) is check.__code__
+        and inspect.getclosurevars(child.call).nonlocals["capabilities"]
+        == (TRANSFER_WORKSPACE,)
+        for child in gates[0].dependencies
+    ), route.path
+
+
 @lru_cache(maxsize=1)
 def _analyze_routes() -> tuple[int, tuple[_HandlerReport, ...]]:
     """Walk the flattened route table and analyze every unique handler.
@@ -1059,7 +1084,14 @@ def _analyze_routes() -> tuple[int, tuple[_HandlerReport, ...]]:
     from fastapi.routing import APIRoute, iter_route_contexts
 
     from app.api.main import app
+    from app.modules.workspace import router as exports
 
+    workspace_routes = {
+        exports.start_export,
+        exports.get_export,
+        exports.download_file,
+        exports.delete_export,
+    }
     context_count = 0
     reports: dict[str, _HandlerReport] = {}
     for ctx in iter_route_contexts(app.routes):
@@ -1068,6 +1100,8 @@ def _analyze_routes() -> tuple[int, tuple[_HandlerReport, ...]]:
             continue
         context_count += 1
         fn = _unwrap(route.endpoint)
+        if fn in workspace_routes:
+            _assert_workspace_export_guard(route)
         key = f"{fn.__module__}.{fn.__qualname__}"
         if key in reports:
             # Dual-shape slash aliases register the same endpoint
