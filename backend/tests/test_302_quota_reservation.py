@@ -36,15 +36,21 @@ from app.modules.quota.service import (
 
 def _make_mock_db(dataset_count: int = 0) -> AsyncMock:
     """Return a mock AsyncSession whose execute() returns the given count."""
-    row = MagicMock()
-    row.bytes_used = 0
-    row.dataset_count = dataset_count
 
-    result = MagicMock()
-    result.one.return_value = row
+    def execute(_statement, params):
+        result = MagicMock()
+        if "user_ids" in params and dataset_count:
+            row = MagicMock()
+            row.user_id = uuid.UUID(params["user_ids"][0])
+            row.bytes_used = 0
+            row.dataset_count = dataset_count
+            result.all.return_value = [row]
+        else:
+            result.all.return_value = []
+        return result
 
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=execute)
     return db
 
 

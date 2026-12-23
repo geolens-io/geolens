@@ -1,9 +1,10 @@
 """Per-user upload and storage limits with optional shared reservations.
 
 Deleting a user sets ``catalog.records.created_by`` to NULL. Such datasets
-count toward no user's usage because ``created_by = :user_id`` never matches
-NULL. The byte cap still applies to the incoming amount alone. Shared
-reservations receive the missing owner and the active scope independently.
+count toward no user's usage: the single-user reader returns zero for a
+missing owner, and the bulk query only matches the supplied user IDs. The
+byte cap still applies to the incoming amount alone. Shared reservations
+receive the missing owner and the active scope independently.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ async def get_user_quota_usage(
     db: AsyncSession,
     user_id: uuid.UUID | None,
 ) -> UserQuotaUsage:
-    """Return current bytes-used and dataset-count for a user in one SQL round-trip.
+    """Return current bytes-used and dataset-count for a user.
 
     Joins records -> datasets -> dataset_assets (key 'data', 'tileset',
     'pointcloud', 'vrt_overview', 'archived_original:*' or 'retained_cog:*') to sum byte
@@ -49,41 +50,14 @@ async def get_user_quota_usage(
     The ownerless-dataset exemption lives here (see the module docstring): a
     NULL ``user_id`` reads zero.
     """
-    sql = text(
-        """
-        SELECT
-            COALESCE(SUM(da.size_bytes), 0)::bigint AS bytes_used,
-            COUNT(DISTINCT r.id)::bigint            AS dataset_count
-        FROM   catalog.records r
-        LEFT JOIN catalog.datasets d  ON d.record_id = r.id
-        LEFT JOIN catalog.dataset_assets da
-               ON da.dataset_id = d.id
-              AND (da.key IN ('data', 'vrt_overview', :tileset_key, :pointcloud_key)
-                   OR da.key LIKE 'archived_original:%'
-                   OR da.key LIKE 'retained_cog:%')
-        WHERE  r.created_by = :user_id
-          AND  r.record_type = ANY(CAST(:record_types AS text[]))
-        """
-    )
-    result = await db.execute(
-        sql,
-        {
-            "user_id": user_id,
-            "record_types": list(DATASET_RECORD_TYPES),
-            "tileset_key": TILESET_ASSET_KEY,
-            "pointcloud_key": POINTCLOUD_ASSET_KEY,
-        },
-    )
-    row = result.one()
-
-    storage_cap = await MAX_STORAGE_BYTES_PER_USER.get(db)
-    count_cap = await MAX_DATASETS_PER_USER.get(db)
+    if user_id is not None:
+        return (await get_user_quota_usage_bulk(db, [user_id]))[user_id]
 
     return UserQuotaUsage(
-        bytes_used=int(row.bytes_used),
-        dataset_count=int(row.dataset_count),
-        storage_cap=int(storage_cap),
-        count_cap=int(count_cap),
+        bytes_used=0,
+        dataset_count=0,
+        storage_cap=int(await MAX_STORAGE_BYTES_PER_USER.get(db)),
+        count_cap=int(await MAX_DATASETS_PER_USER.get(db)),
     )
 
 
