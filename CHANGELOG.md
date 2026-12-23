@@ -342,10 +342,11 @@ and releases use semantic versioning.
   files in a partial archive for
   [individual recovery](RUNBOOK.md#what-each-backup-cycle-captures).
 - Dev stack checks start faster with long `.env` files, especially on macOS.
-- `docker compose stop` and `docker compose restart` let the API and worker
-  finish what they are doing, within the grace period. The init process in
-  each container could not signal the app, so both were killed at once. The
-  API, worker and migrate containers now also hold the `KILL` capability.
+- `docker compose stop` and `docker compose restart` give the API and worker up
+  to 30 seconds to finish requests and jobs. Both used to be killed at once,
+  because the stop signal never reached them. Their containers, and the migrate
+  container, now also have the `KILL` capability. If you override the API or
+  worker command with `sh -c`, start it with `exec`.
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers

@@ -186,7 +186,7 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
 USER appuser
 
 ENTRYPOINT ["/app/scripts/api-entrypoint.sh"]
-CMD ["sh", "-c", "uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1} --timeout-keep-alive ${UVICORN_TIMEOUT_KEEP_ALIVE:-5} --timeout-graceful-shutdown ${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-30} $([ \"${UVICORN_WORKERS:-1}\" -gt 1 ] && [ -n \"${UVICORN_MAX_REQUESTS}\" ] && printf %s \"--limit-max-requests ${UVICORN_MAX_REQUESTS}\")"]
+CMD ["sh", "-c", "exec uv run --no-dev uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-1} --timeout-keep-alive ${UVICORN_TIMEOUT_KEEP_ALIVE:-5} --timeout-graceful-shutdown ${UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN:-30} $([ \"${UVICORN_WORKERS:-1}\" -gt 1 ] && [ -n \"${UVICORN_MAX_REQUESTS}\" ] && printf %s \"--limit-max-requests ${UVICORN_MAX_REQUESTS}\")"]
 
 FROM backend-base AS worker
 
@@ -201,7 +201,7 @@ HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
 USER appuser
 
 ENTRYPOINT ["/app/scripts/worker-entrypoint.sh"]
-CMD ["sh", "-c", "uv run --no-dev python -m app.worker"]
+CMD ["sh", "-c", "exec uv run --no-dev python -m app.worker"]
 
 # ==============================================================================
 # Stage: backup — pg_dump 18 + SigV4-capable S3 client; self-contained backup

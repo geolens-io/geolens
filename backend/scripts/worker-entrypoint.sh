@@ -75,7 +75,7 @@ fi
 # guards (overlay check, port-resolution assertion, schema-skew guard) run in
 # the Python bootstrap, app/platform/jobs/worker.py:main().
 if [ "$#" -eq 0 ]; then
-    set -- sh -c "uv run --no-dev python -m app.worker"
+    set -- sh -c "exec uv run --no-dev python -m app.worker"
 fi
 
 if [ "$(id -u)" -eq 0 ]; then
