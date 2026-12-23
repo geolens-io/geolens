@@ -298,6 +298,25 @@ def test_a_disk_that_cant_publish_is_refused_before_starting(
     assert not (tmp_path / f"pkg{PARTIAL_SUFFIX}").exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows renames")
+def test_resuming_as_a_zip_checks_the_disk_before_downloading(
+    runner, server, tmp_path, monkeypatch
+):
+    server.package["workspace.json"] = b"{}"
+    assert _run(runner, "pkg", "--yes").exit_code != 0
+    seen = len(server.fake.seen)
+
+    def unsupported(*_args):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    result = _run(runner, "pkg", "--yes", "--zip")
+
+    assert result.exit_code == 2, result.output
+    assert len(server.fake.seen) == seen
+    assert (tmp_path / f"pkg{PARTIAL_SUFFIX}").is_dir()
+
+
 def test_a_start_that_cant_be_recorded_names_the_export(runner, server, monkeypatch):
     def full(*_args):
         raise OSError(errno.ENOSPC, "No space left on device")

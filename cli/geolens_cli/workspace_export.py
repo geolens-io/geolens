@@ -1135,9 +1135,9 @@ def run_export(
 
         finishing = False
         try:
+            _check_disk(output.parent, zip_output)
             export_id = _resume(server, export_id)
             if saved is None or export_id is None:
-                _check_disk(output.parent, zip_output)
                 if not yes:
                     if out.json_mode:
                         raise Stop(EXIT_USAGE, "Pass --yes with --json.")
