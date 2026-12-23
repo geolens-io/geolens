@@ -135,7 +135,8 @@ x-app-runtime-env: &app-runtime-env
   REMOTE_RASTER_RELAY_BASE_URL: "${REMOTE_RASTER_RELAY_BASE_URL:-http://api:8000}"
 
 # api, worker and migrate start as root, chown their volumes, then setpriv to
-# uid 1001; the added caps cover only that. titiler drops all caps and stays out.
+# uid 1001; the added caps cover only that, plus KILL so the init process, which
+# stays root, can pass a stop signal on. titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
@@ -145,6 +146,7 @@ x-hardened-base: &hardened-base
     - CHOWN
     - DAC_OVERRIDE
     - FOWNER
+    - KILL
     - SETGID
     - SETUID
   read_only: true

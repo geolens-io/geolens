@@ -134,7 +134,8 @@ x-app-runtime-env: &app-runtime-env
   REMOTE_RASTER_RELAY_BASE_URL: "${REMOTE_RASTER_RELAY_BASE_URL:-http://api:8000}"
 
 # api, worker and migrate start as root, chown their volumes, then setpriv to
-# uid 1001; the added caps cover only that. titiler drops all caps and stays out.
+# uid 1001; the added caps cover only that, plus KILL so the init process, which
+# stays root, can pass a stop signal on. titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
@@ -144,6 +145,7 @@ x-hardened-base: &hardened-base
     - CHOWN          # chown -R appuser:appgroup ${STAGING_DIR}
     - DAC_OVERRIDE   # chmod g+rwX inside arbitrary-perm volume mounts
     - FOWNER         # chmod operates on files owned by other UIDs
+    - KILL           # docker-init signals the uid 1001 process on stop
     - SETGID         # setpriv --regid 1001
     - SETUID         # setpriv --reuid 1001
   read_only: true

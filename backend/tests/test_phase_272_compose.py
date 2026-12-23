@@ -76,9 +76,9 @@ class TestInf03CapDrop:
 
     @pytest.mark.parametrize("service", ["api", "worker", "migrate"])
     def test_setpriv_services_have_required_cap_add(self, services, service):
-        """api/worker/migrate need CAP_SETUID/SETGID/CHOWN/DAC_OVERRIDE/FOWNER for entrypoint setpriv + chown."""
+        """The entrypoint chowns volumes and drops to uid 1001; Docker's init, still root, needs KILL to stop it."""
         cap_add = set(services[service].get("cap_add", []))
-        required = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}
+        required = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
         missing = required - cap_add
         assert not missing, f"{service} cap_add missing required caps: {missing}"
 
