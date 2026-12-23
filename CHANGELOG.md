@@ -100,12 +100,11 @@ and releases use semantic versioning.
   nothing and keeps the existing login: a rejected credential exits 3, an
   unreachable server or a reply not from a GeoLens server (such as a 500 or 503
   whose body is not GeoLens's) exits 4, any other server error exits 5 and any
-  other answer but success exits 1. A proxy environment variable that is not
-  valid, or an instance URL that is not valid, has no host name or contains a
-  username or password, or whose port is not a number from 0 to 65535, exits 2
-  before any request. A dataset-scoped API key is refused by `/auth/me`, so
-  store it without `--verify`. Without `--verify`, login stores the credential
-  without contacting the server, as before.
+  other answer but success exits 1. An instance URL that is not valid, has no
+  host name or contains a username or password, or whose port is not a number
+  from 0 to 65535, exits 2 before any request. A dataset-scoped API key is
+  refused by `/auth/me`, so store it without `--verify`. Without `--verify`,
+  login stores the credential without contacting the server, as before.
 - A feature edit's entry in the dataset's history keeps the old and new value
   of each property it changed, up to 1 KB each, with a cut value marked. Only
   the dataset's owner and administrators see them, in the history panel and in
@@ -246,6 +245,12 @@ and releases use semantic versioning.
   surrounding whitespace, or a saved value that is not a string, gets a usage
   error too (exit code 2 in text and JSON modes). The offending value is not
   printed, and local logout still works.
+- The CLI reports an unusable proxy (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`) or CA bundle (`SSL_CERT_FILE`) setting with one
+  error line naming the setting family and exit code 2 in text and JSON modes
+  instead of a Python traceback. Proxy URLs, credentials, paths and exception
+  text stay out of the output, the saved login is left unchanged, and
+  `geolens logout` still clears it locally.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
 - On the Structure tab, tabbing through a field description without changing

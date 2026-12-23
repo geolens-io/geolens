@@ -955,7 +955,8 @@ def test_verify_refuses_a_url_the_http_client_cannot_use(
         _assert_only_a_json_error(result.output)
     # JSON escapes some of these characters, so look in the decoded message.
     message = json.loads(result.output)["error"] if json_mode else result.output
-    assert "Invalid instance URL or proxy environment variable" in message
+    assert "instance URL" in message
+    assert "proxy" not in message.lower()
     assert instance_url.split("/")[2] not in message
     assert secret not in message
 
@@ -1023,7 +1024,8 @@ def test_verify_refuses_a_proxy_variable_the_http_client_cannot_use(
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 2, result.output
     assert _stored_state(mock_keyring) == before
-    assert "Invalid instance URL or proxy environment variable" in result.output
+    assert variable in result.output
+    assert "SSL_CERT" not in result.output
     assert hidden not in result.output
     assert secret not in result.output
     if json_mode:

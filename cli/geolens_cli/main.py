@@ -50,6 +50,7 @@ from ._sdk_helpers import (
     EXIT_NETWORK,
     EXIT_SERVER,
     EXIT_USAGE,
+    ClientConfigurationError,
     call_sdk,
     call_sdk_with_reauth,
     long_request_timeout,
@@ -172,15 +173,21 @@ class AppState:
                 self.output.error(_stored_credential_error(resolved, problem))
                 raise typer.Exit(EXIT_USAGE) from None
 
-        if resolved.kind == "bearer":
-            return make_client(
-                instance, bearer_token=resolved.value, provenance=resolved.provenance
-            )
-        if resolved.kind == "api_key":
-            return make_client(
-                instance, api_key=resolved.value, provenance=resolved.provenance
-            )
-        return make_client(instance)
+        try:
+            if resolved.kind == "bearer":
+                return make_client(
+                    instance,
+                    bearer_token=resolved.value,
+                    provenance=resolved.provenance,
+                )
+            if resolved.kind == "api_key":
+                return make_client(
+                    instance, api_key=resolved.value, provenance=resolved.provenance
+                )
+            return make_client(instance)
+        except ClientConfigurationError as exc:
+            self.output.error(str(exc))
+            raise typer.Exit(EXIT_USAGE) from None
 
 
 def _credential_format_problem(value: object) -> Optional[str]:
@@ -982,10 +989,9 @@ def _verify_credential(
     plain ``call_sdk()``: a refresh-retry would spend the stored login's
     refresh token on a credential that may be about to be rejected.
 
-    An instance URL the HTTP client refuses (a mistyped IP address, say) is
-    reported on ``output`` and exits ``EXIT_USAGE`` without a request. So is a
-    proxy environment variable it refuses, which raises ``httpx.InvalidURL`` or
-    ``ValueError``.
+    An instance URL (a mistyped IP address, say), proxy setting or CA bundle
+    setting the HTTP client refuses is reported on ``output`` and exits
+    ``EXIT_USAGE`` without a request.
 
     A reply GeoLens would not send (from a mistyped URL: an HTML page, JSON of
     another shape, or a redirect to a location httpx cannot parse) is reported
@@ -1001,8 +1007,8 @@ def _verify_credential(
     fetch_me = me_auth_me_get.sync_detailed
     try:
         client = make_client(instance, **credential).client
-    except (httpx.InvalidURL, ValueError):
-        output.error("Invalid instance URL or proxy environment variable")
+    except ClientConfigurationError as exc:
+        output.error(str(exc))
         raise typer.Exit(EXIT_USAGE) from None
     # A foreign body or redirect may not parse; Exception would catch typer.Exit too.
     try:
@@ -1212,11 +1218,17 @@ def login(
     from geolens.api.auth import login_auth_login_post
     from geolens.models.body_login_auth_login_post import BodyLoginAuthLoginPost
 
+    # Build the client before prompting so unusable proxy or CA settings fail
+    # without consuming input, even when stdin is closed. make_client() bounds
+    # the request timeout, so `geolens login` cannot hang on a host that
+    # accepts a connection and then stalls.
+    try:
+        sdk = make_client(instance)
+    except ClientConfigurationError as exc:
+        state.output.error(str(exc))
+        raise typer.Exit(EXIT_USAGE) from None
     username = typer.prompt("Username")
     password = getpass.getpass("Password: ")
-    # make_client() bounds the request timeout, so `geolens login` cannot hang on
-    # a host that accepts a connection and then stalls.
-    sdk = make_client(instance)
     body = BodyLoginAuthLoginPost(username=username, password=password)
     resp = call_sdk(login_auth_login_post.sync_detailed, client=sdk.client, body=body)
     token_response = unwrap(resp, expected=200)
