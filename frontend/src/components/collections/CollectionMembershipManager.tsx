@@ -214,10 +214,11 @@ function MembershipPanel({ collectionId }: CollectionMembershipManagerProps) {
         trigger={q}
       />
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button
             type="button"
+            className="h-auto min-h-9 max-w-full whitespace-normal"
             onClick={handleAdd}
             disabled={selectedIds.length === 0 || addDatasets.isPending}
           >

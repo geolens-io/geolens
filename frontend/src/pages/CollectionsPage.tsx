@@ -130,7 +130,7 @@ export function CollectionsPage() {
             />
           </div>
           <Select value={sortBy} onValueChange={(v) => { pageScrollPending.current = false; setSortBy(v as typeof sortBy); setSkip(0); }}>
-            <SelectTrigger className="w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
+            <SelectTrigger className="w-auto min-w-[160px]" aria-label={t('sort.label', { defaultValue: 'Sort by' })}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

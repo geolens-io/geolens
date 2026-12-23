@@ -143,7 +143,7 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
           value={values.upload_allowed_extensions as string}
           onChange={(e) => setters.upload_allowed_extensions(e.target.value)}
           disabled={envOnly}
-          className="w-80"
+          className="w-full max-w-xl"
         />
       </div>
 

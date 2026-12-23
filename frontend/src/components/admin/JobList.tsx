@@ -448,7 +448,7 @@ export function JobList() {
                           {job.username ?? '-'}
                         </TableCell>
                         <TableCell
-                          className="max-w-[36vw] truncate sm:max-w-none"
+                          className="max-w-[36vw] truncate sm:max-w-48 lg:max-w-none"
                           title={job.source_filename ?? undefined}
                         >
                           {job.source_filename ? getIngestSourceLabel(t, job.source_filename) : '-'}

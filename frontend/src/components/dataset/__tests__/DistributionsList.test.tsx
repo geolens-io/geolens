@@ -8,7 +8,7 @@ import {
 } from '@/components/dataset/hooks/use-records';
 import { useTileConfig } from '@/hooks/use-settings';
 import { resolveDistributionUrl } from '@/lib/dataset-access';
-import { authenticatedDownload } from '@/api/datasets';
+import { authenticatedDownload, downloadCog } from '@/api/datasets';
 import {
   DistributionsList,
   distributionShortName,
@@ -35,6 +35,7 @@ vi.mock('sonner', () => ({
 // is covered at the api/client.test.ts level already.
 vi.mock('@/api/datasets', () => ({
   authenticatedDownload: vi.fn(),
+  downloadCog: vi.fn(),
 }));
 
 const mockUseDistributions = vi.mocked(useDistributions);
@@ -460,14 +461,7 @@ describe('DistributionsList', () => {
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
     });
 
-    // The relative-url predicate above routed
-    // EVERY relative url through authenticatedDownload, including a
-    // vector-tile template (/tiles/data.<table>/{z}/{x}/{y}.pbf — a
-    // template, no literal resource at that path) and a raster/VRT row's
-    // bare object-storage key (rasters/<id>/<sha>/source.cog.tif — not the
-    // real, token-gated /datasets/{id}/download/cog route) — so the
-    // Download button always 404'd for those rows. Neither gets a download
-    // action at all now; copy is the only way to get the value.
+    // A tile template names no literal resource, so copy is the only action.
     it('shows no download action for a vector-tile template row (copy only)', () => {
       mockUseDistributions.mockReturnValue({
         data: {
@@ -500,35 +494,56 @@ describe('DistributionsList', () => {
       expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
     });
 
-    it('shows no download action for a raster/VRT bare-storage-key row (copy only)', () => {
-      mockUseDistributions.mockReturnValue({
-        data: {
-          distributions: [
-            {
-              id: 'raster-1',
-              record_id: 'record-1',
-              distribution_type: 'download',
-              format: 'geotiff',
-              url: 'rasters/dataset-1/abc123sha256/source.cog.tif',
-              title: 'GeoTIFF Download',
-              description: null,
-              protocol: 'HTTP',
-              media_type: 'image/tiff',
-              is_primary: false,
-              auto_generated: true,
-            },
-          ],
-          total: 1,
-        },
-        isLoading: false,
-      } as unknown as ReturnType<typeof useDistributions>);
+    describe('a row that stores a bare storage key', () => {
+      const mockStoredFile = (format: string, url: string) =>
+        mockUseDistributions.mockReturnValue({
+          data: {
+            distributions: [
+              {
+                id: 'raster-1',
+                record_id: 'record-1',
+                distribution_type: 'download',
+                format,
+                url,
+                title: null,
+                description: null,
+                protocol: null,
+                media_type: null,
+                is_primary: false,
+                auto_generated: false,
+              },
+            ],
+            total: 1,
+          },
+          isLoading: false,
+        } as unknown as ReturnType<typeof useDistributions>);
 
-      render(<DistributionsList recordId="record-1" />);
+      it("shows, copies and downloads the raster's COG route", async () => {
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        mockStoredFile('geotiff', 'rasters/dataset-1/abc123sha256/source.cog.tif');
 
-      expect(screen.queryByRole('button', { name: /^Download\b/ })).not.toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /^Download\b/ })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^Copy .* URL$/ })).toBeInTheDocument();
-      expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
+        render(<DistributionsList recordId="record-1" cogDatasetId="dataset-1" />);
+
+        const route = 'https://catalog.example.com/api/datasets/dataset-1/download/cog';
+        expect(screen.getByText(route)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /^Copy .* URL$/ }));
+        expect(writeText).toHaveBeenCalledWith(route);
+
+        await user.click(screen.getByRole('button', { name: /^Download\b/ }));
+        expect(downloadCog).toHaveBeenCalledWith('dataset-1');
+        expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
+      });
+
+      it('is left out when no route serves the file', () => {
+        mockStoredFile('vrt', 'rasters/dataset-1/abc123sha256/source.vrt');
+
+        render(<DistributionsList recordId="record-1" />);
+
+        expect(screen.queryByText(/source\.vrt/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      });
     });
   });
 
