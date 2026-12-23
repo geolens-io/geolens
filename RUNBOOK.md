@@ -1808,9 +1808,9 @@ two or four. These runs repeated bursts of distinct cold tiles for at least
 
 | API processes | Render slots per process | API pool + overflow per process | Connections | Tiles per burst | Vector p95 |
 |---|---|---|---|---|---|
-| 1 | 4 | 10 + 3 | 46 | 12 | 407 ms |
-| 2 | 4 | 10 + 3 | 71 | 12 | 1,257 ms |
-| 4 | 2 | 2 + 1 | 73 | 4 | 206 ms |
+| 1 | 4 | 10 + 3 | 47 | 12 | 407 ms |
+| 2 | 4 | 10 + 3 | 72 | 12 | 1,257 ms |
+| 4 | 2 | 2 + 1 | 74 | 4 | 206 ms |
 
 With four processes, bursts of eight and twelve distinct tiles each drew
 a 429 in the first cycle. Twelve simultaneous requests for the same cold
