@@ -199,7 +199,7 @@ and releases use semantic versioning.
   Each inventory scan stops at 1,000 objects or eight storage pages.
   A small, full cache can trigger cleanup and another scan. Larger caches
   use a limited allowance from the last full cleanup.
-- A filtered export parses its `where` filter once per request instead of up
+- An export parses its `where` filter at most once per request instead of up
   to five times, so a long filter holds up other requests for less time.
 - Tile cache hit and miss counters now group lookups by `provider` instead of
   `table_name`. [Update custom queries](UPGRADING.md#upgrade) before rollout.
