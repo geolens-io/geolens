@@ -611,6 +611,7 @@ async def _review_download(
 ) -> bool:
     """Judge the caller after the lock wait and return whether a first download is due."""
     caller = user.id
+    admission = caller_admission(user)
     key = api_key_credential(write)
     key_id = None if key is None else key.id
     locked = await write.scalar(
@@ -620,7 +621,7 @@ async def _review_download(
     )
     if locked is None:
         raise _not_found()
-    roles = await _recheck_caller(write, caller, caller_admission(user), key_id)
+    roles = await _recheck_caller(write, caller, admission, key_id)
     if get_workspace_transfer_policy() is not None:
         ask = WorkspaceTransferRequest(
             kind="export",
@@ -635,6 +636,8 @@ async def _review_download(
         refusal = await review_transfer(write, ask, ip_address=ip_address)
         if refusal is not None:
             raise refusal_error(refusal)
+        # The policy can take seconds, and access can end meanwhile.
+        await _recheck_caller(write, caller, admission, key_id)
     # Expiry can pass during either the lock wait or the policy review.
     return await _check_download(write, export_id, caller)
 

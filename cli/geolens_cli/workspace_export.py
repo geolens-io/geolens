@@ -721,6 +721,25 @@ def _rename_new(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), destination)
 
 
+def _check_disk(directory: Path, zip_output: bool) -> None:
+    """Refuse a disk that can't publish the package, before the server starts work."""
+    try:
+        with tempfile.TemporaryDirectory(dir=directory) as name:
+            source = Path(name) / "source"
+            source.mkdir()
+            _rename_new(source, source.with_name("renamed"))
+            if zip_output and os.name != "nt":
+                archive = Path(name) / "archive"
+                archive.touch()
+                os.link(archive, archive.with_name("linked"))
+    except OSError as exc:
+        raise Stop(
+            EXIT_USAGE,
+            f"{directory}: can't save an export here ({clean(exc.strerror)}). "
+            "Please choose a folder on another disk.",
+        ) from None
+
+
 def _record_start(
     partial: Path,
     instance: str | None,
@@ -1118,6 +1137,7 @@ def run_export(
         try:
             export_id = _resume(server, export_id)
             if saved is None or export_id is None:
+                _check_disk(output.parent, zip_output)
                 if not yes:
                     if out.json_mode:
                         raise Stop(EXIT_USAGE, "Pass --yes with --json.")
@@ -1125,7 +1145,14 @@ def run_export(
                 if saved is not None:
                     saved.check()
                 export_id = str(_post(server, request)["id"])
-                saved = _record_start(partial, instance, request, saved, export_id)
+                try:
+                    saved = _record_start(partial, instance, request, saved, export_id)
+                except (OSError, Stop) as exc:
+                    raise Stop(
+                        exc.code if isinstance(exc, Stop) else EXIT_GENERIC,
+                        f"{clean(exc)}. Export {export_id} has started on the "
+                        "server, but this command can't follow it.",
+                    ) from None
 
             saved.check()
             _private_dir(partial)

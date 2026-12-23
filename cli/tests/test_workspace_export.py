@@ -269,6 +269,48 @@ def test_the_confirmation_shows_others_content_and_no_starts_nothing(
     assert len(server.starts) == 1
 
 
+@pytest.mark.parametrize(
+    ("operation", "flags"),
+    [
+        ("rename", []),
+        pytest.param(
+            "link",
+            ["--zip"],
+            marks=pytest.mark.skipif(os.name == "nt", reason="Windows renames"),
+        ),
+    ],
+)
+def test_a_disk_that_cant_publish_is_refused_before_starting(
+    runner, server, tmp_path, monkeypatch, operation, flags
+):
+    def unsupported(*_args):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    if operation == "rename":
+        monkeypatch.setattr(workspace_export, "_rename_new", unsupported)
+    else:
+        monkeypatch.setattr(os, "link", unsupported)
+    result = _run(runner, "pkg", "--yes", *flags)
+
+    assert result.exit_code == 2, result.output
+    assert "Operation not supported" in result.stderr
+    assert server.starts == []
+    assert not (tmp_path / f"pkg{PARTIAL_SUFFIX}").exists()
+
+
+def test_a_start_that_cant_be_recorded_names_the_export(runner, server, monkeypatch):
+    def full(*_args):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(workspace_export, "_save", full)
+    result = _run(runner, "pkg", "--yes")
+
+    assert result.exit_code == 1, result.output
+    assert len(server.starts) == 1
+    assert "No space left on device" in result.stderr
+    assert ID in result.stderr
+
+
 def test_json_needs_yes(runner, server):
     result = _run(runner, "pkg", "--json")
 
@@ -749,8 +791,9 @@ def _after_partial_operation(patch, method, action):
 
         def publish_once(source, destination):
             publish(source, destination)
-            patch.setattr(workspace_export, "_rename_new", publish)
-            action(destination)
+            if destination.name == f"pkg{PARTIAL_SUFFIX}":
+                patch.setattr(workspace_export, "_rename_new", publish)
+                action(destination)
 
         patch.setattr(workspace_export, "_rename_new", publish_once)
         return
@@ -1493,9 +1536,10 @@ def test_concurrent_partial_creation_wins_the_claim(
     publish = workspace_export._rename_new
 
     def create_first(source, destination):
-        destination.mkdir()
-        for name, contents in replacement.items():
-            (destination / name).write_bytes(contents)
+        if destination.name == partial.name:
+            destination.mkdir()
+            for name, contents in replacement.items():
+                (destination / name).write_bytes(contents)
         publish(source, destination)
 
     monkeypatch.setattr(workspace_export, "_rename_new", create_first)

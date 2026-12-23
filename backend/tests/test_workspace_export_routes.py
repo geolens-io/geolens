@@ -744,6 +744,29 @@ async def test_download_rechecks_the_caller_after_a_lock_wait(
         await _assert_not_downloaded(test_db_session, export_id)
 
 
+async def test_download_rechecks_the_caller_after_the_policy_answers(
+    exports, client, admin_auth_header, queue, test_db_session, world, monkeypatch
+):
+    _, made = world
+    headers, user_id = await create_user(client, admin_auth_header, "admin")
+    caller = uuid.UUID(user_id)
+    state = await _ready(exports, headers, queue, test_db_session, caller, made)
+    export_id = uuid.UUID(state["id"])
+
+    class _DemotedMeanwhile:
+        async def review(self, db, request):
+            await test_db_session.execute(
+                delete(UserRole).where(UserRole.user_id == caller)
+            )
+            await test_db_session.commit()
+
+    monkeypatch.setitem(_extensions, "workspace_transfer_policy", _DemotedMeanwhile())
+    answer = await _file(exports, headers, export_id, 0, Range="bytes=0-0")
+
+    assert answer.status_code == 403
+    await _assert_not_downloaded(test_db_session, export_id)
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_starting_an_export_rechecks_the_caller_after_waiting(
     exports,

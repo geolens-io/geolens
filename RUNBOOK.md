@@ -3786,6 +3786,8 @@ snapshot. Large exports can delay vacuum cleanup. Leave room in
 server storage for all generated JSON, Parquet and tileset archives.
 The estimate uses catalog sizes and can miss originals. On the client,
 allow space for the full download plus a second copy if using `--zip`.
+The CLI refuses an output folder that can't publish the package safely,
+such as one on an exFAT disk, before it starts the export.
 
 The manifest (`workspace.json`) lists up to 200,000 files. The manifest and
 `report.json` can each reach 64 MiB. Each JSON file under `objects/` can
