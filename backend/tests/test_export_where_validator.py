@@ -16,7 +16,11 @@ import os
 
 import pytest
 
-from app.processing.export.where_validator import canonical_where, validate_where_ast
+from app.processing.export.where_validator import (
+    RequestFilter,
+    canonical_where,
+    validate_where_ast,
+)
 from app.processing.export.service import validate_where_clause
 
 
@@ -487,6 +491,79 @@ def test_a_render_that_does_not_reproduce_itself_is_refused(monkeypatch):
     )
     with pytest.raises(ValueError, match="Disallowed expression"):
         canonical_where("pop > 1")
+
+
+@pytest.fixture
+def parsed(monkeypatch):
+    """The text of every filter parsed against columns, self-checks left out."""
+    from app.processing.export import where_validator
+
+    real, texts = where_validator.render_filter, []
+
+    def _render(where, columns=None):
+        if columns is not None:
+            texts.append(where)
+        return real(where, columns)
+
+    monkeypatch.setattr(where_validator, "render_filter", _render)
+    return texts
+
+
+def test_a_request_filter_is_parsed_once_for_each_set_of_names(parsed):
+    where = RequestFilter("pop > 1")
+    rendered = canonical_where(where, ["pop", "name"])
+    assert rendered == '("pop" > 1)'
+    assert canonical_where(where, ["name", "pop"]) == rendered
+    assert canonical_where(rendered, ["pop", "name"]) == rendered
+    assert parsed == ["pop > 1"]
+    assert canonical_where(where) == rendered
+    for checked in (where, rendered):
+        for columns in (["name"], [], ["Pop"], ["Pop", "name"]):
+            with pytest.raises(ValueError, match="^Unknown column: pop$"):
+                canonical_where(checked, columns)
+
+
+def test_wrapping_a_filter_does_not_check_it():
+    for where in ("nope > 1", "pop > 1; SELECT 1", "pg_sleep(1) IS NULL", ""):
+        with pytest.raises(ValueError):
+            canonical_where(RequestFilter(where), ["pop"])
+
+
+def test_a_render_that_fails_its_check_is_refused_on_every_call(monkeypatch):
+    from app.processing.export import where_validator
+
+    def refuse(_rendered):
+        raise ValueError("render refused")
+
+    monkeypatch.setattr(where_validator, "_check_render", refuse)
+    where = RequestFilter("pop > 1")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^render refused$"):
+            canonical_where(where, ["pop"])
+
+
+@pytest.mark.parametrize(
+    "derive",
+    [
+        str,
+        RequestFilter,
+        lambda checked: checked + "",
+        lambda checked: checked[:],
+        lambda checked: checked.strip(),
+        lambda checked: checked.replace("x", "y"),
+        lambda checked: checked * 1,
+        lambda checked: "".join([checked]),
+        lambda checked: f"{checked}",
+        lambda checked: "%s" % checked,
+        lambda checked: checked.encode().decode(),
+    ],
+)
+def test_a_string_made_from_a_checked_filter_is_checked_again(parsed, derive):
+    checked = canonical_where("pop > 1", ["pop"])
+    copy = derive(checked)
+    assert copy == checked
+    assert canonical_where(copy, ["pop"]) == checked
+    assert parsed == ["pop > 1", '("pop" > 1)']
 
 
 def test_unquoted_non_ascii_column_names_are_accepted():
