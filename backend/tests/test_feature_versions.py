@@ -163,6 +163,138 @@ async def test_versions_require_an_editable_read(
     ] is None
 
 
+_JOIN_VIEW = "VIEW {name} AS SELECT b.* FROM {base} b JOIN (SELECT 1) one ON true"
+_MATERIALIZED_VIEW = "MATERIALIZED VIEW {name} AS SELECT * FROM {base}"
+_PLAIN_VIEW = "VIEW {name} AS SELECT * FROM {base}"
+
+
+async def _put_a_relation_over(session, dataset, relation: str, trigger: str = ""):
+    """Rename the layer's table and give the dataset ``relation`` instead."""
+    name = f"data.{dataset.table_name}"
+    base = f"{name}_base"
+    await session.execute(
+        text(f"ALTER TABLE {name} RENAME TO {dataset.table_name}_base")
+    )
+    await session.execute(text("CREATE " + relation.format(name=name, base=base)))
+    if trigger:
+        await session.execute(
+            text(
+                f"CREATE FUNCTION {base}_edit() RETURNS trigger LANGUAGE plpgsql "
+                "AS 'BEGIN RETURN OLD; END'"
+            )
+        )
+        await session.execute(
+            text(
+                f"CREATE TRIGGER edit INSTEAD OF {trigger} ON {name} "
+                f"FOR EACH ROW EXECUTE FUNCTION {base}_edit()"
+            )
+        )
+    await session.commit()
+    return base
+
+
+async def _put_the_table_back(session, dataset, base: str) -> None:
+    kind = await session.scalar(
+        text("SELECT relkind::text FROM pg_class WHERE oid = to_regclass(:name)"),
+        {"name": f"data.{dataset.table_name}"},
+    )
+    drop = "MATERIALIZED VIEW" if kind == "m" else "VIEW"
+    await session.execute(text(f"DROP {drop} data.{dataset.table_name}"))
+    await session.execute(text(f"DROP FUNCTION IF EXISTS {base}_edit()"))
+    await session.execute(text(f"ALTER TABLE {base} RENAME TO {dataset.table_name}"))
+    await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("relation", "trigger", "versioned"),
+    [
+        (_JOIN_VIEW, "", False),
+        (_MATERIALIZED_VIEW, "", False),
+        (_PLAIN_VIEW, "", True),
+        (_JOIN_VIEW, "UPDATE", True),
+        (_JOIN_VIEW, "DELETE", True),
+        (_JOIN_VIEW, "INSERT", False),
+    ],
+)
+async def test_only_an_editable_relation_has_versions(
+    client, admin_auth_header, test_db_session, layer, relation, trigger, versioned
+):
+    dataset, gids = layer
+    base = await _put_a_relation_over(test_db_session, dataset, relation, trigger)
+    try:
+        page = await client.get(
+            f"/datasets/{dataset.id}/rows/",
+            headers=admin_auth_header,
+            params={"with_feature_versions": True},
+        )
+        assert page.status_code == 200, page.text
+        assert len(page.json()["rows"]) == len(gids)
+        one = await _read(client, admin_auth_header, dataset, gids[0])
+        if versioned:
+            assert all(page.json()["feature_versions"])
+            assert one["feature_version"]
+        else:
+            assert page.json()["feature_versions"] is None
+            assert one["feature_version"] is None
+    finally:
+        await _put_the_table_back(test_db_session, dataset, base)
+
+
+@pytest.mark.parametrize("relation", [_JOIN_VIEW, _MATERIALIZED_VIEW])
+@pytest.mark.parametrize("version", [None, "from-an-earlier-table"])
+@pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])
+async def test_an_edit_through_a_read_only_view_is_refused_clearly(
+    client, admin_auth_header, test_db_session, layer, relation, version, method
+):
+    dataset, gids = layer
+    base = await _put_a_relation_over(test_db_session, dataset, relation)
+    try:
+        response = await client.request(
+            method,
+            f"/datasets/{dataset.id}/features/{gids[0]}",
+            headers=admin_auth_header,
+            params={"expected_feature_version": version} if version else {},
+            json=None
+            if method == "DELETE"
+            else {"geometry": POINTS[3], "properties": {"name": "changed"}},
+        )
+        if version and response.status_code == 409:
+            _changed(response)
+        else:
+            assert response.status_code == 400, response.text
+            assert "doesn't accept this edit" in response.text
+        kept = await _read(client, admin_auth_header, dataset, gids[0])
+        assert kept["properties"]["name"] == "0"
+    finally:
+        await _put_the_table_back(test_db_session, dataset, base)
+
+
+async def test_a_computed_column_of_a_view_is_refused_clearly(
+    client, admin_auth_header, test_db_session, layer
+):
+    dataset, gids = layer
+    base = await _put_a_relation_over(
+        test_db_session,
+        dataset,
+        "VIEW {name} AS SELECT gid, upper(name) AS name, geom, geom_4326 FROM {base}",
+    )
+    try:
+        version = (await _read(client, admin_auth_header, dataset, gids[0]))[
+            "feature_version"
+        ]
+        assert version
+        response = await client.patch(
+            f"/datasets/{dataset.id}/features/{gids[0]}",
+            headers=admin_auth_header,
+            params={"expected_feature_version": version},
+            json={"properties": {"name": "changed"}},
+        )
+        assert response.status_code == 400, response.text
+        assert "doesn't accept this edit" in response.text
+    finally:
+        await _put_the_table_back(test_db_session, dataset, base)
+
+
 async def test_a_role_with_column_grants_alone_reads_no_version(test_db_session, layer):
     dataset, gids = layer
     session = test_db_session

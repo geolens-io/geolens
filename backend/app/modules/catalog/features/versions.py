@@ -16,9 +16,15 @@ from app.modules.catalog.authorization import (
     get_user_roles,
     require_dataset_editing_enabled,
 )
-from app.modules.catalog.features.idempotency import row_version_expression
+from app.modules.catalog.features.idempotency import (
+    current_table_oid,
+    row_version_expression,
+)
 from app.platform.extensions import get_catalog_port, get_permission_extension
 from app.platform.request_credential import api_key_credential
+
+# The bits pg_relation_is_updatable sets for these commands.
+_UPDATE, _DELETE = 1 << 2, 1 << 4
 
 
 def feature_version(
@@ -42,6 +48,19 @@ async def current_feature_version(
     return versions[0]
 
 
+async def _accepts_edits(db: AsyncSession, table_name: str) -> bool:
+    """Whether PostgreSQL can update or delete a row through the relation.
+
+    Triggers count, since an ``INSTEAD OF`` trigger can make a join view
+    editable. A missing answer counts as editable, so no version is lost.
+    """
+    events = await db.scalar(
+        text("SELECT pg_relation_is_updatable(CAST(:oid AS oid), true)"),
+        {"oid": await current_table_oid(db, table_name)},
+    )
+    return events is None or bool(events & (_UPDATE | _DELETE))
+
+
 async def may_read_feature_versions(
     db: AsyncSession, dataset, user: Identity, roles: set[str] | None = None
 ) -> bool:
@@ -61,13 +80,15 @@ async def may_read_feature_versions(
         if exc.status_code != 403:
             raise
         return False
-    return await get_permission_extension().check_permission(
+    if not await get_permission_extension().check_permission(
         db,
         user,
         "edit_metadata",
         user_roles=roles,
         permission_matrix=await get_effective_permissions(db),
-    )
+    ):
+        return False
+    return await _accepts_edits(db, dataset.table_name)
 
 
 async def read_feature_versions(
