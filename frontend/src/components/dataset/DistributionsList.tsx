@@ -424,7 +424,12 @@ function DuckDbHint({
         </span>
         <CopyButton value={snippet} />
       </div>
-      <pre className="overflow-x-auto text-2xs leading-5 text-foreground">
+      <pre
+        className="overflow-x-auto rounded-sm text-2xs leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        role="region"
+        aria-label={t('export.duckdbHint', { defaultValue: 'Query with DuckDB' })}
+        tabIndex={0} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable when it overflows
+      >
         <code>{snippet}</code>
       </pre>
     </div>

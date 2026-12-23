@@ -33,3 +33,13 @@ it('names each remove button after its dataset', () => {
   expect(screen.getByRole('button', { name: 'Remove Parcels from collection' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Remove Roads from collection' })).toBeInTheDocument();
 });
+
+it('groups the digits of a feature count for the locale', () => {
+  vi.mocked(useCollectionDatasets).mockReturnValue({
+    data: { datasets: [{ id: 'd1', title: 'Parcels', geometry_type: null, feature_count: 22314 }], total: 1 },
+    isLoading: false,
+    error: null,
+  } as unknown as ReturnType<typeof useCollectionDatasets>);
+  render(<CollectionDatasetList collectionId="col-1" />);
+  expect(screen.getByText('22,314 features')).toBeInTheDocument();
+});

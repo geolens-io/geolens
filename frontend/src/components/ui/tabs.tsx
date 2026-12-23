@@ -2,6 +2,7 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Tabs as TabsPrimitive } from "radix-ui"
 
+import { useScrollFade } from "@/hooks/use-scroll-fade"
 import { cn } from "@/lib/utils"
 
 function Tabs({
@@ -45,11 +46,17 @@ function TabsList({
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants> & {
-    /** Classes for the scroll wrapper; sticky positioning must live here, since
-     *  the wrapper's overflow would otherwise be the list's scroll container. */
+    /** Classes for the wrapper around the scroll strip; sticky positioning must
+     *  live here, since the strip's overflow would otherwise contain it. */
     wrapperClassName?: string
   }) {
-  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const scrollRef = React.useRef<HTMLDivElement | null>(null)
+  const [strip, setStrip] = React.useState<HTMLDivElement | null>(null)
+  const attachStrip = React.useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el
+    setStrip(el)
+  }, [])
+  const fade = useScrollFade(strip, React.Children.toArray(props.children).length)
 
   // Scroll only the strip, so opening on a late tab never moves the page.
   React.useLayoutEffect(() => {
@@ -61,17 +68,15 @@ function TabsList({
   }, [])
 
   return (
-    <div ref={scrollRef} data-slot="tabs-list-scroll" className={cn("relative overflow-x-auto", wrapperClassName)}>
-      <TabsPrimitive.List
-        data-slot="tabs-list"
-        data-variant={variant}
-        className={cn(tabsListVariants({ variant }), className)}
-        {...props}
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 end-0 w-6 bg-gradient-to-l from-muted to-transparent group-data-[variant=line]/tabs-list:hidden"
-      />
+    <div className={wrapperClassName}>
+      <div ref={attachStrip} data-slot="tabs-list-scroll" className={cn("relative overflow-x-auto", fade)}>
+        <TabsPrimitive.List
+          data-slot="tabs-list"
+          data-variant={variant}
+          className={cn(tabsListVariants({ variant }), className)}
+          {...props}
+        />
+      </div>
     </div>
   )
 }

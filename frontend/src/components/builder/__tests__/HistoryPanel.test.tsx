@@ -118,6 +118,7 @@ describe('HistoryPanel', () => {
 
     render(<HistoryPanel mapId="map-1" />);
 
+    expect(screen.getByRole('region', { name: 'Map edit history' })).toHaveAttribute('tabindex', '0');
     expect(screen.getByText('Changed ramp to OrRd')).toBeInTheDocument();
     expect(screen.getByText('Renamed map')).toBeInTheDocument();
     expect(screen.getByText('5 minutes ago')).toHaveAttribute('datetime', '2026-05-06T11:55:00Z');

@@ -132,7 +132,7 @@ export function StoryFrameHostsField({ settings, hosts, onChange, onReset, envOn
             </p>
           )}
         </div>
-        <Button type="submit" variant="outline" className="mt-6" disabled={envOnly || full || host === null || error !== null}>
+        <Button type="submit" variant="outline" className="mt-4.5" disabled={envOnly || full || host === null || error !== null}>
           {t('settings.storyFrames.add')}
         </Button>
       </form>

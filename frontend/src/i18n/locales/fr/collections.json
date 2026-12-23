@@ -72,8 +72,9 @@
     "emptyDescription": "Les jeux de données ajoutés à cette collection apparaîtront ici.",
     "filterPlaceholder": "Filtrer les jeux de données par nom...",
     "noMatch": "Aucun jeu de données ne correspond à \"{{filter}}\"",
-    "featureCount_one": "{{count}} entité",
-    "featureCount_other": "{{count}} entités",
+    "featureCount_one": "{{count, number}} entité",
+    "featureCount_many": "{{count, number}} d'entités",
+    "featureCount_other": "{{count, number}} entités",
     "removeNamed": "Retirer {{name}} de la collection"
   },
   "membership": {

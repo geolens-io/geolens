@@ -618,6 +618,10 @@ restart and what to do when an upgrade fails partway.
 - Paging with the keyboard keeps focus when Previous or Next becomes disabled.
 - When part of a shared map or the map builder fails to download, the page
   offers a reload instead of staying incomplete.
+- The map builder no longer scrolls into blank space when a map has a dashboard.
+  Tab strips fade only where more tabs are hidden, the API key list keeps a
+  stable order with active keys first, and a missing dataset's page says why it
+  may not open. Map history and the DuckDB snippet scroll with the keyboard.
 
 ### Security
 

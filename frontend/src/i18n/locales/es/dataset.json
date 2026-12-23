@@ -9,6 +9,7 @@
     "loading": "Cargando conjunto de datos...",
     "errorTitle": "Conjunto de datos no encontrado",
     "errorMessage": "No se pudo cargar el conjunto de datos solicitado.",
+    "notFoundMessage": "Es posible que se haya eliminado o que no tenga acceso a él.",
     "backToSearch": "Volver a la búsqueda",
     "mapPreview": "Vista previa del mapa",
     "export": "Exportar",

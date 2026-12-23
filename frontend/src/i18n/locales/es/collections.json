@@ -72,8 +72,9 @@
     "emptyDescription": "Los conjuntos de datos agregados a esta colección aparecerán aquí.",
     "filterPlaceholder": "Filtrar conjuntos de datos por nombre...",
     "noMatch": "Ningún conjunto de datos coincide con \"{{filter}}\"",
-    "featureCount_one": "{{count}} entidad",
-    "featureCount_other": "{{count}} entidades",
+    "featureCount_one": "{{count, number}} entidad",
+    "featureCount_many": "{{count, number}} de entidades",
+    "featureCount_other": "{{count, number}} entidades",
     "removeNamed": "Eliminar {{name}} de la colección"
   },
   "membership": {

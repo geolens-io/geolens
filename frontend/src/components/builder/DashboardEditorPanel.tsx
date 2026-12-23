@@ -440,7 +440,7 @@ export function DashboardEditorPanel({
   const full = draft.widgets.length >= MAX_DASHBOARD_WIDGETS;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
+    <div className="relative flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
       <SelectField
         id={positionId}
         label={t('editor.panelPosition')}

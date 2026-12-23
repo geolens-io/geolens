@@ -434,6 +434,10 @@ describe('UnifiedStackPanel — folder group rendering', () => {
     // Child layer visible inside container
     expect(screen.getByText('Child Layer')).toBeInTheDocument();
 
+    // Rows aren't list items, so the container can't be a list.
+    expect(container).toHaveAttribute('role', 'group');
+    expect(container).toHaveAccessibleName(groupLayer.display_name ?? groupLayer.dataset_name);
+
     // Indent + dashed border
     expect(container).toHaveClass('ms-7', 'ps-3', 'border-s', 'border-dashed');
   });

@@ -78,8 +78,9 @@
     "emptyDescription": "Datasets added to this collection will appear here.",
     "filterPlaceholder": "Filter datasets by name...",
     "noMatch": "No datasets match \"{{filter}}\"",
-    "featureCount_one": "{{count}} feature",
-    "featureCount_other": "{{count}} features",
+    "featureCount_one": "{{count, number}} feature",
+    "featureCount_many": "{{count, number}} features",
+    "featureCount_other": "{{count, number}} features",
     "removeNamed": "Remove {{name}} from collection"
   },
   "membership": {

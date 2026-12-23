@@ -324,7 +324,7 @@ function StoryEditor({ initial }: { initial: StoryDraftResponse }) {
         {/* inert while the draft is replaced, or saved before leaving: edits made then would be lost. */}
         <div
           inert={replacing || editor.leaving}
-          className="min-h-0 flex-1 space-y-6 overflow-y-auto border-e bg-background p-4 md:w-[28rem] md:flex-none lg:w-[32rem]"
+          className="relative min-h-0 flex-1 space-y-6 overflow-y-auto border-e bg-background p-4 md:w-[28rem] md:flex-none lg:w-[32rem]"
         >
           <ChapterList
             chapters={chapters}

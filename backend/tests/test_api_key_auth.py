@@ -8,11 +8,13 @@ Verifies that:
 """
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from httpx import AsyncClient
 
 from app.core.config import settings
+from app.modules.auth.models import ApiKey
 from tests.conftest import _create_test_user, get_auth_header
 
 ADMIN_USER = settings.geolens_admin_username
@@ -240,6 +242,45 @@ async def test_self_service_list_api_keys(client: AsyncClient):
     assert "items" in data
     assert "total" in data
     assert isinstance(data["items"], list)
+
+
+@pytest.mark.anyio
+async def test_self_service_list_orders_active_then_newest(
+    client: AsyncClient, test_db_session
+):
+    """Active keys come first, newest first, with the id breaking ties across pages."""
+    admin_headers = await get_auth_header(client, ADMIN_USER, ADMIN_PASS)
+    headers, user_id = await _create_test_user(client, admin_headers, "viewer")
+    newer = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    older = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    low, high = sorted((uuid.uuid4(), uuid.uuid4()))
+    revoked, oldest = uuid.uuid4(), uuid.uuid4()
+    for key_id, active, created_at in (
+        (revoked, False, newer),
+        (oldest, True, older),
+        (low, True, newer),
+        (high, True, newer),
+    ):
+        test_db_session.add(
+            ApiKey(
+                id=key_id,
+                user_id=uuid.UUID(str(user_id)),
+                key_hash=uuid.uuid4().hex,
+                name="Ordered",
+                is_active=active,
+                key_epoch=0,
+                created_at=created_at,
+            )
+        )
+    await test_db_session.commit()
+
+    listed = []
+    for skip in (0, 2):
+        page = await client.get(
+            "/auth/api-keys/", params={"skip": skip, "limit": 2}, headers=headers
+        )
+        listed += [item["id"] for item in page.json()["items"]]
+    assert listed == [str(key) for key in (high, low, oldest, revoked)]
 
 
 @pytest.mark.anyio

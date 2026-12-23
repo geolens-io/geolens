@@ -9,6 +9,7 @@
     "loading": "Datensatz wird geladen...",
     "errorTitle": "Datensatz nicht gefunden",
     "errorMessage": "Der angeforderte Datensatz konnte nicht geladen werden.",
+    "notFoundMessage": "Möglicherweise wurde er gelöscht oder Sie haben keinen Zugriff darauf.",
     "backToSearch": "Zurück zur Suche",
     "mapPreview": "Kartenvorschau",
     "export": "Exportieren",

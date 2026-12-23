@@ -416,10 +416,17 @@ export function DatasetPage() {
     return <DatasetDetailSkeleton isTable={cached?.record_type === 'table'} />;
   }
 
+  const transient = error instanceof ApiError
+    && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+  const keepTableDraft = transient && hasTableDraft && canEdit && dataset?.id === id;
+  const errorReplacesPage = !dataset || (error != null && !keepTableDraft);
   const errorState = error || !dataset ? (
     <ErrorState
+      titleLevel={errorReplacesPage ? 1 : 2}
       title={notFound ? t('page.errorTitle') : t('common:errors.loadFailed')}
-      message={error instanceof Error ? error.message : t('page.errorMessage')}
+      message={
+        notFound ? t('page.notFoundMessage') : error instanceof Error ? error.message : t('page.errorMessage')
+      }
       onRetry={notFound ? undefined : () => refetch()}
       action={
         <Button variant="outline" size="sm" asChild>
@@ -431,10 +438,7 @@ export function DatasetPage() {
       }
     />
   ) : null;
-  const transient = error instanceof ApiError
-    && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
-  const keepTableDraft = transient && hasTableDraft && canEdit && dataset?.id === id;
-  if (!dataset || (error && !keepTableDraft)) {
+  if (errorReplacesPage) {
     return <PageShell>{errorState}</PageShell>;
   }
 

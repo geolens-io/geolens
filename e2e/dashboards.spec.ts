@@ -217,6 +217,29 @@ test.describe('Dashboard widgets and layouts', () => {
     expect((await saved).status()).toBe(200);
   }
 
+  test('the builder page does not scroll with a dashboard open', async ({ page, request }) => {
+    const { mapId } = await publicMapWithShareLink(request, datasetId);
+    try {
+      const widgets = ['Bar chart', 'Histogram', 'Category selector', 'Table'];
+      await openDashboardEditor(page, mapId, widgets);
+      await save(page, mapId);
+      await page.reload();
+      await waitForBuilder(page);
+      const previews = page.getByRole('region', { name: 'Preview' });
+      await expect(previews).toHaveCount(widgets.length, { timeout: 15_000 });
+      // The table's hidden caption sits below the fold of the panel, which scrolls on its own.
+      await expect(previews.last().locator('caption')).toBeAttached({ timeout: 15_000 });
+      await expect(previews.last()).not.toBeInViewport();
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      );
+      expect(overflow).toBe(0);
+    } finally {
+      await deleteMap(request, mapId);
+    }
+  });
+
   test('a reader sees a table and a feature list, and picking a feature moves the map', async ({
     page,
     browser,

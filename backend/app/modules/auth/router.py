@@ -1326,7 +1326,13 @@ async def list_my_api_keys(
     total = (
         await db.execute(select(func.count()).select_from(base_stmt.subquery()))
     ).scalar_one()
-    result = await db.execute(base_stmt.offset(skip).limit(limit))
+    result = await db.execute(
+        base_stmt.order_by(
+            ApiKey.is_active.desc(), ApiKey.created_at.desc(), ApiKey.id.desc()
+        )
+        .offset(skip)
+        .limit(limit)
+    )
     keys = result.scalars().all()
     return ApiKeyListResponse(
         items=[

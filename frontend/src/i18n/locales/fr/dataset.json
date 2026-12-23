@@ -9,6 +9,7 @@
     "loading": "Chargement du jeu de données...",
     "errorTitle": "Jeu de données introuvable",
     "errorMessage": "Le jeu de données demandé n'a pas pu être chargé.",
+    "notFoundMessage": "Il a peut-être été supprimé, ou vous n'y avez peut-être pas accès.",
     "backToSearch": "Retour à la recherche",
     "mapPreview": "Aperçu de la carte",
     "export": "Exporter",

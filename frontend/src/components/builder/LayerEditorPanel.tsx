@@ -431,7 +431,7 @@ export const LayerEditorPanel = memo(function LayerEditorPanel({
       <div
         ref={bodyRef}
         data-testid="layer-editor-body"
-        className="flex-1 overflow-y-auto"
+        className="relative flex-1 overflow-y-auto"
       >
         {isDefaultScene && isTable && (
           <p className="p-4 text-sm text-muted-foreground">{t('layerEditor.tableLayer')}</p>

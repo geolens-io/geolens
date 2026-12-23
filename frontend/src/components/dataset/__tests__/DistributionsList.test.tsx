@@ -331,6 +331,7 @@ describe('DistributionsList', () => {
       render(<DistributionsList recordId="record-1" datasetTitle={datasetTitle} />);
 
       expect(screen.getByText(expected)).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Query with DuckDB' })).toHaveAttribute('tabindex', '0');
     });
   });
 
