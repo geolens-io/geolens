@@ -820,6 +820,20 @@ async def test_a_failed_archive_keeps_the_pending_mark_and_the_upload(
         await _drop(test_db_session, job_id, record_id)
 
 
+async def _settle_leftovers() -> None:
+    """Take the owed follow-ups and archive flags off every job earlier tests left, so only the caller's jobs fill a small sweep batch."""
+    async with db_module.async_session() as session:
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET user_metadata = user_metadata - "
+                "ARRAY['publish_followups', 'publish_obligations', "
+                "'archive_failed', 'archive_pending'] "
+                "WHERE jsonb_typeof(user_metadata) = 'object'"
+            )
+        )
+        await session.commit()
+
+
 async def _make_due(job_id) -> None:
     """Bring the job's next follow-up attempt forward to a minute ago."""
     async with db_module.async_session() as session:

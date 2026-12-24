@@ -25,7 +25,11 @@ from app.processing.ingest.publish_followups import (
     run_owed_publish_followups,
 )
 from tests.factories import create_dataset, get_user_id
-from tests.test_publish_followups import _make_due, _stored_metadata
+from tests.test_publish_followups import (
+    _make_due,
+    _settle_leftovers,
+    _stored_metadata,
+)
 from tests.test_publish_followups import followups as followups
 from tests.test_raster_replace_1221 import _storage_calls
 from tests.test_raster_replace_1221 import raster_storage as raster_storage
@@ -645,6 +649,7 @@ async def test_a_job_the_store_cannot_decide_leaves_room_for_the_others(
     """Even with one job a batch and the undecidable job first by id, the other is reached."""
     import app.processing.ingest.publish_followups as publish_followups
 
+    await _settle_leftovers()
     (stuck_id, stuck_dataset, stuck_record), (ready_id, _, ready_record) = sorted(
         [await _flagged_job(test_db_session), await _flagged_job(test_db_session)]
     )
@@ -902,6 +907,7 @@ async def test_flagged_jobs_are_owed_again_only_with_the_room_owed_followups_lea
     import app.processing.ingest.publish_followups as publish_followups
 
     monkeypatch.setattr(publish_followups, "_SWEEP_BATCH", 3)
+    await _settle_leftovers()
     notices = await _owed_notices(test_db_session, owed)
     flagged = [await _flagged_job(test_db_session) for _ in range(2)]
     try:

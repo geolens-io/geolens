@@ -147,7 +147,8 @@ async def test_an_upload_gone_for_a_day_can_be_released(
         assert metadata[ARCHIVE_REVIEW_METADATA_KEY] == "original_missing"
         assert PUBLISH_FOLLOWUPS_FIELD not in metadata
         assert await _held(lost.job)
-        assert [e["reason"] for e in _review_logs(logs)] == ["original_missing"]
+        reviewed = [e for e in _review_logs(logs) if e["job_id"] == str(lost.job)]
+        assert [e["reason"] for e in reviewed] == ["original_missing"]
 
         retried = await client.post(_retry(lost.job), headers=admin_auth_header)
         body = retried.json()
