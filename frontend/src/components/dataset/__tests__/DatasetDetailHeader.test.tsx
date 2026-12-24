@@ -201,7 +201,8 @@ describe('DatasetDetailHeader', () => {
     );
 
     const leading = screen.getByTestId('leading');
-    const actionContainer = leading.parentElement!;
+    // Below @5xl the inner wrapper is `contents`, so this is the flex row.
+    const actionContainer = leading.parentElement!.parentElement!;
     expect(actionContainer).not.toHaveClass('flex-shrink-0');
     expect(actionContainer).toHaveClass('flex-wrap');
   });

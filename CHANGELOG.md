@@ -741,6 +741,9 @@ restart and what to do when an upgrade fails partway.
 - The note `geolens arcgis migrate` writes for an ArcGIS Dashboard now lists the
   pie chart, table and feature list widgets. It said lists had no equivalent in
   GeoLens.
+- On a dataset page, the facts under the map are now as wide as their content,
+  so longer ones wrap less, and "Show map preview" sits with the page's actions
+  instead of on a row of its own.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
 - Below 1280 px, the audit log shows a row's resource, with its link, under
