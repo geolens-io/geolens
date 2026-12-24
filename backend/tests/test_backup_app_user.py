@@ -155,7 +155,7 @@ def test_a_directory_the_app_user_cannot_use_stops_the_container(tmp_path: Path)
     assert result.returncode != 0
     assert "started" not in result.stdout
     (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
-    assert str(backups / "daily") in error
+    assert f"cannot create {backups / 'daily'}." in error
     assert "1001:1001" in error
 
 
@@ -169,4 +169,4 @@ def test_a_marker_the_app_user_cannot_update_stops_the_container(tmp_path: Path)
     assert result.returncode != 0
     assert "started" not in result.stdout
     (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
-    assert str(marker) in error
+    assert f"cannot write {marker}." in error

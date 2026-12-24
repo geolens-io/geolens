@@ -1730,11 +1730,13 @@ drop_root() {
     # A marker that no cycle can update would keep the healthcheck green.
     # shellcheck disable=SC2016 # expands in the inner shell
     if ! blocked="$("${as_app[@]}" bash -c '
-        mkdir -p "$2" "$3" || exit
+        for path in "$2" "$3"; do
+            mkdir -p "$path" || { echo "cannot create $path"; exit 1; }
+        done
         for path; do
-            [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ]; } || { echo "$path"; exit 1; }
-        done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}" 2>&1)"; then
-        log "ERROR: uid ${APP_UID} cannot write the backup files (${blocked}). Give them to ${owner} on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+            [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ]; } || { echo "cannot write $path"; exit 1; }
+        done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}")"; then
+        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
         exit 1
     fi
     export HOME="$APP_HOME"
