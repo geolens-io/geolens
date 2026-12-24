@@ -1341,16 +1341,18 @@ and run `docker compose restart backup`. On such an export, an earlier image or
 Compose file needs the previous owner back, set on the file server: the command
 below can't do it.
 
-If `backup_data` is a host directory, the host account with uid 1001 can read
-the dumps wherever it can reach that directory. They hold every row and the role
-password verifiers, so close a parent directory to that account.
+If `backup_data` is a host directory, the host account with uid 1001 can read,
+change or delete the backups and the success markers wherever it can reach that
+directory. The backups hold every row and the role password verifiers, so close
+a parent directory to that account.
 
 A private file that root created in `upload_staging`, for example through
 `docker compose exec api`, now fails the backup. Restart the API to give it to
 uid 1001.
 
-To go back to the Compose files of 1.38 or earlier, first stop the backup service
-and return its files to root. Set `project` to the Compose project name from
+To go back to the Compose files of 1.38 or earlier, under which backups can again
+fail on private files of the API and worker, first stop the backup service and
+return its files to root. Set `project` to the Compose project name from
 `docker volume ls`. If your Compose files mount another volume or a host
 directory on `/backups`, use that instead.
 

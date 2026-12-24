@@ -3639,6 +3639,11 @@ you ran the upgrade from `scripts/`.
 }
 ```
 
+After a rollback to 1.38 or earlier, backup storage that refuses `chown`, such as
+an NFS export with `root_squash`, needs
+[the previous owner back](UPGRADING.md#backups-run-without-root) before you start
+backups again.
+
 After an upgrade, [archive the record](#archive-the-rollback-record) now. After
 a rollback you have already done so. Then reopen access. If backups were
 enabled, check that the service has written a new dump, globals file and any
