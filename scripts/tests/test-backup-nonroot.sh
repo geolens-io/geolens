@@ -54,7 +54,7 @@ vol() {
 cleanup() {
     local container
     for FILE in "${FILES[@]}"; do
-        use
+        use || true
         vol <<'SH' || true
 aws configure set default.s3.addressing_style path
 aws --endpoint-url http://minio:9000 s3 rb --force "$BUCKET" >/dev/null
