@@ -747,6 +747,7 @@ async def sample_example_values(
         async with session.begin_nested():
             result = await session.execute(
                 text(
+                    # codeql[py/sql-injection] both names match SAFE_TABLE_NAME_RE; the column is quoted by quote_ident_for_text, the table by quote_table
                     f"SELECT DISTINCT {value} AS val "
                     f"FROM (SELECT {column} FROM {table_ref} "
                     f"WHERE {column} IS NOT NULL LIMIT 1000) sub LIMIT 10"
