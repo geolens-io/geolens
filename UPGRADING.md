@@ -103,7 +103,9 @@ An unreadable archive fails that check.
 If you moved every file to object storage, or deleted the last one, and an older
 staging archive is still kept, backups fail until you confirm it. Verify the new
 storage and its backups, then run
-`docker compose exec backup touch /backups/.allow-empty-staging`.
+`docker compose exec backup touch /backups/.allow-empty-staging`. If backups run
+as uid 1001 on an [NFS export](#backups-run-without-root) that refuses root, use
+`exec -u 1001`.
 
 ### Workspace exports
 
@@ -1344,9 +1346,15 @@ tries again, so once you fix the storage, `docker compose restart backup` is
 enough to drop root:
 
 - On an NFS export with `root_squash`, stop the backup service and give the files
-  listed above to `1001:1001` on the file server. An earlier image or Compose
-  file needs the previous owner back, set on the file server: the command below
-  can't do it.
+  listed above to `1001:1001` on the file server. Keep the export directory
+  itself at mode 0755, because the healthcheck still runs as root. At 0700,
+  backups succeed but the service turns `unhealthy`, and `scripts/upgrade.sh` can
+  report a failed upgrade. From then on, add `-u 1001` to the `docker compose exec
+  backup` commands that touch `/backups`. Commands that mount the volume with
+  `docker run` are refused too, so read or copy those files on the file server.
+  Everywhere else, use the commands as printed. An earlier image or Compose file
+  needs the previous owner back, set on the file server: the command below can't
+  do it.
 - An SMB share or an exFAT disk has no owners to change: every file gets the one
   its mount options name, or root. Stop the backup service and mount the storage
   with `uid=1001,gid=1001`, for example in `/etc/fstab`. If a Docker volume mounts

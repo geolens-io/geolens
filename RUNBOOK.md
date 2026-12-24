@@ -77,6 +77,13 @@ restart finds the storage fixed. If root can't write them either, it logs an
 See [Backups run without root](UPGRADING.md#backups-run-without-root) for the
 files it changes and what to do.
 
+**NFS exports that refuse root.** If you gave the files on a `root_squash` export
+to uid 1001, use `docker compose exec -u 1001 backup ...` for the commands in this
+runbook that touch `/backups`. Commands that mount the backup volume with
+`docker run` are refused, so read or copy those files on the file server. Keep the
+export directory itself at mode 0755, or the healthcheck fails. Everywhere else,
+use the commands as printed: uid 1001 can't write files that belong to root.
+
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
@@ -158,7 +165,9 @@ back. The restore script skips partial archives.
 First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
 storage and its backups before running
-`docker compose exec backup touch /backups/.allow-empty-staging`.
+`docker compose exec backup touch /backups/.allow-empty-staging`
+([with `-u 1001`](#automated-backups-are-on-by-default) on an NFS export that
+refuses root).
 This skips the history check until a verified archive contains other
 durable files. The volume marker and generated files for ready exports
 alone leave the acknowledgment in place. A missing file that the local
@@ -197,8 +206,9 @@ saying how many remain. The weekly tier and the offsite copy keep their newest
 dump at or before the marked one, since a weekday dump, or one taken while
 offsite upload was off, has no copy there. If you deleted most of the catalog
 on purpose, release the old dump by deleting the marker
-(`docker compose exec backup rm /backups/.last-good-dump`); the next cycle
-writes a new one. The guide's
+(`docker compose exec backup rm /backups/.last-good-dump`, or
+[with `-u 1001`](#automated-backups-are-on-by-default) on an NFS export that
+refuses root); the next cycle writes a new one. The guide's
 [Retention policy](https://docs.getgeolens.com/guides/admin/backups/#retention-policy)
 has the details.
 
@@ -1022,7 +1032,9 @@ Stop if any command fails. Before repeating step 0,
 [save the failed attempt](#retry-a-failed-archive-copy). Dump names start with
 `POSTGRES_DB`, so change the `geolens_` prefix below if yours differs. If the
 backup has no staging archive, check that you expected that, then
-[leave it out](#2-select-the-newest-valid-dump).
+[leave it out](#2-select-the-newest-valid-dump). If the volume is an
+[NFS export that refuses root](#automated-backups-are-on-by-default), copy the
+three files to `./restore` from the file server instead.
 
 ```bash
 # 0. Copy the complete backup set to the host.
@@ -2073,6 +2085,7 @@ marker with offsite upload off. If you meant to turn offsite upload off, delete
 the marker:
 
 ```bash
+# On an NFS export that refuses root: docker compose exec -u 1001 backup ...
 docker compose exec backup rm /backups/.last-offsite-success
 ```
 
@@ -2149,6 +2162,7 @@ To inspect artifacts from the host:
 
 ```bash
 # List current daily backups
+# (on an NFS export that refuses root: docker compose exec -u 1001 backup ...)
 docker compose exec backup ls -lh /backups/daily/
 
 # Or access via a temporary container
