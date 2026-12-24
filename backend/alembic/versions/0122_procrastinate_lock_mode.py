@@ -399,9 +399,10 @@ def upgrade() -> None:
         # function this replaces; a valid index on a repeated run means an
         # earlier run did both. A worker that opened its transaction before this
         # and sends its fetch only after the index swap can still run the old
-        # function, and has to restart if it then meets the column's lock.
-        # Closing that would mean waiting for every open transaction on the
-        # server.
+        # function. If it then meets the column's lock it exits, and stays down
+        # until it is upgraded, because its release refuses to start on this
+        # schema. Closing that would mean waiting for every open transaction on
+        # the server.
         _create_functions(_FETCH_JOB_INTERIM)
         usable = op.get_bind().scalar(
             sa.text("""
