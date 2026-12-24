@@ -154,10 +154,17 @@ export function DatasetChatPanel({
     if (!launcherVisible) return undefined;
     const root = document.documentElement;
     root.style.setProperty(FLOATING_DOCK_INSET_VAR, abovePendingBar ? LIFTED_DOCK_INSET : DOCK_INSET);
-    // The label's width differs by language.
-    const width = dockRef.current?.getBoundingClientRect().width ?? 0;
-    root.style.setProperty(FLOATING_DOCK_REACH_VAR, width > 0 ? `calc(${width}px + ${DOCK_END_GAP})` : DOCK_REACH);
+    const dock = dockRef.current;
+    // The label's width differs by language, and a phone hides the label.
+    const measure = () => {
+      const width = dock?.getBoundingClientRect().width ?? 0;
+      root.style.setProperty(FLOATING_DOCK_REACH_VAR, width > 0 ? `calc(${width}px + ${DOCK_END_GAP})` : DOCK_REACH);
+    };
+    measure();
+    const observer = dock && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (dock) observer?.observe(dock);
     return () => {
+      observer?.disconnect();
       root.style.removeProperty(FLOATING_DOCK_INSET_VAR);
       root.style.removeProperty(FLOATING_DOCK_REACH_VAR);
     };

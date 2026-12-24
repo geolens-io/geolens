@@ -76,7 +76,7 @@ describe('AdminSharedMapsPage sorting', () => {
   it('gives every column header a name, the disclosure column included', () => {
     renderPage();
 
-    for (const header of screen.getAllByRole('columnheader')) expect(header).not.toHaveTextContent(/^$/);
+    for (const header of screen.getAllByRole('columnheader')) expect(header).toHaveAccessibleName();
   });
 
   it('names the sortable header with its visible label plus the next action', () => {
