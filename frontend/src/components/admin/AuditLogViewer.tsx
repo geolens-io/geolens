@@ -558,6 +558,7 @@ export function AuditLogViewer() {
                       onSort={handleSort}
                     />
                     <SortableColumnHeader
+                      className="max-xl:hidden"
                       label={t('audit.table.resource')}
                       field="resource_type"
                       activeField={sortField}
@@ -566,9 +567,10 @@ export function AuditLogViewer() {
                     />
                     {/* Resource name and id are intentionally not sortable —
                         see SORTABLE_FIELDS. */}
-                    <TableHead>{t('audit.table.resourceName')}</TableHead>
-                    <TableHead>{t('audit.table.resourceId')}</TableHead>
+                    <TableHead className="max-xl:hidden">{t('audit.table.resourceName')}</TableHead>
+                    <TableHead className="max-xl:hidden">{t('audit.table.resourceId')}</TableHead>
                     <SortableColumnHeader
+                      className="max-xl:hidden"
                       label={t('audit.table.ipAddress')}
                       field="ip_address"
                       activeField={sortField}
@@ -629,11 +631,16 @@ export function AuditLogViewer() {
                           <Badge variant="outline" className="text-xs">
                             {log.action}
                           </Badge>
+                          {(log.resource_type || log.resource_name) && (
+                            <div className="mt-1 max-w-56 truncate text-xs text-muted-foreground xl:hidden">
+                              {[log.resource_type, log.resource_name].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="max-xl:hidden">
                           {log.resource_type ?? '-'}
                         </TableCell>
-                        <TableCell className="max-w-48 truncate">
+                        <TableCell className="max-w-48 truncate max-xl:hidden">
                           {log.resource_name && log.resource_type && log.resource_id
                             && RESOURCE_ROUTES[log.resource_type] ? (
                               <Link
@@ -650,19 +657,25 @@ export function AuditLogViewer() {
                             )}
                         </TableCell>
                         <TableCell
-                          className="font-mono text-xs"
+                          className="font-mono text-xs max-xl:hidden"
                           title={log.resource_id ?? undefined}
                         >
                           {log.resource_id
                             ? log.resource_id.slice(0, 8) + '...'
                             : '-'}
                         </TableCell>
-                        <TableCell>{log.ip_address ?? '-'}</TableCell>
+                        <TableCell className="max-xl:hidden">{log.ip_address ?? '-'}</TableCell>
                       </TableRow>
                       {expandedId === log.id && (
                         <TableRow>
                           <TableCell colSpan={8}>
                             <div className="rounded-md bg-muted/50 p-3">
+                              <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 whitespace-normal break-all text-xs xl:hidden">
+                                <dt className="text-muted-foreground">{t('audit.table.resourceId')}</dt>
+                                <dd className="font-mono">{log.resource_id ?? '-'}</dd>
+                                <dt className="text-muted-foreground">{t('audit.table.ipAddress')}</dt>
+                                <dd>{log.ip_address ?? '-'}</dd>
+                              </dl>
                               <p className="mb-1 text-xs font-medium text-muted-foreground">
                                 {t('audit.detailsDescription', { defaultValue: 'Expanded log details' })}
                               </p>

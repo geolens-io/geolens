@@ -668,6 +668,9 @@ restart and what to do when an upgrade fails partway.
   the keyboard.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
+- Below 1280 px, the audit log shows a row's resource under its action, and
+  the resource ID and IP address in the row's details, so no column is cut off
+  on a portrait tablet.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
