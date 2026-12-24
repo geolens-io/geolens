@@ -291,6 +291,20 @@ async def test_an_upload_read_before_storage_went_down_starts_the_day_over(
         await lost.drop(test_db_session)
 
 
+async def test_a_directory_where_the_upload_was_counts_as_gone(
+    test_db_session, raster_storage, followups, staging
+) -> None:
+    lost = await _Lost(raster_storage, staging, "local").owe(test_db_session)
+    try:
+        Path(lost.path).mkdir()
+        metadata = await lost.sweep_a_day_later()
+
+        assert metadata[ARCHIVE_REVIEW_METADATA_KEY] == "original_missing"
+        assert PUBLISH_FOLLOWUPS_FIELD not in metadata
+    finally:
+        await lost.drop(test_db_session)
+
+
 @pytest.mark.parametrize(
     "outage",
     ["upload", "archive", "bucket", "staging-directory-absent", "staging-unreadable"],

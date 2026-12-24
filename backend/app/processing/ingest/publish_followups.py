@@ -314,6 +314,14 @@ def staged_file_stat(path: Path) -> os.stat_result | None:
     return info if stat.S_ISREG(info.st_mode) else None
 
 
+def _upload_stat(path: Path) -> os.stat_result:
+    """The ``stat`` of the upload at ``path``; raises when no regular file is there, which ``_upload_missing`` also calls missing."""
+    info = staged_file_stat(path)
+    if info is None:
+        raise FileNotFoundError("There is no file at the staged upload's path.")
+    return info
+
+
 async def _note_archive_failure(
     job_uuid: uuid.UUID,
     attempt_id: str,
@@ -560,7 +568,7 @@ async def _archive_upload(
                 "The staged upload is outside the upload staging directory.",
             )
             return False, None
-        before = Path(local).stat()
+        before = _upload_stat(Path(local))
         size = before.st_size
         if noted:
             await _clear_unarchivable_note(job_uuid, attempt_id)

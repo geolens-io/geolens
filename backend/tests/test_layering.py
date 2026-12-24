@@ -1426,7 +1426,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # and rewriting an archive copied while its upload changed, with the writer
     # that lets two runners of one archive keep the copy each checked, and
     # telling an upload gone for a day from one its storage can't answer for.
-    "backend/app/processing/ingest/publish_followups.py": 1802,
+    "backend/app/processing/ingest/publish_followups.py": 1810,
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
