@@ -222,6 +222,10 @@ CMD ["sh", "-c", "exec uv run --no-dev python -m app.worker"]
 # order only governs that unqualified-build default — keep `backup` non-final.
 FROM postgres:18@sha256:3a82e1f56c8f0f5616a11103ac3d47e632c3938698946a7ad26da0df1334744a AS backup
 
+# The postgres base uses SIGINT for database shutdown. Here the entrypoint
+# is a shell scheduler, which can ignore SIGINT while waiting for sleep.
+STOPSIGNAL SIGTERM
+
 LABEL org.opencontainers.image.title="geolens-backup"
 LABEL org.opencontainers.image.description="Automated pg_dump backup service with S3 offload"
 LABEL org.opencontainers.image.licenses="Apache-2.0"

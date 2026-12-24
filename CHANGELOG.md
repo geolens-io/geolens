@@ -7,6 +7,11 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping an idle backup container no longer waits for Docker to force-kill
+  its scheduler; the backup image uses SIGTERM rather than PostgreSQL's SIGINT.
+
 ## [1.38.0] - 2026-12-23
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
