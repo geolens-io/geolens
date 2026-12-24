@@ -223,6 +223,7 @@ async def test_a_readable_entry_has_exactly_the_documented_fields(
         "can_retry",
         "accepted_by_job_id",
         "refresh_run",
+        "retention_paused",
     }
 
 
