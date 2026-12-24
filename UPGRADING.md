@@ -975,10 +975,11 @@ other exception.
 
 1.39 runs migration 0122, which changes the job queue tables. In a rolling
 upgrade from 1.38, let running imports finish or stop the 1.38 workers before it
-runs. A 1.38 worker that fetches a job at the wrong moment can exit. It can't
-start again on the newer schema, and an import still running on it after the
-shutdown timeout is lost. Replace the 1.38 workers promptly afterwards. If 0122
-stops on its lock timeout, run the same version again.
+runs. A 1.38 worker that fetches a job at the wrong moment can exit, and it
+can't start again on the newer schema. An import still running on a worker that
+exits or is stopped is lost if it outlasts the shutdown timeout. Replace the
+1.38 workers promptly afterwards. If 0122 stops on its lock timeout, run the
+same version again.
 
 ## PostgreSQL 18.7 in the bundled database
 
