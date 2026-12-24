@@ -108,9 +108,9 @@ A type is a `WidgetDefinition` (`contract.ts`) with:
   and for types it doesn't accept on write yet. Stories do it only for blocks
   the server can't parse, so register a block type here before the server
   parses it.
-- `checkWidgetWrite(submitted, surface)` is the server's write rule: a
-  submitted instance must parse, or the server answers 422. There's no
-  exception for stored instances.
+
+The server parses every instance a save submits, and answers 422 when one
+doesn't parse. There's no exception for stored instances.
 
 `defineWidget` wraps `loadRenderer` and `loadEditor` in `React.lazy` as the
 definition's `Renderer` and `Editor`. `WidgetView` renders a parsed instance
@@ -141,9 +141,9 @@ if a client skips these checks.
    for all five locales, and list them in `labelKey` and `i18nKeys`.
 4. Add an example config to `examples` in
    `__tests__/widget-contract.test.tsx`. That suite runs every registered type
-   through the contract: configs validate, an unknown type is refused on
-   write, an unreadable instance gets the notice, the fallback renders, and the
-   i18n keys exist in every locale.
+   through the contract: configs validate, an unknown type is refused,
+   an unreadable instance gets the notice, the fallback renders, and the i18n
+   keys exist in every locale.
 5. Add a test file for the widget's own behavior, like
    `__tests__/markdown.test.tsx`.
 
