@@ -1,11 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import { render as renderWithProviders } from '@/test/test-utils';
 import { supportedLngs } from '@/i18n/config';
-import { loadAllResources } from '@/i18n/resources';
+import { loadAllResources } from '@/test/i18n';
 import { WidgetView } from '../WidgetView';
 import type { WidgetSurface } from '../contract';
 import {
-  checkWidgetWrite,
   getWidgetDefinition,
   parseStoredWidget,
   widgetDefinitions,
@@ -101,7 +100,6 @@ describe.each(widgetDefinitions.map((definition) => [definition.type, definition
       for (const config of configs) {
         const instance = instanceFor(surface, { id, type, v: definition.v, config });
         expect(parseStoredWidget(instance, surface)).toMatchObject({ ok: true, instance });
-        expect(checkWidgetWrite(instance, surface)).toEqual({ ok: true });
       }
     });
 
@@ -114,16 +112,16 @@ describe.each(widgetDefinitions.map((definition) => [definition.type, definition
       }
     });
 
-    it('rejects an unknown type on write', () => {
+    it('rejects an unknown type and a newer version', () => {
       const unknown = instanceFor(surface, { id, type: `${type}-from-the-future`, v: 1, config: example.config });
-      expect(checkWidgetWrite(unknown, surface)).toEqual({ ok: false, reason: 'unknown_type' });
-      expect(checkWidgetWrite({ ...unknown, v: definition.v + 1, type }, surface)).toEqual({
+      expect(parseStoredWidget(unknown, surface)).toEqual({ ok: false, reason: 'unknown_type' });
+      expect(parseStoredWidget({ ...unknown, v: definition.v + 1, type }, surface)).toEqual({
         ok: false,
         reason: 'unsupported_version',
       });
     });
 
-    it('shows a notice for, and refuses on write, an instance it cannot parse', () => {
+    it('refuses an unknown type, a newer version and a broken config', () => {
       const unreadable = [
         { id, type: `${type}-from-the-future`, v: 1, config: { anything: [1, 2] } },
         { id, type, v: definition.v + 1, config: example.config },
@@ -131,7 +129,6 @@ describe.each(widgetDefinitions.map((definition) => [definition.type, definition
       ].map((raw) => instanceFor(surface, raw));
       for (const raw of unreadable) {
         expect(parseStoredWidget(raw, surface).ok).toBe(false);
-        expect(checkWidgetWrite(raw, surface).ok).toBe(false);
       }
     });
 
@@ -192,7 +189,7 @@ describe('widget registry', () => {
     const storyOnly = widgetDefinitions.find((d) => !d.surfaces.includes('dashboard'));
     expect(storyOnly).toBeDefined();
     const instance = { id, type: storyOnly!.type, v: storyOnly!.v, config: storyOnly!.defaultConfig };
-    expect(checkWidgetWrite(instance, 'dashboard')).toEqual({ ok: false, reason: 'unknown_type' });
+    expect(parseStoredWidget(instance, 'dashboard')).toEqual({ ok: false, reason: 'unknown_type' });
   });
 
   it('marks an instance without a UUID id, string type or integer v as malformed', () => {
@@ -212,7 +209,7 @@ describe('widget registry', () => {
 
   it('refuses keys beyond id, type, v, title and config, as the server does', () => {
     const instance = { id, type: 'markdown', v: 1, config: { text: 'x' } };
-    expect(checkWidgetWrite({ ...instance, layer_id: id }, 'story')).toEqual({
+    expect(parseStoredWidget({ ...instance, layer_id: id }, 'story')).toEqual({
       ok: false,
       reason: 'malformed',
     });
@@ -221,9 +218,9 @@ describe('widget registry', () => {
   it('keeps the id and a title of at most 120 characters', () => {
     const instance = { id, type: 'markdown', v: 1, title: 'x'.repeat(120), config: { text: 'x' } };
     expect(parseStoredWidget(instance, 'story')).toMatchObject({ ok: true, instance });
-    expect(checkWidgetWrite({ ...instance, title: null }, 'story')).toEqual({ ok: true });
-    expect(checkWidgetWrite({ ...instance, title: '🗺'.repeat(120) }, 'story')).toEqual({ ok: true });
-    expect(checkWidgetWrite({ ...instance, title: 'x'.repeat(121) }, 'story')).toEqual({
+    expect(parseStoredWidget({ ...instance, title: null }, 'story')).toMatchObject({ ok: true });
+    expect(parseStoredWidget({ ...instance, title: '🗺'.repeat(120) }, 'story')).toMatchObject({ ok: true });
+    expect(parseStoredWidget({ ...instance, title: 'x'.repeat(121) }, 'story')).toEqual({
       ok: false,
       reason: 'malformed',
     });

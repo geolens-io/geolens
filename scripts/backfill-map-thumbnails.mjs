@@ -4,7 +4,7 @@
 // WHY THIS EXISTS
 //
 // A map thumbnail has exactly one producer: the builder's client-side
-// auto-capture (`use-builder-save.ts`), which fires on first load when
+// auto-capture (`thumbnail-capture.ts`), which fires on first load when
 // `hasThumbnail` is false, crops the WebGL canvas to 400x250, and PUTs it to
 // /maps/{id}/thumbnail/. There is no server-side path, and `seed-showcase.py`
 // creates none — it never mentions thumbnails at all.

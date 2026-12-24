@@ -23,7 +23,7 @@ import {
   __resetThumbnailDebounceForTests,
   BLANK_CHANNEL_STDDEV,
   SPARSE_PIXEL_COUNT,
-} from '../use-builder-save';
+} from '../../thumbnail-capture';
 
 beforeEach(() => {
   __resetThumbnailDebounceForTests();

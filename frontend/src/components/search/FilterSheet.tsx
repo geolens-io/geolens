@@ -21,6 +21,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { FilterChip } from './FilterChip';
 import { RecordTypeBadge } from './RecordTypeBadge';
+import { GEOMETRY_TYPES, SORT_OPTIONS, parseTemporalInterval } from './filter-options';
 import { KeywordFacetPicker } from './KeywordFacetPicker';
 import { SaveSearchButton } from './SavedSearches';
 import { useSearchStore } from '@/stores/search-store';
@@ -31,15 +32,6 @@ import { useCatalogSummary, useFacets } from '@/components/search/hooks/use-sear
 import { getGeometryTypeLabel, getSearchSortLabel } from '@/i18n/labels';
 import { recordTypeCapabilities } from '@/lib/record-types';
 
-const GEOMETRY_TYPES = [
-  'POINT',
-  'LINESTRING',
-  'POLYGON',
-  'MULTIPOINT',
-  'MULTILINESTRING',
-  'MULTIPOLYGON',
-] as const;
-const SORT_OPTIONS = ['relevance', 'date_added', 'name', 'last_updated'] as const;
 const ANY_GEOMETRY_VALUE = '__all__';
 
 const LazyBboxMapPicker = lazy(async () => {
@@ -56,19 +48,6 @@ function MapPickerFallback() {
       {t('bbox.loading', { defaultValue: 'Loading map...' })}
     </div>
   );
-}
-
-/** Parse an OGC datetime interval into [start, end] for display. */
-function parseTemporalInterval(datetime: string): [string, string] {
-  if (!datetime) return ['', ''];
-  const parts = datetime.split('/');
-  if (parts.length === 2) {
-    return [
-      parts[0] === '..' ? '' : parts[0],
-      parts[1] === '..' ? '' : parts[1],
-    ];
-  }
-  return [datetime, ''];
 }
 
 interface FilterSheetProps {

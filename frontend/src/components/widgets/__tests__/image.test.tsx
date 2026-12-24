@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@/test/test-utils';
 import { apiFetchBlob, ApiError } from '@/api/client';
 import { imageWidget } from '../image/definition';
-import { parseStoredWidget, checkWidgetWrite } from '../registry';
+import { parseStoredWidget } from '../registry';
 import { AssetImage } from '../image/AssetImage';
 import { WidgetView } from '../WidgetView';
 
@@ -22,7 +22,6 @@ describe('image block instances', () => {
   it('keep the image they name through a read, so an edit saves it back', () => {
     const parsed = parseStoredWidget(block, 'story');
     expect(parsed).toMatchObject({ ok: true, instance: { asset_id: assetId, config: block.config } });
-    expect(checkWidgetWrite(block, 'story')).toEqual({ ok: true });
   });
 
   it('need an image and alt text, as the server does', () => {

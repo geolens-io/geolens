@@ -2,7 +2,7 @@ import { render, screen } from '@/test/test-utils';
 import { isSafeHttpUrl } from '@/lib/safe-http-url';
 import { buttonWidget } from '../button/definition';
 import { separatorWidget } from '../separator/definition';
-import { parseStoredWidget, checkWidgetWrite } from '../registry';
+import { parseStoredWidget } from '../registry';
 import { WidgetView } from '../WidgetView';
 
 const id = '6f1c3a52-8d1e-4a57-9b1f-2c4e7a9d0b11';
@@ -17,7 +17,6 @@ describe('button block instances', () => {
   it('read and write back the label, address and new-tab setting', () => {
     const raw = button({ label: 'Read the report', url: 'https://example.com/r', new_tab: true });
     expect(parseStoredWidget(raw, 'story')).toMatchObject({ ok: true, instance: raw });
-    expect(checkWidgetWrite(raw, 'story')).toEqual({ ok: true });
     expect(buttonWidget.parseConfig({ label: 'Go', url: 'https://example.com', new_tab: false }, 1)).toEqual({
       label: 'Go',
       url: 'https://example.com',
