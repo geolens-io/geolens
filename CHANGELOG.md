@@ -339,6 +339,8 @@ restart and what to do when an upgrade fails partway.
 - License can be edited on a dataset's Metadata tab, and the "License is
   required" check links to it. Before, only the API could set it, so that check
   could block publishing.
+- Revoking several embed tokens at once from the admin page no longer answers 500
+  when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds

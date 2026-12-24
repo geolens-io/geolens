@@ -1259,7 +1259,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # then takes the datasets it adds layers on or moves them from, before
         # any layer row, refusing a move when a layer went during that wait. A
         # terrain binding is refused by the same dataset access check.
-        "backend/app/modules/catalog/maps/service_layers.py": 486,
+        "backend/app/modules/catalog/maps/service_layers.py": 488,
         # Map creates and updates hold the route policy a publish manifest
         # reuses, with its layer keys, the rows it keeps and the moved layers
         # whose widgets it keeps, and record which view fields a save moved
@@ -1549,7 +1549,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/export/artifact_cache.py": 602,
     # Embed tokens share origin/scope checks, revocation, cached-denial behavior,
     # the token map's reader settings and audience, and signed-template liveness.
-    "backend/app/modules/embed_tokens/service.py": 1397,
+    "backend/app/modules/embed_tokens/service.py": 1401,
     # Feature reads/writes share schema typing, safe SQL and geometry/metadata
     # invariants; temporal writes reuse the validated filter parsers, batch
     # inserts reuse the single-insert validation, batch deletes the prior-envelope

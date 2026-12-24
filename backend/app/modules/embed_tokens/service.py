@@ -1384,8 +1384,12 @@ async def bulk_revoke_embed_tokens(
         select(EmbedToken).where(*filters).order_by(EmbedToken.id).with_for_update()
     )
     tokens = list(result.scalars().all())
-    if tokens:
-        await _judge_holding_generation(db)
+    if not tokens:
+        # Another request ended them all first. The commit still refuses a
+        # lock that nothing was judged after.
+        await recheck_after_locks(db)
+        return 0
+    await _judge_holding_generation(db)
 
     for token in tokens:
         token.is_active = False

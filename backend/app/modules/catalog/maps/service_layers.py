@@ -265,6 +265,8 @@ async def lock_maps_for_admin_write(
     admin write to the tokens that share them, and re-check ``user`` under
     each: still active, an admin or the map's owner, and still granted the
     capabilities ``require_permission`` admitted the request under."""
+    # Tokens that all ended already leave no map, and still a caller to judge.
+    write_scope(session).act_as(user)
     for map_id in sorted(set(map_ids)):
         admit_writer(session, ("map", map_id), user)
         expect_map_edit(session, user, map_id)
