@@ -538,7 +538,7 @@
   },
   "serviceUrls": {
     "authHelpSimple": "Downloads sowie OGC-Features- und Vektorkachel-Endpunkte akzeptieren einen X-Api-Key- oder Authorization: Bearer-Header.",
-    "vectorTilesKeyHint": "Vektorkacheln eines nicht öffentlichen Datensatzes brauchen einen API-Schlüssel. Fügen Sie in QGIS eine Vektorkachel-Verbindung mit der Kachel-URL ohne den Parameter api_key hinzu und wählen Sie unter Authentifizierung die Methode API Header mit dem Header X-Api-Key. Clients, die keine Header senden können, behalten ?api_key= bei. Verwenden Sie einen Schlüssel mit Nur-Lesen-Zugriff.",
+    "vectorTilesKeyHint": "Vektorkacheln brauchen einen API-Schlüssel, sofern der Datensatz nicht öffentlich und veröffentlicht ist. Fügen Sie in QGIS eine Vektorkachel-Verbindung mit der Kachel-URL ohne den Parameter api_key hinzu und wählen Sie unter Authentifizierung die Methode API Header mit dem Header X-Api-Key. Clients, die keine Header senden können, behalten ?api_key= bei. Verwenden Sie einen Schlüssel mit Nur-Lesen-Zugriff.",
     "manageApiKeys": "API-Schlüssel verwalten"
   },
   "schema": {

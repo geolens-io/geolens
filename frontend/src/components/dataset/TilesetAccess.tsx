@@ -2,10 +2,10 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { CopyButton } from '@/components/ui/copy-button';
 import { SnippetPre } from '@/components/dataset/SnippetPre';
-import { appOriginUrl } from '@/lib/dataset-access';
-import type { DatasetVisibility, TilesetMetadata } from '@/types/api';
+import { appOriginUrl, needsApiKey } from '@/lib/dataset-access';
+import type { DatasetResponse, DatasetVisibility, TilesetMetadata } from '@/types/api';
 
-// An unresolvable key gets a 401 rather than anonymous access, so a public tileset's snippet sends none.
+// An unresolvable key gets a 401 rather than anonymous access, so a public, published tileset's snippet sends none.
 function cesiumSnippet(url: string, withKey: boolean): string {
   return [
     'const tileset = await Cesium.Cesium3DTileset.fromUrl(',
@@ -22,13 +22,15 @@ function cesiumSnippet(url: string, withKey: boolean): string {
 export function TilesetAccess({
   tileset,
   visibility,
+  recordStatus,
 }: {
   tileset: TilesetMetadata;
   visibility: DatasetVisibility;
+  recordStatus: DatasetResponse['record_status'];
 }) {
   const { t } = useTranslation('dataset');
   const url = appOriginUrl(tileset.url);
-  const snippet = cesiumSnippet(url, visibility !== 'public');
+  const snippet = cesiumSnippet(url, needsApiKey(visibility, recordStatus));
 
   return (
     <section aria-labelledby="tileset-access-title" className="space-y-3">

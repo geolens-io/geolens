@@ -38,7 +38,7 @@ interface DistributionsListProps {
   canEdit?: boolean;
   /** Names exported downloads after the dataset, e.g. `<title>.zip` for a shapefile. */
   datasetTitle?: string;
-  /** A non-public dataset's own vector tile URL is listed with an API key placeholder. */
+  /** The dataset's own vector tile URL is listed with an API key placeholder unless it is public and published. */
   visibility?: DatasetVisibility;
   recordStatus?: DatasetResponse['record_status'];
   /** The raster whose COG download route stands in for a stored file's key. Without it that row is left out. */

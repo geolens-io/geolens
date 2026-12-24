@@ -711,7 +711,8 @@ restart and what to do when an upgrade fails partway.
 - Copied COG, XYZ tile and vector tile addresses include `?api_key={your_key}`
   unless the dataset is public and published. Before, a private raster's COG
   address and a public draft's vector tile address had no key, and a public
-  raster's XYZ address had one that failed as pasted.
+  raster's XYZ address had one that failed as pasted. The point cloud and 3D
+  Tiles client examples of a public draft now include the key header too.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground

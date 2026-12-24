@@ -11,7 +11,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useCanSetPublicVisibility } from '@/hooks/use-settings';
 import { listKeywords } from '@/api/records';
 import type { DatasetResponse, DatasetVisibility } from '@/types/api';
-import { rasterTileUrlForClients } from '@/lib/dataset-access';
+import { rasterTileUrlForClients, needsApiKey } from '@/lib/dataset-access';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -460,7 +460,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
                 tileUrl={rasterTileUrlForClients(dataset.raster.connect.tile_url, dataset.visibility, dataset.record_status)}
               />
             )}
-            {tileToken === 'vector' && dataset.record_type !== 'table' && (dataset.visibility !== 'public' || dataset.record_status !== 'published') && (
+            {tileToken === 'vector' && dataset.record_type !== 'table' && needsApiKey(dataset.visibility, dataset.record_status) && (
               <p className="text-xs text-muted-foreground mt-4">{t('serviceUrls.vectorTilesKeyHint')}</p>
             )}
             <p className="text-xs text-muted-foreground mt-4">
@@ -473,9 +473,9 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
         </Card>
       )}
 
-      {dataset.tileset && <TilesetAccess tileset={dataset.tileset} visibility={dataset.visibility} />}
+      {dataset.tileset && <TilesetAccess tileset={dataset.tileset} visibility={dataset.visibility} recordStatus={dataset.record_status} />}
       {dataset.pointcloud?.url && (
-        <PointCloudAccess url={dataset.pointcloud.url} visibility={dataset.visibility} />
+        <PointCloudAccess url={dataset.pointcloud.url} visibility={dataset.visibility} recordStatus={dataset.record_status} />
       )}
 
       {/* API access snippet */}

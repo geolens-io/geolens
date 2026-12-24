@@ -162,6 +162,14 @@ function isGeoLensVectorTileUrl(url: string, publicApiBaseUrl: string | null | u
   return !!publicApiBaseUrl && url.startsWith(`${stripTrailingSlashes(publicApiBaseUrl)}/`);
 }
 
+/** Whether reading takes an API key: anyone may read only a public, published dataset. */
+export function needsApiKey(
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'] = 'published',
+): boolean {
+  return visibility !== 'public' || recordStatus !== 'published';
+}
+
 /**
  * This instance's address as a desktop GIS client needs it: unchanged when
  * anyone may read the dataset, else with the API key placeholder to fill in.
@@ -171,7 +179,7 @@ export function urlForClients(
   visibility: DatasetResponse['visibility'],
   recordStatus: DatasetResponse['record_status'] = 'published',
 ): string {
-  if (visibility === 'public' && recordStatus === 'published') return url;
+  if (!needsApiKey(visibility, recordStatus)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
 }
 

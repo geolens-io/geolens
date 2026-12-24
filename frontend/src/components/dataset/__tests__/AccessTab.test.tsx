@@ -226,6 +226,15 @@ describe('AccessTab', () => {
     expect(screen.getByTitle(/tiles\.example\.com/).textContent).toBe(expected);
   });
 
+  it.each([
+    ['draft', 1],
+    ['published', 0],
+  ] as const)('shows the vector tile key hint for a public %s dataset %i time(s)', (record_status, count) => {
+    render(<AccessTab dataset={makeDataset({ record_type: 'vector_dataset', record_status, visibility: 'public' })} />);
+
+    expect(screen.queryAllByText(/Vector tiles need an API key unless/)).toHaveLength(count);
+  });
+
   it('copies the COG row of a public draft raster with a key', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

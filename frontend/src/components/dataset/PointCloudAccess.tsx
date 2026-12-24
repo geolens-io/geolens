@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { CopyButton } from '@/components/ui/copy-button';
 import { SnippetPre } from '@/components/dataset/SnippetPre';
-import { appOriginUrl } from '@/lib/dataset-access';
-import type { DatasetVisibility } from '@/types/api';
+import { appOriginUrl, needsApiKey } from '@/lib/dataset-access';
+import type { DatasetResponse, DatasetVisibility } from '@/types/api';
 
 type Client = 'qgis' | 'potree' | 'copc';
 
@@ -43,11 +43,19 @@ function clientSnippet(client: Exclude<Client, 'qgis'>, url: string, withKey: bo
 }
 
 /** The versioned file URL and client examples for a published COPC file. */
-export function PointCloudAccess({ url: path, visibility }: { url: string; visibility: DatasetVisibility }) {
+export function PointCloudAccess({
+  url: path,
+  visibility,
+  recordStatus,
+}: {
+  url: string;
+  visibility: DatasetVisibility;
+  recordStatus: DatasetResponse['record_status'];
+}) {
   const { t } = useTranslation('dataset');
   const [client, setClient] = useState<Client>('qgis');
   const url = appOriginUrl(path);
-  const withKey = visibility !== 'public';
+  const withKey = needsApiKey(visibility, recordStatus);
   const qgisVersion = withKey ? '4.0+' : '3.26+';
   const snippet = client === 'qgis'
     ? [
