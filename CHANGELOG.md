@@ -257,6 +257,12 @@ restart and what to do when an upgrade fails partway.
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.
+- An extension's audit sink or workflow hook that sends events outside the
+  database must now send them through `run_after_commit` in
+  `app.platform.after_commit`, which waits for the change to commit. A sink that
+  sends at once can report a change that was then refused, such as a map update
+  answered with 400. Existing extensions still load, but keep that problem until
+  they use it. Delivery is at most once.
 - Fresh cached exports remain available when all export slots are busy.
   GET and HEAD requests for missing or expired exports return 429 with
   `Retry-After` before counting rows or planning a GeoParquet export.
