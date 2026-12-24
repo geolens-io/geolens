@@ -155,11 +155,15 @@ check_process() {
         sh /home/appuser/.aws/config || fail "the AWS CLI settings were not written"
 }
 
-stop_promptly() {
-    local began=$SECONDS
-    docker stop "$CID" >/dev/null
-    [ $((SECONDS - began)) -lt 5 ] && [ "$(docker inspect -f '{{.State.ExitCode}}' "$CID")" != 137 ] \
-        || fail "docker stop had to kill the container"
+# Docker's init stays root, so it needs the KILL capability to signal uid 1001.
+# Without it, init itself exits with 1. SIGTERM, because the image's own stop
+# signal does not end a shell that waits for a command.
+check_signal() {
+    local code
+    docker update --restart no "$CID" >/dev/null
+    docker kill --signal TERM "$CID" >/dev/null
+    code="$(timeout 5 docker wait "$CID")" || fail "the container still runs 5 seconds after SIGTERM"
+    [ "$code" = 143 ] || fail "SIGTERM ended the container with exit code $code"
 }
 
 # This image under the Compose files before 1.39: root without capabilities.
@@ -233,8 +237,8 @@ for FILE in "${FILES[@]}"; do
     check_offsite "$second"
     check_set "$second"
     ok "the scheduled run writes a second restorable set"
-    stop_promptly
-    ok "docker stop ends the container without a kill"
+    check_signal
+    ok "Docker's init passes SIGTERM to the backup process of uid 1001"
 done
 
 # --- A volume that a root container filled ----------------------------------
@@ -286,7 +290,7 @@ SH
     [ "$(echo 'stat --format=%u:%g /backups/photos /backups/photos/cat.jpg' | vol | sort -u)" = 1234:1234 ] \
         || fail "a foreign file changed owner"
     ok "a volume filled by root gets a new set beside the retained one"
-    stop_promptly
+    docker kill "$CID" >/dev/null
 
     # --- Back to a root container ---------------------------------------------
     # Such a container can't archive private files, so only the volume may refuse it.
