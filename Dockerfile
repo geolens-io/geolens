@@ -266,7 +266,8 @@ COPY scripts/lib/common.sh /scripts/lib/common.sh
 # psql: init-db.sh finds the role reconciler at lib/configure-runtime-db-role.sh.
 COPY scripts/init-db.sh /scripts/init-db.sh
 COPY scripts/lib/configure-runtime-db-role.sh /scripts/lib/configure-runtime-db-role.sh
-RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh /scripts/init-db.sh
+# uid 1001 has to read these even when the checkout was made under umask 077.
+RUN chmod 0755 /scripts/*.sh /scripts/lib/*.sh
 
 ENTRYPOINT ["/scripts/backup-entrypoint.sh"]
 

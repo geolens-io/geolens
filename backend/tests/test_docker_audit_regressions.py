@@ -936,6 +936,7 @@ def test_backup_stage_bakes_every_script_it_sources():
     """
     baked = _backup_stage_copy_map()
     assert baked, "no COPY destinations found in the backup stage"
+    assert "chmod 0755 /scripts/*.sh /scripts/lib/*.sh" in _backup_stage_text()
 
     source_line = re.compile(r'^\s*\.\s+"\$SCRIPT_DIR/([^"]+)"')
     checked_any_source_line = False
