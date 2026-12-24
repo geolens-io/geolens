@@ -35,13 +35,15 @@ from app.modules.catalog.write_recheck import (
     recheck_after_locks,
     write_scope,
 )
+from app.platform.column_names import RESERVED_NEW_COLUMN_NAMES
 from app.platform.extensions import get_catalog_port
 from app.platform.request_credential import api_key_credential, record_api_key
 
 __all__ = ["admit_registrar", "create_empty_dataset", "create_dataset"]
 
 
-_RESERVED_COLUMNS = {"gid", "geom", "geom_4326"}
+# A new dataset may name a column after an identifier (``id``), as an import may.
+_RESERVED_COLUMNS = RESERVED_NEW_COLUMN_NAMES - {"id", "fid", "ogc_fid"}
 
 _TYPE_MAP = {
     "text": "TEXT",

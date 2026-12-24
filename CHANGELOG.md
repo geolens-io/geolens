@@ -458,6 +458,8 @@ restart and what to do when an upgrade fails partway.
   100, and says "Showing 500 of 612" when there are more.
 - Before you delete a column, the Structure tab now counts saved maps that
   use the column in a popup title, label or icon template.
+- Adding or renaming a column to a name PostgreSQL keeps for itself, such as
+  `xmin` or `ctid`, answers 422 with the reason, as the other reserved names do.
 - The Structure tab asks you to review a column again if another edit in
   GeoLens changed the data or replaced the column while you were deciding
   whether to delete it. The column references API returns `column_version`.

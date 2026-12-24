@@ -1336,3 +1336,64 @@ async def test_drop_checks_the_live_column_after_waiting_for_the_table(
     assert response.json()["detail"]["code"] == "column_changed"
     expected = Decimal("12.35") if change == "scale" else "second shift"
     assert await test_db_session.scalar(text(f"SELECT value FROM {table}")) == expected
+
+
+_RESERVED_NAMES = (
+    "gid geom geom_4326 id fid ogc_fid tableoid xmin cmin xmax cmax ctid".split()
+)
+
+
+@pytest.mark.anyio
+async def test_every_reserved_column_name_gets_the_same_refusal(
+    client: AsyncClient, admin_auth_header: dict
+):
+    dataset_id = await _create_layer(client, admin_auth_header, title="Reserved Names")
+
+    for name in _RESERVED_NAMES:
+        refusals = [
+            await client.post(
+                f"/layers/{dataset_id}/columns/",
+                json={"column": {"name": name, "type": "text"}},
+                headers=admin_auth_header,
+            ),
+            await client.patch(
+                f"/layers/{dataset_id}/columns/value/name",
+                json={"new_name": name},
+                headers=admin_auth_header,
+            ),
+            await client.post(
+                "/layers/",
+                json={
+                    "title": "Reserved",
+                    "geometry_type": "Point",
+                    "columns": [{"name": name, "type": "text"}],
+                },
+                headers=admin_auth_header,
+            ),
+        ]
+        for resp in refusals:
+            assert resp.status_code == 422, (name, resp.text)
+            assert f"Column name '{name}' is reserved" in resp.text
+
+
+@pytest.mark.anyio
+async def test_an_empty_dataset_refuses_system_columns_and_keeps_an_id(
+    client: AsyncClient, admin_auth_header: dict
+):
+    async def create(name: str):
+        return await client.post(
+            "/datasets/create/",
+            json={"title": "Named", "columns": [{"name": name, "type": "text"}]},
+            headers=admin_auth_header,
+        )
+
+    for name in ("gid", "xmin", "CTID", "tableoid"):
+        refused = await create(name)
+        assert refused.status_code == 400, refused.text
+        assert "is reserved" in refused.json()["detail"]
+    kept = await create("id")
+    assert kept.status_code == 201, kept.text
+    rows = await client.get(
+        f"/datasets/{kept.json()['id']}/rows/", headers=admin_auth_header
+    )
+    assert rows.status_code == 200, rows.text

@@ -14,6 +14,18 @@ RESERVED_COLUMN_NAMES: frozenset[str] = frozenset(
     {"gid", "geom", "geometry", "geom_4326", "fid", "ogc_fid"}
 )
 
+# The names every PostgreSQL table already has a column under.
+POSTGRES_SYSTEM_COLUMNS: frozenset[str] = frozenset(
+    {"tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"}
+)
+
+# Names a user can't give a column added to or renamed on a layer. Imports don't
+# read this list: a source field named ``id`` keeps its name.
+RESERVED_NEW_COLUMN_NAMES: frozenset[str] = (
+    frozenset({"gid", "geom", "geom_4326", "id", "fid", "ogc_fid"})
+    | POSTGRES_SYSTEM_COLUMNS
+)
+
 
 def reserved_rename_base(col_name: str) -> str:
     """The name ``rename_reserved_columns`` gives a column, before any collision suffix."""
