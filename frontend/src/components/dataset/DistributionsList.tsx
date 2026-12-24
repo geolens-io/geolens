@@ -22,12 +22,13 @@ import {
   isSameOriginAbsoluteUrl,
   isFetchableDistributionUrl,
   isStorageKeyUrl,
+  urlForClients,
   vectorTileUrlForClients,
 } from '@/lib/dataset-access';
 import { authenticatedDownload } from '@/api/datasets';
 import { useCogDownload } from '@/hooks/cog-download';
 import { API_BASE } from '@/lib/constants';
-import type { DatasetVisibility, DistributionResponse } from '@/types/api';
+import type { DatasetResponse, DatasetVisibility, DistributionResponse } from '@/types/api';
 
 interface DistributionsListProps {
   recordId: string;
@@ -37,8 +38,9 @@ interface DistributionsListProps {
   canEdit?: boolean;
   /** Names exported downloads after the dataset, e.g. `<title>.zip` for a shapefile. */
   datasetTitle?: string;
-  /** A non-public dataset's own vector tile URL is listed with an API key placeholder. */
+  /** The dataset's own vector tile URL is listed with an API key placeholder unless it is public and published. */
   visibility?: DatasetVisibility;
+  recordStatus?: DatasetResponse['record_status'];
   /** The raster whose COG download route stands in for a stored file's key. Without it that row is left out. */
   cogDatasetId?: string;
 }
@@ -135,6 +137,7 @@ function CopyableUrl({
   publicApiUrl,
   datasetTitle,
   cogDatasetId,
+  copyValue,
   className,
 }: {
   /** Names this row's buttons for assistive technology. */
@@ -143,6 +146,8 @@ function CopyableUrl({
   datasetTitle?: string;
   /** Set on the row that downloads this raster's COG. */
   cogDatasetId?: string;
+  /** What the copy button gives, when it differs from the address shown and downloaded. */
+  copyValue?: string;
   publicApiUrl: string | null | undefined;
   className?: string;
 }) {
@@ -239,7 +244,7 @@ function CopyableUrl({
             </a>
           </Button>
         ))}
-      <CopyButton value={resolvedUrl} label={t('distributions.copyNamedUrl', { name })} />
+      <CopyButton value={copyValue ?? resolvedUrl} label={t('distributions.copyNamedUrl', { name })} />
     </div>
   );
 }
@@ -321,7 +326,7 @@ function groupByType(
   return groups;
 }
 
-export function DistributionsList({ recordId, canEdit = false, visibility = 'public', datasetTitle, cogDatasetId }: DistributionsListProps) {
+export function DistributionsList({ recordId, canEdit = false, visibility = 'public', datasetTitle, cogDatasetId, recordStatus }: DistributionsListProps) {
   const { t } = useTranslation('dataset');
   const { data, isLoading, error } = useDistributions(recordId);
   const { data: tileConfig } = useTileConfig();
@@ -348,7 +353,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
       return [{ ...d, url: `/datasets/${cogDatasetId}/download/cog` }];
     }
     return d.distribution_type === 'vector_tiles'
-      ? [{ ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl) }]
+      ? [{ ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl, recordStatus) }]
       : [d];
   });
 
@@ -404,6 +409,9 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                     publicApiUrl={publicApiBaseUrl}
                     datasetTitle={datasetTitle}
                     cogDatasetId={cogRowIds.has(dist.id) ? cogDatasetId : undefined}
+                    copyValue={cogRowIds.has(dist.id)
+                      ? urlForClients(resolveDistributionUrl(dist.url, publicApiBaseUrl), visibility, recordStatus)
+                      : undefined}
                     className="min-w-56 flex-1 basis-56"
                   />
                 </div>

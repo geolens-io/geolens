@@ -8,7 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { appOriginUrl } from '@/lib/dataset-access';
+import { appOriginUrl, rasterTileUrlForClients, urlForClients } from '@/lib/dataset-access';
 import { recordTypeCapabilities } from '@/lib/record-types';
 import { truncateGraphemes } from '@/lib/text';
 import { useDatasetAccessEndpoints } from '@/components/dataset/hooks/use-dataset-access';
@@ -73,7 +73,11 @@ export function ConnectDropdown({ dataset, onShowInstructions }: ConnectDropdown
           <DropdownMenuItem
             onClick={() =>
               copyToClipboard(
-                cogUrl.startsWith('http') ? cogUrl : `${window.location.origin}${cogUrl}`,
+                urlForClients(
+                  cogUrl.startsWith('http') ? cogUrl : `${window.location.origin}${cogUrl}`,
+                  dataset.visibility,
+                  dataset.record_status,
+                ),
                 t,
               )
             }
@@ -83,7 +87,7 @@ export function ConnectDropdown({ dataset, onShowInstructions }: ConnectDropdown
           </DropdownMenuItem>
         )}
         {tileToken === 'raster' && tileUrl && (
-          <DropdownMenuItem onClick={() => copyToClipboard(tileUrl, t)}>
+          <DropdownMenuItem onClick={() => copyToClipboard(rasterTileUrlForClients(tileUrl, dataset.visibility, dataset.record_status), t)}>
             <Copy className="me-2 size-3.5" />
             {t('connect.copyXyzTileUrl')}
           </DropdownMenuItem>

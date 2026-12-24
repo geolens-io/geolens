@@ -162,14 +162,47 @@ function isGeoLensVectorTileUrl(url: string, publicApiBaseUrl: string | null | u
   return !!publicApiBaseUrl && url.startsWith(`${stripTrailingSlashes(publicApiBaseUrl)}/`);
 }
 
-/** A non-public dataset's own tile template with the API key placeholder desktop GIS clients fill in. */
+/** Whether reading takes an API key: anyone may read only a public, published dataset. */
+export function needsApiKey(
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'] = 'published',
+): boolean {
+  return visibility !== 'public' || recordStatus !== 'published';
+}
+
+/**
+ * This instance's address as a desktop GIS client needs it: unchanged when
+ * anyone may read the dataset, else with the API key placeholder to fill in.
+ */
+export function urlForClients(
+  url: string,
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'] = 'published',
+): string {
+  if (!needsApiKey(visibility, recordStatus)) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
+}
+
+/**
+ * A raster's tile address for desktop GIS clients. The API sends it with the
+ * key placeholder at every visibility, and a placeholder is refused as a key.
+ */
+export function rasterTileUrlForClients(
+  url: string,
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'],
+): string {
+  return urlForClients(url.replace('?api_key={your_key}', ''), visibility, recordStatus);
+}
+
+/** This instance's vector tile template as desktop GIS clients need it; other hosts' stay as they are. */
 export function vectorTileUrlForClients(
   url: string,
   visibility: DatasetResponse['visibility'],
   publicApiBaseUrl: string | null | undefined,
+  recordStatus?: DatasetResponse['record_status'],
 ): string {
-  if (visibility === 'public' || !isGeoLensVectorTileUrl(url, publicApiBaseUrl)) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
+  return isGeoLensVectorTileUrl(url, publicApiBaseUrl) ? urlForClients(url, visibility, recordStatus) : url;
 }
 
 export interface DatasetAccessEndpoints {
@@ -179,7 +212,7 @@ export interface DatasetAccessEndpoints {
 }
 
 export function getDatasetAccessEndpoints(
-  dataset: Pick<DatasetResponse, 'id' | 'record_type' | 'table_name' | 'visibility'>,
+  dataset: Pick<DatasetResponse, 'id' | 'record_type' | 'table_name' | 'visibility'> & Partial<Pick<DatasetResponse, 'record_status'>>,
   publicApiBaseUrl: string | null | undefined,
   distributions: DistributionResponse[] = [],
 ): DatasetAccessEndpoints {
@@ -198,6 +231,6 @@ export function getDatasetAccessEndpoints(
     csvExportUrl:
       resolveByType(distributions, (d) => d.distribution_type === 'download' && d.format === 'csv', publicApiBaseUrl)
       ?? (featureTable ? resolveDistributionUrl(`/datasets/${dataset.id}/export?format=csv`, publicApiBaseUrl) : null),
-    vectorTilesUrl: vectorTilesUrl && vectorTileUrlForClients(vectorTilesUrl, dataset.visibility, publicApiBaseUrl),
+    vectorTilesUrl: vectorTilesUrl && vectorTileUrlForClients(vectorTilesUrl, dataset.visibility, publicApiBaseUrl, dataset.record_status),
   };
 }

@@ -154,6 +154,65 @@ describe('ConnectDropdown', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe(expected);
   });
 
+  it.each([
+    ['public', 'published', '/api/x/cog', '/api/x/cog'],
+    ['private', 'published', '/api/x/cog', '/api/x/cog?api_key={your_key}'],
+    ['public', 'draft', '/api/x/cog', '/api/x/cog?api_key={your_key}'],
+    ['private', 'published', '/api/x/cog?v=2', '/api/x/cog?v=2&api_key={your_key}'],
+  ] as const)('copies the COG address of a %s %s raster at %s', async (visibility, record_status, download_url, expected) => {
+    const user = userEvent.setup();
+    render(
+      <ConnectDropdown
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          visibility,
+          record_status,
+          raster: { connect: { download_url } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /connect/i }));
+    await user.click(screen.getByText(/Copy COG/));
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(`${window.location.origin}${expected}`);
+  });
+
+  it('copies a public draft vector tile URL with a key', async () => {
+    const user = userEvent.setup();
+    render(<ConnectDropdown dataset={makeDataset({ visibility: 'public', record_status: 'draft' })} />);
+
+    await user.click(screen.getByRole('button', { name: /connect/i }));
+    await user.click(screen.getByText('Copy Vector Tiles URL'));
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(
+      'https://catalog.example.com/api/tiles/data.public_parks/{z}/{x}/{y}.pbf?api_key={your_key}',
+    );
+  });
+
+  it.each([
+    ['published', 'https://x.example/t/{z}.png?api_key={your_key}', 'https://x.example/t/{z}.png'],
+    ['draft', 'https://x.example/t/{z}.png?api_key={your_key}', 'https://x.example/t/{z}.png?api_key={your_key}'],
+    ['draft', '/t/{z}.png', '/t/{z}.png?api_key={your_key}'],
+  ] as const)('copies the XYZ address of a public %s raster from %s', async (record_status, tile_url, expected) => {
+    const user = userEvent.setup();
+    render(
+      <ConnectDropdown
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          visibility: 'public',
+          record_status,
+          raster: { connect: { tile_url } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /connect/i }));
+    await user.click(screen.getByText(/Copy XYZ/));
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(expected);
+  });
+
   it('keeps copy shortcuts and opens the available QGIS, Python, and curl instructions', async () => {
     const user = userEvent.setup();
     const onShowInstructions = vi.fn();

@@ -537,6 +537,37 @@ describe('DistributionsList', () => {
         expect(mockAuthenticatedDownload).not.toHaveBeenCalled();
       });
 
+      it.each([
+        ['private', 'published'],
+        ['public', 'draft'],
+      ] as const)('copies the COG route of a %s %s raster with a key, and shows it without', async (visibility, recordStatus) => {
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        mockStoredFile('geotiff', 'rasters/dataset-1/abc123sha256/source.cog.tif');
+
+        render(<DistributionsList recordId="record-1" cogDatasetId="dataset-1" visibility={visibility} recordStatus={recordStatus} />);
+
+        const route = 'https://catalog.example.com/api/datasets/dataset-1/download/cog';
+        expect(screen.getByText(route)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /^Copy .* URL$/ }));
+        expect(writeText).toHaveBeenCalledWith(`${route}?api_key={your_key}`);
+      });
+
+      it('shows and copies a public draft vector tile address with a key', async () => {
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        mockStoredFile('pbf', '/tiles/data.parks/{z}/{x}/{y}.pbf');
+        const { data } = vi.mocked(useDistributions)('record-1');
+        data!.distributions[0].distribution_type = 'vector_tiles';
+
+        render(<DistributionsList recordId="record-1" visibility="public" recordStatus="draft" />);
+
+        await user.click(screen.getByRole('button', { name: /^Copy .* URL$/ }));
+        expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\.pbf\?api_key=\{your_key\}$/));
+      });
+
       it('is left out when no route serves the file', () => {
         mockStoredFile('vrt', 'rasters/dataset-1/abc123sha256/source.vrt');
 

@@ -538,7 +538,7 @@
   },
   "serviceUrls": {
     "authHelpSimple": "Las descargas y los endpoints de OGC Features y de teselas vectoriales aceptan un encabezado X-Api-Key o Authorization: Bearer.",
-    "vectorTilesKeyHint": "Las teselas vectoriales de un conjunto de datos no público necesitan una clave de API. En QGIS, añade una conexión de teselas vectoriales con la URL de teselas sin el parámetro api_key y, en Autenticación, elige el método API Header con el encabezado X-Api-Key. Los clientes que no pueden enviar encabezados pueden conservar ?api_key=. Usa una clave de solo lectura.",
+    "vectorTilesKeyHint": "Las teselas vectoriales necesitan una clave de API salvo que el conjunto de datos sea público y esté publicado. En QGIS, añade una conexión de teselas vectoriales con la URL de teselas sin el parámetro api_key y, en Autenticación, elige el método API Header con el encabezado X-Api-Key. Los clientes que no pueden enviar encabezados pueden conservar ?api_key=. Usa una clave de solo lectura.",
     "manageApiKeys": "Gestionar claves API"
   },
   "schema": {
@@ -1401,7 +1401,7 @@
     "extensionsRequired": "Extensiones requeridas",
     "accessTitle": "Cargar en un cliente de 3D Tiles",
     "urlLabel": "URL del tileset",
-    "headerHint": "Los tilesets internos, restringidos y privados necesitan una clave de API en el encabezado X-Api-Key. Usa una clave de solo lectura, ya que CesiumJS la envía con cada solicitud que hace al cargar el tileset.",
+    "headerHint": "El tileset necesita una clave de API en el encabezado X-Api-Key salvo que sea público y esté publicado. Usa una clave de solo lectura, ya que CesiumJS la envía con cada solicitud que hace al cargar el tileset.",
     "copySnippet": "Copiar fragmento de CesiumJS"
   },
   "writeKeys": {

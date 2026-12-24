@@ -500,7 +500,7 @@
   },
   "serviceUrls": {
     "authHelpSimple": "Downloads, OGC Features and vector tile endpoints accept an X-Api-Key or Authorization: Bearer header.",
-    "vectorTilesKeyHint": "Vector tiles of a non-public dataset need an API key. In QGIS, add a Vector Tiles connection with the tile URL minus the api_key parameter, then under Authentication pick the API Header method with the header X-Api-Key. Clients that can't send headers can keep ?api_key=. Use a read-only key.",
+    "vectorTilesKeyHint": "Vector tiles need an API key unless the dataset is public and published. In QGIS, add a Vector Tiles connection with the tile URL minus the api_key parameter, then under Authentication pick the API Header method with the header X-Api-Key. Clients that can't send headers can keep ?api_key=. Use a read-only key.",
     "manageApiKeys": "Manage API keys"
   },
   "schema": {
@@ -1401,7 +1401,7 @@
     "extensionsRequired": "Required extensions",
     "accessTitle": "Load in a 3D Tiles client",
     "urlLabel": "Tileset URL",
-    "headerHint": "Internal, restricted and private tilesets all need an API key in the X-Api-Key header. Use a read-only key, since CesiumJS sends it with every request it makes while loading the tileset.",
+    "headerHint": "The tileset needs an API key in the X-Api-Key header unless it is public and published. Use a read-only key, since CesiumJS sends it with every request it makes while loading the tileset.",
     "copySnippet": "Copy CesiumJS snippet"
   },
   "writeKeys": {

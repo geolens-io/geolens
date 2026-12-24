@@ -207,6 +207,68 @@ describe('AccessTab', () => {
     expect(codeBlock).not.toHaveTextContent('public_parks');
   });
 
+  it.each([
+    ['published', 'https://tiles.example.com/{z}.png'],
+    ['draft', 'https://tiles.example.com/{z}.png?api_key={your_key}'],
+  ] as const)('shows the XYZ address of a public %s raster as a client needs it', (record_status, expected) => {
+    render(
+      <AccessTab
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          record_status,
+          visibility: 'public',
+          raster: { connect: { tile_url: 'https://tiles.example.com/{z}.png?api_key={your_key}' } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    expect(screen.getByTitle(/tiles\.example\.com/)).toHaveTextContent(expected);
+    expect(screen.getByTitle(/tiles\.example\.com/).textContent).toBe(expected);
+  });
+
+  it.each([
+    ['draft', 1],
+    ['published', 0],
+  ] as const)('shows the vector tile key hint for a public %s dataset %i time(s)', (record_status, count) => {
+    render(<AccessTab dataset={makeDataset({ record_type: 'vector_dataset', record_status, visibility: 'public' })} />);
+
+    expect(screen.queryAllByText(/Vector tiles need an API key unless/)).toHaveLength(count);
+  });
+
+  it('copies the COG row of a public draft raster with a key', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          {
+            id: 'dist-cog', record_id: 'rec-1', distribution_type: 'download', format: 'geotiff',
+            url: 'rasters/ds-1/sha/source.cog.tif', title: 'GeoTIFF', description: null,
+            protocol: null, media_type: null, is_primary: true, auto_generated: true,
+          },
+        ],
+        total: 1,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(
+      <AccessTab
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          record_status: 'draft',
+          visibility: 'public',
+          raster: { connect: { download_url: '/datasets/ds-1/download/cog' } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Copy .*GeoTIFF.* URL$/ }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+      'https://catalog.example.com/api/datasets/ds-1/download/cog?api_key={your_key}',
+    ));
+  });
+
   it('hides the API snippet for raster datasets that do not expose OGC features', () => {
     mockUseDistributions.mockReturnValue({
       data: { distributions: [], total: 0 },

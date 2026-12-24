@@ -39,7 +39,7 @@ describe('PointCloudCard', () => {
 describe('PointCloudAccess', () => {
   it('gives the snippet a keyboard stop named after the selected client', async () => {
     const user = userEvent.setup();
-    render(<PointCloudAccess url={PATH} visibility="public" />);
+    render(<PointCloudAccess url={PATH} visibility="public" recordStatus="published" />);
 
     await user.click(screen.getByRole('button', { name: 'Potree' }));
     expect(screen.getByRole('region', { name: 'Potree code example' })).toHaveAttribute('tabindex', '0');
@@ -49,7 +49,7 @@ describe('PointCloudAccess', () => {
     await changeTestLanguage('es');
     try {
       const user = userEvent.setup();
-      render(<PointCloudAccess url={PATH} visibility="private" />);
+      render(<PointCloudAccess url={PATH} visibility="private" recordStatus="published" />);
 
       const steps = screen.getByText(/Añadir capa de nube de puntos/);
       expect(steps).toHaveTextContent('QGIS 4.0+');
@@ -63,9 +63,16 @@ describe('PointCloudAccess', () => {
     }
   });
 
+  it('asks for a key for a public draft point cloud', () => {
+    render(<PointCloudAccess url={PATH} visibility="public" recordStatus="draft" />);
+
+    expect(screen.getByText(/needs a read-only API key/)).toBeInTheDocument();
+    expect(screen.getByText(/X-Api-Key: YOUR_API_KEY/)).toBeInTheDocument();
+  });
+
   it('offers public QGIS, Potree and copc.js instructions with the versioned URL', async () => {
     const user = userEvent.setup();
-    render(<PointCloudAccess url={PATH} visibility="public" />);
+    render(<PointCloudAccess url={PATH} visibility="public" recordStatus="published" />);
 
     expect(screen.getByText(URL)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Copy COPC URL' }));
@@ -91,7 +98,7 @@ describe('PointCloudAccess', () => {
     'keeps keys as placeholders for a %s point cloud',
     async (visibility) => {
       const user = userEvent.setup();
-      render(<PointCloudAccess url={PATH} visibility={visibility} />);
+      render(<PointCloudAccess url={PATH} visibility={visibility} recordStatus="published" />);
 
       expect(screen.getByText(/needs a read-only API key/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'QGIS 4.0+' })).toBeInTheDocument();
