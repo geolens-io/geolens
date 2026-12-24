@@ -1,7 +1,7 @@
 import { Component, memo, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList, SwatchBacking } from '@/components/map/LegendEntries';
+import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
 import type { MapLayerResponse } from '@/types/api';
 import { inferGeometryType } from '@/lib/geo-utils';
 import { legendEntryName, legendFacts } from '@/components/map/legend-facts';
@@ -234,12 +234,10 @@ function LegendLayerBody({
           <div className="flex items-center gap-1.5">
             {/* Shared with the layer stack, so raster/DEM rows get the same
                 glyph chip. */}
-            <SwatchBacking swatch={effectiveGeom?.toUpperCase().includes('LINE') ? null : swatch}>
-              <LayerTypeIcon
-                layer={{ ...layer, dataset_geometry_type: effectiveGeom }}
-                iconId={`legend-plugin-${idx}`}
-              />
-            </SwatchBacking>
+            <LayerTypeIcon
+              layer={{ ...layer, dataset_geometry_type: effectiveGeom }}
+              iconId={`legend-plugin-${idx}`}
+            />
             <span className="font-medium text-foreground truncate">
               {entryName}
             </span>

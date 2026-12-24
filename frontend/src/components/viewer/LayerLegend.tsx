@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import type { MapTerrainConfig, SharedLayerResponse } from '@/types/api';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList, SwatchBacking } from '@/components/map/LegendEntries';
+import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
 import { legendBackingStyle } from '@/lib/legend-utils';
 import { ChevronDown, Eye, EyeOff, Layers, Table2, X } from 'lucide-react';
 import { createViewerLayerEntries, isTerrainBackingLiveVisible } from '@/components/viewer/layer-identity';
@@ -248,21 +248,19 @@ export function LayerLegend({
                   {isTableLayer(layer) ? (
                     <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   ) : (
-                    <SwatchBacking swatch={layer.geometry_type?.toUpperCase().includes('LINE') ? null : facts?.swatch}>
-                      <LayerTypeIcon
-                        layer={{
-                          dataset_geometry_type: layer.geometry_type,
-                          layer_type: layer.layer_type,
-                          dataset_record_type: layer.dataset_record_type,
-                          is_dem: layer.is_dem,
-                          paint: layer.paint,
-                          layout: layer.layout,
-                          opacity: layer.opacity,
-                          style_config: sc,
-                        }}
-                        iconId={`viewer-legend-${key}`}
-                      />
-                    </SwatchBacking>
+                    <LayerTypeIcon
+                      layer={{
+                        dataset_geometry_type: layer.geometry_type,
+                        layer_type: layer.layer_type,
+                        dataset_record_type: layer.dataset_record_type,
+                        is_dem: layer.is_dem,
+                        paint: layer.paint,
+                        layout: layer.layout,
+                        opacity: layer.opacity,
+                        style_config: sc,
+                      }}
+                      iconId={`viewer-legend-${key}`}
+                    />
                   )}
                   <span className="text-sm text-foreground flex-1 line-clamp-2" title={layerName}>
                     {layerName}

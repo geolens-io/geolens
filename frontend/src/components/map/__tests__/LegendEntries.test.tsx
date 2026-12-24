@@ -602,7 +602,7 @@ describe('legend swatches in forced colors', () => {
 
 describe('translucent swatches', () => {
   const classes = [categories([{ value: 'a', color: '#ff5a5f' }])];
-  const backed = (container: HTMLElement) => container.querySelector('[class*="--legend-backing"]');
+  const backed = (container: HTMLElement) => container.querySelector('[data-legend-backing]');
 
   it('sit on the legend backing', () => {
     const { container } = render(
@@ -623,5 +623,21 @@ describe('translucent swatches', () => {
       <LegendClassesList geometryType="LineString" classes={classes} style={legendSwatch({ fillOpacity: 0.4 })} />,
     );
     expect(backed(container)).toBeNull();
+  });
+
+  it('backs each dot of a size ramp at that dot\'s own radius', () => {
+    const sizes: LegendClasses = {
+      target: 'radius',
+      mode: 'graduated',
+      title: 'mag',
+      breaks: [],
+      items: [3, 7, 11].map((size) => ({ color: '#ff5a5f', label: `${size}`, size })),
+    };
+    const { container } = render(
+      <LegendClassesList geometryType="Point" classes={[sizes]} style={legendSwatch({ fillOpacity: 0.4 })} />,
+    );
+    const backings = Array.from(container.querySelectorAll('[data-legend-backing]'));
+    expect(backings.map((el) => el.getAttribute('rx'))).toEqual(['3', '7', '11']);
+    expect(backings.every((el) => el.tagName === 'ellipse')).toBe(true);
   });
 });

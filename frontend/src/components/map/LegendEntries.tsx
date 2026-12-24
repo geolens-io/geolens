@@ -83,18 +83,34 @@ function ringProps(s?: LegendSwatch | null) {
 }
 
 
+export function isTranslucent(s?: LegendSwatch | null): boolean {
+  return !!s && Math.min(s.opacity ?? 1, s.fillOpacity ?? 1) < 1;
+}
+
+/** The legend's basemap tone in the shape of a translucent dot, outside its element opacity. */
+function BackingDot({ cx, cy, r, s }: { cx: number; cy: number; r: number; s?: LegendSwatch | null }) {
+  if (!isTranslucent(s) || r <= 0) return null;
+  return (
+    <ellipse
+      cx={cx} cy={cy} rx={r + (s?.stroke?.width ?? 0) / 2} ry={r + (s?.stroke?.width ?? 0) / 2}
+      data-legend-backing=""
+      className="fill-transparent dark:not-forced-colors:fill-[var(--legend-backing,transparent)]"
+    />
+  );
+}
+
 /**
- * Puts the legend's basemap tone behind a translucent glyph. It wraps the glyph
- * because element opacity would dim a background set on the glyph itself.
+ * Puts the legend's basemap tone behind a translucent chip. It wraps the chip
+ * because element opacity would dim a background set on the chip itself.
  */
 export function SwatchBacking({ swatch, shape = 'rounded-sm', children }: {
   swatch?: LegendSwatch | null;
   shape?: string;
   children: React.ReactNode;
 }) {
-  if (!swatch || Math.min(swatch.opacity ?? 1, swatch.fillOpacity ?? 1) >= 1) return children;
+  if (!isTranslucent(swatch)) return children;
   return (
-    <span className={cn('inline-flex shrink-0 dark:not-forced-colors:bg-(--legend-backing)', shape)}>
+    <span data-legend-backing="" className={cn('inline-flex shrink-0 dark:not-forced-colors:bg-(--legend-backing)', shape)}>
       {children}
     </span>
   );
@@ -108,11 +124,11 @@ interface GeometrySwatchProps {
 
 export function GeometrySwatch(props: GeometrySwatchProps) {
   const geometry = (props.geometryType ?? '').toUpperCase();
-  const round = geometry.includes('POINT');
-  // A line is thinner than its cell, so a backing would read as a box of its own.
-  if (geometry.includes('LINE')) return <SwatchGlyph {...props} />;
+  // Dots back themselves, and a line is thinner than its cell, so a backing
+  // would read as a box of its own.
+  if (geometry.includes('POINT') || geometry.includes('LINE')) return <SwatchGlyph {...props} />;
   return (
-    <SwatchBacking swatch={props.style} shape={round ? 'rounded-full' : undefined}>
+    <SwatchBacking swatch={props.style}>
       <SwatchGlyph {...props} />
     </SwatchBacking>
   );
@@ -124,12 +140,14 @@ function SwatchGlyph({ geometryType, color, style: s }: GeometrySwatchProps) {
 
   if (gt.includes('POINT')) {
     return (
-      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG}`} style={opacityStyle} aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG}`} aria-hidden="true">
+        <BackingDot cx={7} cy={7} r={5} s={s} />
         <HaloRing cx={7} cy={7} r={5} s={s} />
         <circle
           cx="7" cy="7" r="5"
           fill={color}
           fillOpacity={s?.fillOpacity}
+          style={opacityStyle}
           {...ringProps(s)}
         />
       </svg>
@@ -230,22 +248,22 @@ function RadiusClassList({ items, breaks, stops, style: s }: ClassListProps) {
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <SwatchBacking swatch={s} shape="rounded-full">
-            <svg
-              viewBox="0 0 24 24" width="24" height="24"
-              className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG} ${FIT_HALO}`}
-              style={{ ...opacityStyle, [HALO_FIT_VAR]: fit } as React.CSSProperties}
-            >
-              <HaloRing cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
-              <circle
-                cx="12" cy="12"
-                r={radiusInCell(item.size, items)}
-                fill={item.color}
-                fillOpacity={s?.fillOpacity}
-                {...ringProps(s)}
-              />
-            </svg>
-          </SwatchBacking>
+          <svg
+            viewBox="0 0 24 24" width="24" height="24"
+            className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG} ${FIT_HALO}`}
+            style={{ [HALO_FIT_VAR]: fit } as React.CSSProperties}
+          >
+            <BackingDot cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
+            <HaloRing cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
+            <circle
+              cx="12" cy="12"
+              r={radiusInCell(item.size, items)}
+              fill={item.color}
+              fillOpacity={s?.fillOpacity}
+              style={opacityStyle}
+              {...ringProps(s)}
+            />
+          </svg>
           <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
