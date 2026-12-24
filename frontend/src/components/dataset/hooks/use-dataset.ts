@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { ROWS_STALE_MS } from '@/lib/constants';
 import { refreshTileToken } from '@/hooks/use-tile-token';
 import { ApiError } from '@/api/client';
 import {
@@ -94,7 +95,7 @@ export function useDatasetRows(
     queryFn: () => getDatasetRows(id, { limit, after: cursor, filters, sort, cql2Filter, gid, ...request }),
     enabled: !!id && enabled,
     placeholderData: keepPreviousData,
-    staleTime: 60_000,
+    staleTime: ROWS_STALE_MS,
   });
 }
 

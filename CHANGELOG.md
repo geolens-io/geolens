@@ -557,6 +557,8 @@ restart and what to do when an upgrade fails partway.
   and tells you when it reduced the image.
 - The dataset's Data tab scrolls sideways to reveal column sort buttons
   when you reach them with the keyboard.
+- The Data tab goes back a page when the next page turns out to have no rows,
+  instead of saying that no rows match.
 - The drawing toolbar and the discard notice stay inside the dataset map on
   narrow and short screens.
 - Tenant ownership adoption now accepts a reader with table access and no
