@@ -240,8 +240,8 @@ done
 # --- A volume that a root container filled ----------------------------------
 for FILE in "${FILES[@]}"; do
     use
-    old="$(echo "date --date='2 days ago' +%Y%m%d" | vol)_020000"
-    # Age the last set into another retention day and give it to root.
+    old="$(echo "date --date='7 days ago' +%Y%m%d" | vol)_020000"
+    # Age the last set into another retention day and week, and give it to root.
     vol "$(newest_ts)" "$old" <<'SH'
 cd /backups
 for file in daily/*"$1"*; do mv "$file" "${file/$1/$2}"; done
@@ -252,7 +252,7 @@ rm .last-good-dump.bak
 mkdir photos
 touch .allow-empty-staging photos/cat.jpg
 chmod 0640 photos/cat.jpg
-touch --date='2 days ago' daily/* .last-* .allow-empty-staging photos/cat.jpg
+touch --date='7 days ago' daily/* .last-* .allow-empty-staging photos/cat.jpg
 chown -R root:root .
 chown -R 1234:1234 photos
 SH
@@ -289,7 +289,11 @@ SH
     stop_promptly
 
     # --- Back to a root container ---------------------------------------------
+    # Such a container can't archive private files, so only the volume may refuse it.
+    echo 'chmod -R a+rX /staging' | vol
     if older_compose_backup; then fail "an older Compose file can write files of uid 1001"; fi
+    grep -q '/backups/.*Permission denied' "$WORK/older.log" \
+        || { cat "$WORK/older.log"; fail "the backup before the reversal failed for another reason"; }
     awk '/^## / { on = $0 == "## Backups run without root" } on && /^```/ { code = !code; next } on && code' \
         "$REPO_ROOT/UPGRADING.md" | sed "s/^project=.*/project='$PROJECT'/" > "$WORK/reversal.sh"
     grep -q "^project='$PROJECT'$" "$WORK/reversal.sh" || fail "UPGRADING.md has no command that returns the files to root"
