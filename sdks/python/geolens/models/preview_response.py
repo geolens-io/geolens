@@ -44,6 +44,8 @@ class PreviewResponse:
             for single-layer files.
         detected_geometry_columns (None | PreviewResponseDetectedGeometryColumnsType0 | Unset): Auto-detected lat/lon or
             geometry columns for CSV/Excel sources. Null for native geospatial formats.
+        attachments_omitted (bool | None | Unset): True when the file is a geodatabase whose attachment tables were left
+            out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
     """
 
     job_id: UUID
@@ -59,6 +61,7 @@ class PreviewResponse:
     detected_geometry_columns: (
         None | PreviewResponseDetectedGeometryColumnsType0 | Unset
     ) = UNSET
+    attachments_omitted: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -116,6 +119,12 @@ class PreviewResponse:
         else:
             detected_geometry_columns = self.detected_geometry_columns
 
+        attachments_omitted: bool | None | Unset
+        if isinstance(self.attachments_omitted, Unset):
+            attachments_omitted = UNSET
+        else:
+            attachments_omitted = self.attachments_omitted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -136,6 +145,8 @@ class PreviewResponse:
             field_dict["layers"] = layers
         if detected_geometry_columns is not UNSET:
             field_dict["detected_geometry_columns"] = detected_geometry_columns
+        if attachments_omitted is not UNSET:
+            field_dict["attachments_omitted"] = attachments_omitted
 
         return field_dict
 
@@ -248,6 +259,17 @@ class PreviewResponse:
             d.pop("detected_geometry_columns", UNSET)
         )
 
+        def _parse_attachments_omitted(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        attachments_omitted = _parse_attachments_omitted(
+            d.pop("attachments_omitted", UNSET)
+        )
+
         preview_response = cls(
             job_id=job_id,
             source_filename=source_filename,
@@ -260,6 +282,7 @@ class PreviewResponse:
             crs_unresolved=crs_unresolved,
             layers=layers,
             detected_geometry_columns=detected_geometry_columns,
+            attachments_omitted=attachments_omitted,
         )
 
         preview_response.additional_properties = d
