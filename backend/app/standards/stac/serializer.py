@@ -6,7 +6,7 @@ Pure dict restructuring -- no database queries.
 from __future__ import annotations
 
 from app.core.raster_bands import band_display_name, stac_band_nodata
-from app.standards.ogc.utils import normalize_language_tag
+from app.core.text import canonical_language_tag
 
 # Conformance class URIs for the GeoLens STAC API
 STAC_CONFORMANCE: list[str] = [
@@ -125,7 +125,7 @@ def _build_language_object(language: object) -> dict | None:
     if not isinstance(language, str):
         return None
 
-    code = normalize_language_tag(language)
+    code = canonical_language_tag(language, strict=False)
     if code is None:
         return None
 

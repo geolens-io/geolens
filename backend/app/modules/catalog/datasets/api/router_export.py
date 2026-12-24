@@ -66,6 +66,7 @@ from app.core.dependencies import get_db
 from app.core.db.tenant_session import current_tenant_var
 from app.core.tenancy import is_multi_tenant
 from app.core.public_urls import get_public_urls
+from app.core.text import canonical_language_tag
 from app.platform.extensions import get_catalog_port
 from app.platform.http.ranges import range_bound_to_this_version
 from app.platform.http.stored_bytes import (
@@ -83,7 +84,7 @@ from app.standards.ogc.errors import (
     PRECONDITION_FAILED_RESPONSE,
     SERVICE_UNAVAILABLE_RESPONSE,
 )
-from app.standards.ogc.utils import normalize_language_tag, parse_accept_languages
+from app.standards.ogc.utils import parse_accept_languages
 
 logger = structlog.get_logger()
 
@@ -189,7 +190,7 @@ def _record_language_headers(payload: dict) -> dict[str, str]:
     if not isinstance(language_value, str):
         title = payload.get("dcterms:title")
         language_value = title.get("@language") if isinstance(title, dict) else None
-    language = normalize_language_tag(language_value, fallback="en") or "en"
+    language = canonical_language_tag(language_value, strict=False) or "en"
     return {"Content-Language": language}
 
 

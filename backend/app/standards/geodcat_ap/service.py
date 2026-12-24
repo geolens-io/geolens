@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from app.core.geo import shown_extent
+from app.core.text import canonical_language_tag
 from app.standards.dcat.service import (
     DCAT_CONTEXT,
     _lang_to_uri,
@@ -32,7 +33,6 @@ from app.standards.distributions import (
     is_uri_template,
     published_distributions,
 )
-from app.standards.ogc.utils import normalize_language_tag
 from app.standards.text import (
     frequency_node,
     has_text,
@@ -127,8 +127,9 @@ def record_to_geodcat_ap(
     if include_context:
         result["@context"] = GEODCAT_AP_CONTEXT
 
-    lang = normalize_language_tag(getattr(record, "language", None), fallback="en")
-    assert lang is not None
+    lang = (
+        canonical_language_tag(getattr(record, "language", None), strict=False) or "en"
+    )
 
     result["@type"] = "dcat:Dataset"
     result["@id"] = f"{base_url}/datasets/{dataset.id}"
