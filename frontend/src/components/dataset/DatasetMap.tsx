@@ -110,8 +110,8 @@ function UnsavedEditNotice({ message, onDiscard, disabled }: { message: string; 
     >
       <p className="flex-1 text-sm">{message}</p>
       {/* Stays in view while the notice scrolls. The offsets cancel the notice's
-          padding, so no text shows around it and an unscrolled layout is unchanged. */}
-      <div className="sticky -bottom-2 -mt-1 -mb-2 flex max-w-full bg-background pt-1 pb-2 max-sm:-mx-2 max-sm:w-[calc(100%+1rem)] max-sm:px-2">
+          padding, so no text shows around it. */}
+      <div className="sticky -bottom-2 -mt-1 -mb-2 flex max-w-full bg-background pt-1 pb-2 max-sm:-mx-2 max-sm:w-[calc(100%+1rem)] max-sm:max-w-none max-sm:px-2">
         <Button
           type="button"
           variant="destructive"
