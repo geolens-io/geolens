@@ -1337,7 +1337,9 @@ once the backup service is stopped. If uid 1001 can't write them, the backup
 container logs an `ERROR:` line that names the path and keeps restarting. Then
 `scripts/upgrade.sh` can report a failed upgrade and print the rollback steps. If
 `docker compose ps` shows only `backup` failing, don't roll back: change the owner
-and run `docker compose restart backup`.
+and run `docker compose restart backup`. On such an export, an earlier image or
+Compose file needs the previous owner back, set on the file server: the command
+below can't do it.
 
 If `backup_data` is a host directory, the host account with uid 1001 can read
 the dumps wherever it can reach that directory. They hold every row and the role
@@ -1426,9 +1428,10 @@ Unless you set your own `TILE_POOL_MAX_SIZE`, add `TILE_POOL_MAX_SIZE=10` to
 file sizes Titiler for four renders per API process and the old API sends up to
 ten, so heavy raster use can return 429 without it.
 
-The backup image from 1.38 or earlier works under the 1.39 Compose file as it is.
-If you also go back to the earlier Compose file, as a source build does, that
-image can't write the files of uid 1001. With the backup service stopped,
+The backup image from 1.38 or earlier works under the 1.39 Compose file as it is,
+except on a [`root_squash` export](#backups-run-without-root). If you also go
+back to the earlier Compose file, as a source build does, that image can't write
+the files of uid 1001. With the backup service stopped,
 [return them to root](#backups-run-without-root) before you start it again.
 
 To resume an ArcGIS migration against the restored database, use a duplicate of
