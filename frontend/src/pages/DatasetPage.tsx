@@ -217,15 +217,23 @@ export function DatasetPage() {
   const [isDataTabExpanded, setIsDataTabExpanded] = useState(false);
   const toggleDataTabExpand = useCallback(() => setIsDataTabExpanded((prev) => !prev), []);
   const [isTaskMapPreviewOpen, setIsTaskMapPreviewOpen] = useState(false);
-  // The page stays mounted across a dataset id change (only DetailPanel's key
-  // remounts), so per-dataset UI state needs its own reset. A dataset with no
-  // Data tab (3D tiles, point cloud) has no control to clear a flag carried
-  // over from a table-backed dataset, which would hide the map preview and
-  // stats bar for good.
+  // The page stays mounted across a dataset id change (keys remount the
+  // header, the tabs and the chat panel), so per-dataset UI state held here
+  // needs its own reset. A dataset with no Data tab (3D tiles, point cloud) has
+  // no control to clear a flag carried over from a table-backed dataset, which
+  // would hide the map preview and stats bar for good.
   useEffect(() => {
     setIsTaskMapPreviewOpen(false);
     setIsDataTabExpanded(false);
   }, [id]);
+  // Settled in render, not in the effect above: a dialog opened for one dataset
+  // must never show open over the next one, where its confirm button would act
+  // on that dataset.
+  const [dialogDatasetId, setDialogDatasetId] = useState(id);
+  if (dialogDatasetId !== id) {
+    setDialogDatasetId(id);
+    setActiveDialog(null);
+  }
   // Pads the page clear of the fixed AI chat panel, which would otherwise
   // float over the sticky tabs and stat cells.
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -631,6 +639,9 @@ export function DatasetPage() {
   const header = error ? errorState : (
     <>
       <DatasetDetailHeader
+        // An open title editor, or a menu opened from the header, must not
+        // carry over to the next dataset and save or act there.
+        key={dataset.id}
         title={dataset.title}
         onTitleSave={handleSaveName}
         canEditTitle={canEdit}
@@ -810,6 +821,8 @@ export function DatasetPage() {
           use_ai_chat, so anonymous visitors see nothing. */}
       {token && featureTable && (
         <DatasetChatPanel
+          // A conversation, its typed question and its results belong to one dataset.
+          key={dataset.id}
           datasetId={dataset.id}
           datasetTitle={dataset.title}
           showOpenInBuilder={!isTable}
@@ -818,9 +831,12 @@ export function DatasetPage() {
         />
       )}
 
-      {/* Dialogs */}
+      {/* Dialogs. The two confirmations are keyed so a dataset change unmounts
+          them at once: a closing dialog stays clickable while it animates out,
+          and its button would act on the dataset that replaced its own. */}
       {canEdit && (
         <DatasetDeleteDialog
+          key={`delete:${dataset.id}`}
           dataset={dataset}
           open={activeDialog === 'delete'}
           onOpenChange={(open) => setActiveDialog(open ? 'delete' : null)}
@@ -854,7 +870,7 @@ export function DatasetPage() {
         </Suspense>
       )}
 
-      <AlertDialog open={activeDialog === 'unpublish'} onOpenChange={(open) => setActiveDialog(open ? 'unpublish' : null)}>
+      <AlertDialog key={`unpublish:${dataset.id}`} open={activeDialog === 'unpublish'} onOpenChange={(open) => setActiveDialog(open ? 'unpublish' : null)}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('publish.unpublishTitle', { defaultValue: 'Unpublish Dataset?' })}</AlertDialogTitle>
