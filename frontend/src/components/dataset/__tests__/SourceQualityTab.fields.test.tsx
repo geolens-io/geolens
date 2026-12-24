@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { act, render, screen, waitFor } from '@/test/test-utils';
+import { act, render, screen, waitFor, within } from '@/test/test-utils';
 import { SourceQualityTab, type SourceQualityDraftValues } from '../tabs/SourceQualityTab';
 import { buildDatasetEditCapabilities } from '../hooks/use-dataset-edit-capabilities';
 
@@ -27,21 +27,24 @@ const emptyDraft: SourceQualityDraftValues = {
   access_constraints: '',
   sensitivity_classification: '',
   quality_statement: '',
+  license: '',
   attribution: '',
 };
 
 // A category edit is held per dataset for the life of the page, so each test edits its own.
 let datasetId = 'dataset-0';
 
-function tab(canEdit: boolean, themeCategory: string[] | null = []) {
+const onDraftSave = vi.fn();
+
+function tab(canEdit: boolean, themeCategory: string[] | null = [], license = '') {
   return (
     <SourceQualityTab
       dataset={{ id: datasetId, theme_category: themeCategory } as never}
       canEdit={canEdit}
       datasetId={datasetId}
       capabilities={buildDatasetEditCapabilities({ isEditor: canEdit })}
-      draftValues={emptyDraft}
-      onDraftSave={vi.fn()}
+      draftValues={{ ...emptyDraft, license }}
+      onDraftSave={onDraftSave}
       onDraftDirtyChange={vi.fn()}
     />
   );
@@ -85,6 +88,30 @@ describe('SourceQualityTab always-editable controls', () => {
     expect(screen.getByTestId('theme-category-summary')).toHaveTextContent('Not set');
     expect(screen.queryByRole('button', { name: 'Edit categories' })).not.toBeInTheDocument();
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+});
+
+describe('SourceQualityTab license', () => {
+  beforeEach(() => onDraftSave.mockReset());
+
+  it('lets an editor add a missing license where the validation link lands', async () => {
+    const user = userEvent.setup();
+    const { container } = renderTab(true);
+    const field = container.querySelector<HTMLElement>('[data-field-anchor="license"]')!;
+
+    await user.click(within(field).getByRole('button', { name: 'Click to add license' }));
+    await user.click(within(field).getByRole('button', { name: 'e.g. CC-BY-4.0' }));
+    await user.keyboard('CC-BY-4.0{Enter}');
+
+    expect(onDraftSave).toHaveBeenCalledWith('license', 'CC-BY-4.0');
+  });
+
+  it('shows a reader the license without an editor', () => {
+    const { container } = render(tab(false, [], 'ODbL-1.0'));
+    const field = container.querySelector<HTMLElement>('[data-field-anchor="license"]')!;
+
+    expect(within(field).getByText('ODbL-1.0')).toBeInTheDocument();
+    expect(within(field).queryByRole('textbox')).not.toBeInTheDocument();
   });
 });
 

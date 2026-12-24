@@ -33,6 +33,7 @@ function invalidateFeatureDerived(qc: QueryClient, datasetId: string): void {
 function invalidateFeatureCaches(qc: QueryClient, datasetId: string): void {
   qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(datasetId) });
   qc.invalidateQueries({ queryKey: queryKeys.datasets.rowsPrefix(datasetId) });
+  qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(datasetId) });
   invalidateColumnCaches(qc, datasetId);
   invalidateFeatureDerived(qc, datasetId);
 }
@@ -150,6 +151,7 @@ export function useAddColumn() {
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.rowsPrefix(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(variables.datasetId) });
       invalidateColumnCaches(qc, variables.datasetId);
       qc.invalidateQueries({ queryKey: queryKeys.relationships.listPrefix });
@@ -178,6 +180,7 @@ export function useDropColumn() {
       if (error && !isColumnChanged(error)) return;
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.rowsPrefix(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(variables.datasetId) });
       invalidateColumnCaches(qc, variables.datasetId);
       qc.invalidateQueries({ queryKey: queryKeys.relationships.listPrefix });

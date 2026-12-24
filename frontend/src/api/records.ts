@@ -11,9 +11,12 @@ import type {
   KeywordListResponse,
 } from '@/types/api';
 
+/** The most entries these list routes return at once. */
+const LIST_LIMIT = 500;
+
 // Contacts
 export async function listContacts(recordId: string): Promise<ContactListResponse> {
-  return apiFetch<ContactListResponse>(`/records/${encodeURIComponent(recordId)}/contacts/`);
+  return apiFetch<ContactListResponse>(`/records/${encodeURIComponent(recordId)}/contacts/?limit=${LIST_LIMIT}`);
 }
 
 export async function createContact(recordId: string, data: ContactCreate): Promise<ContactResponse> {
@@ -34,11 +37,10 @@ export async function listKeywords(
   // this visibility/status expose inherited keywords past their source?"
   opts?: { audienceVisibility?: string; audienceRecordStatus?: string },
 ): Promise<KeywordListResponse> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ limit: String(LIST_LIMIT) });
   if (opts?.audienceVisibility) params.set('audience_visibility', opts.audienceVisibility);
   if (opts?.audienceRecordStatus) params.set('audience_record_status', opts.audienceRecordStatus);
-  const qs = params.size > 0 ? `?${params.toString()}` : '';
-  return apiFetch<KeywordListResponse>(`/records/${encodeURIComponent(recordId)}/keywords/${qs}`);
+  return apiFetch<KeywordListResponse>(`/records/${encodeURIComponent(recordId)}/keywords/?${params.toString()}`);
 }
 
 export async function createKeyword(recordId: string, data: KeywordCreate): Promise<KeywordResponse> {
@@ -54,7 +56,7 @@ export async function deleteKeyword(recordId: string, keywordId: string): Promis
 
 // Distributions
 export async function listDistributions(recordId: string): Promise<DistributionListResponse> {
-  return apiFetch<DistributionListResponse>(`/records/${encodeURIComponent(recordId)}/distributions/`);
+  return apiFetch<DistributionListResponse>(`/records/${encodeURIComponent(recordId)}/distributions/?limit=${LIST_LIMIT}`);
 }
 
 // The set-primary control — the only mutation the UI issues

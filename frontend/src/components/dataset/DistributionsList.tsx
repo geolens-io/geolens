@@ -10,6 +10,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { cn } from '@/lib/utils';
 import { exportFilename, isExportFormat } from '@/lib/export-formats';
 import { URL_CHIP_CLASS } from '@/components/dataset/url-chip';
+import { ListTotalNote } from '@/components/dataset/ListTotalNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Circle, CircleDot, Loader2, Download } from 'lucide-react';
@@ -414,6 +415,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
           </ul>
         </section>
       ))}
+      <ListTotalNote shown={data?.distributions.length ?? 0} total={data?.total} />
       {parquet && <DuckDbHint distribution={parquet} datasetTitle={datasetTitle} />}
     </div>
   );

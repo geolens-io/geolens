@@ -24,6 +24,7 @@ import { AiAssistButton, AiDraftPreview } from '@/components/dataset/AiAssistBut
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useSummaryDraft } from '@/hooks/use-ai-metadata';
 import { useDataset, useDatasetVersions } from '@/components/dataset/hooks/use-dataset';
+import { ListTotalNote } from '@/components/dataset/ListTotalNote';
 import { useKeywords } from '@/components/dataset/hooks/use-records';
 import { useVrtGenerations } from '@/components/import/hooks/use-vrt';
 import { useAuthStore } from '@/stores/auth-store';
@@ -141,7 +142,7 @@ function KeywordsSidebarCard({ recordId }: { recordId: string }) {
           {t('overview.tagsTitle', { defaultValue: 'Tags' })}
         </CardTitle>
       </CardHeader>
-      <CardContent className="pt-0">
+      <CardContent className="space-y-2 pt-0">
         <div className="flex flex-wrap gap-1.5">
           {data.keywords.map((kw) => (
             <span
@@ -153,6 +154,7 @@ function KeywordsSidebarCard({ recordId }: { recordId: string }) {
             </span>
           ))}
         </div>
+        <ListTotalNote shown={data.keywords.length} total={data.total} />
       </CardContent>
     </Card>
   );

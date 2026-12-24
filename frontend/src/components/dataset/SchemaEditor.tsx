@@ -44,6 +44,13 @@ import { formatMutationError } from '@/lib/error-map';
 const ALLOWED_TYPES = ['text', 'integer', 'real', 'boolean', 'date', 'timestamp'] as const;
 const COLUMN_NAME_RE = /^[a-z][a-z0-9_]{0,62}$/;
 const SYSTEM_COLUMNS = new Set(['gid', 'geom', 'geom_4326']);
+// The names the server refuses for a new column. A column a dataset already has
+// under one of the added names still shows in the list.
+const RESERVED_NAMES = new Set([
+  ...SYSTEM_COLUMNS,
+  'id', 'fid', 'ogc_fid',
+  'tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'ctid',
+]);
 
 interface SchemaEditorProps {
   datasetId: string;
@@ -103,7 +110,7 @@ export function SchemaEditor({ datasetId, columns, open, onOpenChange }: SchemaE
     if (!COLUMN_NAME_RE.test(name)) {
       return t('schema.validation.format');
     }
-    if (SYSTEM_COLUMNS.has(name)) {
+    if (RESERVED_NAMES.has(name)) {
       return t('schema.validation.reserved');
     }
     if (columns.some((c) => c.name === name)) {

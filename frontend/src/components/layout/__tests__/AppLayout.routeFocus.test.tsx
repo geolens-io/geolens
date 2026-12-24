@@ -108,3 +108,28 @@ describe('AppLayout focus on route change', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('own field'));
   });
 });
+
+describe('AppLayout scroll on route change', () => {
+  const scrollTo = vi.fn();
+
+  beforeEach(() => {
+    scrollTo.mockReset();
+    window.scrollTo = scrollTo as unknown as typeof window.scrollTo;
+  });
+
+  it('stays in place for the first in-page link after a load', async () => {
+    const router = setup('/a');
+    await act(() => router.navigate('/a#section'));
+    expect(router.state.historyAction).toBe('PUSH');
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('goes to the top for a link to another page and stays in place on back', async () => {
+    const router = setup('/a');
+    await act(() => router.navigate('/a#section'));
+    await act(() => router.navigate('/b'));
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+    await act(() => router.navigate(-1));
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+});

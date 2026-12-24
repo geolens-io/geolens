@@ -1,6 +1,7 @@
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useId, type ReactNode } from 'react';
+import { useState, useMemo, useReducer, useRef, useEffect, useLayoutEffect, useCallback, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
+import type { DatasetRowsResponse } from '@/types/api';
 import {
   useTable,
   tableFeatures,
@@ -17,7 +18,7 @@ import { useTableActivity, useTableDraft } from './hooks/use-table-draft';
 import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useDeleteFeatures, useUpdateFeature } from '@/hooks/use-features';
 import { useDebouncedValue } from '@/hooks/use-debounce';
-import { DEFAULT_ROWS_PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/lib/constants';
+import { DEFAULT_ROWS_PAGE_SIZE, PAGE_SIZE_OPTIONS, ROWS_STALE_MS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -463,6 +464,40 @@ export function AttributeTable({
   if (sort && error instanceof ApiError && error.status === 400) {
     setSorting([]);
   }
+
+  // The server offers a next page after every full one, and other people's
+  // deletes can empty a later page, so a page past the first can come back
+  // empty. Its cached reply then keeps Next off until an edit or time makes it
+  // stale; the other pages are marked stale, since their counts are older.
+  const rowsKey = (after: number) => queryKeys.datasets.rows(
+    datasetId, pageSize, after, activeFilters, sort, cql2Filter, onlyGid,
+    { ...rowsRequest, withFeatureVersions: canEdit },
+  );
+  const pageHash = hashKey(rowsKey(cursor));
+  const pageEmptied = cursorHistory.length > 1 && !isFetching && !isPlaceholderData && data?.rows.length === 0;
+  useEffect(() => {
+    if (!pageEmptied) return;
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.datasets.rowsPrefix(datasetId),
+      predicate: (query) => query.queryHash !== pageHash,
+      refetchType: 'none',
+    });
+    setCursorHistory((prev) => prev.slice(0, -1));
+  }, [pageEmptied, pageHash, queryClient, datasetId]);
+  const nextCursor = data?.next_cursor ?? null;
+  const nextPage = nextCursor === null
+    ? undefined
+    : queryClient.getQueryCache().find<DatasetRowsResponse>({ queryKey: rowsKey(nextCursor) });
+  const nextPageEmpty = nextPage?.state.data?.rows.length === 0 && !nextPage.isStaleByTime(ROWS_STALE_MS);
+  // Nothing observes that cached reply, so its expiry needs its own render.
+  const [, renderAgain] = useReducer((n: number) => n + 1, 0);
+  const emptyUntil = nextPageEmpty ? nextPage.state.dataUpdatedAt + ROWS_STALE_MS : null;
+  useEffect(() => {
+    if (emptyUntil === null) return;
+    // Timers can fire a millisecond early.
+    const timer = setTimeout(renderAgain, emptyUntil - Date.now() + 1);
+    return () => clearTimeout(timer);
+  }, [emptyUntil]);
 
   // A selection belongs to one page of one query against one table, since a
   // replacement table reuses gids. Like paging above, it is reset during
@@ -1470,7 +1505,7 @@ export function AttributeTable({
             onClick={() => { if (!returnToDraft()) handleNextPage(); }}
             // Placeholder rows belong to the previous page or order, so their
             // cursor would pair the old position with the new query.
-            disabled={data?.next_cursor == null || isPlaceholderData}
+            disabled={nextCursor === null || nextPageEmpty || isPlaceholderData}
           >
             {t('common:next')}
           </Button>

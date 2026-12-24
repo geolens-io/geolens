@@ -654,6 +654,22 @@ describe('DatasetPage editable affordance integration', () => {
   // loaded CI runners (coverage-instrumented, 2 cores) it can exceed the 5s
   // default timeout while every step is properly awaited — slowness, not a
   // race. Give it explicit headroom.
+  it('saves a field description while data editing is off', async () => {
+    setUser(EDITOR_USER);
+    const user = userEvent.setup();
+    table.saveField.mockResolvedValueOnce({});
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+    await user.click(await screen.findByRole('tab', { name: 'Structure' }, { timeout: 10_000 }));
+    expect(screen.queryByRole('button', { name: 'Manage Columns' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Residents' }));
+    await user.keyboard('{Control>}a{/Control}Resident count{Enter}');
+
+    expect(table.saveField).toHaveBeenCalledWith(
+      expect.objectContaining({ attributeId: 'field', data: { description: 'Resident count' } }),
+    );
+  });
+
   it('shows sticky pending controls for staged drafts and clears after save/cancel', { timeout: 15_000 }, async () => {
     setUser(EDITOR_USER);
     const user = userEvent.setup();

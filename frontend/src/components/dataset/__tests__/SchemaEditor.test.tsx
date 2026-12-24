@@ -111,6 +111,20 @@ describe('SchemaEditor (E-38/E-49/E-50)', () => {
     expect(input).not.toHaveAttribute('aria-invalid');
   });
 
+  it.each([
+    'gid', 'geom', 'geom_4326', 'id', 'fid', 'ogc_fid',
+    'tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'ctid',
+  ])('refuses the reserved name %s without asking the server', (name) => {
+    const mutate = vi.fn();
+    vi.mocked(useAddColumn).mockReturnValue({ mutate, isPending: false } as unknown as ReturnType<typeof useAddColumn>);
+    renderEditor();
+    fireEvent.change(screen.getByRole('textbox', { name: 'schema.addColumn' }), { target: { value: name } });
+    fireEvent.click(screen.getByRole('button', { name: /schema\.add$/ }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('schema.validation.reserved');
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   it('disables confirmation while loading and ignores a cancelled preview that arrives late', async () => {
     let finish!: () => void;
     const pending = new Promise((resolve) => {

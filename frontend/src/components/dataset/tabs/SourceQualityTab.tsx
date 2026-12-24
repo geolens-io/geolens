@@ -47,6 +47,7 @@ export type SourceQualityDraftField =
   | 'access_constraints'
   | 'sensitivity_classification'
   | 'quality_statement'
+  | 'license'
   | 'attribution';
 
 export type SourceQualityDraftValues = Record<SourceQualityDraftField, string>;
@@ -509,22 +510,29 @@ export function SourceQualityTab({
         <CardContent className="space-y-4">
           <SectionCapabilityHint capability={capabilities.usage_constraints} />
 
-          {/* License read-out — license lives here in its rights/governance home
-              (display-only; the Overview "Details" card repeats it as a glance). */}
-          {dataset.license && (
-            <div className="space-y-1">
-              <Label className="text-sm font-medium text-muted-foreground">
-                {t('metadata.license', { defaultValue: 'License' })}
-              </Label>
-              <p className="text-sm">{dataset.license}</p>
-            </div>
-          )}
+          <div className="space-y-1" data-field-anchor="license">
+            <Label className="text-sm font-medium text-muted-foreground">
+              {t('metadata.license')}
+            </Label>
+            {renderReadFirstField('license', draftValues.license, capabilities.license.editable, (
+              <EditableFieldShell capability={capabilities.license} testId="editable-field-shell-license">
+                <InlineEdit
+                  value={draftValues.license}
+                  onSave={(val) => onDraftSave('license', val)}
+                  allowClear
+                  as="p"
+                  canEdit={capabilities.license.editable}
+                  placeholder={t('metadata.licensePlaceholder')}
+                  className="text-sm"
+                  onDirtyChange={(isDirty) => onDraftDirtyChange('license', isDirty)}
+                />
+              </EditableFieldShell>
+            ), t('metadata.license'))}
+          </div>
 
-          {/* Attribution sits beside license because it is the
-              same obligation seen from the other side — license names the
-              terms, this is the credit those terms require on display. Unlike
-              license it is editable, so an operator can add a credit line a
-              source started requiring without re-ingesting the data. */}
+          {/* Attribution sits beside license because it is the same obligation
+              seen from the other side: license names the terms, this is the
+              credit those terms require on display. */}
           <div className="space-y-1" data-field-anchor="attribution">
             <Label className="text-sm font-medium text-muted-foreground">
               {t('metadata.attribution')}

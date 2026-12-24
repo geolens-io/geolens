@@ -57,6 +57,9 @@ export const queryKeys = {
     rowsPrefix: (id: string) => ['dataset-rows', id] as const,
     history: (id: string, skip: number, limit: number) =>
       ['dataset-history', id, skip, limit] as const,
+    historyPrefix: (id: string | undefined) => ['dataset-history', id] as const,
+    /** For writes to a record's contacts and keywords, which know the record id only. */
+    historyAll: ['dataset-history'] as const,
     versions: (id: string, skip: number, limit: number) =>
       ['dataset-versions', id, skip, limit] as const,
     versionsPrefix: (id: string) => ['dataset-versions', id] as const,

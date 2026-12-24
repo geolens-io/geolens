@@ -21,7 +21,7 @@ import { RetentionCard } from '../RetentionCard';
 interface DetailPanelProps {
   dataset: DatasetResponse;
   canEdit: boolean;
-  /** Gates geometry/attribute cell editing (feature-flagged separately from metadata editing). */
+  /** Gates geometry, cell and column editing (feature-flagged separately from metadata editing). */
   canEditData?: boolean;
   onTableDirtyChange?: (dirty: boolean) => void;
   /** Owner or admin: may list and revoke the dataset's write keys. Defaults to `canEdit`. */
@@ -115,6 +115,7 @@ export function DetailPanel(props: DetailPanelProps) {
     access_constraints: resolveDraftValue('access_constraints'),
     sensitivity_classification: resolveDraftValue('sensitivity_classification'),
     quality_statement: resolveDraftValue('quality_statement'),
+    license: resolveDraftValue('license'),
     attribution: resolveDraftValue('attribution'),
   }), [resolveDraftValue]);
 
@@ -188,10 +189,10 @@ export function DetailPanel(props: DetailPanelProps) {
             active={effectiveTab === 'structure'}
             onDirtyChange={setStructureDirty}
             datasetId={dataset.id}
-            canEdit={canEditData}
+            canEdit={canEdit}
+            canEditColumns={canEditData}
             columnInfo={dataset.column_info}
             capability={capabilities.theme_category}
-            gatedByDeployment={canEdit && !canEditData}
           />
           {effectiveTab === 'structure' && <RetentionCard dataset={dataset} canEdit={canManageRetention} />}
         </TabsContent>

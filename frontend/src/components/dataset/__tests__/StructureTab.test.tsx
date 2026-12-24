@@ -2,7 +2,9 @@ import { render, screen } from '@/test/test-utils';
 import { StructureTab } from '../tabs/StructureTab';
 
 vi.mock('@/components/dataset/AttributeMetadataTable', () => ({
-  AttributeMetadataTable: () => <div data-testid="attribute-metadata-table" />,
+  AttributeMetadataTable: ({ canEdit }: { canEdit: boolean }) => (
+    <div data-testid="attribute-metadata-table" data-can-edit={String(canEdit)} />
+  ),
 }));
 vi.mock('@/components/dataset/SchemaEditor', () => ({
   SchemaEditor: () => null,
@@ -11,6 +13,7 @@ vi.mock('@/components/dataset/SchemaEditor', () => ({
 const defaultProps = {
   datasetId: 'ds-1',
   canEdit: false,
+  canEditColumns: false,
   columnInfo: [{ name: 'col1', type: 'text' }],
   capability: { editable: false, reason: 'read-only' } as never,
 };
@@ -33,6 +36,7 @@ describe('StructureTab', () => {
       <StructureTab
         {...defaultProps}
         canEdit
+        canEditColumns
         capability={{ editable: true } as never}
       />,
     );
@@ -43,5 +47,13 @@ describe('StructureTab', () => {
     expect(
       screen.getByRole('button', { name: 'Manage Columns' }).closest('[data-slot="card-action"]'),
     ).toBeInTheDocument();
+  });
+
+  it('keeps field metadata editable when the deployment turns column editing off', () => {
+    render(<StructureTab {...defaultProps} canEdit capability={{ editable: true } as never} />);
+
+    expect(screen.getByTestId('attribute-metadata-table')).toHaveAttribute('data-can-edit', 'true');
+    expect(screen.queryByRole('button', { name: 'Manage Columns' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Adding and removing columns is turned off');
   });
 });

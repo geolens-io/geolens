@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useId, useLayoutEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ApiError } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -20,6 +21,9 @@ interface InlineEditProps {
   /** Emit an emptied value so the consumer can stage a clear.
    * Off by default — non-clearable fields (title) must never save empty. */
   allowClear?: boolean;
+  /** When the server refuses the value (422), keep the single-line editor open
+   * with the typed text and show the server's sentence under it. */
+  keepRefusedDraft?: boolean;
   /** Input type of the single-line editor; `date` yields and expects ISO `YYYY-MM-DD`. */
   inputType?: 'text' | 'date';
   /** Shown in view mode in place of `value`, which stays the editable raw value. */
@@ -38,12 +42,15 @@ export function InlineEdit({
   onDirtyChange,
   initialEditing = false,
   allowClear = false,
+  keepRefusedDraft = false,
   inputType = 'text',
   displayValue,
 }: InlineEditProps) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(initialEditing);
   const [draft, setDraft] = useState(value);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const refusalId = useId();
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const multilineContainerRef = useRef<HTMLDivElement>(null);
   const isDirtyRef = useRef(false);
@@ -91,16 +98,25 @@ export function InlineEdit({
         // strands the editor open or produces an unhandled rejection.
         await onSave(trimmed);
       }
-    } catch {
+    } catch (err) {
+      if (keepRefusedDraft && err instanceof ApiError && err.status === 422) {
+        const input = inputRef.current;
+        // The editor can close while the save is out, and then only a toast is seen.
+        if (!input) toast.error(err.message);
+        // A date typed since then isn't the one that was refused.
+        else if (input.value === draft) setRefusal(err.message);
+        return;
+      }
       toast.error(t('dataset:inline.saveFailed'));
-    } finally {
-      emitDirtyChange(false);
-      setEditing(false);
     }
-  }, [draft, value, allowClear, onSave, emitDirtyChange, t]);
+    setRefusal(null);
+    emitDirtyChange(false);
+    setEditing(false);
+  }, [draft, value, allowClear, keepRefusedDraft, onSave, emitDirtyChange, t]);
 
   const cancel = useCallback(() => {
     setDraft(value);
+    setRefusal(null);
     emitDirtyChange(false);
     setEditing(false);
   }, [value, emitDirtyChange]);
@@ -108,6 +124,7 @@ export function InlineEdit({
   const handleDraftChange = useCallback(
     (nextDraft: string) => {
       setDraft(nextDraft);
+      setRefusal(null);
       emitDirtyChange(computeDirty(nextDraft));
     },
     [computeDirty, emitDirtyChange],
@@ -214,20 +231,27 @@ export function InlineEdit({
     }
 
     return (
-      <input
-        ref={inputRef as React.RefObject<HTMLInputElement>}
-        type={inputType}
-        value={draft}
-        onChange={(e) => handleDraftChange(e.target.value)}
-        onBlur={save}
-        onKeyDown={handleKeyDown}
-        className={inputClasses}
-        // The single-line editor has no other accessible-name mechanism
-        // (unlike the multiline mode's `title` hint), so fall back to the
-        // caller's placeholder, the same string already shown as ghost text
-        // when the value is empty.
-        aria-label={placeholder || undefined}
-      />
+      <>
+        <input
+          ref={inputRef as React.RefObject<HTMLInputElement>}
+          type={inputType}
+          value={draft}
+          onChange={(e) => handleDraftChange(e.target.value)}
+          onBlur={save}
+          onKeyDown={handleKeyDown}
+          className={inputClasses}
+          // The single-line editor has no other accessible-name mechanism
+          // (unlike the multiline mode's `title` hint), so fall back to the
+          // caller's placeholder, the same string already shown as ghost text
+          // when the value is empty.
+          aria-label={placeholder || undefined}
+          aria-invalid={refusal ? true : undefined}
+          aria-describedby={refusal ? refusalId : undefined}
+        />
+        {refusal && (
+          <p id={refusalId} role="alert" className="mt-1 text-xs text-destructive">{refusal}</p>
+        )}
+      </>
     );
   }
 

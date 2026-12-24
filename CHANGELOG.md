@@ -336,6 +336,9 @@ restart and what to do when an upgrade fails partway.
   page changes dataset.
 - Ticking several theme categories quickly on a dataset's Metadata tab no longer
   keeps only the last one. Each save now sends every box that is ticked.
+- License can be edited on a dataset's Metadata tab, and the "License is
+  required" check links to it. Before, only the API could set it, so that check
+  could block publishing.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds
@@ -372,6 +375,9 @@ restart and what to do when an upgrade fails partway.
 - On the Structure tab, tabbing through a field description without changing
   it no longer overwrites someone else’s edit. If a save fails, you can retry
   without retyping your changes.
+- Field titles, descriptions and units on the Structure tab stay editable when an
+  administrator turns off dataset editing. That setting now hides only the
+  controls that add or remove columns there, as the server already allowed.
 - The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
   or password, or whose port isn't a number from 0 to 65535, without repeating
   the address. Before, it sent the username and password as Basic auth,
@@ -418,6 +424,8 @@ restart and what to do when an upgrade fails partway.
   starts with a fresh form, and selecting a feature without moving it no
   longer rewrites its coordinates. The data table also checks that the
   dataset still uses the same table before saving a cell.
+- A dataset's Change History includes an edit you just made. It used to show the
+  list from before the edit for up to two minutes.
 - The attribute table no longer offers editing on a dataset registered from a
   view that PostgreSQL can't update or delete through, such as a join view or
   a materialized view. Pages of such a view also load faster for editors,
@@ -433,6 +441,8 @@ restart and what to do when an upgrade fails partway.
   and records the change in the audit log. Renaming a collection to an
   existing name returns HTTP 409.
 - A collection's date range stays open when a visible dataset is ongoing.
+- When the server refuses a dataset's start or end date, the Metadata tab keeps
+  the date you typed and shows the reason under it.
 - `geolens apply` can replace a raster from a local file when its owner is at
   the storage limit. For a version 2 manifest, the CLI sends the dataset key
   with the upload. The two upload endpoints accept it as the optional query
@@ -442,6 +452,8 @@ restart and what to do when an upgrade fails partway.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.
+- The dataset page loads up to 500 contacts, keywords and distributions instead of
+  100, and says "Showing 500 of 612" when there are more.
 - Before you delete a column, the Structure tab now counts saved maps that
   use the column in a popup title, label or icon template.
 - The Structure tab asks you to review a column again if another edit in
@@ -449,6 +461,8 @@ restart and what to do when an upgrade fails partway.
   whether to delete it. The column references API returns `column_version`.
   Pass it as `expected_column_version` on DELETE to get a 409
   (`column_changed`) when the preview is stale. The parameter is optional.
+- Adding a column named `id`, `fid`, `ogc_fid` or after a PostgreSQL system
+  column, such as `xmin`, now says that the name is reserved before it is sent.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
 - Restoring a database with `scripts/restore.sh` isolates its cached tiles and
@@ -543,6 +557,8 @@ restart and what to do when an upgrade fails partway.
   and tells you when it reduced the image.
 - The dataset's Data tab scrolls sideways to reveal column sort buttons
   when you reach them with the keyboard.
+- The Data tab goes back a page when the next page turns out to have no rows,
+  instead of saying that no rows match.
 - The drawing toolbar and the discard notice stay inside the dataset map on
   narrow and short screens.
 - Tenant ownership adoption now accepts a reader with table access and no
@@ -578,6 +594,8 @@ restart and what to do when an upgrade fails partway.
   a 24 by 24 pixel target.
 - Dragging a basemap, layer or group by its handle works on touchscreens. You
   can still swipe over the row to scroll.
+- The first in-page link you follow after loading a page, such as "Go to field"
+  on a dataset, scrolls to its target instead of jumping back to the top.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.

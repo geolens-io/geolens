@@ -15,6 +15,7 @@ export type PendingDraftField =
   | 'access_constraints'
   | 'sensitivity_classification'
   | 'quality_statement'
+  | 'license'
   | 'attribution';
 
 type PendingDrafts = Partial<Record<PendingDraftField, string | null>>;

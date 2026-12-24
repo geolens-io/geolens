@@ -12,6 +12,7 @@ export type DatasetEditField =
   | 'access_constraints'
   | 'sensitivity_classification'
   | 'quality_statement'
+  | 'license'
   | 'attribution'
   | 'data_vintage_start'
   | 'data_vintage_end'
@@ -51,8 +52,9 @@ export const EDITABLE_FIELDS: DatasetEditField[] = [
   'access_constraints',
   'sensitivity_classification',
   'quality_statement',
-  // Editable so an operator can add or correct a required credit
-  // line without re-ingesting. `license` beside it stays read-only.
+  // Editable so an operator can add or correct the terms and a required
+  // credit line without re-ingesting.
+  'license',
   'attribution',
   'data_vintage_start',
   'data_vintage_end',
