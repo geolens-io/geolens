@@ -7,16 +7,6 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
-### Changed
-
-- The backup container runs backups as uid 1001 instead of root, on a read-only
-  root file system. It can now archive the private files the API and worker keep
-  in the upload volume, which used to fail a backup. Its first start changes the
-  owner of the backup files, but not their modes or times. Read
-  [Backups run without root](UPGRADING.md#backups-run-without-root) if the
-  backups live on a file server or in a host directory, or before you return to
-  an earlier Compose file.
-
 ## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
