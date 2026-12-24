@@ -353,7 +353,7 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
       return [{ ...d, url: `/datasets/${cogDatasetId}/download/cog` }];
     }
     return d.distribution_type === 'vector_tiles'
-      ? [{ ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl) }]
+      ? [{ ...d, url: vectorTileUrlForClients(d.url, visibility, publicApiBaseUrl, recordStatus) }]
       : [d];
   });
 

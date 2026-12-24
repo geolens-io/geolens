@@ -207,6 +207,25 @@ describe('AccessTab', () => {
     expect(codeBlock).not.toHaveTextContent('public_parks');
   });
 
+  it.each([
+    ['published', 'https://tiles.example.com/{z}.png'],
+    ['draft', 'https://tiles.example.com/{z}.png?api_key={your_key}'],
+  ] as const)('shows the XYZ address of a public %s raster as a client needs it', (record_status, expected) => {
+    render(
+      <AccessTab
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          record_status,
+          visibility: 'public',
+          raster: { connect: { tile_url: 'https://tiles.example.com/{z}.png?api_key={your_key}' } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    expect(screen.getByTitle(/tiles\.example\.com/)).toHaveTextContent(expected);
+    expect(screen.getByTitle(/tiles\.example\.com/).textContent).toBe(expected);
+  });
+
   it('copies the COG row of a public draft raster with a key', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

@@ -11,6 +11,7 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { useCanSetPublicVisibility } from '@/hooks/use-settings';
 import { listKeywords } from '@/api/records';
 import type { DatasetResponse, DatasetVisibility } from '@/types/api';
+import { rasterTileUrlForClients } from '@/lib/dataset-access';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -455,9 +456,11 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
             )}
             {/* XYZ Tile URL for raster/VRT datasets */}
             {tileToken === 'raster' && dataset.raster?.connect?.tile_url && (
-              <TileUrlSection tileUrl={dataset.raster.connect.tile_url} />
+              <TileUrlSection
+                tileUrl={rasterTileUrlForClients(dataset.raster.connect.tile_url, dataset.visibility, dataset.record_status)}
+              />
             )}
-            {tileToken === 'vector' && dataset.record_type !== 'table' && dataset.visibility !== 'public' && (
+            {tileToken === 'vector' && dataset.record_type !== 'table' && (dataset.visibility !== 'public' || dataset.record_status !== 'published') && (
               <p className="text-xs text-muted-foreground mt-4">{t('serviceUrls.vectorTilesKeyHint')}</p>
             )}
             <p className="text-xs text-muted-foreground mt-4">

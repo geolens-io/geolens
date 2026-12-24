@@ -11,7 +11,7 @@ vi.mock('@/api/datasets', async (importOriginal) => ({
   downloadCog: vi.fn().mockResolvedValue(undefined),
 }));
 
-const mockUseDataset = vi.hoisted(() => vi.fn(() => ({ data: undefined as unknown })));
+const mockUseDataset = vi.hoisted(() => vi.fn(() => ({ data: undefined as unknown, isPending: true })));
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({ useDataset: mockUseDataset }));
 
 const permissions = vi.hoisted(() => ({ editMetadata: false }));
@@ -143,13 +143,14 @@ it.each([
   ['private', 'published', '?api_key={your_key}'],
   ['public', 'draft', '?api_key={your_key}'],
 ])('copies the raster addresses of a %s %s dataset with the right key part', async (visibility, record_status, query) => {
-  mockUseDataset.mockReturnValue({ data: { visibility, record_status } });
+  mockUseDataset.mockReturnValue({ data: { visibility, record_status }, isPending: false });
   mockUseJobStatus.mockReturnValue({
     data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null }),
     isLoading: false,
   });
   const user = userEvent.setup();
   const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+  writeText.mockClear();
   render(<JobProgress jobId="job-1" onReset={vi.fn()} isRasterEntry />);
 
   await user.click(screen.getByRole('button', { name: 'Connect' }));
@@ -161,6 +162,32 @@ it.each([
     [`${window.location.origin}/api/datasets/ds-1/download/cog${query}`],
     [`${window.location.origin}/raster-tiles/ds-1/tiles/{z}/{x}/{y}.png${query}`],
   ]);
+});
+
+it.each([
+  ['waits for the dataset request', true],
+  ['copies with the key part when the dataset request fails', false],
+])('%s', async (_, isPending) => {
+  mockUseDataset.mockReturnValue({ data: undefined, isPending });
+  mockUseJobStatus.mockReturnValue({
+    data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null }),
+    isLoading: false,
+  });
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+  writeText.mockClear();
+  render(<JobProgress jobId="job-1" onReset={vi.fn()} isRasterEntry />);
+
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  const item = await screen.findByRole('menuitem', { name: /COG/ });
+  if (isPending) {
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    return;
+  }
+  // A disabled item still takes a click here: no stylesheet blocks the pointer.
+  expect(item).not.toHaveAttribute('aria-disabled');
+  await user.click(item);
+  expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/api/datasets/ds-1/download/cog?api_key={your_key}`);
 });
 
 describe('JobProgress source label', () => {

@@ -554,6 +554,20 @@ describe('DistributionsList', () => {
         expect(writeText).toHaveBeenCalledWith(`${route}?api_key={your_key}`);
       });
 
+      it('shows and copies a public draft vector tile address with a key', async () => {
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        mockStoredFile('pbf', '/tiles/data.parks/{z}/{x}/{y}.pbf');
+        const { data } = vi.mocked(useDistributions)('record-1');
+        data!.distributions[0].distribution_type = 'vector_tiles';
+
+        render(<DistributionsList recordId="record-1" visibility="public" recordStatus="draft" />);
+
+        await user.click(screen.getByRole('button', { name: /^Copy .* URL$/ }));
+        expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\.pbf\?api_key=\{your_key\}$/));
+      });
+
       it('is left out when no route serves the file', () => {
         mockStoredFile('vrt', 'rasters/dataset-1/abc123sha256/source.vrt');
 

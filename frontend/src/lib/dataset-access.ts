@@ -175,13 +175,26 @@ export function urlForClients(
   return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
 }
 
-/** A non-public dataset's own tile template with the API key placeholder desktop GIS clients fill in. */
+/**
+ * A raster's tile address for desktop GIS clients. The API sends it with the
+ * key placeholder at every visibility, and a placeholder is refused as a key.
+ */
+export function rasterTileUrlForClients(
+  url: string,
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'],
+): string {
+  return urlForClients(url.replace('?api_key={your_key}', ''), visibility, recordStatus);
+}
+
+/** This instance's vector tile template as desktop GIS clients need it; other hosts' stay as they are. */
 export function vectorTileUrlForClients(
   url: string,
   visibility: DatasetResponse['visibility'],
   publicApiBaseUrl: string | null | undefined,
+  recordStatus?: DatasetResponse['record_status'],
 ): string {
-  return isGeoLensVectorTileUrl(url, publicApiBaseUrl) ? urlForClients(url, visibility) : url;
+  return isGeoLensVectorTileUrl(url, publicApiBaseUrl) ? urlForClients(url, visibility, recordStatus) : url;
 }
 
 export interface DatasetAccessEndpoints {
@@ -191,7 +204,7 @@ export interface DatasetAccessEndpoints {
 }
 
 export function getDatasetAccessEndpoints(
-  dataset: Pick<DatasetResponse, 'id' | 'record_type' | 'table_name' | 'visibility'>,
+  dataset: Pick<DatasetResponse, 'id' | 'record_type' | 'table_name' | 'visibility'> & Partial<Pick<DatasetResponse, 'record_status'>>,
   publicApiBaseUrl: string | null | undefined,
   distributions: DistributionResponse[] = [],
 ): DatasetAccessEndpoints {
@@ -210,6 +223,6 @@ export function getDatasetAccessEndpoints(
     csvExportUrl:
       resolveByType(distributions, (d) => d.distribution_type === 'download' && d.format === 'csv', publicApiBaseUrl)
       ?? (featureTable ? resolveDistributionUrl(`/datasets/${dataset.id}/export?format=csv`, publicApiBaseUrl) : null),
-    vectorTilesUrl: vectorTilesUrl && vectorTileUrlForClients(vectorTilesUrl, dataset.visibility, publicApiBaseUrl),
+    vectorTilesUrl: vectorTilesUrl && vectorTileUrlForClients(vectorTilesUrl, dataset.visibility, publicApiBaseUrl, dataset.record_status),
   };
 }

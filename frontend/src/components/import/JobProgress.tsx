@@ -40,10 +40,10 @@ interface JobProgressProps {
 function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
   const { t } = useTranslation('import');
   // Who may read the dataset decides whether a copied address needs a key.
-  const { data: dataset } = useDataset(datasetId);
+  const { data: dataset, isPending } = useDataset(datasetId);
   const copy = (url: string, copied: string) => {
-    if (!dataset) return;
-    navigator.clipboard.writeText(urlForClients(url, dataset.visibility, dataset.record_status));
+    // With no answer, keep the key part: a real key works at any visibility.
+    navigator.clipboard.writeText(urlForClients(url, dataset?.visibility ?? 'private', dataset?.record_status));
     toast.success(copied);
   };
   return (
@@ -56,14 +56,14 @@ function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem
-          disabled={!dataset}
+          disabled={isPending}
           onClick={() => copy(`${window.location.origin}${getCogDownloadUrl(datasetId)}`, t('jobProgress.copiedCogUrl'))}
         >
           <Copy className="me-2 size-3.5" />
           {t('jobProgress.copyCogUrl')}
         </DropdownMenuItem>
         <DropdownMenuItem
-          disabled={!dataset}
+          disabled={isPending}
           onClick={() => copy(`${window.location.origin}/raster-tiles/${datasetId}/tiles/{z}/{x}/{y}.png`, t('jobProgress.copiedXyzUrl'))}
         >
           <Copy className="me-2 size-3.5" />
