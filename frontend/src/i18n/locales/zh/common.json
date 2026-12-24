@@ -661,7 +661,7 @@
   },
   "maps": {
     "title": "地图",
-    "createMap": "创建地图",
+    "createMap": "新建地图",
     "searchPlaceholder": "搜索地图...",
     "sortBy": "排序方式",
     "lastUpdated": "最后更新",

@@ -68,7 +68,7 @@ it.each(['list', 'grid'])('allows a custom permission holder to confirm deletion
   const user = userEvent.setup();
   render(<MapsPage />);
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
-  expect(screen.getByRole('button', { name: 'Create Map' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'New map' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Visibility' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Delete map' }));
   const dialog = screen.getByRole('alertdialog');
@@ -83,6 +83,6 @@ it.each(['list', 'grid'])('hides mutations when an editor lacks the capability i
   const user = userEvent.setup();
   render(<MapsPage />);
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
-  expect(screen.queryByRole('button', { name: 'Create Map' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New map' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Delete map' })).not.toBeInTheDocument();
 });

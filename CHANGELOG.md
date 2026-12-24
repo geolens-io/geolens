@@ -680,6 +680,8 @@ restart and what to do when an upgrade fails partway.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
+- The buttons that create a collection, map or story are worded the same way:
+  New collection, New map and New story.
 - An external page framed in a story has a white background, so its text stays
   readable in dark mode when the page sets no colors of its own.
 - A raster dataset's Access tab lists its GeoTIFF with a download link that
