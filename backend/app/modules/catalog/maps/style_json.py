@@ -691,9 +691,9 @@ def _line_arrow_companion_layer(
     return arrow_layer
 
 
-# Color-relief (hypsometric tint) 7-stop ramps mirroring the frontend
-# palettes; names match in any case and unknown ones fall back to YlOrRd, as in
-# frontend `getRampColors`.
+# Color-relief (hypsometric tint) 7-stop ramps. Only Inferno and Plasma have
+# the frontend's stops. Names match in any case and unknown ones fall back to
+# YlOrRd, as in frontend `getRampColors`.
 _COLOR_RELIEF_RAMPS: dict[str, list[str]] = {
     "Viridis": [
         "#440154",
