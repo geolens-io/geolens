@@ -598,8 +598,10 @@
     "expandResult": "Développer {{name}}",
     "featureCount_one": "{{count, number}} entité",
     "featureCount_other": "{{count, number}} entités",
+    "featureCount_many": "{{count, number}} d'entités",
     "rowCount_one": "{{count, number}} ligne",
     "rowCount_other": "{{count, number}} lignes",
+    "rowCount_many": "{{count, number}} de lignes",
     "metadata": {
       "type": "Type",
       "source": "Source",
@@ -821,6 +823,7 @@
       "chipRemove": "Supprimer \"{{name}}\"",
       "chipRemoveFeatures_one": "Supprimer \"{{name}}\" ({{count}} entité)",
       "chipRemoveFeatures_other": "Supprimer \"{{name}}\" ({{count}} entités)",
+      "chipRemoveFeatures_many": "Supprimer \"{{name}}\" ({{count}} d'entités)",
       "regionLabel": "Actions IA en attente"
     },
     "queryResult": {
@@ -829,6 +832,7 @@
       "tableLabel": "Tableau des résultats de la requête",
       "rowCount_one": "{{count}} ligne",
       "rowCount_other": "{{count}} lignes",
+      "rowCount_many": "{{count}} de lignes",
       "truncated": "(échantillon affiché)"
     },
     "bannerForbiddenTitle": "Accès à l'IA perdu",
@@ -1135,11 +1139,14 @@
     "statusLabel": "{{result}} · {{summary}}",
     "featureCount_one": "{{count, number}} entité",
     "featureCount_other": "{{count, number}} entités",
+    "featureCount_many": "{{count, number}} d'entités",
     "dismiss": "Fermer le résultat",
     "featureCountTruncated_one": "{{count, number}} sur {{total, number}} entités",
     "featureCountTruncated_other": "{{count, number}} sur {{total, number}} entités",
+    "featureCountTruncated_many": "{{count, number}} sur {{total, number}} entités",
     "featureCountTruncatedScoped_one": "{{count, number}} sur {{total, number}} entités dans l'étendue prévisualisée",
     "featureCountTruncatedScoped_other": "{{count, number}} sur {{total, number}} entités dans l'étendue prévisualisée",
+    "featureCountTruncatedScoped_many": "{{count, number}} sur {{total, number}} entités dans l'étendue prévisualisée",
     "featureCountCapped_one": "{{count, number}} première entité",
     "featureCountCapped_other": "{{count, number}} premières entités",
     "saveAsDataset": "Enregistrer comme jeu de données…",

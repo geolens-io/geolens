@@ -598,8 +598,10 @@
     "expandResult": "Expandir {{name}}",
     "featureCount_one": "{{count, number}} entidad",
     "featureCount_other": "{{count, number}} entidades",
+    "featureCount_many": "{{count, number}} de entidades",
     "rowCount_one": "{{count, number}} fila",
     "rowCount_other": "{{count, number}} filas",
+    "rowCount_many": "{{count, number}} de filas",
     "metadata": {
       "type": "Tipo",
       "source": "Fuente",
@@ -821,6 +823,7 @@
       "chipRemove": "Quitar \"{{name}}\"",
       "chipRemoveFeatures_one": "Quitar \"{{name}}\" ({{count}} entidad)",
       "chipRemoveFeatures_other": "Quitar \"{{name}}\" ({{count}} entidades)",
+      "chipRemoveFeatures_many": "Quitar \"{{name}}\" ({{count}} de entidades)",
       "regionLabel": "Acciones de IA pendientes"
     },
     "queryResult": {
@@ -829,6 +832,7 @@
       "tableLabel": "Tabla de resultados de la consulta",
       "rowCount_one": "{{count}} fila",
       "rowCount_other": "{{count}} filas",
+      "rowCount_many": "{{count}} de filas",
       "truncated": "(mostrando una muestra)"
     },
     "bannerForbiddenTitle": "Acceso a la IA perdido",
@@ -1135,11 +1139,14 @@
     "statusLabel": "{{result}} · {{summary}}",
     "featureCount_one": "{{count, number}} entidad",
     "featureCount_other": "{{count, number}} entidades",
+    "featureCount_many": "{{count, number}} de entidades",
     "dismiss": "Descartar resultado",
     "featureCountTruncated_one": "{{count, number}} de {{total, number}} entidades",
     "featureCountTruncated_other": "{{count, number}} de {{total, number}} entidades",
+    "featureCountTruncated_many": "{{count, number}} de {{total, number}} entidades",
     "featureCountTruncatedScoped_one": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
     "featureCountTruncatedScoped_other": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
+    "featureCountTruncatedScoped_many": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
     "featureCountCapped_one": "primera {{count, number}} entidad",
     "featureCountCapped_other": "primeras {{count, number}} entidades",
     "saveAsDataset": "Guardar como conjunto de datos…",

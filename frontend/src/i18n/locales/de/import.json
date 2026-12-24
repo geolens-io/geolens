@@ -111,8 +111,10 @@
       "skippedDescription": "Das Quell-Koordinatensystem hat einen engen Gültigkeitsbereich: Die Web-Mercator-Grenzen konnten darin nicht ausgedrückt werden, daher wurde die Grenzprüfung übersprungen. Es wurde keine Geometrie entfernt, aber Geometrie außerhalb der Längengrade -180° bis 180° oder der Breitengrade -85,06° bis 85,06° kann weiterhin vorhanden sein und wird auf der Karte nicht dargestellt.",
       "dropped_one": "{{count}} Objekt hat seine Geometrie vollständig verloren",
       "dropped_other": "{{count}} Objekte haben ihre Geometrie vollständig verloren",
+      "dropped_many": "{{count}} Objekte haben ihre Geometrie vollständig verloren",
       "clipped_one": "{{count}} Objekt wurde an der Grenze beschnitten",
-      "clipped_other": "{{count}} Objekte wurden an der Grenze beschnitten"
+      "clipped_other": "{{count}} Objekte wurden an der Grenze beschnitten",
+      "clipped_many": "{{count}} Objekte wurden an der Grenze beschnitten"
     },
     "zmDropped": {
       "title": "Z- oder M-Werte nicht übernommen",
@@ -528,6 +530,7 @@
     "bandCount_other": "{{value}} Bänder",
     "featureCount_one": "{{value}} Feature",
     "featureCount_other": "{{value}} Features",
+    "featureCount_many": "{{value}} Features",
     "rasterSummary": "{{bands}} · {{width}}×{{height}} · {{crs}}",
     "vectorSummary": "{{geometryType}} · {{features}} · {{crs}}",
     "noCrs": "kein CRS",
@@ -599,6 +602,7 @@
     "layerCount_other": "{{value}} Ebenen",
     "rowCount_one": "{{value}} Zeile",
     "rowCount_other": "{{value}} Zeilen",
+    "rowCount_many": "{{value}} Zeilen",
     "columnCount_one": "{{value}} Spalte",
     "columnCount_other": "{{value}} Spalten",
     "sheetOption": "{{name}} ({{rows}}, {{columns}})",

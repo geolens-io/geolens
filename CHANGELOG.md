@@ -579,6 +579,8 @@ restart and what to do when an upgrade fails partway.
   choice. If the app itself cannot load, a retry button appears.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
+- French and Spanish counts of features and rows use their wording for a
+  million, such as "de lignes" and "de filas".
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.

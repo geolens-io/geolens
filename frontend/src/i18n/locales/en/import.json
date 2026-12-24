@@ -111,8 +111,10 @@
       "skippedDescription": "The source coordinate system has a narrow area of validity, so the Web Mercator bounds could not be expressed in it and the boundary check was skipped. No geometry was removed, but geometry outside longitude -180° to 180° or latitude -85.06° to 85.06° may still be present and will not render on the map.",
       "dropped_one": "{{count}} feature lost its geometry entirely",
       "dropped_other": "{{count}} features lost their geometry entirely",
+      "dropped_many": "{{count}} features lost their geometry entirely",
       "clipped_one": "{{count}} feature was trimmed at the boundary",
-      "clipped_other": "{{count}} features were trimmed at the boundary"
+      "clipped_other": "{{count}} features were trimmed at the boundary",
+      "clipped_many": "{{count}} features were trimmed at the boundary"
     },
     "zmDropped": {
       "title": "Z or M values not kept",
@@ -606,6 +608,7 @@
     "bandCount_other": "{{value}} bands",
     "featureCount_one": "{{value}} feature",
     "featureCount_other": "{{value}} features",
+    "featureCount_many": "{{value}} features",
     "rasterSummary": "{{bands}} · {{width}}×{{height}} · {{crs}}",
     "vectorSummary": "{{geometryType}} · {{features}} · {{crs}}",
     "noCrs": "no CRS",
@@ -684,6 +687,7 @@
     "layerCount_other": "{{value}} layers",
     "rowCount_one": "{{value}} row",
     "rowCount_other": "{{value}} rows",
+    "rowCount_many": "{{value}} rows",
     "columnCount_one": "{{value}} column",
     "columnCount_other": "{{value}} columns",
     "sheetOption": "{{name}} ({{rows}}, {{columns}})",
