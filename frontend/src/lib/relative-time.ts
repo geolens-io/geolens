@@ -61,7 +61,8 @@ export function formatRelativeTime(
     }
 
     if (absoluteDeltaMs < YEAR_MS) {
-      const months = Math.round(absoluteDeltaMs / MONTH_MS);
+      // Whole months only: rounding would call six weeks "2 months ago".
+      const months = Math.floor(absoluteDeltaMs / MONTH_MS);
       return rtf.format(direction * months, 'month');
     }
 

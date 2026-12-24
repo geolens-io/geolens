@@ -22,6 +22,10 @@ describe('formatRelativeTime', () => {
     expect(formatRelativeTime(new Date(NOW.getTime() - 800 * 86_400_000), NOW, 'en')).toBe('2 years ago');
   });
 
+  it('does not round six weeks up to two months', () => {
+    expect(formatRelativeTime(new Date(NOW.getTime() - 45 * 86_400_000), NOW, 'en')).toBe('last month');
+  });
+
   it('caps at hours with maxUnit (problem-report behavior)', () => {
     expect(
       formatRelativeTime(new Date(NOW.getTime() - 49 * 3_600_000), NOW, 'en', { maxUnit: 'hour' }),

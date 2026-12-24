@@ -710,6 +710,8 @@ restart and what to do when an upgrade fails partway.
   upload a download, and missing accents and umlauts are back.
 - The admin overview's latencies and dataset counts use the language's number
   format.
+- Relative dates count whole months, so a date six weeks back reads as last
+  month instead of 2 months ago.
 - Replacing a dataset's data with a file, a publish or a re-upload from a
   service pauses its row retention when the new data holds rows older than the
   retention window. Before, the rule moved to the new table and the next hourly
