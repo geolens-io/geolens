@@ -423,10 +423,11 @@ export function DatasetChatPanel({
         <Button
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
-          className="pointer-events-auto gap-2 rounded-full shadow-lg"
+          className="pointer-events-auto gap-2 rounded-full shadow-lg max-sm:size-11 max-sm:p-0"
         >
           <Sparkles className="size-4" aria-hidden="true" />
-          {t('common:viewer.ai.launch')}
+          {/* Icon only on a phone, where the labelled pill covers headings and tabs. */}
+          <span className="max-sm:sr-only">{t('common:viewer.ai.launch')}</span>
         </Button>
       )}
     </div>
