@@ -156,8 +156,7 @@ check_process() {
 }
 
 # Docker's init stays root, so it needs the KILL capability to signal uid 1001.
-# Without it, init itself exits with 1. SIGTERM, because the image's own stop
-# signal does not end a shell that waits for a command.
+# Without it, init itself exits with 1.
 check_signal() {
     local code
     docker update --restart no "$CID" >/dev/null
