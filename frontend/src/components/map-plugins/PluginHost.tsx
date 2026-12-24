@@ -70,6 +70,8 @@ const EDGE_GAP_PX = 8;
 // A folded panel's toggle (PluginPanel, h-8).
 const FOLDED_TOGGLE_PX = 32;
 
+// The bottom anchors' side offset (`left-4`, `right-4`) and a margin on the far side.
+const ANCHOR_SIDE_PX = 24;
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 
 // Bottom anchors rise with an expanded attribution so its credits stay readable.
@@ -95,14 +97,16 @@ function bottomLayout(
   leftBottom: number,
 ) {
   const bottom = anchorBottom(anchor, corner);
-  if (!corner) return { bottom, maxHeight: undefined, compact: false };
+  if (!corner) return { bottom, maxHeight: undefined, maxWidth: undefined, compact: false };
+  // A panel wider than a squeezed map would cover the builder panel beside it.
+  const maxWidth = corner.mapWidth > 0 ? Math.max(0, corner.mapWidth - ANCHOR_SIDE_PX) : undefined;
   // Only the left anchor shares its x range with the left controls.
   const top = anchor === 'bottom-left' ? Math.max(TOP_BAND_PX, leftBottom + TOP_GAP_PX) : TOP_BAND_PX;
   const room = corner.mapHeight - bottom - top;
   const compact = room < MIN_PANEL_PX;
   // A folded panel opened from its toggle overlays the readout's row rather than clip to nothing.
   const maxHeight = Math.max(0, compact ? corner.mapHeight - bottom - 8 : room);
-  return { bottom, maxHeight, compact };
+  return { bottom, maxHeight, maxWidth, compact };
 }
 
 /** Partition active+enabled plugins by placement mode. Call once in the parent. */
@@ -324,6 +328,7 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slot
           ? {
               bottom: layout.bottom,
               maxHeight: layout.maxHeight,
+              maxWidth: layout.maxWidth,
               ...(anchor === 'bottom-left' && legendBeside && column ? { left: column.right + CALLOUT_GAP_PX } : {}),
             }
           : anchor === 'top-left'

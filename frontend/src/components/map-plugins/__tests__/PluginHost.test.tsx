@@ -253,6 +253,17 @@ describe('PluginHost in a map of limited height', () => {
     expect(anchor().style.bottom).toBe('56px');
   });
 
+  it('keeps the panel inside a map squeezed between the builder panels', () => {
+    const ctx = { ...testCtx, mapInstance: fakeMap(600, 24, 0, 216) };
+    function Host() {
+      const { byAnchor } = usePartitionedPlugins();
+      return <PluginHost byAnchor={byAnchor} ctx={ctx} />;
+    }
+    render(<Host />);
+
+    expect(anchor().style.maxWidth).toBe('192px');
+  });
+
   it('shrinks the panel to the room between the toolbar and the attribution', () => {
     renderIn(300, 24);
     expect(anchor().style.maxHeight).toBe('196px');

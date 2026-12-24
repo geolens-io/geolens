@@ -666,6 +666,8 @@ restart and what to do when an upgrade fails partway.
   Settings keeps a stable order with revoked keys last, and a missing dataset's
   page says why it may not open. Map history and the DuckDB snippet scroll with
   the keyboard.
+- When the builder's side panels squeeze the map, the legend stays inside it
+  and no longer covers the panel beside it.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
 - Below 1280 px, the audit log shows a row's resource under its action, and
