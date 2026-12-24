@@ -456,6 +456,12 @@ async def _name_archive_writer(
     )
 
 
+async def _clear_unarchivable_note(job_uuid: uuid.UUID, attempt_id: str) -> None:
+    """Forget when the upload was first found gone, so a later loss waits its own day."""
+    path = literal([PUBLISH_FOLLOWUPS_FIELD, _UNARCHIVABLE_SINCE], ARRAY(Text))
+    await _write_record(job_uuid, attempt_id, IngestJob.user_metadata.op("#-")(path))
+
+
 async def _delete_own_copy(
     job_uuid: uuid.UUID,
     attempt_id: str,
@@ -499,6 +505,7 @@ async def _archive_upload(
     *,
     failed_before: bool = False,
     rewrite: bool = False,
+    noted: bool = False,
 ) -> tuple[bool, str | None]:
     """Whether ``archive_key`` holds the upload's original, archiving it now if not, and the writer this call named when it took the job to write it.
 
@@ -516,10 +523,11 @@ async def _archive_upload(
     the copy it checked; once that write fails, an object found in place may be
     another run's, so this attempt counts none. A copy of an upload that
     changed while it was read is deleted while the record still names its
-    writer, and the next attempt, with
-    ``rewrite``, writes the archive again whatever is under its key. Any other
-    failure flags the job's archive as failed; the caller clears the flags
-    when it confirms the archive.
+    writer, and the next attempt, with ``rewrite``, writes the archive again
+    whatever is under its key. When ``noted``, an upload this call reads clears
+    the record's note that it was gone, before storage can fail the write. Any
+    other failure flags the job's archive as failed; the caller clears the
+    flags when it confirms the archive.
     """
     import app.core.db as db_module
     from app.platform.storage import get_storage
@@ -554,6 +562,8 @@ async def _archive_upload(
             return False, None
         before = Path(local).stat()
         size = before.st_size
+        if noted:
+            await _clear_unarchivable_note(job_uuid, attempt_id)
         if not rewrite and await _stored_size(archive_key) == size:
             return True, None
         async with db_module.async_session() as session:
@@ -866,14 +876,15 @@ async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
     except Exception:  # broad: a place that can't tell is no proof the upload is gone
         return set()
     noted = _UNARCHIVABLE_SINCE in record
-    if reason is None or not noted:
+    if reason is None:
+        if noted:
+            await _clear_unarchivable_note(job_uuid, row.owed_attempt)
+        return set()
+    if not noted:
         path = literal([PUBLISH_FOLLOWUPS_FIELD, _UNARCHIVABLE_SINCE], ARRAY(Text))
-        metadata = IngestJob.user_metadata.op("#-")(path)
-        if reason is not None:
-            now = func.to_jsonb(func.now())
-            metadata = func.jsonb_set(IngestJob.user_metadata, path, now)
-        if noted or reason is not None:
-            await _write_record(job_uuid, row.owed_attempt, metadata)
+        now = func.to_jsonb(func.now())
+        metadata = func.jsonb_set(IngestJob.user_metadata, path, now)
+        await _write_record(job_uuid, row.owed_attempt, metadata)
         return set()
     kept = {ARCHIVE_OWED_KEY_METADATA_KEY: archive_key}
     stored = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
@@ -1094,6 +1105,7 @@ async def _settle_storage_items(
             local_copy,
             failed_before=failed_before,
             rewrite=bool(record.get(_ARCHIVE_REWRITE)),
+            noted=_UNARCHIVABLE_SINCE in record,
         )
         # A copy found in place is the one the record named when it was taken.
         writer = named or record.get(_ARCHIVE_WRITER)

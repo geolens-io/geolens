@@ -85,6 +85,12 @@ class _Lost:
         else:
             await self.storage.put(self.path, b"original")
 
+    async def take_away(self) -> None:
+        if self.where == "local":
+            Path(self.path).unlink()
+        else:
+            await self.storage.delete(self.path)
+
     async def is_back(self) -> bool:
         if self.where == "local":
             return Path(self.path).exists()
@@ -230,6 +236,57 @@ async def test_an_upload_seen_again_starts_the_day_over(
         monkeypatch.setattr(raster_storage, "put", real_put)
         Path(lost.path).unlink()
         assert _still_owed(await lost.sweep())
+    finally:
+        await lost.drop(test_db_session)
+
+
+@pytest.mark.parametrize("where", ["local", "storage"])
+async def test_an_upload_read_before_storage_went_down_starts_the_day_over(
+    test_db_session, raster_storage, followups, staging, monkeypatch, where
+) -> None:
+    """The upload was there, though storage could no longer say so when the write had failed."""
+    lost = await _Lost(raster_storage, staging, where).owe(test_db_session)
+    try:
+        await lost.sweep()
+        await lost.noted("25 hours")
+        await lost.put_back()
+        down: list[bool] = []
+
+        def _failing_once_down(real):
+            async def _call(*args):
+                if down:
+                    raise OSError("the object store is down")
+                return await real(*args)
+
+            return _call
+
+        async def _goes_down(key, data):
+            down.append(True)
+            raise OSError("the object store is down")
+
+        with monkeypatch.context() as outage:
+            for name in ("size", "exists", "health_check"):
+                real = getattr(raster_storage, name)
+                outage.setattr(raster_storage, name, _failing_once_down(real))
+            outage.setattr(raster_storage, "put", _goes_down)
+            assert _still_owed(await lost.sweep())
+        assert down
+
+        await lost.take_away()
+        metadata = await lost.sweep()
+
+        assert _still_owed(metadata)
+        async with db_module.async_session() as session:
+            noted_now = await session.scalar(
+                text(
+                    "SELECT CAST(user_metadata #>> "
+                    "'{publish_followups,unarchivable_since}' AS timestamptz) "
+                    "> now() - interval '1 hour' "
+                    "FROM catalog.ingest_jobs WHERE id = :id"
+                ),
+                {"id": lost.job},
+            )
+        assert noted_now is True
     finally:
         await lost.drop(test_db_session)
 
