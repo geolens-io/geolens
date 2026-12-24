@@ -129,6 +129,62 @@ test.describe('Dataset Detail', () => {
     expect(download.suggestedFilename()).toBeTruthy();
   });
 
+  test('keyboard focus reveals a clipped attribute sort button', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    const columns = [
+      { name: 'site', type: 'text' },
+      { name: 'inspection_date', type: 'date' },
+      { name: 'inspection_notes', type: 'text' },
+    ];
+    await page.route(`**/api/datasets/${datasetId}/rows/**`, (route) => route.fulfill({
+      json: {
+        columns,
+        rows: Array.from({ length: 50 }, (_, index) => ({
+          gid: index + 1,
+          site: 'North',
+          inspection_date: '2026-12-01',
+          inspection_notes: 'Synthetic inspection notes for the north site',
+        })),
+        sortable_columns: columns.map(({ name }) => name),
+        approximate_total: 50,
+      },
+    }));
+    await openAdminCountriesDataset(page);
+    await page.getByRole('tab', { name: 'Data', exact: true }).click();
+
+    const region = page.getByRole('region', { name: 'Feature attributes' });
+    const site = region.getByRole('button', { name: /^site\b/ });
+    const date = region.getByRole('button', { name: /^inspection_date\b/ });
+    await date.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
+    await date.focus();
+    await expect(date).toBeInViewport({ ratio: 1 });
+    const start = await site.evaluate((button) => {
+      const scroller = button.closest<HTMLElement>('[role="region"]')!;
+      const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+      scroller.scrollTop = 100;
+      scroller.scrollLeft += button.getBoundingClientRect().right - left - 21;
+      return {
+        clipped: button.getBoundingClientRect().left < left,
+        tableTop: scroller.scrollTop,
+        pageTop: window.scrollY,
+      };
+    });
+    expect(start.clipped).toBe(true);
+    expect(start.tableTop).toBeGreaterThan(0);
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(site).toBeFocused();
+    await expect(site).toBeInViewport({ ratio: 1 });
+    expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
+
+    // A button that is not clipped must not move the rows either.
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(site).toBeFocused();
+    expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
+    expect(await page.evaluate(() => window.scrollY)).toBe(start.pageTop);
+  });
+
   test('IMPORT-04: M001 audit replay — reupload affordance is reachable via accessible name', async ({
     page,
   }) => {

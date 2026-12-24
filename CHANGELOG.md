@@ -535,6 +535,8 @@ restart and what to do when an upgrade fails partway.
   Existing download URLs and format parameters still work.
 - The map builder reduces oversized PNGs to fit the legend and source credits
   and tells you when it reduced the image.
+- The dataset's Data tab scrolls sideways to reveal column sort buttons
+  when you reach them with the keyboard.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
