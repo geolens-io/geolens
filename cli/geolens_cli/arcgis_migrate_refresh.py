@@ -120,6 +120,17 @@ def record(entry: ItemState, dataset_id: str, dataset: Any) -> None:
     entry.refreshing.pop(dataset_id, None)
 
 
+def _record_attachments(
+    entry: ItemState, dataset_id: str, marker: Mapping[str, Any]
+) -> None:
+    """Take the attachment answer of the replacement *marker* names. Its run
+    succeeded, so the new file's data went in, whatever was edited since."""
+    if "attachments" in marker:
+        key = next(k for k, d in entry.layer_datasets.items() if d == dataset_id)
+        flags = entry.attachments or {}
+        entry.attachments = {**flags, key: marker["attachments"]}
+
+
 def operator_wrote_last(
     ctx: MigrationContext, dataset: Any, operator: str | None = None
 ) -> bool:
@@ -309,13 +320,14 @@ def changed_in_geolens(
             marker = {**marker, "by": str(_value(run.triggered_by))}
             if found is not None:
                 marker["revision"] = found
-        # The admin who started the run, who may not be this run's operator.
-        if str(run.status) == "succeeded" and _published_unchanged(
-            ctx, dataset, marker
-        ):
-            record(entry, dataset_id, dataset)
+        if str(run.status) == "succeeded":
+            _record_attachments(entry, dataset_id, marker)
             ctx.save()
-            return None
+            # The admin who started the run, who may not be this run's operator.
+            if _published_unchanged(ctx, dataset, marker):
+                record(entry, dataset_id, dataset)
+                ctx.save()
+                return None
     seen = entry.last_update.get(dataset_id)
     if seen is None:
         finished = aware_time(entry.finished_at)
@@ -622,10 +634,8 @@ def _start_replace(
                 job_id=upload.job_id,
                 body=_replace.build_preview_request(layer),
             )
-        entry.attachments = {
-            **(entry.attachments or {}),
-            key: _attachments_omitted(previewed),
-        }
+        # Kept with the run: the old file's answer holds until this publishes.
+        entry.refreshing[dataset_id]["attachments"] = _attachments_omitted(previewed)
         layers_seen.update(
             found["name"] for found in _replace.layer_summaries(previewed)
         )
@@ -646,6 +656,7 @@ def _start_replace(
                 dataset_id,
                 "changed in GeoLens during the upload; it was left as it is",
             )
+        ctx.save()
         ctx.geolens.call(
             commit.sync_detailed,
             dataset_id=UUID(dataset_id),
@@ -771,6 +782,7 @@ def _bring_one(
             return problem
         return _settle_unrecorded(ctx, entry, dataset_id, problem)
     marker = entry.refreshing[dataset_id]
+    _record_attachments(entry, dataset_id, marker)
     published = get_dataset(ctx, dataset_id)
     if not _published_unchanged(ctx, published, marker):
         return _settle_unrecorded(

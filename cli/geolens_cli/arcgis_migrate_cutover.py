@@ -82,22 +82,29 @@ def attachment_losses(
     item: Mapping[str, Any], entry: ItemState | None
 ) -> list[tuple[str, str, str]]:
     """``(source, dataset, "has" | "may have")`` for each migrated layer or data
-    file whose attachments stay behind, or that GeoLens couldn't check. Of the
-    data files only a geodatabase can hold attachments, so no other is asked
-    about when nothing was recorded."""
+    file whose attachments stay behind, or that GeoLens couldn't check. A
+    replacement not yet known to have published may or may not be live, so its
+    answer counts beside the recorded one. Of the data files only a geodatabase
+    can hold attachments, so no other is asked about when nothing was
+    recorded."""
     if item.get("removed") or item["action"] not in _plan.DATASET_ACTIONS or not entry:
         return []
     is_file = item["action"] == _plan.IMPORT_FILE
     flags = entry.attachments or {}
     losses = []
     for key, dataset in entry.layer_datasets.items():
-        flag = flags.get(key)
-        if flag is False or (
-            flag is None and is_file and item["type"] != "File Geodatabase"
-        ):
+        answers = [flags.get(key)]
+        marker = entry.refreshing.get(dataset, {})
+        if "attachments" in marker:
+            answers.append(marker["attachments"])
+        has = True in answers
+        unchecked = None in answers and (
+            not is_file or item["type"] == "File Geodatabase"
+        )
+        if not has and not unchecked:
             continue
         source = _file_source(key) if is_file else f"layer {key}"
-        losses.append((source, dataset, "has" if flag else "may have"))
+        losses.append((source, dataset, "has" if has else "may have"))
     return losses
 
 
