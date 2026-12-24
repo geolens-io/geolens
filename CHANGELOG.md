@@ -692,6 +692,8 @@ restart and what to do when an upgrade fails partway.
   distance.
 - If the browser blocks the tab that a GeoTIFF download opens, GeoLens shows an
   error. Before, nothing happened.
+- That error now says that the browser blocked the new tab. An email
+  verification link without its token no longer says that it expired.
 - Dark mode now covers the browser's own controls, such as scroll bars and date
   pickers, and the Map data button on a shared map is no longer see-through.
 - In dark mode, a translucent legend swatch over a light basemap has the

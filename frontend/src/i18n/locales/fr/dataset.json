@@ -777,6 +777,7 @@
     "downloadTitle": "Téléchargement {{format}}",
     "copyNamedUrl": "Copier l'URL de {{name}}",
     "snippetLabel": "Exemple de code {{client}}",
+    "downloadBlocked": "Votre navigateur a bloqué le nouvel onglet. Autorisez les fenêtres pop-up pour ce site, puis réessayez.",
     "downloadFailed": "Échec du téléchargement.",
     "loadError": "Impossible de charger les distributions.",
     "setPrimary": "Définir {{name}} comme principal",

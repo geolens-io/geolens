@@ -37,7 +37,7 @@ it('reports a raster download whose tab the browser blocked', async () => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   mockApiFetch.mockResolvedValueOnce({ token: 'download-token' });
 
-  await expect(downloadCog('dataset-1')).rejects.toThrow('Failed to download.');
+  await expect(downloadCog('dataset-1')).rejects.toThrow('Your browser blocked the new tab.');
   expect(open).toHaveBeenCalledWith(expect.stringContaining('/datasets/dataset-1/download/cog?token=download-token'), '_blank');
 
   open.mockReturnValue({} as Window);
