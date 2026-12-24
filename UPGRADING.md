@@ -954,6 +954,11 @@ whole stack. The API, worker and migrate containers have the
 `KILL` capability for this. If your override file starts the API or worker with
 its own `sh -c`, begin that command with `exec`.
 
+The backup service now writes its files as uid 1001, not root. A Docker volume on
+a local disk needs no action. If your backups live on a file server, on an SMB
+share or exFAT disk, or in a host directory, read
+[Backups run without root](#backups-run-without-root) before you upgrade.
+
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
 take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
@@ -1319,7 +1324,7 @@ that ended up inside the value. Then run `docker compose up -d frontend`.
 
 ## Backups run without root
 
-From 1.39 the backup container starts as root only to hand over its files, then
+From 1.38 the backup container starts as root only to hand over its files, then
 runs every backup as uid 1001, like the API and worker. Its root file system is
 read-only. Update the Compose file together with the image. Under an older
 Compose file, the new image logs a `WARNING:` and keeps running backups as root.
@@ -1341,6 +1346,14 @@ or mode as that line says and run `docker compose restart backup`. On such an
 export, an earlier image or Compose file needs the previous owner back, set on
 the file server: the command below can't do it.
 
+An SMB share or an exFAT disk has no owners to change: every file gets the one
+its mount options name, or root. Before the upgrade, stop the backup service and
+mount the storage with `uid=1001,gid=1001`, for example in `/etc/fstab`. If a
+Docker volume mounts the share through `driver_opts`, change the options there.
+Docker applies them only to a new volume, so remove the backup container and the
+old volume first. That deletes no files on the share. To go back to an earlier
+Compose file, restore the previous mount options.
+
 If `backup_data` is a host directory, the host account with uid 1001 can read,
 change or delete the backups and the success markers wherever it can reach that
 directory. The backups hold every row and the role password verifiers, so close
@@ -1350,7 +1363,7 @@ A private file that root created in `upload_staging`, for example through
 `docker compose exec api`, now fails the backup. Restart the API to give it to
 uid 1001.
 
-To go back to the Compose files of 1.38 or earlier, under which backups can again
+To go back to the Compose files of 1.37 or earlier, under which backups can again
 fail on private files of the API and worker, first stop the backup service and
 return its files to root. Set `project` to the Compose project name from
 `docker volume ls`. If your Compose files mount another volume or a host
@@ -1430,7 +1443,7 @@ Unless you set your own `TILE_POOL_MAX_SIZE`, add `TILE_POOL_MAX_SIZE=10` to
 file sizes Titiler for four renders per API process and the old API sends up to
 ten, so heavy raster use can return 429 without it.
 
-The backup image from 1.38 or earlier works under the 1.39 Compose file as it is,
+The backup image from 1.37 or earlier works under the 1.38 Compose file as it is,
 except on a [`root_squash` export](#backups-run-without-root). If you also go
 back to the earlier Compose file, as a source build does, that image can't write
 the files of uid 1001. With the backup service stopped,

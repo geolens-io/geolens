@@ -157,6 +157,7 @@ def test_a_directory_the_app_user_cannot_use_stops_the_container(tmp_path: Path)
     (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
     assert f"cannot create {backups / 'daily'}." in error
     assert "1001:1001" in error
+    assert "uid=1001,gid=1001" in error
 
 
 @pytest.mark.parametrize("mode", [0o400, 0o200])

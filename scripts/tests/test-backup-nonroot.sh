@@ -156,16 +156,16 @@ check_process() {
 }
 
 # Docker's init stays root, so it needs the KILL capability to signal uid 1001.
-# Without it, init itself exits with 1.
-check_signal() {
+# Without it, init itself exits with 1. A stop signal that the waiting shell
+# ignores ends in Docker's SIGKILL after the time limit, which exits with 137.
+check_stop() {
     local code
-    docker update --restart no "$CID" >/dev/null
-    docker kill --signal TERM "$CID" >/dev/null
-    code="$(timeout 5 docker wait "$CID")" || fail "the container still runs 5 seconds after SIGTERM"
-    [ "$code" = 143 ] || fail "SIGTERM ended the container with exit code $code"
+    timeout 30 docker stop -t 5 "$CID" >/dev/null || fail "docker stop did not finish"
+    code="$(docker inspect --format '{{.State.ExitCode}}' "$CID")"
+    [ "$code" = 143 ] || fail "docker stop ended the container with exit code $code"
 }
 
-# This image under the Compose files before 1.39: root without capabilities.
+# This image under the Compose files before 1.38: root without capabilities.
 older_compose_backup() {
     docker run --rm --init --cap-drop ALL --security-opt no-new-privileges=true \
         --tmpfs /var/lib/postgresql:size=1m,mode=0700 --network "${PROJECT}_default" \
@@ -236,8 +236,8 @@ for FILE in "${FILES[@]}"; do
     check_offsite "$second"
     check_set "$second"
     ok "the scheduled run writes a second restorable set"
-    check_signal
-    ok "Docker's init passes SIGTERM to the backup process of uid 1001"
+    check_stop
+    ok "docker stop ends the backup process of uid 1001 with SIGTERM"
 done
 
 # --- A volume that a root container filled ----------------------------------

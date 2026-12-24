@@ -2116,7 +2116,7 @@ docker compose logs -f backup
 | `ERROR: pg_dump failed` | DB dump failed; no artifacts written for this cycle |
 | `ERROR: <filename> failed verification (pg_restore could not read it) — discarding the corrupt dump` | The new dump did not read back end-to-end; it was deleted and the cycle failed |
 | `ERROR: BACKUP_RETENTION_DAILY='...' must be >= 1` (or `..._WEEKLY`, or the `is not a plain integer` variant) | The entrypoint refused to start: retention must be an integer of at least 1, because a retention of 0 would delete each backup the moment it is written |
-| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: uid 1001 has no access to the backup files. [Change their owner or mode](UPGRADING.md#backups-run-without-root) |
+| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: uid 1001 has no access to the backup files. [Change their owner or mode, or the mount options](UPGRADING.md#backups-run-without-root) |
 
 Every explicitly handled failure path logs an `ERROR:` marker, so one grep
 catches those:
@@ -3639,7 +3639,7 @@ you ran the upgrade from `scripts/`.
 }
 ```
 
-After a rollback to 1.38 or earlier, backup storage that refuses `chown`, such as
+After a rollback to 1.37 or earlier, backup storage that refuses `chown`, such as
 an NFS export with `root_squash`, needs
 [the previous owner back](UPGRADING.md#backups-run-without-root) before you start
 backups again.

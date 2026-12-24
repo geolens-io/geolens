@@ -1716,7 +1716,9 @@ drop_root() {
     [ "$(id -u)" -eq 0 ] || return 0
     local owner="${APP_UID}:${APP_GID}" blocked
     local -a as_app=(setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups)
-    local -a markers=("$BACKUP_DIR"/.{last-success,last-offsite-success,last-good-dump,allow-empty-staging})
+    local -a markers
+    # Bash 3.2 on macOS, where the tests also run, expands no braces in `local`.
+    markers=("$BACKUP_DIR"/.{last-success,last-offsite-success,last-good-dump,allow-empty-staging})
 
     if ! "${as_app[@]}" true 2>/dev/null; then
         log "WARNING: this container cannot change user, so backups still run as root. Update docker-compose.yml or docker-compose.prod.yml to this release."
@@ -1736,7 +1738,7 @@ drop_root() {
         for path; do
             [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ] && { [ ! -d "$path" ] || [ -x "$path" ]; }; } || { echo "cannot write $path"; exit 1; }
         done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}")"; then
-        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} with mode u+rwX on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} with mode u+rwX on the host or file server that stores them. Storage with a fixed owner, such as an SMB share or exFAT disk, needs the mount options uid=${APP_UID},gid=${APP_GID} instead. Then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
         exit 1
     fi
     export HOME="$APP_HOME"
