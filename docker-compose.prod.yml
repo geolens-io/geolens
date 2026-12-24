@@ -137,8 +137,7 @@ x-app-runtime-env: &app-runtime-env
 # api, worker and backup start as root, chown their volumes, then setpriv to uid
 # 1001. The added caps cover only that, plus KILL so Docker's init, which stays
 # root, can pass a stop signal on. migrate runs as uid 1001 and only shares the
-# list.
-# titiler drops all caps and stays out.
+# list. titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
