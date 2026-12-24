@@ -13,7 +13,7 @@ from app.platform.jobs.heartbeat import (
     previous_version_table,
 )
 from app.platform.jobs.models import IngestJob
-from app.platform.jobs.sweep import JOB_TIMEOUT_SECONDS
+from app.platform.jobs.sweep import JOB_TIMEOUT_SECONDS, fail_stale_jobs
 from tests.factories import create_dataset, get_user_id
 from tests.stale_settlers import STALE_SETTLERS
 
@@ -76,6 +76,57 @@ async def test_a_lost_workers_staging_table_goes_with_its_settlement(
 
     await test_db_session.refresh(job)
     assert (job.status, job.error_code) == ("failed", "worker_lost")
+    assert not await _exists(test_db_session, staging)
+
+
+@pytest.mark.parametrize("route", ["single", "batch"])
+async def test_a_status_poll_leaves_every_staging_table_to_the_sweep(
+    client, admin_auth_header, test_db_session, route
+) -> None:
+    """A status request settles its own job and drops no table."""
+    stale = await _job(
+        test_db_session,
+        "running",
+        started_at=datetime.now(timezone.utc)
+        - timedelta(seconds=JOB_TIMEOUT_SECONDS + 60),
+    )
+    other = await _job(test_db_session, "failed")
+    tables = [
+        await _table(
+            test_db_session, attempt_scoped_staging_table(_base(), job.attempt_id)
+        )
+        for job in (stale, other)
+    ]
+    stale_id = str(stale.id)
+
+    if route == "single":
+        response = await client.get(f"/jobs/{stale_id}", headers=admin_auth_header)
+        polled = response.json()
+    else:
+        response = await client.post(
+            "/jobs/status/", json={"job_ids": [stale_id]}, headers=admin_auth_header
+        )
+        [polled] = response.json()["jobs"]
+
+    assert polled["status"] == "failed", response.text
+    assert [await _exists(test_db_session, name) for name in tables] == [True, True]
+
+    await fail_stale_jobs(test_db_session)
+
+    assert [await _exists(test_db_session, name) for name in tables] == [False, False]
+
+
+async def test_admin_cleanup_drops_a_settled_attempts_table(
+    client, admin_auth_header, test_db_session
+) -> None:
+    job = await _job(test_db_session, "failed")
+    staging = await _table(
+        test_db_session, attempt_scoped_staging_table(_base(), job.attempt_id)
+    )
+
+    response = await client.post("/jobs/cleanup/stale/", headers=admin_auth_header)
+
+    assert response.status_code == 200, response.text
     assert not await _exists(test_db_session, staging)
 
 
@@ -219,7 +270,6 @@ async def test_the_retention_purge_keeps_a_row_whose_table_remains(
 ) -> None:
     """The row is the only proof of the table's owner, so it outlives the table."""
     from app.core.config import settings
-    from app.platform.jobs.sweep import fail_stale_jobs
 
     monkeypatch.setattr(settings, "ingest_jobs_retention_days", 1)
     old = datetime.now(timezone.utc) - timedelta(days=30)
@@ -269,7 +319,6 @@ async def test_the_purge_reads_the_staging_catalog_once(
     from sqlalchemy.sql.dml import Delete
 
     from app.core.config import settings
-    from app.platform.jobs.sweep import fail_stale_jobs
 
     monkeypatch.setattr(settings, "ingest_jobs_retention_days", 1)
     plans: list[list[str]] = []

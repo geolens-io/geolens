@@ -259,7 +259,8 @@ async def _settle_stale(db: AsyncSession, jobs: Sequence[IngestJob]) -> None:
     publish_refresh_reconciliation(outcome)
     # Only after the commit: a reap before it could delete what a
     # rolled-back settlement still owns.
-    await _reap_committed_staged_paths(outcome)
+    # Other jobs' staging tables are the background sweep's to drop.
+    await _reap_committed_staged_paths(outcome, reap_attempt_tables=False)
     for job in stale:
         await db.refresh(job)
 

@@ -700,6 +700,9 @@ restart and what to do when an upgrade fails partway.
   upload is gone, is no longer retried every four hours without end. After a
   day it goes to review with a reason, and an administrator decides what to do
   in **Admin > Jobs**. Nothing is deleted.
+- Checking an import job's status no longer drops the leftover staging tables
+  of other jobs while the request waits. The background sweep removes them, so
+  a stale job's own table can stay for about five minutes longer.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
   worker starts before the queue acknowledges dispatch. Repeating the same
   request returns the existing IDs without importing the layers twice.

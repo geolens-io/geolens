@@ -530,8 +530,14 @@ async def _sweep_expired_presigned_staging(
 
 async def _reap_committed_staged_paths(
     outcome: StaleCleanupOutcome,
+    *,
+    reap_attempt_tables: bool = True,
 ) -> StaleCleanupOutcome:
-    """Delete staging artifacts only after their job-row purge is durable."""
+    """Delete staging artifacts only after their job-row purge is durable.
+
+    ``reap_attempt_tables=False`` skips the staging tables of settled
+    attempts, whose pass covers jobs ``outcome`` never touched.
+    """
     from app.core.tenancy import is_multi_tenant
 
     local_files_reaped = 0
@@ -625,7 +631,8 @@ async def _reap_committed_staged_paths(
 
     # Tables go only once the row that stopped owning them is durable.
     await _reap_unadopted_analysis_outputs(outcome._unadopted_analysis_tables)
-    await attempt_tables.reap_settled_attempt_tables()
+    if reap_attempt_tables:
+        await attempt_tables.reap_settled_attempt_tables()
 
     return replace(
         outcome,
