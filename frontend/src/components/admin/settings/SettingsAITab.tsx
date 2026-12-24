@@ -370,9 +370,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
     <div className="space-y-6">
       {/* --- Inference (LLM) Configuration --- */}
       <div className="space-y-4">
-        <h3 className="eyebrow mb-4">
+        <h2 className="eyebrow mb-4">
           {t('ai.sectionInference')}
-        </h3>
+        </h2>
 
         <div className="flex items-center justify-between max-w-md">
           <div className="space-y-0.5">
@@ -494,9 +494,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
 
       {/* --- Semantic Search & Embeddings --- */}
       <div>
-        <h3 className="eyebrow mb-4">
+        <h2 className="eyebrow mb-4">
           {t('ai.sectionSemanticSearch')}
-        </h3>
+        </h2>
 
         <div className="space-y-5">
           {/* Semantic search toggle */}
@@ -742,9 +742,9 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
 
       {/* --- API Key Status --- */}
       <div>
-        <h3 className="eyebrow mb-4">
+        <h2 className="eyebrow mb-4">
           {t('ai.sectionApiKeys')}
-        </h3>
+        </h2>
         <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 p-3 max-w-md mb-4">
           <Info className="h-4 w-4 text-muted-foreground mt-0.5 flex-shrink-0" />
           <p className="text-sm text-muted-foreground">

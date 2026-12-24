@@ -13,6 +13,8 @@ export interface PluginContext {
   mapInstance: MaplibreMap | null;
   layers: MapLayerResponse[];
   mapId: string;
+  /** The basemap the map is showing; a legend backs translucent swatches in its tone. */
+  basemapStyle?: string | null;
   /** Map-level terrain config; drives the synthetic "3D terrain" legend entry. */
   terrainConfig?: MapTerrainConfig | null;
   /** Map-level custom legend title; null/undefined means no heading override. */

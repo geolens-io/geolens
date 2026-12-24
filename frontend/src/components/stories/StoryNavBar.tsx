@@ -66,7 +66,7 @@ export function StoryNavBar({ title, chapters, active, onSelect, collapsed }: St
 
   return (
     <nav aria-label={t('reader.chaptersLabel')} className="flex items-center gap-4 border-b bg-background px-4 py-2">
-      <p className="min-w-0 truncate text-sm font-semibold text-foreground md:max-w-[16rem] md:shrink-0">{title}</p>
+      <p className="min-w-0 truncate text-sm font-semibold text-foreground md:max-w-[45%] md:shrink-0">{title}</p>
       {collapsed ? (
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>

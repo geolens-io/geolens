@@ -73,6 +73,29 @@ describe('floating dock inset', () => {
     spy.mockRestore();
   });
 
+  it('follows the launcher when its width changes', () => {
+    setAvailable(true);
+    let resized = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resized = callback; }
+      observe() {}
+      unobserve() {}
+      disconnect = disconnect;
+    });
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 176 } as DOMRect);
+    const { unmount } = renderPanel();
+
+    spy.mockReturnValue({ width: 44 } as DOMRect);
+    resized();
+    expect(readReach()).toBe('calc(44px + 4.5rem)');
+
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('reserves the lifted launcher position above the pending-edits bar', () => {
     setAvailable(true);
     render(

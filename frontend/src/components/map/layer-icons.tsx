@@ -7,7 +7,7 @@ import type { MapLayerResponse } from '@/types/api';
 import { legendFacts, rampGradient } from './legend-facts';
 import type { LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
 import { lineStrokeParts } from './line-dash';
-import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, UNDERLAY } from './LegendEntries';
+import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, SwatchBacking, UNDERLAY, isTranslucent } from './LegendEntries';
 
 /** Shape hints for the icon glyph. Its stroke, fill opacity and pattern come from the layer's legend swatch. */
 interface StyleHints {
@@ -99,10 +99,11 @@ function gradientStops(colors: string[], discrete?: boolean) {
   ]);
 }
 
-function HeatmapIcon({ colors, layerId, opacityStyle, ramp }: IconSubProps) {
+function HeatmapIcon({ colors, layerId, opacityStyle, ramp, swatch }: IconSubProps) {
   const gradientId = `layer-heat-${layerId}`;
   const stops = ramp ? rampGradient(ramp) : colors.map((color, i) => ({ color, offset: i / (colors.length - 1) }));
   return (
+    <SwatchBacking swatch={swatch} shape="rounded-full">
     <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center" style={opacityStyle}>
       <svg width="14" height="14" viewBox="0 0 14 14" className={`h-3.5 w-3.5 rounded-full ${KEEP_DATA_COLOR} ${SWATCH_EDGE}`}>
         <defs>
@@ -115,6 +116,7 @@ function HeatmapIcon({ colors, layerId, opacityStyle, ramp }: IconSubProps) {
         <circle cx="7" cy="7" r="6.5" fill={`url(#${gradientId})`} />
       </svg>
     </span>
+    </SwatchBacking>
   );
 }
 
@@ -182,6 +184,23 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
   const ring = swatch?.stroke ?? null;
   const fillOpacity = fillOpacityOf(swatch);
 
+  // A translucent glyph gets the legend's basemap tone behind it, as a copy of
+  // itself so it keeps the glyph's size and shape.
+  const backed = (glyph: React.ReactElement, strokeWidth: number) => {
+    if (!isTranslucent(swatch)) return glyph;
+    return (
+      <span className="relative isolate inline-flex shrink-0">
+        {glyph}
+        <Icon
+          data-legend-backing=""
+          className={`absolute inset-0 -z-10 ${sizeClass} invisible dark:not-forced-colors:visible`}
+          strokeWidth={strokeWidth}
+          style={{ fill: 'var(--legend-backing, transparent)', stroke: 'var(--legend-backing, transparent)' }}
+        />
+      </span>
+    );
+  };
+
   // A patterned polygon draws the pattern INSTEAD of a fill. Deliberately a
   // square chip, matching the picker and legend chips: the pentagon glyph has no
   // fill we can pattern without duplicating all five patterns as SVG defs.
@@ -194,6 +213,7 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
     };
     if (fillOpacity !== undefined) patternFillStyle.opacity = fillOpacity;
     return (
+      <SwatchBacking swatch={swatch}>
       <span
         className={`relative inline-block h-3.5 w-3.5 shrink-0 overflow-hidden rounded-sm border ${KEEP_DATA_COLOR} ${ring ? FORCED_EDGE : SWATCH_EDGE}`}
         style={{
@@ -204,25 +224,27 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
       >
         <span className="absolute inset-0" style={patternFillStyle} />
       </span>
+      </SwatchBacking>
     );
   }
 
   if (colors.length <= 1) {
     const color = colors[0] ?? MAP_COLORS.icon.fallback;
     const stroke = ring ? { stroke: ring.color, strokeWidth: isPoint ? 2 : 2.5 } : { strokeWidth: 0 };
-    return (
+    return backed(
       <span style={opacityStyle} className="inline-flex">
         {/* fillOpacity on the SVG fill, not the span: a stroke-only style
             (fill-opacity: 0) must leave the outline visible. */}
         <Icon className={`${sizeClass} ${KEEP_DATA_COLOR} ${glyphEdge}`} fill={color} fillOpacity={fillOpacity} {...stroke} />
-      </span>
+      </span>,
+      stroke.strokeWidth,
     );
   }
 
   const gradientId = `layer-grad-${layerId}`;
   const stroke = ring ? { stroke: ring.color, strokeWidth: isPoint ? 1.5 : 2.5 } : { strokeWidth: 0 };
 
-  return (
+  return backed(
     <span className="relative inline-flex" style={opacityStyle}>
       <span className={`relative inline-flex ${sizeClass}`}>
         <svg width="0" height="0" className={`absolute ${KEEP_DATA_COLOR}`}>
@@ -234,7 +256,8 @@ function ShapeIcon({ colors, layerId, opacityStyle, styleHints, swatch, isPoint,
         </svg>
         <Icon className={`${sizeClass} ${KEEP_DATA_COLOR} ${glyphEdge}`} fill={`url(#${gradientId})`} fillOpacity={fillOpacity} {...stroke} />
       </span>
-    </span>
+    </span>,
+    stroke.strokeWidth,
   );
 }
 

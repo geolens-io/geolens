@@ -61,8 +61,10 @@ export function formatRelativeTime(
     }
 
     if (absoluteDeltaMs < YEAR_MS) {
-      const months = Math.round(absoluteDeltaMs / MONTH_MS);
-      return rtf.format(direction * months, 'month');
+      // Whole months, counted rather than named: rounding would call six weeks
+      // two months, and "last month" can name the wrong calendar month.
+      const months = Math.floor(absoluteDeltaMs / MONTH_MS);
+      return new Intl.RelativeTimeFormat(locale, { numeric: 'always' }).format(direction * months, 'month');
     }
 
     const years = Math.round(absoluteDeltaMs / YEAR_MS);

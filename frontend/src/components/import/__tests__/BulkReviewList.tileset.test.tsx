@@ -68,6 +68,8 @@ describe('BulkReviewList with a tileset', () => {
 
     expect(screen.getByText('3D Tiles 1.1 · 2 KB · Region')).toBeInTheDocument();
     expect(screen.getByText('Tileset')).toBeInTheDocument();
+    // The page's h1 is the only heading above the card.
+    expect(screen.getByRole('heading', { level: 2, name: 'Tileset' })).toBeInTheDocument();
     expect(screen.getByText('(-1.0000, -1.0000) to (1.0000, 1.0000)')).toBeInTheDocument();
     expect(screen.getByText('3DT')).toBeInTheDocument();
     expect(screen.getByText('1 file · 1 tileset')).toBeInTheDocument();

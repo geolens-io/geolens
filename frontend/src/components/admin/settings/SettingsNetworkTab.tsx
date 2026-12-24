@@ -185,7 +185,7 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
       {/* Notification channel status + test-send */}
       <div className="space-y-3 border rounded-md p-4">
         <div>
-          <h3 className="text-sm font-medium">{t('settings.notifications.title')}</h3>
+          <h2 className="text-sm font-medium">{t('settings.notifications.title')}</h2>
           <p className="text-sm text-muted-foreground mt-1">{t('settings.notifications.description')}</p>
         </div>
 

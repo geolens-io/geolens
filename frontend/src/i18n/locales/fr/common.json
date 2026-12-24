@@ -648,7 +648,7 @@
   },
   "maps": {
     "title": "Cartes",
-    "createMap": "Créer une carte",
+    "createMap": "Nouvelle carte",
     "searchPlaceholder": "Rechercher des cartes...",
     "sortBy": "Trier par",
     "lastUpdated": "Dernière mise à jour",

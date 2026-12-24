@@ -8,6 +8,7 @@ import { legendEntryName, legendFacts } from '@/components/map/legend-facts';
 import { Pencil, Check } from 'lucide-react';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
 import type { PluginContext } from '../types';
+import { legendBackingStyle } from '@/lib/legend-utils';
 
 export function LegendPlugin({ ctx }: { ctx: PluginContext }) {
   const { t } = useTranslation('builder');
@@ -37,7 +38,7 @@ export function LegendPlugin({ ctx }: { ctx: PluginContext }) {
   }
 
   return (
-    <div className="space-y-0 min-w-44">
+    <div className="space-y-0 min-w-44" style={legendBackingStyle(ctx.basemapStyle)}>
       {/* Map-level legend title: the row shows only with a custom title or the
           editor open; the pencil is always present in editable contexts. */}
       {(legendTitle || canEdit) && (

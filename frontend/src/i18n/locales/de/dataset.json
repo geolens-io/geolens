@@ -781,6 +781,8 @@
     "downloadNamed": "{{name}} herunterladen",
     "downloadTitle": "{{format}}-Download",
     "copyNamedUrl": "URL von {{name}} kopieren",
+    "snippetLabel": "Codebeispiel für {{client}}",
+    "downloadBlocked": "Ihr Browser hat den neuen Tab blockiert. Lassen Sie Pop-ups für diese Website zu und versuchen Sie es erneut.",
     "downloadFailed": "Herunterladen fehlgeschlagen.",
     "loadError": "Verteilungen konnten nicht geladen werden.",
     "setPrimary": "{{name}} als primär festlegen",

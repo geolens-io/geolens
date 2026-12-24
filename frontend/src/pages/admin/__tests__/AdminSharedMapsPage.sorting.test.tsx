@@ -73,6 +73,12 @@ describe('AdminSharedMapsPage sorting', () => {
     expect(lastCall()).toMatchObject({ sort: 'created_at', order: 'desc' });
   });
 
+  it('gives every column header a name, the disclosure column included', () => {
+    renderPage();
+
+    for (const header of screen.getAllByRole('columnheader')) expect(header).toHaveAccessibleName();
+  });
+
   it('names the sortable header with its visible label plus the next action', () => {
     renderPage();
 

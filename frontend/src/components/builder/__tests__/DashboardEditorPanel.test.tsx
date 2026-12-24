@@ -106,7 +106,7 @@ describe('DashboardEditorPanel', () => {
       expect.objectContaining({ type: 'indicator', layer_id: parcels.id, scope: 'layer' }),
     ]);
     expect(screen.getByRole('combobox', { name: 'Layer' })).toHaveTextContent('Parcels');
-    const preview = screen.getByRole('region', { name: 'Preview' });
+    const preview = screen.getByRole('group', { name: 'Preview' });
     expect(await within(preview).findByText('42')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('dataset-1', { op: 'count' }, expect.anything());
   });
@@ -184,13 +184,13 @@ describe('DashboardEditorPanel', () => {
     expect(
       screen.getByText('The layer has no column “name”. Pick another before saving.'),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Preview' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Preview' })).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole('combobox', { name: 'Group by' }));
     await user.click(await screen.findByRole('option', { name: 'land_use' }));
 
     expect(screen.queryByText(/Pick another before saving/)).not.toBeInTheDocument();
-    expect(await screen.findByRole('region', { name: 'Preview' })).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Preview' })).toBeInTheDocument();
     expect(lastDraft(onChange).widgets[0].config).toMatchObject({ column: 'land_use' });
   });
 
@@ -388,7 +388,7 @@ describe('DashboardEditorPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Add Bar chart' }));
 
     expect(screen.getByRole('heading', { level: 3, name: 'Count by Land use' })).toBeInTheDocument();
-    const preview = await screen.findByRole('region', { name: 'Preview' });
+    const preview = await screen.findByRole('group', { name: 'Preview' });
     expect(within(preview).getByRole('heading', { level: 4, name: 'Count by Land use' })).toBeInTheDocument();
   });
 
@@ -396,7 +396,7 @@ describe('DashboardEditorPanel', () => {
     const user = userEvent.setup();
     render(<Harness onChange={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Add Indicator' }));
-    const preview = await screen.findByRole('region', { name: 'Preview' });
+    const preview = await screen.findByRole('group', { name: 'Preview' });
     expect(within(preview).getByRole('heading', { level: 4 })).toBeInTheDocument();
     expect(within(preview).queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
   });
@@ -511,7 +511,7 @@ describe('DashboardEditorPanel', () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
     await user.click(screen.getByRole('button', { name: 'Add Indicator' }));
-    const preview = screen.getByRole('region', { name: 'Preview' });
+    const preview = screen.getByRole('group', { name: 'Preview' });
     expect(await within(preview).findByText('42')).toBeInTheDocument();
 
     expect(screen.getByText('Only count features where…')).toBeInTheDocument();
@@ -647,7 +647,7 @@ describe('DashboardEditorPanel', () => {
     expect(lastDraft(onChange).widgets[0].config).toEqual({ text: '## Notes\n\nRead **this**' });
 
     // The preview starts a level below the preview's own h4 heading.
-    const preview = screen.getByRole('region', { name: 'Preview' });
+    const preview = screen.getByRole('group', { name: 'Preview' });
     expect(await within(preview).findByRole('heading', { level: 5, name: 'Notes' })).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -56,7 +56,7 @@ export function StoryFrameHostsField({ settings, hosts, onChange, onReset, envOn
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <h3 className="text-base font-medium">{t('settings.storyFrames.title')}</h3>
+        <h2 className="text-base font-medium">{t('settings.storyFrames.title')}</h2>
         <SettingSourceBadge
           source={findSetting(settings, 'story_frame_hosts')?.source ?? 'default'}
           settingKey="story_frame_hosts"

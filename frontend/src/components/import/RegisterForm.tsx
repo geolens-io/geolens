@@ -136,7 +136,7 @@ export function RegisterForm() {
 
     return (
       <div className="overflow-hidden rounded-xl border border-border bg-card p-5 space-y-4">
-        <h3 className="text-sm font-semibold">{t('register.resultsTitle')}</h3>
+        <h2 className="text-sm font-semibold">{t('register.resultsTitle')}</h2>
         {successes.length > 0 && (
           <div className="space-y-1.5">
             {successes.map((r) => (
@@ -215,11 +215,11 @@ export function RegisterForm() {
             allRegistered ? 'text-success' : 'text-muted-foreground',
           )}
         />
-        <h3 className="text-base font-medium mb-1.5">
+        <h2 className="text-base font-medium mb-1.5">
           {allRegistered
             ? t('register.emptyStateAllRegistered.title')
             : t('register.emptyStateNoTables.title')}
-        </h3>
+        </h2>
         <p className="text-sm text-muted-foreground max-w-md mx-auto">
           {allRegistered
             ? t('register.emptyStateAllRegistered.body')

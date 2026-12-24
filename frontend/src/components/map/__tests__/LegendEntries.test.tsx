@@ -426,7 +426,7 @@ describe('legend swatches in forced colors', () => {
     const { container } = render(
       <LegendClassesList geometryType="Polygon" classes={[entry('categorical', 'color')]} />,
     );
-    const swatch = container.querySelector('li > div') as HTMLElement;
+    const swatch = container.querySelector('li div') as HTMLElement;
     expect(swatch).toHaveClass(KEEP, 'forced-colors:outline-[CanvasText]');
   });
 
@@ -438,7 +438,7 @@ describe('legend swatches in forced colors', () => {
         classes={[entry('categorical', 'color')]}
       />,
     );
-    const swatch = container.querySelector('li > div') as HTMLElement;
+    const swatch = container.querySelector('li div') as HTMLElement;
     expect(swatch).toHaveClass('border', KEEP, 'forced-colors:outline-[CanvasText]');
     expect(swatch.style.borderColor).toBe('rgb(255, 90, 95)');
   });
@@ -452,7 +452,7 @@ describe('legend swatches in forced colors', () => {
     const { container } = render(
       <LegendClassesList geometryType={geometryType} classes={[entry(mode, target)]} />,
     );
-    const svg = container.querySelector('li > svg') as SVGElement;
+    const svg = container.querySelector('li svg') as SVGElement;
     expect(svg).toHaveClass(KEEP);
     const underlay = svg.firstElementChild as SVGElement;
     expect(underlay).toHaveClass('hidden', 'forced-colors:block');
@@ -466,7 +466,7 @@ describe('legend swatches in forced colors', () => {
     const { container } = render(
       <LegendClassesList geometryType={geometryType} style={legendSwatch({ fillOpacity: 0.5 })} classes={[entry(mode, target)]} />,
     );
-    const [, knockout, line] = Array.from(container.querySelectorAll('li > svg line'));
+    const [, knockout, line] = Array.from(container.querySelectorAll('li svg line'));
     expect(knockout).toHaveClass('hidden', 'forced-colors:block', 'stroke-[Canvas]');
     expect(knockout.getAttribute('stroke-width')).toBe(line.getAttribute('stroke-width'));
     expect(line.getAttribute('stroke-opacity')).toBe('0.5');
@@ -478,7 +478,7 @@ describe('legend swatches in forced colors', () => {
   ] as const)('gives a zero-size %s %s class no halo', (geometryType, target) => {
     const classes: LegendClasses[] = [{ ...entry('graduated', target), items: [{ color: '#ff5a5f', label: 'A', size: 0 }] }];
     const { container } = render(<LegendClassesList geometryType={geometryType} classes={classes} />);
-    expect(container.querySelectorAll('li > svg .hidden')).toHaveLength(0);
+    expect(container.querySelectorAll('li svg .hidden')).toHaveLength(0);
   });
 
   it('draws a hollow point halo as an unfilled ring outside the fill', () => {
@@ -489,7 +489,7 @@ describe('legend swatches in forced colors', () => {
         classes={[entry('categorical', 'color')]}
       />,
     );
-    const halo = container.querySelector('li > svg > circle.hidden') as SVGElement;
+    const halo = container.querySelector('li svg > circle.hidden') as SVGElement;
     expect(halo.getAttribute('fill')).toBe('none');
     expect(halo.getAttribute('class')).toContain('stroke-[CanvasText]');
     expect(Number(halo.getAttribute('r'))).toBeGreaterThan(5);
@@ -507,10 +507,10 @@ describe('legend swatches in forced colors', () => {
           classes={[entry('graduated', target)]}
         />,
       );
-      const halo = container.querySelector('li > svg > circle.hidden') as SVGElement;
+      const halo = container.querySelector('li svg > circle.hidden') as SVGElement;
       // The authored ring reaches fillR + width / 2, so the halo must sit beyond it.
       expect(Number(halo.getAttribute('r'))).toBeGreaterThan(fillR + width / 2);
-      expect(container.querySelector('li > svg')).toHaveClass('forced-colors:overflow-visible');
+      expect(container.querySelector('li svg')).toHaveClass('forced-colors:overflow-visible');
       unmount();
     }
   });
@@ -534,7 +534,7 @@ describe('legend swatches in forced colors', () => {
         classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [{ color: '#ef4444', size: 12 }, { color: '#ef4444', size: 8 }, { color: '#ef4444', size: 3 }], breaks: [4, 8] }]}
       />,
     );
-    const svgs = Array.from(container.querySelectorAll('li > svg')) as SVGElement[];
+    const svgs = Array.from(container.querySelectorAll('li svg')) as SVGElement[];
     // The largest class's halo is 12 + 5 + 1 + 0.75 from the centre, unscaled.
     const expectedFit = 12 / 18.75;
     const diameters = svgs.map((svg) => {
@@ -557,7 +557,7 @@ describe('legend swatches in forced colors', () => {
         classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: sizes.map((size) => ({ color: '#ef4444', size })), breaks: [4, 8, 12, 16] }]}
       />,
     );
-    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    const radii = Array.from(container.querySelectorAll('li svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
     expect(new Set(radii.map((r) => r.toFixed(2))).size).toBe(5);
     expect(Math.max(...radii)).toBeLessThanOrEqual(12);
     expect(radii[4]).toBeCloseTo(12, 5);
@@ -571,7 +571,7 @@ describe('legend swatches in forced colors', () => {
         classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [1, 100].map((size) => ({ color: '#ef4444', size })), breaks: [50] }]}
       />,
     );
-    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    const radii = Array.from(container.querySelectorAll('li svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
     expect(radii).toEqual([1, 12]);
   });
 
@@ -583,7 +583,7 @@ describe('legend swatches in forced colors', () => {
         classes={[{ mode: 'graduated', target: 'radius', title: 'M', items: [1e308, 1e308].map((size) => ({ color: '#ef4444', size })), breaks: [5] }]}
       />,
     );
-    const radii = Array.from(container.querySelectorAll('li > svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
+    const radii = Array.from(container.querySelectorAll('li svg > circle:not(.hidden)')).map((c) => Number(c.getAttribute('r')));
     expect(radii).toEqual([12, 12]);
   });
 
@@ -597,5 +597,47 @@ describe('legend swatches in forced colors', () => {
       />,
     );
     expect(container.querySelector('.h-3.rounded-sm.w-full')).toHaveClass(KEEP, 'forced-colors:outline-[CanvasText]');
+  });
+});
+
+describe('translucent swatches', () => {
+  const classes = [categories([{ value: 'a', color: '#ff5a5f' }])];
+  const backed = (container: HTMLElement) => container.querySelector('[data-legend-backing]');
+
+  it('sit on the legend backing', () => {
+    const { container } = render(
+      <LegendClassesList geometryType="Polygon" classes={classes} style={legendSwatch({ fillOpacity: 0.4 })} />,
+    );
+    expect(backed(container)).not.toBeNull();
+  });
+
+  it('are the only ones backed', () => {
+    const { container } = render(
+      <LegendClassesList geometryType="Polygon" classes={classes} style={legendSwatch()} />,
+    );
+    expect(backed(container)).toBeNull();
+  });
+
+  it('leaves lines unboxed', () => {
+    const { container } = render(
+      <LegendClassesList geometryType="LineString" classes={classes} style={legendSwatch({ fillOpacity: 0.4 })} />,
+    );
+    expect(backed(container)).toBeNull();
+  });
+
+  it('backs each dot of a size ramp at that dot\'s own radius', () => {
+    const sizes: LegendClasses = {
+      target: 'radius',
+      mode: 'graduated',
+      title: 'mag',
+      breaks: [],
+      items: [3, 7, 11].map((size) => ({ color: '#ff5a5f', label: `${size}`, size })),
+    };
+    const { container } = render(
+      <LegendClassesList geometryType="Point" classes={[sizes]} style={legendSwatch({ fillOpacity: 0.4 })} />,
+    );
+    const backings = Array.from(container.querySelectorAll('[data-legend-backing]'));
+    expect(backings.map((el) => el.getAttribute('rx'))).toEqual(['3', '7', '11']);
+    expect(backings.every((el) => el.tagName === 'ellipse')).toBe(true);
   });
 });

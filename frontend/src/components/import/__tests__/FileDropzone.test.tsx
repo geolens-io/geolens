@@ -24,7 +24,7 @@ function composedInstructions(): string {
   // The heading text is split across a plain text node and a bolded <span>
   // ("browse"), so read the whole heading's textContent rather than
   // matching a single text node.
-  return screen.getByRole('heading', { level: 3 }).textContent ?? '';
+  return screen.getByRole('heading', { level: 2 }).textContent ?? '';
 }
 
 describe('FileDropzone instructions text (#1853)', () => {

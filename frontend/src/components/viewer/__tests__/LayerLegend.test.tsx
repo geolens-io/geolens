@@ -71,6 +71,19 @@ function layer(overrides: Partial<SharedLayerResponse> = {}): SharedLayerRespons
 }
 
 describe('LayerLegend', () => {
+  it.each([
+    ['openfreemap-positron', '#f2f3f0'],
+    ['openfreemap-dark', ''],
+    ['blank', ''],
+  ])('sets the swatch backing for the %s basemap', (basemapStyle, tone) => {
+    const { container } = render(
+      <LayerLegend layers={[layer()]} visibleLayers={new Set()} onToggleVisibility={vi.fn()} isOpen onToggle={vi.fn()} basemapStyle={basemapStyle} />,
+    );
+
+    const panel = container.querySelector('[class*="backdrop-blur"][class*="w-64"]') as HTMLElement;
+    expect(panel.style.getPropertyValue('--legend-backing')).toBe(tone);
+  });
+
   it('shows a raster icon, not a colored point swatch, for raster layers', () => {
     // Regression: raster layers (no vector fill) were given the #6366f1 default
     // color + a point swatch. They should render a raster icon like the builder.

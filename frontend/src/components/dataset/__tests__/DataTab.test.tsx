@@ -45,9 +45,9 @@ describe('DataTab viewport cap', () => {
   ] as const)('raises the minimum %s by the notice and lowers it again', (property, expanded) => {
     const { container } = render(<DataTab datasetId="ds" canEdit expanded={expanded} />);
     const before = root(container).style[property];
-    expect(before).toMatch(/^max\(20rem, /);
+    expect(before).toMatch(/^max\(var\(--data-table-floor, 20rem\), /);
     reportNotice(168);
-    expect(root(container).style[property]).toBe(before.replace('20rem', '20.75rem + 168px'));
+    expect(root(container).style[property]).toBe(before.replace('20rem)', '20rem) + 0.75rem + 168px'));
     reportNotice(0);
     expect(root(container).style[property]).toBe(before);
   });

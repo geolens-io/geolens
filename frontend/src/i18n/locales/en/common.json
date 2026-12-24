@@ -665,7 +665,7 @@
   },
   "maps": {
     "title": "Maps",
-    "createMap": "Create Map",
+    "createMap": "New map",
     "searchPlaceholder": "Search maps...",
     "sortBy": "Sort by",
     "lastUpdated": "Last updated",

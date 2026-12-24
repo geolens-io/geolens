@@ -662,7 +662,9 @@ export function DatasetPage() {
             )}
             {isRaster && dataset.raster?.connect && (
               <Button variant="outline" size="sm" onClick={async () => {
-                try { await downloadCog(dataset.id); } catch { toast.error(t('export.failed')); }
+                try { await downloadCog(dataset.id); } catch (err) {
+                  toast.error(err instanceof Error && err.name === 'DownloadBlockedError' ? err.message : t('export.failed'));
+                }
               }}>
                 <Download className="me-1 size-3" />
                 {t('actions.downloadCog', { defaultValue: 'Download COG' })}

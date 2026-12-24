@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { CopyButton } from '@/components/ui/copy-button';
+import { SnippetPre } from '@/components/dataset/SnippetPre';
 import { appOriginUrl } from '@/lib/dataset-access';
 import type { DatasetVisibility } from '@/types/api';
 
@@ -104,7 +105,7 @@ export function PointCloudAccess({ url: path, visibility }: { url: string; visib
           <span className="flex-1" />
           <CopyButton value={snippet} label={t('pointcloud.copySnippet')} />
         </div>
-        <pre className="px-5 py-4 font-mono text-xs leading-7 overflow-x-auto whitespace-pre-wrap m-0">{snippet}</pre>
+        <SnippetPre client={client === 'qgis' ? `QGIS ${qgisVersion}` : client === 'potree' ? 'Potree' : 'copc.js'}>{snippet}</SnippetPre>
       </div>
     </section>
   );

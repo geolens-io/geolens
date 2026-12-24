@@ -59,4 +59,13 @@ describe('TilesetAccess', () => {
 
     expect(screen.getByText(/Cesium3DTileset\.fromUrl/).closest('pre')).toHaveClass('whitespace-pre-wrap');
   });
+
+  it('lets a keyboard user reach and scroll the snippet', async () => {
+    const user = userEvent.setup();
+    render(<TilesetAccess tileset={TILESET} visibility="private" />);
+
+    const region = screen.getByRole('region', { name: 'CesiumJS code example' });
+    for (let i = 0; i < 10 && document.activeElement !== region; i++) await user.tab();
+    expect(region).toHaveFocus();
+  });
 });

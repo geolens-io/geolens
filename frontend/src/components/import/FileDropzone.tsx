@@ -160,7 +160,7 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
         />
       </div>
 
-      <h3
+      <h2
         className={cn(
           'mb-1.5 text-lg font-medium tracking-tight',
           isDragReject && 'text-destructive',
@@ -176,7 +176,7 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
                 <span className="font-semibold text-primary">{t('dropzone.browse', { defaultValue: 'browse' })}</span>{' '}
                 {t('dropzone.toUpload', { defaultValue: 'to upload' })}
               </>}
-      </h3>
+      </h2>
 
       <p className="mb-5 text-xs text-muted-foreground">
         {tileset

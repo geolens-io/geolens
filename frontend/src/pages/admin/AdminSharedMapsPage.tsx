@@ -344,7 +344,9 @@ export function AdminSharedMapsPage() {
             <TableHeader>
               <TableRow className={STICKY_END_ROW}>
                 {/* The disclosure column has no data to order by. */}
-                <TableHead className="w-10" />
+                <TableHead className="w-10">
+                  <span className="sr-only">{t('audit.table.details')}</span>
+                </TableHead>
                 <SortableColumnHeader
                   label={t('sharedMaps.mapName')}
                   field="map_name"

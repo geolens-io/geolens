@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@/test/test-utils';
 import { AuditLogViewer } from '../AuditLogViewer';
 import { StatsOverview } from '../StatsOverview';
+import { changeTestLanguage } from '@/test/i18n';
 import { UserList } from '../UserList';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -215,6 +216,55 @@ describe('admin card header patterns', () => {
       screen.getByRole('button', { name: 'Refresh infrastructure status' })
         .closest('[data-slot="card-action"]'),
     ).toBeInTheDocument();
+  });
+
+  it('writes health and breakdown numbers the way the language does', async () => {
+    mockUseCatalogStats.mockReturnValue({
+      data: {
+        total_datasets: 2,
+        recent_additions: 1,
+        total_storage_bytes: 1024,
+        datasets_by_geometry_type: { Point: 2 },
+        datasets_by_visibility: { public: 2 },
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    mockUseInfrastructure.mockReturnValue({
+      data: {
+        health: {
+          database: { status: 'ok', latency_ms: 2 },
+          storage: { status: 'ok', latency_ms: 3 },
+          cache: { status: 'ok', latency_ms: 1 },
+        },
+        oidc_providers: {},
+        config: {
+          database_type: 'postgresql',
+          storage_provider: 's3',
+          cache_provider: 'valkey',
+          tile_cache: 'valkey',
+          tile_cache_ttl: 300,
+          cdn_configured: false,
+        },
+      },
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+
+    mockUseInfrastructure.mockReturnValue({
+      ...mockUseInfrastructure(),
+      data: { ...mockUseInfrastructure().data, health: { database: { status: 'ok', latency_ms: 12.5 } } },
+    });
+    await changeTestLanguage('de');
+    try {
+      render(<StatsOverview />);
+      expect(screen.getByText('12,5ms')).toBeInTheDocument();
+    } finally {
+      await changeTestLanguage('en');
+    }
   });
 
   it('exposes the users title as an h2 and groups table controls in CardAction', () => {

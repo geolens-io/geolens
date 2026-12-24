@@ -82,16 +82,18 @@ export function DataTab({ datasetId, canEdit, active = true, onDirtyChange, expa
   // so the table box and its pagination fit without page scroll; the
   // expanded view fills that height. A floating launcher such as Ask AI
   // publishes the bottom space it covers as --floating-dock-inset. The floor
-  // keeps a usable table on short viewports; an unsaved-draft notice raises it
-  // by its own height and the table's row gap, and the page scrolls instead.
-  const floor = noticeHeight > 0 ? `20.75rem + ${noticeHeight}px` : '20rem';
+  // keeps a usable table on short viewports, and on a phone, where little is
+  // left below the tab, it is most of the screen; an unsaved-draft notice raises
+  // it by its own height and the table's row gap, and the page scrolls instead.
+  const minimum = 'var(--data-table-floor, 20rem)';
+  const floor = noticeHeight > 0 ? `${minimum} + 0.75rem + ${noticeHeight}px` : minimum;
   const fill = top == null
     ? undefined
     : `max(${floor}, calc(100dvh - ${top}px - var(--floating-dock-inset, 1rem)))`;
   return (
     <div
       ref={rootRef}
-      className="flex flex-col"
+      className="flex flex-col max-sm:[--data-table-floor:max(20rem,min(34rem,100dvh_-_5rem))]"
       style={expanded ? { height: fill } : { maxHeight: fill }}
     >
       <AttributeTable
