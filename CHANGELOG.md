@@ -688,6 +688,7 @@ restart and what to do when an upgrade fails partway.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.
+- On a phone, the dataset Data tab's table is tall enough to show several rows.
 - A collection whose datasets you can't open says so instead of claiming that it
   has no datasets yet.
 - German, Spanish, French and Chinese pages translate a column's role, and
