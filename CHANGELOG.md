@@ -666,17 +666,19 @@ restart and what to do when an upgrade fails partway.
   Settings keeps a stable order with revoked keys last, and a missing dataset's
   page says why it may not open. Map history and the DuckDB snippet scroll with
   the keyboard.
-- When the builder's side panels squeeze the map, the legend stays inside it
-  and no longer covers the panel beside it.
+- When the builder's side panels squeeze the map, the legend narrows, then
+  folds to its button, so it no longer covers the panel beside it. It is hidden
+  on a map too narrow for the button.
 - The sign-in page has one top-level heading, and headings on the Import page
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
-- Below 1280 px, the audit log shows a row's resource under its action, and
-  the resource ID and IP address in the row's details, so no column is cut off
-  on a portrait tablet.
+- Below 1280 px, the audit log shows a row's resource, with its link, under
+  its action, and the resource ID and IP address in the row's details, so a
+  portrait tablet needs no sideways scrolling. A column the list is sorted by
+  stays visible.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
@@ -692,8 +694,9 @@ restart and what to do when an upgrade fails partway.
   distance.
 - If the browser blocks the tab that a GeoTIFF download opens, GeoLens shows an
   error. Before, nothing happened.
-- That error now says that the browser blocked the new tab. An email
-  verification link without its token no longer says that it expired.
+- That error now says that the browser blocked the new tab, on the Access tab,
+  in the dataset header and on the import page. An email verification link
+  without its token no longer says that it expired.
 - Dark mode now covers the browser's own controls, such as scroll bars and date
   pickers, and the Map data button on a shared map is no longer see-through.
 - In dark mode, a translucent legend swatch over a light basemap has the
@@ -712,8 +715,8 @@ restart and what to do when an upgrade fails partway.
   upload a download, and missing accents and umlauts are back.
 - The admin overview's latencies and dataset counts use the language's number
   format.
-- Relative dates count whole months, so a date six weeks back reads as last
-  month instead of 2 months ago.
+- Relative dates count whole months, so a date six weeks back reads as 1 month
+  ago instead of 2 months ago.
 - Replacing a dataset's data with a file, a publish or a re-upload from a
   service pauses its row retention when the new data holds rows older than the
   retention window. Before, the rule moved to the new table and the next hourly
