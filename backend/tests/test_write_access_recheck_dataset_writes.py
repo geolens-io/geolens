@@ -35,6 +35,7 @@ from app.modules.catalog.records import router as records_router
 from app.platform.origin_probe import HEALTHY, OriginProbeResult
 from app.platform.extensions import get_catalog_port
 from tests.factories import create_dataset
+from tests.test_map_share_waits_on_dataset_change import _until_blocked
 from tests.test_source_health_1222 import _stac_dataset
 
 from tests.write_recheck_races import (  # noqa: F401 - people is a fixture
@@ -407,3 +408,35 @@ async def test_a_readers_first_validation_fill_does_not_wait_on_the_record(
             select(Dataset.quality_detail).where(Dataset.id == dataset_id)
         )
     assert quality == {"score": 99}
+
+
+async def test_a_translation_is_refused_in_the_language_a_concurrent_save_made_primary(
+    client: AsyncClient,
+    test_db_session: AsyncSession,
+    people: dict,  # noqa: F811
+) -> None:
+    owner_headers, owner_id = people["owner"]
+    dataset = await create_dataset(test_db_session, created_by=owner_id)
+    record_id = dataset.record_id
+
+    async with db_module.async_session() as other:
+        await other.execute(
+            update(Record).where(Record.id == record_id).values(language="fr")
+        )
+        translating = asyncio.create_task(
+            client.put(
+                f"/records/{record_id}/translations/fr/",
+                json={"title": "Titre"},
+                headers=owner_headers,
+            )
+        )
+        try:
+            await _until_blocked(other, translating)
+        finally:
+            await other.commit()
+        resp = await translating
+
+    assert resp.status_code == 409, resp.text
+    assert not await test_db_session.scalar(
+        select(RecordTranslation.id).where(RecordTranslation.record_id == record_id)
+    )
