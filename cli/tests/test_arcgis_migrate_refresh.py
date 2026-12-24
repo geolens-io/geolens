@@ -15,6 +15,9 @@ from geolens_cli import arcgis_migrate as migrate_mod
 from geolens_cli import arcgis_migrate_cutover as cutover_mod
 from geolens_cli import arcgis_migrate_refresh as refresh_mod
 from geolens_cli import arcgis_migrate_session as session_mod
+from geolens_cli.arcgis_migrate_files import JOB_KEY
+from geolens_cli.arcgis_migrate_state import ItemState
+from geolens_cli.arcgis_plan import IMPORT_FILE
 from geolens_cli.arcgis_portal import PortalError
 from geolens_cli.main import app
 
@@ -1786,6 +1789,26 @@ def test_a_cutover_dry_run_after_an_interruption_asks_about_attachments(
 
     [reason] = _asked_about_attachments(payload)
     assert reason.endswith(") has attachments"), result.output
+
+
+@pytest.mark.parametrize(
+    ("item_type", "expected"),
+    [("File Geodatabase", ["may have"]), ("CSV", [])],
+)
+def test_a_pending_replacement_with_no_answer_is_asked_about_for_a_geodatabase_only(
+    item_type, expected
+):
+    entry = ItemState(
+        status="done",
+        layer_datasets={JOB_KEY: "d"},
+        attachments={JOB_KEY: False},
+        refreshing={"d": {"attachments": None}},
+    )
+    item = {"action": IMPORT_FILE, "type": item_type}
+
+    losses = cutover_mod.attachment_losses(item, entry)
+
+    assert [has for _source, _dataset, has in losses] == expected
 
 
 def test_the_answer_on_attachments_is_saved_before_the_commit_is_sent(
