@@ -186,3 +186,4 @@ def test_a_directory_the_app_user_cannot_search_stops_the_container(
     assert "started" not in result.stdout
     (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
     assert f"cannot write {directory}." in error
+    assert "to 1001:1001 with mode u+rwX" in error

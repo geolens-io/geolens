@@ -2116,7 +2116,7 @@ docker compose logs -f backup
 | `ERROR: pg_dump failed` | DB dump failed; no artifacts written for this cycle |
 | `ERROR: <filename> failed verification (pg_restore could not read it) — discarding the corrupt dump` | The new dump did not read back end-to-end; it was deleted and the cycle failed |
 | `ERROR: BACKUP_RETENTION_DAILY='...' must be >= 1` (or `..._WEEKLY`, or the `is not a plain integer` variant) | The entrypoint refused to start: retention must be an integer of at least 1, because a retention of 0 would delete each backup the moment it is written |
-| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: uid 1001 has no access to the backup files. [Change their owner](UPGRADING.md#backups-run-without-root) |
+| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: uid 1001 has no access to the backup files. [Change their owner or mode](UPGRADING.md#backups-run-without-root) |
 
 Every explicitly handled failure path logs an `ERROR:` marker, so one grep
 catches those:
@@ -2134,7 +2134,7 @@ A backup container that exits immediately at startup (`docker compose ps backup`
 shows it restarting) with the `must be >= 1` line has a retention
 misconfiguration: fix `BACKUP_RETENTION_DAILY` / `BACKUP_RETENTION_WEEKLY` in
 `.env` and run `docker compose up -d backup`. With a `uid 1001 cannot` line, it
-needs [another owner for the backup files](UPGRADING.md#backups-run-without-root).
+needs [another owner or mode for the backup files](UPGRADING.md#backups-run-without-root).
 
 A healthy cycle produces at least `Backup complete` and `Backup cycle complete`.
 Missing these messages at the expected schedule time indicates a missed backup.

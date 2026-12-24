@@ -1337,9 +1337,9 @@ once the backup service is stopped. If uid 1001 can't write them, the backup
 container logs an `ERROR:` line that names the path and keeps restarting. Then
 `scripts/upgrade.sh` can report a failed upgrade and print the rollback steps. If
 `docker compose ps` shows only `backup` failing, don't roll back: change the owner
-and run `docker compose restart backup`. On such an export, an earlier image or
-Compose file needs the previous owner back, set on the file server: the command
-below can't do it.
+or mode as that line says and run `docker compose restart backup`. On such an
+export, an earlier image or Compose file needs the previous owner back, set on
+the file server: the command below can't do it.
 
 If `backup_data` is a host directory, the host account with uid 1001 can read,
 change or delete the backups and the success markers wherever it can reach that

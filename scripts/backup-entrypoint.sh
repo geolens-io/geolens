@@ -1736,7 +1736,7 @@ drop_root() {
         for path; do
             [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ] && { [ ! -d "$path" ] || [ -x "$path" ]; }; } || { echo "cannot write $path"; exit 1; }
         done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}")"; then
-        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} with mode u+rwX on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
         exit 1
     fi
     export HOME="$APP_HOME"
