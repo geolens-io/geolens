@@ -617,4 +617,11 @@ describe('translucent swatches', () => {
     );
     expect(backed(container)).toBeNull();
   });
+
+  it('leaves lines unboxed', () => {
+    const { container } = render(
+      <LegendClassesList geometryType="LineString" classes={classes} style={legendSwatch({ fillOpacity: 0.4 })} />,
+    );
+    expect(backed(container)).toBeNull();
+  });
 });

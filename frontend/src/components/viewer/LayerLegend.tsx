@@ -248,7 +248,7 @@ export function LayerLegend({
                   {isTableLayer(layer) ? (
                     <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   ) : (
-                    <SwatchBacking swatch={facts?.swatch}>
+                    <SwatchBacking swatch={layer.geometry_type?.toUpperCase().includes('LINE') ? null : facts?.swatch}>
                       <LayerTypeIcon
                         layer={{
                           dataset_geometry_type: layer.geometry_type,

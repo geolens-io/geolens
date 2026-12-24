@@ -107,7 +107,10 @@ interface GeometrySwatchProps {
 }
 
 export function GeometrySwatch(props: GeometrySwatchProps) {
-  const round = (props.geometryType ?? '').toUpperCase().includes('POINT');
+  const geometry = (props.geometryType ?? '').toUpperCase();
+  const round = geometry.includes('POINT');
+  // A line is thinner than its cell, so a backing would read as a box of its own.
+  if (geometry.includes('LINE')) return <SwatchGlyph {...props} />;
   return (
     <SwatchBacking swatch={props.style} shape={round ? 'rounded-full' : undefined}>
       <SwatchGlyph {...props} />
@@ -257,17 +260,15 @@ function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <SwatchBacking swatch={s}>
-            <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
-              {(item.size ?? 0) > 0 && (
-                <>
-                  <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
-                  <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" className={KNOCKOUT} />
-                </>
-              )}
-              <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
-            </svg>
-          </SwatchBacking>
+          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
+            {(item.size ?? 0) > 0 && (
+              <>
+                <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
+                <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" className={KNOCKOUT} />
+              </>
+            )}
+            <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
+          </svg>
           <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}

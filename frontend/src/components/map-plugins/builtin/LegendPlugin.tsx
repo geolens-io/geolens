@@ -234,7 +234,7 @@ function LegendLayerBody({
           <div className="flex items-center gap-1.5">
             {/* Shared with the layer stack, so raster/DEM rows get the same
                 glyph chip. */}
-            <SwatchBacking swatch={swatch}>
+            <SwatchBacking swatch={effectiveGeom?.toUpperCase().includes('LINE') ? null : swatch}>
               <LayerTypeIcon
                 layer={{ ...layer, dataset_geometry_type: effectiveGeom }}
                 iconId={`legend-plugin-${idx}`}
