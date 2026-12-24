@@ -56,11 +56,13 @@ BACKUP_RETENTION_WEEKLY="${BACKUP_RETENTION_WEEKLY:-4}"
 BACKUP_S3_ENABLED="${BACKUP_S3_ENABLED:-false}"
 S3_REGION="${S3_REGION:-us-east-1}"
 
+APP_UID=1001
+APP_GID=1001
+APP_HOME=/home/appuser
+
 # Dumps carry every row and the globals carry role password verifiers, so
 # nothing this script writes is readable by other users.
 umask 077
-
-mkdir -p "$DAILY_DIR" "$WEEKLY_DIR"
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"
@@ -1707,9 +1709,44 @@ validate_cron_expr() {
     fi
 }
 
+# Restart as the api and worker user, which can read every staging file. Root
+# hands over only what this service writes, because an operator may mount a
+# directory that holds other files.
+drop_root() {
+    [ "$(id -u)" -eq 0 ] || return 0
+    local owner="${APP_UID}:${APP_GID}" blocked
+    local -a as_app=(setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups)
+    local -a markers=("$BACKUP_DIR"/.{last-success,last-offsite-success,last-good-dump,allow-empty-staging})
+
+    if ! "${as_app[@]}" true 2>/dev/null; then
+        log "WARNING: this container cannot change user, so backups still run as root. Update docker-compose.yml or docker-compose.prod.yml to this release."
+        return 0
+    fi
+    # A file server may refuse root but accept the app user, so the check below
+    # decides, not these exit codes.
+    mkdir -p "$DAILY_DIR" "$WEEKLY_DIR" 2>/dev/null || true
+    chown -h "$owner" "$BACKUP_DIR" "${markers[@]}" 2>/dev/null || true
+    chown -R "$owner" "$DAILY_DIR" "$WEEKLY_DIR" 2>/dev/null || true
+    # A marker that no cycle can update would keep the healthcheck green.
+    # shellcheck disable=SC2016 # expands in the inner shell
+    if ! blocked="$("${as_app[@]}" bash -c '
+        mkdir -p "$2" "$3" || exit
+        for path; do
+            [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ]; } || { echo "$path"; exit 1; }
+        done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}" 2>&1)"; then
+        log "ERROR: uid ${APP_UID} cannot write the backup files (${blocked}). Give them to ${owner} on the host or file server that stores them, then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+        exit 1
+    fi
+    export HOME="$APP_HOME"
+    exec "${as_app[@]}" "$0" "$@"
+}
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+drop_root "$@"
+mkdir -p "$DAILY_DIR" "$WEEKLY_DIR"
+
 CRON_EXPR="${BACKUP_SCHEDULE:-0 2 * * *}"
 
 # Cron re-entry: called with --run-backup by cron job — execute and exit

@@ -246,6 +246,11 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
     # (Go stdlib CVEs) independently of our own code.
     && rm -f /usr/local/bin/gosu
 
+# The entrypoint starts as root and drops to this user, the api and worker one,
+# so a backup can read every file they stage.
+RUN groupadd --system --gid 1001 appgroup && \
+    useradd --system --gid 1001 --uid 1001 --create-home appuser
+
 # Bake the backup and restore scripts so the image is self-contained and
 # runnable without a host bind-mount. The compose bind-mount
 # (./scripts:/scripts:ro) may override at runtime for local development.
