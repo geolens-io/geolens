@@ -598,8 +598,10 @@
     "expandResult": "展开 {{name}}",
     "featureCount_one": "{{count, number}} 个要素",
     "featureCount_other": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
     "rowCount_one": "{{count, number}} 行",
     "rowCount_other": "{{count, number}} 行",
+    "rowCount_many": "{{count, number}} 行",
     "metadata": {
       "type": "类型",
       "source": "数据源",
@@ -821,7 +823,8 @@
       "chipAddBelow": "在“{{ref}}”下方添加“{{name}}”",
       "chipRemove": "移除“{{name}}”",
       "chipRemoveFeatures_one": "移除“{{name}}”（{{count}} 个要素）",
-      "chipRemoveFeatures_other": "移除“{{name}}”（{{count}} 个要素）"
+      "chipRemoveFeatures_other": "移除“{{name}}”（{{count}} 个要素）",
+      "chipRemoveFeatures_many": "移除“{{name}}”（{{count}} 个要素）"
     },
     "queryResult": {
       "empty": "AI 查询未返回任何行。",
@@ -829,6 +832,7 @@
       "tableLabel": "查询结果表",
       "rowCount_one": "{{count}} 行",
       "rowCount_other": "{{count}} 行",
+      "rowCount_many": "{{count}} 行",
       "truncated": "（仅显示样本）"
     },
     "bannerForbiddenTitle": "AI 访问权限已失效",
@@ -1135,10 +1139,13 @@
     "statusLabel": "{{result}} · {{summary}}",
     "featureCount_one": "{{count, number}} 个要素",
     "featureCount_other": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
     "featureCountTruncated_one": "{{count, number}} / {{total, number}} 个要素",
     "featureCountTruncated_other": "{{count, number}} / {{total, number}} 个要素",
+    "featureCountTruncated_many": "{{count, number}} / {{total, number}} 个要素",
     "featureCountTruncatedScoped_one": "预览范围内 {{count, number}} / {{total, number}} 个要素",
     "featureCountTruncatedScoped_other": "预览范围内 {{count, number}} / {{total, number}} 个要素",
+    "featureCountTruncatedScoped_many": "预览范围内 {{count, number}} / {{total, number}} 个要素",
     "featureCountCapped_one": "前 {{count, number}} 个要素",
     "featureCountCapped_other": "前 {{count, number}} 个要素",
     "dismiss": "关闭结果",

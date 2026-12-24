@@ -1,5 +1,6 @@
+import i18n from 'i18next';
 import { namespaces, supportedLngs, fallbackLng } from '@/i18n/config';
-import { loadAllResources } from '@/test/i18n';
+import { changeTestLanguage, loadAllResources } from '@/test/i18n';
 
 function flattenKeys(value: Record<string, unknown>, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, nested]) => {
@@ -176,5 +177,18 @@ describe('i18n resources', () => {
     }
 
     expect(mismatches).toEqual([]);
+  });
+});
+
+describe('large counts', () => {
+  afterEach(() => changeTestLanguage('en'));
+
+  it.each([
+    ['fr', 'dataset:featureCount', "d'entités"],
+    ['fr', 'dataset:rowCount', 'de lignes'],
+    ['es', 'dataset:rowCount', 'de filas'],
+  ] as const)('takes the %s wording for a million in %s', async (lng, key, words) => {
+    await changeTestLanguage(lng);
+    expect(i18n.t(key, { count: 1_000_000 })).toContain(words);
   });
 });

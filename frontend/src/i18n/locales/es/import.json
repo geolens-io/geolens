@@ -111,8 +111,10 @@
       "skippedDescription": "El sistema de coordenadas de origen tiene un área de validez estrecha: los límites de Web Mercator no pudieron expresarse en él y la comprobación de límites se omitió. No se eliminó ninguna geometría, pero puede seguir habiendo geometría fuera de las longitudes -180° a 180° o las latitudes -85,06° a 85,06°, que no se mostrará en el mapa.",
       "dropped_one": "{{count}} entidad perdió toda su geometría",
       "dropped_other": "{{count}} entidades perdieron toda su geometría",
+      "dropped_many": "{{count}} de entidades perdieron toda su geometría",
       "clipped_one": "{{count}} entidad se recortó en el límite",
-      "clipped_other": "{{count}} entidades se recortaron en el límite"
+      "clipped_other": "{{count}} entidades se recortaron en el límite",
+      "clipped_many": "{{count}} de entidades se recortaron en el límite"
     },
     "zmDropped": {
       "title": "No se conservaron los valores Z o M",
@@ -528,6 +530,7 @@
     "bandCount_other": "{{value}} bandas",
     "featureCount_one": "{{value}} entidad",
     "featureCount_other": "{{value}} entidades",
+    "featureCount_many": "{{value}} de entidades",
     "rasterSummary": "{{bands}} · {{width}}×{{height}} · {{crs}}",
     "vectorSummary": "{{geometryType}} · {{features}} · {{crs}}",
     "noCrs": "sin CRS",
@@ -599,6 +602,7 @@
     "layerCount_other": "{{value}} capas",
     "rowCount_one": "{{value}} fila",
     "rowCount_other": "{{value}} filas",
+    "rowCount_many": "{{value}} de filas",
     "columnCount_one": "{{value}} columna",
     "columnCount_other": "{{value}} columnas",
     "sheetOption": "{{name}} ({{rows}}, {{columns}})",

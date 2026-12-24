@@ -74,8 +74,8 @@
     "filterPlaceholder": "Filtrar conjuntos de datos por nombre...",
     "noMatch": "Ningún conjunto de datos coincide con \"{{filter}}\"",
     "featureCount_one": "{{count, number}} entidad",
-    "featureCount_many": "{{count, number}} de entidades",
     "featureCount_other": "{{count, number}} entidades",
+    "featureCount_many": "{{count, number}} de entidades",
     "removeNamed": "Eliminar {{name}} de la colección"
   },
   "membership": {

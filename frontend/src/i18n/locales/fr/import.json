@@ -111,8 +111,10 @@
       "skippedDescription": "Le système de coordonnées source a une zone de validité étroite : les limites Web Mercator n'ont pas pu y être exprimées et la vérification des limites a été ignorée. Aucune géométrie n'a été supprimée, mais une géométrie en dehors des longitudes -180° à 180° ou des latitudes -85,06° à 85,06° peut subsister et ne s'affichera pas sur la carte.",
       "dropped_one": "{{count}} entité a perdu toute sa géométrie",
       "dropped_other": "{{count}} entités ont perdu toute leur géométrie",
+      "dropped_many": "{{count}} d'entités ont perdu toute leur géométrie",
       "clipped_one": "{{count}} entité a été rognée à la limite",
-      "clipped_other": "{{count}} entités ont été rognées à la limite"
+      "clipped_other": "{{count}} entités ont été rognées à la limite",
+      "clipped_many": "{{count}} d'entités ont été rognées à la limite"
     },
     "zmDropped": {
       "title": "Valeurs Z ou M non conservées",
@@ -528,6 +530,7 @@
     "bandCount_other": "{{value}} bandes",
     "featureCount_one": "{{value}} entité",
     "featureCount_other": "{{value}} entités",
+    "featureCount_many": "{{value}} d'entités",
     "rasterSummary": "{{bands}} · {{width}}×{{height}} · {{crs}}",
     "vectorSummary": "{{geometryType}} · {{features}} · {{crs}}",
     "noCrs": "aucun CRS",
@@ -599,6 +602,7 @@
     "layerCount_other": "{{value}} couches",
     "rowCount_one": "{{value}} ligne",
     "rowCount_other": "{{value}} lignes",
+    "rowCount_many": "{{value}} de lignes",
     "columnCount_one": "{{value}} colonne",
     "columnCount_other": "{{value}} colonnes",
     "sheetOption": "{{name}} ({{rows}}, {{columns}})",

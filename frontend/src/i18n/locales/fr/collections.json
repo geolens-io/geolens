@@ -74,8 +74,8 @@
     "filterPlaceholder": "Filtrer les jeux de données par nom...",
     "noMatch": "Aucun jeu de données ne correspond à \"{{filter}}\"",
     "featureCount_one": "{{count, number}} entité",
-    "featureCount_many": "{{count, number}} entités",
     "featureCount_other": "{{count, number}} entités",
+    "featureCount_many": "{{count, number}} d'entités",
     "removeNamed": "Retirer {{name}} de la collection"
   },
   "membership": {

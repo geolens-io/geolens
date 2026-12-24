@@ -97,8 +97,10 @@
   "card": {
     "featureCount_one": "{{count, number}} entité",
     "featureCount_other": "{{count, number}} entités",
+    "featureCount_many": "{{count, number}} d'entités",
     "rowCount_one": "{{count, number}} ligne",
     "rowCount_other": "{{count, number}} lignes",
+    "rowCount_many": "{{count, number}} de lignes",
     "updatedBy": "Mis à jour par",
     "neverEdited": "Jamais",
     "unknown": "Inconnu",
@@ -118,12 +120,14 @@
     "autoDesc": {
       "vector_one": "Jeu de données {{geometryType}} avec {{count, number}} entité en {{crs}}",
       "vector_other": "Jeu de données {{geometryType}} avec {{count, number}} entités en {{crs}}",
+      "vector_many": "Jeu de données {{geometryType}} avec {{count, number}} d'entités en {{crs}}",
       "raster_one": "Jeu de données raster, {{count, number}} bande, résolution {{gsd}}",
       "raster_other": "Jeu de données raster, {{count, number}} bandes, résolution {{gsd}}",
       "vrt_one": "Raster virtuel {{vrtType}} avec {{count, number}} source",
       "vrt_other": "Raster virtuel {{vrtType}} avec {{count, number}} sources",
       "table_one": "Table avec {{count, number}} ligne",
       "table_other": "Table avec {{count, number}} lignes",
+      "table_many": "Table avec {{count, number}} de lignes",
       "fallback": "Jeu de données géospatial",
       "tiles3d": "Tileset 3D Tiles"
     },
@@ -134,6 +138,7 @@
     "tableAriaLabelColsOnly": "Tableau avec {{cols}} colonnes",
     "tableRows_one": "{{count, number}} ligne",
     "tableRows_other": "{{count, number}} lignes",
+    "tableRows_many": "{{count, number}} de lignes",
     "tableCols_one": "{{count, number}} col.",
     "tableCols_other": "{{count, number}} col.",
     "tableRowsColsJoined": "{{rows}} · {{cols}}",

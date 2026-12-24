@@ -97,8 +97,10 @@
   "card": {
     "featureCount_one": "{{count, number}} 个要素",
     "featureCount_other": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
     "rowCount_one": "{{count, number}} 行",
     "rowCount_other": "{{count, number}} 行",
+    "rowCount_many": "{{count, number}} 行",
     "updatedBy": "更新者",
     "neverEdited": "从未",
     "unknown": "未知",
@@ -113,12 +115,14 @@
     "autoDesc": {
       "vector_one": "{{geometryType}} 数据集，包含 {{count, number}} 个要素（{{crs}}）",
       "vector_other": "{{geometryType}} 数据集，包含 {{count, number}} 个要素（{{crs}}）",
+      "vector_many": "{{geometryType}} 数据集，包含 {{count, number}} 个要素（{{crs}}）",
       "raster_one": "栅格数据集，{{count, number}} 个波段，分辨率 {{gsd}}",
       "raster_other": "栅格数据集，{{count, number}} 个波段，分辨率 {{gsd}}",
       "vrt_one": "{{vrtType}} 虚拟栅格，包含 {{count, number}} 个数据源",
       "vrt_other": "{{vrtType}} 虚拟栅格，包含 {{count, number}} 个数据源",
       "table_one": "包含 {{count, number}} 行的表格",
       "table_other": "包含 {{count, number}} 行的表格",
+      "table_many": "包含 {{count, number}} 行的表格",
       "fallback": "地理空间数据集",
       "tiles3d": "3D Tiles 瓦片集"
     },
@@ -134,6 +138,7 @@
     "tableAriaLabelColsOnly": "包含 {{cols}} 列的表格",
     "tableRows_one": "{{count, number}} 行",
     "tableRows_other": "{{count, number}} 行",
+    "tableRows_many": "{{count, number}} 行",
     "tableCols_one": "{{count, number}} 列",
     "tableCols_other": "{{count, number}} 列",
     "tableRowsColsJoined": "{{rows}} · {{cols}}",

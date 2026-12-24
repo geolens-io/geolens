@@ -1,8 +1,10 @@
 {
   "featureCount_one": "{{count}} entité",
   "featureCount_other": "{{count}} entités",
+  "featureCount_many": "{{count}} d'entités",
   "rowCount_one": "{{count}} ligne",
   "rowCount_other": "{{count}} lignes",
+  "rowCount_many": "{{count}} de lignes",
   "page": {
     "showMapPreview": "Afficher l'aperçu de la carte",
     "hideMapPreview": "Masquer l'aperçu de la carte",
@@ -250,15 +252,15 @@
     "selectRow": "Sélectionner la ligne {{gid}}",
     "rowActionLabel": "Afficher la ligne {{gid}} sur la carte",
     "deleteRows_one": "Supprimer {{formattedCount}} ligne",
-    "deleteRows_many": "Supprimer {{formattedCount}} lignes",
     "deleteRows_other": "Supprimer {{formattedCount}} lignes",
+    "deleteRows_many": "Supprimer {{formattedCount}} de lignes",
     "deleteRowsTitle": "Supprimer des lignes",
     "deleteRowsDescription_one": "Supprimer {{formattedCount}} ligne sélectionnée ? Cette action est irréversible.",
-    "deleteRowsDescription_many": "Supprimer {{formattedCount}} lignes sélectionnées ? Cette action est irréversible.",
     "deleteRowsDescription_other": "Supprimer {{formattedCount}} lignes sélectionnées ? Cette action est irréversible.",
+    "deleteRowsDescription_many": "Supprimer {{formattedCount}} de lignes sélectionnées ? Cette action est irréversible.",
     "rowsDeleted_one": "{{formattedCount}} ligne supprimée",
-    "rowsDeleted_many": "{{formattedCount}} lignes supprimées",
     "rowsDeleted_other": "{{formattedCount}} lignes supprimées",
+    "rowsDeleted_many": "{{formattedCount}} de lignes supprimées",
     "deleteRowsFailed": "Échec de la suppression des lignes",
     "rowChanged": "Cette ligne a changé, cet enregistrement a donc été refusé. Copiez votre brouillon avant de l’abandonner, puis vérifiez la ligne actualisée.",
     "discardAndRefresh": "Abandonner le brouillon et actualiser",
@@ -322,7 +324,7 @@
     },
     "retentionPruned_one": "{{formattedCount}} ligne supprimée",
     "retentionPruned_other": "{{formattedCount}} lignes supprimées",
-    "retentionPruned_many": "{{formattedCount}} lignes supprimées"
+    "retentionPruned_many": "{{formattedCount}} de lignes supprimées"
   },
   "versionHistory": {
     "title": "Historique des versions",
@@ -334,7 +336,7 @@
     "detailsUnrecorded": "Les détails de cette version n'ont pas été enregistrés.",
     "features_one": "{{count}} entité",
     "features_other": "{{count}} entités",
-    "features_many": "{{count}} entités",
+    "features_many": "{{count}} d'entités",
     "srid": "SRID {{value}}",
     "kept": "Conservée pour restauration ({{size}})",
     "restore": "Restaurer",
@@ -858,10 +860,10 @@
     "featureCount": "{{count, number}} éléments",
     "featureCount_one": "{{count, number}} élément",
     "featureCount_other": "{{count, number}} éléments",
-    "featureCount_many": "{{count, number}} éléments",
+    "featureCount_many": "{{count, number}} d'éléments",
     "rowCount_one": "{{count, number}} ligne",
-    "rowCount_many": "{{count, number}} lignes",
     "rowCount_other": "{{count, number}} lignes",
+    "rowCount_many": "{{count, number}} de lignes",
     "bandCount_one": "{{count}} bande",
     "bandCount_other": "{{count}} bandes",
     "similarDatasets": "Jeux de données similaires",
@@ -1018,7 +1020,7 @@
       "catalogUpdate": "Source du catalogue",
       "features_one": "{{formattedCount}} entité",
       "features_other": "{{formattedCount}} entités",
-      "features_many": "{{formattedCount}} entités"
+      "features_many": "{{formattedCount}} d'entités"
     },
     "refresh": {
       "action": "Actualiser depuis la source",
@@ -1437,7 +1439,7 @@
     "confirmTitle": "Supprimer les anciennes lignes ?",
     "confirmDescription_one": "{{formattedCount}} ligne est antérieure au {{cutoff}} et sera supprimée lors d’une exécution horaire. Cette action est irréversible.",
     "confirmDescription_other": "{{formattedCount}} lignes sont antérieures au {{cutoff}}. Les exécutions horaires les suppriment par lots, donc un gros volume peut demander plusieurs exécutions. Cette action est irréversible.",
-    "confirmDescription_many": "{{formattedCount}} lignes sont antérieures au {{cutoff}}. Les exécutions horaires les suppriment par lots, donc un gros volume peut demander plusieurs exécutions. Cette action est irréversible.",
+    "confirmDescription_many": "{{formattedCount}} de lignes sont antérieures au {{cutoff}}. Les exécutions horaires les suppriment par lots, donc un gros volume peut demander plusieurs exécutions. Cette action est irréversible.",
     "confirmAction": "Supprimer et enregistrer"
   },
   "featureIds": {

@@ -97,8 +97,10 @@
   "card": {
     "featureCount_one": "{{count, number}} feature",
     "featureCount_other": "{{count, number}} features",
+    "featureCount_many": "{{count, number}} features",
     "rowCount_one": "{{count, number}} row",
     "rowCount_other": "{{count, number}} rows",
+    "rowCount_many": "{{count, number}} rows",
     "updatedBy": "Updated by",
     "neverEdited": "Never",
     "unknown": "Unknown",
@@ -113,12 +115,14 @@
     "autoDesc": {
       "vector_one": "{{geometryType}} dataset with {{count, number}} feature in {{crs}}",
       "vector_other": "{{geometryType}} dataset with {{count, number}} features in {{crs}}",
+      "vector_many": "{{geometryType}} dataset with {{count, number}} features in {{crs}}",
       "raster_one": "Raster dataset, {{count, number}} band, {{gsd}} resolution",
       "raster_other": "Raster dataset, {{count, number}} bands, {{gsd}} resolution",
       "vrt_one": "{{vrtType}} virtual raster with {{count, number}} source",
       "vrt_other": "{{vrtType}} virtual raster with {{count, number}} sources",
       "table_one": "Table with {{count, number}} row",
       "table_other": "Table with {{count, number}} rows",
+      "table_many": "Table with {{count, number}} rows",
       "fallback": "Geospatial dataset",
       "tiles3d": "3D Tiles tileset"
     },
@@ -134,6 +138,7 @@
     "tableAriaLabelColsOnly": "Table with {{cols}} columns",
     "tableRows_one": "{{count, number}} row",
     "tableRows_other": "{{count, number}} rows",
+    "tableRows_many": "{{count, number}} rows",
     "tableCols_one": "{{count, number}} col",
     "tableCols_other": "{{count, number}} cols",
     "tableRowsColsJoined": "{{rows}} · {{cols}}",

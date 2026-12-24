@@ -1,8 +1,10 @@
 {
   "featureCount_one": "{{count}} entidad",
   "featureCount_other": "{{count}} entidades",
+  "featureCount_many": "{{count}} de entidades",
   "rowCount_one": "{{count}} fila",
   "rowCount_other": "{{count}} filas",
+  "rowCount_many": "{{count}} de filas",
   "page": {
     "showMapPreview": "Mostrar vista previa del mapa",
     "hideMapPreview": "Ocultar vista previa del mapa",
@@ -250,15 +252,15 @@
     "selectRow": "Seleccionar fila {{gid}}",
     "rowActionLabel": "Mostrar la fila {{gid}} en el mapa",
     "deleteRows_one": "Eliminar {{formattedCount}} fila",
-    "deleteRows_many": "Eliminar {{formattedCount}} filas",
     "deleteRows_other": "Eliminar {{formattedCount}} filas",
+    "deleteRows_many": "Eliminar {{formattedCount}} de filas",
     "deleteRowsTitle": "Eliminar filas",
     "deleteRowsDescription_one": "¿Eliminar {{formattedCount}} fila seleccionada? No se puede deshacer.",
-    "deleteRowsDescription_many": "¿Eliminar {{formattedCount}} filas seleccionadas? No se puede deshacer.",
     "deleteRowsDescription_other": "¿Eliminar {{formattedCount}} filas seleccionadas? No se puede deshacer.",
+    "deleteRowsDescription_many": "¿Eliminar {{formattedCount}} de filas seleccionadas? No se puede deshacer.",
     "rowsDeleted_one": "{{formattedCount}} fila eliminada",
-    "rowsDeleted_many": "{{formattedCount}} filas eliminadas",
     "rowsDeleted_other": "{{formattedCount}} filas eliminadas",
+    "rowsDeleted_many": "{{formattedCount}} de filas eliminadas",
     "deleteRowsFailed": "No se pudieron eliminar las filas",
     "rowChanged": "Esta fila ha cambiado, así que se rechazó este guardado. Copia el borrador antes de descartarlo y revisa la versión actual de la fila.",
     "discardAndRefresh": "Descartar borrador y actualizar",
@@ -322,7 +324,7 @@
     },
     "retentionPruned_one": "{{formattedCount}} fila eliminada",
     "retentionPruned_other": "{{formattedCount}} filas eliminadas",
-    "retentionPruned_many": "{{formattedCount}} filas eliminadas"
+    "retentionPruned_many": "{{formattedCount}} de filas eliminadas"
   },
   "versionHistory": {
     "title": "Historial de versiones",
@@ -334,7 +336,7 @@
     "detailsUnrecorded": "No se registraron los detalles de esta versión.",
     "features_one": "{{count}} entidad",
     "features_other": "{{count}} entidades",
-    "features_many": "{{count}} entidades",
+    "features_many": "{{count}} de entidades",
     "srid": "SRID {{value}}",
     "kept": "Conservada para restaurar ({{size}})",
     "restore": "Restaurar",
@@ -860,8 +862,8 @@
     "featureCount_other": "{{count, number}} elementos",
     "featureCount_many": "{{count, number}} de elementos",
     "rowCount_one": "{{count, number}} fila",
-    "rowCount_many": "{{count, number}} de filas",
     "rowCount_other": "{{count, number}} filas",
+    "rowCount_many": "{{count, number}} de filas",
     "bandCount_one": "{{count}} banda",
     "bandCount_other": "{{count}} bandas",
     "similarDatasets": "Conjuntos de datos similares",
@@ -1018,7 +1020,7 @@
       "catalogUpdate": "Fuente del catálogo",
       "features_one": "{{formattedCount}} entidad",
       "features_other": "{{formattedCount}} entidades",
-      "features_many": "{{formattedCount}} entidades"
+      "features_many": "{{formattedCount}} de entidades"
     },
     "refresh": {
       "action": "Actualizar desde la fuente",
@@ -1437,7 +1439,7 @@
     "confirmTitle": "¿Eliminar las filas antiguas?",
     "confirmDescription_one": "{{formattedCount}} fila es anterior a {{cutoff}} y se eliminará en una ejecución horaria. No se puede deshacer.",
     "confirmDescription_other": "{{formattedCount}} filas son anteriores a {{cutoff}}. Las ejecuciones horarias las eliminan por lotes, así que un volumen grande puede llevar varias ejecuciones. No se puede deshacer.",
-    "confirmDescription_many": "{{formattedCount}} filas son anteriores a {{cutoff}}. Las ejecuciones horarias las eliminan por lotes, así que un volumen grande puede llevar varias ejecuciones. No se puede deshacer.",
+    "confirmDescription_many": "{{formattedCount}} de filas son anteriores a {{cutoff}}. Las ejecuciones horarias las eliminan por lotes, así que un volumen grande puede llevar varias ejecuciones. No se puede deshacer.",
     "confirmAction": "Eliminar y guardar"
   },
   "featureIds": {

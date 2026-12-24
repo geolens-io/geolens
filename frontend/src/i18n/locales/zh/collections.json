@@ -80,8 +80,8 @@
     "filterPlaceholder": "按名称筛选数据集...",
     "noMatch": "没有数据集匹配“{{filter}}”",
     "featureCount_one": "{{count, number}} 个要素",
-    "featureCount_many": "{{count, number}} 个要素",
     "featureCount_other": "{{count, number}} 个要素",
+    "featureCount_many": "{{count, number}} 个要素",
     "removeNamed": "将 {{name}} 从集合中移除"
   },
   "membership": {
