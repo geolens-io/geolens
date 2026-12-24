@@ -670,6 +670,8 @@ restart and what to do when an upgrade fails partway.
   and no longer covers the panel beside it.
 - The sign-in page has one top-level heading, and headings on the Import page
   and admin settings tabs no longer skip a level.
+- Published Maps names its details column, and dashboard widget previews in
+  the builder are no longer landmarks that share one name.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
 - Below 1280 px, the audit log shows a row's resource under its action, and
