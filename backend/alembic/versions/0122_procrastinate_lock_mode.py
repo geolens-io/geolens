@@ -13,6 +13,11 @@ which behaves as before. They queue jobs through
 ``procrastinate_defer_periodic_job_v2``, which stay as they are. A later minor
 release drops those three.
 
+A fetch of that release which waited for the new column's table lock would get
+a wider row than its plan expects, and its worker would exit. So the upgrade
+first installs an interim fetch function that finds no job instead of waiting.
+A failed run can leave it behind: it also works on the schema before this one.
+
 Revision ID: 0122_procrastinate_lock_mode
 Revises: 0121_workspace_export_history
 """
@@ -313,6 +318,31 @@ END;
 $$;
 """
 
+# The guard holds the table lock to the end of the fetch's transaction, so the
+# column can't arrive during a fetch. If it arrived just before the lock was
+# granted, the caller's plan can still be the old one.
+_FETCH_JOB_INTERIM = _FETCH_JOB_WITHOUT_LOCK_MODE.replace(
+    "\nBEGIN\n",
+    """
+BEGIN
+    BEGIN
+        LOCK TABLE procrastinate_jobs IN ROW EXCLUSIVE MODE NOWAIT;
+    EXCEPTION WHEN lock_not_available THEN
+        RETURN found_jobs;
+    END;
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_attribute
+        WHERE attrelid = 'procrastinate_jobs'::regclass
+          AND attname = 'lock_mode'
+          AND NOT attisdropped
+    ) THEN
+        RETURN found_jobs;
+    END IF;
+
+""",
+    1,
+)
+
 _RETRY_JOB_RAISES_ON_TAKEN_QUEUEING_LOCK = """
 CREATE OR REPLACE FUNCTION catalog.procrastinate_retry_job_v2(job_id bigint, retry_at timestamp with time zone, new_priority integer, new_queue_name character varying, new_lock character varying) RETURNS void
     LANGUAGE plpgsql
@@ -362,9 +392,13 @@ def _create_functions(*statements: str) -> None:
 
 
 def upgrade() -> None:
-    # The index swap goes first, so everything after it commits together with
-    # the version stamp and a failed run can simply be repeated.
+    # These steps go first, so everything after them commits together with the
+    # version stamp and a failed run can simply be repeated.
     with op.get_context().autocommit_block():
+        # Before the index build, which waits for the queries that began before
+        # it and so for any fetch still running the function this replaces. A
+        # valid index on a repeated run means an earlier run did both.
+        _create_functions(_FETCH_JOB_INTERIM)
         usable = op.get_bind().scalar(
             sa.text("""
                 SELECT indisvalid AND indisready
