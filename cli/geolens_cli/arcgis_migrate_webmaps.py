@@ -429,7 +429,10 @@ def _carry_missing_thumbnail(
             f"{_THUMBNAIL_NOTE}: the state doesn't record how this command left "
             "its GeoLens map"
         ]
-    if map_state(found) != entry.map_snapshot:
+    shown = {str(row.id) for row in getattr(found, "layers", None) or []}
+    # Deleting a dataset takes its map layers but may leave updated_at as it
+    # was. _drop_gone_rows has forgotten the rows this command's saves deleted.
+    if map_state(found) != entry.map_snapshot or set(entry.layer_ids.values()) - shown:
         return [
             f"{_THUMBNAIL_NOTE}: its GeoLens map was changed in GeoLens since the "
             "last run"
