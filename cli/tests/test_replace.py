@@ -490,8 +490,16 @@ def _patch_job_status(
     status: str,
     error_message: str | None = None,
     verification: dict | None = None,
+    retention_paused: SimpleNamespace | None = None,
 ) -> None:
     """Patch the dataset's run list so the run queued by JOB_ID ends as ``status``."""
+    monkeypatch.setattr(
+        "geolens.api.admin.get_job_status_jobs_job_id_get.sync_detailed",
+        lambda **kw: SimpleNamespace(
+            status_code=HTTPStatus.OK,
+            parsed=SimpleNamespace(retention_paused=retention_paused),
+        ),
+    )
     run_status = "succeeded" if status == "complete" else status
     monkeypatch.setattr(
         "geolens.api.datasets."
@@ -588,6 +596,88 @@ class TestReplaceSingleLayerHappyPath:
         )
 
         assert result.exit_code == 0, result.output
+
+    def _finished(self, monkeypatch, mock_keyring, **job) -> None:
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        _patch_preview(monkeypatch, _ok_preview())
+        _patch_commit(monkeypatch, _ok_commit())
+        _patch_job_status(monkeypatch, status="complete", **job)
+
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_wait_reports_a_retention_rule_the_new_data_paused(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson, json_mode
+    ) -> None:
+        from geolens_cli.main import app
+
+        self._finished(
+            monkeypatch,
+            mock_keyring,
+            retention_paused=SimpleNamespace(column="seen_at", days=30),
+        )
+        flags = ["--json"] if json_mode else []
+
+        result = runner.invoke(
+            app, [*flags, "replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == 0, result.output
+        if json_mode:
+            paused = json.loads(result.output)["retention_paused"]
+            assert paused == {"column": "seen_at", "days": 30}
+        else:
+            assert "Row retention was paused" in result.output
+            assert "30 days it keeps by seen_at" in result.output
+
+    def test_wait_succeeds_when_the_finished_job_cannot_be_read(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson
+    ) -> None:
+        from geolens_cli.main import app
+
+        self._finished(monkeypatch, mock_keyring)
+
+        def unreadable(**_kw):
+            raise RuntimeError("connection reset")
+
+        monkeypatch.setattr(
+            "geolens.api.admin.get_job_status_jobs_job_id_get.sync_detailed", unreadable
+        )
+
+        result = runner.invoke(
+            app, ["replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "Replace complete" in result.output
+        assert "retention" not in result.output
+
+    def test_wait_reads_the_job_with_a_client_signed_in_again_meanwhile(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson
+    ) -> None:
+        from geolens_cli import refresh as _refresh
+        from geolens_cli.main import app
+
+        self._finished(monkeypatch, mock_keyring)
+        replacement = object()
+
+        def wait(*_args, on_reauthenticated, **_kw):
+            on_reauthenticated(replacement)
+            return _refresh.RefreshPollResult(status="succeeded", run_id=str(RUN_ID))
+
+        read_with = []
+        monkeypatch.setattr("geolens_cli.refresh.wait_for_refresh_run", wait)
+        monkeypatch.setattr(
+            "geolens_cli.refresh.read_retention_paused",
+            lambda client, _job_id: read_with.append(client),
+        )
+
+        result = runner.invoke(
+            app, ["replace", str(DATASET_ID), str(sample_geojson), "--yes", "--wait"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert read_with == [replacement]
 
     @pytest.mark.parametrize("json_mode", [False, True])
     def test_wait_unreadable_history_keeps_job_and_dataset(

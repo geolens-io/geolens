@@ -680,7 +680,13 @@ export function DatasetPage() {
 
       {/* Failed re-import warnings may not describe the live dataset. */}
       {datasetJob?.status === 'complete' && (
-        <IngestWarningsBanner key={datasetJob.id} job={datasetJob} compact className="mb-3" />
+        <IngestWarningsBanner
+          key={datasetJob.id}
+          // The job keeps reporting a pause after the rule is saved again or turned off.
+          job={dataset.paused_retention ? datasetJob : { ...datasetJob, retention_paused: null }}
+          compact
+          className="mb-3"
+        />
       )}
       <FeatureIdIssueBanner issue={dataset.feature_id_issue} className="mb-3" />
 

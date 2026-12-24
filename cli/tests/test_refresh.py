@@ -91,7 +91,15 @@ def _patch_run(
     status: str,
     error_message: str | None = None,
     verification: dict | None = None,
+    retention_paused: SimpleNamespace | None = None,
 ):
+    monkeypatch.setattr(
+        "geolens.api.admin.get_job_status_jobs_job_id_get.sync_detailed",
+        lambda **_kwargs: SimpleNamespace(
+            status_code=HTTPStatus.OK,
+            parsed=SimpleNamespace(retention_paused=retention_paused),
+        ),
+    )
     monkeypatch.setattr(
         "geolens.api.datasets."
         "list_dataset_refresh_runs_datasets_dataset_id_refresh_runs_get.sync_detailed",
@@ -813,6 +821,27 @@ class TestRefreshWait:
 
         assert result.exit_code == 0, result.output
         assert seen["timeout"] == 30.0
+
+    def test_wait_reports_the_retention_rule_an_accepted_run_paused(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from geolens_cli.main import app
+
+        _seed_login(mock_keyring)
+        _patch_refresh_endpoint(monkeypatch, _accepted())
+        _patch_run(
+            monkeypatch,
+            status="succeeded",
+            retention_paused=SimpleNamespace(column="seen_at", days=30),
+        )
+
+        result = runner.invoke(
+            app,
+            ["refresh", str(DATASET_ID), "--wait", "--accept-blocked-run", str(RUN_ID)],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "Row retention was paused" in result.output
 
     def test_wait_reports_terminal_success(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch

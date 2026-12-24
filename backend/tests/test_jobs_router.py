@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import structlog
 from httpx import AsyncClient
 from sqlalchemy import text
 
@@ -520,6 +521,22 @@ class TestGetJobStatus:
         assert resp.status_code == 200
         assert resp.json()["archive_failed"] is True
 
+    @pytest.mark.parametrize("stored", ["seen_at", {"column": "seen_at"}])
+    async def test_get_job_drops_a_malformed_retention_pause(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session, stored
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        job = await _create_job(test_db_session, created_by=admin_id, status="complete")
+        job.user_metadata = {"retention_paused": stored}
+        await test_db_session.commit()
+
+        with structlog.testing.capture_logs() as logs:
+            resp = await client.get(f"/jobs/{job.id}", headers=admin_auth_header)
+        assert resp.status_code == 200
+        assert resp.json()["retention_paused"] is None
+        [dropped] = [e for e in logs if "malformed retention" in e["event"]]
+        assert "seen_at" not in str(dropped)
+
     async def test_get_job_reports_a_quicklook_still_owed(
         self, client: AsyncClient, admin_auth_header: dict, test_db_session
     ):
@@ -988,6 +1005,7 @@ class TestGetJobStatusByDataset:
             "archive_failed": True,
             "rows_failed": 7,
             "temporal_parse_errors": {"temporal_start": "not-a-date-1998"},
+            "retention_paused": {"column": "inspected_on", "days": 30},
         }
         await test_db_session.commit()
         return dataset, job
@@ -1050,6 +1068,7 @@ class TestGetJobStatusByDataset:
             "owner_ref",
             "parcels_2026",
             "not-a-date-1998",
+            "inspected_on",
         ):
             assert leaked not in body, f"{leaked} reached a third-party reader"
 

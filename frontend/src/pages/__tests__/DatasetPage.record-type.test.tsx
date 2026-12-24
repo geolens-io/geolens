@@ -17,6 +17,12 @@ vi.mock('@/api/datasets', async (importOriginal) => ({
   downloadCog: vi.fn().mockResolvedValue(undefined),
 }));
 
+const datasetJob = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock('@/components/import/hooks/use-ingest', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/components/import/hooks/use-ingest')>(),
+  useDatasetJobStatus: () => datasetJob,
+}));
+
 const permissions = vi.hoisted(() => ({ editMetadata: true }));
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: (capability: string) => capability === 'edit_metadata' && permissions.editMetadata }),
@@ -448,6 +454,32 @@ describe('DatasetPage actions by record type', () => {
     act(() => { useAuthStore.setState({ user: null, token: null, refreshToken: null, expiresAt: null }); });
     await renderAs('vector_dataset');
     expect(screen.queryByTestId('dataset-table-readout')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { state: 'still paused', retention: null, paused_retention: { column: 'seen_at', days: 30 }, shown: true },
+    { state: 'saved again', retention: { column: 'seen_at', days: 30 }, paused_retention: null, shown: false },
+    { state: 'turned off', retention: null, paused_retention: null, shown: false },
+  ])('shows the pause its last job reports only while the rule is paused ($state)', async ({
+    retention, paused_retention, shown,
+  }) => {
+    datasetJob.data = {
+      id: 'job-1',
+      status: 'complete',
+      warnings: [],
+      archive_failed: false,
+      temporal_parse_errors: {},
+      retention_paused: { column: 'seen_at', days: 30 },
+    };
+    onTestFinished(() => { datasetJob.data = undefined; });
+    vi.mocked(useDataset).mockReturnValue({
+      data: { ...makeDataset('vector_dataset'), retention, paused_retention },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await screen.findByRole('tab', { name: 'Structure' });
+    expect(screen.queryAllByText('Row retention was paused')).toHaveLength(shown ? 1 : 0);
   });
 
   it.each([

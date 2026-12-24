@@ -196,6 +196,8 @@ ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
 # Set on a manifest job that published only its dataset's sharing.
 SHARING_ONLY_METADATA_KEY = "sharing_only"
+# The retention rule this job's replacement paused: its ``column`` and ``days``.
+RETENTION_PAUSED_METADATA_KEY = "retention_paused"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -294,6 +296,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "temporal_parse_errors",
         "collision_warning",
         "archive_failed",
+        RETENTION_PAUSED_METADATA_KEY,
         ARCHIVE_REVIEW_METADATA_KEY,
         ARCHIVE_RELEASED_METADATA_KEY,
     }

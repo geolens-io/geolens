@@ -770,8 +770,14 @@ restart and what to do when an upgrade fails partway.
   the rule, and so does a refresh of a service or database dataset. A recurring
   publish from the CLI, a manifest apply or a desktop connector whose file
   holds rows older than the window now pauses the rule on every run, where 1.37
-  kept deleting them, and the publish result doesn't report the pause. Publish
-  only rows inside the window, or save the rule again after each publish.
+  kept deleting them. Publish only rows inside the window, or save the rule
+  again after each publish. The job that replaced the data reports the pause:
+  `GET /api/jobs/{id}`, `GET /api/jobs/by-dataset/{id}` and
+  `POST /api/jobs/status/` return it as `retention_paused`, with the rule's
+  `column` and `days`. The dataset page shows it with the import warnings while
+  the rule is paused, and `geolens apply --wait`, `geolens replace --wait` and
+  `geolens refresh --wait` print it. A pause for any other reason is only in the
+  dataset's `paused_retention`.
 
 ### Security
 

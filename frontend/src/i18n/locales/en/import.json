@@ -127,6 +127,10 @@
       "title": "Original file archive failed",
       "description": "The dataset was imported successfully, but copying the original source file to durable storage failed. The dataset is still queryable; re-upload if you need the original file restored."
     },
+    "retentionPaused": {
+      "title": "Row retention was paused",
+      "description": "The new data has rows older than the rule on {{column}} keeps. No row was deleted. To turn retention on again, review the rule under Structure → Retention and save it."
+    },
     "temporalParseErrors": {
       "title": "Temporal fields dropped",
       "description": "The following temporal values could not be parsed as ISO-8601 dates and were dropped. Re-enter them in the dataset metadata editor to restore them."

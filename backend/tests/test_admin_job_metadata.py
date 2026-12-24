@@ -98,6 +98,7 @@ USER_METADATA = {
     "all_layers": [{"name": "roads", "feature_count": 1, "field_count": 2}],
     "fan_out_parent_id": str(uuid.uuid4()),
     "archive_failed": True,
+    "retention_paused": {"column": "seen_at", "days": 30},
     "archive_review": "original_missing",
     "manifest_collection_id": str(uuid.uuid4()),
 }

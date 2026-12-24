@@ -127,6 +127,10 @@
       "title": "Error al archivar el archivo original",
       "description": "El conjunto de datos se importó correctamente, pero la copia del archivo fuente original al almacenamiento duradero falló. El conjunto de datos sigue siendo consultable; vuelva a subirlo si necesita restaurar el archivo original."
     },
+    "retentionPaused": {
+      "title": "La retención de filas se puso en pausa",
+      "description": "Los datos nuevos tienen filas más antiguas de lo que conserva la regla sobre {{column}}. No se eliminó ninguna fila. Para volver a activar la retención, revise la regla en Estructura → Retención y guárdela."
+    },
     "temporalParseErrors": {
       "title": "Campos temporales descartados",
       "description": "Los siguientes valores temporales no se pudieron analizar como fechas ISO-8601 y se descartaron. Vuelva a introducirlos en el editor de metadatos del conjunto de datos para restaurarlos."

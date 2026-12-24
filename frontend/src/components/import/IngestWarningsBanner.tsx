@@ -6,7 +6,7 @@ import type { IngestJobWarning, JobStatusResponse } from '@/types/api';
 interface IngestWarningsBannerProps {
   job: Pick<
     JobStatusResponse,
-    'warnings' | 'archive_failed' | 'temporal_parse_errors'
+    'warnings' | 'archive_failed' | 'temporal_parse_errors' | 'retention_paused'
   >;
   className?: string;
   compact?: boolean;
@@ -135,8 +135,12 @@ export function IngestWarningsBanner({
   const temporalErrors = job.temporal_parse_errors ?? {};
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
   const hasAny =
-    warnings.length > 0 || job.archive_failed || hasTemporalErrors;
-  const count = warnings.length + Number(!!job.archive_failed) + Number(hasTemporalErrors);
+    warnings.length > 0 || job.archive_failed || hasTemporalErrors || !!job.retention_paused;
+  const count =
+    warnings.length +
+    Number(!!job.archive_failed) +
+    Number(hasTemporalErrors) +
+    Number(!!job.retention_paused);
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
@@ -207,6 +211,16 @@ export function IngestWarningsBanner({
                 <p className="font-medium">{t('warnings.archiveFailed.title')}</p>
                 <p className="text-xs text-muted-foreground">
                   {t('warnings.archiveFailed.description')}
+                </p>
+              </div>
+            )}
+            {job.retention_paused && (
+              <div className="space-y-1">
+                <p className="font-medium">{t('warnings.retentionPaused.title')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('warnings.retentionPaused.description', {
+                    column: job.retention_paused.column,
+                  })}
                 </p>
               </div>
             )}

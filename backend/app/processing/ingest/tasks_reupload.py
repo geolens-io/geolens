@@ -954,6 +954,7 @@ class _FileReupload(_LiveComparison):
                 **self._geometry_fields(),
             },
             field_labels={},
+            job_id=uuid.UUID(self.job_id),
         )
         await self._apply_manifest(session, dataset)
         # The bytes came from the browser, so nothing remote was contacted.
