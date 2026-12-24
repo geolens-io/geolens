@@ -708,7 +708,7 @@ export function DatasetPage() {
             className={cn(
               'relative overflow-hidden transition-[height] duration-300 ease-in-out',
               !isMapPreviewOpen && 'hidden',
-              isDrawing ? 'h-[60vh] max-sm:min-h-80' : isOverview ? 'h-72 lg:h-96' : 'h-52 lg:h-56',
+              isDrawing ? 'h-[60vh] min-h-48 max-sm:min-h-80' : isOverview ? 'h-72 lg:h-96' : 'h-52 lg:h-56',
             )}
           >
             {tracksHero && !demWithoutExtent && heroState === 'loading' && (
