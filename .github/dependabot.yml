@@ -36,10 +36,6 @@ updates:
         update-types: ["major"]
         patterns: ["*"]
     ignore:
-      # procrastinate 3.12 changes the job queue schema, so its upgrade ships with
-      # a migration. Remove this entry with the pin in pyproject.toml (#4262).
-      - dependency-name: "procrastinate"
-        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       # The SQL sandbox is checked against one minor version of the parser; see the
       # comment on the pin in pyproject.toml.
       - dependency-name: "sqlglot"
