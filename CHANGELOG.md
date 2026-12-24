@@ -932,6 +932,9 @@ restart and what to do when an upgrade fails partway.
   the map's current layers with the creator's access, as a new token from them
   would. A rotation by someone else answers 409 when the creator's account is
   deleted or can't sign in: revoke the token and create a new one.
+- Crafted form data sent to the sign-in or upload routes could keep an API
+  process busy before GeoLens checked who sent it. python-multipart 0.0.36
+  fixes this (CVE-2026-149228).
 
 ## [1.37.0] - 2026-12-12
 
