@@ -70,8 +70,11 @@ const EDGE_GAP_PX = 8;
 // A folded panel's toggle (PluginPanel, h-8).
 const FOLDED_TOGGLE_PX = 32;
 
-// The bottom anchors' side offset (`left-4`, `right-4`) and a margin on the far side.
-const ANCHOR_SIDE_PX = 24;
+// The bottom anchors' side offset (`left-4`, `right-4`) and the margin kept on the far side.
+const ANCHOR_SIDE_PX = 16;
+const ANCHOR_FAR_PX = 8;
+// A narrower panel clips its legend labels, so it folds to its toggle instead.
+const MIN_PANEL_WIDTH_PX = 160;
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 
 // Bottom anchors rise with an expanded attribution so its credits stay readable.
@@ -95,18 +98,21 @@ function bottomLayout(
   anchor: 'bottom-left' | 'bottom-right',
   corner: MapCorner | null,
   leftBottom: number,
+  side: number,
 ) {
   const bottom = anchorBottom(anchor, corner);
-  if (!corner) return { bottom, maxHeight: undefined, maxWidth: undefined, compact: false };
+  if (!corner) return { bottom, maxHeight: undefined, maxWidth: undefined, compact: false, hidden: false };
   // A panel wider than a squeezed map would cover the builder panel beside it.
-  const maxWidth = corner.mapWidth > 0 ? Math.max(0, corner.mapWidth - ANCHOR_SIDE_PX) : undefined;
+  const maxWidth = corner.mapWidth > 0 ? Math.max(0, corner.mapWidth - side - ANCHOR_FAR_PX) : undefined;
+  // Not even the toggle fits, so nothing is drawn; the plugin stays mounted.
+  const hidden = maxWidth !== undefined && maxWidth < FOLDED_TOGGLE_PX;
   // Only the left anchor shares its x range with the left controls.
   const top = anchor === 'bottom-left' ? Math.max(TOP_BAND_PX, leftBottom + TOP_GAP_PX) : TOP_BAND_PX;
   const room = corner.mapHeight - bottom - top;
-  const compact = room < MIN_PANEL_PX;
+  const compact = room < MIN_PANEL_PX || (maxWidth !== undefined && maxWidth < MIN_PANEL_WIDTH_PX);
   // A folded panel opened from its toggle overlays the readout's row rather than clip to nothing.
   const maxHeight = Math.max(0, compact ? corner.mapHeight - bottom - 8 : room);
-  return { bottom, maxHeight, maxWidth, compact };
+  return { bottom, maxHeight, maxWidth, compact, hidden };
 }
 
 /** Partition active+enabled plugins by placement mode. Call once in the parent. */
@@ -322,14 +328,19 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slot
         const plugins = byAnchor[anchor] ?? [];
         if (plugins.length === 0) return null;
         const className = ANCHOR_POSITIONS[anchor];
+        const beside = anchor === 'bottom-left' && legendBeside && column ? column.right + CALLOUT_GAP_PX : null;
         const layout =
-          anchor === 'bottom-left' || anchor === 'bottom-right' ? bottomLayout(anchor, corner, leftBottom) : null;
+          anchor === 'bottom-left' || anchor === 'bottom-right'
+            ? bottomLayout(anchor, corner, leftBottom, beside ?? ANCHOR_SIDE_PX)
+            : null;
         const style = layout
           ? {
               bottom: layout.bottom,
               maxHeight: layout.maxHeight,
               maxWidth: layout.maxWidth,
-              ...(anchor === 'bottom-left' && legendBeside && column ? { left: column.right + CALLOUT_GAP_PX } : {}),
+              ...(layout.maxWidth === undefined ? {} : { '--plugin-min-w': `min(12rem, ${layout.maxWidth}px)` }),
+              ...(layout.hidden ? { visibility: 'hidden' as const } : {}),
+              ...(beside === null ? {} : { left: beside }),
             }
           : anchor === 'top-left'
             ? {

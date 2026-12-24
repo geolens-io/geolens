@@ -98,8 +98,8 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
         folded
           ? 'shrink-0'
           : callout
-            ? 'relative flex min-h-0 min-w-48 flex-col rounded-lg border bg-background shadow-lg'
-            : 'flex min-h-0 flex-col rounded-lg border bg-background/95 backdrop-blur-sm shadow-lg min-w-48'
+            ? 'relative flex min-h-0 min-w-(--plugin-min-w,12rem) flex-col rounded-lg border bg-background shadow-lg'
+            : 'flex min-h-0 flex-col rounded-lg border bg-background/95 backdrop-blur-sm shadow-lg min-w-(--plugin-min-w,12rem)'
       }
     >
       {callout ? (
