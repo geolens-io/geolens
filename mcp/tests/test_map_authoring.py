@@ -962,6 +962,17 @@ def test_ramp_colours_match_the_builder_fixture(ramp, by_count):
         assert styles.ramp_colors(ramp, int(count)) == colors
 
 
+@pytest.mark.parametrize("ramp", ["Inferno", "Plasma"])
+def test_ramp_names_are_accepted_in_any_letter_case(ramp):
+    for spelled in (ramp, ramp.lower(), ramp.upper()):
+        request = styles.parse_style(
+            {"type": "classes", "column": "population", "colors": spelled},
+            {"population": "integer"},
+        )
+        assert request.ramp == ramp
+        assert styles.ramp_colors(spelled, 7) == _RAMP_FIXTURE[ramp]["7"]
+
+
 def test_breaks_match_the_builder_classification_tests():
     # Literals from frontend/src/lib/__tests__/classification.test.ts.
     assert styles.equal_interval_breaks(0, 100, 5) == [20, 40, 60, 80]

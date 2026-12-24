@@ -692,8 +692,8 @@ def _line_arrow_companion_layer(
 
 
 # Color-relief (hypsometric tint) 7-stop ramps mirroring the frontend
-# palettes; unknown ramp names fall back to YlOrRd, as in frontend
-# `getRampColors`.
+# palettes; names match in any case and unknown ones fall back to YlOrRd, as in
+# frontend `getRampColors`.
 _COLOR_RELIEF_RAMPS: dict[str, list[str]] = {
     "Viridis": [
         "#440154",
@@ -786,13 +786,18 @@ _COLOR_RELIEF_RAMPS: dict[str, list[str]] = {
         "#d2e935",
     ],
 }
+_COLOR_RELIEF_RAMPS_BY_LOWER = {
+    name.lower(): stops for name, stops in _COLOR_RELIEF_RAMPS.items()
+}
 
 
 def _color_relief_color_expression(
     ramp_name: str, reversed_: bool = False
 ) -> list[Any]:
     """Build a MapLibre ``color-relief-color`` interpolate-over-elevation expression."""
-    colors = _COLOR_RELIEF_RAMPS.get(ramp_name, _COLOR_RELIEF_RAMPS["YlOrRd"])
+    colors = _COLOR_RELIEF_RAMPS_BY_LOWER.get(
+        ramp_name.lower(), _COLOR_RELIEF_RAMPS["YlOrRd"]
+    )
     if reversed_:
         colors = list(reversed(colors))
     step = (COLOR_RELIEF_ELEV_MAX - COLOR_RELIEF_ELEV_MIN) / (len(colors) - 1)

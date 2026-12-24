@@ -14,8 +14,8 @@ const ALL_RAMPS = [...SEQUENTIAL_RAMPS, ...DIVERGING_RAMPS, ...QUALITATIVE_RAMPS
   (r) => r.name as string,
 );
 const QUALITATIVE_NAMES = new Set(QUALITATIVE_RAMPS.map((r) => r.name as string));
-// chroma-js has no brewer entry for Inferno/Plasma, so getRampColors preserves
-// their YlOrRd fallback. Qualitative ramps such as Set2 are not sampled
+// chroma-js has no brewer entry for Inferno/Plasma, so they are checked against
+// their own stops below. Qualitative ramps such as Set2 are not sampled
 // continuously — getRampColors now cycles discrete palette entries for
 // them, so they intentionally diverge from chroma.scale()'s gradient output
 // and are excluded from the bit-parity checks below.
@@ -32,9 +32,19 @@ describe('getRampColors ↔ chroma-js parity', () => {
     }
   });
 
-  it('serves the YlOrRd fallback for Inferno, Plasma, and unknown names', () => {
-    expect(getRampColors('Inferno', 5)).toEqual(chroma.scale('YlOrRd').colors(5));
-    expect(getRampColors('Plasma', 5)).toEqual(chroma.scale('YlOrRd').colors(5));
+  it.each([
+    ['Inferno', ['#000004', '#320a5e', '#781c6d', '#bb3754', '#ed6925', '#fcb519', '#fcffa4']],
+    ['Plasma', ['#0d0887', '#5302a3', '#8b0aa5', '#b83289', '#db5c68', '#f48849', '#f0f921']],
+  ])('%s samples its own stops in any letter case', (name, stops) => {
+    for (let count = 1; count <= 14; count++) {
+      const expected = chroma.scale(stops).colors(count);
+      for (const spelled of [name, name.toLowerCase(), name.toUpperCase()]) {
+        expect(getRampColors(spelled, count)).toEqual(expected);
+      }
+    }
+  });
+
+  it('serves the YlOrRd fallback for unknown names', () => {
     expect(getRampColors('not-a-ramp', 5)).toEqual(chroma.scale('YlOrRd').colors(5));
   });
 
