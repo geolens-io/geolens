@@ -461,6 +461,8 @@ restart and what to do when an upgrade fails partway.
   whether to delete it. The column references API returns `column_version`.
   Pass it as `expected_column_version` on DELETE to get a 409
   (`column_changed`) when the preview is stale. The parameter is optional.
+- Adding a column named `id`, `fid`, `ogc_fid` or after a PostgreSQL system
+  column, such as `xmin`, now says that the name is reserved before it is sent.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
 - Restoring a database with `scripts/restore.sh` isolates its cached tiles and
