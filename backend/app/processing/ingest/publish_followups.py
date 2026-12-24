@@ -290,6 +290,17 @@ def _in_staging_dir(path: str) -> bool:
     )
 
 
+def _outside_staging(file_path: str) -> bool:
+    """Whether ``file_path`` names a local file outside the staging directory, which is never archived; raises when the filesystem can't tell."""
+    from app.core.tenancy import is_multi_tenant
+
+    path = Path(file_path)
+    local = path.is_absolute() or (
+        not is_multi_tenant() and staged_file_stat(path) is not None
+    )
+    return local and not _in_staging_dir(file_path)
+
+
 def staged_file_stat(path: Path) -> os.stat_result | None:
     """The ``stat`` of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
 
@@ -721,6 +732,7 @@ async def _confirm_archive(
         "archive_failed",
         "archive_error",
         ARCHIVE_PENDING_METADATA_KEY,
+        ARCHIVE_REVIEW_METADATA_KEY,
         ARCHIVE_OWED_KEY_METADATA_KEY,
     ):
         metadata = metadata.op("-")(literal(flag, Text))
@@ -780,12 +792,15 @@ async def _mark_for_review(
     """Take the items ``dropped`` off the storage record and mark the job for review, while it owes the archive and ``guards`` hold; returns whether it did.
 
     The job keeps its archive flags, and so its hold, flagged as failed, with
-    ``kept`` beside them. The mark is logged once.
+    ``kept`` beside them in place of any key an earlier mark kept. The mark is
+    logged once.
     """
     import app.core.db as db_module
 
     record = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
-    metadata = IngestJob.user_metadata
+    metadata = IngestJob.user_metadata.op("-")(
+        literal(ARCHIVE_OWED_KEY_METADATA_KEY, Text)
+    )
     for item in dropped:
         path = literal([PUBLISH_FOLLOWUPS_FIELD, item], ARRAY(Text))
         metadata = metadata.op("#-")(path)
@@ -832,8 +847,7 @@ async def _unarchivable_reason(file_path: str, archive_key: str) -> str | None:
     if await _upload_missing(file_path):
         stored = await _stored_size(archive_key)
         return "original_missing" if stored is None else "archive_unverified"
-    outside = Path(file_path).is_absolute() and not _in_staging_dir(file_path)
-    return "archive_unknown" if outside else None
+    return "archive_unknown" if _outside_staging(file_path) else None
 
 
 async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
@@ -848,6 +862,7 @@ async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
     archive_key, writer = record[_ARCHIVE_KEY], record.get(_ARCHIVE_WRITER)
     try:
         reason = await _unarchivable_reason(row.file_path, archive_key)
+        outside = _outside_staging(row.file_path)
     except Exception:  # broad: a place that can't tell is no proof the upload is gone
         return set()
     noted = _UNARCHIVABLE_SINCE in record
@@ -862,7 +877,6 @@ async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
         return set()
     kept = {ARCHIVE_OWED_KEY_METADATA_KEY: archive_key}
     stored = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
-    since = cast(stored[_UNARCHIVABLE_SINCE].astext, DateTime(timezone=True))
     settled = (*_ARCHIVE_ITEMS, _REAPS_STAGED_UPLOAD)
     marked = await _mark_for_review(
         job_uuid,
@@ -872,9 +886,10 @@ async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
         "The staged upload is gone, or outside the upload staging directory.",
         IngestJob.dataset_id == row.dataset_id,
         stored[_ARCHIVE_WRITER].astext.is_not_distinct_from(writer),
-        since <= func.now() - _UNARCHIVABLE_MIN_AGE,
+        _recorded_time(stored, _UNARCHIVABLE_SINCE)
+        <= func.now() - _UNARCHIVABLE_MIN_AGE,
         dropped=settled,
-        kept={} if reason == "archive_unknown" else kept,
+        kept={} if outside else kept,
     )
     return set(settled) if marked else set()
 
@@ -1113,19 +1128,24 @@ async def _settle_storage_items(
     return left
 
 
-def _next_attempt_at(record):
-    """The record's next attempt, or NULL when it names none or one not shaped like a time.
+def _recorded_time(record, field: str):
+    """The time in the record's ``field``, or NULL when it names none or one not shaped like a time.
 
-    Only ``_schedule_retry`` writes it, so its ISO shape is enough to make the
-    cast safe.
+    Only the database's own clock is written there, so its ISO shape is enough
+    to make the cast safe.
     """
-    value = record[_NEXT_ATTEMPT_AT].astext
+    value = record[field].astext
     return case(
         (
             value.regexp_match("^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"),
             cast(value, DateTime(timezone=True)),
         )
     )
+
+
+def _next_attempt_at(record):
+    """The record's next attempt, or NULL when it names none."""
+    return _recorded_time(record, _NEXT_ATTEMPT_AT)
 
 
 def _is_due(record):
@@ -1604,15 +1624,16 @@ def _established_archive_key(row) -> str | None:
     """
     from app.platform.storage.titiler_url import resolve_current_storage_key
 
-    if owed := (row.user_metadata or {}).get(ARCHIVE_OWED_KEY_METADATA_KEY):
-        return owed
-    path = row.file_path
-    if not path or not Path(path).is_absolute() or not _in_staging_dir(path):
-        return None
-    owners = (str(row.id), (row.user_metadata or {}).get("fan_out_parent_id"))
-    if not any(owner and Path(path).name.startswith(f"{owner}_") for owner in owners):
-        return None
-    key = original_archive_key(row.dataset_id, path)
+    metadata = row.user_metadata or {}
+    key = metadata.get(ARCHIVE_OWED_KEY_METADATA_KEY)
+    if not (isinstance(key, str) and key.startswith(f"originals/{row.dataset_id}/")):
+        path = row.file_path
+        if not path or not Path(path).is_absolute() or not _in_staging_dir(path):
+            return None
+        owners = (str(row.id), metadata.get("fan_out_parent_id"))
+        if not any(o and Path(path).name.startswith(f"{o}_") for o in owners):
+            return None
+        key = original_archive_key(row.dataset_id, path)
     try:
         resolve_current_storage_key(key)
     except ValueError:

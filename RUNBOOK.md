@@ -3062,7 +3062,8 @@ same way.
 
 Only a definite "not found" counts. A storage error, a refused permission, a
 bucket that doesn't exist or a staging directory that isn't there leaves the
-archive owed. An empty staging directory, as an unmounted volume leaves, and
+archive owed. An attempt that gets no answer doesn't restart the day; one that
+finds the upload does. An empty staging directory, as an unmounted volume leaves, and
 a wrong bucket that does exist still make every upload look missing, so check
 both when a job stays owed. Until a job is up for review it can't be released,
 and a release answers `archive_owed`.

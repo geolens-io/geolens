@@ -24,6 +24,7 @@ from app.platform.storage.azure import AzureBlobStorageProvider
 from app.platform.storage.s3 import S3StorageProvider
 from app.processing.ingest.publish_followups import (
     PUBLISH_FOLLOWUPS_FIELD,
+    _established_archive_key,
     _unarchivable_reason,
     run_owed_publish_followups,
 )
@@ -396,6 +397,150 @@ async def test_an_upload_outside_the_staging_dir_for_a_day_can_be_released(
         await run_owed_publish_followups()
         assert outside.read_bytes() == b"original"
         assert not await raster_storage.exists(lost.key)
+    finally:
+        await lost.drop(test_db_session)
+
+
+async def test_an_upload_outside_the_staging_dir_back_after_the_mark_can_be_released(
+    client,
+    admin_auth_header,
+    test_db_session,
+    raster_storage,
+    followups,
+    staging,
+    tmp_path,
+) -> None:
+    """No retry can archive it from there, so its mark must not promise one."""
+    lost = await _Lost(raster_storage, staging, "local").owe(test_db_session)
+    try:
+        outside = tmp_path / f"{lost.job}_roads.gpkg"
+        await _set_path(lost.job, str(outside))
+        metadata = await lost.sweep_a_day_later()
+        assert metadata[ARCHIVE_REVIEW_METADATA_KEY] == "original_missing"
+
+        outside.write_bytes(b"original")
+        retried = await client.post(_retry(lost.job), headers=admin_auth_header)
+        assert retried.json()["state"] == "held", retried.text
+        released = await _release_readable(client, admin_auth_header, lost.job)
+
+        assert released.json()["state"] == "released", released.text
+        assert outside.read_bytes() == b"original"
+    finally:
+        await lost.drop(test_db_session)
+
+
+async def test_a_staging_dir_moved_after_the_mark_does_not_block_the_release(
+    client,
+    admin_auth_header,
+    test_db_session,
+    raster_storage,
+    followups,
+    staging,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """The mark that finds the upload outside the new directory drops the key the first one kept."""
+    lost = await _Lost(raster_storage, staging, "local").owe(test_db_session)
+    try:
+        await lost.sweep_a_day_later()
+        await lost.put_back()
+        moved = tmp_path / "moved"
+        moved.mkdir()
+        monkeypatch.setattr(settings, "upload_staging_dir", str(moved))
+        retried = await client.post(_retry(lost.job), headers=admin_auth_header)
+        assert retried.json()["state"] == "owed", retried.text
+        await lost.noted("25 hours")
+        metadata = await lost.sweep()
+
+        assert metadata[ARCHIVE_REVIEW_METADATA_KEY] == "archive_unknown"
+        assert ARCHIVE_OWED_KEY_METADATA_KEY not in metadata
+        released = await _release_readable(client, admin_auth_header, lost.job)
+        assert released.json()["state"] == "released", released.text
+    finally:
+        await lost.drop(test_db_session)
+
+
+async def test_a_relative_path_outside_the_staging_dir_is_marked_too(
+    test_db_session, raster_storage, followups, staging, tmp_path, monkeypatch
+) -> None:
+    lost = await _Lost(raster_storage, staging, "local").owe(test_db_session)
+    try:
+        monkeypatch.chdir(tmp_path)
+        outside = Path(f"{lost.job}_roads.gpkg")
+        outside.write_bytes(b"original")
+        await _set_path(lost.job, str(outside))
+        metadata = await lost.sweep_a_day_later()
+
+        assert metadata[ARCHIVE_REVIEW_METADATA_KEY] == "archive_unknown"
+        assert ARCHIVE_OWED_KEY_METADATA_KEY not in metadata
+        assert outside.read_bytes() == b"original"
+    finally:
+        await lost.drop(test_db_session)
+
+
+@pytest.mark.parametrize(
+    "key", ["originals/another-dataset/roads.gpkg", 7, "originals/{dataset}/../x"]
+)
+async def test_a_kept_key_that_is_not_the_datasets_own_is_not_used(
+    test_db_session, raster_storage, followups, staging, key
+) -> None:
+    lost = await _Lost(raster_storage, staging, "storage").owe(test_db_session)
+    try:
+        if isinstance(key, str):
+            key = key.format(dataset=lost.dataset)
+        async with db_module.async_session() as session:
+            job = await session.get(IngestJob, lost.job)
+            kept = dict(job.user_metadata)
+            job.user_metadata = {**kept, ARCHIVE_OWED_KEY_METADATA_KEY: lost.key}
+            assert _established_archive_key(job) == lost.key
+            job.user_metadata = {**kept, ARCHIVE_OWED_KEY_METADATA_KEY: key}
+            assert _established_archive_key(job) is None
+    finally:
+        await lost.drop(test_db_session)
+
+
+async def test_a_malformed_note_never_marks_the_job_or_stops_its_retries(
+    test_db_session, raster_storage, followups, staging
+) -> None:
+    lost = await _Lost(raster_storage, staging, "local").owe(test_db_session)
+    try:
+        attempts = (await lost.sweep())[PUBLISH_FOLLOWUPS_FIELD]["attempts"]
+        async with db_module.async_session() as session:
+            await session.execute(
+                text(
+                    "UPDATE catalog.ingest_jobs SET user_metadata = jsonb_set("
+                    "user_metadata, '{publish_followups,unarchivable_since}', "
+                    "to_jsonb(CAST('long ago' AS text))) WHERE id = :id"
+                ),
+                {"id": lost.job},
+            )
+            await session.commit()
+        metadata = await lost.sweep()
+
+        assert _still_owed(metadata)
+        assert metadata[PUBLISH_FOLLOWUPS_FIELD]["attempts"] == attempts + 1
+    finally:
+        await lost.drop(test_db_session)
+
+
+async def test_a_confirmed_archive_takes_the_review_reason_with_it(
+    test_db_session, raster_storage, followups, staging
+) -> None:
+    lost = await _Lost(raster_storage, staging, "local").owe(
+        test_db_session, failed=False
+    )
+    try:
+        async with db_module.async_session() as session:
+            job = await session.get(IngestJob, lost.job)
+            job.user_metadata = {
+                **job.user_metadata,
+                ARCHIVE_REVIEW_METADATA_KEY: "original_missing",
+            }
+            await session.commit()
+        await raster_storage.put(lost.key, b"original")
+
+        assert ARCHIVE_REVIEW_METADATA_KEY not in await lost.sweep()
+        assert not await _held(lost.job)
     finally:
         await lost.drop(test_db_session)
 
