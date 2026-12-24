@@ -224,8 +224,8 @@ describe('admin card header patterns', () => {
         total_datasets: 2,
         recent_additions: 1,
         total_storage_bytes: 1024,
-        datasets_by_geometry_type: { Point: 2 },
-        datasets_by_visibility: { public: 2 },
+        datasets_by_geometry_type: { Point: 1234 },
+        datasets_by_visibility: { public: 5678 },
       },
       isLoading: false,
       error: null,
@@ -233,11 +233,7 @@ describe('admin card header patterns', () => {
     });
     mockUseInfrastructure.mockReturnValue({
       data: {
-        health: {
-          database: { status: 'ok', latency_ms: 2 },
-          storage: { status: 'ok', latency_ms: 3 },
-          cache: { status: 'ok', latency_ms: 1 },
-        },
+        health: { database: { status: 'ok', latency_ms: 12.5 } },
         oidc_providers: {},
         config: {
           database_type: 'postgresql',
@@ -254,14 +250,12 @@ describe('admin card header patterns', () => {
       refetch: vi.fn(),
     });
 
-    mockUseInfrastructure.mockReturnValue({
-      ...mockUseInfrastructure(),
-      data: { ...mockUseInfrastructure().data, health: { database: { status: 'ok', latency_ms: 12.5 } } },
-    });
     await changeTestLanguage('de');
     try {
       render(<StatsOverview />);
       expect(screen.getByText('12,5ms')).toBeInTheDocument();
+      expect(screen.getByText('1.234')).toBeInTheDocument();
+      expect(screen.getByText('5.678')).toBeInTheDocument();
     } finally {
       await changeTestLanguage('en');
     }
