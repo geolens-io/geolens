@@ -1401,7 +1401,7 @@
     "extensionsRequired": "Extensiones requeridas",
     "accessTitle": "Cargar en un cliente de 3D Tiles",
     "urlLabel": "URL del tileset",
-    "headerHint": "Los tilesets internos, restringidos y privados necesitan una clave de API en el encabezado X-Api-Key. Usa una clave de solo lectura, ya que CesiumJS la envía con cada solicitud que hace al cargar el tileset.",
+    "headerHint": "El tileset necesita una clave de API en el encabezado X-Api-Key salvo que sea público y esté publicado. Usa una clave de solo lectura, ya que CesiumJS la envía con cada solicitud que hace al cargar el tileset.",
     "copySnippet": "Copiar fragmento de CesiumJS"
   },
   "writeKeys": {

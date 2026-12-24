@@ -20,7 +20,7 @@ describe('TilesetAccess', () => {
     expect(screen.getByRole('heading', { name: 'Load in a 3D Tiles client' })).toBeInTheDocument();
     expect(screen.getByText(ABSOLUTE)).toBeInTheDocument();
     expect(
-      screen.getByText(/Internal, restricted and private tilesets all need an API key in the X-Api-Key header\. Use a read-only key/),
+      screen.getByText(/The tileset needs an API key in the X-Api-Key header unless it is public and published\. Use a read-only key/),
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Manage API keys' })).toHaveAttribute('href', '/settings');
   });
