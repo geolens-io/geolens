@@ -529,7 +529,7 @@ export function AuditLogViewer() {
                     defaultValue: 'Tab to the details control, then use Up and Down arrows to move between rows.',
                   })}
                 </p>
-                <Table aria-label={t('audit.title')} containerFocusable={false}>
+                <Table aria-label={t('audit.title')} containerFocusable={false} className="max-xl:[&_td]:px-2 max-xl:[&_th]:px-2">
                 <TableHeader>
                   <TableRow>
                     {/* The disclosure column has no data to order by. */}
@@ -632,7 +632,7 @@ export function AuditLogViewer() {
                             {log.action}
                           </Badge>
                           {(log.resource_type || log.resource_name) && (
-                            <div className="mt-1 max-w-56 truncate text-xs text-muted-foreground xl:hidden">
+                            <div title={log.resource_name ?? undefined} className="mt-1 max-w-40 truncate text-xs text-muted-foreground xl:hidden">
                               {[log.resource_type, log.resource_name].filter(Boolean).join(' · ')}
                             </div>
                           )}
