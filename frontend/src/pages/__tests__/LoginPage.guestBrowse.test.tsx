@@ -161,7 +161,8 @@ describe('LoginPage accessibility', () => {
         </TooltipProvider>
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
+    // One level-one heading at every width: the brand panel's line is not one.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign In');
     expect(screen.getAllByRole('button', { name: /browse the catalog/i }).length).toBeGreaterThan(0);
     expect(screen.getByRole('status')).toHaveTextContent('Loading...');
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();

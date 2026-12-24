@@ -91,7 +91,7 @@ function PluginToggles({ settings, enabledPlugins, onChangeEnabled, onReset, env
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <h3 className="text-base font-medium">{t('settings.plugins.title')}</h3>
+        <h2 className="text-base font-medium">{t('settings.plugins.title')}</h2>
         <SettingSourceBadge source={findSetting(settings, 'enabled_plugins')?.source ?? 'default'} settingKey="enabled_plugins" onReset={onReset} />
       </div>
       <p className="text-sm text-muted-foreground">{t('settings.plugins.description')}</p>
@@ -202,7 +202,7 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
       {/* Basemaps section */}
       <div className="space-y-4">
         <div className="flex items-center gap-2">
-          <h3 className="text-base font-medium">{t('settings.basemaps.presetsTitle')}</h3>
+          <h2 className="text-base font-medium">{t('settings.basemaps.presetsTitle')}</h2>
           <SettingSourceBadge source={findSetting(settings, 'basemaps')?.source ?? 'default'} settingKey="basemaps" onReset={onReset} />
         </div>
         <p className="text-sm text-muted-foreground">{t('settings.basemaps.presetsDescription')}</p>
@@ -223,7 +223,7 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
       </div>
 
       <div className="space-y-4">
-        <h3 className="text-base font-medium">{t('settings.basemaps.customTitle')}</h3>
+        <h2 className="text-base font-medium">{t('settings.basemaps.customTitle')}</h2>
         <p className="text-sm text-muted-foreground">{t('settings.basemaps.customDescription')}</p>
 
         <div className="space-y-3">
@@ -344,7 +344,7 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
       {/* Map Defaults section */}
       <div className="space-y-4">
         <div className="flex items-center gap-2">
-          <h3 className="text-base font-medium">{t('settings.mapDefaults.cardTitle')}</h3>
+          <h2 className="text-base font-medium">{t('settings.mapDefaults.cardTitle')}</h2>
           <SettingSourceBadge source={findSetting(settings, 'map_defaults')?.source ?? 'default'} settingKey="map_defaults" onReset={onReset} />
         </div>
         <p className="text-sm text-muted-foreground">{t('settings.mapDefaults.cardDescription')}</p>

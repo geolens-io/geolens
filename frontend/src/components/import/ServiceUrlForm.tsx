@@ -706,9 +706,9 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
               {probeResult.service_type}
             </span>
             <div className="min-w-0 flex-1">
-              <h3 className="truncate text-sm font-medium tracking-tight" title={probeResult.url}>
+              <h2 className="truncate text-sm font-medium tracking-tight" title={probeResult.url}>
                 {probeResult.url}
-              </h3>
+              </h2>
               <p className="font-mono text-mini text-muted-foreground tracking-wide">
                 {t('serviceUrl.layersAvailable', { count: probeResult.layers.length })}
               </p>
