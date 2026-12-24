@@ -64,6 +64,7 @@ describe('API error localization boundary', () => {
       'errors.timePeriodReversed',
       'Change the other date first',
     ],
+    ['Column not found', 404, 'errors.columnNotFound', 'no longer exists'],
   ])('maps the refusal "%s" to its own message', (detail, status, key, text) => {
     expect(classifyApiError(detail, status)).toEqual({ key });
     expect(translateApiErrorDetail(detail, status)).toContain(text);

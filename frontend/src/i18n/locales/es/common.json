@@ -468,7 +468,8 @@
     "currentPasswordIncorrect": "La contraseña actual es incorrecta.",
     "passwordUnchanged": "Elija una contraseña nueva distinta de la actual.",
     "epochUnitsNeedTemporalInteger": "Las unidades de marca de tiempo solo se aplican a columnas enteras con el rol temporal.",
-    "timePeriodReversed": "El periodo no puede terminar antes de empezar. Cambie primero la otra fecha."
+    "timePeriodReversed": "El periodo no puede terminar antes de empezar. Cambie primero la otra fecha.",
+    "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales."
   },
   "settings": {
     "apiKeys": {

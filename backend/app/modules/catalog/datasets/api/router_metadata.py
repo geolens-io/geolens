@@ -417,7 +417,10 @@ async def get_column_values(
     db: AsyncSession = Depends(get_db),
 ) -> ColumnValuesResponse:
     """Get distinct values for a dataset column (for categorical styling)."""
-    from app.modules.catalog.datasets.domain.column_stats import get_distinct_values
+    from app.modules.catalog.datasets.domain.column_stats import (
+        ColumnNotFoundError,
+        get_distinct_values,
+    )
 
     dataset = await get_dataset(db, dataset_id)
     if dataset is None:
@@ -441,6 +444,11 @@ async def get_column_values(
 
     try:
         values = await get_distinct_values(db, dataset.table_name, column_name, limit)
+    except ColumnNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Column not found",
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

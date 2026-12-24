@@ -628,7 +628,8 @@
     "currentPasswordIncorrect": "当前密码不正确。",
     "passwordUnchanged": "请设置一个与当前密码不同的新密码。",
     "epochUnitsNeedTemporalInteger": "时间戳单位仅适用于具有时间角色的整数列。",
-    "timePeriodReversed": "时间段的结束日期不能早于开始日期。请先修改另一个日期。"
+    "timePeriodReversed": "时间段的结束日期不能早于开始日期。请先修改另一个日期。",
+    "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。"
   },
   "settings": {
     "apiKeys": {

@@ -40,6 +40,8 @@ from app.modules.catalog.write_recheck import (
 from app.platform.catalog_locks import bump_publication_version_on
 from app.platform.extensions import get_catalog_port, get_workflow_extension
 from app.platform.extensions.protocols import WorkflowTransitionContext
+from app.platform.sql_text import quote_ident_for_text
+from app.platform.timestamptz_text import utc_timestamptz_text
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -738,12 +740,16 @@ async def sample_example_values(
         return None
     try:
         table_ref = get_catalog_port().quote_table(table_name)
+        column = quote_ident_for_text(col_name)
+        value = f"{column}::text"
+        if data_type.lower() == "timestamp with time zone":
+            value = utc_timestamptz_text(column)
         async with session.begin_nested():
             result = await session.execute(
                 text(
-                    f"SELECT DISTINCT {col_name}::text AS val "
-                    f"FROM (SELECT {col_name} FROM {table_ref} "
-                    f"WHERE {col_name} IS NOT NULL LIMIT 1000) sub LIMIT 10"
+                    f"SELECT DISTINCT {value} AS val "
+                    f"FROM (SELECT {column} FROM {table_ref} "
+                    f"WHERE {column} IS NOT NULL LIMIT 1000) sub LIMIT 10"
                 )
             )
             values = [row[0] for row in result.all() if row[0] is not None]

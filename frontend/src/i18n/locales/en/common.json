@@ -628,7 +628,8 @@
     "currentPasswordIncorrect": "The current password is incorrect.",
     "passwordUnchanged": "Choose a new password that differs from the current one.",
     "epochUnitsNeedTemporalInteger": "Timestamp units apply only to integer columns with the temporal role.",
-    "timePeriodReversed": "The time period can't end before it starts. Change the other date first."
+    "timePeriodReversed": "The time period can't end before it starts. Change the other date first.",
+    "columnNotFound": "This column no longer exists in the dataset. Reload the page to see its current columns."
   },
   "settings": {
     "apiKeys": {

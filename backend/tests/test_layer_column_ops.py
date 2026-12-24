@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select, text, update
 
 
 async def _create_layer(client: AsyncClient, headers: dict, *, title: str) -> str:
@@ -1397,3 +1398,83 @@ async def test_an_empty_dataset_refuses_system_columns_and_keeps_an_id(
         f"/datasets/{kept.json()['id']}/rows/", headers=admin_auth_header
     )
     assert rows.status_code == 200, rows.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("new_type", "values", "expected"),
+    [
+        ("integer", ["007", "008"], ["7", "8"]),
+        ("timestamp", ["2024-03-01 12:00-05"], ["2024-03-01T17:00:00+00:00"]),
+        ("integer", [None], None),
+    ],
+)
+async def test_retype_recomputes_the_columns_sample_values(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    new_type: str,
+    values: list,
+    expected: list | None,
+):
+    from app.modules.catalog.datasets.domain.models import AttributeMetadata, Dataset
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="Retype Samples")
+    for value in values:
+        inserted = await client.post(
+            f"/datasets/{dataset_id}/features/",
+            json={
+                "geometry": {"type": "Point", "coordinates": [1, 2]},
+                "properties": {"name": "kept", "value": value},
+            },
+            headers=admin_auth_header,
+        )
+        assert inserted.status_code == 201, inserted.text
+    await test_db_session.execute(
+        update(Dataset)
+        .where(Dataset.id == dataset_id)
+        .values(sample_values={"name": ["kept"], "value": ["before"]})
+    )
+    await test_db_session.commit()
+
+    resp = await client.patch(
+        f"/layers/{dataset_id}/columns/value/type",
+        json={"new_type": new_type},
+        headers=admin_auth_header,
+    )
+
+    assert resp.status_code == 200, resp.text
+    samples = await test_db_session.scalar(
+        select(Dataset.sample_values).where(Dataset.id == dataset_id)
+    )
+    assert samples.pop("name") == ["kept"]
+    assert sorted(samples.get("value") or []) == (expected or [])
+    examples = await test_db_session.scalar(
+        select(AttributeMetadata.example_values).where(
+            AttributeMetadata.dataset_id == dataset_id,
+            AttributeMetadata.field_name == "value",
+        )
+    )
+    assert sorted(examples or []) == (expected or [])
+
+
+@pytest.mark.anyio
+async def test_values_of_a_missing_column_are_not_found(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    from app.modules.catalog.datasets.domain.models import Dataset
+
+    dataset_id = await _create_layer(client, admin_auth_header, title="Values")
+    url = f"/datasets/{dataset_id}/columns/{{}}/values/"
+
+    missing = await client.get(url.format("gone"), headers=admin_auth_header)
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"] == "Column not found"
+
+    table = await test_db_session.scalar(
+        select(Dataset.table_name).where(Dataset.id == dataset_id)
+    )
+    await test_db_session.execute(text(f'DROP TABLE data."{table}"'))
+    await test_db_session.commit()
+    absent = await client.get(url.format("value"), headers=admin_auth_header)
+    assert absent.status_code == 503, absent.text
