@@ -7,6 +7,7 @@ import { render, screen, within } from '@/test/test-utils';
 import { useDataset, useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import { useAuthStore } from '@/stores/auth-store';
 import { DatasetPage } from '@/pages/DatasetPage';
+import { toast } from 'sonner';
 import { downloadCog } from '@/api/datasets';
 import { CogDownloadContext } from '@/hooks/cog-download';
 import type { DatasetResponse, RecordType, UserResponse } from '@/types/api';
@@ -407,6 +408,23 @@ describe('DatasetPage actions by record type', () => {
     const otherDownload = mode === 'custom' ? defaultDownload : customDownload;
     expect(expectedDownload).toHaveBeenCalledExactlyOnceWith('dataset-1');
     expect(otherDownload).not.toHaveBeenCalled();
+  });
+
+  it('says the browser blocked the tab when the header COG download cannot open one', async () => {
+    const error = Object.assign(new Error('Tab blocked'), { name: 'DownloadBlockedError' });
+    vi.mocked(downloadCog).mockRejectedValueOnce(error);
+    const toastError = vi.spyOn(toast, 'error');
+    vi.mocked(useDataset).mockReturnValue({
+      data: { ...makeDataset('raster_dataset'), raster: { connect: {} } },
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useDataset>);
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Download COG' }));
+
+    expect(toastError).toHaveBeenCalledWith('Tab blocked');
+    toastError.mockRestore();
   });
 
   it('truncates a long table name in the readout and keeps its copy button visible', async () => {

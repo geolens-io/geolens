@@ -118,6 +118,23 @@ it('uses the provided COG downloader for the imported dataset and reports failur
   expect(toast.error).toHaveBeenCalledWith('Could not start COG download; try again');
 });
 
+it('passes on the message of a blocked download tab', async () => {
+  const error = Object.assign(new Error('Tab blocked'), { name: 'DownloadBlockedError' });
+  mockUseJobStatus.mockReturnValue({
+    data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null }),
+    isLoading: false,
+  });
+  render(
+    <CogDownloadContext.Provider value={vi.fn<typeof downloadCog>().mockRejectedValue(error)}>
+      <JobProgress jobId="job-1" onReset={vi.fn()} isRasterEntry />
+    </CogDownloadContext.Provider>,
+  );
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Download COG' }));
+
+  expect(toast.error).toHaveBeenCalledWith('Tab blocked');
+});
+
 describe('JobProgress source label', () => {
   beforeEach(() => mockUseJobStatus.mockReset());
 
