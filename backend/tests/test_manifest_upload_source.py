@@ -141,12 +141,15 @@ async def _answers(client, headers, key, job_id, checksum) -> list:
     ]
 
 
-async def _complete(session, job_id: uuid.UUID, owner: uuid.UUID) -> uuid.UUID:
+async def _complete(
+    session, job_id: uuid.UUID, owner: uuid.UUID, visibility: str = "public"
+) -> uuid.UUID:
     """Finish a claimed job as the worker would, with a dataset the owner owns."""
     dataset = await create_dataset(
         session,
         created_by=owner,
         name="Capitals",
+        visibility=visibility,
         table_name=f"manifest_upload_{uuid.uuid4().hex[:10]}",
         record_type="vector_dataset",
         geometry_type="POINT",

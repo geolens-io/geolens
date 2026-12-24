@@ -8459,7 +8459,7 @@ export type ManifestDataset = {
     /**
      * Visibility
      *
-     * Who can see the dataset. Version 2 only. Omitted on create the dataset is private; omitted on update the current level is kept.
+     * Who can see the dataset. Version 2 only. Omitted on create the dataset is private; omitted on update the current level is kept. Publishing an unchanged entry again sets the level back to this one. If the dataset's data was changed in GeoLens since the last publish, it only lowers the level, and warning A053 says when a lower one was kept.
      */
     visibility?: 'private' | 'internal' | 'public' | null;
     /**
@@ -8475,7 +8475,7 @@ export type ManifestDataset = {
     /**
      * Groups
      *
-     * Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.
+     * Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056. Publishing an unchanged entry again puts the dataset's sharing back to the visibility and groups it names, and answers `update` if that changed anything. If the dataset's data was changed in GeoLens since the last publish, it only takes access away: a missing group isn't added back, which is warning A053. When the sharing can't be put back, for example because a shared map needs it, the entry answers `skip` with the reason as a warning (A056 or A020). While another change holds the dataset it answers `dataset_busy`; apply it again.
      */
     groups?: Array<string> | null;
 };

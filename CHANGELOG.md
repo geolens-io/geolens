@@ -257,6 +257,12 @@ restart and what to do when an upgrade fails partway.
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.
+- An extension's audit sink or workflow hook that sends events outside the
+  database must now send them through `run_after_commit` in
+  `app.platform.after_commit`, which waits for the change to commit. A sink that
+  sends at once can report a change that was then refused, such as a map update
+  answered with 400. Existing extensions still load, but keep that problem until
+  they use it. Delivery is at most once.
 - Fresh cached exports remain available when all export slots are busy.
   GET and HEAD requests for missing or expired exports return 429 with
   `Retry-After` before counting rows or planning a GeoParquet export.
@@ -390,6 +396,23 @@ restart and what to do when an upgrade fails partway.
   warning `A076` with the values that changed. Views kept from an earlier
   edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
   which saves the view on screen.
+- Publishing an unchanged version 2 manifest entry again now sets the dataset's
+  sharing back to the `visibility` and `groups` it names if someone changed them
+  in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group
+  the entry left out could keep access. The answer is `update`; the data and
+  other edits made in GeoLens are left alone. If the data was changed in GeoLens
+  since the last publish, the entry only takes access away, and warning `A053`
+  says that narrower sharing was kept. If the sharing can't be put back, the
+  answer is still `skip`, with the reason as a warning. While another change
+  holds the dataset, the answer is `dataset_busy`. An entry that names neither
+  field keeps the current sharing.
+- When a version 2 manifest entry changes only a dataset's sharing and more
+  people can now see the dataset, the apply says so with warning `A057`. Only
+  the dry run did before.
+- A publish that changes only a dataset's sharing no longer clears the import
+  warnings on the dataset page: `GET /api/jobs/by-dataset/{id}` leaves such
+  jobs out. One that ran before the upgrade still hides them until the next
+  import.
 - On the Structure tab, if someone changes or replaces a field while you
   edit it, you can review the current value and keep or discard your draft.
   Attribute responses now include `attribute_version`. Pass it as the optional

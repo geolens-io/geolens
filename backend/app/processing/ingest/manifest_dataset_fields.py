@@ -88,8 +88,14 @@ GROUPS_LEFT_OFF_KIND = "manifest_groups_left_off"
 
 
 def public_refused_message(
-    dataset: ManifestDataset, severity: str, *, publish_key: bool
+    dataset: ManifestDataset,
+    severity: str,
+    *,
+    publish_key: bool,
+    outcome: str | None = None,
 ) -> ManifestMessage:
+    """A020; ``outcome`` says what became of the dataset when it was neither
+    refused nor shared with the organization."""
     reason, fix = (
         ("A publish key can't make anything public", "Use Organization, or sign in.")
         if publish_key
@@ -98,7 +104,7 @@ def public_refused_message(
             "Use Organization, or ask the admin.",
         )
     )
-    outcome = (
+    outcome = outcome or (
         "was not published"
         if severity == "error"
         else "is shared with the organization instead"
@@ -390,6 +396,26 @@ def _raced_message(
     )
 
 
+async def note_groups_left_off(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    user: Identity,
+    fields: ManifestEntryFields,
+    existing: Any,
+) -> set[uuid.UUID]:
+    """The groups an entry names that ``resolve_entry_groups`` would leave
+    off ``existing``, with its warning A058 added, for an entry that shares
+    with fewer groups than it names."""
+    if not dataset.groups:
+        return set()
+    plan = await get_processing_port().plan_manifest_groups(
+        db, existing.id, dataset.groups, user, level=None
+    )
+    if plan.left_off:
+        fields.messages.append(_left_off_message(dataset, plan.left_off))
+    return set(plan.left_off)
+
+
 async def resolve_entry_groups(
     db: AsyncSession,
     dataset: ManifestDataset,
@@ -435,9 +461,8 @@ async def resolve_entry_groups(
                     message=(
                         f"A publish key can't share {dataset.title!r} with "
                         "more people, so its groups would stay as they are. "
-                        "This publish also removes groups, which would then "
-                        f"read the new data, so {dataset.title!r} was not "
-                        "updated."
+                        "This publish also removes groups, which would keep "
+                        f"their access, so {dataset.title!r} was not updated."
                     ),
                     fix=(
                         "Change the dataset's groups in GeoLens, or publish "
@@ -671,7 +696,7 @@ def _job_refused_message(
         parts = (
             lead,
             "the dataset is shared with groups this entry leaves out, which "
-            "would read the new data.",
+            "would keep their access.",
             because,
         )
         fix = f"Change the dataset's groups in GeoLens, {fix}"
@@ -727,35 +752,59 @@ def note_more_visible(
         kept_by_role = after == "restricted" and fields.role_granted
         after = "restricted" if fields.groups or kept_by_role else "private"
     record_status = intended_status(dataset) or record.record_status
-    if not widens_audience(
-        readable_level(before, record.record_status),
-        readable_level(after, record_status),
+    messages += more_visible_messages(
+        dataset,
+        (before, record.record_status),
+        (after, record_status),
         added_groups=fields.groups_added,
+        group_names=fields.group_names,
+    )
+
+
+def more_visible_messages(
+    dataset: ManifestDataset,
+    before: tuple[str, str],
+    after: tuple[str, str],
+    *,
+    added_groups: bool,
+    group_names: list[str] | None,
+    published: bool = False,
+) -> list[ManifestMessage]:
+    """Warning A057 when a dataset that goes from ``before`` to ``after``,
+    each a visibility and status, reaches more readers, else nothing.
+    ``published`` says it already has, rather than that it would."""
+    level, status = after
+    if not widens_audience(
+        readable_level(*before),
+        readable_level(level, status),
+        added_groups=added_groups,
     ):
-        return
-    if widens_audience(before, after):
+        return []
+    if widens_audience(before[0], level):
         cause = "its Sharing level changed in this publish"
         fix = "Continue, or keep the current level."
-    elif record.record_status != "published":
+    elif before[1] != "published":
         cause = "this publish marks it published"
         fix = "Continue, or keep its current status."
     else:
         cause = "this publish adds groups to it"
         fix = "Continue, or keep its current groups."
-    audience = audience_phrase(after, fields.group_names or [])
-    if after == "restricted" and not fields.group_names:
+    audience = audience_phrase(level, group_names or [])
+    if level == "restricted" and not group_names:
         audience = "the groups and roles it is shared with"
-    messages.append(
-        ManifestMessage(
-            code=MORE_VISIBLE,
-            severity="warning",
-            message=(
-                f"{dataset.title!r} will be visible to {audience}, more "
-                f"people than now, because {cause}."
-            ),
-            fix=fix,
-        )
+    message = (
+        f"{dataset.title!r} will be visible to {audience}, more people than "
+        f"now, because {cause}."
     )
+    if published:
+        message = (
+            f"{dataset.title!r} is now visible to {audience}, more people than "
+            f"before, because {cause}."
+        )
+        fix = "If they shouldn't see it, change its sharing in GeoLens."
+    return [
+        ManifestMessage(code=MORE_VISIBLE, severity="warning", message=message, fix=fix)
+    ]
 
 
 def _collection_message(code: str) -> ManifestMessage:
@@ -804,21 +853,18 @@ async def resolve_entry_collection(
 
 async def attach_unchanged_entry(
     db: AsyncSession,
-    dataset: ManifestDataset,
     user: Identity,
     fields: ManifestEntryFields | None,
     dataset_id: uuid.UUID,
     *,
     dry_run: bool,
 ) -> None:
-    """Add an unchanged version 2 entry's dataset to its collection, which the
-    publish that made it may have had to leave out. Nothing happens when it is
-    a member already; a refusal is warning A033, and a dry run only resolves.
+    """Add an unchanged version 2 entry's dataset to the collection resolved
+    for it, which the publish that made it may have had to leave out. Nothing
+    happens when it is a member already, or in a dry run; a refusal is
+    warning A033.
     """
-    if fields is None:
-        return
-    await resolve_entry_collection(db, dataset, user, fields, dry_run=dry_run)
-    if dry_run or fields.collection_id is None:
+    if fields is None or dry_run or fields.collection_id is None:
         return
     code = await get_processing_port().add_dataset_to_manifest_collection(
         db, fields.collection_id, dataset_id, user

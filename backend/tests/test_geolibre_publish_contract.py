@@ -227,7 +227,9 @@ async def test_a_geolibre_publish_dry_runs_applies_and_resends_the_map(
     assert (await _job(client, key, job_id))["status"] in ("pending", "running")
 
     owner = uuid.UUID((await client.get("/auth/me/", headers=key)).json()["id"])
-    dataset_id = await _complete(test_db_session, uuid.UUID(job_id), owner)
+    dataset_id = await _complete(
+        test_db_session, uuid.UUID(job_id), owner, visibility="private"
+    )
     done = await _job(client, key, job_id)
     assert (done["status"], done["dataset_id"]) == ("complete", str(dataset_id))
 

@@ -72,7 +72,11 @@ from app.platform.arcgis_native_types import (
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.jobs import ledger
 from app.platform.jobs.ledger import hold
-from app.platform.jobs.models import ADMITTED_CAPABILITY_METADATA_KEY, IngestJob
+from app.platform.jobs.models import (
+    ADMITTED_CAPABILITY_METADATA_KEY,
+    IngestJob,
+    published_more_than_sharing,
+)
 from app.platform.refresh.credentials import (
     CredentialStoreUnavailable,
     credential_store_refusal,
@@ -1004,6 +1008,7 @@ async def reupload_preview(
             IngestJob.dataset_id == dataset_id,
             IngestJob.status == "complete",
             IngestJob.source_layer.isnot(None),
+            published_more_than_sharing(),
         )
         .order_by(desc(IngestJob.completed_at))
         .limit(1)

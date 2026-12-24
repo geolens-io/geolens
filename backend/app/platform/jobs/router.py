@@ -55,6 +55,7 @@ from app.platform.jobs.models import (
     held_run_submitter,
     needs_staged_input,
     publication_owner,
+    published_more_than_sharing,
 )
 from app.platform.jobs.schemas import (
     DbfTruncationCollisionWarning,
@@ -875,7 +876,8 @@ async def get_job_status_by_dataset(
     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
     ``archive_failed`` / ``temporal_parse_errors`` metadata.
 
-    Returns the most recently created completed job for the dataset. When the
+    Returns the most recently created job for the dataset, leaving out a
+    publish manifest job that changed only the dataset's sharing. When the
     dataset is visible but has no ingest job (e.g. registered from an existing
     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
     instead of 404 — a "no job" outcome is normal for these datasets and a
@@ -928,7 +930,7 @@ async def get_job_status_by_dataset(
 
     job_result = await db.execute(
         select(IngestJob)
-        .where(IngestJob.dataset_id == dataset_id)
+        .where(IngestJob.dataset_id == dataset_id, published_more_than_sharing())
         .order_by(IngestJob.created_at.desc())
         .limit(1)
     )

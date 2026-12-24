@@ -4114,7 +4114,8 @@ export interface paths {
          *     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
          *     ``archive_failed`` / ``temporal_parse_errors`` metadata.
          *
-         *     Returns the most recently created completed job for the dataset. When the
+         *     Returns the most recently created job for the dataset, leaving out a
+         *     publish manifest job that changed only the dataset's sharing. When the
          *     dataset is visible but has no ingest job (e.g. registered from an existing
          *     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
          *     instead of 404 — a "no job" outcome is normal for these datasets and a
@@ -13381,7 +13382,7 @@ export interface components {
             metadata?: components["schemas"]["ManifestMetadata"] | null;
             /**
              * Visibility
-             * @description Who can see the dataset. Version 2 only. Omitted on create the dataset is private; omitted on update the current level is kept.
+             * @description Who can see the dataset. Version 2 only. Omitted on create the dataset is private; omitted on update the current level is kept. Publishing an unchanged entry again sets the level back to this one. If the dataset's data was changed in GeoLens since the last publish, it only lowers the level, and warning A053 says when a lower one was kept.
              */
             visibility?: ("private" | "internal" | "public") | null;
             /** @description Collection to add the dataset to. Version 2 only. Adding needs the manage_collections permission and ownership of the collection; otherwise the entry carries warning A033. */
@@ -13393,7 +13394,7 @@ export interface components {
             attributes?: components["schemas"]["ManifestAttribute"][] | null;
             /**
              * Groups
-             * @description Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056.
+             * @description Version 2 only. Share with exactly these groups, by id from `capabilities.me.groups`; omitted keeps the current groups, and an empty list removes them all. A dataset's new data is never published while a group outside the list still has it shared: if such a group can't be removed, the entry or its job fails and the dataset keeps its data and groups. A private item with groups is restricted: its owner, admins and the groups' members read it. A group that doesn't exist, or that the caller isn't a member of (an admin may use any), is left off with warning A058 and the publish goes ahead. A publish key can't add groups to an existing private or restricted item, which is warning A056 and keeps the item's groups; an item that would then keep a group the list leaves out is refused with error A056. Publishing an unchanged entry again puts the dataset's sharing back to the visibility and groups it names, and answers `update` if that changed anything. If the dataset's data was changed in GeoLens since the last publish, it only takes access away: a missing group isn't added back, which is warning A053. When the sharing can't be put back, for example because a shared map needs it, the entry answers `skip` with the reason as a warning (A056 or A020). While another change holds the dataset it answers `dataset_busy`; apply it again.
              */
             groups?: string[] | null;
         };

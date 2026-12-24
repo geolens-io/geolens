@@ -61,6 +61,25 @@ class AuditSink(Protocol):
     administrators may read. A sink that forwards events anywhere else passes
     the details through ``app.platform.audit.without_property_values`` first.
 
+    ``emit`` runs inside the caller's open transaction, which can still roll
+    back, so ``session`` is for rows that must commit or roll back with the
+    change. A sink that sends events outside the database builds its payload
+    in ``emit`` and sends it from work it passes to
+    ``app.platform.after_commit.run_after_commit(session, work)``.
+
+    That delivery is at most once. An event is lost if the send fails, if the
+    process stops first, or if a cancellation or a lost connection interrupts
+    the commit itself, although the database may have saved the change.
+    ``audit_emit`` doesn't see a failed send, so the sink catches it and calls
+    ``app.platform.audit.report_audit_failure``.
+
+    The work is cancelled after ``after_commit.AFTER_COMMIT_WORK_SECONDS`` (5),
+    which ``except Exception`` doesn't catch, so a sink sets its own timeout
+    below that and can report it too. The limit can't stop a send that runs in
+    a thread: with equal limits it can be logged as failed after it arrived.
+    All work of one transaction starts together and has the same 5 seconds, so
+    many events and a slow receiver can lose the last ones.
+
     Enterprise overlays subscribe by appending instances to
     ``_extensions["audit_sinks"]`` in ``register_extensions(registry)`` via
     ``setdefault + append`` — overwriting the slot makes DefaultAuditSink
@@ -565,6 +584,11 @@ class WorkflowExtension(Protocol):
     transitions while preserving existing behavior MUST wrap
     ``get_workflow_extension()`` at construction time — never bare
     re-register the ``"workflow"`` key.
+
+    ``on_transition`` runs before the transition commits, and it can still
+    roll back. Anything the hook sends outside the database follows the rule
+    in ``AuditSink``: it goes through
+    ``app.platform.after_commit.run_after_commit(context.session, work)``.
     """
 
     def status_order(self) -> tuple[str, ...]: ...

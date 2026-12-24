@@ -840,16 +840,17 @@ async def test_repeated_sharing_changes_all_keep_the_data(
     )
     await _set_record(test_db_session, dataset_id, "private", "published")
 
-    for sharing in (
-        {"visibility": "public"},
-        {"visibility": "private", "groups": [str(group.id)]},
-        {"visibility": "internal", "groups": []},
+    for sharing, warned in (
+        ({"visibility": "public"}, ["A057"]),
+        ({"visibility": "private", "groups": [str(group.id)]}, []),
+        ({"visibility": "internal", "groups": []}, ["A057"]),
     ):
         result, task = await _queue_update(
             test_db_session, user, _entry(key, **sharing)
         )
 
-        assert (result.message, _codes(result)) == (SHARING_CHANGED, []), result
+        assert (result.message, _codes(result)) == (SHARING_CHANGED, warned), result
+        assert all("is now visible to" in m.message for m in result.messages)
         task.defer_async.assert_not_awaited()
 
     assert await _record(test_db_session, dataset_id) == ("internal", "published")
@@ -1164,7 +1165,7 @@ async def test_a_public_fallback_taken_by_a_sharing_change_is_warned_of_once(
         public_fallback="internal",
     )
 
-    assert (result.action, _codes(result)) == ("update", ["A020"]), result
+    assert (result.action, _codes(result)) == ("update", ["A020", "A057"]), result
     assert result.visibility == "internal"
     assert await _record(test_db_session, dataset_id) == ("internal", "published")
 

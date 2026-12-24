@@ -1679,6 +1679,8 @@ async def _create_complete_ingest_job(
     dataset_id: uuid.UUID,
     created_by: uuid.UUID,
     source_layer: str | None,
+    day: int = 2,
+    **metadata,
 ) -> "IngestJob":
     """Insert a completed IngestJob to seed previous_source_layer lookups."""
     from datetime import datetime, timezone
@@ -1689,10 +1691,10 @@ async def _create_complete_ingest_job(
         source_layer=source_layer,
         created_by=created_by,
         status="complete",
-        user_metadata={"reupload": True, "dataset_id": str(dataset_id)},
+        user_metadata={"reupload": True, "dataset_id": str(dataset_id), **metadata},
     )
     job.started_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    job.completed_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    job.completed_at = datetime(2026, 1, day, tzinfo=timezone.utc)
     session.add(job)
     await session.commit()
     return job
@@ -1718,6 +1720,15 @@ class TestReuploadMultiLayer:
             dataset_id=dataset.id,
             created_by=admin_id,
             source_layer="buildings",
+        )
+        # A later manifest publish of the sharing alone names its own layer.
+        await _create_complete_ingest_job(
+            test_db_session,
+            dataset_id=dataset.id,
+            created_by=admin_id,
+            source_layer="addresses",
+            day=3,
+            sharing_only=True,
         )
 
         # Upload using GeoJSON (valid content for content validation bypass via mock)

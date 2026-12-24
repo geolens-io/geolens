@@ -120,7 +120,8 @@ def sync_detailed(
     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
     ``archive_failed`` / ``temporal_parse_errors`` metadata.
 
-    Returns the most recently created completed job for the dataset. When the
+    Returns the most recently created job for the dataset, leaving out a
+    publish manifest job that changed only the dataset's sharing. When the
     dataset is visible but has no ingest job (e.g. registered from an existing
     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
     instead of 404 — a \"no job\" outcome is normal for these datasets and a
@@ -174,7 +175,8 @@ def sync(
     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
     ``archive_failed`` / ``temporal_parse_errors`` metadata.
 
-    Returns the most recently created completed job for the dataset. When the
+    Returns the most recently created job for the dataset, leaving out a
+    publish manifest job that changed only the dataset's sharing. When the
     dataset is visible but has no ingest job (e.g. registered from an existing
     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
     instead of 404 — a \"no job\" outcome is normal for these datasets and a
@@ -223,7 +225,8 @@ async def asyncio_detailed(
     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
     ``archive_failed`` / ``temporal_parse_errors`` metadata.
 
-    Returns the most recently created completed job for the dataset. When the
+    Returns the most recently created job for the dataset, leaving out a
+    publish manifest job that changed only the dataset's sharing. When the
     dataset is visible but has no ingest job (e.g. registered from an existing
     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
     instead of 404 — a \"no job\" outcome is normal for these datasets and a
@@ -275,7 +278,8 @@ async def asyncio(
     ``reserved_rename`` / ``dbf_truncation_collision`` / ``mercator_clip`` /
     ``archive_failed`` / ``temporal_parse_errors`` metadata.
 
-    Returns the most recently created completed job for the dataset. When the
+    Returns the most recently created job for the dataset, leaving out a
+    publish manifest job that changed only the dataset's sharing. When the
     dataset is visible but has no ingest job (e.g. registered from an existing
     table, or a remote/STAC dataset), returns ``200`` with a ``null`` body
     instead of 404 — a \"no job\" outcome is normal for these datasets and a

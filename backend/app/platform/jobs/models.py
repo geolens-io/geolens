@@ -194,6 +194,8 @@ ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 # original may be lost: the review reason it had, and whether storage could
 # still read the upload then.
 ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
+# Set on a manifest job that published only its dataset's sharing.
+SHARING_ONLY_METADATA_KEY = "sharing_only"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -447,6 +449,15 @@ def holds_unarchived_original():
             metadata[ARCHIVE_PENDING_METADATA_KEY].astext.is_not(None),
         ),
     )
+
+
+def published_more_than_sharing():
+    """Predicate: the row isn't a manifest job that changed only sharing.
+
+    Such a job brought in no data, so it can't stand for the import behind the
+    dataset: it has none of that import's warnings and may name another layer.
+    """
+    return IngestJob.user_metadata[SHARING_ONLY_METADATA_KEY].astext.is_(None)
 
 
 def needs_staged_input():
