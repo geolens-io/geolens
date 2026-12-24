@@ -29,7 +29,7 @@ export S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
 WORK="$(mktemp -d)"
 FILES=(docker-compose.yml docker-compose.prod.yml)
-PROJECT="" FILE="" CID="" DISK=""
+PROJECT="" FILE="" CID="" DISK="" FAT="geolens-nonroot-$$-fat"
 # Point the helpers below at the project of $FILE.
 use() {
     PROJECT="geolens-nonroot-$$-$(echo "${FILE%.yml}" | tr . -)"
@@ -65,7 +65,10 @@ SH
         done
         dc down -v || true
     done
-    [ -z "$DISK" ] || docker run --rm --privileged alpine losetup -d "$DISK" || true
+    # By file name, because a stopped probe may not have reported its device.
+    # shellcheck disable=SC2016 # expands in the container
+    docker run --rm --init --privileged -e FAT="$FAT" alpine sh -c '
+        losetup -a | grep "/$FAT\$" | cut -d: -f1 | xargs -r -n 1 losetup -d' || true
     docker volume rm "geolens-nonroot-$$-disk" "geolens-nonroot-$$-probe" || true
     pg dropdb -U "$PGUSER" --if-exists --force "$POSTGRES_DB" || true
     pg dropdb -U "$PGUSER" --if-exists --force "${POSTGRES_DB}_restored" || true
@@ -177,19 +180,21 @@ older_compose_backup() {
 }
 
 # Attach a FAT disk, which has no owners of its own, and mount it once. A host may
-# refuse either step, so a failure returns 1 and leaves its cause in $1.
+# refuse either step, so a failure returns 1 and leaves its cause in $1. Without
+# --init, sh as PID 1 would ignore the signal that timeout sends.
 make_disk() {
     local probe="geolens-nonroot-$$-probe"
     {
         # shellcheck disable=SC2016 # expands in the container
-        DISK="$(timeout 120 docker run --rm --privileged -v "geolens-nonroot-$$-disk:/disk" alpine sh -ec '
-            dd if=/dev/zero of=/disk/fat bs=1M count=64 2>/dev/null
-            mkfs.vfat /disk/fat >&2
+        DISK="$(timeout -k 10 120 docker run --rm --init --privileged -e FAT="$FAT" \
+            -v "geolens-nonroot-$$-disk:/disk" alpine sh -ec '
+            dd if=/dev/zero of="/disk/$FAT" bs=1M count=64 2>/dev/null
+            mkfs.vfat "/disk/$FAT" >&2
             loop="$(losetup -f)"
-            losetup "$loop" /disk/fat
+            losetup "$loop" "/disk/$FAT"
             echo "$loop"')" \
             && docker volume create --driver local -o type=vfat -o device="$DISK" "$probe" >/dev/null \
-            && timeout 120 docker run --rm -v "$probe:/disk" alpine touch /disk/probe \
+            && timeout -k 10 120 docker run --rm --init -v "$probe:/disk" alpine touch /disk/probe \
             && docker volume rm "$probe" >/dev/null
     } 2> "$1"
 }
@@ -422,7 +427,8 @@ if make_disk "$WORK/disk.err"; then
     ok "${disk_legs[1]}"
 else
     printf 'NOT RUN - no FAT disk on this host: %s\n' "${disk_legs[@]}"
-    echo "  reason: $(grep -v -e '^$' -e 'docker run --help' "$WORK/disk.err" | tail -n 1)"
+    reason="$(grep -v -e '^$' -e 'docker run --help' "$WORK/disk.err" | tail -n 1 || true)"
+    echo "  reason: ${reason:-timed out}"
 fi
 
 echo "PASS: the backup service of both Compose files runs without root"
