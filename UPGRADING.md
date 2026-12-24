@@ -1317,6 +1317,48 @@ outside that list in a path. For share and embed links to work, choose a
 all three, drop a query string or fragment, and remove double quotes or spaces
 that ended up inside the value. Then run `docker compose up -d frontend`.
 
+## Backups run without root
+
+From 1.39 the backup container starts as root only to hand over its files, then
+runs every backup as uid 1001, like the API and worker. Its root file system is
+read-only. Update the Compose file together with the image. Under an older
+Compose file, the new image logs a `WARNING:` and keeps running backups as root.
+
+Each start gives uid and gid 1001 the backup directory itself, `daily/` and
+`weekly/` with their contents, and the hidden files `.last-success`,
+`.last-offsite-success`, `.last-good-dump` and `.allow-empty-staging`. Their
+modes and modification times stay the same. Any other file in the volume keeps
+its owner.
+
+Storage can refuse the change, as an NFS export with `root_squash` does. If uid
+1001 can't write there, the container stops with an `ERROR:` line that names the
+path. Give the files listed above to `1001:1001` on the file server, then run
+`docker compose restart backup`.
+
+If `backup_data` is a host directory, the host account with uid 1001 can read
+the dumps wherever it can reach that directory. They hold every row and the role
+password verifiers, so close a parent directory to that account.
+
+A private file that root created in `upload_staging`, for example through
+`docker compose exec api`, now fails the backup. Restart the API to give it to
+uid 1001.
+
+To go back to the Compose files of 1.38 or earlier, first stop the backup service
+and return its files to root. Set `project` to the Compose project name from
+`docker volume ls`. If your Compose files mount another volume or a host
+directory on `/backups`, use that instead.
+
+```bash
+project='<project>'
+docker volume inspect "${project:?}_backup_data" &&
+docker run --rm -v "${project:?}_backup_data:/backups" -w /backups alpine sh -ec '
+  chown -h root:root .
+  chown -hR root:root daily weekly
+  for marker in .last-success .last-offsite-success .last-good-dump .allow-empty-staging; do
+    [ ! -e "$marker" ] || chown -h root:root "$marker"
+  done'
+```
+
 ## Rollback
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
@@ -1379,6 +1421,11 @@ Unless you set your own `TILE_POOL_MAX_SIZE`, add `TILE_POOL_MAX_SIZE=10` to
 `.env` for the rollback and remove it before you upgrade again. The 1.38 Compose
 file sizes Titiler for four renders per API process and the old API sends up to
 ten, so heavy raster use can return 429 without it.
+
+The backup image from 1.38 or earlier works under the 1.39 Compose file as it is.
+If you also go back to the earlier Compose file, as a source build does, that
+image can't write the files of uid 1001. With the backup service stopped,
+[return them to root](#backups-run-without-root) before you start it again.
 
 To resume an ArcGIS migration against the restored database, use a duplicate of
 the state file you saved with it. The newer file lists items that database

@@ -69,6 +69,12 @@ and offsite upload are documented in the
 This section keeps what that guide does not: the recovery limits above and the
 caveats below.
 
+The container starts as root to take ownership of its files in `/backups`, then
+runs every backup as uid 1001, like the API and worker. If uid 1001 still can't
+write them, it logs an `ERROR:` line and exits, and Docker keeps restarting it.
+See [Backups run without root](UPGRADING.md#backups-run-without-root) for the
+files it changes and what to do.
+
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
