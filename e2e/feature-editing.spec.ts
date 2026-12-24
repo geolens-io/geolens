@@ -17,14 +17,15 @@ let datasetTitle: string;
 let editingWasEnabled: boolean | undefined;
 let headers: Record<string, string>;
 
-async function createEditingDataset() {
+async function createEditingDataset(mixed = false) {
   datasetTitle = `E2E Feature Editing ${Date.now()}`;
-  const layer = await fetch(`${BASE_URL}/api/layers/`, {
+  const endpoint = mixed ? '/api/datasets/create/' : '/api/layers/';
+  const layer = await fetch(`${BASE_URL}${endpoint}`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
       title: datasetTitle,
-      geometry_type: 'Point',
+      ...(!mixed && { geometry_type: 'Point' }),
       columns: [
         { name: 'name', type: 'text' },
         { name: 'population', type: 'integer' },
@@ -38,7 +39,7 @@ async function createEditingDataset() {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      geometry: { type: 'Point', coordinates: [-73.9857, 40.7484] },
+      geometry: { type: 'Point', coordinates: mixed ? [0, 0] : [-73.9857, 40.7484] },
       properties: { name: 'alpha', population: 100 },
     }),
   });
@@ -79,10 +80,6 @@ test.beforeAll(async () => {
   }
 });
 
-test.beforeEach(async () => {
-  await createEditingDataset();
-});
-
 test.afterEach(async () => {
   if (!datasetId) return;
   const response = await fetch(`${BASE_URL}/api/datasets/${datasetId}`, {
@@ -106,6 +103,9 @@ test.afterAll(async () => {
 });
 
 test.describe('Feature editing round-trips', () => {
+  test.beforeEach(async () => {
+    await createEditingDataset();
+  });
 
   async function openDataTab(page: import('@playwright/test').Page) {
     await page.goto(`/datasets/${datasetId}#data`);
@@ -224,8 +224,116 @@ test.describe('Feature editing round-trips', () => {
   });
 });
 
+test.describe('Drawing tools on a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  test('drawing and feature actions fit inside a mixed layer map', async ({ page }) => {
+    await createEditingDataset(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/datasets/${datasetId}`);
+
+    const map = page.getByTestId('dataset-map-shell');
+    const edit = map.getByRole('button', { name: 'Edit Features' });
+    const showMap = page.getByRole('button', { name: 'Show map preview' });
+    await expect(edit.or(showMap)).toBeVisible();
+    if (await showMap.isVisible()) await showMap.click();
+    await edit.click();
+    const toolbar = map.getByRole('toolbar', { name: 'Drawing tools' });
+    const toolNames = ['Select', 'Point', 'Line', 'Polygon', 'Rectangle', 'Circle', 'Freehand', 'Undo (Ctrl+Z)', 'Done'];
+    const editNames = ['Save changes', 'Cancel editing', 'Edit attributes', 'Delete feature'];
+
+    // Below 640px the bars must leave the touch-sized zoom buttons uncovered.
+    async function expectZoomControlsClear() {
+      const zoom = map.locator('.maplibregl-ctrl-top-right .maplibregl-ctrl-group').first();
+      await expect.poll(async () => (await zoom.boundingBox())?.width).toBe(44);
+      for (const bar of [toolbar, map.getByRole('button', { name: 'Save changes', exact: true }).locator('..')]) {
+        await expect.poll(async () => {
+          const [a, b] = [(await bar.boundingBox())!, (await zoom.boundingBox())!];
+          return a.x + a.width <= b.x + 0.5 || a.y >= b.y + b.height;
+        }, { message: 'bar clears the zoom buttons' }).toBe(true);
+      }
+    }
+
+    async function expectControlsInside(scope: typeof map, names: string[]) {
+      for (const name of names) {
+        const button = scope.getByRole('button', { name, exact: true });
+        await expect(button).toBeVisible();
+        await expect.poll(() => button.evaluate((element) => {
+          const mapShell = element.closest('[data-testid="dataset-map-shell"]')!;
+          const mapBounds = mapShell.getBoundingClientRect();
+          const buttonBounds = element.getBoundingClientRect();
+          return buttonBounds.left >= mapBounds.left && buttonBounds.right <= mapBounds.right
+            && buttonBounds.top >= mapBounds.top && buttonBounds.bottom <= mapBounds.bottom;
+        }), { message: `${name} is inside the dataset map` }).toBe(true);
+        await button.scrollIntoViewIfNeeded();
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+    }
+
+    await expectControlsInside(toolbar, toolNames);
+    await expect(toolbar.getByText('Select', { exact: true })).toBeHidden();
+    await expect(map).toHaveAttribute('data-tiles-loaded', 'true');
+
+    // The origin falls on an exact tile coordinate even at the single-point extent's maximum zoom.
+    await map.locator('canvas.maplibregl-canvas').click();
+    await expectControlsInside(map, editNames);
+    await expectZoomControlsClear();
+
+    for (const viewport of [
+      { width: 320, height: 200 },
+      { width: 820, height: 900 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await expectControlsInside(toolbar, toolNames);
+      await expectControlsInside(map, editNames);
+      if (viewport.width < 640) await expectZoomControlsClear();
+    }
+    await expect(toolbar.getByText('Select', { exact: true })).toBeVisible();
+    await expect(map.getByText('Edit attributes', { exact: true })).toBeVisible();
+
+    // A refused delete swaps the actions for the discard notice.
+    await page.route(`**/api/datasets/${datasetId}/features/**`, (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 409, json: { detail: { code: 'feature_changed', message: 'Feature changed.' } } })
+      : route.continue());
+    await map.getByRole('button', { name: 'Delete feature', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    const discard = map.getByRole('button', { name: 'Discard changes', exact: true });
+    const notice = map.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Discard changes', exact: true }) });
+    await expect(notice).toBeVisible();
+
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 320, height: 568 },
+      { width: 320, height: 200 },
+    ]) {
+      await page.setViewportSize(viewport);
+      // Measured before anything scrolls, so a clipped notice cannot be pulled into view first.
+      await expect.poll(() => notice.evaluate((element) => {
+        const shell = element.closest('[data-testid="dataset-map-shell"]')!.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        return box.left >= shell.left && box.right <= shell.right
+          && box.top >= shell.top && box.bottom <= shell.bottom;
+      }), { message: `notice is inside the map at ${viewport.width}x${viewport.height}` }).toBe(true);
+      await expectControlsInside(map, ['Discard changes']);
+      await discard.click({ trial: true });
+    }
+    await discard.click();
+    await expect(notice).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const done = toolbar.getByRole('button', { name: 'Done', exact: true });
+    await done.focus();
+    await page.keyboard.press('Enter');
+    await expect(toolbar).toHaveCount(0);
+  });
+});
+
 test.describe('Feature editing affordances (anonymous)', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
+  test.beforeEach(async () => {
+    await createEditingDataset();
+  });
 
   test('anonymous viewer of a public dataset sees no editable cells', async ({
     page,

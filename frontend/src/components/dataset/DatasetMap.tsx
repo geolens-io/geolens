@@ -18,6 +18,8 @@ import { useDrawingStore } from '@/stores/drawing-store';
 import { useTerraDraw } from '@/components/drawing/hooks/use-terra-draw';
 import { useFeatureEditing, showAllFeaturesInTiles, renderedFeatureGid } from '@/components/dataset/hooks/use-feature-editing';
 import { DrawingToolbar } from '@/components/drawing/DrawingToolbar';
+import { DrawingOverlay } from '@/components/drawing/DrawingOverlay';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { AttributeForm } from '@/components/drawing/AttributeForm';
 import { useTileToken, useInvalidateTileTokens } from '@/hooks/use-tile-token';
 import { isSessionRenewalPending, useTileAuthRecovery, useVisibleTileTokenRefresh } from '@/hooks/use-tile-auth-recovery';
@@ -98,12 +100,29 @@ function isEditableTarget(target: EventTarget | null): boolean {
 /** Stands in for Save when this map can't save an unsaved edit, so the only way out is an explicit discard. */
 function UnsavedEditNotice({ message, onDiscard, disabled }: { message: string; onDiscard: () => void; disabled: boolean }) {
   const { t } = useTranslation('dataset');
+  const isMobile = useIsMobile();
   return (
-    <div role="alert" className="max-w-md rounded-lg shadow-lg border bg-background p-2 flex items-center gap-2">
-      <p className="text-sm">{message}</p>
-      <Button type="button" variant="destructive" size="sm" onClick={onDiscard} disabled={disabled}>
-        {t('map.discardChangesAction')}
-      </Button>
+    <div
+      role="alert"
+      // A small map can make the notice scroll, which a keyboard needs focus for.
+      tabIndex={isMobile ? 0 : undefined} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable notice must be keyboard-focusable
+      className="flex min-h-0 max-w-md flex-wrap items-center gap-2 overflow-y-auto rounded-lg border bg-background p-2 shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
+      <p className="flex-1 text-sm">{message}</p>
+      {/* Stays in view while the notice scrolls. The offsets cancel the notice's
+          padding, so no text shows around it and an unscrolled layout is unchanged. */}
+      <div className="sticky -bottom-2 -mt-1 -mb-2 flex max-w-full bg-background pt-1 pb-2 max-sm:-mx-2 max-sm:w-[calc(100%+1rem)] max-sm:px-2">
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          className="h-auto min-h-8 max-w-full whitespace-normal py-1"
+          onClick={onDiscard}
+          disabled={disabled}
+        >
+          {t('map.discardChangesAction')}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1259,13 +1278,13 @@ export const DatasetMap = memo(function DatasetMap({
           ) : undefined}
         />
       ) : hasUnsavedWork && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10">
+        <DrawingOverlay>
           <UnsavedEditNotice
             message={t('map.editAccessLostNotice')}
             onDiscard={() => requestDiscardConfirmation(finishDrawingSession)}
             disabled={isFeatureMutationPending}
           />
-        </div>
+        </DrawingOverlay>
       ))}
 
       {/* Attribute form dialog (new feature creation) */}

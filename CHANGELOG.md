@@ -537,6 +537,8 @@ restart and what to do when an upgrade fails partway.
   and tells you when it reduced the image.
 - The dataset's Data tab scrolls sideways to reveal column sort buttons
   when you reach them with the keyboard.
+- The drawing toolbar and the discard notice stay inside the dataset map on
+  narrow and short screens.
 - Tenant ownership adoption now accepts a reader with table access and no
   sequence privileges. Applying adoption removes old reader grants on sequences,
   so a reader cannot advance a table's next ID.
