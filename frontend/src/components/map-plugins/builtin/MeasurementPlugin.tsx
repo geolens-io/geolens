@@ -249,21 +249,6 @@ export function MeasurementPlugin({ ctx }: { ctx: PluginContext }) {
     };
   }, [clearMeasurement, map]);
 
-  useEffect(() => {
-    const pts = pointsRef.current;
-    if (pts.length === 0) return;
-    const { result: computed, features } = rebuildMeasurement(pts, mode);
-    setResult(computed);
-
-    if (!map) return;
-    try {
-      const src = map.getSource(MEASURE_SOURCE) as GeoJSONSource | undefined;
-      src?.setData({ type: 'FeatureCollection', features });
-    } catch {
-      // Map may be destroyed during mode change
-    }
-  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps -- pointsRef is stable
-
   function handleClear() {
     clearMeasurement();
   }
