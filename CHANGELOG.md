@@ -11,7 +11,8 @@ and releases use semantic versioning.
 
 - The job queue library moves to procrastinate 3.12. Migration 0122 brings the
   queue schema, which GeoLens manages itself, along with it. Workers of the
-  previous release keep fetching and queueing jobs while it runs.
+  previous release keep fetching and queueing jobs while it runs, with
+  [one limit in a rolling upgrade](UPGRADING.md#upgrade).
 
 ## [1.38.0] - 2026-12-23
 
