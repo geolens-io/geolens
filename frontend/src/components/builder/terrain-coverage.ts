@@ -231,6 +231,8 @@ export function maybeWarnSmallDemCoverage(args: {
   toast.warning(i18n.t('builder:terrain.smallDemWarning'), {
     id: `small-dem-${dedupeKey}`,
     duration: 8000,
+    // The default corner is where the builder's icon rail and the attribution are.
+    position: 'bottom-center',
   });
   return true;
 }

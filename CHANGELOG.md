@@ -703,6 +703,8 @@ restart and what to do when an upgrade fails partway.
   French and German buttons no longer push pages wider than the screen.
 - On a phone, the dataset Data tab's table is tall enough to show several rows.
 - On a phone, the Ask AI button is a round icon, so it covers less of the page.
+- A story's title uses the free space beside its chapter list, and the builder's
+  small-DEM warning no longer covers the icon rail.
 - A collection whose datasets you can't open says so instead of claiming that it
   has no datasets yet.
 - German, Spanish, French and Chinese pages translate a column's role, and
