@@ -627,6 +627,10 @@ restart and what to do when an upgrade fails partway.
   to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
+- An import that still owes the archive of its original, and whose staged
+  upload is gone, is no longer retried every four hours without end. After a
+  day it goes to review with a reason, and an administrator decides what to do
+  in **Admin > Jobs**. Nothing is deleted.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
   worker starts before the queue acknowledges dispatch. Repeating the same
   request returns the existing IDs without importing the layers twice.
