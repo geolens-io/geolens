@@ -32,6 +32,7 @@ export function useCreateContact(recordId: string | undefined) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.records.contacts(recordId) });
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
     onError: () => { toast.error(i18n.t('dataset:contacts.addFailed')); },
   });
@@ -44,6 +45,7 @@ export function useDeleteContact(recordId: string | undefined) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.records.contacts(recordId) });
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
     onError: (err) => { toast.error(formatMutationError('dataset:contacts.removeFailed', err)); },
   });
@@ -65,6 +67,7 @@ export function useCreateKeyword(recordId: string | undefined) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.records.keywords(recordId) });
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
     onError: () => { toast.error(i18n.t('dataset:keywords.addFailed')); },
   });
@@ -77,6 +80,7 @@ export function useDeleteKeyword(recordId: string | undefined) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.records.keywords(recordId) });
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
     onError: (err) => { toast.error(formatMutationError('dataset:keywords.removeFailed', err)); },
   });
@@ -107,6 +111,7 @@ export function useSetPrimaryDistribution(recordId: string | undefined) {
     mutationFn: (distributionId: string) =>
       updateDistribution(recordId!, distributionId, { is_primary: true }),
     onSuccess: async () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
       await qc.invalidateQueries({ queryKey: queryKeys.records.distributions(recordId) });
       toast.success(i18n.t('dataset:distributions.primaryUpdated'));
     },

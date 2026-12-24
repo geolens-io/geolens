@@ -111,6 +111,7 @@ export function useUpdateDataset() {
       updateDataset(datasetId, data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.all });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
       // The validation query has a 5-minute staleTime; force a refetch so the
@@ -136,6 +137,7 @@ export function useSetDatasetGroups() {
         },
       );
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.all });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
       invalidateTileTokens(qc, variables.datasetId);
@@ -155,6 +157,7 @@ export function useSetDatasetRetention() {
     onSuccess: (_data, variables) => {
       if (variables.dryRun) return;
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.all });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
     },
@@ -168,6 +171,7 @@ export function useSetTargetStatus() {
       setTargetStatus(datasetId, status),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
+      qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.all });
       qc.invalidateQueries({ queryKey: queryKeys.search.all });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(variables.datasetId) });
@@ -608,13 +612,15 @@ export function useUpdateAttribute(datasetId: string | undefined) {
         return qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) });
       }
     },
-    // Returned so the mutation stays pending until the refetch lands.
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(datasetId) });
+      // Returned so the mutation stays pending until the refetch lands.
+      return Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.datasets.attributes(datasetId) }),
         // Attribute metadata changes can affect validation warnings.
         qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
-      ]),
+      ]);
+    },
   });
 }
 
