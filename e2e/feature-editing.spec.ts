@@ -281,6 +281,7 @@ test.describe('Drawing tools on a touch screen', () => {
 
     for (const viewport of [
       { width: 320, height: 200 },
+      { width: 640, height: 200 },
       { width: 820, height: 900 },
       { width: 1440, height: 900 },
     ]) {
@@ -301,6 +302,11 @@ test.describe('Drawing tools on a touch screen', () => {
     const discard = map.getByRole('button', { name: 'Discard changes', exact: true });
     const notice = map.getByRole('alert').filter({ has: page.getByRole('button', { name: 'Discard changes', exact: true }) });
     await expect(notice).toBeVisible();
+    // The refusal's toast can cover Discard, and hovering it keeps it open.
+    await page.mouse.move(0, 0);
+    const toast = page.locator('[data-sonner-toast]');
+    await expect(toast.first()).toBeVisible();
+    await expect(toast).toHaveCount(0, { timeout: 15_000 });
 
     for (const viewport of [
       { width: 390, height: 844 },
