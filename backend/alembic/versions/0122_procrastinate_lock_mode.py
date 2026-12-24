@@ -395,9 +395,13 @@ def upgrade() -> None:
     # These steps go first, so everything after them commits together with the
     # version stamp and a failed run can simply be repeated.
     with op.get_context().autocommit_block():
-        # Before the index build, which waits for the queries that began before
-        # it and so for any fetch still running the function this replaces. A
-        # valid index on a repeated run means an earlier run did both.
+        # Before the index build, which waits out any fetch still running the
+        # function this replaces; a valid index on a repeated run means an
+        # earlier run did both. A worker that opened its transaction before this
+        # and sends its fetch only after the index swap can still run the old
+        # function, and has to restart if it then meets the column's lock.
+        # Closing that would mean waiting for every open transaction on the
+        # server.
         _create_functions(_FETCH_JOB_INTERIM)
         usable = op.get_bind().scalar(
             sa.text("""
