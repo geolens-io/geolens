@@ -62,6 +62,7 @@ export function TemporalExtentCard({
                 displayValue={dataVintageStart ? formatDate(dataVintageStart) : undefined}
                 inputType="date"
                 allowClear
+                keepRefusedDraft
                 onSave={handleSaveVintageStart}
                 as="p"
                 canEdit={capabilities.data_vintage_start.editable}
@@ -80,6 +81,7 @@ export function TemporalExtentCard({
                 displayValue={dataVintageEnd ? formatDate(dataVintageEnd) : undefined}
                 inputType="date"
                 allowClear
+                keepRefusedDraft
                 onSave={handleSaveVintageEnd}
                 as="p"
                 canEdit={capabilities.data_vintage_end.editable}

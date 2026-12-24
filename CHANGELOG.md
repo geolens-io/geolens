@@ -441,6 +441,8 @@ restart and what to do when an upgrade fails partway.
   and records the change in the audit log. Renaming a collection to an
   existing name returns HTTP 409.
 - A collection's date range stays open when a visible dataset is ongoing.
+- When the server refuses a dataset's start or end date, the Metadata tab keeps
+  the date you typed and shows the reason under it.
 - `geolens apply` can replace a raster from a local file when its owner is at
   the storage limit. For a version 2 manifest, the CLI sends the dataset key
   with the upload. The two upload endpoints accept it as the optional query
