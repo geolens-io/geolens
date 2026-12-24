@@ -33,6 +33,22 @@ _FRESH = "now()"
 _EXPIRED = "now() - interval '60 days'"
 
 
+async def _remove(session, dataset) -> None:
+    """Drop the dataset's tables and delete its record, which removes the dataset.
+
+    A rule left on a dataset whose table is gone stays due in every later run.
+    """
+    await _cleanup(session, dataset)
+    await session.execute(
+        text(
+            "DELETE FROM catalog.records WHERE id = "
+            "(SELECT record_id FROM catalog.datasets WHERE id = :id)"
+        ),
+        {"id": dataset.id},
+    )
+    await session.commit()
+
+
 async def _attnum(session, table: str) -> int:
     """The live attnum of ``seen_at`` in ``data.<table>``."""
     return await session.scalar(
@@ -275,7 +291,7 @@ async def test_a_reupload_keeps_retention_and_restamps_it(test_db_session):
         assert (await prune_expired_rows(now=_later()))[dataset.id] == 1
         assert await _names(session, dataset.table_name) == []
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)
 
 
 async def test_a_reupload_of_expired_rows_pauses_retention_until_it_is_saved_again(
@@ -307,7 +323,7 @@ async def test_a_reupload_of_expired_rows_pauses_retention_until_it_is_saved_aga
         assert (await prune_expired_rows())[dataset.id] == 1
         assert await _names(session, dataset.table_name) == []
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)
 
 
 async def _bind(session, dataset, source_format: str, binding: SourceBinding) -> None:
@@ -451,7 +467,7 @@ async def test_a_refresh_of_the_same_source_keeps_deleting_expired_rows(
         assert (await prune_expired_rows())[dataset.id] == 1
         assert await _names(session, dataset.table_name) == []
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)
 
 
 async def test_a_service_reupload_of_expired_rows_pauses_retention(
@@ -477,7 +493,7 @@ async def test_a_service_reupload_of_expired_rows_pauses_retention(
             "retention_replacement_expired"
         ]
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)
 
 
 @pytest.mark.parametrize("replace_column", [False, True])
@@ -508,7 +524,7 @@ async def test_a_restore_pauses_retention_until_the_restored_column_is_confirmed
         assert detail.json()["retention"] is None
         assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)
 
 
 async def test_a_reupload_pauses_a_rule_whose_outgoing_column_was_recreated(
@@ -534,4 +550,4 @@ async def test_a_reupload_pauses_a_rule_whose_outgoing_column_was_recreated(
         assert detail.json()["retention"] is None
         assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
     finally:
-        await _cleanup(session, dataset)
+        await _remove(session, dataset)

@@ -1088,11 +1088,12 @@ class TestRace:
 
         async def window_then_retype(session, dataset_id, now):
             due = await real_window(session, dataset_id, now)
-            await _commit_elsewhere(
-                f"ALTER TABLE data.{dataset.table_name} ALTER COLUMN seen_local "
-                "TYPE timestamptz USING seen_local AT TIME ZONE 'UTC'",
-                {},
-            )
+            if dataset_id == dataset.id:
+                await _commit_elsewhere(
+                    f"ALTER TABLE data.{dataset.table_name} ALTER COLUMN seen_local "
+                    "TYPE timestamptz USING seen_local AT TIME ZONE 'UTC'",
+                    {},
+                )
             return due
 
         monkeypatch.setattr(retention, "_window", window_then_retype)
@@ -1115,10 +1116,11 @@ class TestRace:
 
         async def window_then_retype(session, dataset_id, now):
             due = await real_window(session, dataset_id, now)
-            await _commit_elsewhere(
-                f"ALTER TABLE data.{dataset.table_name} ALTER COLUMN seen_at TYPE text",
-                {},
-            )
+            if dataset_id == dataset.id:
+                await _commit_elsewhere(
+                    f"ALTER TABLE data.{dataset.table_name} ALTER COLUMN seen_at TYPE text",
+                    {},
+                )
             return due
 
         monkeypatch.setattr(retention, "_window", window_then_retype)
@@ -1755,9 +1757,10 @@ class TestLostColumn:
 
         async def drop_before_the_second_batch(session, dataset_id, now):
             nonlocal windows
-            windows += 1
-            if windows == 2:
-                await self._alter(dataset, "DROP COLUMN seen_at")
+            if dataset_id == dataset.id:
+                windows += 1
+                if windows == 2:
+                    await self._alter(dataset, "DROP COLUMN seen_at")
             return await real_window(session, dataset_id, now)
 
         real_audit = retention.audit_emit_required

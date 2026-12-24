@@ -835,6 +835,7 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
     dataset = await _dataset(
         session, geometry_type="POINT", record_type="vector_dataset"
     )
+    table, record_id = dataset.table_name, dataset.record_id
     await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
     try:
         measurement = await measure(
@@ -866,7 +867,7 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
             30,
         )
     finally:
-        await _drop(session, dataset.table_name)
+        await _drop_with_record(session, table, record_id)
 
 
 async def _drop_with_record(session, table: str, record_id: uuid.UUID) -> None:
