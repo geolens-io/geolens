@@ -336,6 +336,9 @@ restart and what to do when an upgrade fails partway.
   page changes dataset.
 - Ticking several theme categories quickly on a dataset's Metadata tab no longer
   keeps only the last one. Each save now sends every box that is ticked.
+- License can be edited on a dataset's Metadata tab, and the "License is
+  required" check links to it. Before, only the API could set it, so that check
+  could block publishing.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds

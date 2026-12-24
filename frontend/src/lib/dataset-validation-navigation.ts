@@ -109,6 +109,15 @@ export function getValidationNavigationAction(
         defaultLabel: 'Review quality statement',
         priority: 80,
       };
+    case 'license':
+      return {
+        field,
+        tab: 'metadata',
+        anchor: 'license',
+        labelKey: 'validation.actions.license',
+        defaultLabel: 'Review license',
+        priority: 35,
+      };
     case 'usage_constraints':
     case 'access_constraints':
     case 'sensitivity_classification':

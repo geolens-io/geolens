@@ -57,6 +57,7 @@ export function MetadataTab({
     source_url: t('iso.sourceUrl'),
     source_organization: t('metadata.sourceOrganization'),
     update_frequency: t('iso.updateFrequency'),
+    license: t('metadata.license'),
     usage_constraints: t('iso.usageConstraints'),
     access_constraints: t('iso.accessConstraints'),
     sensitivity_classification: t('iso.sensitivity'),

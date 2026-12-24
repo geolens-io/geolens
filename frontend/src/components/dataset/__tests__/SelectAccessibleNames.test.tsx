@@ -33,6 +33,7 @@ const draftValues: SourceQualityDraftValues = {
   access_constraints: '',
   sensitivity_classification: 'internal',
   quality_statement: '',
+  license: '',
   attribution: '',
 };
 

@@ -12,6 +12,11 @@ describe('dataset validation navigation', () => {
       anchor: 'lineage_summary',
     });
 
+    expect(getValidationNavigationAction('license')).toMatchObject({
+      tab: 'metadata',
+      anchor: 'license',
+    });
+
     expect(getValidationNavigationAction('validation')).toMatchObject({
       tab: 'metadata',
       anchor: 'validation',
