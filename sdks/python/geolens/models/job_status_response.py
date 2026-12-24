@@ -23,6 +23,7 @@ import datetime
 
 if TYPE_CHECKING:
     from ..models.dbf_truncation_collision_warning import DbfTruncationCollisionWarning
+    from ..models.job_retention_paused import JobRetentionPaused
     from ..models.job_status_response_temporal_parse_errors import (
         JobStatusResponseTemporalParseErrors,
     )
@@ -73,6 +74,11 @@ class JobStatusResponse:
         temporal_parse_errors (JobStatusResponseTemporalParseErrors | Unset):
         accepted_by_job_id (None | Unset | UUID): For a replacement held for review and since accepted: the job the
             accept queued, which publishes it. Poll that id from here on. Null otherwise.
+        retention_paused (JobRetentionPaused | None | Unset): Set when this job replaced the dataset's data and paused
+            its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays
+            off until someone saves the rule again, under Structure > Retention or with `PUT
+            /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the
+            dataset's `paused_retention` covers every pause.
     """
 
     id: UUID
@@ -109,12 +115,14 @@ class JobStatusResponse:
     quicklook_pending: bool | Unset = False
     temporal_parse_errors: JobStatusResponseTemporalParseErrors | Unset = UNSET
     accepted_by_job_id: None | Unset | UUID = UNSET
+    retention_paused: JobRetentionPaused | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.dbf_truncation_collision_warning import (
             DbfTruncationCollisionWarning,
         )
+        from ..models.job_retention_paused import JobRetentionPaused
         from ..models.manifest_attribute_unmatched_warning import (
             ManifestAttributeUnmatchedWarning,
         )
@@ -246,6 +254,14 @@ class JobStatusResponse:
         else:
             accepted_by_job_id = self.accepted_by_job_id
 
+        retention_paused: dict[str, Any] | None | Unset
+        if isinstance(self.retention_paused, Unset):
+            retention_paused = UNSET
+        elif isinstance(self.retention_paused, JobRetentionPaused):
+            retention_paused = self.retention_paused.to_dict()
+        else:
+            retention_paused = self.retention_paused
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -284,6 +300,8 @@ class JobStatusResponse:
             field_dict["temporal_parse_errors"] = temporal_parse_errors
         if accepted_by_job_id is not UNSET:
             field_dict["accepted_by_job_id"] = accepted_by_job_id
+        if retention_paused is not UNSET:
+            field_dict["retention_paused"] = retention_paused
 
         return field_dict
 
@@ -292,6 +310,7 @@ class JobStatusResponse:
         from ..models.dbf_truncation_collision_warning import (
             DbfTruncationCollisionWarning,
         )
+        from ..models.job_retention_paused import JobRetentionPaused
         from ..models.job_status_response_temporal_parse_errors import (
             JobStatusResponseTemporalParseErrors,
         )
@@ -601,6 +620,23 @@ class JobStatusResponse:
             d.pop("accepted_by_job_id", UNSET)
         )
 
+        def _parse_retention_paused(data: object) -> JobRetentionPaused | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                retention_paused_type_0 = JobRetentionPaused.from_dict(data)
+
+                return retention_paused_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(JobRetentionPaused | None | Unset, data)
+
+        retention_paused = _parse_retention_paused(d.pop("retention_paused", UNSET))
+
         job_status_response = cls(
             id=id,
             status=status,
@@ -623,6 +659,7 @@ class JobStatusResponse:
             quicklook_pending=quicklook_pending,
             temporal_parse_errors=temporal_parse_errors,
             accepted_by_job_id=accepted_by_job_id,
+            retention_paused=retention_paused,
         )
 
         job_status_response.additional_properties = d

@@ -7638,6 +7638,26 @@ export type JobRefreshRunSummary = {
 };
 
 /**
+ * JobRetentionPaused
+ *
+ * The row retention rule a job's replacement of the data paused.
+ */
+export type JobRetentionPaused = {
+    /**
+     * Column
+     *
+     * The date or timestamp column the rule read.
+     */
+    column: string;
+    /**
+     * Days
+     *
+     * How many days of rows the rule kept.
+     */
+    days: number;
+};
+
+/**
  * JobStatusBatchEntry
  */
 export type JobStatusBatchEntry = {
@@ -7685,6 +7705,10 @@ export type JobStatusBatchEntry = {
      * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
      */
     accepted_by_job_id?: string | null;
+    /**
+     * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
+     */
+    retention_paused?: JobRetentionPaused | null;
 };
 
 /**
@@ -7805,6 +7829,10 @@ export type JobStatusResponse = {
      * For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
      */
     accepted_by_job_id?: string | null;
+    /**
+     * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
+     */
+    retention_paused?: JobRetentionPaused | null;
 };
 
 /**

@@ -12986,6 +12986,27 @@
         "title": "JobRefreshRunSummary",
         "type": "object"
       },
+      "JobRetentionPaused": {
+        "description": "The row retention rule a job's replacement of the data paused.",
+        "properties": {
+          "column": {
+            "description": "The date or timestamp column the rule read.",
+            "title": "Column",
+            "type": "string"
+          },
+          "days": {
+            "description": "How many days of rows the rule kept.",
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "column",
+          "days"
+        ],
+        "title": "JobRetentionPaused",
+        "type": "object"
+      },
       "JobStatusBatchEntry": {
         "properties": {
           "id": {
@@ -13150,6 +13171,17 @@
             ],
             "description": "For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.",
             "title": "Accepted By Job Id"
+          },
+          "retention_paused": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRetentionPaused"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause."
           }
         },
         "required": [
@@ -13460,6 +13492,17 @@
             ],
             "description": "For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.",
             "title": "Accepted By Job Id"
+          },
+          "retention_paused": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRetentionPaused"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause."
           }
         },
         "required": [
