@@ -181,11 +181,12 @@ def test_procrastinate_prune_window_matches_the_sweep_window():
 def test_stalled_window_never_undercuts_graceful_shutdown(monkeypatch):
     """Honour a long WORKER_SHUTDOWN_TIMEOUT.
 
-    Procrastinate's ``Worker._shutdown`` cancels the heartbeat side task BEFORE
-    waiting ``shutdown_graceful_timeout`` for running jobs, so a worker finishing
-    a long job during a rolling restart is silent for that whole window. If the
+    A worker of the previous release (procrastinate 3.11) cancels its heartbeat
+    BEFORE waiting ``shutdown_graceful_timeout`` for running jobs, so one finishing
+    a long job during a rolling upgrade is silent for that whole window. If the
     stalled threshold were shorter, a sibling worker would fail exactly the work
-    the operator configured us to wait for.
+    the operator configured us to wait for. From 3.12 on, ``Worker._shutdown``
+    keeps the heartbeat going until the drain ends.
     """
     from app.core.config import settings
     from app.platform.jobs.router import JOB_TIMEOUT_SECONDS
@@ -210,11 +211,12 @@ async def test_job_whose_ingest_row_is_still_leasing_is_left_alone():
     """A live lease outranks any stalled-worker timeout.
 
     Procrastinate's worker heartbeat and the ingest task's own lease are
-    independent: `Worker._shutdown` cancels the former, then waits out
-    `shutdown_graceful_timeout` while `maintain_ingest_job_heartbeat` keeps
-    renewing the latter. So a silent worker does not mean dead work — in a
-    split-queue fleet whose raster pool configures a longer shutdown than our
-    threshold, a timeout alone would fail a job that is provably still running.
+    independent: a worker of the previous release (procrastinate 3.11) cancels
+    the former, then waits out `shutdown_graceful_timeout` while
+    `maintain_ingest_job_heartbeat` keeps renewing the latter. So a silent
+    worker does not mean dead work — in a split-queue fleet whose raster pool
+    configures a longer shutdown than our threshold, a timeout alone would fail
+    a job that is provably still running.
     """
     live = "11111111-1111-1111-1111-111111111111"
     dead = "22222222-2222-2222-2222-222222222222"

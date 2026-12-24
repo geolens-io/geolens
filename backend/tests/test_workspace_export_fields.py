@@ -243,7 +243,7 @@ COLUMNS: dict[str, dict[str, str]] = {
     "procrastinate_jobs": {
         "omitted": (
             "id queue_name task_name priority lock queueing_lock args status "
-            "scheduled_at attempts abort_requested worker_id"
+            "scheduled_at attempts abort_requested worker_id lock_mode"
         ),
     },
     "procrastinate_periodic_defers": {

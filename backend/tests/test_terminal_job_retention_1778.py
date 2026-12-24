@@ -76,7 +76,8 @@ def test_the_worker_runs_the_purge_at_startup_and_on_an_interval():
 
     src = inspect.getsource(worker_module.main)
     assert "await _purge_terminal_jobs_safely()" in src, (
-        "the startup pass is what keeps the jobs-by-events join small"
+        "the interval loop sleeps before its first purge, so without the startup "
+        "pass a worker that restarts often would never purge"
     )
     assert "run_terminal_job_purges()" in src
     assert TERMINAL_JOB_PURGE_INTERVAL_SECONDS > 0
