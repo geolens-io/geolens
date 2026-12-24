@@ -571,7 +571,8 @@ async def create_embed_token(
         covered = {str(dataset_id) for dataset_id in replacing.scoped_dataset_ids}
         scoped_ids = tuple(d for d in scoped_ids if str(d) in covered)
 
-    if not scoped_ids:
+    # A mint for ``replacing`` refuses a minter who is gone first, below.
+    if not scoped_ids and replacing is None:
         raise ValueError("Map has no layers to scope")
 
     dataset_ids = [str(dataset_id) for dataset_id in scoped_ids]
@@ -594,6 +595,8 @@ async def create_embed_token(
     standing = await recheck_after_locks(db)
     if replacing is not None:
         await _refuse_minter_gone(db, minter_id)
+        if not scoped_ids:
+            raise ValueError("Map has no layers to scope")
     if replaced:
         standing = await _judge_holding_generation(db)
     # The scope's datasets are not held, so the caller's sight of them is

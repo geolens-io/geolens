@@ -447,6 +447,48 @@ async def test_a_rotation_is_refused_for_a_token_whose_creator_is_gone(
         assert await _tile_status(client, data_table, old["raw_token"]) == 403
 
 
+@pytest.mark.parametrize("route", ROTATIONS)
+async def test_a_gone_creator_is_refused_before_a_token_with_no_layer_left(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    data_table,
+    second_table,
+    route: str,
+):
+    admin_id = await get_user_id(test_db_session, "admin")
+    creator_headers, creator_id = await create_user(client, admin_auth_header, "admin")
+    covered = await _dataset(
+        test_db_session, admin_id, data_table, visibility="private"
+    )
+    other = await _dataset(
+        test_db_session, admin_id, second_table, visibility="private"
+    )
+    map_id, old, share = await _embedded_map(
+        client, test_db_session, creator_headers, admin_id, covered.id
+    )
+    await test_db_session.execute(
+        sa.update(MapLayer).where(MapLayer.map_id == map_id).values(dataset_id=other.id)
+    )
+    await test_db_session.commit()
+    await _set_sign_in(test_db_session, creator_id, False)
+
+    refused = await _rotation(client, map_id, old["id"], admin_auth_header, route)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == EMBED_MINTER_GONE
+    kept = [(old["id"], uuid.UUID(creator_id))]
+    assert await _active_tokens(test_db_session, map_id) == kept
+    assert (await client.get(f"/maps/shared/{share}")).status_code == 200
+
+    await _set_sign_in(test_db_session, creator_id, True)
+    empty = await _rotation(client, map_id, old["id"], admin_auth_header, route)
+
+    assert empty.status_code == 400, empty.text
+    assert empty.json()["detail"] == "Map has no layers to scope"
+    assert await _active_tokens(test_db_session, map_id) == kept
+
+
 async def test_a_creator_deleted_while_the_rotation_waits_is_refused_too(
     client: AsyncClient, admin_auth_header: dict, test_db_session, data_table
 ):
