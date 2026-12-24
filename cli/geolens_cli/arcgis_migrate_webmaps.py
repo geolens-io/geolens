@@ -374,9 +374,10 @@ def _thumbnail_data_uri(ctx: MigrationContext, item_id: str, path: Any) -> str:
 
 
 def carry_thumbnail(
-    ctx: MigrationContext, item_id: str, info: Mapping[str, Any], map_id: str
+    ctx: MigrationContext, item_id: str, info: Mapping[str, Any], map_: Any
 ) -> list[str]:
-    """Upload the portal item's thumbnail to the GeoLens map, which has none.
+    """Upload the portal item's thumbnail to the GeoLens map *map_*, which has
+    none. GeoLens refuses it once the map changed after that read.
 
     A thumbnail never fails the item; the note says why it wasn't uploaded.
     """
@@ -385,14 +386,23 @@ def carry_thumbnail(
 
     try:
         data_uri = _thumbnail_data_uri(ctx, item_id, info.get("thumbnail"))
-        ctx.geolens.call(
+        ctx.geolens.write(
             upload.sync_detailed,
+            during="the thumbnail was uploaded",
             expected=204,
-            map_id=UUID(map_id),
-            body=ThumbnailUploadRequest(data_uri=data_uri),
+            map_id=UUID(str(map_.id)),
+            # from_dict also sends a field an SDK older than 1.35 doesn't know.
+            body=ThumbnailUploadRequest.from_dict(
+                {
+                    "data_uri": data_uri,
+                    "expected_updated_at": map_.updated_at.isoformat(),
+                }
+            ),
         )
     except _NoThumbnail as exc:
         return [f"{_THUMBNAIL_NOTE}: {exc}"]
+    except WriteRaced as exc:
+        return [f"{_THUMBNAIL_NOTE}: its GeoLens map {exc}"]
     except GeoLensError as exc:
         return [f"{_THUMBNAIL_NOTE}: uploading it failed, {exc}"]
     except typer.Exit as exc:
@@ -401,6 +411,33 @@ def carry_thumbnail(
             raise
         return [f"{_THUMBNAIL_NOTE}: uploading it failed on the network"]
     return []
+
+
+def _carry_missing_thumbnail(
+    ctx: MigrationContext,
+    item_id: str,
+    entry: ItemState,
+    info: Mapping[str, Any],
+    found: Any,
+) -> list[str]:
+    """On a rerun, give the map *found* the item's thumbnail if it has none and
+    is as this command left it; a changed map may no longer match the picture."""
+    if found.thumbnail_url:
+        return []
+    if entry.map_snapshot is None:
+        return [
+            f"{_THUMBNAIL_NOTE}: the state doesn't record how this command left "
+            "its GeoLens map"
+        ]
+    shown = {str(row.id) for row in getattr(found, "layers", None) or []}
+    # Deleting a dataset takes its map layers but may leave updated_at as it
+    # was. _drop_gone_rows has forgotten the rows this command's saves deleted.
+    if map_state(found) != entry.map_snapshot or set(entry.layer_ids.values()) - shown:
+        return [
+            f"{_THUMBNAIL_NOTE}: its GeoLens map was changed in GeoLens since the "
+            "last run"
+        ]
+    return carry_thumbnail(ctx, item_id, info, found)
 
 
 def thumbnail_dry_run_notes(
@@ -487,7 +524,7 @@ def refresh_map(
 ) -> list[str]:
     """Write a loss report an earlier run left pending, translate a web map
     the portal changed since it was last read into its GeoLens map again, and
-    give a map with no thumbnail the item's.
+    give a map with no thumbnail the item's while it is as this command left it.
 
     Returns why the map may not match its portal item: gone from GeoLens,
     shared differently than the plan says in a way its groups can't settle,
@@ -525,11 +562,7 @@ def _check_map(
                 if not note.startswith(_THUMBNAIL_NOTE) and note != _EMPTY_MAP_NOTE
             ),
             *([_EMPTY_MAP_NOTE] if _empty_map(entry, found) else []),
-            *(
-                []
-                if found.thumbnail_url
-                else carry_thumbnail(ctx, item["id"], info, entry.map_id)
-            ),
+            *_carry_missing_thumbnail(ctx, item["id"], entry, info, found),
         ]
     modified = _modified(info)
     recorded = whole_number(entry.portal_modified)
@@ -1477,7 +1510,7 @@ def import_map(
         _CARRY_NOTES: description_notes,
     }
     ctx.save()
-    thumbnail_notes = carry_thumbnail(ctx, item["id"], info, entry.map_id)
+    thumbnail_notes = carry_thumbnail(ctx, item["id"], info, result.map_)
     finished = _finish_loss(ctx, item["id"], entry)
     finished.notes.extend(thumbnail_notes)
     return finished

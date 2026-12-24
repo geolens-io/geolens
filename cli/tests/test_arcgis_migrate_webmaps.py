@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -1974,6 +1975,7 @@ def test_a_web_map_save_geolens_refuses_as_stale_is_reported_not_recorded(
     runner, plan_file, geolens, portal
 ):
     token = _changed_in_the_portal(runner, plan_file, geolens, portal)
+    _serve_rows(geolens)
     before = _state(plan_file)["items"][B1]
     geolens.routes["PUT /maps/" + MAP_ID] = (
         409,
@@ -3317,6 +3319,7 @@ def test_only_a_web_map_imports_an_exported_service_whose_action_became_an_impor
     }
 
 
+IMPORTED_AT = "2026-10-01T00:00:00+00:00"
 THUMBNAIL = "thumbnail/ago_downloaded.png"
 THUMBNAIL_PUT = f"PUT /maps/{MAP_ID}/thumbnail/"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -3330,9 +3333,42 @@ def _thumbnail(portal, image: Any = PNG, path: Any = THUMBNAIL) -> None:
     )
 
 
+def _serve_rows(geolens, rows: tuple[int, ...] = (1, 2)) -> None:
+    """Have the map list these of the two layers its import recorded."""
+    read = geolens.routes["GET /maps/" + MAP_ID]
+    datasets = {1: dataset_id("Parcels"), 2: dataset_id("View parcels")}
+    layers = _saved(
+        {
+            "layers": [
+                {
+                    "id": LAYER_ID.format(n),
+                    "dataset_id": datasets[n],
+                    "sort_order": n,
+                    "opacity": 1,
+                }
+                for n in rows
+            ]
+        }
+    )["layers"]
+    geolens.routes["GET /maps/" + MAP_ID] = lambda seen: {
+        **read(seen),
+        "layers": layers,
+        "layer_count": len(layers),
+    }
+
+
 def _uploads(geolens) -> list[str]:
     return [
         s.json()["data_uri"]
+        for s in geolens.seen
+        if s.method == "PUT" and s.url.endswith("/thumbnail/")
+    ]
+
+
+def _upload_versions(geolens) -> list[str | None]:
+    """The map version each thumbnail upload names."""
+    return [
+        s.json().get("expected_updated_at")
         for s in geolens.seen
         if s.method == "PUT" and s.url.endswith("/thumbnail/")
     ]
@@ -3355,6 +3391,7 @@ def test_a_new_map_gets_the_web_maps_thumbnail(runner, plan_file, geolens, porta
     assert _uploads(geolens) == [
         "data:image/png;base64," + base64.b64encode(PNG).decode()
     ]
+    assert _upload_versions(geolens) == [IMPORTED_AT]
     [read] = portal.requests_to(f"content/items/{B1}/info/{THUMBNAIL}")
     assert read.headers.get("x-esri-authorization", "").startswith("Bearer ")
     assert _thumbnail_notes(plan_file) == []
@@ -3366,6 +3403,7 @@ def test_a_rerun_gives_a_migrated_map_the_thumbnail_it_lacks_and_keeps_one_it_ha
     _services(geolens)
     geolens.routes[IMPORT] = (201, _response())
     geolens.routes[THUMBNAIL_PUT] = (204, None)
+    _serve_rows(geolens)
     _run(runner, plan_file)
     assert _uploads(geolens) == []
     assert _thumbnail_notes(plan_file) == [
@@ -3376,7 +3414,7 @@ def test_a_rerun_gives_a_migrated_map_the_thumbnail_it_lacks_and_keeps_one_it_ha
     result, _ = _run(runner, plan_file)
 
     assert result.exit_code == 0, result.output
-    assert len(_uploads(geolens)) == 1
+    assert _upload_versions(geolens) == [IMPORTED_AT]
     assert _thumbnail_notes(plan_file) == []
 
     shown = geolens.routes["GET /maps/" + MAP_ID]
@@ -3388,6 +3426,155 @@ def test_a_rerun_gives_a_migrated_map_the_thumbnail_it_lacks_and_keeps_one_it_ha
 
     assert result.exit_code == 0, result.output
     assert len(_uploads(geolens)) == 1
+
+
+@pytest.mark.parametrize("change", ["updated_at", "created_by", "snapshot"])
+def test_a_rerun_leaves_a_map_it_cant_tell_is_unchanged_without_a_thumbnail(
+    runner, plan_file, geolens, portal, change
+):
+    _services(geolens)
+    geolens.routes[IMPORT] = (201, _response())
+    geolens.routes[THUMBNAIL_PUT] = (503, _problem(503, "storage unavailable"))
+    _serve_rows(geolens)
+    _thumbnail(portal)
+    _only_the_map(plan_file)
+    token = secrets.token_urlsafe(16)
+    _migrate(runner, plan_file, "--token", token)
+    assert "uploading it failed" in _thumbnail_notes(plan_file)[0]
+    tried = len(_uploads(geolens))
+    geolens.routes[THUMBNAIL_PUT] = (204, None)
+    read = geolens.routes["GET /maps/" + MAP_ID]
+    path = plan_file.parent / "arcgis-migration-state.json"
+    state = json.loads(path.read_text())
+    entry = state["items"][B1]
+    if change == "snapshot":
+        entry["map_snapshot"] = None
+    elif change == "created_by":
+        entry["map_snapshot"]["owner"] = str(uuid4())
+    else:
+        geolens.routes["GET /maps/" + MAP_ID] = lambda seen: {
+            **read(seen),
+            "updated_at": EDITED_AT,
+        }
+    path.write_text(json.dumps(state))
+
+    result, _ = _migrate(runner, plan_file, "--token", token)
+
+    assert result.exit_code == 0, result.output
+    assert len(_uploads(geolens)) == tried
+    assert _thumbnail_notes(plan_file) == [
+        "the web map's thumbnail was not carried over: "
+        + (
+            "the state doesn't record how this command left its GeoLens map"
+            if change == "snapshot"
+            else "its GeoLens map was changed in GeoLens since the last run"
+        )
+    ]
+
+
+@pytest.mark.parametrize("case", ["row gone", "row forgotten", "never recorded"])
+def test_a_rerun_carries_a_thumbnail_only_to_a_map_with_every_recorded_layer(
+    runner, plan_file, geolens, portal, case
+):
+    _services(geolens)
+    geolens.routes[IMPORT] = (201, _response())
+    geolens.routes[THUMBNAIL_PUT] = (204, None)
+    _only_the_map(plan_file)
+    token = secrets.token_urlsafe(16)
+    _migrate(runner, plan_file, "--token", token)
+    _thumbnail(portal)
+    view = dataset_id("View parcels")
+    recorded = {"parcels_0": LAYER_ID.format(1), "view_0": LAYER_ID.format(2)}
+    _edit_json(
+        plan_file.parent / "arcgis-migration-state.json",
+        lambda state: state["items"][B1].update(
+            layer_ids={} if case == "never recorded" else recorded,
+            row_datasets={LAYER_ID.format(2): view},
+        ),
+    )
+    # A row is forgotten when its dataset is still readable: a save of this
+    # command deleted it. One whose dataset is gone stays recorded.
+    geolens.routes[f"GET /datasets/{view}"] = (
+        (404, _problem(404, "Dataset not found"))
+        if case == "row gone"
+        else _dataset(view, OPERATOR)
+    )
+    _serve_rows(geolens, rows=(1,))
+    before = _state(plan_file)["items"][B1]["map_snapshot"]
+
+    result, _ = _migrate(runner, plan_file, "--token", token)
+
+    assert result.exit_code == 0, result.output
+    entry = _state(plan_file)["items"][B1]
+    assert entry["map_snapshot"] == before
+    if case == "row gone":
+        assert _uploads(geolens) == []
+        assert _thumbnail_notes(plan_file) == [
+            "the web map's thumbnail was not carried over: its GeoLens map was "
+            "changed in GeoLens since the last run"
+        ]
+    else:
+        assert _upload_versions(geolens) == [IMPORTED_AT]
+        assert _thumbnail_notes(plan_file) == []
+
+
+def test_a_rerun_that_adopts_its_own_lost_save_still_carries_the_thumbnail(
+    runner, plan_file, geolens, portal
+):
+    token = _changed_in_the_portal(runner, plan_file, geolens, portal)
+    _styled_translation(geolens)
+    _committing_save(geolens, commits=True, failure=httpx.ReadTimeout("slow"))
+    _migrate(runner, plan_file, "--token", token)
+    entry = _state(plan_file)["items"][B1]
+    assert entry["pending_write"] is not None
+    assert entry["map_snapshot"]["updated_at"] == IMPORTED_AT
+    assert _uploads(geolens) == []
+    geolens.routes[THUMBNAIL_PUT] = (204, None)
+    _thumbnail(portal)
+
+    result, _ = _migrate(runner, plan_file, "--token", token)
+
+    assert result.exit_code == 0, result.output
+    assert _upload_versions(geolens) == ["2026-10-03T00:00:00+00:00"]
+    assert _thumbnail_notes(plan_file) == []
+
+
+@pytest.mark.parametrize("rerun", [False, True])
+def test_a_map_changed_before_its_thumbnail_arrives_keeps_none_and_the_item_succeeds(
+    runner, plan_file, geolens, portal, rerun
+):
+    _services(geolens)
+    geolens.routes[IMPORT] = (201, _response())
+    stored: list[str] = []
+
+    def upload(seen):
+        # The server's map moved on after the version the run read.
+        if seen.json().get("expected_updated_at") not in (None, EDITED_AT):
+            return 409, {
+                "title": "Conflict",
+                "status": 409,
+                "detail": {"code": "stale_write", "message": "changed"},
+            }
+        stored.append(seen.json()["data_uri"])
+        return 204, None
+
+    geolens.routes[THUMBNAIL_PUT] = upload
+    _serve_rows(geolens)
+    if rerun:
+        _run(runner, plan_file)
+        assert _uploads(geolens) == []
+    _thumbnail(portal)
+
+    result, _ = _run(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert len(_uploads(geolens)) == 1
+    assert stored == []
+    assert _state(plan_file)["items"][B1]["status"] == "done"
+    assert _thumbnail_notes(plan_file) == [
+        "the web map's thumbnail was not carried over: its GeoLens map changed in "
+        "GeoLens while the thumbnail was uploaded; it was left as it is"
+    ]
 
 
 @pytest.mark.parametrize(
