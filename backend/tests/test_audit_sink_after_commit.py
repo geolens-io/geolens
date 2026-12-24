@@ -272,12 +272,24 @@ async def test_the_connection_is_returned_before_the_work_ends(test_db_session):
 
 
 async def test_a_client_disconnect_does_not_stop_the_work(test_db_session):
-    """A disconnect cancels the request's scope."""
+    """A disconnect cancels the request's scope while the commit waits for the
+    work, which is once the connection has closed."""
+    closed = asyncio.Event()
     finished = []
+    committed_with = None
+
+    def on_end(session, transaction) -> None:
+        if transaction.parent is None:
+            closed.set()
+
+    # Registered before the helper's own listener, so it runs first: the helper
+    # is waiting by the time the event wakes the work.
+    sa_event.listen(test_db_session.sync_session, "after_transaction_end", on_end)
 
     with anyio.CancelScope() as request:
 
         async def work() -> None:
+            await closed.wait()
             request.cancel()
             # test-wait: lets the cancellation reach the request
             await asyncio.sleep(0.05)
