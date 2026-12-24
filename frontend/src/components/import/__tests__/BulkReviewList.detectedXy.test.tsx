@@ -67,6 +67,7 @@ describe('BulkReviewList tabular summary', () => {
     expect(summary).not.toHaveTextContent(/non-spatial|no CRS/i);
     expect(screen.queryAllByText(/non-spatial/i)).toHaveLength(0);
     expect(screen.getAllByText('Point (from columns)')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 2, name: 'Geometry & projection' })).toBeInTheDocument();
   });
 
   it('still calls a table without detected geometry columns non-spatial', () => {
