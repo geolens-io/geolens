@@ -324,6 +324,7 @@ def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
         "feature_count": pf.metadata.num_rows,
         "columns": columns,
         "all_layers": None,
+        "attachments_omitted": False,
     }
     return pf, info
 

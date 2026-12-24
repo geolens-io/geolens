@@ -1484,8 +1484,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # a manifest version 2 create.
     "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
-    # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py.
-    "backend/app/processing/ingest/ogr.py": 1967,
+    # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
+    # each read path here says whether attachment tables were left out.
+    "backend/app/processing/ingest/ogr.py": 1979,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

@@ -1018,7 +1018,7 @@ async def reupload_preview(
         crs=info["srid"],
         crs_unresolved=build is None and bool(info.get("crs_unresolved")),
         crs_required=crs_required,
-        attachments_omitted=info.get("attachments_omitted", False),
+        attachments_omitted=info.get("attachments_omitted"),
         geometry_type=info["geometry_type"],
         feature_count=info["feature_count"],
         sample_rows=info["sample_rows"],

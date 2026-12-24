@@ -976,10 +976,10 @@ async def run_ogrinfo(
         try:
             data = json.loads(stdout.decode(errors="replace"))
             _, metadata = _extract_common_layer_metadata(data, layer_name)
-            if layer_name:
-                # ogrinfo reported only the named layer.
+            if layer_name or not metadata["driver"]:
+                # ogrinfo reported only the named layer, or no format.
                 metadata["attachments_omitted"] = attachments_omitted_unread(
-                    metadata["driver"]
+                    metadata["driver"], file_path
                 )
             return await flag_unresolved_crs(file_path, metadata)
         except KeyError:
@@ -991,6 +991,9 @@ async def run_ogrinfo(
                 "feature_count": None,
                 "columns": [],
                 "all_layers": None,
+                "attachments_omitted": attachments_omitted_unread(
+                    data.get("driverShortName"), file_path
+                ),
             }
         except json.JSONDecodeError:
             pass  # Fall through to text fallback
@@ -1026,7 +1029,9 @@ async def run_ogrinfo(
             "Could not read the GeoJSON file's coordinate system from ogrinfo"
         )
     result["all_layers"] = None
-    result["attachments_omitted"] = attachments_omitted_unread(result["driver"])
+    result["attachments_omitted"] = attachments_omitted_unread(
+        result["driver"], file_path
+    )
     return await flag_unresolved_crs(file_path, result)
 
 
@@ -1087,6 +1092,10 @@ async def run_ogrinfo_preview(
                     feat.get("properties", {})
                     for feat in target_layer.get("features", [])
                 ]
+                if not metadata["driver"]:
+                    metadata["attachments_omitted"] = attachments_omitted_unread(
+                        None, file_path
+                    )
                 return await flag_unresolved_crs(file_path, metadata)
         except KeyError:
             if not layer_name:
@@ -1099,6 +1108,9 @@ async def run_ogrinfo_preview(
                     "columns": [],
                     "sample_rows": [],
                     "all_layers": None,
+                    "attachments_omitted": attachments_omitted_unread(
+                        data.get("driverShortName"), file_path
+                    ),
                 }
         except json.JSONDecodeError:
             pass  # Fall through to fallback

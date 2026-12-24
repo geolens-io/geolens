@@ -910,7 +910,7 @@ async def preview_file(
         sample_rows=info["sample_rows"],
         layer_name=layer_name if layer_name else info["layer_name"],
         layers=info.get("all_layers"),
-        attachments_omitted=info.get("attachments_omitted", False),
+        attachments_omitted=info.get("attachments_omitted"),
         detected_geometry_columns=detected_geom_cols,
     )
 

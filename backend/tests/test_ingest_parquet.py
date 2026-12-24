@@ -357,6 +357,7 @@ class TestParquetInfo:
         assert info["srid"] is None
         assert info["feature_count"] == 2
         assert {c["name"] for c in info["columns"]} == {"gid", "label", "value"}
+        assert info["attachments_omitted"] is False
 
     @pytest.mark.anyio
     async def test_projjson_epsg_crs_resolves(self, tmp_path):

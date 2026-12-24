@@ -130,10 +130,14 @@ def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
     ] or layers
 
 
-def attachments_omitted_unread(driver: str | None) -> bool | None:
-    """``attachments_omitted`` for a source whose full layer list wasn't read:
-    unknown (None) for a geodatabase, False for a format without attachments."""
-    return None if driver == GEODATABASE_DRIVER else False
+def attachments_omitted_unread(driver: str | None, file_path: str) -> bool | None:
+    """``attachments_omitted`` for a source whose full layer list wasn't read.
+
+    Unknown (None) for a geodatabase, and when no driver was reported for a
+    file whose extension allows one; False for any other format.
+    """
+    drivers = (driver,) if driver else allowed_input_drivers(file_path)
+    return None if GEODATABASE_DRIVER in drivers else False
 
 
 def allowed_input_drivers(file_path: str) -> tuple[str, ...]:

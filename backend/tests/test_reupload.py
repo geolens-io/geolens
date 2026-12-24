@@ -1823,8 +1823,7 @@ class TestReuploadMultiLayer:
             ({"attachments_omitted": True}, True),
             ({"attachments_omitted": False}, False),
             ({"attachments_omitted": None}, None),
-            # GeoParquet is read without GDAL and holds no attachments.
-            ({}, False),
+            ({}, None),
         ],
     )
     async def test_preview_says_whether_attachment_tables_were_left_out(

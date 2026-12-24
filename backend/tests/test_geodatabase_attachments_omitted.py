@@ -106,14 +106,67 @@ async def test_another_format_is_never_unknown(tmp_path, failing, failing_flag):
     assert info["attachments_omitted"] is False
 
 
+@pytest.fixture
+def scripted(monkeypatch):
+    """Run ogrinfo's JSON and text calls through the given shell scripts."""
+    spawn = asyncio.create_subprocess_exec
+
+    def arm(as_json: str, as_text: str = "exit 1") -> None:
+        async def fake(*cmd, **kwargs):
+            script = as_json if "-json" in cmd else as_text
+            return await spawn("bash", "-c", script, *cmd, **kwargs)
+
+        monkeypatch.setattr(ogr.asyncio, "create_subprocess_exec", fake)
+
+    return arm
+
+
+@pytest.mark.parametrize("read", [ogr.run_ogrinfo, ogr.run_ogrinfo_preview])
+@pytest.mark.parametrize(
+    ("driver", "expected"), [("OpenFileGDB", None), ("GPKG", False)]
+)
+async def test_an_answer_without_layers(tmp_path, scripted, read, driver, expected):
+    path = _geodatabase(tmp_path, "sites")
+    scripted(f"""echo '{{"driverShortName": "{driver}", "layers": []}}'""")
+
+    info = await read(path)
+
+    assert info["attachments_omitted"] is expected
+
+
+NO_DRIVER_TEXT = """"$0" "$@" | grep -v "using driver\""""
+NO_DRIVER_JSON = """"$0" "$@" | sed 's/"driverShortName"/"other"/'"""
+
+
+@pytest.mark.parametrize("read", [ogr.run_ogrinfo, ogr.run_ogrinfo_preview])
+@pytest.mark.parametrize(
+    "scripts",
+    [("exit 1", NO_DRIVER_TEXT), (NO_DRIVER_JSON,)],
+    ids=["text", "json"],
+)
+@pytest.mark.parametrize("layer", [None, "sites"])
+async def test_a_report_without_a_driver_is_unknown_only_where_a_geodatabase_can_be(
+    tmp_path, scripted, read, scripts, layer
+):
+    archive = _geodatabase(tmp_path, "sites", "sites__ATTACH")
+    plain = tmp_path / "source.geojson"
+    layer_of_plain = layer and "source"
+    scripted(*scripts)
+
+    unknown = await read(archive, layer_name=layer)
+    known = await read(str(plain), layer_name=layer_of_plain)
+
+    assert unknown["attachments_omitted"] is None
+    assert known["attachments_omitted"] is False
+
+
 @pytest.mark.parametrize(
     ("read", "expected"),
     [
         ({"attachments_omitted": True}, True),
         ({"attachments_omitted": False}, False),
         ({"attachments_omitted": None}, None),
-        # GeoParquet is read without GDAL and holds no attachments.
-        ({}, False),
+        ({}, None),
     ],
 )
 async def test_the_preview_response_carries_it(
