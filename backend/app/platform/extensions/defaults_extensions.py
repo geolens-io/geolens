@@ -321,8 +321,8 @@ class DefaultAuditSink:
     does. Swallowing here would silently lose session.flush() constraint
     failures that tests expect to surface.
 
-    The async signature lets enterprise overlays perform non-blocking I/O
-    (S3 PutObject, SIEM HTTP POST); all sinks are awaited by ``audit_emit()``.
+    The row commits or rolls back with the caller's change. A sink that sends
+    events outside the database follows the rule in ``AuditSink`` instead.
     """
 
     async def emit(self, session, event) -> None:  # type: ignore[no-untyped-def]
