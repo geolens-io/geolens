@@ -16,11 +16,8 @@ import { MemoryRouter } from 'react-router';
 import { createElement, type ReactNode } from 'react';
 import { queryKeys } from '@/lib/query-keys';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
-import {
-  useBuilderSave,
-  __resetThumbnailDebounceForTests,
-  type SaveBaselineSync,
-} from '@/components/builder/hooks/use-builder-save';
+import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { __resetThumbnailDebounceForTests } from '@/components/builder/thumbnail-capture';
 import {
   makeBuilderLayer,
   makeBuilderMap,

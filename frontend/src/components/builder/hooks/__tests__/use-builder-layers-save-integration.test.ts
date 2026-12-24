@@ -34,7 +34,8 @@ import { mapWriteVersion, resetMapWriteVersions } from '@/lib/builder/map-write-
 import { queryKeys } from '@/lib/query-keys';
 import { resolveBasemapId } from '@/lib/basemap-utils';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
-import { useBuilderSave, __resetThumbnailDebounceForTests, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { __resetThumbnailDebounceForTests } from '@/components/builder/thumbnail-capture';
 import {
   makeBuilderLayer,
   makeBuilderMap,

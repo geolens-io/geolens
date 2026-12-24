@@ -8,7 +8,8 @@ import { act, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { renderHook } from '@/test/test-utils';
 import { useBuilderLayers } from '@/components/builder/hooks/use-builder-layers';
-import { useBuilderSave, __resetThumbnailDebounceForTests, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { useBuilderSave, type SaveBaselineSync } from '@/components/builder/hooks/use-builder-save';
+import { __resetThumbnailDebounceForTests } from '@/components/builder/thumbnail-capture';
 import { makeBuilderLayer, makeBuilderMap } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import type { MapBookmark, MapResponse } from '@/types/api';
 

@@ -1397,9 +1397,9 @@ export const BuilderMap = memo(function BuilderMap({
         locale={mapLocale}
         projection={initialProjection}
         // Captures use map.triggerRepaint() + synchronous toDataURL() in
-        // use-builder-save.ts (doCapture / handleExportPNG), so
-        // preserveDrawingBuffer stays off and the WebGL canvas keeps its
-        // default no-buffer-retention memory profile.
+        // thumbnail-capture.ts (doCapture) and use-builder-save.ts
+        // (handleExportPNG), so preserveDrawingBuffer stays off and the WebGL
+        // canvas keeps its default no-buffer-retention memory profile.
         style={{ width: '100%', height: '100%' }}
         minZoom={1}
         onLoad={handleLoad}
