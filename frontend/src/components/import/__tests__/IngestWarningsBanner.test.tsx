@@ -32,17 +32,6 @@ describe('IngestWarningsBanner', () => {
     expect(screen.getByRole('button', { name: /Original file unavailable/ })).toBeInTheDocument();
   });
 
-  it('says a retention rule was paused, why, and how to resume it', () => {
-    render(
-      <IngestWarningsBanner
-        job={{ ...job([]), retention_paused: { column: 'seen_at', days: 30 } }}
-      />,
-    );
-    expect(screen.getByText('Row retention was paused')).toBeVisible();
-    expect(screen.getByText(/older than the rule on seen_at keeps\. No row was deleted\./)).toBeVisible();
-    expect(screen.getByText(/Structure → Retention/)).toBeVisible();
-  });
-
   it('counts the features that lost Z or M and summarizes it as data loss', async () => {
     const user = userEvent.setup();
     render(<IngestWarningsBanner compact job={job([{

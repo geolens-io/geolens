@@ -683,15 +683,15 @@ export function DatasetPage() {
       {datasetJob?.status === 'complete' && (
         <IngestWarningsBanner
           key={datasetJob.id}
-          // The newest job may not be the one that paused the rule, so the dataset's own state is shown below.
-          job={{ ...datasetJob, retention_paused: null }}
+          job={datasetJob}
           compact
           className="mb-3"
         />
       )}
+      {/* Read from the dataset: the newest job may not be the one that paused the rule. */}
       {dataset.paused_retention && (
         <DatasetWarningBanner
-          title={t('import:warnings.retentionPaused.title')}
+          title={t('retention.pausedTitle')}
           description={t('retention.pausedNotice', { column: dataset.paused_retention.column })}
           className="mb-3"
         />

@@ -127,10 +127,6 @@
       "title": "Échec de l'archivage du fichier original",
       "description": "Le jeu de données a été importé avec succès, mais la copie du fichier source original vers le stockage durable a échoué. Le jeu de données reste interrogeable ; téléversez-le à nouveau si vous avez besoin de restaurer le fichier original."
     },
-    "retentionPaused": {
-      "title": "La rétention des lignes a été mise en pause",
-      "description": "Les nouvelles données contiennent des lignes plus anciennes que ce que conserve la règle sur {{column}}. Aucune ligne n’a été supprimée. Pour réactiver la rétention, vérifiez la règle sous Structure → Rétention, puis enregistrez-la."
-    },
     "temporalParseErrors": {
       "title": "Champs temporels supprimés",
       "description": "Les valeurs temporelles suivantes n'ont pas pu être analysées comme des dates ISO-8601 et ont été supprimées. Saisissez-les à nouveau dans l'éditeur de métadonnées du jeu de données pour les restaurer."
