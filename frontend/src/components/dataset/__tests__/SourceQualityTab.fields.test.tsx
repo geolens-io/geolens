@@ -30,12 +30,15 @@ const emptyDraft: SourceQualityDraftValues = {
   attribution: '',
 };
 
-function tab(canEdit: boolean, themeCategory: string[] = []) {
+// A category edit is held per dataset for the life of the page, so each test edits its own.
+let datasetId = 'dataset-0';
+
+function tab(canEdit: boolean, themeCategory: string[] | null = []) {
   return (
     <SourceQualityTab
-      dataset={{ id: 'dataset-1', theme_category: themeCategory } as never}
+      dataset={{ id: datasetId, theme_category: themeCategory } as never}
       canEdit={canEdit}
-      datasetId="dataset-1"
+      datasetId={datasetId}
       capabilities={buildDatasetEditCapabilities({ isEditor: canEdit })}
       draftValues={emptyDraft}
       onDraftSave={vi.fn()}
@@ -99,6 +102,7 @@ describe('SourceQualityTab theme category saves', () => {
   }
 
   beforeEach(() => {
+    datasetId = `dataset-${Number(datasetId.split('-')[1]) + 1}`;
     requests.length = 0;
     save.mutateAsync.mockReset().mockImplementation(
       ({ data }: { data: { theme_category: string[] } }) =>
@@ -194,6 +198,48 @@ describe('SourceQualityTab theme category saves', () => {
     await requests[1].fail();
 
     expect(ticked()).toEqual(['theme-boundaries', 'theme-health']);
+  });
+
+  describe('when the tab is left and reopened while a save is out', () => {
+    /** The cached dataset, here one with no list yet, is the same object for both mounts until a refetch lands. */
+    async function reopenAfterTicking(name: string) {
+      const user = userEvent.setup();
+      const sameTab = tab(true, null);
+      const first = render(sameTab);
+      await user.click(screen.getByRole('button', { name: 'Edit categories' }));
+      await user.click(category(name));
+      first.unmount();
+      render(sameTab);
+      await user.click(screen.getByRole('button', { name: 'Edit categories' }));
+      return user;
+    }
+
+    it('shows the tick being saved and stores the next one with it', async () => {
+      const user = await reopenAfterTicking('Boundaries');
+
+      expect(ticked()).toEqual(['theme-boundaries']);
+      await user.click(category('Elevation'));
+      expect(requests).toHaveLength(1);
+      await requests[0].succeed();
+      await waitFor(() => expect(requests).toHaveLength(2));
+      await requests[1].succeed();
+
+      expect(requests.map((request) => request.list)).toEqual([['boundaries'], ['boundaries', 'elevation']]);
+      expect(ticked()).toEqual(['theme-boundaries', 'theme-elevation']);
+    });
+
+    it('shows what the server holds after a refused save', async () => {
+      const user = await reopenAfterTicking('Boundaries');
+
+      await user.click(category('Elevation'));
+      await requests[0].succeed();
+      await waitFor(() => expect(requests).toHaveLength(2));
+      await requests[1].fail();
+
+      expect(ticked()).toEqual(['theme-boundaries']);
+      await user.click(category('Elevation'));
+      expect(requests[2].list).toEqual(['boundaries', 'elevation']);
+    });
   });
 
   it('follows a list the server sends after the saves are done', async () => {

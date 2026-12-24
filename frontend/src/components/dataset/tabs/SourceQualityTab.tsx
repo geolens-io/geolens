@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useState, useCallback, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
@@ -72,6 +72,42 @@ function translateThemeCategory(
   return t(`iso.themeCategories.${value}`, { defaultValue: value });
 }
 
+interface ThemeEdit {
+  /** What the boxes show. */
+  ticked: string[] | null;
+  /** The last list a save confirmed; null means the cached one. */
+  stored: string[] | null;
+  saving: boolean;
+  /** The cached list this edit was last checked against. */
+  cached: string[];
+  /** Updates the mounted tab, which may not be the one that started the save. */
+  show: (ticked: string[] | null) => void;
+}
+
+// The server replaces the whole list, and the cached dataset trails a save
+// until its refetch lands, so the boxes and every request come from the ticks
+// held here. Held per dataset outside the component because the Metadata tab
+// unmounts when another tab is selected: one that returns while a save is out
+// has to join that save, not start again from the cached list.
+const themeEdits = new Map<string, ThemeEdit>();
+// One array, so a dataset with no list has the same cached list on every mount.
+const NO_CATEGORIES: string[] = [];
+
+/**
+ * The dataset's edit, checked against the cached list. A different cached list
+ * has arrived from the server and is newer than anything confirmed here,
+ * whether it echoes the last save or carries someone else's change: it ends the
+ * edit unless a save is still going out.
+ */
+function themeEditFor(datasetId: string, cached: string[]): ThemeEdit | undefined {
+  const edit = themeEdits.get(datasetId);
+  if (!edit || edit.cached === cached) return edit;
+  edit.cached = cached;
+  edit.stored = null;
+  if (edit.saving) return edit;
+  themeEdits.delete(datasetId);
+  return undefined;
+}
 
 export function SourceQualityTab({
   dataset,
@@ -125,29 +161,16 @@ export function SourceQualityTab({
     return children;
   };
 
-  const savedCategories = useMemo(() => dataset.theme_category ?? [], [dataset.theme_category]);
-  // The server replaces the whole list, and the cached dataset trails a save
-  // until its refetch lands. So the boxes and every request come from the ticks
-  // held here, and `stored` is the last list a save confirmed (null means the
-  // cached one). The ref lets a save in flight read ticks made after it began.
-  const [tickedCategories, setTickedCategories] = useState<string[] | null>(null);
-  const themeEdit = useRef<{ ticked: string[] | null; stored: string[] | null; saving: boolean }>({
-    ticked: null,
-    stored: null,
-    saving: false,
-  });
-  const setTicked = useCallback((next: string[] | null) => {
-    themeEdit.current.ticked = next;
-    setTickedCategories(next);
-  }, []);
+  const savedCategories = dataset.theme_category ?? NO_CATEGORIES;
+  const [tickedCategories, setTickedCategories] = useState(
+    () => themeEditFor(datasetId, savedCategories)?.ticked ?? null,
+  );
   const selectedCategories = tickedCategories ?? savedCategories;
-  // A list arriving from the server is newer than one confirmed here, whether
-  // it echoes the last save or carries someone else's change, and it replaces
-  // the ticks unless a save is still going out.
   useEffect(() => {
-    themeEdit.current.stored = null;
-    if (!themeEdit.current.saving) setTicked(null);
-  }, [savedCategories, setTicked]);
+    const edit = themeEditFor(datasetId, savedCategories);
+    if (edit) edit.show = setTickedCategories;
+    else setTickedCategories(null);
+  }, [datasetId, savedCategories]);
 
   const handleFrequencyChange = useCallback(
     (value: string) => {
@@ -175,10 +198,15 @@ export function SourceQualityTab({
 
   const handleThemeCategoryToggle = useCallback(
     async (category: string, checked: boolean) => {
-      const edit = themeEdit.current;
+      let edit = themeEditFor(datasetId, savedCategories);
+      if (!edit) {
+        edit = { ticked: null, stored: null, saving: false, cached: savedCategories, show: setTickedCategories };
+        themeEdits.set(datasetId, edit);
+      }
       const next = (edit.ticked ?? savedCategories).filter((c) => c !== category);
       if (checked) next.push(category);
-      setTicked(next);
+      edit.ticked = next;
+      edit.show(next);
       // One request at a time: two in flight can reach the server out of
       // order, and the earlier list would replace the later one.
       if (edit.saving) return;
@@ -194,13 +222,15 @@ export function SourceQualityTab({
         toast.success(t('iso.themeCategoryUpdated'));
       } catch {
         // Back to what the server holds, so the boxes match it and a retry starts from it.
-        setTicked(edit.stored);
+        edit.ticked = edit.stored;
+        edit.show(edit.stored);
         toast.error(t('iso.themeCategoryUpdateFailed'));
       } finally {
         edit.saving = false;
+        if (!edit.ticked) themeEdits.delete(datasetId);
       }
     },
-    [datasetId, savedCategories, setTicked, t, updateDataset],
+    [datasetId, savedCategories, t, updateDataset],
   );
 
   return (
