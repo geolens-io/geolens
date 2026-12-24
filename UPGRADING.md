@@ -1129,7 +1129,8 @@ policy again after each run. The job's `retention_paused` field reports a policy
 its run paused because of older rows, and the CLI prints it with `--wait`. It is
 null for every other pause, such as a date column that was recreated or changed
 type. It is also null when the policy was already paused, so a second publish of
-old rows reports nothing. The dataset's Retention section still shows the pause.
+old rows reports nothing. The dataset page keeps a notice up for owners and
+admins until the policy is saved again or turned off, whatever paused it.
 To catch every pause, check `paused_retention` on the dataset after each run.
 A file that matches the current table of a dataset imported from a file replaces
 nothing, and an unchanged manifest entry is skipped, so the policy stays on and

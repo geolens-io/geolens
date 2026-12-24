@@ -774,10 +774,10 @@ restart and what to do when an upgrade fails partway.
   again after each publish. The job that replaced the data reports the pause:
   `GET /api/jobs/{id}`, `GET /api/jobs/by-dataset/{id}` and
   `POST /api/jobs/status/` return it as `retention_paused`, with the rule's
-  `column` and `days`. The dataset page shows it with the import warnings while
-  the rule is paused, and `geolens apply --wait`, `geolens replace --wait` and
+  `column` and `days`, and `geolens apply --wait`, `geolens replace --wait` and
   `geolens refresh --wait` print it. A pause for any other reason is only in the
-  dataset's `paused_retention`.
+  dataset's `paused_retention`. The dataset page shows owners and admins a
+  notice for as long as the rule is paused, whatever paused it.
 
 ### Security
 

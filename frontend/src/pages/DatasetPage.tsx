@@ -10,6 +10,7 @@ import { ApiError } from '@/api/client';
 import { useDataset, useUpdateDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
 import { useDatasetJobStatus } from '@/components/import/hooks/use-ingest';
 import { IngestWarningsBanner } from '@/components/import/IngestWarningsBanner';
+import { DatasetWarningBanner } from '@/components/dataset/DatasetWarningBanner';
 import { FeatureIdIssueBanner } from '@/components/dataset/FeatureIdIssueBanner';
 import { useDatasetEditCapabilities, EDITABLE_FIELDS, type DatasetEditField } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
@@ -682,9 +683,16 @@ export function DatasetPage() {
       {datasetJob?.status === 'complete' && (
         <IngestWarningsBanner
           key={datasetJob.id}
-          // The job keeps reporting a pause after the rule is saved again or turned off.
-          job={dataset.paused_retention ? datasetJob : { ...datasetJob, retention_paused: null }}
+          // The newest job may not be the one that paused the rule, so the dataset's own state is shown below.
+          job={{ ...datasetJob, retention_paused: null }}
           compact
+          className="mb-3"
+        />
+      )}
+      {dataset.paused_retention && (
+        <DatasetWarningBanner
+          title={t('import:warnings.retentionPaused.title')}
+          description={t('retention.pausedNotice', { column: dataset.paused_retention.column })}
           className="mb-3"
         />
       )}

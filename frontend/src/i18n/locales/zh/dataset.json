@@ -1428,6 +1428,7 @@
     "statusOn_other": "按 {{column}} 保留最近 {{count}} 天的行。",
     "statusOn_many": "按 {{column}} 保留最近 {{count}} 天的行。",
     "statusPaused": "已暂停。保留所有行。请检查日期列（之前为 {{column}}），然后保存以恢复。",
+    "pausedNotice": "{{column}} 规则目前不会删除行。如需重新启用保留期限，请在“结构 → 保留期限”中检查该规则并保存。",
     "statusOff": "已关闭。保留所有行。",
     "noTemporalColumns": "此数据集没有日期或时间戳列，因此无法使用保留期限。",
     "notFeatureDataset": "此数据集已不再包含几何数据，因此保留期限不会运行。请将其关闭以清除此设置。",

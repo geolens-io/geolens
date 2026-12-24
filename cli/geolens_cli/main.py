@@ -2121,6 +2121,7 @@ def refresh(
                 credential_provenance=sdk.credential_provenance,
                 token=token,
                 timeout=timeout,
+                on_reauthenticated=replace_client,
             )
         except _refresh.RefreshRequestError as exc:
             state.output.error(exc.message)

@@ -623,8 +623,14 @@ def read_retention_paused(client: Any, job_id: UUID | str) -> dict[str, Any] | N
         response = get_job_status_jobs_job_id_get.sync_detailed(
             job_id=UUID(str(job_id)), client=client
         )
-        paused = response.parsed.retention_paused
-        return {"column": str(paused.column), "days": int(paused.days)}
+        job = response.parsed
+        if hasattr(job, "retention_paused"):
+            column, days = job.retention_paused.column, job.retention_paused.days
+        else:
+            # An SDK released before the field keeps it here, unparsed.
+            paused = job.additional_properties["retention_paused"]
+            column, days = paused["column"], paused["days"]
+        return {"column": str(column), "days": int(days)}
     except Exception:  # broad: a courtesy read must not fail finished work
         return None
 
