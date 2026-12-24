@@ -286,8 +286,9 @@ const WidgetCard = memo(function WidgetCard({
       {!layerless && !layer && <p className="text-xs text-muted-foreground">{t('editor.problem.layerRemoved')}</p>}
       {problem && <ProblemText problem={problem} />}
 
+      {/* A group, not a landmark: every widget has a preview under the same name. */}
       {previewReady && (
-        <section aria-label={t('editor.preview')} className="space-y-1">
+        <div role="group" aria-label={t('editor.preview')} className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">{t('editor.preview')}</p>
           {layer ? (
             <DashboardWidget
@@ -300,7 +301,7 @@ const WidgetCard = memo(function WidgetCard({
           ) : (
             <DashboardTextWidget parsed={{ ok: true, definition, instance: preview }} headingLevel={4} />
           )}
-        </section>
+        </div>
       )}
     </li>
   );

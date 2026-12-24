@@ -154,10 +154,17 @@ export function DatasetChatPanel({
     if (!launcherVisible) return undefined;
     const root = document.documentElement;
     root.style.setProperty(FLOATING_DOCK_INSET_VAR, abovePendingBar ? LIFTED_DOCK_INSET : DOCK_INSET);
-    // The label's width differs by language.
-    const width = dockRef.current?.getBoundingClientRect().width ?? 0;
-    root.style.setProperty(FLOATING_DOCK_REACH_VAR, width > 0 ? `calc(${width}px + ${DOCK_END_GAP})` : DOCK_REACH);
+    const dock = dockRef.current;
+    // The label's width differs by language, and a phone hides the label.
+    const measure = () => {
+      const width = dock?.getBoundingClientRect().width ?? 0;
+      root.style.setProperty(FLOATING_DOCK_REACH_VAR, width > 0 ? `calc(${width}px + ${DOCK_END_GAP})` : DOCK_REACH);
+    };
+    measure();
+    const observer = dock && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (dock) observer?.observe(dock);
     return () => {
+      observer?.disconnect();
       root.style.removeProperty(FLOATING_DOCK_INSET_VAR);
       root.style.removeProperty(FLOATING_DOCK_REACH_VAR);
     };
@@ -423,10 +430,12 @@ export function DatasetChatPanel({
         <Button
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
-          className="pointer-events-auto gap-2 rounded-full shadow-lg"
+          title={t('common:viewer.ai.launch')}
+          className="pointer-events-auto gap-2 rounded-full shadow-lg max-sm:size-11 max-sm:p-0"
         >
           <Sparkles className="size-4" aria-hidden="true" />
-          {t('common:viewer.ai.launch')}
+          {/* Icon only on a phone, where the labelled pill covers headings and tabs. */}
+          <span className="max-sm:sr-only">{t('common:viewer.ai.launch')}</span>
         </Button>
       )}
     </div>

@@ -734,7 +734,7 @@ export function StacImportForm() {
     return (
       <div className="space-y-4">
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-base font-medium mb-2">{t('stac.confirm.title')}</h3>
+          <h2 className="text-base font-medium mb-2">{t('stac.confirm.title')}</h2>
           <p className="text-sm text-muted-foreground mb-4">
             {t('stac.confirm.description', { count: itemsToImport.length })}
           </p>
@@ -819,7 +819,7 @@ export function StacImportForm() {
         <div className="rounded-xl border border-success/30 bg-success/5 p-5">
           <div className="flex items-center gap-2 mb-3">
             <Check className="size-5 text-success" />
-            <h3 className="text-sm font-medium">{t('stac.importComplete')}</h3>
+            <h2 className="text-sm font-medium">{t('stac.importComplete')}</h2>
           </div>
           <div className="flex gap-6 text-sm text-muted-foreground">
             {importResult.created > 0 && (
@@ -921,7 +921,7 @@ export function StacImportForm() {
               STAC
             </span>
             <div className="flex-1">
-              <h3 className="text-sm font-medium tracking-tight">{catalogInfo.title}</h3>
+              <h2 className="text-sm font-medium tracking-tight">{catalogInfo.title}</h2>
               <p className="font-mono text-mini text-muted-foreground tracking-wide">
                 {t('stac.collectionsAvailable', { count: collections.length })}
               </p>

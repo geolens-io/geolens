@@ -111,8 +111,10 @@
       "skippedDescription": "源坐标系统的有效区域过窄，无法在其中表达 Web Mercator 边界，因此跳过了边界检查。没有几何被移除，但超出经度 -180° 至 180° 或纬度 -85.06° 至 85.06° 的几何可能仍然存在，且不会在地图上渲染。",
       "dropped_one": "{{count}} 个要素完全失去了几何",
       "dropped_other": "{{count}} 个要素完全失去了几何",
+      "dropped_many": "{{count}} 个要素完全失去了几何",
       "clipped_one": "{{count}} 个要素在边界处被裁剪",
-      "clipped_other": "{{count}} 个要素在边界处被裁剪"
+      "clipped_other": "{{count}} 个要素在边界处被裁剪",
+      "clipped_many": "{{count}} 个要素在边界处被裁剪"
     },
     "zmDropped": {
       "title": "未保留 Z 或 M 值",
@@ -606,6 +608,7 @@
     "bandCount_other": "{{value}} 个波段",
     "featureCount_one": "{{value}} 个要素",
     "featureCount_other": "{{value}} 个要素",
+    "featureCount_many": "{{value}} 个要素",
     "rasterSummary": "{{bands}} · {{width}}×{{height}} · {{crs}}",
     "vectorSummary": "{{geometryType}} · {{features}} · {{crs}}",
     "noCrs": "无 CRS",
@@ -684,6 +687,7 @@
     "layerCount_other": "{{value}} 个图层",
     "rowCount_one": "{{value}} 行",
     "rowCount_other": "{{value}} 行",
+    "rowCount_many": "{{value}} 行",
     "columnCount_one": "{{value}} 列",
     "columnCount_other": "{{value}} 列",
     "sheetOption": "{{name}}（{{rows}}，{{columns}}）",

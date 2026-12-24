@@ -177,6 +177,8 @@ describe('VerifyEmailPage', () => {
     // With no token param the error state should render.
     await screen.findByRole('button', { name: /resend/i });
     expect(mockedVerifyEmail).not.toHaveBeenCalled();
+    expect(screen.getByText(/This link is incomplete/)).toBeInTheDocument();
+    expect(screen.queryByText(/has expired/)).not.toBeInTheDocument();
   });
 
   it('keeps the page the user navigated to after verifying', async () => {

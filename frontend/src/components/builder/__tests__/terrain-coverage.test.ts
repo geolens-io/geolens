@@ -242,7 +242,7 @@ describe('maybeWarnSmallDemCoverage dedupe', () => {
     expect(toastWarning).toHaveBeenCalledTimes(1);
     expect(toastWarning).toHaveBeenCalledWith(
       'builder:terrain.smallDemWarning',
-      expect.objectContaining({ id: 'small-dem-dem-a' }),
+      expect.objectContaining({ id: 'small-dem-dem-a', position: 'bottom-center' }),
     );
   });
 

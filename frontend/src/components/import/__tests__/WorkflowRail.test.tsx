@@ -28,4 +28,11 @@ describe('WorkflowRail', () => {
     expect(screen.getByText('Needs attention')).toBeInTheDocument();
     expect(screen.getByText(/Some imports failed or were cancelled/)).toBeInTheDocument();
   });
+
+  it('labels its steps without headings that would skip levels under the page title', () => {
+    render(<WorkflowRail mode="upload" phase="idle" />);
+
+    expect(screen.getByText('Stage files')).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+  });
 });

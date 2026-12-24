@@ -37,6 +37,14 @@ describe('PointCloudCard', () => {
 });
 
 describe('PointCloudAccess', () => {
+  it('gives the snippet a keyboard stop named after the selected client', async () => {
+    const user = userEvent.setup();
+    render(<PointCloudAccess url={PATH} visibility="public" />);
+
+    await user.click(screen.getByRole('button', { name: 'Potree' }));
+    expect(screen.getByRole('region', { name: 'Potree code example' })).toHaveAttribute('tabindex', '0');
+  });
+
   it('shows the QGIS steps in the selected locale while preserving the URL and key placeholder', async () => {
     await changeTestLanguage('es');
     try {

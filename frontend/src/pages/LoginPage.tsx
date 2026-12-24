@@ -229,9 +229,9 @@ export function LoginPage() {
 
           {/* Middle — hero (optically centered) */}
           <div className="my-auto max-w-[460px] py-4 lg:py-6">
-            <h1 className="text-pretty text-[1.75rem] font-semibold leading-[1.1] lg:text-4xl lg:leading-[1.08] tracking-[-0.025em] text-foreground">
+            <p className="text-pretty text-[1.75rem] font-semibold leading-[1.1] lg:text-4xl lg:leading-[1.08] tracking-[-0.025em] text-foreground">
               {t('loginHero')}
-            </h1>
+            </p>
             <p className="mt-3 max-w-[400px] text-sm leading-[1.5] lg:mt-4 lg:text-base lg:leading-[1.55] text-muted-foreground">
               {t('loginHeroSub')}
             </p>
@@ -271,19 +271,19 @@ export function LoginPage() {
         </Button>
 
         <div className="w-full max-w-[360px]">
-          {/* Mobile needs its own branding and level-one heading because the
-              desktop brand panel and its heading are hidden below 880px. */}
+          {/* Mobile needs its own branding because the desktop brand panel is
+              hidden below 880px. */}
           <div className="mb-6 flex flex-col items-center gap-2 text-center min-[880px]:hidden">
             <GeoLensLogo size="md" />
-            <h1 className="text-pretty text-lg font-semibold leading-snug tracking-[-0.01em] text-foreground">
+            <p className="text-pretty text-lg font-semibold leading-snug tracking-[-0.01em] text-foreground">
               {t('loginHero')}
-            </h1>
+            </p>
           </div>
           {/* Form head */}
           <div className="mb-5">
-            <h2 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
+            <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
               {t('signIn')}
-            </h2>
+            </h1>
             {(from || (!configLoading && showPasswordForm)) && (
               <p className="mt-1 text-sm text-muted-foreground">
                 {from ? t('common:errors.authenticationRequired') : t('signInHint')}

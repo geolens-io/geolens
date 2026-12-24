@@ -20,3 +20,16 @@ export function breakLabel(i: number, breaks: number[]): string {
   if (i >= breaks.length) return `\u2265 ${formatBreakValue(breaks[breaks.length - 1])}`;
   return `${formatBreakValue(breaks[i - 1])} \u2013 ${formatBreakValue(breaks[i])}`;
 }
+
+// 'positron' is the key older saved maps carry.
+const LIGHT_BASEMAP_IDS = new Set(['openfreemap-positron', 'positron', 'openfreemap-bright', 'openstreetmap', 'osm-standard', 'voyager', 'carto-positron']);
+
+/**
+ * The tone a legend puts behind translucent swatches, so that on a dark panel
+ * they read as they do over a light basemap. Undefined for any other basemap.
+ */
+export function legendBackingStyle(basemapStyle: string | null | undefined): React.CSSProperties | undefined {
+  return basemapStyle && LIGHT_BASEMAP_IDS.has(basemapStyle)
+    ? ({ '--legend-backing': '#f2f3f0' } as React.CSSProperties)
+    : undefined;
+}

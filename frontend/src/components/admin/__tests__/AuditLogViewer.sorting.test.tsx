@@ -203,3 +203,34 @@ describe('AuditLogViewer sorting', () => {
     }
   });
 });
+
+describe('AuditLogViewer below 1280px', () => {
+  // jsdom applies no CSS, so these read the classes that hide each copy.
+  it('keeps a keyboard-reachable link to the resource under its action', async () => {
+    const user = userEvent.setup();
+    renderViewer();
+    const compact = screen.getByTestId('audit-resource-compact');
+    expect(compact).toHaveClass('xl:hidden');
+    expect(compact.closest('.max-xl\\:hidden')).toBeNull();
+
+    const link = within(compact).getByRole('link', { name: 'Parcels' });
+    expect(link).toHaveAttribute('href', '/datasets/33333333-3333-4333-8333-333333333333');
+    for (let i = 0; i < 40 && document.activeElement !== link; i += 1) await user.tab();
+    expect(link).toHaveFocus();
+  });
+
+  it('lists the hidden resource id and address in the row details', async () => {
+    const user = userEvent.setup();
+    renderViewer();
+    await user.click(screen.getByTestId('audit-details-toggle'));
+    const details = screen.getByText('Expanded log details').parentElement as HTMLElement;
+    expect(within(details).getByText(LOG.resource_id)).toBeInTheDocument();
+    expect(within(details).getByText(LOG.ip_address)).toBeInTheDocument();
+  });
+
+  it('keeps the sorted column on screen', () => {
+    renderViewer('/admin/audit?sort=ip_address&order=asc');
+    expect(screen.getByRole('columnheader', { name: /IP Address/i })).not.toHaveClass('max-xl:hidden');
+    expect(screen.getByText('Resource', { exact: true }).closest('th')).toHaveClass('max-xl:hidden');
+  });
+});

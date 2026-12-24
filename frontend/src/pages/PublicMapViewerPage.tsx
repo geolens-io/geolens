@@ -125,6 +125,7 @@ function PublicMapViewer() {
           <MapTitlePill name={data.name} description={data.description} />
 
           <LayerLegend
+            basemapStyle={basemapId ?? data.basemap_style}
             layers={layers}
             visibleLayers={visibleLayers}
             onToggleVisibility={handleToggleVisibility}

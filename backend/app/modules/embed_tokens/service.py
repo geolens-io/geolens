@@ -7,16 +7,15 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import NamedTuple
 from urllib.parse import urlparse
 
 import structlog
 from fastapi import HTTPException, status
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, SessionTransaction
-from sqlalchemy.util import await_only
 from starlette.requests import Request
 
 from app.core.edition import is_enterprise
@@ -26,6 +25,7 @@ from app.core.public_urls import (
     is_usable_public_origin,
 )
 from app.core.tenancy import is_multi_tenant
+from app.platform.after_commit import run_after_commit
 from app.platform.cache import tenant_cache_context_available, tenant_cache_key
 from app.platform.cache.memory import InMemoryCacheProvider
 from app.platform.cache.provider import get_cache
@@ -94,11 +94,6 @@ def _embed_token_cache_key(token_hash: str) -> str:
     return tenant_cache_key(f"embed_token:{token_hash}")
 
 
-# Cache denials owed by the session's open transaction, each with the
-# savepoint it was asked for under (None outside any savepoint).
-_PENDING_DENIALS = "embed_token_denials_pending"
-
-
 async def _judge_holding_generation(db: AsyncSession) -> Standing:
     """Judge the caller again (``recheck_after_locks``) for a change to embed
     tokens whose rows it holds, once it also holds the revocation generation
@@ -129,56 +124,23 @@ async def _deny_revoked_embed_tokens(db: AsyncSession, *token_hashes: str) -> No
     except Exception:  # broad: a missed denial must not break the revocation
         logger.error("Cache invalidation failed for embed token", exc_info=True)
         return
-    pending = db.info.get(_PENDING_DENIALS)
-    if pending is None:
-        pending = db.info[_PENDING_DENIALS] = []
-        event.listen(db.sync_session, "after_commit", _write_committed_denials)
-        event.listen(db.sync_session, "after_transaction_end", _drop_ended_denials)
-    pending.append((db.sync_session.get_nested_transaction(), cache_keys))
-
-
-def _write_committed_denials(session: Session) -> None:
-    """Write the denials of the transaction that just committed."""
-    pending = session.info[_PENDING_DENIALS]
-    released = session.get_nested_transaction()
-    if released is not None:
-        # A savepoint release is not a commit: the transaction around it can
-        # still roll back, so its denials pass to that one.
-        outer = released.parent
-        while outer is not None and not outer.nested:
-            outer = outer.parent
-        pending[:] = [
-            (outer if owner is released else owner, keys) for owner, keys in pending
-        ]
-        return
-    # A denial a savepoint still owns here was rolled back with it.
-    cache_keys = [key for owner, keys in pending if owner is None for key in keys]
-    pending.clear()
-    if not cache_keys:
-        return
-    try:
-        await_only(_write_embed_token_denials(cache_keys))
-    except Exception:  # broad: a committed revocation must not fail on its cache write
-        logger.error("Cache invalidation failed for embed token", exc_info=True)
-
-
-def _drop_ended_denials(session: Session, transaction: SessionTransaction) -> None:
-    """Forget every pending denial when the outermost transaction ends."""
-    if transaction.parent is None:
-        session.info[_PENDING_DENIALS].clear()
+    run_after_commit(db, partial(_write_embed_token_denials, cache_keys))
 
 
 async def _write_embed_token_denials(cache_keys: list[str]) -> None:
-    cache = get_cache()
-    for cache_key in cache_keys:
-        # set_authoritative, not set: a positive entry stuck in the in-memory
-        # fallback during a Redis outage must not survive a denial written
-        # after Redis recovers.
-        await cache.set_authoritative(
-            cache_key,
-            {"is_valid": False},
-            ttl=EMBED_TOKEN_REVOCATION_DENIAL_TTL_SECONDS,
-        )
+    try:
+        cache = get_cache()
+        for cache_key in cache_keys:
+            # set_authoritative, not set: a positive entry stuck in the in-memory
+            # fallback during a Redis outage must not survive a denial written
+            # after Redis recovers.
+            await cache.set_authoritative(
+                cache_key,
+                {"is_valid": False},
+                ttl=EMBED_TOKEN_REVOCATION_DENIAL_TTL_SECONDS,
+            )
+    except Exception:  # broad: a committed revocation must not fail on its cache write
+        logger.error("Cache invalidation failed for embed token", exc_info=True)
 
 
 # Gates the localhost-Origin bypass on the TCP peer also being loopback, since

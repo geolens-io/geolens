@@ -66,7 +66,7 @@ test.describe('Map dashboards', () => {
       await page.getByRole('button', { name: 'Add Indicator' }).click();
       await page.getByRole('button', { name: 'Add Bar chart' }).click();
       // Both preview against the layer: the fixture has one point.
-      await expect(page.getByRole('region', { name: 'Preview' })).toHaveCount(2, { timeout: 15_000 });
+      await expect(page.getByRole('group', { name: 'Preview' })).toHaveCount(2, { timeout: 15_000 });
 
       const saved = page.waitForResponse((response) => isMapUpdateResponse(response, mapId));
       await page.getByRole('button', { name: /save/i }).first().click();
@@ -139,7 +139,7 @@ test.describe('Map dashboard linking', () => {
       for (const type of ['Bar chart', 'Indicator', 'Histogram', 'Category selector']) {
         await page.getByRole('button', { name: `Add ${type}` }).click();
       }
-      await expect(page.getByRole('region', { name: 'Preview' })).toHaveCount(4, { timeout: 15_000 });
+      await expect(page.getByRole('group', { name: 'Preview' })).toHaveCount(4, { timeout: 15_000 });
       // New widgets start on the fixture's text and numeric columns.
       await expect(page.getByRole('combobox', { name: 'Group by' })).toHaveText('kind');
       await expect(page.getByRole('combobox', { name: 'Column' }).nth(0)).toHaveText('height');
@@ -208,7 +208,7 @@ test.describe('Dashboard widgets and layouts', () => {
     await waitForBuilder(page);
     await page.locator('[data-rail-button="dashboard"]').click();
     for (const type of widgets) await page.getByRole('button', { name: `Add ${type}` }).click();
-    await expect(page.getByRole('region', { name: 'Preview' })).toHaveCount(widgets.length, { timeout: 15_000 });
+    await expect(page.getByRole('group', { name: 'Preview' })).toHaveCount(widgets.length, { timeout: 15_000 });
   }
 
   async function save(page: Page, mapId: string) {
@@ -225,7 +225,7 @@ test.describe('Dashboard widgets and layouts', () => {
       await save(page, mapId);
       await page.reload();
       await waitForBuilder(page);
-      const previews = page.getByRole('region', { name: 'Preview' });
+      const previews = page.getByRole('group', { name: 'Preview' });
       await expect(previews).toHaveCount(widgets.length, { timeout: 15_000 });
       // The table's hidden caption sits below the fold of the panel, which scrolls on its own.
       await expect(previews.last().locator('caption')).toBeAttached({ timeout: 15_000 });
@@ -308,7 +308,7 @@ test.describe('Dashboard widgets and layouts', () => {
     const { mapId } = await publicMapWithShareLink(request, datasetId);
     try {
       await openDashboardEditor(page, mapId, ['Indicator']);
-      const preview = page.getByRole('region', { name: 'Preview' });
+      const preview = page.getByRole('group', { name: 'Preview' });
       // The fixture has six points, three of them parks.
       await expect(preview.getByText('6', { exact: true })).toBeVisible({ timeout: 15_000 });
 

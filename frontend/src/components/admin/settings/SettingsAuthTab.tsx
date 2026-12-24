@@ -357,7 +357,7 @@ function OAuthProvidersSection() {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-base font-medium">{t('settings.oauth.title')}</h3>
+            <h2 className="text-base font-medium">{t('settings.oauth.title')}</h2>
             <p className="text-sm text-muted-foreground">
               {t('settings.oauth.description')}
             </p>
@@ -838,7 +838,7 @@ function NumberField({
 }
 
 function SettingHeading({ id, children }: { id: string; children: string }) {
-  return <h3 id={id} className="border-b border-border pb-2 text-base font-medium">{children}</h3>;
+  return <h2 id={id} className="border-b border-border pb-2 text-base font-medium">{children}</h2>;
 }
 
 export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {

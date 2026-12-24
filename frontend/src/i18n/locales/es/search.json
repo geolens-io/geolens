@@ -97,8 +97,10 @@
   "card": {
     "featureCount_one": "{{count, number}} entidad",
     "featureCount_other": "{{count, number}} entidades",
+    "featureCount_many": "{{count, number}} de entidades",
     "rowCount_one": "{{count, number}} fila",
     "rowCount_other": "{{count, number}} filas",
+    "rowCount_many": "{{count, number}} de filas",
     "updatedBy": "Actualizado por",
     "neverEdited": "Nunca",
     "unknown": "Desconocido",
@@ -118,12 +120,14 @@
     "autoDesc": {
       "vector_one": "Conjunto de datos {{geometryType}} con {{count, number}} entidad en {{crs}}",
       "vector_other": "Conjunto de datos {{geometryType}} con {{count, number}} entidades en {{crs}}",
+      "vector_many": "Conjunto de datos {{geometryType}} con {{count, number}} de entidades en {{crs}}",
       "raster_one": "Conjunto de datos ráster, {{count, number}} banda, resolución {{gsd}}",
       "raster_other": "Conjunto de datos ráster, {{count, number}} bandas, resolución {{gsd}}",
       "vrt_one": "Ráster virtual {{vrtType}} con {{count, number}} fuente",
       "vrt_other": "Ráster virtual {{vrtType}} con {{count, number}} fuentes",
       "table_one": "Tabla con {{count, number}} fila",
       "table_other": "Tabla con {{count, number}} filas",
+      "table_many": "Tabla con {{count, number}} de filas",
       "fallback": "Conjunto de datos geoespacial",
       "tiles3d": "Tileset de 3D Tiles"
     },
@@ -134,6 +138,7 @@
     "tableAriaLabelColsOnly": "Tabla con {{cols}} columnas",
     "tableRows_one": "{{count, number}} fila",
     "tableRows_other": "{{count, number}} filas",
+    "tableRows_many": "{{count, number}} de filas",
     "tableCols_one": "{{count, number}} col.",
     "tableCols_other": "{{count, number}} col.",
     "tableRowsColsJoined": "{{rows}} · {{cols}}",

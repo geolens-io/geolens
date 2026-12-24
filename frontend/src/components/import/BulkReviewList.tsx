@@ -106,9 +106,9 @@ function DetectionPanel({ entry, draft }: { entry: FileEntry; draft?: GeometryDr
     <div className="col-span-full mt-3 grid gap-5 border-t border-dashed border-border pt-4 md:grid-cols-2">
       {/* Geometry & projection */}
       <div>
-        <h5 className="eyebrow mb-2">
+        <h2 className="eyebrow mb-2">
           {raster ? t('detect.rasterInfo') : t('detect.geometry')}
-        </h5>
+        </h2>
         <dl className="grid grid-cols-[92px_1fr] gap-x-3 gap-y-1 text-xs">
           {raster ? (
             <>
@@ -158,9 +158,9 @@ function DetectionPanel({ entry, draft }: { entry: FileEntry; draft?: GeometryDr
       {/* Schema columns */}
       {file && file.columns.length > 0 && (
         <div>
-          <h5 className="eyebrow mb-2">
+          <h2 className="eyebrow mb-2">
             {t('detect.schema')} · {t('detect.columnCount', { count: file.columns.length, value: formatNumber(file.columns.length) })}
-          </h5>
+          </h2>
           <div className="max-h-44 overflow-y-auto rounded-sm border border-border">
             <table className="w-full text-xs">
               <thead>

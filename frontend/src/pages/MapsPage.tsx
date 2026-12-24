@@ -128,7 +128,7 @@ export function MapsPage() {
             {mode === 'maps' && canEditMaps && !(data && data.total === 0 && !debouncedSearch && visibility === 'all') && (
               <Button size="sm" onClick={() => setCreateOpen(true)}>
                 <Plus className="h-4 w-4 me-1" />
-                {t('maps.createMap', 'Create Map')}
+                {t('maps.createMap', 'New map')}
               </Button>
             )}
             {mode === 'stories' && canEditMaps && (

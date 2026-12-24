@@ -296,7 +296,9 @@ export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgre
             {isRasterEntry && (
               <>
                 <Button variant="outline" size="sm" onClick={async () => {
-                  try { await downloadCog(job.dataset_id!); } catch { toast.error(t('jobProgress.cogDownloadFailed')); }
+                  try { await downloadCog(job.dataset_id!); } catch (err) {
+                    toast.error(err instanceof Error && err.name === 'DownloadBlockedError' ? err.message : t('jobProgress.cogDownloadFailed'));
+                  }
                 }}>
                   <Download className="me-1 size-3" />
                   {t('jobProgress.downloadCog')}

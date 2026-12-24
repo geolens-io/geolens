@@ -154,7 +154,9 @@ export function VerifyEmailPage() {
             <CardTitle level={2} className="text-destructive text-xl">
               {t('verifyEmail.invalid')}
             </CardTitle>
-            <CardDescription>{t('verifyEmail.invalidDescription')}</CardDescription>
+            <CardDescription>
+              {t(token ? 'verifyEmail.invalidDescription' : 'verifyEmail.missingToken')}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             {resendSent ? (

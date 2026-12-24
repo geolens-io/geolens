@@ -184,6 +184,14 @@ describe('AccessTab', () => {
     expect(within(header).getByRole('button')).toHaveClass('shrink-0');
   });
 
+  it('gives the API snippet a keyboard stop named after the client', () => {
+    render(<AccessTab dataset={makeDataset()} />);
+
+    expect(screen.getByRole('region', { name: 'curl code example' })).toHaveAttribute('tabindex', '0');
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    expect(screen.getByRole('region', { name: 'Python code example' })).toBeInTheDocument();
+  });
+
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

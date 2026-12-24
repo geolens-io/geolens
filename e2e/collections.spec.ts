@@ -166,7 +166,7 @@ test.describe.serial('Collections', () => {
     ).toBeVisible();
     await expect(
       page.getByRole('button', {
-        name: /^(New Collection|Create your first collection)$/,
+        name: /^(New collection|Create your first collection)$/,
       }),
     ).toBeVisible();
   });

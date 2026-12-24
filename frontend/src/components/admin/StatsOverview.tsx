@@ -63,7 +63,7 @@ function ServiceRow({
         )}
       </div>
       <code className="text-xs text-muted-foreground tabular-nums">
-        {health.latency_ms}ms
+        {formatNumber(health.latency_ms)}ms
       </code>
       <StatusDot status={health.status} />
     </div>
@@ -174,7 +174,7 @@ function SystemHealthCard() {
             <div className="flex-1 min-w-0">
               <span className="text-sm font-medium">{t('infrastructure.tileCache')}</span>
               <span className="text-xs text-muted-foreground ms-2">
-                {data.config.cdn_configured && <>{t('infrastructure.cdn')} &middot; </>}TTL {data.config.tile_cache_ttl}s
+                {data.config.cdn_configured && <>{t('infrastructure.cdn')} &middot; </>}TTL {formatNumber(data.config.tile_cache_ttl)}s
               </span>
             </div>
             <Badge
@@ -269,7 +269,7 @@ export function StatsOverview() {
                       <li key={type} className="space-y-1">
                         <div className="flex items-center justify-between text-sm">
                           <span>{getGeometryTypeLabel(t, type)}</span>
-                          <span className="font-medium">{count}</span>
+                          <span className="font-medium">{formatNumber(count)}</span>
                         </div>
                         <div className="h-2 rounded-full bg-muted">
                           <div
@@ -310,7 +310,7 @@ export function StatsOverview() {
                       >
                         {getVisibilityLabel(t, visibility)}
                       </Badge>
-                      <span className="font-medium">{count}</span>
+                      <span className="font-medium">{formatNumber(count)}</span>
                     </li>
                   ))}
               </ul>

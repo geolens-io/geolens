@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { Copy, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDatasetAccessEndpoints } from '@/components/dataset/hooks/use-dataset-access';
+import { SnippetPre } from '@/components/dataset/SnippetPre';
 import { useDistributions } from '@/components/dataset/hooks/use-records';
 import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import { usePermissions } from '@/hooks/use-permissions';
@@ -232,9 +233,9 @@ function ApiSnippet({
             {copied ? t('common:copied') : t('common:copy')}
           </button>
         </div>
-        <pre className="px-5 py-4 font-mono text-xs leading-7 overflow-x-auto whitespace-pre-wrap m-0">
+        <SnippetPre client={activeTab === 'qgis' ? 'QGIS' : activeTab === 'python' ? 'Python' : 'curl'}>
           {highlighted[activeTab]}
-        </pre>
+        </SnippetPre>
       </div>
     </section>
   );

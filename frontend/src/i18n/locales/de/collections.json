@@ -74,8 +74,8 @@
     "filterPlaceholder": "Datensätze nach Name filtern...",
     "noMatch": "Keine Datensätze entsprechen \"{{filter}}\"",
     "featureCount_one": "{{count, number}} Feature",
-    "featureCount_many": "{{count, number}} Features",
     "featureCount_other": "{{count, number}} Features",
+    "featureCount_many": "{{count, number}} Features",
     "removeNamed": "{{name}} aus Sammlung entfernen"
   },
   "membership": {

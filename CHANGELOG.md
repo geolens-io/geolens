@@ -257,6 +257,12 @@ restart and what to do when an upgrade fails partway.
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.
+- An extension's audit sink or workflow hook that sends events outside the
+  database must now send them through `run_after_commit` in
+  `app.platform.after_commit`, which waits for the change to commit. A sink that
+  sends at once can report a change that was then refused, such as a map update
+  answered with 400. Existing extensions still load, but keep that problem until
+  they use it. Delivery is at most once.
 - Fresh cached exports remain available when all export slots are busy.
   GET and HEAD requests for missing or expired exports return 429 with
   `Retry-After` before counting rows or planning a GeoParquet export.
@@ -589,6 +595,8 @@ restart and what to do when an upgrade fails partway.
   choice. If the app itself cannot load, a retry button appears.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
+- French and Spanish counts of features and rows use their wording for a
+  million, such as "de lignes" and "de filas".
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
@@ -694,11 +702,24 @@ restart and what to do when an upgrade fails partway.
   Settings keeps a stable order with revoked keys last, and a missing dataset's
   page says why it may not open. Map history and the DuckDB snippet scroll with
   the keyboard.
+- When the builder's side panels squeeze the map, the legend narrows, then
+  folds to its button, so it no longer covers the panel beside it. It is hidden
+  while the map is less than about 100 px wide.
+- The sign-in page has one top-level heading, and headings on the Import page
+  and admin settings tabs no longer skip a level.
+- Published Maps names its details column, and dashboard widget previews in
+  the builder are no longer landmarks that share one name.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
+- Below 1280 px, the audit log shows a row's resource, with its link, under
+  its action, and the resource ID and IP address in the row's details, to
+  leave room on a portrait tablet. A column the list is sorted by stays
+  visible.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
+- The buttons that create a collection, map or story are worded the same way:
+  New collection, New map and New story.
 - An external page framed in a story has a white background, so its text stays
   readable in dark mode when the page sets no colors of its own.
 - A raster dataset's Access tab lists its GeoTIFF with a download link that
@@ -709,16 +730,29 @@ restart and what to do when an upgrade fails partway.
   distance.
 - If the browser blocks the tab that a GeoTIFF download opens, GeoLens shows an
   error. Before, nothing happened.
+- That error now says that the browser blocked the new tab, on the Access tab,
+  in the dataset header and on the import page. An email verification link
+  without its token no longer says that it expired.
 - Dark mode now covers the browser's own controls, such as scroll bars and date
   pickers, and the Map data button on a shared map is no longer see-through.
+- In dark mode, a translucent legend swatch over a light basemap has the
+  basemap's tone behind it, so it matches the color on the map.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.
+- On a phone, the dataset Data tab's table is tall enough to show several rows.
+- On a phone, the Ask AI button is a round icon, so it covers less of the page.
+- A story's title uses the free space beside its chapter list, and the builder's
+  small-DEM warning no longer covers the icon rail.
 - A collection whose datasets you can't open says so instead of claiming that it
   has no datasets yet.
 - German, Spanish, French and Chinese pages translate a column's role, and
   feature counts use the language's number format. French no longer calls an
   upload a download, and missing accents and umlauts are back.
+- The admin overview's latencies and dataset counts use the language's number
+  format.
+- Relative dates count whole months, so a date six weeks back reads as 1 month
+  ago instead of 2 months ago.
 - Replacing a dataset's data with a file, a publish or a re-upload from a
   service pauses its row retention when the new data holds rows older than the
   retention window. Before, the rule moved to the new table and the next hourly

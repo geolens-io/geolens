@@ -255,7 +255,7 @@ describe('patterned polygon swatch (fix #951)', () => {
         })}
       />,
     );
-    const outer = container.firstElementChild as HTMLElement;
+    const outer = container.querySelector('[data-legend-backing] > span') as HTMLElement;
     const inner = outer.firstElementChild as HTMLElement;
     expect(outer.style.opacity).toBe('');
     expect(outer.style.borderColor).toBe('rgb(236, 75, 127)');
