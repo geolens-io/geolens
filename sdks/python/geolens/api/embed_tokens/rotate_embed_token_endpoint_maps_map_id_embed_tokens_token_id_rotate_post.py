@@ -109,9 +109,12 @@ def sync_detailed(
 
      Replace an active embed token with one that keeps its name and allowed origins.
 
-    The new token covers the map's current layers and lasts 30 days. The old
-    one stops working in the same transaction, and a refused rotation leaves it
-    as it was.
+    The new token lasts 30 days. Rotated by the account that created the old
+    one, it covers the map's current layers. Rotated by anyone else, it stays
+    that creator's token and covers no layer the old one didn't, and the
+    rotation answers 409 when that creator can no longer sign in. The old one
+    stops working in the same transaction, and a refused rotation leaves it as
+    it was.
 
     Args:
         map_id (UUID):
@@ -147,9 +150,12 @@ def sync(
 
      Replace an active embed token with one that keeps its name and allowed origins.
 
-    The new token covers the map's current layers and lasts 30 days. The old
-    one stops working in the same transaction, and a refused rotation leaves it
-    as it was.
+    The new token lasts 30 days. Rotated by the account that created the old
+    one, it covers the map's current layers. Rotated by anyone else, it stays
+    that creator's token and covers no layer the old one didn't, and the
+    rotation answers 409 when that creator can no longer sign in. The old one
+    stops working in the same transaction, and a refused rotation leaves it as
+    it was.
 
     Args:
         map_id (UUID):
@@ -180,9 +186,12 @@ async def asyncio_detailed(
 
      Replace an active embed token with one that keeps its name and allowed origins.
 
-    The new token covers the map's current layers and lasts 30 days. The old
-    one stops working in the same transaction, and a refused rotation leaves it
-    as it was.
+    The new token lasts 30 days. Rotated by the account that created the old
+    one, it covers the map's current layers. Rotated by anyone else, it stays
+    that creator's token and covers no layer the old one didn't, and the
+    rotation answers 409 when that creator can no longer sign in. The old one
+    stops working in the same transaction, and a refused rotation leaves it as
+    it was.
 
     Args:
         map_id (UUID):
@@ -216,9 +225,12 @@ async def asyncio(
 
      Replace an active embed token with one that keeps its name and allowed origins.
 
-    The new token covers the map's current layers and lasts 30 days. The old
-    one stops working in the same transaction, and a refused rotation leaves it
-    as it was.
+    The new token lasts 30 days. Rotated by the account that created the old
+    one, it covers the map's current layers. Rotated by anyone else, it stays
+    that creator's token and covers no layer the old one didn't, and the
+    rotation answers 409 when that creator can no longer sign in. The old one
+    stops working in the same transaction, and a refused rotation leaves it as
+    it was.
 
     Args:
         map_id (UUID):

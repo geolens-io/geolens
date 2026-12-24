@@ -449,10 +449,10 @@ async def rotate_map_share_endpoint(
 ) -> ShareTokenRotatedResponse:
     """Replace a public map's active share link and, if it has one, its active embed token.
 
-    The link keeps an expiry that hasn't passed and loses one that has. The new
-    embed token keeps the old one's name and allowed origins, covers the map's
-    current layers and lasts 30 days. The old tokens stop working in the same
-    transaction, and a refused rotation leaves both as they were.
+    The link keeps an expiry that hasn't passed and loses one that has. The embed
+    token is replaced as rotating it alone would replace it: the new one keeps its
+    name and allowed origins and lasts 30 days. The old tokens stop working in the
+    same transaction, and a refused rotation leaves both as they were.
     """
     map_obj = await get_map(db, map_id)
     if map_obj is None:

@@ -66019,7 +66019,7 @@
     },
     "/maps/{map_id}/embed-tokens/{token_id}/rotate/": {
       "post": {
-        "description": "Replace an active embed token with one that keeps its name and allowed origins.\n\nThe new token covers the map's current layers and lasts 30 days. The old\none stops working in the same transaction, and a refused rotation leaves it\nas it was.",
+        "description": "Replace an active embed token with one that keeps its name and allowed origins.\n\nThe new token lasts 30 days. Rotated by the account that created the old\none, it covers the map's current layers. Rotated by anyone else, it stays\nthat creator's token and covers no layer the old one didn't, and the\nrotation answers 409 when that creator can no longer sign in. The old one\nstops working in the same transaction, and a refused rotation leaves it as\nit was.",
         "operationId": "rotate_embed_token_endpoint_maps__map_id__embed_tokens__token_id__rotate__post",
         "parameters": [
           {
@@ -68062,7 +68062,7 @@
     },
     "/maps/{map_id}/share/rotate/": {
       "post": {
-        "description": "Replace a public map's active share link and, if it has one, its active embed token.\n\nThe link keeps an expiry that hasn't passed and loses one that has. The new\nembed token keeps the old one's name and allowed origins, covers the map's\ncurrent layers and lasts 30 days. The old tokens stop working in the same\ntransaction, and a refused rotation leaves both as they were.",
+        "description": "Replace a public map's active share link and, if it has one, its active embed token.\n\nThe link keeps an expiry that hasn't passed and loses one that has. The embed\ntoken is replaced as rotating it alone would replace it: the new one keeps its\nname and allowed origins and lasts 30 days. The old tokens stop working in the\nsame transaction, and a refused rotation leaves both as they were.",
         "operationId": "rotate_map_share_endpoint_maps__map_id__share_rotate__post",
         "parameters": [
           {

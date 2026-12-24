@@ -385,25 +385,35 @@ async def test_an_embed_token_write_is_judged_after_it_waits_on_a_row_it_changes
 
 
 @pytest.mark.parametrize(
-    "route", ["create_embed_token_endpoint", "rotate_map_share_endpoint"]
+    ("route", "account"),
+    [
+        ("create_embed_token_endpoint", "admin"),
+        ("rotate_map_share_endpoint", "admin"),
+        ("rotate_embed_token_endpoint", "owner"),
+        ("rotate_map_share_endpoint", "owner"),
+    ],
 )
-async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
+async def test_a_replacing_mint_waits_for_its_accounts_before_the_generation(
     client: AsyncClient,
     people: dict,  # noqa: F811
     stage: dict,
     monkeypatch: pytest.MonkeyPatch,
     route: str,
+    account: str,
 ) -> None:
     """Every embed token revocation advances one generation row, so a mint
-    holds it only once it has nothing else to wait for."""
-    admin_headers, admin_id = people["admin"]
+    holds it only once it has nothing else to wait for: neither its caller's
+    account nor, in an admin's rotation, that of the owner whose token it
+    stays."""
+    admin_headers, _ = people["admin"]
+    _, held_id = people[account]
     method, url, body = _EMBED_WRITES[route](stage)
     # The test holds the account for as long as it looks at the generation.
     monkeypatch.setattr(write_recheck, "REQUEST_LOCK_TIMEOUT", "60s")
 
     async with db_module.async_session() as holder:
         await holder.execute(
-            select(User.id).where(User.id == admin_id).with_for_update()
+            select(User.id).where(User.id == held_id).with_for_update()
         )
         mint = asyncio.create_task(
             client.request(method, url, json=body, headers=admin_headers)
@@ -419,6 +429,33 @@ async def test_a_replacing_mint_waits_for_its_account_before_the_generation(
         response = await mint
 
     assert response.status_code in (200, 201), response.text
+
+
+@pytest.mark.parametrize(
+    "route", ["rotate_embed_token_endpoint", "rotate_map_share_endpoint"]
+)
+async def test_a_rotation_that_cannot_get_its_kept_creators_account_answers_409(
+    client: AsyncClient,
+    people: dict,  # noqa: F811
+    stage: dict,
+    route: str,
+) -> None:
+    admin_headers, _ = people["admin"]
+    _, owner_id = people["owner"]
+    method, url, body = ROUTE_CASES[route](stage)
+    before = await _catalog()
+
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            select(User.id).where(User.id == owner_id).with_for_update()
+        )
+        response = await asyncio.wait_for(
+            client.request(method, url, json=body, headers=admin_headers), 30
+        )
+
+    assert response.status_code == 409, response.text
+    assert write_recheck.ACCOUNT_BUSY in response.text
+    assert await _catalog() == before
 
 
 async def _active_tokens(map_id: str) -> list:

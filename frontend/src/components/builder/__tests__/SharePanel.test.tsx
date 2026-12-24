@@ -1519,6 +1519,27 @@ describe('Regenerate replaces tokens in one request', () => {
     expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['Regenerate link', /regenerate link/i, 'rotateShareToken'],
+    ['Regenerate', /^regenerate$/i, 'rotateEmbedToken'],
+  ] as const)('%s shows the way out when the embed token\'s creator can no longer sign in', async (_label, name, hook) => {
+    const user = userEvent.setup();
+    const mocks = setup(
+      hook === 'rotateShareToken' ? { hasNonPublic: true } : { hasShareToken: false, forceActiveEmbedToken: true },
+    );
+    const detail =
+      'The account that created this embed token can no longer sign in, so a replacement would read nothing. Revoke the token and create a new one.';
+    const shown = translateApiErrorDetail(detail, 409);
+    mocks[hook].mockRejectedValueOnce(new ApiError(shown, 409, detail));
+
+    if (hook === 'rotateEmbedToken') await user.click(screen.getByRole('button', { name: /generate share link/i }));
+    await user.click(await screen.findByRole('button', { name }));
+
+    await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([[shown]]));
+    expect(shown).toMatch(/Revoke the share link, then share the map again\.$/);
+    expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
+  });
+
   it('Regenerate link creates an embed token for a non-public layer when the map had none to replace', async () => {
     const user = userEvent.setup();
     // The cached list still names a token, as after another tab revoked it.

@@ -501,6 +501,21 @@ async def hold_caller_row(db: AsyncSession, user: Identity) -> None:
         await _roles_now(db, scope)
 
 
+async def hold_account_row(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Take the account row of ``user_id``, who is not the caller, ``FOR KEY
+    SHARE``, for a row the write inserts that references it. A lost wait
+    answers 409. Call outside a savepoint and before ``recheck_after_locks``,
+    which takes the caller's own row and judges the write after both."""
+    # A flush here would write ahead of the judgement.
+    with db.no_autoflush:
+        await bounded_row_lock(
+            db,
+            account_key_share(user_id),
+            message=ACCOUNT_BUSY,
+            lock_timeout=REQUEST_LOCK_TIMEOUT,
+        )
+
+
 async def _before_recheck() -> None:
     """Runs first in ``recheck_after_locks``: the point where every lock is
     held and nothing has been read. A test puts a concurrent change here."""
