@@ -187,6 +187,9 @@ ARCHIVE_PENDING_METADATA_KEY = "archive_pending"
 # Why a row holding an unarchived original can't have its archive owed again.
 # The row keeps its flags, and its upload, for an operator to review.
 ARCHIVE_REVIEW_METADATA_KEY = "archive_review"
+# The archive key a job under review owed when its upload was found gone, so a
+# retry can owe it again once the upload is back.
+ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 # Set when an administrator released a job's hold, accepting that its
 # original may be lost: the review reason it had, and whether storage could
 # still read the upload then.

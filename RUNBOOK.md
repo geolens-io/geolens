@@ -3048,50 +3048,24 @@ sweep every five minutes, and it also runs when a worker starts and when an
 administrator calls `POST /api/jobs/cleanup/stale/`. The first retry is due
 five minutes after a failed attempt. The delay then doubles (10, 20, 40, 80 and
 160 minutes) until it reaches four hours, and from then on the archive is
-retried every four hours. There is no attempt limit, so an archive that keeps
-failing is retried for as long as the job holds its upload, including an
-upload that has gone missing: GeoLens never takes a missing file for a lost
-one, so it keeps retrying until the file is back.
+retried every four hours. There is no attempt limit while the upload is there
+to archive.
 
-An owed archive can't be released, and a release answers `archive_owed`.
-When a job stays owed, check the bucket and the staging mount first: an
-unmounted staging volume or a wrong bucket makes every upload look missing.
-Then put the upload back where `file_path` says, as step 4 under Recovering
-describes, and the next attempt archives it. A job whose upload is gone for
-good stays owed and keeps being retried, and a release answers
-`archive_owed`.
+**An upload that has gone missing.** GeoLens keeps retrying for a day after an
+attempt first finds the upload gone, so an upload that comes back in that time
+is archived by the next attempt. When it is still gone after a day, the job
+leaves the retry schedule and gets a review reason, described below:
+`original_missing`, or `archive_unverified` when an object exists at the
+archive key. An administrator can then retry or release it. An upload outside
+the staging directory, which GeoLens never archives, gets `archive_unknown` the
+same way.
 
-Use the step below only once you have confirmed the upload is gone for good,
-not just unreadable: an unmounted volume or a wrong bucket looks the same
-(see the warning under Recovering). It stops owing the archive and marks the
-job `original_missing`, so the release in the app then applies with all its
-checks. Open `psql` with
-`docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"` and run:
-
-```sql
-\set job '<job-id>'
-BEGIN;
-SELECT id, status, dataset_id, file_path,
-       user_metadata -> 'publish_followups' ->> 'archive_key' AS owed_archive,
-       user_metadata ->> 'archive_review' AS review
-  FROM catalog.ingest_jobs
- WHERE id = :'job'
-   FOR UPDATE;
-UPDATE catalog.ingest_jobs
-   SET user_metadata = (user_metadata #- '{publish_followups,archive_key}'
-                                      #- '{publish_followups,archive_rewrite}')
-       || jsonb_build_object('archive_failed', true,
-                             'archive_error', 'The staged upload is lost.',
-                             'archive_review', 'original_missing')
- WHERE id = :'job'
-   AND status = 'complete'
-   AND user_metadata -> 'publish_followups' ? 'archive_key'
-   AND NOT user_metadata ? 'archive_review';
-```
-
-The `SELECT` should show one `complete` job with an `owed_archive` and no
-`review`, and the `UPDATE` should report `UPDATE 1`. Then type `COMMIT;`, or
-`ROLLBACK;` if either differs, and release the job from **Admin > Jobs**.
+Only a definite "not found" counts. A storage error, a refused permission, a
+bucket that doesn't exist or a staging directory that isn't there leaves the
+archive owed. An empty staging directory, as an unmounted volume leaves, and
+a wrong bucket that does exist still make every upload look missing, so check
+both when a job stays owed. Until a job is up for review it can't be released,
+and a release answers `archive_owed`.
 
 A copy that runs while the upload is still being written, for example while
 you copy a file back into place, is not taken for the archive: when the
@@ -3111,7 +3085,7 @@ come off and the staged upload is released: the follow-up deletes it, or the
 retention purge and the staging sweeps do once no job still needs it, as with
 one layer of a multi-layer upload.
 
-Two cases end another way:
+Two more cases end another way:
 
 - If the dataset was deleted, no archive is owed any more, because deleting a
   vector dataset clears its `originals/<dataset-id>/` prefix. The job stops
@@ -3217,7 +3191,9 @@ uploaded file's name. The API routes are
 staging directory under the name the job records, or a whole archive is at
 its archive key, the archive is owed again and run at once. The job then
 answers `archived`, or `owed` if the copy failed, in which case it follows the
-retry schedule above and is no longer under review. Otherwise nothing changes
+retry schedule above and is no longer under review. An upload staged in object
+storage can be retried the same way, once its key is back, when the job was
+marked because that upload went missing. Otherwise nothing changes
 and the job stays held with its reason. So the way out of `original_missing`
 or `archive_unverified` is to put the original back at the job's `file_path`,
 as step 4 above describes, and retry. The copy runs inside the request, so a

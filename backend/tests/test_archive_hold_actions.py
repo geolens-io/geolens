@@ -1314,7 +1314,7 @@ async def test_an_owed_archive_whose_upload_is_missing_stays_owed_until_it_is_ba
     staging,
     monkeypatch,
 ) -> None:
-    """A missing upload is never taken for a lost one: the archive is made once it is back."""
+    """A missing upload has a day to come back, however many attempts that takes; the archive is made once it does."""
     job_id, dataset_id, record_id, upload = await _owed_after_a_failed_retry(
         client, admin_auth_header, test_db_session, staging, raster_storage, monkeypatch
     )
