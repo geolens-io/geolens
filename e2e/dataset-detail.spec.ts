@@ -149,8 +149,9 @@ test.describe('Dataset Detail', () => {
         approximate_total: 50,
       },
     }));
-    await openAdminCountriesDataset(page);
-    await page.getByRole('tab', { name: 'Data', exact: true }).click();
+    // Loading on the tab avoids a tab click, whose navigation can scroll the
+    // page to the top at any later moment.
+    await page.goto(`/datasets/${datasetId}#data`);
 
     const region = page.getByRole('region', { name: 'Feature attributes' });
     const site = region.getByRole('button', { name: /^site\b/ });
@@ -166,7 +167,6 @@ test.describe('Dataset Detail', () => {
       return {
         clipped: button.getBoundingClientRect().left < left,
         tableTop: scroller.scrollTop,
-        pageTop: window.scrollY,
       };
     });
     expect(start.clipped).toBe(true);
@@ -177,12 +177,13 @@ test.describe('Dataset Detail', () => {
     await expect(site).toBeInViewport({ ratio: 1 });
     expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
 
-    // A button that is not clipped must not move the rows either.
+    // A button that is not clipped must not move the rows or the page.
+    const pageTop = await page.evaluate(() => window.scrollY);
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(site).toBeFocused();
     expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
-    expect(await page.evaluate(() => window.scrollY)).toBe(start.pageTop);
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageTop);
   });
 
   test('IMPORT-04: M001 audit replay — reupload affordance is reachable via accessible name', async ({
