@@ -511,7 +511,8 @@
     "moreColumns_other": "还有 {{count}} 列",
     "noSampleData": "无可用示例数据",
     "geometryDetected": "检测到几何列",
-    "nonSpatial": "非空间表"
+    "nonSpatial": "非空间表",
+    "attachmentsOmitted": "此地理数据库包含附件表。GeoLens 不会导入附件，请保留原始文件。"
   },
   "metadata": {
     "title": "导入设置",

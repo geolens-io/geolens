@@ -694,8 +694,8 @@ restart and what to do when an upgrade fails partway.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
 - Importing a file geodatabase now says when its attachment tables were left
-  out, as `attachments_omitted` in the file preview: true, false, or null when
-  GeoLens couldn't check. `geolens arcgis migrate --cutover` counts them, and
+  out, on the import page and as `attachments_omitted` in the file preview:
+  true, false, or null when GeoLens couldn't check. `geolens arcgis migrate --cutover` counts them, and
   asks for `--accept-attachment-loss`. A geodatabase migrated by an earlier CLI
   didn't record this, so cutover asks for it too.
 - The note `geolens arcgis migrate` writes for an ArcGIS Dashboard now lists the

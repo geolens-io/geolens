@@ -511,7 +511,8 @@
     "moreColumns_other": "+{{count}} more columns",
     "noSampleData": "No sample data available",
     "geometryDetected": "Geometry columns detected",
-    "nonSpatial": "Non-spatial table"
+    "nonSpatial": "Non-spatial table",
+    "attachmentsOmitted": "This geodatabase has attachment tables. GeoLens doesn't import attachments, so keep the original file."
   },
   "metadata": {
     "title": "Import Settings",

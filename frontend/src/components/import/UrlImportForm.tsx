@@ -502,6 +502,9 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
             </Select>
           </div>
         )}
+        {fp?.attachments_omitted && (
+          <p className="text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
+        )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <ImportMetadataForm
           defaultName={previewData.source_filename ?? fp?.layer_name ?? ''}
