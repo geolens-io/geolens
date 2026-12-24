@@ -162,14 +162,26 @@ function isGeoLensVectorTileUrl(url: string, publicApiBaseUrl: string | null | u
   return !!publicApiBaseUrl && url.startsWith(`${stripTrailingSlashes(publicApiBaseUrl)}/`);
 }
 
+/**
+ * This instance's address as a desktop GIS client needs it: unchanged when
+ * anyone may read the dataset, else with the API key placeholder to fill in.
+ */
+export function urlForClients(
+  url: string,
+  visibility: DatasetResponse['visibility'],
+  recordStatus: DatasetResponse['record_status'] = 'published',
+): string {
+  if (visibility === 'public' && recordStatus === 'published') return url;
+  return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
+}
+
 /** A non-public dataset's own tile template with the API key placeholder desktop GIS clients fill in. */
 export function vectorTileUrlForClients(
   url: string,
   visibility: DatasetResponse['visibility'],
   publicApiBaseUrl: string | null | undefined,
 ): string {
-  if (visibility === 'public' || !isGeoLensVectorTileUrl(url, publicApiBaseUrl)) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}api_key={your_key}`;
+  return isGeoLensVectorTileUrl(url, publicApiBaseUrl) ? urlForClients(url, visibility) : url;
 }
 
 export interface DatasetAccessEndpoints {

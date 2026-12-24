@@ -11,6 +11,9 @@ vi.mock('@/api/datasets', async (importOriginal) => ({
   downloadCog: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockUseDataset = vi.hoisted(() => vi.fn(() => ({ data: undefined as unknown })));
+vi.mock('@/components/dataset/hooks/use-dataset', () => ({ useDataset: mockUseDataset }));
+
 const permissions = vi.hoisted(() => ({ editMetadata: false }));
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: (capability: string) => capability === 'edit_metadata' && permissions.editMetadata }),
@@ -133,6 +136,31 @@ it('passes on the message of a blocked download tab', async () => {
   await userEvent.setup().click(screen.getByRole('button', { name: 'Download COG' }));
 
   expect(toast.error).toHaveBeenCalledWith('Tab blocked');
+});
+
+it.each([
+  ['public', 'published', ''],
+  ['private', 'published', '?api_key={your_key}'],
+  ['public', 'draft', '?api_key={your_key}'],
+])('copies the raster addresses of a %s %s dataset with the right key part', async (visibility, record_status, query) => {
+  mockUseDataset.mockReturnValue({ data: { visibility, record_status } });
+  mockUseJobStatus.mockReturnValue({
+    data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null }),
+    isLoading: false,
+  });
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+  render(<JobProgress jobId="job-1" onReset={vi.fn()} isRasterEntry />);
+
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await user.click(await screen.findByRole('menuitem', { name: /COG/ }));
+  await user.click(screen.getByRole('button', { name: 'Connect' }));
+  await user.click(await screen.findByRole('menuitem', { name: /XYZ/ }));
+
+  expect(writeText.mock.calls).toEqual([
+    [`${window.location.origin}/api/datasets/ds-1/download/cog${query}`],
+    [`${window.location.origin}/raster-tiles/ds-1/tiles/{z}/{x}/{y}.png${query}`],
+  ]);
 });
 
 describe('JobProgress source label', () => {

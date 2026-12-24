@@ -444,6 +444,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
                 recordId={dataset.record_id}
                 canEdit={canEdit}
                 visibility={dataset.visibility}
+                recordStatus={dataset.record_status}
                 datasetTitle={dataset.title}
                 cogDatasetId={dataset.record_type === 'raster_dataset' && dataset.raster?.connect ? dataset.id : undefined}
               />

@@ -207,6 +207,40 @@ describe('AccessTab', () => {
     expect(codeBlock).not.toHaveTextContent('public_parks');
   });
 
+  it('copies the COG row of a public draft raster with a key', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          {
+            id: 'dist-cog', record_id: 'rec-1', distribution_type: 'download', format: 'geotiff',
+            url: 'rasters/ds-1/sha/source.cog.tif', title: 'GeoTIFF', description: null,
+            protocol: null, media_type: null, is_primary: true, auto_generated: true,
+          },
+        ],
+        total: 1,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(
+      <AccessTab
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          record_status: 'draft',
+          visibility: 'public',
+          raster: { connect: { download_url: '/datasets/ds-1/download/cog' } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Copy .*GeoTIFF.* URL$/ }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(
+      'https://catalog.example.com/api/datasets/ds-1/download/cog?api_key={your_key}',
+    ));
+  });
+
   it('hides the API snippet for raster datasets that do not expose OGC features', () => {
     mockUseDistributions.mockReturnValue({
       data: { distributions: [], total: 0 },

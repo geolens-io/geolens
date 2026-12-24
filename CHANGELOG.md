@@ -708,6 +708,8 @@ restart and what to do when an upgrade fails partway.
   readable in dark mode when the page sets no colors of its own.
 - A raster dataset's Access tab lists its GeoTIFF with a download link that
   works. It used to show the file's storage key, which no address serves.
+- A copied COG address, and the import result's XYZ tile address, include
+  `?api_key={your_key}` unless the dataset is public and published.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground

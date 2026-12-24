@@ -26,6 +26,8 @@ import {
 import { ApiError } from '@/api/client';
 import { getCogDownloadUrl } from '@/api/datasets';
 import { useCogDownload } from '@/hooks/cog-download';
+import { useDataset } from '@/components/dataset/hooks/use-dataset';
+import { urlForClients } from '@/lib/dataset-access';
 import { IngestWarningsBanner } from './IngestWarningsBanner';
 import { usePermissions } from '@/hooks/use-permissions';
 
@@ -37,6 +39,13 @@ interface JobProgressProps {
 
 function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
   const { t } = useTranslation('import');
+  // Who may read the dataset decides whether a copied address needs a key.
+  const { data: dataset } = useDataset(datasetId);
+  const copy = (url: string, copied: string) => {
+    if (!dataset) return;
+    navigator.clipboard.writeText(urlForClients(url, dataset.visibility, dataset.record_status));
+    toast.success(copied);
+  };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -47,23 +56,15 @@ function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem
-          onClick={() => {
-            navigator.clipboard.writeText(
-              `${window.location.origin}${getCogDownloadUrl(datasetId)}`,
-            );
-            toast.success(t('jobProgress.copiedCogUrl'));
-          }}
+          disabled={!dataset}
+          onClick={() => copy(`${window.location.origin}${getCogDownloadUrl(datasetId)}`, t('jobProgress.copiedCogUrl'))}
         >
           <Copy className="me-2 size-3.5" />
           {t('jobProgress.copyCogUrl')}
         </DropdownMenuItem>
         <DropdownMenuItem
-          onClick={() => {
-            navigator.clipboard.writeText(
-              `${window.location.origin}/raster-tiles/${datasetId}/tiles/{z}/{x}/{y}.png`,
-            );
-            toast.success(t('jobProgress.copiedXyzUrl'));
-          }}
+          disabled={!dataset}
+          onClick={() => copy(`${window.location.origin}/raster-tiles/${datasetId}/tiles/{z}/{x}/{y}.png`, t('jobProgress.copiedXyzUrl'))}
         >
           <Copy className="me-2 size-3.5" />
           {t('jobProgress.copyXyzUrl')}

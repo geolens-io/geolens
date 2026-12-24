@@ -154,6 +154,30 @@ describe('ConnectDropdown', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe(expected);
   });
 
+  it.each([
+    ['public', 'published', '/api/x/cog', '/api/x/cog'],
+    ['private', 'published', '/api/x/cog', '/api/x/cog?api_key={your_key}'],
+    ['public', 'draft', '/api/x/cog', '/api/x/cog?api_key={your_key}'],
+    ['private', 'published', '/api/x/cog?v=2', '/api/x/cog?v=2&api_key={your_key}'],
+  ] as const)('copies the COG address of a %s %s raster at %s', async (visibility, record_status, download_url, expected) => {
+    const user = userEvent.setup();
+    render(
+      <ConnectDropdown
+        dataset={makeDataset({
+          record_type: 'raster_dataset',
+          visibility,
+          record_status,
+          raster: { connect: { download_url } } as DatasetResponse['raster'],
+        })}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /connect/i }));
+    await user.click(screen.getByText(/Copy COG/));
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(`${window.location.origin}${expected}`);
+  });
+
   it('keeps copy shortcuts and opens the available QGIS, Python, and curl instructions', async () => {
     const user = userEvent.setup();
     const onShowInstructions = vi.fn();
