@@ -653,6 +653,9 @@ restart and what to do when an upgrade fails partway.
 - Checking an ArcGIS source reads any error the service returns as
   "Inaccessible". A removed service answers HTTP 200 with the error inside, and
   the check called that healthy.
+- A rerun of `geolens arcgis migrate` uploads a web map's missing thumbnail
+  only while the GeoLens map is as the command last left it. Otherwise it
+  uploads nothing, and a note on the item says why.
 - In `multi_tenant` mode, streamed reads use the tenant role for every
   batch. Refreshes can compare incoming rows with live data and skip a
   new version when the data is unchanged.
