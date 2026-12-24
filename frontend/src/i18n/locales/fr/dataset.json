@@ -758,7 +758,7 @@
     "applyDraft": "Appliquer le brouillon",
     "discardDraft": "Abandonner le brouillon",
     "clickToEdit": "Cliquez pour modifier",
-    "editingDisabled": "La modification des attributs est désactivée pour ce déploiement.",
+    "columnEditingDisabled": "L’ajout et la suppression de colonnes sont désactivés pour ce déploiement. Vous pouvez toujours modifier les titres, les descriptions et les unités.",
     "displayAs": "Afficher {{field}} en tant que",
     "displayNumber": "Nombre",
     "timestampSeconds": "Horodatage (secondes)",

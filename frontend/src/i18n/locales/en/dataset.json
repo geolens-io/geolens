@@ -720,7 +720,7 @@
     "applyDraft": "Apply draft",
     "discardDraft": "Discard draft",
     "clickToEdit": "Click to edit",
-    "editingDisabled": "Attribute editing is disabled for this deployment.",
+    "columnEditingDisabled": "Adding and removing columns is turned off for this deployment. You can still edit titles, descriptions and units.",
     "displayAs": "Display {{field}} as",
     "displayNumber": "Number",
     "timestampSeconds": "Timestamp (seconds)",

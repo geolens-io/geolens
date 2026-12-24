@@ -375,6 +375,9 @@ restart and what to do when an upgrade fails partway.
 - On the Structure tab, tabbing through a field description without changing
   it no longer overwrites someone else’s edit. If a save fails, you can retry
   without retyping your changes.
+- Field titles, descriptions and units on the Structure tab stay editable when an
+  administrator turns off dataset editing. That setting now hides only the
+  controls that add or remove columns there, as the server already allowed.
 - The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
   or password, or whose port isn't a number from 0 to 65535, without repeating
   the address. Before, it sent the username and password as Basic auth,

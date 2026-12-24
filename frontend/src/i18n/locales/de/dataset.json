@@ -758,7 +758,7 @@
     "applyDraft": "Entwurf übernehmen",
     "discardDraft": "Entwurf verwerfen",
     "clickToEdit": "Zum Bearbeiten klicken",
-    "editingDisabled": "Die Attributbearbeitung ist für diese Installation deaktiviert.",
+    "columnEditingDisabled": "Das Hinzufügen und Entfernen von Spalten ist für diese Installation deaktiviert. Titel, Beschreibungen und Einheiten können weiterhin bearbeitet werden.",
     "displayAs": "{{field}} anzeigen als",
     "displayNumber": "Zahl",
     "timestampSeconds": "Zeitstempel (Sekunden)",

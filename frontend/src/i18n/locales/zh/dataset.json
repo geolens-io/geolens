@@ -720,7 +720,7 @@
     "applyDraft": "应用草稿",
     "discardDraft": "放弃草稿",
     "clickToEdit": "点击编辑",
-    "editingDisabled": "此部署已禁用属性编辑。",
+    "columnEditingDisabled": "此部署已禁用添加和删除列。您仍可编辑标题、描述和单位。",
     "displayAs": "将 {{field}} 显示为",
     "displayNumber": "数字",
     "timestampSeconds": "时间戳（秒）",

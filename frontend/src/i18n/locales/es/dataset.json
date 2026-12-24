@@ -758,7 +758,7 @@
     "applyDraft": "Aplicar borrador",
     "discardDraft": "Descartar borrador",
     "clickToEdit": "Haga clic para editar",
-    "editingDisabled": "La edición de atributos está deshabilitada en esta instalación.",
+    "columnEditingDisabled": "Agregar y eliminar columnas está deshabilitado en esta instalación. Aún puede editar títulos, descripciones y unidades.",
     "displayAs": "Mostrar {{field}} como",
     "displayNumber": "Número",
     "timestampSeconds": "Marca de tiempo (segundos)",

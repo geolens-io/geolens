@@ -11,18 +11,17 @@ import type { DatasetEditCapability } from '@/components/dataset/hooks/use-datas
 
 interface StructureTabProps {
   datasetId: string;
+  /** Field titles, descriptions and units: catalog metadata, which the deployment setting leaves open. */
   canEdit: boolean;
+  /** Adding and removing columns, which enable_dataset_editing=false turns off. */
+  canEditColumns: boolean;
   active?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   columnInfo?: { name: string; type: string }[] | null;
   capability: DatasetEditCapability;
-  /** True when the user owns/admins this dataset but attribute editing is
-   *  disabled by deployment config (enable_dataset_editing=false) — so we can
-   *  explain the absence of edit controls instead of showing nothing. */
-  gatedByDeployment?: boolean;
 }
 
-export function StructureTab({ datasetId, canEdit, active = true, onDirtyChange, columnInfo, capability, gatedByDeployment }: StructureTabProps) {
+export function StructureTab({ datasetId, canEdit, canEditColumns, active = true, onDirtyChange, columnInfo, capability }: StructureTabProps) {
   const { t } = useTranslation('dataset');
   const [schemaOpen, setSchemaOpen] = useState(false);
   // A kept tab stays mounted while hidden, but its dialog is portaled and would still show.
@@ -34,7 +33,7 @@ export function StructureTab({ datasetId, canEdit, active = true, onDirtyChange,
       <Card data-field-anchor="attribute_metadata">
         <CardHeader>
           <CardTitle level={2} className="text-base">{t('attributeMetadata.title')}</CardTitle>
-          {canEdit && columnInfo && capability.editable && (
+          {canEditColumns && columnInfo && capability.editable && (
             <CardAction>
               <Button
                 variant="outline"
@@ -49,12 +48,10 @@ export function StructureTab({ datasetId, canEdit, active = true, onDirtyChange,
         </CardHeader>
         <CardContent className="space-y-3">
           {canEdit && <SectionCapabilityHint capability={capability} />}
-          {!canEdit && gatedByDeployment && (
+          {canEdit && !canEditColumns && (
             <RoleCapabilityHint
               reason="read_only_field"
-              helper={t('attributeMetadata.editingDisabled', {
-                defaultValue: 'Attribute editing is disabled for this deployment.',
-              })}
+              helper={t('attributeMetadata.columnEditingDisabled')}
             />
           )}
           <AttributeMetadataTable
@@ -67,7 +64,7 @@ export function StructureTab({ datasetId, canEdit, active = true, onDirtyChange,
       </Card>
 
       {/* Schema Editor Dialog */}
-      {canEdit && columnInfo && capability.editable && (
+      {canEditColumns && columnInfo && capability.editable && (
         <SchemaEditor
           datasetId={datasetId}
           columns={columnInfo}
