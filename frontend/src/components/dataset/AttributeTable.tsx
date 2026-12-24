@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useId, type ReactNode } from 'react';
+import { useState, useMemo, useReducer, useRef, useEffect, useLayoutEffect, useCallback, useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hashKey, useQueryClient } from '@tanstack/react-query';
 import type { DatasetRowsResponse } from '@/types/api';
@@ -489,6 +489,15 @@ export function AttributeTable({
     ? undefined
     : queryClient.getQueryCache().find<DatasetRowsResponse>({ queryKey: rowsKey(nextCursor) });
   const nextPageEmpty = nextPage?.state.data?.rows.length === 0 && !nextPage.isStaleByTime(ROWS_STALE_MS);
+  // Nothing observes that cached reply, so its expiry needs its own render.
+  const [, renderAgain] = useReducer((n: number) => n + 1, 0);
+  const emptyUntil = nextPageEmpty ? nextPage.state.dataUpdatedAt + ROWS_STALE_MS : null;
+  useEffect(() => {
+    if (emptyUntil === null) return;
+    // Timers can fire a millisecond early.
+    const timer = setTimeout(renderAgain, emptyUntil - Date.now() + 1);
+    return () => clearTimeout(timer);
+  }, [emptyUntil]);
 
   // A selection belongs to one page of one query against one table, since a
   // replacement table reuses gids. Like paging above, it is reset during

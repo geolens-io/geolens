@@ -85,9 +85,11 @@ describe('AttributeTable page emptied by someone else', () => {
   });
 
   describe('when the last page is full', () => {
-    async function reachTheEnd() {
+    afterEach(() => vi.useRealTimers());
+
+    async function reachTheEnd(options?: Parameters<typeof userEvent.setup>[0]) {
       rowCount = 50;
-      const user = userEvent.setup();
+      const user = userEvent.setup(options);
       const view = render(<Table />);
       await screen.findByText('Showing 1-50 of 50 rows');
       await user.click(next());
@@ -117,14 +119,14 @@ describe('AttributeTable page emptied by someone else', () => {
     });
 
     it('offers the next page again after a minute, for rows other people add', async () => {
-      const { rerender } = await reachTheEnd();
-      const later = Date.now() + 61_000;
-      const now = vi.spyOn(Date, 'now').mockReturnValue(later);
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await reachTheEnd({ advanceTimers: vi.advanceTimersByTime });
 
-      rerender(<Table />);
+      act(() => { vi.advanceTimersByTime(50_000); });
+      expect(next()).toBeDisabled();
+      act(() => { vi.advanceTimersByTime(11_000); });
 
       expect(next()).toBeEnabled();
-      now.mockRestore();
     });
   });
 
