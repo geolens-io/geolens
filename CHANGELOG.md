@@ -566,10 +566,6 @@ restart and what to do when an upgrade fails partway.
 - Catalog search announces empty suggestions and keeps keyboard focus in the
   search box while you browse matches. Layer and basemap drag handles now have
   a 24 by 24 pixel target.
-- When archiving an uploaded file failed and the staged upload has since been
-  missing for a day, Admin > Jobs now shows the import for review, so an
-  administrator can release it. GeoLens used to retry it every four hours
-  forever and refuse the release.
 - Dragging a basemap, layer or group by its handle works on touchscreens. You
   can still swipe over the row to scroll.
 - The `email_not_verified` sign-in error now asks you to verify your email with
