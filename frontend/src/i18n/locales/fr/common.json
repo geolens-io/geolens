@@ -467,7 +467,9 @@
     "passwordChangeThrottled": "Trop de mots de passe actuels erronés pour ce compte. Patientez un moment, puis réessayez.",
     "currentPasswordIncorrect": "Le mot de passe actuel est incorrect.",
     "passwordUnchanged": "Choisissez un nouveau mot de passe différent de l'actuel.",
-    "epochUnitsNeedTemporalInteger": "Les unités d'horodatage ne s'appliquent qu'aux colonnes entières ayant le rôle temporel."
+    "epochUnitsNeedTemporalInteger": "Les unités d'horodatage ne s'appliquent qu'aux colonnes entières ayant le rôle temporel.",
+    "timePeriodReversed": "La période ne peut pas se terminer avant d'avoir commencé. Modifiez d'abord l'autre date.",
+    "columnNotFound": "Cette colonne n'existe plus dans le jeu de données. Rechargez la page pour voir les colonnes actuelles."
   },
   "settings": {
     "apiKeys": {

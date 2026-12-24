@@ -345,6 +345,8 @@ restart and what to do when an upgrade fails partway.
 - License can be edited on a dataset's Metadata tab, and the "License is
   required" check links to it. Before, only the API could set it, so that check
   could block publishing.
+- Revoking several embed tokens at once from the admin page no longer answers 500
+  when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds
@@ -479,6 +481,10 @@ restart and what to do when an upgrade fails partway.
   100, and says "Showing 500 of 612" when there are more.
 - Before you delete a column, the Structure tab now counts saved maps that
   use the column in a popup title, label or icon template.
+- Changing a column's type also refreshes its sample values.
+- Asking for the values of a column that doesn't exist answers 404, not 503.
+- Adding or renaming a column to a name PostgreSQL keeps for itself, such as
+  `xmin` or `ctid`, answers 422 with the reason, as the other reserved names do.
 - The Structure tab asks you to review a column again if another edit in
   GeoLens changed the data or replaced the column while you were deciding
   whether to delete it. The column references API returns `column_version`.
@@ -486,6 +492,10 @@ restart and what to do when an upgrade fails partway.
   (`column_changed`) when the preview is stale. The parameter is optional.
 - Adding a column named `id`, `fid`, `ogc_fid` or after a PostgreSQL system
   column, such as `xmin`, now says that the name is reserved before it is sent.
+- A dataset's time period can't be saved ending before it starts. The API
+  answers 422 and says which dates to change, where it used to answer 500.
+- A translation can't be stored in the language that another save has just made
+  the record's main language.
 - Collection and metadata edits can refresh the catalog cache with one
   database connection.
 - Restoring a database with `scripts/restore.sh` isolates its cached tiles and

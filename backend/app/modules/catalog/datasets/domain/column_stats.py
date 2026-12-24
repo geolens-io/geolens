@@ -66,6 +66,10 @@ def _distinct_operand(quoted: str, udt_name: str) -> str:
     return f"{quoted}::text" if udt_name in _UNSORTABLE_TYPES else quoted
 
 
+class ColumnNotFoundError(ValueError):
+    """The dataset's table exists and has no column under the name asked for."""
+
+
 def is_aggregate_number_type(data_type: str) -> bool:
     """Whether the aggregate endpoint sums, averages and bins a column of
     this information_schema type."""
@@ -147,7 +151,8 @@ async def get_distinct_values(
     that MapLibre match expressions do strict-type comparisons correctly.
     Text values remain strings. ``numeric`` values are floats unless a float
     can't carry them. Every other type is returned as text; a ``timestamptz``
-    uses the UTC form vector tiles carry.
+    uses the UTC form vector tiles carry. Raises ``ColumnNotFoundError`` for a
+    column the table doesn't have.
     """
     _validate_identifier(table_name, "table name")
     _validate_identifier(column_name, "column name")
@@ -162,6 +167,9 @@ async def get_distinct_values(
     column_types = await relation_column_types(
         session, _current_data_schema(), table_name
     )
+    # A missing table has no columns either, and the query reports that itself.
+    if column_types and column_name not in column_types:
+        raise ColumnNotFoundError(f"Column not found: {column_name!r}")
     expr = value_expr(col_q, column_types.get(column_name, ("", ""))[0])
 
     sql = text(

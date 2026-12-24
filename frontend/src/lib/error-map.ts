@@ -63,6 +63,9 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.valueLabelsTooLarge',
   'Timestamp units apply only to integer columns with the temporal role.':
     'errors.epochUnitsNeedTemporalInteger',
+  "The time period can't end before it starts. Change the other date first, or send both dates together.":
+    'errors.timePeriodReversed',
+  'Column not found': 'errors.columnNotFound',
   'Access denied': 'errors.accessDenied',
   'Could not validate credentials': 'errors.couldNotValidateCredentials',
   'Inactive user': 'errors.inactiveUser',

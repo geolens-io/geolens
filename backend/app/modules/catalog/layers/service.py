@@ -25,7 +25,10 @@ from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetRelationship,
 )
-from app.modules.catalog.datasets.domain.service import create_dataset
+from app.modules.catalog.datasets.domain.service import (
+    create_dataset,
+    sample_example_values,
+)
 from app.modules.catalog.layers.schemas import (
     ALLOWED_COLUMN_TYPES,
     ALLOWED_GEOMETRY_TYPES,
@@ -56,7 +59,7 @@ async def _keep_source_names(
     so a concurrent column edit's names are not overwritten from a stale copy.
     Refreshes the live version's snapshot if its row has already been recorded.
     """
-    await session.refresh(dataset, ["column_info", "current_version"])
+    await session.refresh(dataset, ["column_info", "current_version", "sample_values"])
     source_names = {
         (renamed or {}).get(c["name"], c["name"]): c.get("source_name")
         for c in dataset.column_info or []
@@ -606,10 +609,17 @@ async def alter_column_type(
     # catalog row, and the lock must follow the ALTER since the reupload swap
     # takes its data-table ACCESS EXCLUSIVE before its catalog rows.
     quality_detail = await _compute_quality_detail(session, dataset, column_info)
+    new_col = next((c for c in column_info if c["name"] == column_name), None)
+    samples = await sample_example_values(
+        session, dataset.table_name, column_name, (new_col or {}).get("type")
+    )
     await lock_catalog_rows_for_write(session, dataset)
     column_info = await _keep_source_names(session, dataset, column_info)
     dataset.column_info = column_info
     dataset.quality_detail = quality_detail
+    if dataset.sample_values is not None:
+        kept = {k: v for k, v in dataset.sample_values.items() if k != column_name}
+        dataset.sample_values = {**kept, column_name: samples} if samples else kept
 
     # Refresh AttributeMetadata.data_type so quality metrics + UI labels match.
     result = await session.execute(
@@ -621,7 +631,7 @@ async def alter_column_type(
     )
     am = result.scalar_one_or_none()
     if am:
-        new_col = next((c for c in column_info if c["name"] == column_name), None)
+        am.example_values = samples
         if new_col:
             am.data_type = new_col.get("type", am.data_type)
             if "domain_type" not in (am.user_modified_fields or []):

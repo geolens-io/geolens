@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.platform.column_names import RESERVED_NEW_COLUMN_NAMES
+
 ALLOWED_GEOMETRY_TYPES = {
     "Point",
     "MultiPoint",
@@ -26,7 +28,7 @@ ALLOWED_COLUMN_TYPES = {
 
 COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
-RESERVED_COLUMNS = {"gid", "geom", "geom_4326", "id", "fid", "ogc_fid"}
+RESERVED_COLUMNS = RESERVED_NEW_COLUMN_NAMES
 
 
 class ColumnDef(BaseModel):

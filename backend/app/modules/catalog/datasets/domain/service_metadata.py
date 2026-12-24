@@ -40,6 +40,8 @@ from app.modules.catalog.write_recheck import (
 from app.platform.catalog_locks import bump_publication_version_on
 from app.platform.extensions import get_catalog_port, get_workflow_extension
 from app.platform.extensions.protocols import WorkflowTransitionContext
+from app.platform.sql_text import quote_ident_for_text
+from app.platform.timestamptz_text import utc_timestamptz_text
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -427,6 +429,30 @@ async def defer_metadata_embedding(
         )
 
 
+# The frontend's error map matches this sentence.
+TIME_PERIOD_REVERSED = (
+    "The time period can't end before it starts. Change the other date first, "
+    "or send both dates together."
+)
+
+
+def _refuse_reversed_time_period(record: Any, meta: Any) -> None:
+    """Raise ValueError when the time period to store would end before it starts.
+
+    A body can name one end alone, so the other is the stored one: call with
+    ``record`` as committed, holding its row.
+    """
+    if not meta.model_fields_set & {"data_vintage_start", "data_vintage_end"}:
+        return
+    sent = meta.model_dump(
+        include={"data_vintage_start", "data_vintage_end"}, exclude_unset=True
+    )
+    start = sent.get("data_vintage_start", record.temporal_start)
+    end = sent.get("data_vintage_end", record.temporal_end)
+    if start is not None and end is not None and end < start:
+        raise ValueError(TIME_PERIOD_REVERSED)
+
+
 async def update_user_metadata(
     session: AsyncSession,
     dataset_id: uuid.UUID,
@@ -479,6 +505,8 @@ async def update_user_metadata(
             "visibility",
             "record_status",
             "created_by",
+            "temporal_start",
+            "temporal_end",
             *(a for f, a in _RECORD_FIELD_MAP.items() if f in named),
         ],
     )
@@ -493,6 +521,7 @@ async def update_user_metadata(
         # now that the rows are held.
         await recheck_after_locks(session)
 
+    _refuse_reversed_time_period(record, meta)
     if "language" in meta.model_fields_set:
         effective_language = meta.language or "en"
         collision = await session.scalar(
@@ -711,12 +740,17 @@ async def sample_example_values(
         return None
     try:
         table_ref = get_catalog_port().quote_table(table_name)
+        column = quote_ident_for_text(col_name)
+        value = f"{column}::text"
+        if data_type.lower() == "timestamp with time zone":
+            value = utc_timestamptz_text(column)
         async with session.begin_nested():
             result = await session.execute(
                 text(
-                    f"SELECT DISTINCT {col_name}::text AS val "
-                    f"FROM (SELECT {col_name} FROM {table_ref} "
-                    f"WHERE {col_name} IS NOT NULL LIMIT 1000) sub LIMIT 10"
+                    # codeql[py/sql-injection] both names match SAFE_TABLE_NAME_RE; the column is quoted by quote_ident_for_text, the table by quote_table
+                    f"SELECT DISTINCT {value} AS val "
+                    f"FROM (SELECT {column} FROM {table_ref} "
+                    f"WHERE {column} IS NOT NULL LIMIT 1000) sub LIMIT 10"
                 )
             )
             values = [row[0] for row in result.all() if row[0] is not None]

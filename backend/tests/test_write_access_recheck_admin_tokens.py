@@ -9,6 +9,7 @@ Requirements: the docker database must be running with migrations applied.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -18,10 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.db as db_module
 from app.modules.admin.service import AdminService
-from app.modules.catalog.maps.models import MapShareToken
+from app.modules.catalog.maps.models import Map, MapShareToken
 from app.modules.embed_tokens import admin_router
 from app.modules.embed_tokens.models import EmbedToken
+from app.platform.write_fence import system_write
 from tests.factories import create_user
+from tests.test_map_share_waits_on_dataset_change import _until_blocked
 from tests.test_write_access_recheck_map_sharing import (
     _active_embed_hashes,
     _denied_in_cache,
@@ -173,3 +176,63 @@ async def test_the_admin_bulk_embed_revocation_rechecks_the_admin(
             .where(EmbedToken.id == token_id, EmbedToken.is_active.is_(True))
         )
     assert active == (0 if change is None else 1)
+
+
+async def test_a_bulk_revocation_of_tokens_replaced_while_it_waited_counts_none(
+    client: AsyncClient, shared_map: tuple, revoking_admin: tuple
+) -> None:
+    map_id, token_id, _ = shared_map
+    headers, _ = revoking_admin
+    async with db_module.async_session() as holder:
+        await holder.execute(
+            select(Map.id).where(Map.id == map_id).with_for_update(key_share=True)
+        )
+        old = await holder.get(EmbedToken, token_id)
+        replacement = EmbedToken(
+            map_id=map_id,
+            token_hash=uuid.uuid4().hex,
+            token_hint="et_...replaced",
+            scoped_dataset_ids=old.scoped_dataset_ids,
+            expires_at=old.expires_at,
+            created_by=old.created_by,
+        )
+        with system_write(holder, "a test's stand-in for a rotation"):
+            old.is_active = False
+            holder.add(replacement)
+            await holder.flush()
+        revoking = asyncio.create_task(
+            client.post(
+                "/admin/embed-tokens/bulk-revoke/",
+                json={"token_ids": [str(token_id)]},
+                headers=headers,
+            )
+        )
+        try:
+            await _until_blocked(holder, revoking)
+        finally:
+            with system_write(holder, "a test's stand-in for a rotation"):
+                await holder.commit()
+        resp = await revoking
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["revoked_count"] == 0
+    async with db_module.async_session() as session:
+        active = await _active_embed_hashes(session, map_id)
+    assert active == [replacement.token_hash]
+
+
+async def test_a_bulk_revocation_of_revoked_tokens_counts_none(
+    client: AsyncClient, shared_map: tuple, revoking_admin: tuple
+) -> None:
+    _, token_id, _ = shared_map
+    headers, _ = revoking_admin
+    counts = []
+    for _ in range(2):
+        resp = await client.post(
+            "/admin/embed-tokens/bulk-revoke/",
+            json={"token_ids": [str(token_id)]},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        counts.append(resp.json()["revoked_count"])
+    assert counts == [1, 0]

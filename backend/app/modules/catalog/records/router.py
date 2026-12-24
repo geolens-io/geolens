@@ -287,6 +287,8 @@ async def upsert_translation_endpoint(
     record = await _check_record_ownership(db, record_id, user)
     normalized_language = normalize_language_tag(language)
     await _touch_record(db, record, user)
+    # Loaded before the lock wait, where another save can change it.
+    await db.refresh(record, ["language"])
     try:
         translation = await upsert_translation(
             db,

@@ -467,7 +467,9 @@
     "passwordChangeThrottled": "Zu viele falsche aktuelle Passwörter für dieses Konto. Warten Sie eine Weile und versuchen Sie es dann erneut.",
     "currentPasswordIncorrect": "Das aktuelle Passwort ist falsch.",
     "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet.",
-    "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der Rolle „zeitlich“."
+    "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der Rolle „zeitlich“.",
+    "timePeriodReversed": "Der Zeitraum kann nicht enden, bevor er beginnt. Ändern Sie zuerst das andere Datum.",
+    "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen."
   },
   "settings": {
     "apiKeys": {
