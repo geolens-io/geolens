@@ -67,6 +67,16 @@ describe('ChangeHistory', () => {
     ).toBeInTheDocument();
   });
 
+  it('says retention was paused because the replacement data has expired rows', () => {
+    renderEdit({
+      retention: null,
+      retention_cleared: { column: 'seen_at', days: 30, reason: 'retention_replacement_expired' },
+    });
+    expect(
+      screen.getByText('Retention paused: the replacement data has rows older than the retention window'),
+    ).toBeInTheDocument();
+  });
+
   it('names the column for an unknown retention reason', () => {
     renderEdit({ retention: null, retention_cleared: { column: 'seen_at', days: 30, reason: 'new_code' } });
     expect(

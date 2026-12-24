@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 import structlog
 from sqlalchemy import case, func, or_, select, text, update
@@ -57,6 +57,7 @@ from app.platform.retention_column import (
     TEMPORAL_TYPES,
     RetentionColumnIdentity,
     column_identity,
+    cutoff_for,
     paused_retention_values,
     retention_cleared_event,
     retention_identity_loss,
@@ -300,16 +301,6 @@ async def refuse_retention_column_change(
             code="retention_column_in_use",
             values={"column": stored},
         )
-
-
-def cutoff_for(now: datetime, days: int, type_name: str) -> datetime | date:
-    """The value a row's column must be older than to be deleted."""
-    instant = now.astimezone(timezone.utc) - timedelta(days=days)
-    if type_name == "date":
-        return instant.date()
-    if type_name == "timestamp without time zone":
-        return instant.replace(tzinfo=None)
-    return instant
 
 
 async def check_retention(

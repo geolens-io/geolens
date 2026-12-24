@@ -276,6 +276,7 @@
     "retentionClearedMissing": "Retention turned off: the column {{column}} is missing",
     "retentionClearedNotTemporal": "Retention turned off: the column {{column}} is no longer a date or timestamp",
     "retentionClearedOther": "Retention turned off: the column {{column}} can no longer be used",
+    "retentionPausedExpiredRows": "Retention paused: the replacement data has rows older than the retention window",
     "valuesLabel": "Changed values",
     "showFullValues": "Show full values",
     "valueChange": "{{field}} changed from {{old}} to {{new}}",

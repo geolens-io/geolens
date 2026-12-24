@@ -1149,6 +1149,7 @@ async def _write_reupload_catalog(
     origin_uri: str | None = None,
     field_labels: dict | None,
     job_id: uuid.UUID | None = None,
+    same_source: bool = False,
 ) -> tuple[Any, dict]:
     """Write what the installed table holds onto the catalog rows the caller holds.
 
@@ -1164,6 +1165,10 @@ async def _write_reupload_catalog(
 
     ``job_id`` names the job that records ``origin_link_loss`` when the swap
     moves a service dataset to a host its portal link no longer matches.
+
+    ``same_source`` marks a refresh of the dataset's own source, whose
+    retention rule keeps deleting what the source brings back. Any other
+    swap pauses a rule that would delete rows of the installed table.
 
     Returns the ``DatasetVersion`` this swap produced, flushed so the run row
     can link to its id, and the schema diff the projection computed under the
@@ -1192,6 +1197,7 @@ async def _write_reupload_catalog(
         measurement,
         field_labels=field_labels,
         outgoing_table=outgoing_table,
+        same_source=same_source,
     )
     await stamp_kept_versions(session, dataset, dataset.current_version)
 

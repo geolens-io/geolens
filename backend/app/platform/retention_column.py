@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -22,6 +23,7 @@ RETENTION_COLUMN_MISSING = "retention_column_missing"
 RETENTION_COLUMN_NOT_TEMPORAL = "retention_column_not_temporal"
 RETENTION_COLUMN_REPLACED = "retention_column_replaced"
 RETENTION_COLUMN_RETYPED = "retention_column_retyped"
+RETENTION_REPLACEMENT_EXPIRED = "retention_replacement_expired"
 
 # A domain resolves to its base type through every level; a feature table's
 # column info resolves one level and spells a domain over a domain USER-DEFINED.
@@ -71,6 +73,16 @@ def retention_column_loss(type_name: str | None) -> str | None:
     if type_name not in TEMPORAL_TYPES:
         return RETENTION_COLUMN_NOT_TEMPORAL
     return None
+
+
+def cutoff_for(now: datetime, days: int, type_name: str) -> datetime | date:
+    """The value a row's column must be older than to be deleted."""
+    instant = now.astimezone(timezone.utc) - timedelta(days=days)
+    if type_name == "date":
+        return instant.date()
+    if type_name == "timestamp without time zone":
+        return instant.replace(tzinfo=None)
+    return instant
 
 
 def retention_identity_loss(
@@ -124,7 +136,8 @@ def retention_cleared_event(
     """The ``metadata.edit`` audit event for retention turned off without a user.
 
     ``column`` and ``days`` are the setting that was cleared, ``reason`` one of
-    the codes :func:`retention_identity_loss` returns.
+    the codes :func:`retention_identity_loss` returns or
+    ``RETENTION_REPLACEMENT_EXPIRED``.
     """
     return AuditEvent(
         user_id=None,

@@ -137,7 +137,9 @@ export function ChangeHistory({ datasetId }: ChangeHistoryProps) {
               ? 'changeHistory.retentionClearedMissing'
               : reason === 'retention_column_not_temporal'
                 ? 'changeHistory.retentionClearedNotTemporal'
-                : 'changeHistory.retentionClearedOther';
+                : reason === 'retention_replacement_expired'
+                  ? 'changeHistory.retentionPausedExpiredRows'
+                  : 'changeHistory.retentionClearedOther';
           return t(key, { column });
         }
       }

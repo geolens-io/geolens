@@ -1430,7 +1430,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1281,
+    "backend/app/processing/ingest/tasks_common.py": 1287,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1440,7 +1440,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # task names that keep earlier workers off newer replacements, and the
     # refusal of a replacement over a registered table, and the source check that
     # follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2123,
+    "backend/app/processing/ingest/tasks_reupload.py": 2124,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
