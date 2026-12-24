@@ -19,11 +19,15 @@ export function AppLayout() {
   // React Router doesn't reset window scroll, so a list→detail click would
   // land the shorter page scrolled down. Reset on PUSH/REPLACE only; POP lets
   // the browser restore the list position. Keyed on pathname (not hash) so tab
-  // switches don't retrigger; the map route manages its own layout.
+  // switches don't retrigger, which is why the type is read from a ref: the
+  // first hash link after a load changes it from POP to PUSH on the same page.
+  // The map route manages its own layout.
+  const navTypeRef = useRef(navType);
+  navTypeRef.current = navType;
   useEffect(() => {
-    if (isMapRoute || navType === 'POP') return;
+    if (isMapRoute || navTypeRef.current === 'POP') return;
     window.scrollTo(0, 0);
-  }, [pathname, isMapRoute, navType]);
+  }, [pathname, isMapRoute]);
 
   // The clicked link unmounts with the old page and focus falls to <body>, so
   // a keyboard or screen reader user restarts from the top. Child effects run

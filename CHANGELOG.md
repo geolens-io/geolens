@@ -594,6 +594,8 @@ restart and what to do when an upgrade fails partway.
   a 24 by 24 pixel target.
 - Dragging a basemap, layer or group by its handle works on touchscreens. You
   can still swipe over the row to scroll.
+- The first in-page link you follow after loading a page, such as "Go to field"
+  on a dataset, scrolls to its target instead of jumping back to the top.
 - The `email_not_verified` sign-in error now asks you to verify your email with
   your provider. It no longer assumes you have a GeoLens account.
 - `/sitemap.xml` answers 404 instead of the app's page.
