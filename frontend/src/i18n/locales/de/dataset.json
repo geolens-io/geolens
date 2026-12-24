@@ -776,6 +776,7 @@
     "downloadNamed": "{{name}} herunterladen",
     "downloadTitle": "{{format}}-Download",
     "copyNamedUrl": "URL von {{name}} kopieren",
+    "snippetLabel": "Codebeispiel für {{client}}",
     "downloadFailed": "Herunterladen fehlgeschlagen.",
     "loadError": "Verteilungen konnten nicht geladen werden.",
     "setPrimary": "{{name}} als primär festlegen",

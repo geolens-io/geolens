@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { CopyButton } from '@/components/ui/copy-button';
+import { SnippetPre } from '@/components/dataset/SnippetPre';
 import { appOriginUrl } from '@/lib/dataset-access';
 import type { DatasetVisibility, TilesetMetadata } from '@/types/api';
 
@@ -55,7 +56,7 @@ export function TilesetAccess({
           <span className="flex-1" />
           <CopyButton value={snippet} label={t('tileset.copySnippet')} />
         </div>
-        <pre className="px-5 py-4 font-mono text-xs leading-7 overflow-x-auto whitespace-pre-wrap m-0">{snippet}</pre>
+        <SnippetPre client="CesiumJS">{snippet}</SnippetPre>
       </div>
     </section>
   );

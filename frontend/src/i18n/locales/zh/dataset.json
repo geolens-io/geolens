@@ -738,6 +738,7 @@
     "downloadNamed": "下载 {{name}}",
     "downloadTitle": "{{format}} 下载",
     "copyNamedUrl": "复制 {{name}} 的 URL",
+    "snippetLabel": "{{client}} 代码示例",
     "downloadFailed": "下载失败。",
     "loadError": "加载分发失败。",
     "setPrimary": "将 {{name}} 设为主要分发",

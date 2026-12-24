@@ -738,6 +738,7 @@
     "downloadNamed": "Download {{name}}",
     "downloadTitle": "{{format}} Download",
     "copyNamedUrl": "Copy {{name}} URL",
+    "snippetLabel": "{{client}} code example",
     "downloadFailed": "Failed to download.",
     "loadError": "Failed to load distributions.",
     "setPrimary": "Set {{name}} as primary",

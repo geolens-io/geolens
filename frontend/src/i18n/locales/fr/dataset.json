@@ -776,6 +776,7 @@
     "downloadNamed": "Télécharger {{name}}",
     "downloadTitle": "Téléchargement {{format}}",
     "copyNamedUrl": "Copier l'URL de {{name}}",
+    "snippetLabel": "Exemple de code {{client}}",
     "downloadFailed": "Échec du téléchargement.",
     "loadError": "Impossible de charger les distributions.",
     "setPrimary": "Définir {{name}} comme principal",
