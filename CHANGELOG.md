@@ -450,6 +450,8 @@ restart and what to do when an upgrade fails partway.
 - Record distributions accept `ogc_wms` and `ogc_wfs` as aliases for
   `ogcService` on create and update. Unsupported types return HTTP 422.
   Duplicate errors now name all four matching fields, including the URL.
+- The dataset page loads up to 500 contacts, keywords and distributions instead of
+  100, and says "Showing 500 of 612" when there are more.
 - Before you delete a column, the Structure tab now counts saved maps that
   use the column in a popup title, label or icon template.
 - The Structure tab asks you to review a column again if another edit in

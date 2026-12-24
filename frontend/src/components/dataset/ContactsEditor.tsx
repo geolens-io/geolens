@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { X, Loader2, AlertCircle } from 'lucide-react';
 import { useContacts, useCreateContact, useDeleteContact } from '@/components/dataset/hooks/use-records';
+import { ListTotalNote } from '@/components/dataset/ListTotalNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -142,6 +143,8 @@ export function ContactsEditor({ recordId, canEdit }: ContactsEditorProps) {
           )}
         </div>
       ))}
+
+      <ListTotalNote shown={contacts.length} total={data?.total} />
 
       {showContactForm && (
         <div className="space-y-2 border rounded-md p-3 bg-muted/30">

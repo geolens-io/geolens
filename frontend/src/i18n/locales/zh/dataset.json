@@ -726,6 +726,7 @@
     "timestampSeconds": "时间戳（秒）",
     "timestampMilliseconds": "时间戳（毫秒）"
   },
+  "listTotal": "已显示 {{shown}} 个，共 {{total}} 个",
   "distributions": {
     "title": "下载与连接",
     "download": "下载",

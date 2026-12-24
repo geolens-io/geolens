@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { X, Loader2, AlertCircle } from 'lucide-react';
 import { useKeywords, useCreateKeyword, useDeleteKeyword } from '@/components/dataset/hooks/use-records';
+import { ListTotalNote } from '@/components/dataset/ListTotalNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -125,6 +126,8 @@ export function KeywordsEditor({ recordId, canEdit }: KeywordsEditorProps) {
           />
         )}
       </div>
+
+      <ListTotalNote shown={keywords.length} total={data?.total} />
 
       {/* Some current readers cannot open the source these
           keywords came from — worth a line before the owner widens access. */}

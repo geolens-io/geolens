@@ -764,6 +764,7 @@
     "timestampSeconds": "Marca de tiempo (segundos)",
     "timestampMilliseconds": "Marca de tiempo (milisegundos)"
   },
+  "listTotal": "Mostrando {{shown}} de {{total}}",
   "distributions": {
     "title": "Descargas y conexiones",
     "download": "Descargas",

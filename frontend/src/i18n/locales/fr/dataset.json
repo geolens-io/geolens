@@ -764,6 +764,7 @@
     "timestampSeconds": "Horodatage (secondes)",
     "timestampMilliseconds": "Horodatage (millisecondes)"
   },
+  "listTotal": "Affichage de {{shown}} sur {{total}}",
   "distributions": {
     "title": "Téléchargements et connexions",
     "download": "Téléchargements",

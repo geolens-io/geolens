@@ -726,6 +726,7 @@
     "timestampSeconds": "Timestamp (seconds)",
     "timestampMilliseconds": "Timestamp (milliseconds)"
   },
+  "listTotal": "Showing {{shown}} of {{total}}",
   "distributions": {
     "title": "Downloads and connections",
     "download": "Downloads",
