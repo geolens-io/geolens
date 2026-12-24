@@ -6,6 +6,7 @@ schema behind until a migration copies the change.
 """
 
 import contextlib
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from importlib.metadata import version
@@ -20,8 +21,33 @@ from procrastinate.schema import SchemaManager
 from app.core.config import settings
 from app.platform.jobs.queue_connector import make_queue_connector
 
+# The previous release queues its jobs through these, and its workers and API run
+# beside the new ones during a rolling upgrade. procrastinate 3.12 replaced them,
+# so its schema.sql no longer has them.
+_KEPT_FOR_THE_PREVIOUS_RELEASE = frozenset(
+    {
+        "procrastinate_job_to_defer_v1",
+        "procrastinate_defer_jobs_v1",
+        "procrastinate_defer_periodic_job_v2",
+    }
+)
+
+# The defer queries of procrastinate 3.11, which the previous release runs.
+_PREVIOUS_DEFER_JOBS = """
+SELECT  unnest(
+  procrastinate_defer_jobs_v1(
+    %(jobs)s::procrastinate_job_to_defer_v1[]
+  )
+) AS id;
+"""
+_PREVIOUS_DEFER_PERIODIC_JOB = """
+SELECT procrastinate_defer_periodic_job_v2(%(queue)s, %(lock)s, %(queueing_lock)s, %(task_name)s, %(priority)s, %(periodic_id)s, %(defer_timestamp)s, %(args)s) AS id;
+"""
+
 # One row per object: its kind, its name and its definition as PostgreSQL
-# prints it. Ownership, grants and sequence settings are not compared.
+# prints it. Ownership, grants and sequence settings are not compared. Nor is a
+# table column's position, since ALTER TABLE can only append one. A type
+# attribute's is, because ROW(...)::type fills the type by position.
 _QUEUE_OBJECTS = """
 SELECT 'function',
        p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')',
@@ -34,7 +60,7 @@ SELECT CASE c.relkind WHEN 'r' THEN 'table column' ELSE 'type attribute' END,
        c.relname || '.' || a.attname,
        concat_ws(
            ' ',
-           a.attnum,
+           CASE WHEN c.relkind = 'c' THEN a.attnum END,
            format_type(a.atttypid, a.atttypmod),
            CASE WHEN a.attnotnull THEN 'NOT NULL' END,
            'DEFAULT ' || pg_get_expr(d.adbin, d.adrelid),
@@ -87,14 +113,19 @@ async def _queue_objects(
     conn: psycopg.AsyncConnection, schema: str
 ) -> dict[tuple[str, str], str]:
     cursor = await conn.execute(_QUEUE_OBJECTS, {"schema": schema})
-    # The schema name is the one difference the two are meant to have, and
-    # procrastinate's layout of a function body isn't part of its meaning.
+    # The two schemas have different names, and procrastinate's layout of a
+    # function body isn't part of its meaning.
     return {
         (kind, name.replace(f"{schema}.", "")): " ".join(
             definition.replace(f"{schema}.", "").split()
         )
         for kind, name, definition in await cursor.fetchall()
     }
+
+
+def _object_name(key: tuple[str, str]) -> str:
+    """The object's own name, without a function's arguments or a type's attribute."""
+    return re.split(r"[(.]", key[1], maxsplit=1)[0]
 
 
 async def test_queue_schema_matches_the_installed_procrastinate(
@@ -118,11 +149,18 @@ async def test_queue_schema_matches_the_installed_procrastinate(
         key
         for key in expected.keys() | migrated.keys()
         if expected.get(key) != migrated.get(key)
+        and _object_name(key) not in _KEPT_FOR_THE_PREVIOUS_RELEASE
     )
     assert not drifted, (
         f"The queue schema differs from procrastinate {version('procrastinate')}'s "
         f"schema.sql in {drifted}. Copy the change from the package's "
         "sql/migrations into an Alembic migration."
+    )
+    missing = _KEPT_FOR_THE_PREVIOUS_RELEASE - {_object_name(key) for key in migrated}
+    assert not missing, f"The previous release still calls {sorted(missing)}."
+    shipped = _KEPT_FOR_THE_PREVIOUS_RELEASE & {_object_name(key) for key in expected}
+    assert not shipped, (
+        f"procrastinate's schema.sql has {sorted(shipped)}, so they need no exception."
     )
 
 
@@ -207,3 +245,37 @@ async def test_fetching_a_job_frees_its_queueing_lock(queue_on_test_database):
 
         requeued = await jobs.defer_job_async(_job(queue, queueing_lock="q"))
         assert (await jobs.fetch_job([queue], worker_id)).id == requeued.id
+
+
+async def test_jobs_the_previous_release_queues_are_fetched(queue_on_test_database):
+    async with _queue() as (jobs, worker_id, queue):
+        try:
+            deferred = await jobs.connector.execute_query_one_async(
+                _PREVIOUS_DEFER_JOBS,
+                # queue_name, task_name, priority, lock, queueing_lock, args, scheduled_at
+                jobs=[(queue, "fetch_test", 0, "a", None, {"n": 1}, None)],
+            )
+            periodic = await jobs.connector.execute_query_one_async(
+                _PREVIOUS_DEFER_PERIODIC_JOB,
+                queue=queue,
+                lock="b",
+                queueing_lock=None,
+                task_name="fetch_test",
+                priority=0,
+                periodic_id=queue,
+                defer_timestamp=1,
+                args={"timestamp": 1},
+            )
+
+            fetched = [await jobs.fetch_job([queue], worker_id) for _ in range(2)]
+
+            assert [job and (job.id, job.lock_mode) for job in fetched] == [
+                (deferred["id"], "ordered"),
+                (periodic["id"], "ordered"),
+            ]
+        finally:
+            await jobs.connector.execute_query_async(
+                "DELETE FROM procrastinate_periodic_defers "
+                "WHERE periodic_id = %(periodic_id)s",
+                periodic_id=queue,
+            )

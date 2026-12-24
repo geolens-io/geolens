@@ -973,6 +973,14 @@ started. `geolens admin users import` has no `status`: check `unconfirmed`,
 which names the user who may already exist. The 1.38.0 changelog lists the
 other exception.
 
+1.39 runs migration 0122, which changes the job queue tables. In a rolling
+upgrade from 1.38, let running imports finish or stop the 1.38 workers before it
+runs. A 1.38 worker that fetches a job at the wrong moment can exit, and it
+can't start again on the newer schema. An import still running on a worker that
+exits or is stopped is lost if it outlasts the shutdown timeout. Replace the
+1.38 workers promptly afterwards. If 0122 stops on its lock timeout, run the
+same version again.
+
 ## PostgreSQL 18.7 in the bundled database
 
 From 1.38 the bundled database runs PostgreSQL 18.7 or later. This is a minor

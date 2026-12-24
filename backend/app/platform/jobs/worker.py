@@ -124,10 +124,11 @@ def stalled_worker_seconds() -> int:
     user-facing ingest_jobs row, so failing the queue row too is consistent
     — no fleet-wide config coordination needed.
 
-    Still maxed against the local graceful window, since
-    procrastinate cancels the heartbeat side task BEFORE waiting
-    ``shutdown_graceful_timeout``, so a longer configured window would
-    otherwise get its own long jobs swept out from under it.
+    Still maxed against the local graceful window. A worker on procrastinate
+    3.11 stops its heartbeat BEFORE waiting ``shutdown_graceful_timeout``;
+    3.12 keeps it going until the drain ends. The two can run side by side
+    during a rolling upgrade, so a longer configured window would otherwise
+    get the 3.11 worker's long jobs swept out from under it.
     """
     from app.platform.jobs.router import JOB_TIMEOUT_SECONDS
 
@@ -149,12 +150,12 @@ async def _ingest_jobs_still_leasing(jobs: list) -> set[str]:
     """Of ``jobs``, the ingest_jobs ids whose row is provably still working.
 
     The worker heartbeat and the ingest task's own lease are
-    INDEPENDENT signals — ``Worker._shutdown`` cancels the heartbeat before
-    waiting out ``shutdown_graceful_timeout``, while
-    ``maintain_ingest_job_heartbeat`` keeps renewing the lease. So a silent
-    worker doesn't imply dead work; trust the row's own fresh lease over any
-    timeout. The threshold is the backstop for jobs with no lease to read
-    (non-ingest tasks carry no ``job_id``).
+    INDEPENDENT signals — a worker on procrastinate 3.11 stops the heartbeat
+    before waiting out ``shutdown_graceful_timeout`` (3.12 keeps it going
+    until the drain ends), while ``maintain_ingest_job_heartbeat`` keeps
+    renewing the lease. So a silent worker doesn't imply dead work; trust the
+    row's own fresh lease over any timeout. The threshold is the backstop for
+    jobs with no lease to read (non-ingest tasks carry no ``job_id``).
 
     Grouped by tenant, since ``ingest_jobs`` is FORCE-RLS
     scoped — an un-tenanted SELECT sees nothing and every hosted lease would
@@ -496,9 +497,8 @@ async def purge_expired_terminal_jobs() -> None:
     Keyed to the same ``INGEST_JOBS_RETENTION_DAYS`` so the queue row and
     its mirror age out together. 0 disables it.
 
-    One unfiltered call, not one per queue: the vendored query joins
-    ``procrastinate_jobs``/``procrastinate_events`` as an inline view BEFORE
-    the status/age predicate, so N per-queue calls would pay for the join N times.
+    One unfiltered call, not one per queue: the status and age rules are the
+    same for every queue, so N per-queue calls would only repeat the query.
 
     Caller must hold an open connector.
     """
@@ -768,8 +768,8 @@ async def main() -> None:
             # window it sweeps. Clears rows stranded before it existed; the
             # loop below owns rows that go stale while it runs.
             await _sweep_stalled_queue_safely()
-            # Early, before the jobs-by-events join this query
-            # builds has a large table to sort.
+            # At startup too: the loop below sleeps before its first
+            # purge, so a worker that restarts often would never run one.
             await _purge_terminal_jobs_safely()
             await _expire_unclaimed_scheduled_refreshes_safely()
             await _queue_crs_facts_repair_safely()
