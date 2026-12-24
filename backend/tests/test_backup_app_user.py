@@ -170,3 +170,19 @@ def test_a_marker_the_app_user_cannot_update_stops_the_container(tmp_path: Path)
     assert "started" not in result.stdout
     (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
     assert f"cannot write {marker}." in error
+
+
+@pytest.mark.parametrize("name", ["daily", "weekly"])
+def test_a_directory_the_app_user_cannot_search_stops_the_container(
+    tmp_path: Path, name: str
+):
+    directory = tmp_path / "backups" / name
+    directory.mkdir(parents=True)
+    directory.chmod(0o600)
+    if os.access(directory, os.X_OK):
+        pytest.skip("this user can search any directory")
+    result, _ = _start(tmp_path)
+    assert result.returncode != 0
+    assert "started" not in result.stdout
+    (error,) = [line for line in result.stdout.splitlines() if "ERROR:" in line]
+    assert f"cannot write {directory}." in error
