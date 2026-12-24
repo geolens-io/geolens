@@ -1,5 +1,5 @@
 import { LayoutGrid } from 'lucide-react';
-import { registerPlugin, getPlugins, getPlugin } from '../registry';
+import { registerPlugin, getPlugins } from '../registry';
 
 // The registry is module-level state. Tests share it with the side-effect
 // registration in register-plugins.ts (imported via index.ts barrel).
@@ -20,16 +20,6 @@ describe('plugin registry', () => {
     expect(getPlugins().length).toBe(before + 1);
   });
 
-  it('getPlugin returns a registered plugin by ID', () => {
-    const found = getPlugin(testPlugin.id);
-    expect(found).toBeDefined();
-    expect(found?.labelKey).toBe('Test Plugin');
-  });
-
-  it('getPlugin returns undefined for unknown ID', () => {
-    expect(getPlugin('nonexistent-plugin')).toBeUndefined();
-  });
-
   it('getPlugins returns all registered plugins', () => {
     const all = getPlugins();
     expect(all.length).toBeGreaterThanOrEqual(1);
@@ -42,7 +32,7 @@ describe('plugin registry', () => {
     registerPlugin(updated);
 
     expect(spy).toHaveBeenCalledWith(expect.stringContaining(testPlugin.id));
-    expect(getPlugin(testPlugin.id)?.labelKey).toBe('Updated Plugin');
+    expect(getPlugins().find((w) => w.id === testPlugin.id)?.labelKey).toBe('Updated Plugin');
     spy.mockRestore();
   });
 });

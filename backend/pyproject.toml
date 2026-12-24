@@ -81,16 +81,17 @@ Documentation = "https://docs.getgeolens.com"
 
 [dependency-groups]
 dev = [
-    # pytest 9.2 moved node ids, so pytest-xdist 3.8 ignores xdist_group.
-    "pytest>=9.1.1,<9.2",
+    "pytest>=9.2.0",
     "pytest-asyncio",
-    "pytest-xdist>=3.6.0",
+    # 3.9 restores loadgroup handling for pytest 9.2 node IDs.
+    "pytest-xdist>=3.9.0",
     "ruff",
     "pytest-cov",
     "bandit>=1.8",
     { include-group = "audit" },
     "moto[s3]>=5.2.2",
-    "fakeredis[lua]>=2.37.0",
+    # 2.41 fixes fake client construction with redis-py 8.2.
+    "fakeredis[lua]>=2.41.0",
     "pystac>=1.15.2",
     # test_cli_round_trip drives the CLI through typer's CliRunner.
     "typer>=0.25.0,<0.30",

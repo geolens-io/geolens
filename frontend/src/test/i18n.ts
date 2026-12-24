@@ -1,8 +1,9 @@
 import i18n from 'i18next';
 
-import { fallbackLng, namespaces } from '@/i18n/config';
+import { fallbackLng, namespaces, supportedLngs } from '@/i18n/config';
 import { loadLocaleResources } from '@/i18n/resources';
 import type { SupportedLng } from '@/i18n/config';
+import type { I18nResources } from '@/i18n/resources';
 
 /**
  * Switches the running test i18next instance to `lng`, loading that
@@ -31,4 +32,13 @@ export async function changeTestLanguage(lng: SupportedLng): Promise<void> {
   }
 
   await i18n.changeLanguage(lng);
+}
+
+/** Loads the real bundles of every supported locale. */
+export async function loadAllResources(): Promise<I18nResources> {
+  const entries = await Promise.all(
+    supportedLngs.map(async (lng) => [lng, await loadLocaleResources(lng)] as const),
+  );
+
+  return Object.freeze(Object.fromEntries(entries) as I18nResources);
 }

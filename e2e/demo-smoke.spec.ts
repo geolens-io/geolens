@@ -9,7 +9,7 @@ const CLOUDFLARE_BEACON =
 const ABORTED_REQUEST = /(?:ERR_ABORTED|NS_BINDING_ABORTED|cancelled)/i;
 const ALLOW_LEGACY_READINESS = process.env.E2E_DEMO_LEGACY_READINESS === '1';
 
-// Captured from the map builder's export crop (use-builder-save.ts); the
+// Captured from the map builder's export crop (thumbnail-capture.ts); the
 // gallery card renders whatever the backend stored, so a mismatch is real.
 const THUMBNAIL_WIDTH = 400;
 const THUMBNAIL_HEIGHT = 250;

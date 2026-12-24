@@ -1,12 +1,12 @@
 import '../register-plugins';
-import { getPlugin } from '../registry';
+import { getPlugins } from '../registry';
 
 // Pins the built-in registration set so an accidental anchor / defaultVisible /
 // labelKey flip during a refactor (e.g. the Widget→Plugin rename) is caught.
 // register-plugins.ts is the source of truth; these assertions mirror it.
 describe('built-in plugin registration', () => {
   it('registers the measurement plugin: floating top-left, not default-visible', () => {
-    const def = getPlugin('measurement');
+    const def = getPlugins().find((plugin) => plugin.id === 'measurement');
     expect(def).toBeDefined();
     expect(def?.labelKey).toBe('plugins.measurement.label');
     expect(def?.defaultVisible).toBe(false);
@@ -17,7 +17,7 @@ describe('built-in plugin registration', () => {
   });
 
   it('registers the legend plugin: floating bottom-left, default-visible', () => {
-    const def = getPlugin('legend');
+    const def = getPlugins().find((plugin) => plugin.id === 'legend');
     expect(def).toBeDefined();
     expect(def?.labelKey).toBe('plugins.legend.label');
     expect(def?.defaultVisible).toBe(true);
@@ -29,7 +29,7 @@ describe('built-in plugin registration', () => {
 
   it('uses stable lowercase-slug IDs suitable for saved-map JSON', () => {
     for (const id of ['measurement', 'legend']) {
-      expect(getPlugin(id)?.id).toBe(id);
+      expect(getPlugins().map((plugin) => plugin.id)).toContain(id);
       expect(id).toMatch(/^[a-z][a-z0-9-]*$/);
     }
   });

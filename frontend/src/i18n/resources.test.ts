@@ -1,5 +1,5 @@
 import { namespaces, supportedLngs, fallbackLng } from '@/i18n/config';
-import { loadAllResources } from '@/i18n/resources';
+import { loadAllResources } from '@/test/i18n';
 
 function flattenKeys(value: Record<string, unknown>, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, nested]) => {

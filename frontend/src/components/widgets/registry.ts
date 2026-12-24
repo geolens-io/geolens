@@ -55,8 +55,6 @@ export type ParsedWidget =
   | { ok: true; definition: AnyWidgetDefinition; instance: WidgetInstance }
   | { ok: false; reason: WidgetRejection };
 
-export type WidgetWriteCheck = { ok: true } | { ok: false; reason: WidgetRejection };
-
 /** A type that exists but isn't allowed on `surface` counts as unknown there. */
 export function getWidgetDefinition(
   type: string,
@@ -158,15 +156,4 @@ export function parseStoredWidget(raw: unknown, surface: WidgetSurface): ParsedW
     if (filter) instance.filter = filter;
   }
   return { ok: true, definition, instance };
-}
-
-/**
- * The server's rule for a submitted instance, which the client mirrors before
- * saving: it must parse, or the server answers 422. The server keeps stored
- * instances it can't read out of its responses and puts them back on save, so
- * a client never has to send one.
- */
-export function checkWidgetWrite(submitted: unknown, surface: WidgetSurface): WidgetWriteCheck {
-  const parsed = parseStoredWidget(submitted, surface);
-  return parsed.ok ? { ok: true } : { ok: false, reason: parsed.reason };
 }
