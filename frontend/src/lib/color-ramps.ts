@@ -124,10 +124,14 @@ export function cvdSafeRamps<T extends { cvdSafe: boolean }>(ramps: T[] | readon
 
 // Keep production independent of chroma-js while preserving its
 // ColorBrewer output bit-for-bit; the parity test retains chroma as test data.
+// Inferno and Plasma are not ColorBrewer: their stops are the ones the exported
+// elevation tint uses (`_COLOR_RELIEF_RAMPS` in style_json.py).
 const BREWER_STOPS: Record<string, readonly string[]> = {
   YlOrRd: ['#ffffcc', '#ffeda0', '#fed976', '#feb24c', '#fd8d3c', '#fc4e2a', '#e31a1c', '#bd0026', '#800026'],
   YlGnBu: ['#ffffd9', '#edf8b1', '#c7e9b4', '#7fcdbb', '#41b6c4', '#1d91c0', '#225ea8', '#253494', '#081d58'],
   Viridis: ['#440154', '#482777', '#3f4a8a', '#31678e', '#26838f', '#1f9d8a', '#6cce5a', '#b6de2b', '#fee825'],
+  Inferno: ['#000004', '#320a5e', '#781c6d', '#bb3754', '#ed6925', '#fcb519', '#fcffa4'],
+  Plasma: ['#0d0887', '#5302a3', '#8b0aa5', '#b83289', '#db5c68', '#f48849', '#f0f921'],
   Blues: ['#f7fbff', '#deebf7', '#c6dbef', '#9ecae1', '#6baed6', '#4292c6', '#2171b5', '#08519c', '#08306b'],
   Greens: ['#f7fcf5', '#e5f5e0', '#c7e9c0', '#a1d99b', '#74c476', '#41ab5d', '#238b45', '#006d2c', '#00441b'],
   Oranges: ['#fff5eb', '#fee6ce', '#fdd0a2', '#fdae6b', '#fd8d3c', '#f16913', '#d94801', '#a63603', '#7f2704'],
@@ -202,11 +206,10 @@ const BREWER_STOPS_BY_LOWER: Record<string, readonly string[]> = Object.fromEntr
 const QUALITATIVE_NAMES = new Set(QUALITATIVE_RAMPS.map((r) => r.name.toLowerCase()));
 
 /**
- * Hex color strings from a named ColorBrewer scale (case-insensitive, matching
+ * Hex color strings from a named ramp (case-insensitive, matching
  * chroma.scale()'s name resolution). `reversed` flips the order.
  *
- * Unknown ramp names fall back to YlOrRd, including 'Inferno' and 'Plasma'
- * because chroma-js has no brewer entry for either.
+ * Unknown ramp names fall back to YlOrRd.
  */
 export function getRampColors(rampName: string, count: number, reversed = false): string[] {
   const lower = rampName.toLowerCase();

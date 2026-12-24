@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -1863,6 +1864,25 @@ def test_export_emits_color_relief_companion_for_hypso_dem_p1_06():
     # Builder-internal _hypso-* keys never leak into emitted paint anywhere.
     for entry in style["layers"]:
         assert not any(str(k).startswith("_hypso") for k in entry.get("paint", {}))
+
+
+@pytest.mark.parametrize("ramp", ["Inferno", "Plasma"])
+def test_color_relief_tint_matches_the_style_editor_in_any_letter_case(ramp):
+    expected = json.loads(
+        (Path(__file__).parent / "fixtures" / "ramp_parity.json").read_text()
+    )[ramp]["7"]
+    for spelled in (ramp, ramp.lower(), ramp.upper()):
+        layer = _dem_layer(
+            dem_id=uuid.uuid4(),
+            style_config={
+                "render_mode": "hillshade",
+                "builder": {"hypso_enabled": True, "hypso_ramp": spelled},
+            },
+        )
+        style = build_maplibre_style(_map(), [layer])
+        relief = next(e for e in style["layers"] if e["type"] == "color-relief")
+        # Elevation and color pairs follow the three header tokens.
+        assert relief["paint"]["color-relief-color"][4::2] == expected
 
 
 def test_color_relief_round_trips_through_build_parse_p1_06():

@@ -175,9 +175,8 @@ _EDIT_TOOLS = {
     "set_render_as",
 }
 
-# ColorBrewer stops: the same table as BREWER_STOPS in
-# frontend/src/lib/color-ramps.ts. tests/test_ai_ramp_parity.py checks the
-# colors below against a fixture the frontend's own tests also read.
+# The same table as BREWER_STOPS in frontend/src/lib/color-ramps.ts;
+# tests/test_ai_ramp_parity.py holds both to one fixture.
 _BREWER_STOPS: dict[str, tuple[str, ...]] = {
     "YlOrRd": tuple(
         "#ffffcc #ffeda0 #fed976 #feb24c #fd8d3c #fc4e2a #e31a1c #bd0026 #800026".split()
@@ -188,6 +187,8 @@ _BREWER_STOPS: dict[str, tuple[str, ...]] = {
     "Viridis": tuple(
         "#440154 #482777 #3f4a8a #31678e #26838f #1f9d8a #6cce5a #b6de2b #fee825".split()
     ),
+    "Inferno": tuple("#000004 #320a5e #781c6d #bb3754 #ed6925 #fcb519 #fcffa4".split()),
+    "Plasma": tuple("#0d0887 #5302a3 #8b0aa5 #b83289 #db5c68 #f48849 #f0f921".split()),
     "Blues": tuple(
         "#f7fbff #deebf7 #c6dbef #9ecae1 #6baed6 #4292c6 #2171b5 #08519c #08306b".split()
     ),

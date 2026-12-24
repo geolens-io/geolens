@@ -338,7 +338,8 @@ _STYLE_DOC = """`style` is one of:
   a `reduction_reason` when fewer classes fit. Or give
   `"breaks": [10, 50, 100]` instead of `method` and `count`.
 `colors` is optional: a ramp name (Set2 for categories and YlOrRd for classes
-by default; also Blues, Viridis, RdBu, Paired and the other ColorBrewer names)
+by default; also Blues, Viridis, Inferno, Plasma, RdBu, Paired and the other
+ColorBrewer names)
 or a list of hex colours, one per value or class. `popup_fields` are column
 names shown, in order, when a feature is clicked."""
 

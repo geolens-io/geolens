@@ -1658,6 +1658,44 @@ describe('DataDrivenStyleEditor', () => {
     });
   });
 
+  // Inferno and Plasma layers can hold YlOrRd colours, which opening the editor must keep.
+  describe.each(['Inferno', 'Plasma'])('a saved %s layer with other stored colours', (ramp) => {
+    const stored = getRampColors('YlOrRd', 3);
+
+    async function openEditor(styleConfig: StyleConfig, column: string) {
+      const onStyleConfigChange = vi.fn();
+      render(
+        <DataDrivenStyleEditor
+          layer={makeLayer({ style_config: styleConfig, paint: { 'fill-color': colorExprFor(column) } })}
+          onStyleConfigChange={onStyleConfigChange}
+        />,
+      );
+      expect(screen.getByTestId('color-ramp-picker').textContent).toContain(ramp);
+      await waitFor(() => {
+        expect(onStyleConfigChange).not.toHaveBeenCalled();
+      });
+    }
+
+    it('is not recoloured when categorical', async () => {
+      const values = ['a', 'b', 'c'];
+      mockUseColumnValues.mockReturnValue(hookData({ values, count: values.length }));
+      await openEditor(
+        { mode: 'categorical', column: 'typeA', ramp, categories: values.map((value, i) => ({ value, color: stored[i] })) },
+        'typeA',
+      );
+    });
+
+    it('is not recoloured when graduated', async () => {
+      mockUseColumnStats.mockReturnValue(
+        hookData({ min: 0, max: 300, count: 100, mean: 150, quantiles: [100, 200] }) as unknown as ReturnType<typeof useColumnStats>,
+      );
+      await openEditor(
+        { mode: 'graduated', column: 'population', ramp, method: 'equal_interval', classCount: 3, breaks: [100, 200], colors: stored },
+        'population',
+      );
+    });
+  });
+
   // The values endpoint pages at 100 (500 max), so its length is a page
   // size. The warning used to report it as the category count, and the swatch list
   // stopped there with nothing saying it was a prefix.
