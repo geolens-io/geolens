@@ -616,6 +616,7 @@ from .infrastructure_response_health import InfrastructureResponseHealth
 from .infrastructure_response_oidc_providers import InfrastructureResponseOidcProviders
 from .job_cancel_response import JobCancelResponse
 from .job_refresh_run_summary import JobRefreshRunSummary
+from .job_retention_paused import JobRetentionPaused
 from .job_status_batch_entry import JobStatusBatchEntry
 from .job_status_batch_entry_current_step_type_0 import (
     JobStatusBatchEntryCurrentStepType0,
@@ -1681,6 +1682,7 @@ __all__ = (
     "InfrastructureResponseOidcProviders",
     "JobCancelResponse",
     "JobRefreshRunSummary",
+    "JobRetentionPaused",
     "JobStatusBatchEntry",
     "JobStatusBatchEntryCurrentStepType0",
     "JobStatusBatchEntryStatusType0",

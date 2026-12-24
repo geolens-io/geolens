@@ -10,6 +10,7 @@ import { ApiError } from '@/api/client';
 import { useDataset, useUpdateDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
 import { useDatasetJobStatus } from '@/components/import/hooks/use-ingest';
 import { IngestWarningsBanner } from '@/components/import/IngestWarningsBanner';
+import { DatasetWarningBanner } from '@/components/dataset/DatasetWarningBanner';
 import { FeatureIdIssueBanner } from '@/components/dataset/FeatureIdIssueBanner';
 import { useDatasetEditCapabilities, EDITABLE_FIELDS, type DatasetEditField } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
@@ -680,7 +681,20 @@ export function DatasetPage() {
 
       {/* Failed re-import warnings may not describe the live dataset. */}
       {datasetJob?.status === 'complete' && (
-        <IngestWarningsBanner key={datasetJob.id} job={datasetJob} compact className="mb-3" />
+        <IngestWarningsBanner
+          key={datasetJob.id}
+          job={datasetJob}
+          compact
+          className="mb-3"
+        />
+      )}
+      {/* Read from the dataset: the newest job may not be the one that paused the rule. */}
+      {dataset.paused_retention && (
+        <DatasetWarningBanner
+          title={t('retention.pausedTitle')}
+          description={t('retention.pausedNotice', { column: dataset.paused_retention.column })}
+          className="mb-3"
+        />
       )}
       <FeatureIdIssueBanner issue={dataset.feature_id_issue} className="mb-3" />
 

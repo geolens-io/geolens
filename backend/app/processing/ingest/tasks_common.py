@@ -1164,7 +1164,8 @@ async def _write_reupload_catalog(
     one being inferred here.
 
     ``job_id`` names the job that records ``origin_link_loss`` when the swap
-    moves a service dataset to a host its portal link no longer matches.
+    moves a service dataset to a host its portal link no longer matches, and
+    ``retention_paused`` when the swap pauses the dataset's retention rule.
 
     ``same_source`` marks a refresh of the dataset's own source, whose
     retention rule keeps deleting what the source brings back. Any other
@@ -1198,6 +1199,7 @@ async def _write_reupload_catalog(
         field_labels=field_labels,
         outgoing_table=outgoing_table,
         same_source=same_source,
+        job_id=job_id,
     )
     await stamp_kept_versions(session, dataset, dataset.current_version)
 

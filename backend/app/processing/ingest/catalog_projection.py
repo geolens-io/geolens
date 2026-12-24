@@ -208,6 +208,7 @@ async def project(
     field_labels: dict | None,
     outgoing_table: str | None = None,
     same_source: bool = False,
+    job_id: uuid.UUID | None = None,
 ) -> dict:
     """Write ``measurement`` onto ``dataset`` and its record; return the schema diff.
 
@@ -223,7 +224,7 @@ async def project(
     if the original binding and the incoming name and base type match. The
     transferred rule is paused when the installed table holds rows it would
     delete now, unless ``same_source`` says the swap read the dataset's own
-    source again.
+    source again. The job ``job_id`` then records that pause for its status.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -346,7 +347,24 @@ async def project(
         # in one UPDATE. Fail-open: a clear rolled back with a failed audit row
         # would leave retention set on a column that may come back.
         await audit_emit(session, retention_cleared_event(dataset.id, **retention_lost))
+        if retention_lost["reason"] == RETENTION_REPLACEMENT_EXPIRED and job_id:
+            await _record_pause(session, job_id, retention_lost)
     return diff
+
+
+async def _record_pause(session: AsyncSession, job_id: uuid.UUID, lost: dict) -> None:
+    """Record a paused rule on the job, whose status reports it."""
+    from app.platform.jobs.models import RETENTION_PAUSED_METADATA_KEY, IngestJob
+
+    job = await session.get(IngestJob, job_id)
+    if job is not None:
+        job.user_metadata = {
+            **(job.user_metadata or {}),
+            RETENTION_PAUSED_METADATA_KEY: {
+                "column": lost["column"],
+                "days": lost["days"],
+            },
+        }
 
 
 async def _lost_retention(

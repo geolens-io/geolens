@@ -17,6 +17,12 @@ vi.mock('@/api/datasets', async (importOriginal) => ({
   downloadCog: vi.fn().mockResolvedValue(undefined),
 }));
 
+const datasetJob = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock('@/components/import/hooks/use-ingest', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/components/import/hooks/use-ingest')>(),
+  useDatasetJobStatus: () => datasetJob,
+}));
+
 const permissions = vi.hoisted(() => ({ editMetadata: true }));
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: (capability: string) => capability === 'edit_metadata' && permissions.editMetadata }),
@@ -448,6 +454,34 @@ describe('DatasetPage actions by record type', () => {
     act(() => { useAuthStore.setState({ user: null, token: null, refreshToken: null, expiresAt: null }); });
     await renderAs('vector_dataset');
     expect(screen.queryByTestId('dataset-table-readout')).not.toBeInTheDocument();
+  });
+
+  const rule = { column: 'seen_at', days: 30 };
+  it.each([
+    { state: 'the newest job paused it', paused: rule, job: { retention_paused: rule }, shown: true },
+    { state: 'a later job found it paused', paused: rule, job: { retention_paused: null }, shown: true },
+    { state: 'paused with no job', paused: rule, job: null, shown: true },
+    { state: 'saved again or turned off', paused: null, job: { retention_paused: rule }, shown: false },
+  ])('shows one notice while the retention rule is paused ($state)', async ({ paused, job, shown }) => {
+    datasetJob.data = job && {
+      id: 'job-1',
+      status: 'complete',
+      warnings: [],
+      archive_failed: false,
+      temporal_parse_errors: {},
+      ...job,
+    };
+    onTestFinished(() => { datasetJob.data = undefined; });
+    vi.mocked(useDataset).mockReturnValue({
+      data: { ...makeDataset('vector_dataset'), paused_retention: paused },
+      isLoading: false,
+      error: null,
+    } as ReturnType<typeof useDataset>);
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    await screen.findByRole('tab', { name: 'Structure' });
+    expect(screen.queryAllByText('Row retention was paused')).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryAllByText(/^The rule on seen_at is not deleting rows\./)).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByText(/import warning/)).not.toBeInTheDocument();
   });
 
   it.each([

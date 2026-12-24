@@ -9,13 +9,23 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy import select, text
 
+from app.core.config import settings
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.features.retention import prune_expired_rows
 from app.platform.database_sources import TableGeometry
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
+from app.platform.jobs.sweep import fail_stale_jobs
 from app.processing.ingest import tasks_database
 from app.processing.ingest.tasks_reupload import reupload_service
+from tests.test_manifest_dataset_fields import (
+    _admin,
+    _entry,
+    _queue_update,
+    _set_record,
+    _stage_fixture,
+)
+from tests.test_manifest_sharing_update import _imported_v2
 from tests.test_previous_version_2590 import (
     _kept,
     _names,
@@ -197,6 +207,20 @@ async def _cleared_reasons(session, dataset) -> list[str]:
     ]
 
 
+async def _reported_pause(client, headers, dataset) -> dict | None:
+    """What the dataset's latest job says about its rule, by every status route."""
+    latest = await client.get(f"/jobs/by-dataset/{dataset.id}", headers=headers)
+    job_id = latest.json()["id"]
+    single = await client.get(f"/jobs/{job_id}", headers=headers)
+    batch = await client.post(
+        "/jobs/status/", json={"job_ids": [job_id]}, headers=headers
+    )
+    (entry,) = batch.json()["jobs"]
+    paused = latest.json()["retention_paused"]
+    assert single.json()["retention_paused"] == entry["retention_paused"] == paused
+    return paused
+
+
 async def _reupload(session, dataset, admin_id, *, seen_at: str = _FRESH) -> None:
     """Run a file re-upload of Paris whose table numbers ``seen_at`` differently."""
     from app.processing.ingest.tasks import reupload_file
@@ -314,6 +338,7 @@ async def test_a_reupload_of_expired_rows_pauses_retention_until_it_is_saved_aga
         assert await _cleared_reasons(session, dataset) == [
             "retention_replacement_expired"
         ]
+        assert await _reported_pause(client, admin_auth_header, dataset) == _RULE
 
         assert await _save_rule(client, admin_auth_header, dataset) == 1
         assert await _retention_state(client, admin_auth_header, dataset) == (
@@ -464,6 +489,7 @@ async def test_a_refresh_of_the_same_source_keeps_deleting_expired_rows(
             None,
         )
         assert await _cleared_reasons(session, dataset) == []
+        assert await _reported_pause(client, admin_auth_header, dataset) is None
         assert (await prune_expired_rows())[dataset.id] == 1
         assert await _names(session, dataset.table_name) == []
     finally:
@@ -492,6 +518,7 @@ async def test_a_service_reupload_of_expired_rows_pauses_retention(
         assert await _cleared_reasons(session, dataset) == [
             "retention_replacement_expired"
         ]
+        assert await _reported_pause(client, admin_auth_header, dataset) == _RULE
     finally:
         await _remove(session, dataset)
 
@@ -528,6 +555,50 @@ async def test_a_restore_pauses_retention_until_the_restored_column_is_confirmed
         await _remove(session, dataset)
 
 
+async def test_a_pause_is_still_reported_after_a_sharing_publish_and_the_job_purge(
+    client, admin_auth_header, test_db_session, monkeypatch
+):
+    session = test_db_session
+    monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
+    admin_id, dataset, _ = await _seed_with_retention(session)
+    try:
+        _stage_fixture()
+        user = await _admin(session)
+        entry = _entry(f"pause-{uuid.uuid4().hex[:8]}", visibility="private")
+        await _imported_v2(session, user, entry, dataset.id)
+        await _reupload(session, dataset, admin_id, seen_at=_EXPIRED)
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET "
+                "created_at = created_at - interval '40 days', "
+                "completed_at = completed_at - interval '40 days' "
+                "WHERE dataset_id = :id"
+            ),
+            {"id": dataset.id},
+        )
+        # The faked storage leaves the original's archive owed, which would keep
+        # the job whatever the purge picks.
+        await session.execute(
+            text(
+                "UPDATE catalog.ingest_jobs SET user_metadata = jsonb_build_object("
+                "'reupload', true, 'retention_paused', user_metadata->'retention_paused') "
+                "WHERE dataset_id = :id AND user_metadata ? 'retention_paused'"
+            ),
+            {"id": dataset.id},
+        )
+        await _set_record(session, dataset.id, "public", "published")
+        assert await _reported_pause(client, admin_auth_header, dataset) == _RULE
+
+        result, _task = await _queue_update(session, user, entry)
+        assert (result.action, result.visibility) == ("update", "private"), result
+        assert await _reported_pause(client, admin_auth_header, dataset) == _RULE
+
+        await fail_stale_jobs(session)
+        assert await _reported_pause(client, admin_auth_header, dataset) == _RULE
+    finally:
+        await _remove(session, dataset)
+
+
 async def test_a_reupload_pauses_a_rule_whose_outgoing_column_was_recreated(
     client, admin_auth_header, test_db_session
 ):
@@ -550,5 +621,6 @@ async def test_a_reupload_pauses_a_rule_whose_outgoing_column_was_recreated(
         detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
         assert detail.json()["retention"] is None
         assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
+        assert await _reported_pause(client, admin_auth_header, dataset) is None
     finally:
         await _remove(session, dataset)

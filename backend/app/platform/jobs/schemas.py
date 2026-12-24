@@ -232,6 +232,23 @@ JobCurrentStep = Literal[
 ]
 
 
+class JobRetentionPaused(BaseModel):
+    """The row retention rule a job's replacement of the data paused."""
+
+    column: str = Field(description="The date or timestamp column the rule read.")
+    days: int = Field(description="How many days of rows the rule kept.")
+
+
+_RETENTION_PAUSED_DESCRIPTION = (
+    "Set when this job replaced the dataset's data and paused its row "
+    "retention, because the new data has rows older than the rule keeps. No "
+    "row was deleted. Retention stays off until someone saves the rule again, "
+    "under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. "
+    "Null otherwise, also when a rule was paused for another reason: the "
+    "dataset's `paused_retention` covers every pause."
+)
+
+
 class JobStatusResponse(BaseModel):
     id: uuid.UUID
     status: JobStatus
@@ -282,6 +299,11 @@ class JobStatusResponse(BaseModel):
         description="For a replacement held for review and since accepted: the "
         "job the accept queued, which publishes it. Poll that id from here on. "
         "Null otherwise.",
+    )
+    # A field of its own, since a released client can refuse a reply whose
+    # ``warnings`` hold a kind it doesn't know.
+    retention_paused: JobRetentionPaused | None = Field(
+        default=None, description=_RETENTION_PAUSED_DESCRIPTION
     )
 
     model_config = ConfigDict(from_attributes=True)
@@ -398,6 +420,9 @@ class JobStatusBatchEntry(BaseModel):
         description="For a replacement held for review and since accepted: the "
         "job the accept queued, which publishes it. Poll that id from here on. "
         "Null otherwise.",
+    )
+    retention_paused: JobRetentionPaused | None = Field(
+        default=None, description=_RETENTION_PAUSED_DESCRIPTION
     )
 
 

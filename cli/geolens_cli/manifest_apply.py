@@ -802,6 +802,11 @@ def wait_for_apply_jobs(
                     stamp(poll)
                 poll = late or poll
         stamp(poll)
+        # Only a job that replaced existing data has a run.
+        if poll.succeeded and poll.run_id is not None:
+            paused = _refresh.read_retention_paused(active_client, job_id)
+            if paused is not None:
+                result["retention_paused"] = paused
     return waited
 
 
@@ -951,7 +956,10 @@ def _link_lines(links: Any, indent: str) -> list[str]:
 
 
 def _render_dataset_details(console: Console, results: Any) -> None:
-    """Visibility, links and coded messages that version 2 adds to each entry."""
+    """Visibility, links and coded messages that version 2 adds to each entry,
+    and a retention rule its import paused."""
+    from . import refresh as _refresh
+
     if not isinstance(results, list):
         return
     for result in results:
@@ -962,6 +970,9 @@ def _render_dataset_details(console: Console, results: Any) -> None:
             lines.append(f"  visibility: {result['visibility']}")
         lines += _link_lines(result.get("links"), "  ")
         lines += _message_lines(result.get("messages"), "  ")
+        if result.get("retention_paused"):
+            text = _refresh.retention_paused_text(result["retention_paused"])
+            lines.append(f"  warning: {text}")
         if lines:
             _print_line(console, f"{result.get('dataset_key')}:")
             for line in lines:

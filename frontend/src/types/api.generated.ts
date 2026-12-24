@@ -12789,6 +12789,22 @@ export interface components {
              */
             review_reasons?: string[];
         };
+        /**
+         * JobRetentionPaused
+         * @description The row retention rule a job's replacement of the data paused.
+         */
+        JobRetentionPaused: {
+            /**
+             * Column
+             * @description The date or timestamp column the rule read.
+             */
+            column: string;
+            /**
+             * Days
+             * @description How many days of rows the rule kept.
+             */
+            days: number;
+        };
         /** JobStatusBatchEntry */
         JobStatusBatchEntry: {
             /**
@@ -12823,6 +12839,8 @@ export interface components {
              * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
              */
             accepted_by_job_id?: string | null;
+            /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
+            retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12905,6 +12923,8 @@ export interface components {
              * @description For a replacement held for review and since accepted: the job the accept queued, which publishes it. Poll that id from here on. Null otherwise.
              */
             accepted_by_job_id?: string | null;
+            /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
+            retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
         };
         /** KeywordCreate */
         KeywordCreate: {

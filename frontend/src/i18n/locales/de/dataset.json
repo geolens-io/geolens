@@ -1428,6 +1428,8 @@
     "statusOn_other": "Zeilen der letzten {{count}} Tage werden behalten, gemessen an {{column}}.",
     "statusOn_many": "Zeilen der letzten {{count}} Tage werden behalten, gemessen an {{column}}.",
     "statusPaused": "Pausiert. Alle Zeilen bleiben erhalten. Prüfen Sie die Datumsspalte (bisher {{column}}) und speichern Sie, um fortzufahren.",
+    "pausedTitle": "Die Aufbewahrung von Zeilen wurde pausiert",
+    "pausedNotice": "Die Regel für {{column}} löscht derzeit keine Zeilen. Um die Aufbewahrung wieder einzuschalten, prüfen Sie sie unter Struktur → Aufbewahrung und speichern Sie sie.",
     "statusOff": "Aus. Alle Zeilen bleiben erhalten.",
     "noTemporalColumns": "Dieser Datensatz hat keine Datums- oder Zeitstempelspalte, daher ist die Aufbewahrung nicht verfügbar.",
     "notFeatureDataset": "Dieser Datensatz hat keine Geometrie mehr, daher läuft die Aufbewahrung nicht. Schalten Sie sie aus, um die Einstellung zu entfernen.",

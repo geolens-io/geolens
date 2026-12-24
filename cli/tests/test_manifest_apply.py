@@ -1375,6 +1375,32 @@ class TestApplyWait:
         assert by_key["parks"]["run_id"] == "run-parks"
         assert json.loads(result.output)["ok"] is False
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    def test_names_the_retention_rule_an_update_paused(
+        self, runner, monkeypatch, json_mode
+    ) -> None:
+        self._setup(monkeypatch, {"roads": "succeeded", "parks": "succeeded"})
+        roads_job = "00000000-0000-0000-0000-0000000000b1"
+        monkeypatch.setattr(
+            "geolens_cli.refresh.read_retention_paused",
+            lambda _client, job_id: (
+                {"column": "seen_at", "days": 30} if str(job_id) == roads_job else None
+            ),
+        )
+        flags = ["--json"] if json_mode else []
+
+        result = runner.invoke(
+            app, [*flags, "apply", "--wait", str(_remote_manifest_path())]
+        )
+
+        assert result.exit_code == 0, result.output
+        if json_mode:
+            by_key = {r["dataset_key"]: r for r in json.loads(result.output)["results"]}
+            assert by_key["roads"]["retention_paused"] == {"column": "seen_at", "days": 30}
+            assert "retention_paused" not in by_key["parks"]
+        else:
+            assert result.output.count("Row retention was paused") == 1
+
     def test_table_has_a_status_column_and_the_accept_hint(
         self, runner, monkeypatch
     ) -> None:

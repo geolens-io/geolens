@@ -48,6 +48,7 @@ from app.platform.jobs.models import (
     MANIFEST_UPLOAD_CREDIT_FIELD,
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
+    RETENTION_PAUSED_METADATA_KEY,
     TERMINAL_STATUSES,
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
     WORKSPACE_TRANSFER_METADATA_KEY,
@@ -64,6 +65,7 @@ from app.platform.jobs.schemas import (
     JobStatusBatchRequest,
     JobStatusBatchResponse,
     JobRefreshRunSummary,
+    JobRetentionPaused,
     JobStatusResponse,
     MercatorClipWarning,
     ReservedRenameWarning,
@@ -714,6 +716,8 @@ def _redacted_job_status(job: IngestJob) -> JobStatusResponse:
     - ``archive_failed``: an internal storage outcome.
     - ``temporal_parse_errors``: values are unparsed cell text from the
       source data.
+    - ``retention_paused``: names a retention rule, which only those who
+      manage the dataset act on.
     - ``can_retry`` / ``retry_reason``: retry is owner-or-policy, so
       ``False`` is the honest answer here, not a concealment; also spares a
       storage round trip this caller cannot act on.
@@ -735,6 +739,7 @@ def _redacted_job_status(job: IngestJob) -> JobStatusResponse:
         rows_failed=None,
         archive_failed=False,
         temporal_parse_errors={},
+        retention_paused=None,
         started_at=job.started_at,
         completed_at=job.completed_at,
         created_at=job.created_at,
@@ -752,6 +757,25 @@ _WARNING_MODELS: dict[str, Any] = {
     "manifest_groups_left_off": ManifestGroupsLeftOffWarning,
     "manifest_widening_kept": ManifestWideningKeptWarning,
 }
+
+
+def _retention_paused(job: IngestJob) -> JobRetentionPaused | None:
+    import structlog
+    from pydantic import ValidationError
+
+    stored = (job.user_metadata or {}).get(RETENTION_PAUSED_METADATA_KEY)
+    if stored is None:
+        return None
+    try:
+        return JobRetentionPaused.model_validate(stored)
+    except ValidationError as exc:
+        structlog.get_logger().warning(
+            "Dropping malformed retention pause",
+            job_id=str(job.id),
+            # The input names a column.
+            errors=exc.errors(include_input=False, include_url=False),
+        )
+        return None
 
 
 async def _job_to_status_response(
@@ -853,6 +877,7 @@ async def _job_to_status_response(
         rows_failed=(job.user_metadata or {}).get("rows_failed"),
         archive_failed=archive_failed,
         temporal_parse_errors=temporal_parse_errors,
+        retention_paused=_retention_paused(job),
         started_at=job.started_at,
         completed_at=job.completed_at,
         created_at=job.created_at,

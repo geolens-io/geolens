@@ -1125,9 +1125,16 @@ re-upload, a re-upload from a service and a publish from the CLI or a
 desktop connector all count as replacements. If one of these runs on a
 schedule and sends rows older than the window, it pauses the policy on every
 run and old rows accumulate. Send only rows inside the window, or save the
-policy again after each run. A file that matches the current table of a
-dataset imported from a file replaces nothing, and an unchanged manifest
-entry is skipped, so the policy stays on and keeps deleting expired rows.
+policy again after each run. The job's `retention_paused` field reports a policy
+its run paused because of older rows, and the CLI prints it with `--wait`. It is
+null for every other pause, such as a date column that was recreated or changed
+type. It is also null when the policy was already paused, so a second publish of
+old rows reports nothing. The dataset page keeps a notice up for owners and
+admins until the policy is saved again or turned off, whatever paused it.
+To catch every pause, check `paused_retention` on the dataset after each run.
+A file that matches the current table of a dataset imported from a file replaces
+nothing, and an unchanged manifest entry is skipped, so the policy stays on and
+keeps deleting expired rows.
 
 A refresh of a service or database dataset reads the dataset's own source
 again and keeps the policy whatever the age of its rows. A refresh that

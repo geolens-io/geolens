@@ -2121,12 +2121,15 @@ def refresh(
                 credential_provenance=sdk.credential_provenance,
                 token=token,
                 timeout=timeout,
+                on_reauthenticated=replace_client,
             )
         except _refresh.RefreshRequestError as exc:
             state.output.error(exc.message)
             raise typer.Exit(exc.exit_code)
 
     payload = _refresh.refresh_payload(accepted, poll)
+    if poll is not None and poll.succeeded:
+        _add_retention_paused(active_client, payload)
     if poll is not None and poll.status == "unreadable":
         payload["error_message"] = (
             f"Refresh history could not be read for dataset {payload['dataset_id']} "
@@ -2150,6 +2153,7 @@ def refresh(
             f"Refresh complete for dataset {payload['dataset_id']} "
             f"(job {payload['job_id']}, run {payload['run_id']})"
         )
+        _warn_retention_paused(state, payload)
     elif poll.status == "unreadable":
         state.output.error(payload["error_message"])
     elif poll.status == "blocked":
@@ -2179,6 +2183,18 @@ def _fail_unknown_start(
     if not state.json_mode or exc.exit_code != EXIT_NETWORK:
         state.output.error(payload["error_message"])
     raise typer.Exit(exc.exit_code)
+
+
+def _add_retention_paused(client: Any, payload: dict[str, Any]) -> None:
+    """Report the row retention rule a finished replacement paused, if any."""
+    paused = _refresh.read_retention_paused(client, payload["job_id"])
+    if paused is not None:
+        payload["retention_paused"] = paused
+
+
+def _warn_retention_paused(state: AppState, payload: Mapping[str, Any]) -> None:
+    if "retention_paused" in payload:
+        state.output.warn(_refresh.retention_paused_text(payload["retention_paused"]))
 
 
 def _check_accepted_work(poll: _refresh.RefreshPollResult) -> str:
@@ -2403,6 +2419,12 @@ def replace(
             state.output.success(f"Replace queued for dataset {dataset_uuid} (job {job_id})")
         return
 
+    active_client = sdk.client
+
+    def use_client(replacement: Any) -> None:
+        nonlocal active_client
+        active_client = replacement
+
     try:
         poll = _refresh.wait_for_refresh_run(
             sdk.client,
@@ -2412,6 +2434,7 @@ def replace(
             instance=state.active_instance(),
             credential_kind=sdk.credential_kind,
             credential_provenance=sdk.credential_provenance,
+            on_reauthenticated=use_client,
         )
     except _refresh.RefreshRequestError as exc:
         state.output.error(exc.message)
@@ -2432,6 +2455,8 @@ def replace(
     if blocked:
         payload["review_reasons"] = _refresh.blocked_review_reasons(poll)
 
+    if poll.succeeded:
+        _add_retention_paused(active_client, payload)
     if state.json_mode:
         state.output.json(payload)
         if poll.status == "unreadable" and not poll.error_printed:
@@ -2440,6 +2465,7 @@ def replace(
         state.output.success(
             f"Replace complete for dataset {dataset_uuid} (job {job_id})"
         )
+        _warn_retention_paused(state, payload)
     elif poll.status == "unreadable":
         state.output.error(payload["error_message"])
     elif blocked:
