@@ -427,6 +427,30 @@ async def defer_metadata_embedding(
         )
 
 
+# The frontend's error map matches this sentence.
+TIME_PERIOD_REVERSED = (
+    "The time period can't end before it starts. Change the other date first, "
+    "or send both dates together."
+)
+
+
+def _refuse_reversed_time_period(record: Any, meta: Any) -> None:
+    """Raise ValueError when the time period to store would end before it starts.
+
+    A body can name one end alone, so the other is the stored one: call with
+    ``record`` as committed, holding its row.
+    """
+    if not meta.model_fields_set & {"data_vintage_start", "data_vintage_end"}:
+        return
+    sent = meta.model_dump(
+        include={"data_vintage_start", "data_vintage_end"}, exclude_unset=True
+    )
+    start = sent.get("data_vintage_start", record.temporal_start)
+    end = sent.get("data_vintage_end", record.temporal_end)
+    if start is not None and end is not None and end < start:
+        raise ValueError(TIME_PERIOD_REVERSED)
+
+
 async def update_user_metadata(
     session: AsyncSession,
     dataset_id: uuid.UUID,
@@ -479,6 +503,8 @@ async def update_user_metadata(
             "visibility",
             "record_status",
             "created_by",
+            "temporal_start",
+            "temporal_end",
             *(a for f, a in _RECORD_FIELD_MAP.items() if f in named),
         ],
     )
@@ -493,6 +519,7 @@ async def update_user_metadata(
         # now that the rows are held.
         await recheck_after_locks(session)
 
+    _refuse_reversed_time_period(record, meta)
     if "language" in meta.model_fields_set:
         effective_language = meta.language or "en"
         collision = await session.scalar(

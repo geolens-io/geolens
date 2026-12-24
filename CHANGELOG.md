@@ -467,6 +467,8 @@ restart and what to do when an upgrade fails partway.
   (`column_changed`) when the preview is stale. The parameter is optional.
 - Adding a column named `id`, `fid`, `ogc_fid` or after a PostgreSQL system
   column, such as `xmin`, now says that the name is reserved before it is sent.
+- A dataset's time period can't be saved ending before it starts. The API
+  answers 422 and says which dates to change, where it used to answer 500.
 - A translation can't be stored in the language that another save has just made
   the record's main language.
 - Collection and metadata edits can refresh the catalog cache with one

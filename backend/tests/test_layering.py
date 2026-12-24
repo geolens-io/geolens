@@ -1271,8 +1271,8 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # A metadata edit judges its visibility and status change as one move, and a
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
-        # publication will meet it.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 769,
+        # publication will meet it. The time period is judged as it would be stored.
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 796,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.

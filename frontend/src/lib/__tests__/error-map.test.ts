@@ -57,6 +57,18 @@ describe('API error localization boundary', () => {
     expect(translateApiErrorDetail(detail, 422)).toContain('1 MB');
   });
 
+  it.each([
+    [
+      "The time period can't end before it starts. Change the other date first, or send both dates together.",
+      422,
+      'errors.timePeriodReversed',
+      'Change the other date first',
+    ],
+  ])('maps the refusal "%s" to its own message', (detail, status, key, text) => {
+    expect(classifyApiError(detail, status)).toEqual({ key });
+    expect(translateApiErrorDetail(detail, status)).toContain(text);
+  });
+
   it('tells an owner at the dataset key limit to revoke one first', () => {
     const detail = 'This dataset already has 100 active keys. Revoke one to create another.';
     expect(classifyApiError(detail, 409)).toEqual({ key: 'errors.datasetKeyLimit' });
