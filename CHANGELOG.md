@@ -7,7 +7,7 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
-## [1.38.0] - 2026-12-23
+## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
 0114 pauses every row retention rule until an owner or admin saves it again.
