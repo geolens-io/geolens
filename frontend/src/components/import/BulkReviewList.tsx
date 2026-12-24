@@ -548,6 +548,10 @@ export function BulkReviewList({
                       </div>
                     )}
 
+                  {isFilePreview(entry.previewData) && entry.previewData.attachments_omitted && (
+                    <p className="mb-3 text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
+                  )}
+
                   {/* "Ingest all layers" button for multi-layer files */}
                   {isFilePreview(entry.previewData) &&
                     entry.previewData.layers &&

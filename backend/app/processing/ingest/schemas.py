@@ -125,6 +125,10 @@ class PreviewResponse(BaseModel):
         default=None,
         description="Auto-detected lat/lon or geometry columns for CSV/Excel sources. Null for native geospatial formats.",
     )
+    attachments_omitted: bool | None = Field(
+        default=None,
+        description="True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.",
+    )
 
 
 class RasterPreviewResponse(BaseModel):

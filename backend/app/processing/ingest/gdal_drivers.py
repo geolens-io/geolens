@@ -109,6 +109,36 @@ _DRIVERS_BY_EXTENSION: dict[str, tuple[str, ...]] = {
     ".pmtiles": ("PMTiles",),
 }
 
+GEODATABASE_DRIVER = "OpenFileGDB"
+# A file geodatabase keeps a feature class's attachments in `<name>__ATTACH`
+# and the link back to it in `<name>__ATTACHREL`; neither is a dataset.
+_GDB_ATTACHMENT_SUFFIXES = ("__ATTACH", "__ATTACHREL")
+
+
+def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
+    """The layers to offer: a geodatabase's without its attachment tables.
+
+    The suffixes mean attachment only in a geodatabase. One that holds nothing
+    else keeps them so it still previews.
+    """
+    if driver != GEODATABASE_DRIVER:
+        return layers
+    return [
+        lyr
+        for lyr in layers
+        if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
+    ] or layers
+
+
+def attachments_omitted_unread(driver: str | None, file_path: str) -> bool | None:
+    """``attachments_omitted`` for a source whose full layer list wasn't read.
+
+    Unknown (None) for a geodatabase, and when no driver was reported for a
+    file whose extension allows one; False for any other format.
+    """
+    drivers = (driver,) if driver else allowed_input_drivers(file_path)
+    return None if GEODATABASE_DRIVER in drivers else False
+
 
 def allowed_input_drivers(file_path: str) -> tuple[str, ...]:
     """The drivers that may be attempted for a staged upload path.

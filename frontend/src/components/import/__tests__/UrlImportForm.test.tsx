@@ -441,6 +441,22 @@ describe('UrlImportForm', () => {
     expect(peekUrlImport()).toBeNull();
   });
 
+  test.each([
+    [true, 1],
+    [false, 0],
+    [null, 0],
+    [undefined, 0],
+  ])('attachments_omitted %s shows %i notices', async (omitted, notices) => {
+    mockUploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockResolvedValue({ ...VECTOR_PREVIEW, attachments_omitted: omitted });
+
+    render(<UrlImportForm />);
+    await fetchUrl('https://files.example.test/survey.gdb.zip');
+
+    await screen.findByRole('button', { name: 'commit-stub' });
+    expect(screen.queryAllByText('preview.attachmentsOmitted')).toHaveLength(notices);
+  });
+
   test('multi-layer preview shows the layer picker and threads layer_name', async () => {
     mockUploadFromUrl.mockResolvedValue({ job_id: 'job-3', status: 'pending' });
     mockPreviewFile.mockResolvedValue({

@@ -303,9 +303,10 @@ export type MessageResponse = components['schemas']['RegisterResponse'];
 export type SignupResponse = components['schemas']['RegisterResponse'];
 
 // The API declares detected geometry columns as an open dict; the import form reads these three.
-// `crs_unresolved` is optional here because a service preview is read through this type and has no such field.
-export type FilePreviewResponse = Omit<components['schemas']['PreviewResponse'], 'detected_geometry_columns' | 'crs_unresolved'> & {
+// `crs_unresolved` and `attachments_omitted` are optional here because a service preview is read through this type and has neither.
+export type FilePreviewResponse = Omit<components['schemas']['PreviewResponse'], 'detected_geometry_columns' | 'crs_unresolved' | 'attachments_omitted'> & {
   crs_unresolved?: boolean;
+  attachments_omitted?: boolean | null;
   detected_geometry_columns?: {
     x_column: string | null;
     y_column: string | null;

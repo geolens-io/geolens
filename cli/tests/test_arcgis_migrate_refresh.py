@@ -15,6 +15,9 @@ from geolens_cli import arcgis_migrate as migrate_mod
 from geolens_cli import arcgis_migrate_cutover as cutover_mod
 from geolens_cli import arcgis_migrate_refresh as refresh_mod
 from geolens_cli import arcgis_migrate_session as session_mod
+from geolens_cli.arcgis_migrate_files import JOB_KEY
+from geolens_cli.arcgis_migrate_state import ItemState
+from geolens_cli.arcgis_plan import IMPORT_FILE
 from geolens_cli.arcgis_portal import PortalError
 from geolens_cli.main import app
 
@@ -1498,6 +1501,332 @@ def test_a_layer_added_to_a_migrated_multi_layer_file_is_reported_and_blocks_cut
         "layer Hydrants is in the file but isn't migrated"
     ]
     assert payload["cutover"]["refused"] == ["unfinished-items"]
+
+
+@pytest.mark.parametrize(
+    ("first", "again", "loss"),
+    [
+        (False, {"attachments_omitted": True}, "has"),
+        (True, {"attachments_omitted": False}, None),
+        (False, {"attachments_omitted": None}, "may have"),
+        (False, {}, "may have"),
+    ],
+    ids=["gained", "removed", "unknown", "older_server"],
+)
+@pytest.mark.parametrize("names", [None, ["Roads", "Parcels"]], ids=["one", "many"])
+def test_a_replaced_geodatabase_takes_the_new_files_answer_on_attachments(
+    runner, tmp_path, geolens, portal, first, again, loss, names
+):
+    files.FakeFiles(geolens, layer_names=names).omitted = {"attachments_omitted": first}
+    plan_file = files._plan(tmp_path, **files.GEODATABASE)
+    _edit_plan(plan_file, (D3,))
+    result, _ = _migrate(runner, plan_file)
+    assert result.exit_code == 0, result.output
+    recorded = _state(plan_file)["items"][D3]
+    assert set(recorded["attachments"].values()) == {first}
+    for n, dataset in enumerate(recorded["dataset_ids"]):
+        job = _uuid("0c", f"{n:02d}")
+        preview = {**_preview(job), **again}
+        if names:
+            preview["all_layers"] = [{"name": name} for name in names]
+        run = _run(dataset, _uuid("5e", f"{n:02d}"), "succeeded", ingest_job_id=job)
+        queued = {"job_id": job, "status": "pending", "message": "queued"}
+        geolens.routes.update(
+            {
+                f"POST /datasets/{dataset}/reupload": (201, queued),
+                f"POST /datasets/{dataset}/reupload/{job}/preview": preview,
+                f"POST /datasets/{dataset}/reupload/{job}/commit": (202, queued),
+                f"GET /datasets/{dataset}/refresh-runs": {"runs": [run], "total": 1},
+            }
+        )
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    assert payload["not_up_to_date"] == {}
+    now = _state(plan_file)["items"][D3]["attachments"]
+    assert now == dict.fromkeys(
+        recorded["layer_datasets"], again.get("attachments_omitted")
+    )
+    if loss is None:
+        assert result.exit_code == 0, result.output
+        assert payload["cutover"]["marked"] is True
+        return
+    assert result.exit_code == 1
+    assert payload["cutover"]["refused"] == ["attachment-loss"]
+    [check] = payload["cutover"]["checks"]
+    assert len(check["items"]) == len(recorded["dataset_ids"])
+    assert all(
+        item["reason"].endswith(f") {loss} attachments") for item in check["items"]
+    )
+
+
+def _geodatabase_replacement(runner, tmp_path, geolens, first, again):
+    """A migrated geodatabase, its replacement routed: the preview answers
+    *again*, and the run shows in the history once the commit is accepted."""
+    files.FakeFiles(geolens).omitted = {"attachments_omitted": first}
+    plan_file = files._plan(tmp_path, **files.GEODATABASE)
+    _edit_plan(plan_file, (D3,))
+    result, _ = _migrate(runner, plan_file)
+    assert result.exit_code == 0, result.output
+    [dataset] = _state(plan_file)["items"][D3]["dataset_ids"]
+    job = _uuid("0c", "01")
+    queued = {"job_id": job, "status": "pending", "message": "queued"}
+    run = _run(dataset, _uuid("5e", "01"), "succeeded", ingest_job_id=job)
+    geolens.routes.update(
+        {
+            f"POST /datasets/{dataset}/reupload": (201, queued),
+            f"POST /datasets/{dataset}/reupload/{job}/preview": {
+                **_preview(job),
+                "attachments_omitted": again,
+            },
+            f"POST /datasets/{dataset}/reupload/{job}/commit": (202, queued),
+            f"GET /datasets/{dataset}/refresh-runs": {"runs": [run], "total": 1},
+        }
+    )
+    return plan_file, f"/datasets/{dataset}/reupload/{job}/commit"
+
+
+def _assert_asks_about_attachments(plan_file: Path, result, payload) -> None:
+    assert result.exit_code == 1, result.output
+    assert set(_state(plan_file)["items"][D3]["attachments"].values()) == {True}
+    assert "attachment-loss" in payload["cutover"]["refused"]
+
+
+def test_a_refused_replacement_keeps_the_old_files_answer_on_attachments(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, True, False)
+    geolens.routes[f"POST {commit}"] = _stale
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    assert "refused the replacement" in payload["not_up_to_date"][D3][0]
+    _assert_asks_about_attachments(plan_file, result, payload)
+
+
+def test_an_adopted_replacement_brings_its_answer_on_attachments(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+
+    def interrupted(seen):
+        raise KeyboardInterrupt
+
+    geolens.routes[f"POST {commit}"] = interrupted
+    _migrate(runner, plan_file, "--only", D3)
+    entry = _state(plan_file)["items"][D3]
+    assert set(entry["attachments"].values()) == {False}
+    [marker] = entry["refreshing"].values()
+    assert marker["attachments"] is True
+
+    # The rerun's own replacement is refused, so only the adopted run answers.
+    [dataset] = entry["dataset_ids"]
+    geolens.routes[f"POST {commit}"] = _stale
+    served = geolens.routes[f"GET /datasets/{dataset}"]
+    geolens.routes[f"GET /datasets/{dataset}"] = lambda s: {
+        **served(s),
+        "updated_at": LATER,
+        "updated_by": layers.OPERATOR,
+    }
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    _assert_asks_about_attachments(plan_file, result, payload)
+
+
+def test_a_published_replacement_records_its_answer_on_attachments(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, _ = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    assert payload["not_up_to_date"] == {}
+    _assert_asks_about_attachments(plan_file, result, payload)
+
+
+def test_a_held_replacement_accepted_later_brings_its_answer_on_attachments(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    [dataset] = _state(plan_file)["items"][D3]["dataset_ids"]
+    history = f"GET /datasets/{dataset}/refresh-runs"
+    [run] = geolens.routes[history]["runs"]
+    run.update(status="blocked", verification={"review_reasons": ["row_count"]})
+    _migrate(runner, plan_file, "--only", D3)
+    entry = _state(plan_file)["items"][D3]
+    assert set(entry["attachments"].values()) == {False}
+    [marker] = entry["refreshing"].values()
+    assert marker["blocked"] == run["id"] and marker["attachments"] is True
+
+    successor = _uuid("8e", "01")
+    run["verification"]["acceptance_consumed_by_run_id"] = successor
+    accepted = _run(
+        dataset,
+        successor,
+        "succeeded",
+        triggered_by=layers.OPERATOR,
+        verification={"accepted_blocked_run_id": run["id"], "data_revision": 0},
+    )
+    geolens.routes[history] = {"runs": [accepted, run], "total": 2}
+    served = geolens.routes[f"GET /datasets/{dataset}"]
+    geolens.routes[f"GET /datasets/{dataset}"] = lambda s: {
+        **served(s),
+        "updated_at": LATER,
+        "updated_by": layers.OPERATOR,
+    }
+    geolens.routes[f"POST {commit}"] = _stale
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    _assert_asks_about_attachments(plan_file, result, payload)
+
+
+def _edit_in_geolens(geolens, dataset: str) -> None:
+    served = geolens.routes[f"GET /datasets/{dataset}"]
+    geolens.routes[f"GET /datasets/{dataset}"] = lambda s: {
+        **served(s),
+        "updated_at": LATER,
+        "updated_by": ALICE,
+    }
+
+
+@pytest.mark.parametrize("interrupted", [False, True], ids=["watched", "adopted"])
+def test_a_published_replacement_edited_since_still_records_its_answer_on_attachments(
+    runner, tmp_path, geolens, portal, interrupted
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    [dataset] = _state(plan_file)["items"][D3]["dataset_ids"]
+    accepted = geolens.routes[f"POST {commit}"]
+
+    def publish_then_edit(seen):
+        _edit_in_geolens(geolens, dataset)
+        if interrupted:
+            raise KeyboardInterrupt
+        return accepted
+
+    geolens.routes[f"POST {commit}"] = publish_then_edit
+    if interrupted:
+        _migrate(runner, plan_file, "--only", D3)
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    assert "changed in GeoLens" in payload["not_up_to_date"][D3][0]
+    _assert_asks_about_attachments(plan_file, result, payload)
+
+
+def _asked_about_attachments(payload) -> list[str]:
+    return [
+        item["reason"]
+        for check in payload["cutover"]["checks"]
+        if check["check"] == "attachment-loss"
+        for item in check["items"]
+    ]
+
+
+def _interrupt_after_commit(runner, geolens, plan_file: Path, commit: str) -> None:
+    """A replacement GeoLens accepted, and a run that ended before hearing so."""
+
+    def interrupted(seen):
+        raise KeyboardInterrupt
+
+    geolens.routes[f"POST {commit}"] = interrupted
+    _migrate(runner, plan_file, "--only", D3)
+
+
+ACCEPT_UNFINISHED = ("--cutover", "--accept-unfinished-items")
+
+
+@pytest.mark.parametrize("why", ["download_fails", "over_the_limit"])
+def test_cutover_asks_about_a_published_replacement_a_rerun_cannot_adopt(
+    runner, tmp_path, geolens, portal, monkeypatch, why
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    _interrupt_after_commit(runner, geolens, plan_file, commit)
+    if why == "download_fails":
+
+        def fail(*args):
+            raise refresh_mod.ItemFailed("the download failed")
+
+        monkeypatch.setattr(refresh_mod, "_download", fail)
+    else:
+        path = plan_file.parent / "arcgis-inventory.json"
+        inventory = json.loads(path.read_text())
+        for row in inventory["items"]:
+            row["size_bytes"] = 10**15
+        path.write_text(json.dumps(inventory))
+
+    result, payload = _migrate(runner, plan_file, *ACCEPT_UNFINISHED)
+
+    assert result.exit_code == 1, result.output
+    [reason] = _asked_about_attachments(payload)
+    assert reason.endswith(") has attachments")
+
+
+def test_cutover_asks_about_a_replacement_still_running_at_the_deadline(
+    runner, tmp_path, geolens, portal, monkeypatch
+):
+    plan_file, _ = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    [dataset] = _state(plan_file)["items"][D3]["dataset_ids"]
+    [run] = geolens.routes[f"GET /datasets/{dataset}/refresh-runs"]["runs"]
+    run["status"] = "running"
+    monkeypatch.setattr(refresh_mod, "JOB_TIMEOUT", 0.05)
+    monkeypatch.setattr(refresh_mod, "JOB_POLL_INTERVAL", 0.01)
+
+    result, payload = _migrate(runner, plan_file, *ACCEPT_UNFINISHED)
+
+    assert result.exit_code == 1, result.output
+    [reason] = _asked_about_attachments(payload)
+    assert reason.endswith(") has attachments")
+
+
+def test_a_cutover_dry_run_after_an_interruption_asks_about_attachments(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    _interrupt_after_commit(runner, geolens, plan_file, commit)
+
+    result, payload = _migrate(runner, plan_file, "--cutover", "--dry-run")
+
+    [reason] = _asked_about_attachments(payload)
+    assert reason.endswith(") has attachments"), result.output
+
+
+@pytest.mark.parametrize(
+    ("item_type", "expected"),
+    [("File Geodatabase", ["may have"]), ("CSV", [])],
+)
+def test_a_pending_replacement_with_no_answer_is_asked_about_for_a_geodatabase_only(
+    item_type, expected
+):
+    entry = ItemState(
+        status="done",
+        layer_datasets={JOB_KEY: "d"},
+        attachments={JOB_KEY: False},
+        refreshing={"d": {"attachments": None}},
+    )
+    item = {"action": IMPORT_FILE, "type": item_type}
+
+    losses = cutover_mod.attachment_losses(item, entry)
+
+    assert [has for _source, _dataset, has in losses] == expected
+
+
+def test_the_answer_on_attachments_is_saved_before_the_commit_is_sent(
+    runner, tmp_path, geolens, portal
+):
+    plan_file, commit = _geodatabase_replacement(runner, tmp_path, geolens, False, True)
+    accepted = geolens.routes[f"POST {commit}"]
+    saved = []
+
+    def commit_seen(seen):
+        saved.extend(_state(plan_file)["items"][D3]["refreshing"].values())
+        return accepted
+
+    geolens.routes[f"POST {commit}"] = commit_seen
+
+    _migrate(runner, plan_file, "--only", D3)
+
+    assert [marker.get("attachments") for marker in saved] == [True]
 
 
 def test_a_replacement_of_a_file_that_now_holds_several_layers_is_not_committed(

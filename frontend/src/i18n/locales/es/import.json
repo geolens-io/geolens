@@ -433,7 +433,8 @@
     "moreColumns_other": "+{{count}} columnas más",
     "noSampleData": "No hay datos de muestra disponibles",
     "geometryDetected": "Columnas de geometría detectadas",
-    "nonSpatial": "Tabla no espacial"
+    "nonSpatial": "Tabla no espacial",
+    "attachmentsOmitted": "Esta geodatabase tiene tablas de archivos adjuntos. GeoLens no importa archivos adjuntos, así que conserve el archivo original."
   },
   "metadata": {
     "title": "Configuración de importación",

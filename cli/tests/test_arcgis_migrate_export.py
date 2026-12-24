@@ -1952,3 +1952,12 @@ def test_a_recorded_empty_data_file_is_dropped_by_the_next_run(
     assert len(portal.requests_to(f"content/items/{D2}/data")) == downloads + 1
     assert sorted(p.name for p in folder.iterdir()) == ["item.json"]
     assert set(_state(plan_file)["items"][D2]["export"]["files"]) == {"item.json"}
+
+
+def test_the_dashboard_note_names_the_widgets_geolens_has():
+    note = export_module.replacement_note("Dashboard")
+    has, _, missing = note.partition("full page")
+
+    for widget in ("pie chart", "table", "feature list"):
+        assert widget in has
+    assert "lists" not in missing

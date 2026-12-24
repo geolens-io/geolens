@@ -111,11 +111,13 @@ NOTES: dict[str, str] = {
     "Web Experience": _APP_REBUILD,
     "Dashboard": (
         "Maps carry over. A GeoLens map can hold a dashboard of indicator, "
-        "bar chart, histogram, category selector and Markdown widgets, shown "
-        "beside the map in the viewer, share links and embeds, or across the "
-        "full page with the map hidden; lists, filters and other widgets have "
-        "no equivalent. The data they summarize is in the imported datasets "
-        "and queryable through the API, OGC Features and the MCP server."
+        "bar chart, pie chart, histogram, table, feature list, category "
+        "selector and text widgets, shown beside the map in the viewer, share "
+        "links and embeds, or across the full page with the map hidden; "
+        "gauges, date and number selectors, embedded content and other "
+        "elements have no equivalent. The data they summarize is in the "
+        "imported datasets and queryable through the API, OGC Features and the "
+        "MCP server."
     ),
     "Form": (
         "Results import as a dataset. The form has no equivalent; it is saved "

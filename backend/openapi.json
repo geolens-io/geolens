@@ -20721,6 +20721,18 @@
             ],
             "description": "Auto-detected lat/lon or geometry columns for CSV/Excel sources. Null for native geospatial formats.",
             "title": "Detected Geometry Columns"
+          },
+          "attachments_omitted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.",
+            "title": "Attachments Omitted"
           }
         },
         "required": [
@@ -22686,6 +22698,18 @@
             "description": "True when the commit is refused as missing_crs_reupload unless it sends srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to EPSG:4326.",
             "title": "Crs Required",
             "type": "boolean"
+          },
+          "attachments_omitted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check, and for a service.",
+            "title": "Attachments Omitted"
           }
         },
         "required": [

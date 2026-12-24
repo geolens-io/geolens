@@ -1828,6 +1828,57 @@ class TestReuploadMultiLayer:
             len(call_args.args) > 1 and call_args.args[1] == "addresses"
         )
 
+    @pytest.mark.parametrize(
+        ("read", "expected"),
+        [
+            ({"attachments_omitted": True}, True),
+            ({"attachments_omitted": False}, False),
+            ({"attachments_omitted": None}, None),
+            ({}, None),
+        ],
+    )
+    async def test_preview_says_whether_attachment_tables_were_left_out(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        test_db_session,
+        mock_ogrinfo_preview,
+        read,
+        expected,
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        dataset = await _create_dataset(test_db_session, created_by=admin_id)
+        resp = await client.post(
+            f"/datasets/{dataset.id}/reupload",
+            files={
+                "file": (
+                    "sites.geojson",
+                    b'{"type":"FeatureCollection","features":[]}',
+                    "application/json",
+                )
+            },
+            headers=admin_auth_header,
+        )
+        assert resp.status_code == 201, resp.text
+        mock_ogrinfo_preview.return_value = {
+            "srid": 4326,
+            "geometry_type": "Point",
+            "layer_name": "sites",
+            "feature_count": 1,
+            "columns": [],
+            "sample_rows": [],
+            "all_layers": None,
+            **read,
+        }
+
+        resp = await client.post(
+            f"/datasets/{dataset.id}/reupload/{resp.json()['job_id']}/preview",
+            headers=admin_auth_header,
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["attachments_omitted"] is expected
+
     async def test_commit_persists_layer_name_to_source_layer(
         self,
         client: AsyncClient,

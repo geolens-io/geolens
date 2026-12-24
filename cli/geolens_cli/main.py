@@ -3222,7 +3222,8 @@ def arcgis_migrate(
         bool,
         typer.Option(
             "--accept-attachment-loss",
-            help="With --cutover, accept that migrated layers' attachments stay behind",
+            help="With --cutover, accept that attachments of migrated layers and "
+            "geodatabases stay behind",
         ),
     ] = False,
     accept_layer_property_loss: Annotated[

@@ -433,7 +433,8 @@
     "moreColumns_other": "+{{count}} weitere Spalten",
     "noSampleData": "Keine Beispieldaten verfügbar",
     "geometryDetected": "Geometriespalten erkannt",
-    "nonSpatial": "Nicht-räumliche Tabelle"
+    "nonSpatial": "Nicht-räumliche Tabelle",
+    "attachmentsOmitted": "Diese Geodatabase enthält Tabellen mit Anhängen. GeoLens importiert keine Anhänge. Bewahren Sie daher die Originaldatei auf."
   },
   "metadata": {
     "title": "Importeinstellungen",

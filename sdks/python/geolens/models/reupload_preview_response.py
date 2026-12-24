@@ -56,6 +56,8 @@ class ReuploadPreviewResponse:
         crs_required (bool | Unset): True when the commit is refused as missing_crs_reupload unless it sends
             srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to
             EPSG:4326. Default: False.
+        attachments_omitted (bool | None | Unset): True when the file is a geodatabase whose attachment tables were left
+            out. GeoLens doesn't import attachments. Null when GeoLens couldn't check, and for a service.
     """
 
     job_id: UUID
@@ -73,6 +75,7 @@ class ReuploadPreviewResponse:
     review_fingerprint: None | str | Unset = UNSET
     crs_unresolved: bool | Unset = False
     crs_required: bool | Unset = False
+    attachments_omitted: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +142,12 @@ class ReuploadPreviewResponse:
 
         crs_required = self.crs_required
 
+        attachments_omitted: bool | None | Unset
+        if isinstance(self.attachments_omitted, Unset):
+            attachments_omitted = UNSET
+        else:
+            attachments_omitted = self.attachments_omitted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -166,6 +175,8 @@ class ReuploadPreviewResponse:
             field_dict["crs_unresolved"] = crs_unresolved
         if crs_required is not UNSET:
             field_dict["crs_required"] = crs_required
+        if attachments_omitted is not UNSET:
+            field_dict["attachments_omitted"] = attachments_omitted
 
         return field_dict
 
@@ -300,6 +311,17 @@ class ReuploadPreviewResponse:
 
         crs_required = d.pop("crs_required", UNSET)
 
+        def _parse_attachments_omitted(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        attachments_omitted = _parse_attachments_omitted(
+            d.pop("attachments_omitted", UNSET)
+        )
+
         reupload_preview_response = cls(
             job_id=job_id,
             source_filename=source_filename,
@@ -316,6 +338,7 @@ class ReuploadPreviewResponse:
             review_fingerprint=review_fingerprint,
             crs_unresolved=crs_unresolved,
             crs_required=crs_required,
+            attachments_omitted=attachments_omitted,
         )
 
         reupload_preview_response.additional_properties = d

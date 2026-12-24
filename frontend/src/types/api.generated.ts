@@ -15957,6 +15957,11 @@ export interface components {
             detected_geometry_columns?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Attachments Omitted
+             * @description True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
+             */
+            attachments_omitted?: boolean | null;
         };
         /**
          * PreviousVersionResponse
@@ -16769,6 +16774,11 @@ export interface components {
              * @default false
              */
             crs_required: boolean;
+            /**
+             * Attachments Omitted
+             * @description True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check, and for a service.
+             */
+            attachments_omitted?: boolean | null;
         };
         /** ReuploadResponse */
         ReuploadResponse: {

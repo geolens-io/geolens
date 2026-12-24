@@ -178,6 +178,14 @@ def _layer_names(preview: Any) -> list[str]:
     return [layer.name for layer in layers]
 
 
+def _attachments_omitted(preview: Any) -> bool | None:
+    """Whether the server left attachment tables out of the file; None when it
+    couldn't check, or is too old to say."""
+    # Read from the raw reply: an SDK from before the field has no attribute.
+    value = preview.to_dict().get("attachments_omitted")
+    return value if isinstance(value, bool) else None
+
+
 def _geometry_columns(preview: Any) -> dict[str, Any]:
     """The x, y or WKT columns the preview detected in a CSV, or nothing."""
     detected = preview.detected_geometry_columns
@@ -553,6 +561,9 @@ def import_file(
                 "import the parts"
             ],
         )
+    # Saved with the job below, so a resumed import still knows it.
+    keys = [_layer_key(name) for name in layers] if len(layers) > 1 else [JOB_KEY]
+    entry.attachments = dict.fromkeys(keys, _attachments_omitted(preview))
     if len(layers) > 1:
         failed = _fan_out(ctx, job_id, layers, base, visibility, entry, link)
         return ItemResult(

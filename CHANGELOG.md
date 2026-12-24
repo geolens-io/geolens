@@ -729,6 +729,15 @@ restart and what to do when an upgrade fails partway.
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
+- Importing a file geodatabase now says when its attachment tables were left
+  out, on the import page and as `attachments_omitted` in the file preview:
+  true, false, or null when GeoLens couldn't check. The re-upload preview
+  returns the same field. `geolens arcgis migrate --cutover` checks a migrated
+  geodatabase again and asks for `--accept-attachment-loss` unless the answer
+  is false, so a plan that passed before can now be refused.
+- The note `geolens arcgis migrate` writes for an ArcGIS Dashboard now lists the
+  pie chart, table and feature list widgets. It said lists had no equivalent in
+  GeoLens.
 - On admin pages, the sidebar no longer covers the start of the site banner or
   of the notice that a new version is available.
 - Below 1280 px, the audit log shows a row's resource, with its link, under

@@ -11861,6 +11861,12 @@ export type PreviewResponse = {
     detected_geometry_columns?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Attachments Omitted
+     *
+     * True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
+     */
+    attachments_omitted?: boolean | null;
 };
 
 /**
@@ -12970,6 +12976,12 @@ export type ReuploadPreviewResponse = {
      * True when the commit is refused as missing_crs_reupload unless it sends srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to EPSG:4326.
      */
     crs_required?: boolean;
+    /**
+     * Attachments Omitted
+     *
+     * True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check, and for a service.
+     */
+    attachments_omitted?: boolean | null;
 };
 
 /**

@@ -1416,9 +1416,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Ingest API router debt, including the commit door's token scheme check and the
     # commit doors' dataset-count check; split upload, import and registration
     # endpoints before raising further. Each upload door branches once per 3D upload
-    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot
-    # and passes a raster's size refusal through with its code.
-    "backend/app/processing/ingest/router.py": 1707,
+    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot,
+    # passes a raster's size refusal through with its code and says when a
+    # geodatabase's attachment tables were left out.
+    "backend/app/processing/ingest/router.py": 1708,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1470,8 +1471,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/embeddings/backfill.py": 907,
     # Reupload preview, compatibility (a registered table's refusal included),
     # the file and service review, and staged commit share an endpoint
-    # lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1810,
+    # lifecycle and the capability its jobs record. The file preview also says
+    # when a geodatabase's attachment tables were left out.
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1811,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
@@ -1484,8 +1486,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # a manifest version 2 create.
     "backend/app/processing/ingest/tasks_vector.py": 1243,
     # GDAL environments, timeouts, reaping and error sanitization share one process
-    # boundary.
-    "backend/app/processing/ingest/ogr.py": 1972,
+    # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
+    # each read path here says whether attachment tables were left out.
+    "backend/app/processing/ingest/ogr.py": 1979,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
@@ -1507,7 +1510,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2110,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2114,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
