@@ -820,6 +820,16 @@ async def duplicate_map(
     # taken first and the copy is judged after the wait. One deleted
     # meanwhile is left out like one the caller can't read.
     accessible_ids &= await lock_layer_move_ends(session, accessible_ids)
+    # A column rename holds these datasets while it rewrites the layers, so
+    # they are read again after the wait, with the map they belong to.
+    reread = await session.execute(
+        select(MapLayer, Map)
+        .join(Map, Map.id == MapLayer.map_id)
+        .where(MapLayer.map_id == map_id)
+        .order_by(MapLayer.sort_order, MapLayer.id)
+        .execution_options(populate_existing=True)
+    )
+    layers = [layer for layer, _ in reread.all()]
     expect_dataset_read(session, user, accessible_ids)
     await recheck_after_locks(session)
     # The DEM's row is not held, so it is read once the copy has nothing left

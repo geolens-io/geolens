@@ -865,7 +865,7 @@ async def test_renames_on_datasets_joined_both_ways_queue_instead_of_deadlocking
                 return result
 
             session.execute = _execute
-            await rename_column(session, dataset, column, new_name)
+            await rename_column(session, dataset, column, new_name, actor=None)
             await session.commit()
 
     results = await asyncio.gather(

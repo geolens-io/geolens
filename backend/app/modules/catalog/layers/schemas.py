@@ -67,6 +67,21 @@ class ColumnListResponse(BaseModel):
     columns: list[dict]
 
 
+class RenameColumnResponse(ColumnListResponse):
+    """The columns after a rename, and what it did to the saved maps."""
+
+    maps_updated: int = Field(
+        description="Saved maps whose layers were rewritten to the new name"
+    )
+    maps_not_updated: int = Field(
+        description=(
+            "Saved maps left as they were because their dashboard reads the "
+            "column, or because a layer that mentions the old name can't be "
+            "rewritten. Check these by hand"
+        )
+    )
+
+
 class ColumnReferencesResponse(BaseModel):
     """A preview of the column and the saved maps that reference it."""
 

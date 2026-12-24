@@ -42,7 +42,7 @@ async def test_restore_keeps_source_names_after_live_column_edits(
         await _replace(session, dataset, admin_id, ["paris"])
         live = await session.get(Dataset, dataset.id)
         if edit == "rename":
-            await rename_column(session, live, "name", "city")
+            await rename_column(session, live, "name", "city", actor=None)
             expected = {"city": "name"}
         else:
             await drop_column(session, live, "name")
@@ -99,7 +99,9 @@ async def test_column_edits_refresh_only_the_live_version_snapshot(
         if edit == "add":
             columns = await add_column(session, live, "added", "integer")
         elif edit == "rename":
-            columns = await rename_column(session, live, "name", "city")
+            columns, _, _ = await rename_column(
+                session, live, "name", "city", actor=None
+            )
         elif edit == "retype":
             await session.execute(
                 text(f"UPDATE data.\"{dataset.table_name}\" SET name = '42'")

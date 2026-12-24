@@ -29,6 +29,7 @@ from app.modules.catalog.layers.schemas import (
     CreateLayerRequest,
     CreateLayerResponse,
     RenameColumnRequest,
+    RenameColumnResponse,
 )
 from app.modules.catalog.layers.service import (
     ColumnChanged,
@@ -227,7 +228,7 @@ async def add_column_endpoint(
 
 @layers_router.patch(
     "/{dataset_id}/columns/{column_name}/name",
-    response_model=ColumnListResponse,
+    response_model=RenameColumnResponse,
     summary="Rename a column",
 )
 async def rename_column_endpoint(
@@ -236,8 +237,20 @@ async def rename_column_endpoint(
     body: RenameColumnRequest,
     user: Identity = Depends(require_permission("create_layers")),
     db: AsyncSession = Depends(get_db),
-) -> ColumnListResponse:
-    """Rename a column on an existing layer."""
+) -> RenameColumnResponse:
+    """Rename a column on an existing layer.
+
+    Saved maps with a layer on the dataset follow in the same transaction:
+    styles, filters, labels and popups that read the column get the new name,
+    whoever owns the map, and the map's version moves on. Nothing else in the
+    map changes. A map whose dashboard reads the column, or with a layer that
+    mentions the old name and can't be rewritten, is left whole and counted in
+    `maps_not_updated`. Answers 409 while one of the maps is being saved.
+
+    Restoring an older version of the dataset brings back that version's column
+    names, and the maps keep the new one, so they no longer match. Rename the
+    column again to match them.
+    """
     dataset = await get_dataset(db, dataset_id)
     if not dataset:
         raise HTTPException(
@@ -249,7 +262,9 @@ async def rename_column_endpoint(
     _require_data_table(dataset)
 
     try:
-        columns = await rename_column(db, dataset, column_name, body.new_name)
+        columns, maps_updated, maps_not_updated = await rename_column(
+            db, dataset, column_name, body.new_name, actor=user
+        )
     except RetentionRefused as exc:
         await _raise_column_conflict(db, exc)
     except ValueError as exc:
@@ -276,13 +291,22 @@ async def rename_column_endpoint(
             action="layer.rename_column",
             resource_type="dataset",
             resource_id=dataset_id,
-            details={"old_name": column_name, "new_name": body.new_name},
+            details={
+                "old_name": column_name,
+                "new_name": body.new_name,
+                "maps_updated": maps_updated,
+                "maps_not_updated": maps_not_updated,
+            },
         ),
     )
     await record_live_data_write(db, dataset)
     await db.commit()
     await _invalidate_tiles(dataset.table_name)
-    return ColumnListResponse(columns=columns)
+    return RenameColumnResponse(
+        columns=columns,
+        maps_updated=maps_updated,
+        maps_not_updated=maps_not_updated,
+    )
 
 
 @layers_router.patch(

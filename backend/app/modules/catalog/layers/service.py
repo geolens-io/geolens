@@ -18,6 +18,7 @@ from sqlalchemy.sql.expression import Executable
 from app.core.db.sqlstate import TABLE_ABSENT, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
+from app.core.identity import Identity
 from app.core.text import escape_ilike
 from app.modules.catalog.collections.models import DatasetVersion
 from app.modules.catalog.datasets.domain.models import (
@@ -34,6 +35,10 @@ from app.modules.catalog.layers.schemas import (
     ALLOWED_GEOMETRY_TYPES,
     COLUMN_NAME_RE,
     RESERVED_COLUMNS,
+)
+from app.modules.catalog.maps.service import (
+    lock_maps_on_dataset,
+    rename_column_on_maps,
 )
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.extensions import get_catalog_port
@@ -469,8 +474,14 @@ async def rename_column(
     dataset: Dataset,
     column_name: str,
     new_name: str,
-) -> list[dict]:
-    """Rename a column on an existing layer's PostGIS table.
+    *,
+    actor: Identity,
+) -> tuple[list[dict], int, int]:
+    """Rename a column on an existing layer's PostGIS table, and in the saved
+    maps that read it.
+
+    Returns the columns, how many maps were rewritten and how many still use
+    the old name (``rename_column_on_maps``).
 
     Validates names, rejects reserved columns, and ensures the destination
     name is not already in use. Refreshes ``column_info`` and migrates the
@@ -520,6 +531,7 @@ async def rename_column(
     column_info = await get_catalog_port().get_column_info(session, dataset.table_name)
     # Lock follows the ALTER — the reupload swap takes its
     # data-table ACCESS EXCLUSIVE before its catalog rows.
+    held = await lock_maps_on_dataset(session, dataset.id)
     await lock_catalog_rows_for_write(session, dataset)
     column_info = await _keep_source_names(
         session, dataset, column_info, {column_name: new_name}
@@ -558,7 +570,11 @@ async def rename_column(
         am.field_name = new_name
 
     await session.flush()
-    return column_info
+    updated, left = await rename_column_on_maps(
+        session, dataset.id, column_name, new_name, held=held, actor=actor
+    )
+    await session.flush()
+    return column_info, updated, left
 
 
 async def alter_column_type(

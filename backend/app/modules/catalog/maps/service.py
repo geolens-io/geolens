@@ -3,6 +3,10 @@
 The split modules share this import path across domains.
 """
 
+from app.modules.catalog.maps.service_column_rename import (
+    lock_maps_on_dataset,
+    rename_column_on_maps,
+)
 from app.modules.catalog.maps.service_crud import (
     check_map_ownership,
     create_map,
@@ -129,6 +133,8 @@ __all__ = [
     "lock_layer_move_ends",
     "lock_map_layers",
     "lock_maps_for_admin_write",
+    "lock_maps_on_dataset",
+    "rename_column_on_maps",
     "map_updated_at",
     "validate_public_visibility",
     "find_maps_broken_by_dataset_visibility",

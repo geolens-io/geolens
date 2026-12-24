@@ -53,6 +53,7 @@ _WRITE_ENTRY_POINTS = (
     "app.modules.catalog.maps.service_layers:remove_layer",
     "app.modules.catalog.maps.service_layers:remove_layers_bulk",
     "app.modules.catalog.maps.service_diff:apply_layer_diff",
+    "app.modules.catalog.maps.service_column_rename:rename_column_on_maps",
     "app.modules.catalog.maps.service_groups:set_map_groups",
     "app.modules.catalog.maps.service_public:create_share_token",
     "app.modules.catalog.maps.service_public:update_share_token",
@@ -151,6 +152,10 @@ RECHECKED_WRITE_ROUTES: dict[str, str] = {
     # Both generate through the same persist step, which the test calls.
     "generate_map_endpoint": _GENERATED_MAP,
     "generate_map_stream_endpoint": _GENERATED_MAP,
+    "rename_column_endpoint": (
+        "tests/test_column_rename_follows_maps.py"
+        "::test_a_caller_demoted_while_the_rename_waited_changes_nothing"
+    ),
     "apply_manifest_endpoint": (
         "tests/test_write_recheck_classes.py"
         "::test_a_publish_key_whose_epoch_moved_meanwhile_publishes_no_map"
