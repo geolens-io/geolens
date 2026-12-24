@@ -1403,7 +1403,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
-    "backend/app/api/main.py": 1298,
+    "backend/app/api/main.py": 1283,
     # Map requests and responses share visibility rules. Full saves can name
     # the readable layers on which the client based its changes, and the
     # creator fields say when an anonymous caller gets null.

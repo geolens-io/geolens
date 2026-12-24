@@ -20,7 +20,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.db.tenant_session import tenant_task
 from app.core.failure_reason import FixedReason
+from app.core.version import app_version
 from app.modules.audit.service import audit_emit_required
 from app.modules.workspace import package as pkg
 from app.modules.workspace.access import transfer_roles
@@ -413,6 +413,7 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
             except UnknownSelection:
                 raise ExportFailed("export_failed") from None
             cost = await estimate(reader, scope, include_originals=include_originals)
+            postgis = await reader.scalar(select(func.postgis_lib_version()))
         if not await _start(session, ids, inputs, cost):
             return
         # Stored assets can share one file by digest. Only object and
@@ -454,7 +455,9 @@ async def _run(session: AsyncSession, ids: _Ids) -> None:
                 for path in unaccounted
             ]
         )
-    manifest = _manifest(catalog, built, files, selection, instance_id, snapshot_at)
+    manifest = _manifest(
+        catalog, built, files, selection, instance_id, snapshot_at, postgis
+    )
     counts = catalog.object_counts(inputs.requested_by)
     del catalog, objects, built, tables, dataset_files, relationships
     data = await _finish_package(files, encoded, manifest)
@@ -747,6 +750,7 @@ def _manifest(
     selection: list[uuid.UUID] | None,
     instance_id: uuid.UUID,
     snapshot_at: datetime,
+    postgis: str,
 ) -> dict[str, Any]:
     kinds = {row["record_type"] for row in catalog.datasets}
     requires = sorted(
@@ -761,16 +765,12 @@ def _manifest(
             "maps": sorted(str(i) for i in chosen if i in catalog.scope.maps),
             "stories": sorted(str(i) for i in chosen if i in catalog.scope.stories),
         }
-    try:
-        geolens = version("geolens-backend")
-    except PackageNotFoundError:
-        geolens = "unknown"
     source_url = settings.public_base_url
     return {
         "format": pkg.FORMAT,
         "format_version": pkg.FORMAT_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "generator": {"geolens": geolens, "postgis": None},
+        "generator": {"geolens": app_version(), "postgis": postgis},
         "source": {
             "instance_id": str(instance_id),
             "url": None if source_url is None else service_address(source_url),

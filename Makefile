@@ -398,7 +398,7 @@ catalog-domain-discipline: ## Verify no external imports of catalog/datasets/dom
 # ----- Version management -----
 # `make bump VERSION=X.Y.Z` rewrites EVERY version site atomically (backend +
 # cli + sdks×2 + root/frontend package.json + openapi.json info.version + the
-# metadata fallback constant in main.py + the 5 lockfiles that embed the
+# metadata fallback constant in core/version.py + the 5 lockfiles that embed the
 # package's own version — backend/mcp uv.lock and root/frontend/sdks-ts
 # package-lock.json). The write side of the version contract;
 # `make version-check` is the read/verify side.
@@ -410,7 +410,7 @@ endif
 
 # `make version-check` — version-coherence gate. Reads every version
 # site (backend/cli/sdks×2/root+frontend package.json/openapi.json info.version/
-# main.py fallback constant/the 5 lockfiles) and exits non-zero if any disagree.
+# core/version.py fallback constant/the 5 lockfiles) and exits non-zero if any disagree.
 # Run in CI to block a release where one site silently drifted from the rest.
 version-check: ## Assert all version sites agree (CI gate)
 	uv run --no-project python scripts/check_version_coherence.py

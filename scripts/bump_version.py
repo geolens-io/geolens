@@ -5,8 +5,8 @@
   - backend/pyproject.toml                 ([project] version) — the canonical
                                            distribution version the running app
                                            derives at runtime
-  - backend/app/api/main.py                (_FALLBACK_APP_VERSION constant — the
-                                           source-checkout fallback when the
+  - backend/app/core/version.py            (_FALLBACK_APP_VERSION constant — the
+                                           version reported when the
                                            distribution metadata is absent)
   - backend/openapi.json                   (info.version — what the API reports
                                            and what sync_sdk_versions.py reads)
@@ -73,7 +73,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 BACKEND_PYPROJECT = REPO_ROOT / "backend" / "pyproject.toml"
-MAIN_PY = REPO_ROOT / "backend" / "app" / "api" / "main.py"
+VERSION_PY = REPO_ROOT / "backend" / "app" / "core" / "version.py"
 OPENAPI_PATH = REPO_ROOT / "backend" / "openapi.json"
 FRONTEND_PACKAGE = REPO_ROOT / "frontend" / "package.json"
 ROOT_PACKAGE = REPO_ROOT / "package.json"
@@ -172,7 +172,7 @@ def _bump_openapi(path: Path, version: str) -> None:
     print(f"  {_rel(path)} (info.version) -> {version}")
 
 
-def _bump_main_fallback(path: Path, version: str) -> None:
+def _bump_fallback_version(path: Path, version: str) -> None:
     text = path.read_text()
     pattern = re.compile(r'^_FALLBACK_APP_VERSION = "[^"]*"$', re.MULTILINE)
     new_text, count = pattern.subn(f'_FALLBACK_APP_VERSION = "{version}"', text, count=1)
@@ -421,7 +421,7 @@ def main(argv: list[str]) -> int:
 
     print(f"Bumping all version sites to {version}:")
     _bump_project_version(BACKEND_PYPROJECT, version)
-    _bump_main_fallback(MAIN_PY, version)
+    _bump_fallback_version(VERSION_PY, version)
     _bump_openapi(OPENAPI_PATH, version)
     _bump_package_json(FRONTEND_PACKAGE, version)
     _bump_package_json(ROOT_PACKAGE, version)
