@@ -161,6 +161,7 @@ test.describe('Dataset Detail', () => {
     const region = page.getByRole('region', { name: 'Feature attributes' });
     const site = region.getByRole('button', { name: /^site\b/ });
     const date = region.getByRole('button', { name: /^inspection_date\b/ });
+    await expect(region).toHaveClass(/scroll-pt-20/);
     await date.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
     await date.focus();
     await expect(date).toBeInViewport({ ratio: 1 });
@@ -176,7 +177,6 @@ test.describe('Dataset Detail', () => {
       };
     });
     expect(start.clipped).toBe(true);
-    await expect(region).toHaveClass(/scroll-pt-20/);
     expect(start.tableTop).toBeGreaterThan(0);
 
     await page.keyboard.press('Shift+Tab');
