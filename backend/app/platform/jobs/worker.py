@@ -124,11 +124,11 @@ def stalled_worker_seconds() -> int:
     user-facing ingest_jobs row, so failing the queue row too is consistent
     — no fleet-wide config coordination needed.
 
-    Still maxed against the local graceful window. This release's worker
-    heartbeats until its drain ends, but one of the previous release
-    (procrastinate 3.11) stops BEFORE waiting ``shutdown_graceful_timeout``
-    and can run beside it, so a longer configured window would otherwise get
-    that worker's long jobs swept out from under it.
+    Still maxed against the local graceful window. A worker on procrastinate
+    3.11 stops its heartbeat BEFORE waiting ``shutdown_graceful_timeout``;
+    3.12 keeps it going until the drain ends. The two can run side by side
+    during a rolling upgrade, so a longer configured window would otherwise
+    get the 3.11 worker's long jobs swept out from under it.
     """
     from app.platform.jobs.router import JOB_TIMEOUT_SECONDS
 
@@ -150,13 +150,12 @@ async def _ingest_jobs_still_leasing(jobs: list) -> set[str]:
     """Of ``jobs``, the ingest_jobs ids whose row is provably still working.
 
     The worker heartbeat and the ingest task's own lease are
-    INDEPENDENT signals — a worker of the previous release (procrastinate
-    3.11) cancels the heartbeat before waiting out
-    ``shutdown_graceful_timeout``, while ``maintain_ingest_job_heartbeat``
-    keeps renewing the lease. So a silent worker doesn't imply dead work;
-    trust the row's own fresh lease over any timeout. The threshold is the
-    backstop for jobs with no lease to read (non-ingest tasks carry no
-    ``job_id``).
+    INDEPENDENT signals — a worker on procrastinate 3.11 stops the heartbeat
+    before waiting out ``shutdown_graceful_timeout`` (3.12 keeps it going
+    until the drain ends), while ``maintain_ingest_job_heartbeat`` keeps
+    renewing the lease. So a silent worker doesn't imply dead work; trust the
+    row's own fresh lease over any timeout. The threshold is the backstop for
+    jobs with no lease to read (non-ingest tasks carry no ``job_id``).
 
     Grouped by tenant, since ``ingest_jobs`` is FORCE-RLS
     scoped — an un-tenanted SELECT sees nothing and every hosted lease would
