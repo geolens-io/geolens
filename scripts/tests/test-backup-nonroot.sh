@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The backup service of both Compose files works without root: on a new volume,
-# on one that a root container filled, and again as root after a rollback.
+# on one that a root container filled, and again as root after a rollback. On a
+# disk that only root can write, it keeps backing up as root until that is fixed.
 #
 #   BACKUP_IMAGE=<image> POSTGRES_CONTAINER=<id> MINIO_CONTAINER=<id> \
 #     bash scripts/tests/test-backup-nonroot.sh
@@ -28,7 +29,7 @@ export S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
 
 WORK="$(mktemp -d)"
 FILES=(docker-compose.yml docker-compose.prod.yml)
-PROJECT="" FILE="" CID=""
+PROJECT="" FILE="" CID="" DISK=""
 # Point the helpers below at the project of $FILE.
 use() {
     PROJECT="geolens-nonroot-$$-$(echo "${FILE%.yml}" | tr . -)"
@@ -64,6 +65,8 @@ SH
         done
         dc down -v || true
     done
+    [ -z "$DISK" ] || docker run --rm --privileged alpine losetup -d "$DISK" || true
+    docker volume rm "geolens-nonroot-$$-disk" || true
     pg dropdb -U "$PGUSER" --if-exists --force "$POSTGRES_DB" || true
     pg dropdb -U "$PGUSER" --if-exists --force "${POSTGRES_DB}_restored" || true
     rm -rf "$WORK"
@@ -173,6 +176,45 @@ older_compose_backup() {
         -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB "$IMAGE" --run-backup > "$WORK/older.log" 2>&1
 }
 
+# Mount the FAT disk, which has no owners of its own, as the backup volume.
+mount_disk() {
+    dc rm -sf backup >/dev/null 2>&1
+    docker volume rm "${PROJECT}_backup_data" >/dev/null
+    docker volume create --driver local -o type=vfat -o device="$DISK" -o o="$1" \
+        --label com.docker.compose.project="$PROJECT" --label com.docker.compose.volume=backup_data \
+        "${PROJECT}_backup_data" >/dev/null
+}
+
+# Start the service, wait for its first cycle and a healthy state, and check the set.
+start_on() {
+    local wanted="$1" health="" deadline
+    up -d
+    use
+    wait_for_cycles 1
+    deadline=$((SECONDS + 60))
+    until [ "$health" = healthy ]; do
+        [ "$SECONDS" -lt "$deadline" ] || fail "the service is '$health', not healthy"
+        sleep 1
+        health="$(docker inspect --format '{{.State.Health.Status}}' "$CID")"
+    done
+    [ "$(docker exec "$CID" ps -eo uid=,args= | awk '$2 == "bash" { print $1 }' | sort -u)" = "$wanted" ] \
+        || fail "the backup process does not run as uid $wanted"
+    [ "$(docker logs "$CID" 2>&1 | grep -c 'WARNING: uid 1001 cannot write .* still run as root')" = "$((wanted == 0))" ] \
+        || fail "wrong number of warnings about root"
+    check_offsite "$(newest_ts)"
+    check_set "$(newest_ts)"
+}
+
+# Print the user a run starts as, without the capability that lets root write
+# files of any mode, as on a file server that refuses root.
+squashed_uid() {
+    docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
+        -v "${PROJECT}_backup_data:/backups" --entrypoint bash "$IMAGE" -c '
+            sed "s/^CRON_EXPR=.*/id -u; exit 0/" /scripts/backup-entrypoint.sh > /tmp/start.sh
+            chmod 0755 /tmp/start.sh
+            exec /tmp/start.sh' 2>/dev/null | tail -n 1
+}
+
 docker run --rm --user 1001 --entrypoint sh "$IMAGE" -c 'touch "$HOME/probe"' \
     || { echo "FAIL: the image gives uid 1001 no writable home"; exit 1; }
 
@@ -205,9 +247,6 @@ SH
 done
 
 # --- A new volume, then the next scheduled run ------------------------------
-# Far enough ahead to check the first set before the second replaces it.
-scheduled=$((($(date +%s) / 60 + 3) * 60))
-export BACKUP_SCHEDULE="$((scheduled / 60 % 60)) $((scheduled / 3600 % 24)) * * *"
 for FILE in "${FILES[@]}"; do
     use
     up -d
@@ -225,6 +264,13 @@ for FILE in "${FILES[@]}"; do
     ok "a new volume gets a restorable set and offsite copy from uid 1001"
 done
 
+# The checks above can outlast a schedule set before them, so start again with one.
+scheduled=$((($(date +%s) / 60 + 3) * 60))
+export BACKUP_SCHEDULE="$((scheduled / 60 % 60)) $((scheduled / 3600 % 24)) * * *"
+for FILE in "${FILES[@]}"; do
+    use
+    up -d
+done
 for FILE in "${FILES[@]}"; do
     use
     wait_for_cycles 2
@@ -239,6 +285,7 @@ for FILE in "${FILES[@]}"; do
     check_stop
     ok "docker stop ends the backup process of uid 1001 with SIGTERM"
 done
+unset BACKUP_SCHEDULE
 
 # --- A volume that a root container filled ----------------------------------
 for FILE in "${FILES[@]}"; do
@@ -309,5 +356,51 @@ SH
     check_set "$(newest_ts)"
     ok "after the documented reversal an older Compose file backs up as root"
 done
+
+# --- Storage that uid 1001 can't write --------------------------------------
+# On the last project's volume: a directory without search permission, then fixed.
+echo 'chown -R 0:0 /backups/daily /backups/weekly /backups/.last-*; chmod 0600 /backups/daily' | vol
+start_on 0
+[ "$(owners)" = 0:0 ] || fail "a volume that stays with root has files of $(owners)"
+ok "a volume only root can write keeps its owners and is backed up as root"
+echo 'chmod 0700 /backups/daily' | vol
+start_on 1001
+[ "$(owners)" = 1001:1001 ] || fail "after the repair files belong to $(owners)"
+ok "the next start after the repair drops root"
+
+DISK="$(docker run --rm --privileged -v "geolens-nonroot-$$-disk:/disk" alpine sh -ec '
+    dd if=/dev/zero of=/disk/fat bs=1M count=64 2>/dev/null
+    mkfs.vfat /disk/fat
+    loop="$(losetup -f)"
+    losetup "$loop" /disk/fat
+    echo "$loop"')"
+
+mount_disk umask=022
+export BACKUP_RETENTION_DAILY=1
+start_on 0
+first_set="$(newest_ts)"
+# Two older days, of which a retention of one day keeps one complete set.
+for days in 2 3; do
+    vol "$first_set" "$(echo "date --date='$days days ago' +%Y%m%d" | vol)_020000" <<'SH'
+for file in /backups/daily/*"$1"*; do cp "$file" "${file/$1/$2}"; done
+SH
+done
+start_on 0
+[ "$(newest_ts)" != "$first_set" ] || fail "the second start on the disk wrote no new set"
+[ "$(echo 'ls /backups/daily/*.dump | wc -l' | vol)" -le 2 ] || fail "retention pruned nothing on the disk"
+ok "a disk mounted for root is backed up, pruned and healthy as root"
+
+mount_disk uid=1001,gid=1001,umask=022
+start_on 1001
+ok "the same disk mounted for uid 1001 drops root"
+
+dc rm -sf backup >/dev/null 2>&1
+mount_disk uid=1001,gid=1001,umask=077
+[ "$(squashed_uid)" = 1001 ] || fail "storage that accepts only uid 1001 does not drop root"
+mount_disk uid=0,gid=0,umask=077
+[ "$(squashed_uid)" = 0 ] || fail "storage that accepts only root does not stay with root"
+mount_disk uid=1234,gid=1234,umask=077
+[[ "$(squashed_uid)" == *'ERROR: uid 1001 cannot '* ]] || fail "storage that refuses both users does not stop the start"
+ok "a start uses whichever user the storage accepts, and stops when it accepts none"
 
 echo "PASS: the backup service of both Compose files runs without root"

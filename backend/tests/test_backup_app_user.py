@@ -28,7 +28,7 @@ case "$1" in
     -R) depth="" ;;
     *) exit 64 ;;
 esac
-[ "$2" = 1001:1001 ] || exit 64
+[ "$2" = 1001:1001 ] || { echo "$2 $3" >> "$CHOWN_LOG.back"; exit 0; }
 shift 2
 for path; do find "$path" $depth 2>/dev/null; done >> "$CHOWN_LOG"
 """,
@@ -36,7 +36,21 @@ for path; do find "$path" $depth 2>/dev/null; done >> "$CHOWN_LOG"
 [ -z "${NO_CAPS:-}" ] || exit 1
 [ "$1 $2 $3" = "--reuid=1001 --regid=1001 --clear-groups" ] || exit 64
 shift 3
+[ "$1" != true ] || exit 0
+[ -z "${ONLY_APP:-}" ] || chmod 0700 "$ONLY_APP"
+if [ -n "${ONLY_ROOT:-}" ]; then
+    chmod 0500 "$ONLY_ROOT"
+    STUB_UID=1001 "$@"
+    code=$?
+    chmod 0700 "$ONLY_ROOT"
+    exit $code
+fi
 STUB_UID=1001 exec "$@"
+""",
+    # Every file starts out as root's, whoever runs the tests.
+    "ls": """#!/bin/sh
+[ "$1" != -nd ] || { echo "-rw------- 1 0 0 0 Jan 1 00:00 $2"; exit 0; }
+exec /bin/ls "$@"
 """,
 }
 
@@ -137,6 +151,35 @@ def test_root_hands_over_only_backup_files_and_restarts_as_the_app_user(
         ".last-success",
         ".last-good-dump",
     }
+
+
+def test_storage_only_root_can_write_keeps_root_and_its_owners(tmp_path: Path):
+    _populate(tmp_path)
+    backups = tmp_path / "backups"
+    daily = backups / "daily"
+    result, handed_over = _start(tmp_path, "--run-backup", ONLY_ROOT=str(daily))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.endswith("started uid=0 home=/root args=--run-backup\n")
+    assert "ERROR:" not in result.stdout
+    (warning,) = [line for line in result.stdout.splitlines() if "WARNING:" in line]
+    assert f"cannot write {daily}, so backups still run as root" in warning
+    assert "uid=1001,gid=1001" in warning
+    returned = (tmp_path / "chown.log.back").read_text().splitlines()
+    assert {line.split(" ", 1)[0] for line in returned} == {"0:0"}
+    assert {
+        os.path.relpath(line.split(" ", 1)[1], backups) for line in returned
+    } == handed_over
+    assert not list(backups.rglob(".write-check"))
+
+
+def test_storage_only_the_app_user_can_write_drops_root(tmp_path: Path):
+    _populate(tmp_path)
+    daily = tmp_path / "backups" / "daily"
+    daily.chmod(0o500)
+    result, _ = _start(tmp_path, ONLY_APP=str(daily))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "started uid=1001 home=/home/appuser args=\n"
+    assert not (tmp_path / "chown.log.back").exists()
 
 
 def test_root_creates_private_directories_on_a_new_volume(tmp_path: Path):

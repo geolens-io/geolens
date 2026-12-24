@@ -954,10 +954,11 @@ whole stack. The API, worker and migrate containers have the
 `KILL` capability for this. If your override file starts the API or worker with
 its own `sh -c`, begin that command with `exec`.
 
-The backup service now writes its files as uid 1001, not root. A Docker volume on
-a local disk needs no action. If your backups live on a file server, on an SMB
-share or exFAT disk, or in a host directory, read
-[Backups run without root](#backups-run-without-root) before you upgrade.
+The backup service now writes its files as uid 1001, not root. You don't need to
+act before the upgrade. On storage that uid 1001 can't write, such as some SMB
+shares, exFAT disks and NFS exports, backups keep running as root and the log
+says what to change. If your backups live in a host directory, read
+[Backups run without root](#backups-run-without-root).
 
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
@@ -1336,23 +1337,29 @@ Each start gives uid and gid 1001 the backup directory itself, `daily/` and
 modes and modification times stay the same. Any other file in the volume keeps
 its owner.
 
-Storage can refuse the change, as an NFS export with `root_squash` does. There,
-give the files listed above to `1001:1001` on the file server before the upgrade,
-once the backup service is stopped. If uid 1001 can't write them, the backup
-container logs an `ERROR:` line that names the path and keeps restarting. Then
-`scripts/upgrade.sh` can report a failed upgrade and print the rollback steps. If
-`docker compose ps` shows only `backup` failing, don't roll back: change the owner
-or mode as that line says and run `docker compose restart backup`. On such an
-export, an earlier image or Compose file needs the previous owner back, set on
-the file server: the command below can't do it.
+Storage can refuse the change. If uid 1001 can't write the files afterwards but
+root can, the container puts the previous owners back and keeps running backups
+as root, as 1.37 did. It logs a `WARNING:` line that names the path. Every start
+tries again, so once you fix the storage, `docker compose restart backup` is
+enough to drop root:
 
-An SMB share or an exFAT disk has no owners to change: every file gets the one
-its mount options name, or root. Before the upgrade, stop the backup service and
-mount the storage with `uid=1001,gid=1001`, for example in `/etc/fstab`. If a
-Docker volume mounts the share through `driver_opts`, change the options there.
-Docker applies them only to a new volume, so remove the backup container and the
-old volume first. That deletes no files on the share. To go back to an earlier
-Compose file, restore the previous mount options.
+- On an NFS export with `root_squash`, stop the backup service and give the files
+  listed above to `1001:1001` on the file server. An earlier image or Compose
+  file needs the previous owner back, set on the file server: the command below
+  can't do it.
+- An SMB share or an exFAT disk has no owners to change: every file gets the one
+  its mount options name, or root. Stop the backup service and mount the storage
+  with `uid=1001,gid=1001`, for example in `/etc/fstab`. If a Docker volume mounts
+  the share through `driver_opts`, change the options there. Docker applies them
+  only to a new volume, so remove the backup container and the old volume, then
+  run `docker compose up -d backup`. That deletes no files on the share. To go
+  back to an earlier Compose file, restore the previous mount options.
+
+If root can't write the files either, the container logs an `ERROR:` line that
+names the path and keeps restarting. Then `scripts/upgrade.sh` can report a failed
+upgrade and print the rollback steps. If `docker compose ps` shows only `backup`
+failing, don't roll back: change the owner or mode as that line says and run
+`docker compose restart backup`.
 
 If `backup_data` is a host directory, the host account with uid 1001 can read,
 change or delete the backups and the success markers wherever it can reach that
@@ -1444,7 +1451,8 @@ file sizes Titiler for four renders per API process and the old API sends up to
 ten, so heavy raster use can return 429 without it.
 
 The backup image from 1.37 or earlier works under the 1.38 Compose file as it is,
-except on a [`root_squash` export](#backups-run-without-root). If you also go
+except on a [`root_squash` export](#backups-run-without-root) whose files you
+gave to uid 1001. If you also go
 back to the earlier Compose file, as a source build does, that image can't write
 the files of uid 1001. With the backup service stopped,
 [return them to root](#backups-run-without-root) before you start it again.

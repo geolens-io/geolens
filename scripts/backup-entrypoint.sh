@@ -1709,12 +1709,28 @@ validate_cron_expr() {
     fi
 }
 
+# Succeed when this process can write all it needs to: the backup directories,
+# given first, and the markers that exist. A capability or a file server can make
+# `[ -w ]` wrong for root, so this creates, deletes and opens files.
+can_write_backups() {
+    local path probe
+    for path in "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR"; do
+        probe="${path}/.write-check"
+        { ls "$path" && rm -f "$probe" && : > "$probe" && rm "$probe"; } >/dev/null 2>&1 || return 1
+    done
+    for path; do
+        [ ! -e "$path" ] || { : < "$path" && : >> "$path"; } 2>/dev/null || return 1
+    done
+}
+
 # Restart as the api and worker user, which can read every staging file. Root
 # hands over only what this service writes, because an operator may mount a
-# directory that holds other files.
+# directory that holds other files. Where only root can write, backups stay with
+# root, and the next start tries again.
 drop_root() {
     [ "$(id -u)" -eq 0 ] || return 0
-    local owner="${APP_UID}:${APP_GID}" blocked
+    local owner="${APP_UID}:${APP_GID}" blocked fix path uid gid i
+    local -a paths=() owners=()
     local -a as_app=(setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups)
     local -a markers
     # Bash 3.2 on macOS, where the tests also run, expands no braces in `local`.
@@ -1727,6 +1743,14 @@ drop_root() {
     # A file server may refuse root but accept the app user, so the check below
     # decides, not these exit codes.
     mkdir -p "$DAILY_DIR" "$WEEKLY_DIR" 2>/dev/null || true
+    # Kept to undo the handover, because root may lack the capability to write
+    # files of another user.
+    while IFS= read -r -d '' path; do
+        read -r _ _ uid gid _ < <(ls -nd "$path") || continue
+        paths+=("$path")
+        owners+=("${uid}:${gid}")
+    done < <(find "$BACKUP_DIR" "${markers[@]}" -maxdepth 0 -print0 2>/dev/null || true
+        find "$DAILY_DIR" "$WEEKLY_DIR" -print0 2>/dev/null)
     chown -h "$owner" "$BACKUP_DIR" "${markers[@]}" 2>/dev/null || true
     chown -R "$owner" "$DAILY_DIR" "$WEEKLY_DIR" 2>/dev/null || true
     # A marker that no cycle can update would keep the healthcheck green.
@@ -1738,7 +1762,15 @@ drop_root() {
         for path; do
             [ ! -e "$path" ] || { [ -r "$path" ] && [ -w "$path" ] && { [ ! -d "$path" ] || [ -x "$path" ]; }; } || { echo "cannot write $path"; exit 1; }
         done' check "$BACKUP_DIR" "$DAILY_DIR" "$WEEKLY_DIR" "${markers[@]}")"; then
-        log "ERROR: uid ${APP_UID} ${blocked}. Give the backup files to ${owner} with mode u+rwX on the host or file server that stores them. Storage with a fixed owner, such as an SMB share or exFAT disk, needs the mount options uid=${APP_UID},gid=${APP_GID} instead. Then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+        for ((i = 0; i < ${#paths[@]}; i++)); do
+            [ "${owners[$i]}" = "$owner" ] || chown -h "${owners[$i]}" "${paths[$i]}" 2>/dev/null || true
+        done
+        fix="Give the backup files to ${owner} with mode u+rwX on the host or file server that stores them. Storage with a fixed owner, such as an SMB share or exFAT disk, needs the mount options uid=${APP_UID},gid=${APP_GID} instead. Then restart the backup service. See UPGRADING.md, \"Backups run without root\"."
+        if can_write_backups "${markers[@]}"; then
+            log "WARNING: uid ${APP_UID} ${blocked}, so backups still run as root, as before. ${fix}"
+            return 0
+        fi
+        log "ERROR: uid ${APP_UID} ${blocked}. ${fix}"
         exit 1
     fi
     export HOME="$APP_HOME"

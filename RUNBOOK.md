@@ -70,8 +70,10 @@ This section keeps what that guide does not: the recovery limits above and the
 caveats below.
 
 The container starts as root only to give its files in `/backups` to uid 1001,
-then runs every backup as that user, like the API and worker. If it still can't
-write them, it logs an `ERROR:` line and exits, and Docker keeps restarting it.
+then runs every backup as that user, like the API and worker. Where only root can
+write them, it logs a `WARNING:` line and keeps running backups as root until a
+restart finds the storage fixed. If root can't write them either, it logs an
+`ERROR:` line and exits, and Docker keeps restarting it.
 See [Backups run without root](UPGRADING.md#backups-run-without-root) for the
 files it changes and what to do.
 
@@ -2116,7 +2118,8 @@ docker compose logs -f backup
 | `ERROR: pg_dump failed` | DB dump failed; no artifacts written for this cycle |
 | `ERROR: <filename> failed verification (pg_restore could not read it) — discarding the corrupt dump` | The new dump did not read back end-to-end; it was deleted and the cycle failed |
 | `ERROR: BACKUP_RETENTION_DAILY='...' must be >= 1` (or `..._WEEKLY`, or the `is not a plain integer` variant) | The entrypoint refused to start: retention must be an integer of at least 1, because a retention of 0 would delete each backup the moment it is written |
-| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: uid 1001 has no access to the backup files. [Change their owner or mode, or the mount options](UPGRADING.md#backups-run-without-root) |
+| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: neither uid 1001 nor root can write the backup files. [Change their owner or mode, or the mount options](UPGRADING.md#backups-run-without-root) |
+| `WARNING: uid 1001 cannot write <path>, so backups still run as root` (or `cannot create <path>`) | Backups work, but as root. [Fix the storage](UPGRADING.md#backups-run-without-root) and restart the service to drop root |
 
 Every explicitly handled failure path logs an `ERROR:` marker, so one grep
 catches those:
@@ -2133,7 +2136,7 @@ unfiltered `docker compose logs backup`.
 A backup container that exits immediately at startup (`docker compose ps backup`
 shows it restarting) with the `must be >= 1` line has a retention
 misconfiguration: fix `BACKUP_RETENTION_DAILY` / `BACKUP_RETENTION_WEEKLY` in
-`.env` and run `docker compose up -d backup`. With a `uid 1001 cannot` line, it
+`.env` and run `docker compose up -d backup`. With an `ERROR: uid 1001 cannot` line, it
 needs [another owner or mode for the backup files](UPGRADING.md#backups-run-without-root).
 
 A healthy cycle produces at least `Backup complete` and `Backup cycle complete`.
@@ -3641,7 +3644,7 @@ you ran the upgrade from `scripts/`.
 
 After a rollback to 1.37 or earlier, backup storage that refuses `chown`, such as
 an NFS export with `root_squash`, needs
-[the previous owner back](UPGRADING.md#backups-run-without-root) before you start
+[any previous owner you changed there back](UPGRADING.md#backups-run-without-root) before you start
 backups again.
 
 After an upgrade, [archive the record](#archive-the-rollback-record) now. After
