@@ -25,6 +25,7 @@ import {
 import { FilterChip } from './FilterChip';
 import { RecordTypeBadge } from './RecordTypeBadge';
 import { FilterSheet } from './FilterSheet';
+import { GEOMETRY_TYPES, SORT_OPTIONS, parseTemporalInterval } from './filter-options';
 import { KeywordFacetPicker } from './KeywordFacetPicker';
 import { SaveSearchButton } from './SavedSearches';
 import { useSearchStore } from '@/stores/search-store';
@@ -35,38 +36,12 @@ import { useCatalogSummary, useFacets } from '@/components/search/hooks/use-sear
 import { getGeometryTypeLabel, getSearchSortLabel } from '@/i18n/labels';
 import { cn } from '@/lib/utils';
 
-const GEOMETRY_TYPES = [
-  'POINT',
-  'LINESTRING',
-  'POLYGON',
-  'MULTIPOINT',
-  'MULTILINESTRING',
-  'MULTIPOLYGON',
-] as const;
-const SORT_OPTIONS = ['relevance', 'date_added', 'name', 'last_updated'] as const;
-
 interface FilterPanelProps {
   totalResults: number | undefined;
   allTypesTotal?: number;
   showDesktop?: boolean;
   showMobile?: boolean;
   desktopLayout?: 'toolbar' | 'rail';
-}
-
-/**
- * Parse an OGC datetime interval into [start, end] for the temporal extent
- * inputs. Handles empty, instant, ``start/..``, ``../end`` and ``start/end``.
- */
-function parseTemporalInterval(datetime: string): [string, string] {
-  if (!datetime) return ['', ''];
-  const parts = datetime.split('/');
-  if (parts.length === 2) {
-    return [
-      parts[0] === '..' ? '' : parts[0],
-      parts[1] === '..' ? '' : parts[1],
-    ];
-  }
-  return [datetime, ''];
 }
 
 /**
