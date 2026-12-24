@@ -1469,8 +1469,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/embeddings/backfill.py": 907,
     # Reupload preview, compatibility (a registered table's refusal included),
     # the file and service review, and staged commit share an endpoint
-    # lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1805,
+    # lifecycle and the capability its jobs record. The file preview also says
+    # when a geodatabase's attachment tables were left out.
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1806,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
@@ -1506,7 +1507,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2110,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2114,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,

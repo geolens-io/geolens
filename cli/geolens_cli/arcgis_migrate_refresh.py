@@ -30,6 +30,7 @@ from .arcgis_item_metadata import apply_item_metadata
 from .arcgis_migrate_files import (
     EXTENSIONS,
     JOB_KEY,
+    _attachments_omitted,
     _download,
     _filename,
     _layer_name,
@@ -621,6 +622,10 @@ def _start_replace(
                 job_id=upload.job_id,
                 body=_replace.build_preview_request(layer),
             )
+        entry.attachments = {
+            **(entry.attachments or {}),
+            key: _attachments_omitted(previewed),
+        }
         layers_seen.update(
             found["name"] for found in _replace.layer_summaries(previewed)
         )

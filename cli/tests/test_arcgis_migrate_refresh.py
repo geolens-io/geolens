@@ -1500,6 +1500,63 @@ def test_a_layer_added_to_a_migrated_multi_layer_file_is_reported_and_blocks_cut
     assert payload["cutover"]["refused"] == ["unfinished-items"]
 
 
+@pytest.mark.parametrize(
+    ("first", "again", "loss"),
+    [
+        (False, {"attachments_omitted": True}, "has"),
+        (True, {"attachments_omitted": False}, None),
+        (False, {"attachments_omitted": None}, "may have"),
+        (False, {}, "may have"),
+    ],
+    ids=["gained", "removed", "unknown", "older_server"],
+)
+@pytest.mark.parametrize("names", [None, ["Roads", "Parcels"]], ids=["one", "many"])
+def test_a_replaced_geodatabase_takes_the_new_files_answer_on_attachments(
+    runner, tmp_path, geolens, portal, first, again, loss, names
+):
+    files.FakeFiles(geolens, layer_names=names).omitted = {"attachments_omitted": first}
+    plan_file = files._plan(tmp_path, **files.GEODATABASE)
+    _edit_plan(plan_file, (D3,))
+    result, _ = _migrate(runner, plan_file)
+    assert result.exit_code == 0, result.output
+    recorded = _state(plan_file)["items"][D3]
+    assert set(recorded["attachments"].values()) == {first}
+    for n, dataset in enumerate(recorded["dataset_ids"]):
+        job = _uuid("0c", f"{n:02d}")
+        preview = {**_preview(job), **again}
+        if names:
+            preview["all_layers"] = [{"name": name} for name in names]
+        run = _run(dataset, _uuid("5e", f"{n:02d}"), "succeeded", ingest_job_id=job)
+        queued = {"job_id": job, "status": "pending", "message": "queued"}
+        geolens.routes.update(
+            {
+                f"POST /datasets/{dataset}/reupload": (201, queued),
+                f"POST /datasets/{dataset}/reupload/{job}/preview": preview,
+                f"POST /datasets/{dataset}/reupload/{job}/commit": (202, queued),
+                f"GET /datasets/{dataset}/refresh-runs": {"runs": [run], "total": 1},
+            }
+        )
+
+    result, payload = _migrate(runner, plan_file, "--cutover")
+
+    assert payload["not_up_to_date"] == {}
+    now = _state(plan_file)["items"][D3]["attachments"]
+    assert now == dict.fromkeys(
+        recorded["layer_datasets"], again.get("attachments_omitted")
+    )
+    if loss is None:
+        assert result.exit_code == 0, result.output
+        assert payload["cutover"]["marked"] is True
+        return
+    assert result.exit_code == 1
+    assert payload["cutover"]["refused"] == ["attachment-loss"]
+    [check] = payload["cutover"]["checks"]
+    assert len(check["items"]) == len(recorded["dataset_ids"])
+    assert all(
+        item["reason"].endswith(f") {loss} attachments") for item in check["items"]
+    )
+
+
 def test_a_replacement_of_a_file_that_now_holds_several_layers_is_not_committed(
     runner, tmp_path, geolens, portal
 ):

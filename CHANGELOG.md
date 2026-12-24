@@ -695,9 +695,10 @@ restart and what to do when an upgrade fails partway.
   the builder are no longer landmarks that share one name.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page and as `attachments_omitted` in the file preview:
-  true, false, or null when GeoLens couldn't check. `geolens arcgis migrate --cutover` counts them, and
-  asks for `--accept-attachment-loss`. A geodatabase migrated by an earlier CLI
-  didn't record this, so cutover asks for it too.
+  true, false, or null when GeoLens couldn't check. The re-upload preview
+  returns the same field. `geolens arcgis migrate --cutover` checks a migrated
+  geodatabase again and asks for `--accept-attachment-loss` unless the answer
+  is false, so a plan that passed before can now be refused.
 - The note `geolens arcgis migrate` writes for an ArcGIS Dashboard now lists the
   pie chart, table and feature list widgets. It said lists had no equivalent in
   GeoLens.

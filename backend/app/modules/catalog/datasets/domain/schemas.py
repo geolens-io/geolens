@@ -1108,6 +1108,10 @@ class ReuploadPreviewResponse(BaseModel):
         default=False,
         description="True when the commit is refused as missing_crs_reupload unless it sends srid_override: the file has geometry, no CRS GeoLens could read, and a format that does not default to EPSG:4326.",
     )
+    attachments_omitted: bool | None = Field(
+        default=None,
+        description="True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check, and for a service.",
+    )
 
 
 class ReuploadServicePreviewRequest(BaseModel):
