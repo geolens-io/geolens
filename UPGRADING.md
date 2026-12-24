@@ -1331,10 +1331,13 @@ Each start gives uid and gid 1001 the backup directory itself, `daily/` and
 modes and modification times stay the same. Any other file in the volume keeps
 its owner.
 
-Storage can refuse the change, as an NFS export with `root_squash` does. If uid
-1001 can't write there, the container stops with an `ERROR:` line that names the
-path. Give the files listed above to `1001:1001` on the file server, then run
-`docker compose restart backup`.
+Storage can refuse the change, as an NFS export with `root_squash` does. There,
+give the files listed above to `1001:1001` on the file server before the upgrade,
+once the backup service is stopped. If uid 1001 can't write them, the backup
+container logs an `ERROR:` line that names the path and keeps restarting. Then
+`scripts/upgrade.sh` can report a failed upgrade and print the rollback steps. If
+`docker compose ps` shows only `backup` failing, don't roll back: change the owner
+and run `docker compose restart backup`.
 
 If `backup_data` is a host directory, the host account with uid 1001 can read
 the dumps wherever it can reach that directory. They hold every row and the role
