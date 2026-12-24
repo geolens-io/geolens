@@ -127,12 +127,16 @@ vi.mock('@/components/import/hooks/use-vrt', () => ({
 
 vi.mock('@/components/dataset/DatasetChatPanel', () => ({
   DatasetChatPanel: ({ abovePendingBar }: { abovePendingBar?: boolean }) => (
-    <div data-testid="dataset-chat-panel" data-above-pending-bar={String(Boolean(abovePendingBar))} />
+    <div data-testid="dataset-chat-panel" data-above-pending-bar={String(Boolean(abovePendingBar))}>
+      {/* Uncontrolled, so only a remount clears what was typed. */}
+      <input aria-label="Chat question" />
+    </div>
   ),
 }));
 
 vi.mock('@/components/dataset/DatasetDeleteDialog', () => ({
-  DatasetDeleteDialog: () => null,
+  // Uncontrolled, so only a remount clears what was typed.
+  DatasetDeleteDialog: () => <input aria-label="Delete confirmation" />,
 }));
 
 vi.mock('@/components/dataset/ReuploadDialog', () => ({
@@ -874,6 +878,105 @@ describe('DatasetPage editable affordance integration', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.queryByTestId('pending-edits-bar')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('after the route changes to another cached dataset', () => {
+    // Browser Back or Forward: the route param changes and nothing blurs.
+    function showSecondDataset(rerender: ReturnType<typeof render>['rerender']) {
+      mockUseParams.mockReturnValue({ id: 'dataset-2' });
+      rerender(<DatasetPage />);
+    }
+
+    beforeEach(() => {
+      setUser(EDITOR_USER);
+      const second: DatasetResponse = { ...makeDataset(), id: 'dataset-2', title: 'Second Dataset' };
+      mockUseDataset.mockImplementation(((datasetId: string) => ({
+        data: datasetId === 'dataset-2' ? second : makeDataset(),
+        isLoading: false,
+        error: null,
+      })) as unknown as typeof useDataset);
+    });
+
+    it('closes an open title editor and never saves its text to that dataset', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+      await user.click(await screen.findByRole('button', { name: 'World Countries' }));
+      await user.keyboard('{Control>}a{/Control}Typed for dataset one');
+      showSecondDataset(rerender);
+
+      expect(await screen.findByRole('button', { name: 'Second Dataset' })).toBeVisible();
+      expect(screen.queryByDisplayValue('Typed for dataset one')).toBeNull();
+      await user.keyboard('{Enter}');
+      expect(mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('closes a title editor whose save is still in flight', async () => {
+      const user = userEvent.setup();
+      let finishSave = () => {};
+      mutateAsync.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve; }));
+      const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+      await user.click(await screen.findByRole('button', { name: 'World Countries' }));
+      await user.keyboard('{Control>}a{/Control}Typed for dataset one{Enter}');
+      expect(screen.getByDisplayValue('Typed for dataset one')).toBeVisible();
+      showSecondDataset(rerender);
+
+      expect(await screen.findByRole('button', { name: 'Second Dataset' })).toBeVisible();
+      expect(screen.queryByDisplayValue('Typed for dataset one')).toBeNull();
+      await user.keyboard('{Enter}');
+      await act(async () => finishSave());
+      expect(mutateAsync.mock.calls).toEqual([[{ datasetId: 'dataset-1', data: { title: 'Typed for dataset one' } }]]);
+    });
+
+    it('removes a confirmation opened for the first dataset without an exit animation', async () => {
+      const user = userEvent.setup();
+      // jsdom has no animations, so a closed dialog unmounts at once. Give the
+      // dialog the app's enter and exit animations, which keep it mounted and
+      // clickable until the exit ends.
+      const computedStyle = window.getComputedStyle.bind(window);
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+        const style = computedStyle(element, pseudo);
+        if (element.getAttribute('role') !== 'alertdialog') return style;
+        return new Proxy(style, {
+          get: (target, property) => {
+            if (property === 'animationName') return element.getAttribute('data-state') === 'open' ? 'enter' : 'exit';
+            const value = Reflect.get(target, property);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+      const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+      await user.click(await screen.findByRole('button', { name: 'Unpublish' }));
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent('Unpublish Dataset?');
+      showSecondDataset(rerender);
+
+      expect(await screen.findByRole('button', { name: 'Second Dataset', hidden: true })).toBeInTheDocument();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('starts a new delete confirmation', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+      await user.type(await screen.findByRole('textbox', { name: 'Delete confirmation' }), 'World Countries');
+      showSecondDataset(rerender);
+
+      expect(await screen.findByRole('button', { name: 'Second Dataset' })).toBeVisible();
+      expect(screen.getByRole('textbox', { name: 'Delete confirmation' })).toHaveValue('');
+    });
+
+    it('starts a new chat', async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+      await user.type(await screen.findByRole('textbox', { name: 'Chat question' }), 'About dataset one');
+      showSecondDataset(rerender);
+
+      expect(await screen.findByRole('button', { name: 'Second Dataset' })).toBeVisible();
+      expect(screen.getByRole('textbox', { name: 'Chat question' })).toHaveValue('');
     });
   });
 
