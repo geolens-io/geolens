@@ -19,6 +19,7 @@ from app.core.record_types import capabilities
 from app.platform.retention_column import (
     RETENTION_COLUMN_MISSING,
     RETENTION_COLUMN_NOT_TEMPORAL,
+    RETENTION_REPLACEMENT_EXPIRED,
     TEMPORAL_TYPES,
     RetentionColumnIdentity,
     column_identity,
@@ -393,7 +394,7 @@ async def _lost_retention(
     elif not same_source and await _moves_onto_expired_rows(
         session, dataset, stamp, live, schema
     ):
-        reason = "retention_table_replaced"
+        reason = RETENTION_REPLACEMENT_EXPIRED
     if reason is not None:
         return {
             "column": column,

@@ -24,6 +24,7 @@ from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.modules.catalog.features import retention
 from app.modules.catalog.features import service as features_service
 from app.platform.dataset_origin import KEEP, SourceBinding, restamp
+from app.platform.retention_column import cutoff_for
 from app.processing.ingest.tasks import task_app
 from tests.factories import create_user, get_user_id
 
@@ -3243,11 +3244,11 @@ class TestSetting:
 
 
 def test_cutoffs_by_column_type():
-    assert retention.cutoff_for(NOW, 30, "date") == date(2026, 9, 17)
-    assert retention.cutoff_for(NOW, 30, "timestamp without time zone") == datetime(
+    assert cutoff_for(NOW, 30, "date") == date(2026, 9, 17)
+    assert cutoff_for(NOW, 30, "timestamp without time zone") == datetime(
         2026, 9, 17, 12, 0
     )
-    assert retention.cutoff_for(NOW, 30, "timestamp with time zone") == CUTOFF
+    assert cutoff_for(NOW, 30, "timestamp with time zone") == CUTOFF
 
 
 async def test_held_table_keeps_the_keyed_detail_and_adds_the_code(

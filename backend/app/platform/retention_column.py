@@ -23,6 +23,7 @@ RETENTION_COLUMN_MISSING = "retention_column_missing"
 RETENTION_COLUMN_NOT_TEMPORAL = "retention_column_not_temporal"
 RETENTION_COLUMN_REPLACED = "retention_column_replaced"
 RETENTION_COLUMN_RETYPED = "retention_column_retyped"
+RETENTION_REPLACEMENT_EXPIRED = "retention_replacement_expired"
 
 # A domain resolves to its base type through every level; a feature table's
 # column info resolves one level and spells a domain over a domain USER-DEFINED.
@@ -135,7 +136,8 @@ def retention_cleared_event(
     """The ``metadata.edit`` audit event for retention turned off without a user.
 
     ``column`` and ``days`` are the setting that was cleared, ``reason`` one of
-    the codes :func:`retention_identity_loss` returns.
+    the codes :func:`retention_identity_loss` returns or
+    ``RETENTION_REPLACEMENT_EXPIRED``.
     """
     return AuditEvent(
         user_id=None,

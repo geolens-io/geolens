@@ -276,6 +276,7 @@
     "retentionClearedMissing": "保留期限已关闭：列 {{column}} 不存在",
     "retentionClearedNotTemporal": "保留期限已关闭：列 {{column}} 不再是日期或时间戳",
     "retentionClearedOther": "保留期限已关闭：列 {{column}} 已无法使用",
+    "retentionPausedExpiredRows": "保留期限已暂停：替换数据中有早于保留期限的行",
     "valuesLabel": "已更改的值",
     "showFullValues": "显示完整值",
     "valueChange": "{{field}} 从 {{old}} 改为 {{new}}",

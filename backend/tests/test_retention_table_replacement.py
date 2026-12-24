@@ -295,7 +295,9 @@ async def test_a_reupload_of_expired_rows_pauses_retention_until_it_is_saved_aga
             None,
             _RULE,
         )
-        assert await _cleared_reasons(session, dataset) == ["retention_table_replaced"]
+        assert await _cleared_reasons(session, dataset) == [
+            "retention_replacement_expired"
+        ]
 
         assert await _save_rule(client, admin_auth_header, dataset) == 1
         assert await _retention_state(client, admin_auth_header, dataset) == (
@@ -471,7 +473,9 @@ async def test_a_service_reupload_of_expired_rows_pauses_retention(
             None,
             _RULE,
         )
-        assert await _cleared_reasons(session, dataset) == ["retention_table_replaced"]
+        assert await _cleared_reasons(session, dataset) == [
+            "retention_replacement_expired"
+        ]
     finally:
         await _cleanup(session, dataset)
 

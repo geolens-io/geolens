@@ -681,9 +681,14 @@ restart and what to do when an upgrade fails partway.
   service pauses its row retention when the new data holds rows older than the
   retention window. Before, the rule moved to the new table and the next hourly
   run deleted those rows, which could empty the dataset without warning. All
-  rows are kept until someone previews the rule and saves it again under
-  **Structure → Retention**. A replacement whose rows are all inside the window
-  keeps the rule, and so does a refresh of a service or database dataset.
+  rows are kept until someone saves the rule again, under
+  **Structure → Retention** or through the API. The dataset's change history
+  records the pause. A replacement whose rows are all inside the window keeps
+  the rule, and so does a refresh of a service or database dataset. A recurring
+  publish from the CLI, a manifest apply or a desktop connector whose file
+  holds rows older than the window now pauses the rule on every run, where 1.37
+  kept deleting them, and the publish result doesn't report the pause. Publish
+  only rows inside the window, or save the rule again after each publish.
 
 ### Security
 

@@ -276,6 +276,7 @@
     "retentionClearedMissing": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} fehlt",
     "retentionClearedNotTemporal": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} ist kein Datum und kein Zeitstempel mehr",
     "retentionClearedOther": "Aufbewahrung ausgeschaltet: Die Spalte {{column}} kann nicht mehr verwendet werden",
+    "retentionPausedExpiredRows": "Aufbewahrung pausiert: Die Ersatzdaten enthalten Zeilen, die älter als der Aufbewahrungszeitraum sind",
     "valuesLabel": "Geänderte Werte",
     "showFullValues": "Vollständige Werte anzeigen",
     "valueChange": "{{field}} wurde von {{old}} in {{new}} geändert",
