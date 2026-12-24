@@ -437,6 +437,7 @@ function StoryMap({
         </Button>
       )}
       <LayerLegend
+        basemapStyle={data.basemap_style}
         layers={sceneLayers}
         visibleLayers={visibleLayers}
         onToggleVisibility={handleToggleVisibility}

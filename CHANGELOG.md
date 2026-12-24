@@ -683,6 +683,8 @@ restart and what to do when an upgrade fails partway.
   error. Before, nothing happened.
 - Dark mode now covers the browser's own controls, such as scroll bars and date
   pickers, and the Map data button on a shared map is no longer see-through.
+- In dark mode, a translucent legend swatch over a light basemap has the
+  basemap's tone behind it, so it matches the color on the map.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.

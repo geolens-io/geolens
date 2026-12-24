@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import type { MapTerrainConfig, SharedLayerResponse } from '@/types/api';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
+import { HeatmapLegend, LegendClassesList, SwatchBacking } from '@/components/map/LegendEntries';
+import { legendBackingStyle } from '@/lib/legend-utils';
 import { ChevronDown, Eye, EyeOff, Layers, Table2, X } from 'lucide-react';
 import { createViewerLayerEntries, isTerrainBackingLiveVisible } from '@/components/viewer/layer-identity';
 import {
@@ -29,6 +30,8 @@ interface LayerLegendProps {
   drawn?: ReadonlyMap<string, DrawnLayer>;
   /** The map edge the toggle and panel sit on; the end side clears the zoom controls. */
   side?: 'start' | 'end';
+  /** The basemap the map is showing, which sets the tone behind translucent swatches. */
+  basemapStyle?: string | null;
 }
 
 export function LayerLegend({
@@ -41,6 +44,7 @@ export function LayerLegend({
   legendTitle = null,
   drawn,
   side,
+  basemapStyle,
 }: LayerLegendProps) {
   const edge = side === 'end' ? 'end-14' : 'start-3';
   const { t } = useTranslation('common');
@@ -197,6 +201,7 @@ export function LayerLegend({
         // offset plus clearance above that bottom-left stack, and the docked
         // table's height comes off too. The overlay, opened on request, only
         // keeps the top offset and a small bottom margin, and paints above the table.
+        style={legendBackingStyle(basemapStyle)}
         className={`absolute ${edge} top-14 w-64 overflow-y-auto bg-background/90 backdrop-blur-md rounded-lg shadow-lg border border-border/50 ${overlay ? 'z-30 max-h-[calc(100%-4.25rem)]' : 'z-10 max-h-[max(0px,calc(100%-11rem-var(--viewer-data-panel-height,0px)))]'}`}
       >
         <div className="p-3 border-b border-border/50">
@@ -243,19 +248,21 @@ export function LayerLegend({
                   {isTableLayer(layer) ? (
                     <Table2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   ) : (
-                    <LayerTypeIcon
-                      layer={{
-                        dataset_geometry_type: layer.geometry_type,
-                        layer_type: layer.layer_type,
-                        dataset_record_type: layer.dataset_record_type,
-                        is_dem: layer.is_dem,
-                        paint: layer.paint,
-                        layout: layer.layout,
-                        opacity: layer.opacity,
-                        style_config: sc,
-                      }}
-                      iconId={`viewer-legend-${key}`}
-                    />
+                    <SwatchBacking swatch={facts?.swatch}>
+                      <LayerTypeIcon
+                        layer={{
+                          dataset_geometry_type: layer.geometry_type,
+                          layer_type: layer.layer_type,
+                          dataset_record_type: layer.dataset_record_type,
+                          is_dem: layer.is_dem,
+                          paint: layer.paint,
+                          layout: layer.layout,
+                          opacity: layer.opacity,
+                          style_config: sc,
+                        }}
+                        iconId={`viewer-legend-${key}`}
+                      />
+                    </SwatchBacking>
                   )}
                   <span className="text-sm text-foreground flex-1 line-clamp-2" title={layerName}>
                     {layerName}

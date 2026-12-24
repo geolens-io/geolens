@@ -83,13 +83,39 @@ function ringProps(s?: LegendSwatch | null) {
 }
 
 
+/**
+ * Puts the legend's basemap tone behind a translucent glyph. It wraps the glyph
+ * because element opacity would dim a background set on the glyph itself.
+ */
+export function SwatchBacking({ swatch, shape = 'rounded-sm', children }: {
+  swatch?: LegendSwatch | null;
+  shape?: string;
+  children: React.ReactNode;
+}) {
+  if (!swatch || Math.min(swatch.opacity ?? 1, swatch.fillOpacity ?? 1) >= 1) return children;
+  return (
+    <span className={cn('inline-flex shrink-0 dark:not-forced-colors:bg-(--legend-backing)', shape)}>
+      {children}
+    </span>
+  );
+}
+
 interface GeometrySwatchProps {
   geometryType?: string | null;
   color: string;
   style?: LegendSwatch | null;
 }
 
-export function GeometrySwatch({ geometryType, color, style: s }: GeometrySwatchProps) {
+export function GeometrySwatch(props: GeometrySwatchProps) {
+  const round = (props.geometryType ?? '').toUpperCase().includes('POINT');
+  return (
+    <SwatchBacking swatch={props.style} shape={round ? 'rounded-full' : undefined}>
+      <SwatchGlyph {...props} />
+    </SwatchBacking>
+  );
+}
+
+function SwatchGlyph({ geometryType, color, style: s }: GeometrySwatchProps) {
   const gt = (geometryType ?? '').toUpperCase();
   const opacityStyle = swatchOpacityStyle(s);
 
@@ -201,20 +227,22 @@ function RadiusClassList({ items, breaks, stops, style: s }: ClassListProps) {
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <svg
-            viewBox="0 0 24 24" width="24" height="24"
-            className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG} ${FIT_HALO}`}
-            style={{ ...opacityStyle, [HALO_FIT_VAR]: fit } as React.CSSProperties}
-          >
-            <HaloRing cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
-            <circle
-              cx="12" cy="12"
-              r={radiusInCell(item.size, items)}
-              fill={item.color}
-              fillOpacity={s?.fillOpacity}
-              {...ringProps(s)}
-            />
-          </svg>
+          <SwatchBacking swatch={s} shape="rounded-full">
+            <svg
+              viewBox="0 0 24 24" width="24" height="24"
+              className={`shrink-0 ${KEEP_DATA_COLOR} ${HALO_SVG} ${FIT_HALO}`}
+              style={{ ...opacityStyle, [HALO_FIT_VAR]: fit } as React.CSSProperties}
+            >
+              <HaloRing cx={12} cy={12} r={radiusInCell(item.size, items)} s={s} />
+              <circle
+                cx="12" cy="12"
+                r={radiusInCell(item.size, items)}
+                fill={item.color}
+                fillOpacity={s?.fillOpacity}
+                {...ringProps(s)}
+              />
+            </svg>
+          </SwatchBacking>
           <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
@@ -229,15 +257,17 @@ function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
-            {(item.size ?? 0) > 0 && (
-              <>
-                <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
-                <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" className={KNOCKOUT} />
-              </>
-            )}
-            <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
-          </svg>
+          <SwatchBacking swatch={s}>
+            <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
+              {(item.size ?? 0) > 0 && (
+                <>
+                  <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
+                  <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" className={KNOCKOUT} />
+                </>
+              )}
+              <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
+            </svg>
+          </SwatchBacking>
           <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}

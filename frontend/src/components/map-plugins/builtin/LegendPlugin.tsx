@@ -1,13 +1,14 @@
 import { Component, memo, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
+import { HeatmapLegend, LegendClassesList, SwatchBacking } from '@/components/map/LegendEntries';
 import type { MapLayerResponse } from '@/types/api';
 import { inferGeometryType } from '@/lib/geo-utils';
 import { legendEntryName, legendFacts } from '@/components/map/legend-facts';
 import { Pencil, Check } from 'lucide-react';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
 import type { PluginContext } from '../types';
+import { legendBackingStyle } from '@/lib/legend-utils';
 
 export function LegendPlugin({ ctx }: { ctx: PluginContext }) {
   const { t } = useTranslation('builder');
@@ -37,7 +38,7 @@ export function LegendPlugin({ ctx }: { ctx: PluginContext }) {
   }
 
   return (
-    <div className="space-y-0 min-w-44">
+    <div className="space-y-0 min-w-44" style={legendBackingStyle(ctx.basemapStyle)}>
       {/* Map-level legend title: the row shows only with a custom title or the
           editor open; the pencil is always present in editable contexts. */}
       {(legendTitle || canEdit) && (
@@ -233,10 +234,12 @@ function LegendLayerBody({
           <div className="flex items-center gap-1.5">
             {/* Shared with the layer stack, so raster/DEM rows get the same
                 glyph chip. */}
-            <LayerTypeIcon
-              layer={{ ...layer, dataset_geometry_type: effectiveGeom }}
-              iconId={`legend-plugin-${idx}`}
-            />
+            <SwatchBacking swatch={swatch}>
+              <LayerTypeIcon
+                layer={{ ...layer, dataset_geometry_type: effectiveGeom }}
+                iconId={`legend-plugin-${idx}`}
+              />
+            </SwatchBacking>
             <span className="font-medium text-foreground truncate">
               {entryName}
             </span>

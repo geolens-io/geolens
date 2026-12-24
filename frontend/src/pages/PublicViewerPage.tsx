@@ -241,6 +241,7 @@ function PublicViewer() {
             {/* Legend overlay */}
             {effectiveShowLegend && (
               <LayerLegend
+                basemapStyle={basemapId ?? data.basemap_style}
                 layers={data.layers}
                 visibleLayers={visibleLayers}
                 onToggleVisibility={handleToggleVisibility}
