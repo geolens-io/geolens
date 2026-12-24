@@ -276,6 +276,7 @@
     "retentionClearedMissing": "Rétention désactivée : la colonne {{column}} est absente",
     "retentionClearedNotTemporal": "Rétention désactivée : la colonne {{column}} n’est plus une date ni un horodatage",
     "retentionClearedOther": "Rétention désactivée : la colonne {{column}} n’est plus utilisable",
+    "retentionPausedExpiredRows": "Rétention en pause : les données de remplacement contiennent des lignes plus anciennes que la période de rétention",
     "valuesLabel": "Valeurs modifiées",
     "showFullValues": "Afficher les valeurs complètes",
     "valueChange": "{{field}} est passé de {{old}} à {{new}}",

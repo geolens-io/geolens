@@ -2030,6 +2030,7 @@ class _ServiceReupload(_LiveComparison):
             },
             field_labels=self.field_labels,
             job_id=self.job_uuid,
+            same_source=self.is_refresh,
         )
         return Published(
             dataset_version_id=version.id,

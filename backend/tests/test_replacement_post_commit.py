@@ -44,7 +44,7 @@ from app.processing.ingest.tasks_reupload import reupload_file, reupload_service
 from app.processing.ingest.tasks_stac_refresh import refresh_stac
 from app.processing.raster.models import RasterAsset
 from tests.factories import create_dataset, get_user_id
-from tests.test_publish_followups import _make_due
+from tests.test_publish_followups import _make_due, _settle_leftovers
 
 pytestmark = pytest.mark.anyio
 
@@ -1515,6 +1515,7 @@ async def test_a_failing_superseded_delete_does_not_crowd_out_a_fresh_record(
     import app.core.db as db_module
     from app.processing.ingest import publish_followups
 
+    await _settle_leftovers()
     stuck = await replace("raster")
     with _landed_unseen(stuck.job_id):
         await stuck.run()
@@ -1545,11 +1546,7 @@ async def test_a_failing_superseded_delete_does_not_crowd_out_a_fresh_record(
     monkeypatch.setattr(publish_followups, "_SWEEP_BATCH", 1)
     await run_owed_publish_followups()
     assert sorted(tries) == sorted(stuck.prior_keys), "the longest due went unrun"
-    # A pass may go to a record another test left due; the stuck one's never is.
-    for _ in range(3):
-        await run_owed_publish_followups()
-        if await _owed_keys(fresh.job_id) is None:
-            break
+    await run_owed_publish_followups()
 
     assert await _owed_keys(fresh.job_id) is None
     assert await _prior_left(fresh, storage) == []

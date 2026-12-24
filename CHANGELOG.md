@@ -7,12 +7,7 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
-### Fixed
-
-- Stopping an idle backup container no longer waits for Docker to force-kill
-  its scheduler; the backup image uses SIGTERM rather than PostgreSQL's SIGINT.
-
-## [1.38.0] - 2026-12-23
+## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
 0114 pauses every row retention rule until an owner or admin saves it again.
@@ -478,6 +473,9 @@ restart and what to do when an upgrade fails partway.
   `stop` and then `start` for the whole stack. The API, worker and migrate
   containers now also have the `KILL` capability. If you override the API or
   worker command with `sh -c`, start it with `exec`.
+- Stopping an idle backup container no longer waits for Docker to force-kill
+  its scheduler; the backup image uses SIGTERM rather than PostgreSQL's SIGINT.
+  (thanks @Zabeeh-Ullah-Dev, #4711)
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
@@ -642,6 +640,10 @@ restart and what to do when an upgrade fails partway.
   to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
+- An import that still owes the archive of its original, and whose staged
+  upload is gone, is no longer retried every four hours without end. After a
+  day it goes to review with a reason, and an administrator decides what to do
+  in **Admin > Jobs**. Nothing is deleted.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
   worker starts before the queue acknowledges dispatch. Repeating the same
   request returns the existing IDs without importing the layers twice.
@@ -692,6 +694,18 @@ restart and what to do when an upgrade fails partway.
 - German, Spanish, French and Chinese pages translate a column's role, and
   feature counts use the language's number format. French no longer calls an
   upload a download, and missing accents and umlauts are back.
+- Replacing a dataset's data with a file, a publish or a re-upload from a
+  service pauses its row retention when the new data holds rows older than the
+  retention window. Before, the rule moved to the new table and the next hourly
+  run deleted those rows, which could empty the dataset without warning. All
+  rows are kept until someone saves the rule again, under
+  **Structure → Retention** or through the API. The dataset's change history
+  records the pause. A replacement whose rows are all inside the window keeps
+  the rule, and so does a refresh of a service or database dataset. A recurring
+  publish from the CLI, a manifest apply or a desktop connector whose file
+  holds rows older than the window now pauses the rule on every run, where 1.37
+  kept deleting them, and the publish result doesn't report the pause. Publish
+  only rows inside the window, or save the rule again after each publish.
 
 ### Security
 
@@ -723,6 +737,13 @@ restart and what to do when an upgrade fails partway.
   URLs can still be a path such as the default `/api`. See
   [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
   (thanks @Nitjsefnie, #4643)
+- Rotating an embed token, or regenerating a share link that has one, no longer
+  gives the new embed token the access of the person who rotated it. Unless its
+  creator rotates it, the new token keeps the old one's creator and covers no
+  layer the old one didn't. When the creator rotates their own token it covers
+  the map's current layers with the creator's access, as a new token from them
+  would. A rotation by someone else answers 409 when the creator's account is
+  deleted or can't sign in: revoke the token and create a new one.
 
 ## [1.37.0] - 2026-12-12
 

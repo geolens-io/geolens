@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
@@ -18,6 +20,7 @@ from app.modules.catalog.datasets.domain.models import (
     Record,
     RecordDistribution,
 )
+from app.modules.catalog.features import retention
 from app.modules.catalog.features.router import _require_feature_table
 from app.modules.catalog.records.service import (
     create_distribution,
@@ -25,6 +28,7 @@ from app.modules.catalog.records.service import (
 )
 from app.modules.catalog.search.service_records import build_assets
 from app.platform.catalog_locks import lock_catalog_rows
+from app.processing.ingest import catalog_projection
 from app.processing.ingest.catalog_projection import (
     Measurement,
     ProjectionRefused,
@@ -831,6 +835,7 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
     dataset = await _dataset(
         session, geometry_type="POINT", record_type="vector_dataset"
     )
+    table, record_id = dataset.table_name, dataset.record_id
     await _table(session, dataset.table_name, geometry="Point", wkts=_POINTS)
     try:
         measurement = await measure(
@@ -862,7 +867,7 @@ async def test_retention_on_a_column_added_after_the_measurement_is_kept(
             30,
         )
     finally:
-        await _drop(session, dataset.table_name)
+        await _drop_with_record(session, table, record_id)
 
 
 async def _drop_with_record(session, table: str, record_id: uuid.UUID) -> None:
@@ -1285,6 +1290,190 @@ async def test_a_replaced_table_restamps_retention_it_keeps(test_db_session) -> 
     finally:
         await _drop(session, outgoing)
         await _drop_with_record(session, table, record_id)
+
+
+_SEEN_AT_TYPES = {
+    "timestamptz": "timestamp with time zone",
+    "timestamp": "timestamp without time zone",
+    "date": "date",
+}
+_SEEN_RULE = {"column": "seen_at", "days": 30}
+
+
+def _seen_at(instant: datetime, column_type: str) -> datetime | date:
+    """``instant`` as a ``column_type`` value, read in UTC as retention reads it."""
+    if column_type == "date":
+        return instant.date()
+    return instant if column_type == "timestamptz" else instant.replace(tzinfo=None)
+
+
+@contextlib.asynccontextmanager
+async def _swapped_onto_dated_rows(
+    session, column_type: str, seen_at: datetime | date, *, same_source: bool = False
+):
+    """Yield a dataset as a swap projected it onto a table dated ``seen_at``.
+
+    Retention is stamped on the outgoing table's ``seen_at``, 30 days. The
+    installed table holds one row with ``seen_at`` and one with no date,
+    which no cutoff reaches.
+    """
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": _SEEN_AT_TYPES[column_type]},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    outgoing = f"kept_{uuid.uuid4().hex}"
+    candidate = f"stage_{uuid.uuid4().hex}"
+    try:
+        await _table(
+            session,
+            table,
+            geometry="Point",
+            wkts=_POINTS,
+            columns=f"name text, seen_at {column_type}",
+        )
+        await _stamp_retention_elsewhere(dataset)
+        await session.execute(
+            sa.text(
+                f"CREATE TABLE data.{candidate} (gid serial PRIMARY KEY, name text, "
+                f"extra text, seen_at {column_type}, geom geometry(Point, 4326), "
+                "geom_4326 geometry(Geometry, 4326))"
+            )
+        )
+        await session.execute(
+            sa.text(
+                f"INSERT INTO data.{candidate} (name, seen_at, geom, geom_4326) VALUES "
+                f"('dated', CAST(:seen AS {column_type}), "
+                "ST_GeomFromText('POINT(1 1)', 4326), ST_GeomFromText('POINT(1 1)', 4326)), "
+                "('undated', NULL, "
+                "ST_GeomFromText('POINT(2 3)', 4326), ST_GeomFromText('POINT(2 3)', 4326))"
+            ),
+            {"seen": seen_at},
+        )
+        measurement = await measure(session, dataset, table=candidate, schema="data")
+        await session.execute(sa.text(f"ALTER TABLE data.{table} RENAME TO {outgoing}"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{candidate} RENAME TO {table}")
+        )
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=None,
+        )
+        await project(
+            session,
+            dataset,
+            measurement,
+            field_labels=None,
+            outgoing_table=outgoing,
+            same_source=same_source,
+        )
+        await session.commit()
+        yield await _reload(session, dataset.id)
+    finally:
+        await _drop(session, outgoing)
+        await _drop_with_record(session, table, record_id)
+
+
+async def _assert_rule_moved(session, projected: Dataset) -> None:
+    """The rule is active and stamped on the dataset's installed table."""
+    assert (projected.retention_column, projected.retention_days) == ("seen_at", 30)
+    assert projected.retention_table_oid == await session.scalar(
+        sa.text("SELECT to_regclass(:table)::oid"),
+        {"table": f"data.{projected.table_name}"},
+    )
+    assert projected.paused_retention is None
+    assert await _retention_audit(session, projected.id) == []
+
+
+async def _assert_rule_paused(session, projected: Dataset) -> None:
+    """The rule is paused for the replacement's expired rows, and audited so."""
+    assert (projected.retention_column, projected.retention_days) == (None, None)
+    assert projected.retention_table_oid is None
+    assert projected.paused_retention == _SEEN_RULE
+    assert await _retention_audit(session, projected.id) == [
+        {
+            "retention": None,
+            "retention_cleared": {
+                **_SEEN_RULE,
+                "reason": "retention_replacement_expired",
+            },
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("column_type", "days_old", "same_source", "kept"),
+    [
+        ("timestamptz", 60, False, False),
+        ("timestamp", 60, False, False),
+        ("date", 60, False, False),
+        ("timestamptz", 60, True, True),
+        ("timestamptz", 1, False, True),
+    ],
+    ids=[
+        "expired timestamptz rows",
+        "expired timestamp rows",
+        "expired date rows",
+        "expired rows from the same source",
+        "rows inside the window",
+    ],
+)
+async def test_a_replaced_table_pauses_retention_that_would_delete_its_rows(
+    test_db_session, column_type, days_old, same_source, kept
+) -> None:
+    """A rule kept across a swap is paused when the installed table holds a
+    row past its cutoff, unless the swap read the dataset's own source again."""
+    session = test_db_session
+    seen_at = _seen_at(
+        datetime.now(timezone.utc) - timedelta(days=days_old), column_type
+    )
+    async with _swapped_onto_dated_rows(
+        session, column_type, seen_at, same_source=same_source
+    ) as projected:
+        if kept:
+            await _assert_rule_moved(session, projected)
+        else:
+            await _assert_rule_paused(session, projected)
+
+
+@pytest.mark.parametrize(
+    ("column_type", "step"),
+    [("timestamptz", timedelta(microseconds=1)), ("date", timedelta(days=1))],
+    ids=["timestamptz", "date"],
+)
+@pytest.mark.parametrize("past", [False, True], ids=["at the cutoff", "just past"])
+async def test_a_row_at_the_cutoff_is_judged_as_the_run_judges_it(
+    test_db_session, monkeypatch, column_type, step, past
+) -> None:
+    """A row dated exactly at the cutoff keeps the rule and a run at that
+    moment deletes nothing; the next older value the column can hold pauses."""
+    session = test_db_session
+    now = datetime.now(timezone.utc)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(catalog_projection, "datetime", _Clock)
+    cutoff = _seen_at(now - timedelta(days=30), column_type)
+    async with _swapped_onto_dated_rows(
+        session, column_type, cutoff - step if past else cutoff
+    ) as projected:
+        if past:
+            await _assert_rule_paused(session, projected)
+        else:
+            await _assert_rule_moved(session, projected)
+            assert await retention.prune_dataset(projected.id, now=now) == 0
 
 
 async def test_a_stamped_nested_domain_column_keeps_retention(test_db_session) -> None:

@@ -4820,9 +4820,12 @@ export interface paths {
          * Rotate an embed token
          * @description Replace an active embed token with one that keeps its name and allowed origins.
          *
-         *     The new token covers the map's current layers and lasts 30 days. The old
-         *     one stops working in the same transaction, and a refused rotation leaves it
-         *     as it was.
+         *     The new token lasts 30 days. Rotated by the account that created the old
+         *     one, it covers the map's current layers. Rotated by anyone else, it stays
+         *     that creator's token and covers no layer the old one didn't, and the
+         *     rotation answers 409 when that creator can no longer sign in. The old one
+         *     stops working in the same transaction, and a refused rotation leaves it as
+         *     it was.
          */
         post: operations["rotate_embed_token_endpoint_maps__map_id__embed_tokens__token_id__rotate__post"];
         delete?: never;
@@ -5058,10 +5061,10 @@ export interface paths {
          * Rotate a map share link
          * @description Replace a public map's active share link and, if it has one, its active embed token.
          *
-         *     The link keeps an expiry that hasn't passed and loses one that has. The new
-         *     embed token keeps the old one's name and allowed origins, covers the map's
-         *     current layers and lasts 30 days. The old tokens stop working in the same
-         *     transaction, and a refused rotation leaves both as they were.
+         *     The link keeps an expiry that hasn't passed and loses one that has. The embed
+         *     token is replaced as rotating it alone would replace it: the new one keeps its
+         *     name and allowed origins and lasts 30 days. The old tokens stop working in the
+         *     same transaction, and a refused rotation leaves both as they were.
          */
         post: operations["rotate_map_share_endpoint_maps__map_id__share_rotate__post"];
         delete?: never;
