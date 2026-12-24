@@ -1323,6 +1323,7 @@ From 1.39 the backup container starts as root only to hand over its files, then
 runs every backup as uid 1001, like the API and worker. Its root file system is
 read-only. Update the Compose file together with the image. Under an older
 Compose file, the new image logs a `WARNING:` and keeps running backups as root.
+Those backups can still fail on private files of the API and worker.
 
 Each start gives uid and gid 1001 the backup directory itself, `daily/` and
 `weekly/` with their contents, and the hidden files `.last-success`,

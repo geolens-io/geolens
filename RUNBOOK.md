@@ -2289,8 +2289,9 @@ docker compose ps
 ```
 
 For a full round-trip confidence check, the automated recovery test is at
-`scripts/tests/test-backup-restore-roundtrip.sh`. Run it against a non-production
-stack to confirm the restore procedure from end to end before trusting the data.
+`scripts/tests/test-backup-restore-roundtrip.sh`. Run it as a normal user, not
+root, against a non-production stack to confirm the restore procedure from end to
+end before trusting the data.
 
 ### 6. Post-incident notes
 
