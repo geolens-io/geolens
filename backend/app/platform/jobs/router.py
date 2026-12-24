@@ -48,7 +48,6 @@ from app.platform.jobs.models import (
     MANIFEST_UPLOAD_CREDIT_FIELD,
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
-    SHARING_ONLY_METADATA_KEY,
     TERMINAL_STATUSES,
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
     WORKSPACE_TRANSFER_METADATA_KEY,
@@ -56,6 +55,7 @@ from app.platform.jobs.models import (
     held_run_submitter,
     needs_staged_input,
     publication_owner,
+    published_more_than_sharing,
 )
 from app.platform.jobs.schemas import (
     DbfTruncationCollisionWarning,
@@ -930,12 +930,7 @@ async def get_job_status_by_dataset(
 
     job_result = await db.execute(
         select(IngestJob)
-        .where(
-            IngestJob.dataset_id == dataset_id,
-            # It imported nothing, so it has no import warnings to show and
-            # would hide those of the job that wrote the data.
-            IngestJob.user_metadata[SHARING_ONLY_METADATA_KEY].astext.is_(None),
-        )
+        .where(IngestJob.dataset_id == dataset_id, published_more_than_sharing())
         .order_by(IngestJob.created_at.desc())
         .limit(1)
     )

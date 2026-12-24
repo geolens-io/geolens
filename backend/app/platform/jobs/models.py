@@ -451,6 +451,15 @@ def holds_unarchived_original():
     )
 
 
+def published_more_than_sharing():
+    """Predicate: the row isn't a manifest job that changed only sharing.
+
+    Such a job brought in no data, so it can't stand for the import behind the
+    dataset: it has none of that import's warnings and may name another layer.
+    """
+    return IngestJob.user_metadata[SHARING_ONLY_METADATA_KEY].astext.is_(None)
+
+
 def needs_staged_input():
     """Predicate: the row still needs the staged file its ``file_path`` names.
 

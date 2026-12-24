@@ -63,6 +63,7 @@ from app.platform.jobs.models import (
     holds_unarchived_original,
     needs_staged_input,
     owned_presigned_staging_key,
+    published_more_than_sharing,
 )
 from app.platform.jobs.ledger import Outcome, end_stale, run_stale_passes
 from app.platform.jobs.originals_reconcile import reconcile_orphaned_originals
@@ -1667,7 +1668,8 @@ async def fail_stale_jobs(
 
     # Purge terminal jobs past retention, cut on finished-at so
     # the sweep's own completed_at=now survives. 0 = keep forever; each
-    # dataset's latest complete job is exempt (/jobs/by-dataset/{id} reads it).
+    # dataset's latest complete job is exempt, by the predicate
+    # /jobs/by-dataset/{id} reads it with.
     if settings.ingest_jobs_retention_days > 0:
         retention_cutoff = now - timedelta(days=settings.ingest_jobs_retention_days)
         latest_complete_ids = (
@@ -1675,6 +1677,7 @@ async def fail_stale_jobs(
             .where(
                 IngestJob.status == "complete",
                 IngestJob.dataset_id.is_not(None),
+                published_more_than_sharing(),
             )
             .distinct(IngestJob.dataset_id)
             .order_by(IngestJob.dataset_id, IngestJob.created_at.desc())

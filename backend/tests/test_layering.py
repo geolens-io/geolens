@@ -1454,7 +1454,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # One settlement pass, its precheck and its reapers serve startup recovery, the
     # lifespan sweep, admin cleanup, the job status poll and manifest expiry. The
     # pass and a manifest's upload claim share its rule for an unclaimed upload.
-    "backend/app/platform/jobs/sweep.py": 1935,
+    "backend/app/platform/jobs/sweep.py": 1938,
     # Refresh admission, claim fencing, terminal transitions and the job-scoped
     # abandoned-run sweep stay domain-neutral.
     "backend/app/platform/refresh/service.py": 1203,
@@ -1471,7 +1471,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Reupload preview, compatibility (a registered table's refusal included),
     # the file and service review, and staged commit share an endpoint
     # lifecycle and the capability its jobs record.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1805,
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1810,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.

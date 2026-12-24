@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import itertools
 import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import delete, func, select, update
 
 import app.core.db as db_module
+from app.core.config import settings
 from app.core.identity import IdentitySnapshot
 from app.modules.auth.models import User
 from app.modules.catalog.collections.models import CollectionDataset
@@ -21,6 +23,7 @@ from app.modules.catalog.datasets.domain.models import (
     Record,
 )
 from app.platform.jobs.models import IngestJob
+from app.platform.jobs.sweep import fail_stale_jobs
 from app.platform.record_audience import VISIBILITY_ORDER
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import create_pending_run
@@ -932,6 +935,53 @@ async def test_the_dataset_page_keeps_the_import_warnings_after_a_sharing_publis
         str(imported_id),
         True,
     )
+
+
+@pytest.mark.parametrize("repeats", [True, False], ids=["repeated", "changed"])
+async def test_the_job_purge_keeps_the_last_import_behind_a_sharing_publish(
+    client, admin_auth_header, test_db_session, clean_tables, monkeypatch, repeats
+):
+    monkeypatch.setattr(settings, "ingest_jobs_retention_days", 30)
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "restore-job-purge"
+    entry = _entry(key, visibility="internal")
+    dataset_id = await _published_v2(test_db_session, user, entry)
+    imported = await _latest_job(test_db_session, key)
+    imported.created_at -= timedelta(days=50)
+    imported.completed_at -= timedelta(days=50)
+    if repeats:
+        then = imported.created_at + timedelta(days=5)
+        imported = IngestJob(
+            status="complete",
+            created_by=user.id,
+            dataset_id=dataset_id,
+            source_filename="replaced-in-geolens.geojson",
+            created_at=then,
+            completed_at=then,
+        )
+        test_db_session.add(imported)
+    await test_db_session.commit()
+    imported_id = imported.id
+    now = "public" if repeats else "internal"
+    await _set_record(test_db_session, dataset_id, now, "published")
+    result, _task = await _queue_update(
+        test_db_session,
+        user,
+        entry if repeats else {**entry, "visibility": "private"},
+    )
+    assert (result.action, result.job_id != imported_id) == ("update", True), result
+
+    async def shown() -> str | None:
+        response = await client.get(
+            f"/jobs/by-dataset/{dataset_id}", headers=admin_auth_header
+        )
+        return (response.json() or {}).get("id")
+
+    assert await shown() == str(imported_id)
+    await fail_stale_jobs(test_db_session)
+
+    assert await shown() == str(imported_id)
 
 
 async def test_sharing_is_not_restored_while_another_run_may_replace_the_data(
