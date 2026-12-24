@@ -677,6 +677,13 @@ restart and what to do when an upgrade fails partway.
 - German, Spanish, French and Chinese pages translate a column's role, and
   feature counts use the language's number format. French no longer calls an
   upload a download, and missing accents and umlauts are back.
+- Replacing a dataset's data with a file, a publish or a re-upload from a
+  service pauses its row retention when the new data holds rows older than the
+  retention window. Before, the rule moved to the new table and the next hourly
+  run deleted those rows, which could empty the dataset without warning. All
+  rows are kept until someone previews the rule and saves it again under
+  **Structure → Retention**. A replacement whose rows are all inside the window
+  keeps the rule, and so does a refresh of a service or database dataset.
 
 ### Security
 

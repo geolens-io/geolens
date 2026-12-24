@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
@@ -1282,6 +1283,134 @@ async def test_a_replaced_table_restamps_retention_it_keeps(test_db_session) -> 
         assert projected.retention_column_attnum != stamped
         assert projected.retention_column_type == "timestamp with time zone"
         assert await _retention_audit(session, dataset.id) == []
+    finally:
+        await _drop(session, outgoing)
+        await _drop_with_record(session, table, record_id)
+
+
+_SEEN_AT_TYPES = {
+    "timestamptz": "timestamp with time zone",
+    "timestamp": "timestamp without time zone",
+    "date": "date",
+}
+
+
+@pytest.mark.parametrize(
+    ("column_type", "days_old", "same_source", "kept"),
+    [
+        ("timestamptz", 60, False, False),
+        ("timestamp", 60, False, False),
+        ("date", 60, False, False),
+        ("timestamptz", 60, True, True),
+        ("timestamptz", 1, False, True),
+    ],
+    ids=[
+        "expired timestamptz rows",
+        "expired timestamp rows",
+        "expired date rows",
+        "expired rows from the same source",
+        "rows inside the window",
+    ],
+)
+async def test_a_replaced_table_pauses_retention_that_would_delete_its_rows(
+    test_db_session, column_type, days_old, same_source, kept
+) -> None:
+    """A rule kept across a swap is paused when the installed table holds a
+    row past its cutoff, unless the swap read the dataset's own source again."""
+    session = test_db_session
+    type_name = _SEEN_AT_TYPES[column_type]
+    dataset = await _dataset(
+        session,
+        geometry_type="POINT",
+        record_type="vector_dataset",
+        column_info=[
+            {"name": "name", "type": "text"},
+            {"name": "seen_at", "type": type_name},
+        ],
+    )
+    table, record_id = dataset.table_name, dataset.record_id
+    outgoing = f"kept_{uuid.uuid4().hex}"
+    candidate = f"stage_{uuid.uuid4().hex}"
+    try:
+        await _table(
+            session,
+            dataset.table_name,
+            geometry="Point",
+            wkts=_POINTS,
+            columns=f"name text, seen_at {column_type}",
+        )
+        await _stamp_retention_elsewhere(dataset)
+        await session.execute(
+            sa.text(
+                f"CREATE TABLE data.{candidate} (gid serial PRIMARY KEY, name text, "
+                f"extra text, seen_at {column_type}, geom geometry(Point, 4326), "
+                "geom_4326 geometry(Geometry, 4326))"
+            )
+        )
+        # A null date is never past the cutoff.
+        await session.execute(
+            sa.text(
+                f"INSERT INTO data.{candidate} (name, seen_at, geom, geom_4326) VALUES "
+                f"('aged', CAST(CAST(:seen AS timestamptz) AS {column_type}), "
+                "ST_GeomFromText('POINT(1 1)', 4326), ST_GeomFromText('POINT(1 1)', 4326)), "
+                "('undated', NULL, "
+                "ST_GeomFromText('POINT(2 3)', 4326), ST_GeomFromText('POINT(2 3)', 4326))"
+            ),
+            {"seen": datetime.now(timezone.utc) - timedelta(days=days_old)},
+        )
+        measurement = await measure(session, dataset, table=candidate, schema="data")
+        await session.execute(sa.text(f"ALTER TABLE data.{table} RENAME TO {outgoing}"))
+        await session.execute(
+            sa.text(f"ALTER TABLE data.{candidate} RENAME TO {table}")
+        )
+        await lock_catalog_rows(
+            session,
+            dataset_cls=Dataset,
+            record_cls=Record,
+            dataset_id=dataset.id,
+            record_id=dataset.record_id,
+            lock_timeout=None,
+        )
+
+        await project(
+            session,
+            dataset,
+            measurement,
+            field_labels=None,
+            outgoing_table=outgoing,
+            same_source=same_source,
+        )
+        await session.commit()
+
+        projected = await _reload(session, dataset.id)
+        installed = await session.scalar(
+            sa.text("SELECT to_regclass(:table)::oid"), {"table": f"data.{table}"}
+        )
+        rule = {"column": "seen_at", "days": 30}
+        if kept:
+            assert (projected.retention_column, projected.retention_days) == (
+                "seen_at",
+                30,
+            )
+            assert projected.retention_table_oid == installed
+            assert projected.paused_retention is None
+            assert await _retention_audit(session, dataset.id) == []
+        else:
+            assert (projected.retention_column, projected.retention_days) == (
+                None,
+                None,
+            )
+            assert projected.retention_table_oid is None
+            assert projected.paused_retention == rule
+            assert await _retention_audit(session, dataset.id) == [
+                {
+                    "retention": None,
+                    "retention_cleared": {
+                        **rule,
+                        "reason": "retention_table_replaced",
+                    },
+                }
+            ]
     finally:
         await _drop(session, outgoing)
         await _drop_with_record(session, table, record_id)

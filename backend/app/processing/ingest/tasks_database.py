@@ -600,6 +600,7 @@ class _DatabaseRefresh(_LiveComparison):
             origin_uri=source.uri,
             field_labels=None,
             job_id=self.job_uuid,
+            same_source=True,
         )
         return Published(
             dataset_version_id=version.id,

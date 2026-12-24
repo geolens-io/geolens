@@ -8,6 +8,7 @@ and returns the schema diff between the values it replaced and the measurement.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, text, update
@@ -21,10 +22,12 @@ from app.platform.retention_column import (
     TEMPORAL_TYPES,
     RetentionColumnIdentity,
     column_identity,
+    cutoff_for,
     retention_cleared_event,
     retention_identity_loss,
     stored_identity,
 )
+from app.platform.sql_text import quote_ident_for_text
 from app.platform.tile_columns import followed_tile_columns
 
 if TYPE_CHECKING:
@@ -203,6 +206,7 @@ async def project(
     *,
     field_labels: dict | None,
     outgoing_table: str | None = None,
+    same_source: bool = False,
 ) -> dict:
     """Write ``measurement`` onto ``dataset`` and its record; return the schema diff.
 
@@ -215,7 +219,10 @@ async def project(
     written. The tile column list loses every column the table no longer has,
     and a column that returns under a dropped name stays off it. A managed
     swap can transfer retention from the locked ``outgoing_table`` only
-    if the original binding and the incoming name and base type match.
+    if the original binding and the incoming name and base type match. The
+    transferred rule is paused when the installed table holds rows it would
+    delete now, unless ``same_source`` says the swap read the dataset's own
+    source again.
     """
     current_type = dataset.record.record_type
     if not capabilities(current_type).feature_table:
@@ -250,7 +257,12 @@ async def project(
     # Read before the assignments below: a query after them would flush the
     # dataset row early and split its one UPDATE in two.
     retention_lost, retention_stamp = await _lost_retention(
-        session, dataset, diff, measurement.retention, outgoing_table
+        session,
+        dataset,
+        diff,
+        measurement.retention,
+        outgoing_table,
+        same_source=same_source,
     )
     was_spatial = dataset.geometry_type is not None
 
@@ -342,6 +354,8 @@ async def _lost_retention(
     diff: dict,
     measured: MeasuredRetention | None,
     outgoing_table: str | None,
+    *,
+    same_source: bool,
 ) -> tuple[dict | None, RetentionColumnIdentity | None]:
     """Return a loss to audit or the identity of the surviving policy."""
     column = dataset.retention_column
@@ -376,6 +390,10 @@ async def _lost_retention(
             for change in diff.get("type_changes") or ()
         ):
             reason = RETENTION_COLUMN_NOT_TEMPORAL
+    elif not same_source and await _moves_onto_expired_rows(
+        session, dataset, stamp, live, schema
+    ):
+        reason = "retention_table_replaced"
     if reason is not None:
         return {
             "column": column,
@@ -383,6 +401,36 @@ async def _lost_retention(
             "reason": reason,
         }, None
     return None, live
+
+
+async def _moves_onto_expired_rows(
+    session: AsyncSession,
+    dataset: Any,
+    stamp: RetentionColumnIdentity | None,
+    live: RetentionColumnIdentity | None,
+    schema: str,
+) -> bool:
+    """Whether a rule kept across a table swap would delete incoming rows now.
+
+    The rule was confirmed against the rows of the table it was stamped on,
+    so it follows the column onto another table only while every row there
+    is inside its window.
+    """
+    if stamp is None or live is None or live.table_oid == stamp.table_oid:
+        return False
+    if dataset.retention_days is None:
+        return False
+    from app.processing.ingest.metadata_sql import _qtable
+
+    cutoff = cutoff_for(
+        datetime.now(timezone.utc), dataset.retention_days, live.type_name
+    )
+    sql = (
+        f"SELECT EXISTS (SELECT 1 FROM ONLY {_qtable(dataset.table_name, schema)} "
+        f"WHERE {quote_ident_for_text(dataset.retention_column)} < :cutoff)"
+    )
+    # codeql[py/sql-injection] table validated by _qtable; the column exists in it and is quoted by quote_ident_for_text; cutoff is bound
+    return bool(await session.scalar(text(sql), {"cutoff": cutoff}))
 
 
 def _record_type_for(current: str | None, geometry_type: str | None) -> str | None:

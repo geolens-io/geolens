@@ -747,12 +747,12 @@ async def _uploaded(
 async def test_a_replace_turns_retention_off_only_when_it_drops_the_column(
     test_db_session, storage, tables
 ) -> None:
-    """A replace keeping the retention column keeps retention; one dropping it clears it, and a later one bringing the name back does not revive it."""
+    """A replace keeping the retention column, with rows inside the window, keeps retention; one dropping it clears it, and a later one bringing the name back does not revive it."""
     session = test_db_session
     dataset = await _uploaded(session, tables, _SEEN, _EXPIRED_ROW, keep_days=30)
     admin_id = await get_user_id(session, "admin")
     try:
-        await _replace(session, dataset, admin_id, _SEEN, _EXPIRED_ROW)
+        await _replace(session, dataset, admin_id, _SEEN, "'a', now()")
         assert await _retention(session, dataset.id) == ("seen_at", 30)
         assert await _retention_clears(session, dataset.id) == []
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -71,6 +72,16 @@ def retention_column_loss(type_name: str | None) -> str | None:
     if type_name not in TEMPORAL_TYPES:
         return RETENTION_COLUMN_NOT_TEMPORAL
     return None
+
+
+def cutoff_for(now: datetime, days: int, type_name: str) -> datetime | date:
+    """The value a row's column must be older than to be deleted."""
+    instant = now.astimezone(timezone.utc) - timedelta(days=days)
+    if type_name == "date":
+        return instant.date()
+    if type_name == "timestamp without time zone":
+        return instant.replace(tzinfo=None)
+    return instant
 
 
 def retention_identity_loss(
