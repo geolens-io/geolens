@@ -88,16 +88,18 @@ interface ThemeEdit {
 // until its refetch lands, so the boxes and every request come from the ticks
 // held here. Held per dataset outside the component because the Metadata tab
 // unmounts when another tab is selected: one that returns while a save is out
-// has to join that save, not start again from the cached list.
+// has to join that save, not start again from the cached list. `show` relies
+// on DetailPanel being keyed on the dataset id: the tab is never reused for
+// another dataset, so a save can only reach its own dataset's boxes.
 const themeEdits = new Map<string, ThemeEdit>();
 // One array, so a dataset with no list has the same cached list on every mount.
 const NO_CATEGORIES: string[] = [];
 
 /**
- * The dataset's edit, checked against the cached list. A different cached list
- * has arrived from the server and is newer than anything confirmed here,
- * whether it echoes the last save or carries someone else's change: it ends the
- * edit unless a save is still going out.
+ * The dataset's edit, checked against the cached list. Seeing a cached list
+ * other than the one last checked, with no save out, ends the edit, and the
+ * boxes follow the cache again. With a save out the edit stays, but the list
+ * its last save confirmed is no longer taken as what the server holds.
  */
 function themeEditFor(datasetId: string, cached: string[]): ThemeEdit | undefined {
   const edit = themeEdits.get(datasetId);
@@ -169,7 +171,8 @@ export function SourceQualityTab({
   useEffect(() => {
     const edit = themeEditFor(datasetId, savedCategories);
     if (edit) edit.show = setTickedCategories;
-    else setTickedCategories(null);
+    // The edit can change between this tab's first render and here, while `show` still reached the last tab.
+    setTickedCategories(edit ? edit.ticked : null);
   }, [datasetId, savedCategories]);
 
   const handleFrequencyChange = useCallback(
