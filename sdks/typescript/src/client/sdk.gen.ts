@@ -4643,6 +4643,17 @@ export const dropColumnEndpointLayersDatasetIdColumnsColumnNameDelete = <ThrowOn
  * Rename a column
  *
  * Rename a column on an existing layer.
+ *
+ * Saved maps with a layer on the dataset follow in the same transaction:
+ * styles, filters, labels and popups that read the column get the new name,
+ * whoever owns the map, and the map's version moves on. Nothing else in the
+ * map changes. A map whose dashboard reads the column, or with a layer that
+ * mentions the old name and can't be rewritten, is left whole and counted in
+ * `maps_not_updated`. Answers 409 while one of the maps is being saved.
+ *
+ * Restoring an older version of the dataset brings back that version's column
+ * names, and the maps keep the new one, so they no longer match. Rename the
+ * column again to match them.
  */
 export const renameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatch = <ThrowOnError extends boolean = false>(options: Options<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchData, ThrowOnError>): RequestResult<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses, RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchErrors, ThrowOnError> => (options.client ?? client).patch<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses, RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchErrors, ThrowOnError>({
     security: [

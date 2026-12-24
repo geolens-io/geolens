@@ -12746,6 +12746,32 @@ export type RenameColumnRequest = {
 };
 
 /**
+ * RenameColumnResponse
+ *
+ * The columns after a rename, and what it did to the saved maps.
+ */
+export type RenameColumnResponse = {
+    /**
+     * Columns
+     */
+    columns: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Maps Updated
+     *
+     * Saved maps whose layers were rewritten to the new name
+     */
+    maps_updated: number;
+    /**
+     * Maps Not Updated
+     *
+     * Saved maps left as they were because their dashboard reads the column, or because a layer that mentions the old name can't be rewritten. Check these by hand
+     */
+    maps_not_updated: number;
+};
+
+/**
  * ReportEntry
  */
 export type ReportEntry = {
@@ -30857,7 +30883,7 @@ export type RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchRespons
     /**
      * Successful Response
      */
-    200: ColumnListResponse;
+    200: RenameColumnResponse;
 };
 
 export type RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponse = RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses[keyof RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses];

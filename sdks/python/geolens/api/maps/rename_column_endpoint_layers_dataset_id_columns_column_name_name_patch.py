@@ -8,9 +8,9 @@ from ...client import AuthenticatedClient, Client
 from ...types import Response
 from ... import errors
 
-from ...models.column_list_response import ColumnListResponse
 from ...models.problem_detail import ProblemDetail
 from ...models.rename_column_request import RenameColumnRequest
+from ...models.rename_column_response import RenameColumnResponse
 from uuid import UUID
 
 
@@ -40,9 +40,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> ColumnListResponse | ProblemDetail | None:
+) -> ProblemDetail | RenameColumnResponse | None:
     if response.status_code == 200:
-        response_200 = ColumnListResponse.from_dict(response.json())
+        response_200 = RenameColumnResponse.from_dict(response.json())
 
         return response_200
 
@@ -99,7 +99,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[ColumnListResponse | ProblemDetail]:
+) -> Response[ProblemDetail | RenameColumnResponse]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -114,10 +114,21 @@ def sync_detailed(
     *,
     client: AuthenticatedClient,
     body: RenameColumnRequest,
-) -> Response[ColumnListResponse | ProblemDetail]:
+) -> Response[ProblemDetail | RenameColumnResponse]:
     """Rename a column
 
      Rename a column on an existing layer.
+
+    Saved maps with a layer on the dataset follow in the same transaction:
+    styles, filters, labels and popups that read the column get the new name,
+    whoever owns the map, and the map's version moves on. Nothing else in the
+    map changes. A map whose dashboard reads the column, or with a layer that
+    mentions the old name and can't be rewritten, is left whole and counted in
+    `maps_not_updated`. Answers 409 while one of the maps is being saved.
+
+    Restoring an older version of the dataset brings back that version's column
+    names, and the maps keep the new one, so they no longer match. Rename the
+    column again to match them.
 
     Args:
         dataset_id (UUID):
@@ -129,7 +140,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ColumnListResponse | ProblemDetail]
+        Response[ProblemDetail | RenameColumnResponse]
     """
 
     kwargs = _get_kwargs(
@@ -151,10 +162,21 @@ def sync(
     *,
     client: AuthenticatedClient,
     body: RenameColumnRequest,
-) -> ColumnListResponse | ProblemDetail | None:
+) -> ProblemDetail | RenameColumnResponse | None:
     """Rename a column
 
      Rename a column on an existing layer.
+
+    Saved maps with a layer on the dataset follow in the same transaction:
+    styles, filters, labels and popups that read the column get the new name,
+    whoever owns the map, and the map's version moves on. Nothing else in the
+    map changes. A map whose dashboard reads the column, or with a layer that
+    mentions the old name and can't be rewritten, is left whole and counted in
+    `maps_not_updated`. Answers 409 while one of the maps is being saved.
+
+    Restoring an older version of the dataset brings back that version's column
+    names, and the maps keep the new one, so they no longer match. Rename the
+    column again to match them.
 
     Args:
         dataset_id (UUID):
@@ -166,7 +188,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ColumnListResponse | ProblemDetail
+        ProblemDetail | RenameColumnResponse
     """
 
     return sync_detailed(
@@ -183,10 +205,21 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
     body: RenameColumnRequest,
-) -> Response[ColumnListResponse | ProblemDetail]:
+) -> Response[ProblemDetail | RenameColumnResponse]:
     """Rename a column
 
      Rename a column on an existing layer.
+
+    Saved maps with a layer on the dataset follow in the same transaction:
+    styles, filters, labels and popups that read the column get the new name,
+    whoever owns the map, and the map's version moves on. Nothing else in the
+    map changes. A map whose dashboard reads the column, or with a layer that
+    mentions the old name and can't be rewritten, is left whole and counted in
+    `maps_not_updated`. Answers 409 while one of the maps is being saved.
+
+    Restoring an older version of the dataset brings back that version's column
+    names, and the maps keep the new one, so they no longer match. Rename the
+    column again to match them.
 
     Args:
         dataset_id (UUID):
@@ -198,7 +231,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ColumnListResponse | ProblemDetail]
+        Response[ProblemDetail | RenameColumnResponse]
     """
 
     kwargs = _get_kwargs(
@@ -218,10 +251,21 @@ async def asyncio(
     *,
     client: AuthenticatedClient,
     body: RenameColumnRequest,
-) -> ColumnListResponse | ProblemDetail | None:
+) -> ProblemDetail | RenameColumnResponse | None:
     """Rename a column
 
      Rename a column on an existing layer.
+
+    Saved maps with a layer on the dataset follow in the same transaction:
+    styles, filters, labels and popups that read the column get the new name,
+    whoever owns the map, and the map's version moves on. Nothing else in the
+    map changes. A map whose dashboard reads the column, or with a layer that
+    mentions the old name and can't be rewritten, is left whole and counted in
+    `maps_not_updated`. Answers 409 while one of the maps is being saved.
+
+    Restoring an older version of the dataset brings back that version's column
+    names, and the maps keep the new one, so they no longer match. Rename the
+    column again to match them.
 
     Args:
         dataset_id (UUID):
@@ -233,7 +277,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ColumnListResponse | ProblemDetail
+        ProblemDetail | RenameColumnResponse
     """
 
     return (
