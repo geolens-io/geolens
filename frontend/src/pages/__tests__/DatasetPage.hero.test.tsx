@@ -744,7 +744,7 @@ describe('DatasetPage task-tab map preview', () => {
 
     fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Metadata' }), { button: 0, ctrlKey: false });
 
-    expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).toHaveClass('h-[60vh]');
+    expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).toHaveClass('h-[60vh]', 'min-h-48', 'max-sm:min-h-80');
     expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).not.toHaveClass('hidden');
     expect(screen.queryByRole('button', { name: /map preview/i })).not.toBeInTheDocument();
   });

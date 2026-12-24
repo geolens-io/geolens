@@ -18,6 +18,7 @@ import { getAvailableModes } from '@/components/drawing/hooks/use-terra-draw';
 import { Button } from '@/components/ui/button';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { DrawingOverlay } from '@/components/drawing/DrawingOverlay';
 
 interface ModeConfig {
   mode: string;
@@ -33,6 +34,9 @@ const ALL_MODES: ModeConfig[] = [
   { mode: 'circle', labelKey: 'drawing.circle', icon: Circle },
   { mode: 'freehand', labelKey: 'drawing.freehand', icon: PenTool },
 ];
+
+// Wraps only past the map's width. Phones also leave room for the map controls.
+const BAR_CLASS = 'flex w-max max-w-[100cqw] shrink-0 flex-wrap items-center justify-center gap-1 rounded-lg border bg-background p-1 shadow-lg max-sm:max-w-[calc(100cqw-6.75rem)]';
 
 interface DrawingToolbarProps {
   geometryType: string | null;
@@ -74,13 +78,13 @@ export function DrawingToolbar({
   const handleModeChange = onModeChange ?? setMode;
 
   return (
-    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-2">
+    <DrawingOverlay>
       {/* Screen reader mode announcement */}
       <span className="sr-only" role="status" aria-live="polite">
         {t('drawing.modeActive', { defaultValue: '{{mode}} mode active', mode: activeMode })}
       </span>
       {/* Main toolbar */}
-      <div role="toolbar" aria-label={t('drawing.toolbar', { defaultValue: 'Drawing tools' })} className="rounded-lg shadow-lg border bg-background p-1 flex items-center gap-1">
+      <div role="toolbar" aria-label={t('drawing.toolbar', { defaultValue: 'Drawing tools' })} className={BAR_CLASS}>
         {/* Select button */}
         <Button
           variant={activeMode === 'select' ? 'default' : 'outline'}
@@ -136,7 +140,7 @@ export function DrawingToolbar({
 
       {/* Editing action bar — shown when a feature is selected */}
       {selectedFeature && (selectionNotice ?? (
-        <div className="rounded-lg shadow-lg border bg-background p-1 flex items-center gap-1">
+        <div className={BAR_CLASS}>
           <Button
             variant="default"
             size="sm"
@@ -186,6 +190,6 @@ export function DrawingToolbar({
           </Button>
         </div>
       ))}
-    </div>
+    </DrawingOverlay>
   );
 }

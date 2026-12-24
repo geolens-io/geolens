@@ -52,6 +52,28 @@ describe('AttributeTable server-side sort', () => {
     }));
   });
 
+  it('scrolls sideways only as far as a focused, partly clipped sort button needs', async () => {
+    render(<AttributeTable datasetId="ds-1" />);
+    const button = await screen.findByRole('button', { name: /pop/ });
+    const region = screen.getByRole('region');
+    Object.defineProperty(region, 'clientWidth', { value: 200 });
+    region.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    const matches = button.matches.bind(button);
+    button.matches = ((selector: string) =>
+      selector === ':focus-visible' || matches(selector)) as typeof button.matches;
+    const focusAt = (x: number) => {
+      button.blur();
+      region.scrollLeft = 100;
+      button.getBoundingClientRect = () => new DOMRect(x, 0, 60, 20);
+      button.focus();
+      return region.scrollLeft;
+    };
+
+    expect(focusAt(-40)).toBe(60);
+    expect(focusAt(170)).toBe(130);
+    expect(focusAt(50)).toBe(100);
+  });
+
   it('requests the sorted first page when a header is clicked from a later page', async () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1" />);

@@ -1283,6 +1283,26 @@ describe('DatasetMap when edit rights are lost mid-session', () => {
     expect(drawingState.clearDrawing).toHaveBeenCalled();
   });
 
+  it('lets a keyboard reach a scrolling discard notice on a phone only', async () => {
+    const user = userEvent.setup();
+    const desktopWidth = window.innerWidth;
+    window.innerWidth = 320;
+    try {
+      const { rerender } = render(renderMap(true));
+      drawingState.selectedFeature = { gid: 7, tdId: 'td-7', properties: {} };
+      drawingState.isEditDirty = true;
+      rerender(renderMap(false));
+
+      const discard = screen.getByRole('button', { name: 'Discard changes' });
+      expect(discard).toHaveClass('whitespace-normal', 'max-w-full');
+      discard.focus();
+      await user.tab({ shift: true });
+      expect(screen.getByRole('alert')).toHaveFocus();
+    } finally {
+      window.innerWidth = desktopWidth;
+    }
+  });
+
   it('keeps a dirty edit and offers a discard that ends the session', () => {
     const { rerender } = render(renderMap(true));
     // A selection made and dragged in this instance, not an inherited one.
@@ -1298,6 +1318,7 @@ describe('DatasetMap when edit rights are lost mid-session', () => {
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/can no longer edit this dataset/i);
 
+    expect(screen.getByRole('alert')).not.toHaveAttribute('tabindex');
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(drawingState.clearDrawing).not.toHaveBeenCalled();
     const dialog = screen.getByRole('alertdialog');

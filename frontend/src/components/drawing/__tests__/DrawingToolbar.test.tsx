@@ -62,6 +62,21 @@ describe('DrawingToolbar mode filtering', () => {
   });
 });
 
+describe('DrawingToolbar on a narrow map', () => {
+  it('wraps both bars at the map edge and keeps them clear of the map controls on phones', () => {
+    drawingState.selectedFeature = { gid: 1, tdId: 'td-1', properties: {} };
+    render(<DrawingToolbar geometryType="GEOMETRY" onClose={vi.fn()} />);
+
+    const bars = [
+      screen.getByRole('toolbar', { name: 'drawing.toolbar' }),
+      screen.getByRole('button', { name: 'drawing.saveChanges' }).parentElement,
+    ];
+    for (const bar of bars) {
+      expect(bar).toHaveClass('flex-wrap', 'max-w-[100cqw]', 'max-sm:max-w-[calc(100cqw-6.75rem)]');
+    }
+  });
+});
+
 describe('DrawingToolbar active mode styling', () => {
   beforeEach(() => {
     drawingState.activeMode = 'point';

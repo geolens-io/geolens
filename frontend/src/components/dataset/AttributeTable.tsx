@@ -1219,7 +1219,9 @@ export function AttributeTable({
         className={cn(
           'relative min-h-0 overflow-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           // Scrolling to an open editor clears the sticky header and its filter row.
-          canEdit && 'scroll-pt-20',
+          // Not while the sticky header has focus: the padding would make the
+          // browser scroll the rows to clear the header from itself.
+          canEdit && 'scroll-pt-20 [&:has(thead_:focus)]:scroll-pt-0',
           // A notice can squeeze this region to nothing until the host makes
           // room, and the virtualizer would unmount the open editor. Room for
           // the header and a row has to be there before the notice is.
@@ -1257,6 +1259,18 @@ export function AttributeTable({
                       <button
                         type="button"
                         className="flex items-center gap-1.5 hover:text-foreground"
+                        // Chromium and Firefox leave a partly clipped button where it is on focus.
+                        // Setting scrollLeft alone keeps the rows where they are.
+                        onFocus={({ currentTarget }) => {
+                          const box = parentRef.current;
+                          if (!box || !currentTarget.matches(':focus-visible')) return;
+                          const left = box.getBoundingClientRect().left + box.clientLeft;
+                          const button = currentTarget.getBoundingClientRect();
+                          box.scrollLeft += Math.min(
+                            button.left - left,
+                            Math.max(0, button.right - left - box.clientWidth),
+                          );
+                        }}
                         onClick={header.column.getToggleSortingHandler()}
                       >
                         <table.FlexRender header={header} />
