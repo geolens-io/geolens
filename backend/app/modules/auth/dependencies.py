@@ -48,8 +48,8 @@ log = structlog.get_logger()
 def _predates_revocation_horizon(payload: Mapping, user: User) -> bool:
     """True when this access JWT was certainly issued before the user's horizon.
 
-    Companion to the ``token_version`` check at both call sites,
-    kept in one place so they cannot drift apart.
+    Companion to the ``token_version`` check, shared by access and download
+    tokens so the two cannot drift apart.
 
     CONSTRAINT: safe only while ``revoke_all_tokens`` bumps ``token_version``
     in the SAME UPDATE that stamps the horizon — a token minted before that
@@ -753,6 +753,51 @@ def capability_declined(
     raise exc
 
 
+async def _user_from_access_token(token: str, db: AsyncSession) -> User | None:
+    """Return the user an access JWT authenticates, or ``None`` if it is rejected.
+
+    An expired token raises ``jwt.ExpiredSignatureError``, so a caller can
+    answer it apart from the other rejections.
+    """
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key.get_secret_value(),
+            algorithms=[settings.jwt_algorithm],
+        )
+    except jwt.ExpiredSignatureError:
+        raise
+    except jwt.PyJWTError:
+        return None
+
+    user_id_str: str | None = payload.get("sub")
+    if user_id_str is None:
+        return None
+    try:
+        user_id = uuid.UUID(user_id_str)
+    except (ValueError, AttributeError):
+        return None
+
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+
+    if user is None or not user.is_active or user.status != "active":
+        return None
+
+    # Reject stale access JWTs; a missing token_version (legacy/forged tokens)
+    # reads as 0, always below the min stored 1.
+    jwt_token_version: int = payload.get("token_version", 0)
+    if jwt_token_version < user.token_version:
+        return None
+
+    # Matching token_version alone doesn't prove the token postdates
+    # revocation (rotation racing revocation); see the helper's docstring.
+    if _predates_revocation_horizon(payload, user):
+        return None
+
+    return user
+
+
 async def _resolve_optional_identity(
     request: Request,
     token: str | None,
@@ -783,40 +828,9 @@ async def _resolve_optional_identity(
     if token is None:
         return None
     try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret_key.get_secret_value(),
-            algorithms=[settings.jwt_algorithm],
-        )
-        user_id_str: str | None = payload.get("sub")
-        if user_id_str is None:
-            return None
-    except jwt.PyJWTError:
+        return await _user_from_access_token(token, db)
+    except jwt.ExpiredSignatureError:
         return None
-
-    try:
-        user_id = uuid.UUID(user_id_str)
-    except (ValueError, AttributeError):
-        return None
-
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-
-    if user is None or not user.is_active or user.status != "active":
-        return None
-
-    # Reject stale access JWTs; a missing token_version (legacy/forged tokens)
-    # reads as 0, always below the min stored 1.
-    jwt_token_version: int = payload.get("token_version", 0)
-    if jwt_token_version < user.token_version:
-        return None
-
-    # Matching token_version alone doesn't prove the token postdates
-    # revocation (rotation racing revocation); see the helper's docstring.
-    if _predates_revocation_horizon(payload, user):
-        return None
-
-    return user
 
 
 async def get_optional_user(
@@ -924,9 +938,8 @@ async def _resolve_required_identity(
     if user is not None:
         return user
 
-    # IdentityExtension hook, as in _resolve_optional_identity. Duplicated
-    # rather than delegated to keep the expired-token 401 below (RFC 6750
-    # silent-refresh hint).
+    # IdentityExtension hook, as in _resolve_optional_identity, whose None
+    # can't tell an expired token from the other rejections.
     if token is not None:
         ext_identity = await get_identity_extension().resolve_identity_from_token(
             token, request, db
@@ -944,14 +957,7 @@ async def _resolve_required_identity(
         raise credentials_exception
 
     try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret_key.get_secret_value(),
-            algorithms=[settings.jwt_algorithm],
-        )
-        user_id_str: str | None = payload.get("sub")
-        if user_id_str is None:
-            raise credentials_exception
+        user = await _user_from_access_token(token, db)
     except jwt.ExpiredSignatureError:
         # Distinguish expired-token from invalid-token per RFC 6750 so the
         # frontend can drive a silent refresh instead of forcing re-login.
@@ -965,31 +971,8 @@ async def _resolve_required_identity(
                 )
             },
         )
-    except jwt.PyJWTError:
+    if user is None:
         raise credentials_exception
-
-    try:
-        user_id = uuid.UUID(user_id_str)
-    except (ValueError, AttributeError):
-        raise credentials_exception
-
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-
-    if user is None or not user.is_active or user.status != "active":
-        raise credentials_exception
-
-    # Reject stale access JWTs; a missing token_version (legacy/forged tokens)
-    # reads as 0, always below the min stored 1.
-    jwt_token_version: int = payload.get("token_version", 0)
-    if jwt_token_version < user.token_version:
-        raise credentials_exception
-
-    # Matching token_version alone doesn't prove the token postdates
-    # revocation (rotation racing revocation); see the helper's docstring.
-    if _predates_revocation_horizon(payload, user):
-        raise credentials_exception
-
     return user
 
 

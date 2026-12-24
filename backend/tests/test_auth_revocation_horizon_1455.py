@@ -148,12 +148,10 @@ def _bare_request() -> Request:
 
 
 async def _both_dependencies_reject(token: str, session: AsyncSession) -> None:
-    """Assert BOTH JWT enforcement sites refuse *token*.
+    """Assert BOTH dependencies refuse *token*.
 
-    The two dependencies duplicate their checks on purpose (the expired-token
-    UX in ``get_current_user`` is why they were never collapsed), so a horizon
-    check added to one and missed on the other is exactly the drift this
-    asserts against.
+    They share the token checks and answer a rejected token differently:
+    ``None`` from one, a 401 from the other.
     """
     assert await get_optional_user(_bare_request(), token, session) is None
     with pytest.raises(HTTPException) as excinfo:
@@ -239,7 +237,7 @@ class TestRefreshRowsAfterTheHorizonSurvive:
 
 
 class TestAccessTokensAtOrBeforeTheHorizonAreRejected:
-    """The JWT half, at both enforcement sites.
+    """The JWT half, through both dependencies.
 
     ``token_version`` is deliberately held CURRENT in every rejection case
     here: a rotation racing the revocation reads the pre-bump value and mints a
