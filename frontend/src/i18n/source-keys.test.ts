@@ -11,7 +11,7 @@
 // key seeded in ANY EN namespace bundle passes (per-file namespace attribution
 // is intentionally not enforced to avoid false positives). Plural suffixes
 // (_one/_other/_zero/_two/_few/_many) resolve to their base.
-import { loadAllResources } from '@/i18n/resources';
+import { loadAllResources } from '@/test/i18n';
 
 // Load every source module as a raw string (Vite-native; no node:fs, matching
 // the project convention). Eager so the scan is synchronous.

@@ -1,9 +1,9 @@
-import { fallbackLng, namespaces, supportedLngs } from './config';
+import { fallbackLng, namespaces } from './config';
 import type { Namespace, SupportedLng } from './config';
 
 type ResourceMessages = Record<string, unknown>;
 type LocaleResources = Record<Namespace, ResourceMessages>;
-type I18nResources = Record<SupportedLng, LocaleResources>;
+export type I18nResources = Record<SupportedLng, LocaleResources>;
 
 // Keep the fallback locale in the main bundle; other locales are lazy-loaded on demand.
 const fallbackLocaleModules = import.meta.glob('./locales/en/*.json', {
@@ -91,12 +91,4 @@ export async function loadLocaleResources(lng: SupportedLng): Promise<LocaleReso
     localeResourcesCache.delete(lng);
     throw error;
   }
-}
-
-export async function loadAllResources(): Promise<I18nResources> {
-  const entries = await Promise.all(
-    supportedLngs.map(async (lng) => [lng, await loadLocaleResources(lng)] as const),
-  );
-
-  return Object.freeze(Object.fromEntries(entries) as I18nResources);
 }

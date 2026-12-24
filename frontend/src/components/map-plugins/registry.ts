@@ -14,7 +14,3 @@ export function registerPlugin(def: PluginDefinition): void {
 export function getPlugins(): PluginDefinition[] {
   return (cache ??= Array.from(registry.values()));
 }
-
-export function getPlugin(id: string): PluginDefinition | undefined {
-  return registry.get(id);
-}

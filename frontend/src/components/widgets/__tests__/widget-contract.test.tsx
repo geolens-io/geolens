@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { render as renderWithProviders } from '@/test/test-utils';
 import { supportedLngs } from '@/i18n/config';
-import { loadAllResources } from '@/i18n/resources';
+import { loadAllResources } from '@/test/i18n';
 import { WidgetView } from '../WidgetView';
 import type { WidgetSurface } from '../contract';
 import {
