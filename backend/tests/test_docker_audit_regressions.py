@@ -877,6 +877,13 @@ def _backup_stage_text() -> str:
     return rest[: next_from.start()] if next_from else rest
 
 
+def test_backup_stage_overrides_postgres_stop_signal():
+    # The Postgres base sends SIGINT, which the shell scheduler ignores while
+    # waiting for sleep. Require the backup stage to use SIGTERM instead.
+    signals = re.findall(r"^STOPSIGNAL\s+(\S+)\s*$", _backup_stage_text(), re.MULTILINE)
+    assert signals == ["SIGTERM"]
+
+
 def _backup_stage_copy_map() -> dict[str, Path]:
     """Every plain `COPY <src...> <dest>` line in the backup stage,
     resolved to {baked destination path: repo source path}. Mirrors

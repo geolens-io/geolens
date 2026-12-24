@@ -510,6 +510,9 @@ restart and what to do when an upgrade fails partway.
   `stop` and then `start` for the whole stack. The API, worker and migrate
   containers now also have the `KILL` capability. If you override the API or
   worker command with `sh -c`, start it with `exec`.
+- Stopping an idle backup container no longer waits for Docker to force-kill
+  its scheduler; the backup image uses SIGTERM rather than PostgreSQL's SIGINT.
+  (thanks @Zabeeh-Ullah-Dev, #4711)
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
