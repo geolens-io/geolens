@@ -18,6 +18,7 @@ import { DataTableSkeleton } from './DataTableSkeleton';
 import { ExportSplitButton } from './ExportSplitButton';
 import { FilterSelect } from './FilterSelect';
 import { ErrorState } from '@/components/layout/ErrorState';
+import type { AuditLogResponse } from '@/types/api';
 
 const PAGE_SIZE = 25;
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -192,6 +193,17 @@ const CURRENT_AUDIT_ACTIONS = [
   'workspace_import.refused',
 ] as const;
 
+function ResourceName({ log }: { log: AuditLogResponse }) {
+  const route = log.resource_type ? RESOURCE_ROUTES[log.resource_type] : undefined;
+  return log.resource_name && log.resource_id && route ? (
+    <Link to={`${route}/${log.resource_id}`} className="text-primary hover:underline" title={log.resource_name}>
+      {log.resource_name}
+    </Link>
+  ) : (
+    <span title={log.resource_name ?? undefined}>{log.resource_name ?? '-'}</span>
+  );
+}
+
 export function AuditLogViewer() {
   const { t } = useTranslation('admin');
   const { can } = usePermissions();
@@ -235,6 +247,9 @@ export function AuditLogViewer() {
     // different rows under the new one.
     setPage(0);
   }
+
+  // The column the list is sorted by stays on screen, so its header shows the order.
+  const narrowClass = (field: SortField) => (sortField === field ? undefined : 'max-xl:hidden');
 
   const skip = page * PAGE_SIZE;
   const { data: userNames } = useUserNames({ enabled: canSelectUser });
@@ -497,10 +512,10 @@ export function AuditLogViewer() {
                 <TableHead>{t('audit.table.timestamp')}</TableHead>
                 <TableHead>{t('audit.table.user')}</TableHead>
                 <TableHead>{t('audit.table.action')}</TableHead>
-                <TableHead>{t('audit.table.resource')}</TableHead>
-                <TableHead>{t('audit.table.resourceName')}</TableHead>
-                <TableHead>{t('audit.table.resourceId')}</TableHead>
-                <TableHead>{t('audit.table.ipAddress')}</TableHead>
+                <TableHead className={narrowClass('resource_type')}>{t('audit.table.resource')}</TableHead>
+                <TableHead className="max-xl:hidden">{t('audit.table.resourceName')}</TableHead>
+                <TableHead className="max-xl:hidden">{t('audit.table.resourceId')}</TableHead>
+                <TableHead className={narrowClass('ip_address')}>{t('audit.table.ipAddress')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -509,10 +524,10 @@ export function AuditLogViewer() {
                 { width: 'w-28' },
                 { width: 'w-20' },
                 { width: 'w-24', rounded: true },
-                { width: 'w-16' },
-                { width: 'w-24' },
-                { width: 'w-20' },
-                { width: 'w-24' },
+                { width: 'w-16', cellClassName: narrowClass('resource_type') },
+                { width: 'w-24', cellClassName: 'max-xl:hidden' },
+                { width: 'w-20', cellClassName: 'max-xl:hidden' },
+                { width: 'w-24', cellClassName: narrowClass('ip_address') },
               ]} />
             </TableBody>
           </Table>
@@ -558,7 +573,7 @@ export function AuditLogViewer() {
                       onSort={handleSort}
                     />
                     <SortableColumnHeader
-                      className="max-xl:hidden"
+                      className={narrowClass('resource_type')}
                       label={t('audit.table.resource')}
                       field="resource_type"
                       activeField={sortField}
@@ -570,7 +585,7 @@ export function AuditLogViewer() {
                     <TableHead className="max-xl:hidden">{t('audit.table.resourceName')}</TableHead>
                     <TableHead className="max-xl:hidden">{t('audit.table.resourceId')}</TableHead>
                     <SortableColumnHeader
-                      className="max-xl:hidden"
+                      className={narrowClass('ip_address')}
                       label={t('audit.table.ipAddress')}
                       field="ip_address"
                       activeField={sortField}
@@ -632,29 +647,18 @@ export function AuditLogViewer() {
                             {log.action}
                           </Badge>
                           {(log.resource_type || log.resource_name) && (
-                            <div title={log.resource_name ?? undefined} className="mt-1 max-w-40 truncate text-xs text-muted-foreground xl:hidden">
-                              {[log.resource_type, log.resource_name].filter(Boolean).join(' · ')}
+                            <div data-testid="audit-resource-compact" className="mt-1 max-w-40 truncate text-xs text-muted-foreground xl:hidden">
+                              {log.resource_type}
+                              {log.resource_type && log.resource_name && ' · '}
+                              {log.resource_name && <ResourceName log={log} />}
                             </div>
                           )}
                         </TableCell>
-                        <TableCell className="max-xl:hidden">
+                        <TableCell className={narrowClass('resource_type')}>
                           {log.resource_type ?? '-'}
                         </TableCell>
                         <TableCell className="max-w-48 truncate max-xl:hidden">
-                          {log.resource_name && log.resource_type && log.resource_id
-                            && RESOURCE_ROUTES[log.resource_type] ? (
-                              <Link
-                                to={`${RESOURCE_ROUTES[log.resource_type]}/${log.resource_id}`}
-                                className="text-primary hover:underline"
-                                title={log.resource_name}
-                              >
-                                {log.resource_name}
-                              </Link>
-                            ) : (
-                              <span title={log.resource_name ?? undefined}>
-                                {log.resource_name ?? '-'}
-                              </span>
-                            )}
+                          <ResourceName log={log} />
                         </TableCell>
                         <TableCell
                           className="font-mono text-xs max-xl:hidden"
@@ -664,7 +668,7 @@ export function AuditLogViewer() {
                             ? log.resource_id.slice(0, 8) + '...'
                             : '-'}
                         </TableCell>
-                        <TableCell className="max-xl:hidden">{log.ip_address ?? '-'}</TableCell>
+                        <TableCell className={narrowClass('ip_address')}>{log.ip_address ?? '-'}</TableCell>
                       </TableRow>
                       {expandedId === log.id && (
                         <TableRow>
