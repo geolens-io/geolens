@@ -343,6 +343,16 @@ _GROUPS_DESCRIPTION = (
     "which is warning A056 and keeps the item's groups; an item that "
     "would then keep a group the list leaves out is refused with error A056."
 )
+_REPEATED_GROUPS_DESCRIPTION = (
+    " Publishing an unchanged entry again puts the dataset's sharing back to "
+    "the visibility and groups it names, and answers `update` if that changed "
+    "anything. If the dataset's data was changed in GeoLens since the last "
+    "publish, it only takes access away: a missing group isn't added back, "
+    "which is warning A053. When the sharing can't be put back, for example "
+    "because a shared map needs it, the entry answers `skip` with the reason "
+    "as a warning (A056 or A020). While another change holds the dataset it "
+    "answers `dataset_busy`; apply it again."
+)
 
 
 class ManifestDataset(_ManifestBaseModel):
@@ -370,7 +380,11 @@ class ManifestDataset(_ManifestBaseModel):
         default=None,
         description=(
             "Who can see the dataset. Version 2 only. Omitted on create the "
-            "dataset is private; omitted on update the current level is kept."
+            "dataset is private; omitted on update the current level is kept. "
+            "Publishing an unchanged entry again sets the level back to this "
+            "one. If the dataset's data was changed in GeoLens since the last "
+            "publish, it only lowers the level, and warning A053 says when a "
+            "lower one was kept."
         ),
     )
     collection: ManifestCollectionRef | None = Field(
@@ -390,7 +404,9 @@ class ManifestDataset(_ManifestBaseModel):
             "text; a name matching no column is warning A092."
         ),
     )
-    groups: ManifestGroups = Field(default=None, description=_GROUPS_DESCRIPTION)
+    groups: ManifestGroups = Field(
+        default=None, description=_GROUPS_DESCRIPTION + _REPEATED_GROUPS_DESCRIPTION
+    )
 
 
 class ManifestClient(_ManifestBaseModel):

@@ -194,6 +194,8 @@ ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 # original may be lost: the review reason it had, and whether storage could
 # still read the upload then.
 ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
+# Set on a manifest job that published only its dataset's sharing.
+SHARING_ONLY_METADATA_KEY = "sharing_only"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"

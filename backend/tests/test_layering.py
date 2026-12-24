@@ -1359,20 +1359,22 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
 _MODULE_LOC_CAPS: dict[str, int] = {
     # Reservation, quota and staging share the apply transaction boundaries.
     # The service takes the key lock before classification and checks ownership
-    # again under the catalog locks before it publishes a sharing change.
-    "backend/app/processing/ingest/manifest_service.py": 1599,
+    # again under the catalog locks before it publishes the sharing a changed or
+    # repeated entry names.
+    "backend/app/processing/ingest/manifest_service.py": 1606,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
-    # worker's own helpers and guards, fresh, queued or held.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1364,
+    # worker's own helpers and guards, fresh, queued or held. An entry
+    # that shares with fewer groups than it names still reports the ones left off.
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1410,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
     "backend/app/modules/catalog/maps/manifest_apply.py": 1259,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1110,
+    "backend/app/processing/ingest/manifest_schemas.py": 1126,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
