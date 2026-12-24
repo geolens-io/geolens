@@ -149,6 +149,11 @@ test.describe('Dataset Detail', () => {
         approximate_total: 50,
       },
     }));
+    // The rows' scroll padding exists only for an editable table.
+    await page.route('**/api/settings/feature-flags/**', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), enable_dataset_editing: true } });
+    });
     // Loading on the tab avoids a tab click, whose navigation can scroll the
     // page to the top at any later moment.
     await page.goto(`/datasets/${datasetId}#data`);
@@ -167,23 +172,25 @@ test.describe('Dataset Detail', () => {
       return {
         clipped: button.getBoundingClientRect().left < left,
         tableTop: scroller.scrollTop,
+        pageTop: window.scrollY,
       };
     });
     expect(start.clipped).toBe(true);
+    await expect(region).toHaveClass(/scroll-pt-20/);
     expect(start.tableTop).toBeGreaterThan(0);
 
     await page.keyboard.press('Shift+Tab');
     await expect(site).toBeFocused();
     await expect(site).toBeInViewport({ ratio: 1 });
     expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
+    expect(await page.evaluate(() => window.scrollY)).toBe(start.pageTop);
 
     // A button that is not clipped must not move the rows or the page.
-    const pageTop = await page.evaluate(() => window.scrollY);
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(site).toBeFocused();
     expect(await region.evaluate((el) => el.scrollTop)).toBe(start.tableTop);
-    expect(await page.evaluate(() => window.scrollY)).toBe(pageTop);
+    expect(await page.evaluate(() => window.scrollY)).toBe(start.pageTop);
   });
 
   test('IMPORT-04: M001 audit replay — reupload affordance is reachable via accessible name', async ({
