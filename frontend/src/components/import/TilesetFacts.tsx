@@ -16,7 +16,7 @@ export function TilesetFacts({ preview }: { preview: TilesetPreviewResponse }) {
   ];
   return (
     <>
-      <h5 className="eyebrow mb-2">{t('detect.tilesetInfo')}</h5>
+      <h3 className="eyebrow mb-2">{t('detect.tilesetInfo')}</h3>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
         {facts.map(([label, value]) => (
           <div key={label} className="contents">

@@ -85,11 +85,11 @@ export function WorkflowRail({ mode, phase, outcome = null, completedKinds = [] 
                   {isDone ? <Check className="size-3" /> : isPartial ? <AlertCircle className="size-3" /> : i + 1}
                 </span>
                 <div>
-                  <h5 className="text-xs font-semibold leading-snug">
+                  <p className="text-xs font-semibold leading-snug">
                     {step.title}
                     {isDone && <span className="ms-1 text-success">&#10003;</span>}
                     {isPartial && <span className="ms-1 text-warning">{t('rail.partialStatus')}</span>}
-                  </h5>
+                  </p>
                   <p className="text-xs leading-relaxed text-muted-foreground">{step.desc}</p>
                 </div>
               </div>
