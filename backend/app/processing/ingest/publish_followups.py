@@ -12,7 +12,8 @@ imply at its first claim, in the claim's own write. The task runs the record
 after its commit, or the stale-job sweep once its lease runs out. Each item
 is confirmed on its own and retried, after a doubling delay capped at a few
 hours, until it is: a best-effort item for a few attempts, a storage item for
-as long as it takes. The record goes once no item is left. A job that holds
+as long as it takes. An archive whose upload has been gone for a day is marked
+for review instead. The record goes once no item is left. A job that holds
 an unarchived original but owes no archive, as one flagged before archives
 were owed does, has its archive owed again when its row establishes it, and
 is marked for review otherwise.
@@ -53,6 +54,7 @@ from app.core.config import settings
 from app.core.failure_reason import redact_failure_reason
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.jobs.models import (
+    ARCHIVE_OWED_KEY_METADATA_KEY,
     ARCHIVE_PENDING_METADATA_KEY,
     ARCHIVE_REVIEW_METADATA_KEY,
     OBLIGATIONS_HOLD_FIELD,
@@ -113,6 +115,9 @@ _ARCHIVE_REWRITE = "archive_rewrite"
 # Names the last attempt to write the archive. Storage items are not leased, so
 # two runners can copy at once: each deletes or confirms only its own copy.
 _ARCHIVE_WRITER = "archive_writer"
+# When an attempt first found nothing it could ever archive; gone once one does.
+_UNARCHIVABLE_SINCE = "unarchivable_since"
+_ARCHIVE_ITEMS = (_ARCHIVE_KEY, _ARCHIVE_REWRITE, _ARCHIVE_WRITER, _UNARCHIVABLE_SINCE)
 _CATALOG_CACHE = "catalog_cache"
 _TILE_CACHE = "tile_cache"
 _EMBEDDING = "embedding"
@@ -143,6 +148,8 @@ _TAKEN_FOR = "taken_for"
 _CLAIM_LEASE = timedelta(minutes=10)
 # A job that ended more recently may still have its own archive or cleanup in flight.
 _UNOWED_ARCHIVE_MIN_AGE = timedelta(days=1)
+# An unmounted staging volume looks empty, so a missing upload has this long to come back.
+_UNARCHIVABLE_MIN_AGE = timedelta(days=1)
 
 
 def _hold():
@@ -283,6 +290,17 @@ def _in_staging_dir(path: str) -> bool:
     )
 
 
+def _outside_staging(file_path: str) -> bool:
+    """Whether ``file_path`` names a local file outside the staging directory, which is never archived; raises when the filesystem can't tell."""
+    from app.core.tenancy import is_multi_tenant
+
+    path = Path(file_path)
+    local = path.is_absolute() or (
+        not is_multi_tenant() and staged_file_stat(path) is not None
+    )
+    return local and not _in_staging_dir(file_path)
+
+
 def staged_file_stat(path: Path) -> os.stat_result | None:
     """The ``stat`` of the regular file at ``path``, or None when there is none; raises when the filesystem can't tell.
 
@@ -294,6 +312,14 @@ def staged_file_stat(path: Path) -> os.stat_result | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     return info if stat.S_ISREG(info.st_mode) else None
+
+
+def _upload_stat(path: Path) -> os.stat_result:
+    """The ``stat`` of the upload at ``path``; raises when no regular file is there, which ``_upload_missing`` also calls missing."""
+    info = staged_file_stat(path)
+    if info is None:
+        raise FileNotFoundError("There is no file at the staged upload's path.")
+    return info
 
 
 async def _note_archive_failure(
@@ -354,6 +380,26 @@ async def _stored_size(archive_key: str) -> int | None:
         return await get_storage().size(resolve_current_storage_key(archive_key))
     except FileNotFoundError:
         return None
+
+
+async def _upload_missing(file_path: str) -> bool:
+    """Whether there is no upload where ``resolve_file_path`` reads ``file_path`` from; raises when that place can't tell."""
+    from app.core.tenancy import is_multi_tenant
+    from app.platform.storage import get_storage
+    from app.platform.storage.titiler_url import resolve_current_storage_key
+
+    path = Path(file_path)
+    if path.is_absolute():
+        return staged_file_stat(path) is None
+    if not is_multi_tenant() and staged_file_stat(path) is not None:
+        return False
+    managed = file_path.startswith("staging/")
+    key = resolve_current_storage_key(file_path) if managed else file_path
+    try:
+        await get_storage().size(key)
+    except FileNotFoundError:
+        return True
+    return False
 
 
 async def _archived_as(archive_key: str, size: int | None = None) -> bool:
@@ -418,6 +464,12 @@ async def _name_archive_writer(
     )
 
 
+async def _clear_unarchivable_note(job_uuid: uuid.UUID, attempt_id: str) -> None:
+    """Forget when the upload was first found gone, so a later loss waits its own day."""
+    path = literal([PUBLISH_FOLLOWUPS_FIELD, _UNARCHIVABLE_SINCE], ARRAY(Text))
+    await _write_record(job_uuid, attempt_id, IngestJob.user_metadata.op("#-")(path))
+
+
 async def _delete_own_copy(
     job_uuid: uuid.UUID,
     attempt_id: str,
@@ -461,6 +513,7 @@ async def _archive_upload(
     *,
     failed_before: bool = False,
     rewrite: bool = False,
+    noted: bool = False,
 ) -> tuple[bool, str | None]:
     """Whether ``archive_key`` holds the upload's original, archiving it now if not, and the writer this call named when it took the job to write it.
 
@@ -478,10 +531,11 @@ async def _archive_upload(
     the copy it checked; once that write fails, an object found in place may be
     another run's, so this attempt counts none. A copy of an upload that
     changed while it was read is deleted while the record still names its
-    writer, and the next attempt, with
-    ``rewrite``, writes the archive again whatever is under its key. Any other
-    failure flags the job's archive as failed; the caller clears the flags
-    when it confirms the archive.
+    writer, and the next attempt, with ``rewrite``, writes the archive again
+    whatever is under its key. When ``noted``, an upload this call reads clears
+    the record's note that it was gone, before storage can fail the write. Any
+    other failure flags the job's archive as failed; the caller clears the
+    flags when it confirms the archive.
     """
     import app.core.db as db_module
     from app.platform.storage import get_storage
@@ -514,8 +568,10 @@ async def _archive_upload(
                 "The staged upload is outside the upload staging directory.",
             )
             return False, None
-        before = Path(local).stat()
+        before = _upload_stat(Path(local))
         size = before.st_size
+        if noted:
+            await _clear_unarchivable_note(job_uuid, attempt_id)
         if not rewrite and await _stored_size(archive_key) == size:
             return True, None
         async with db_module.async_session() as session:
@@ -690,9 +746,15 @@ async def _confirm_archive(
     which leaves the item owed, and the upload with it, for a later attempt.
     """
     metadata = IngestJob.user_metadata
-    for flag in ("archive_failed", "archive_error", ARCHIVE_PENDING_METADATA_KEY):
+    for flag in (
+        "archive_failed",
+        "archive_error",
+        ARCHIVE_PENDING_METADATA_KEY,
+        ARCHIVE_REVIEW_METADATA_KEY,
+        ARCHIVE_OWED_KEY_METADATA_KEY,
+    ):
         metadata = metadata.op("-")(literal(flag, Text))
-    for item in (_ARCHIVE_KEY, _ARCHIVE_REWRITE, _ARCHIVE_WRITER):
+    for item in _ARCHIVE_ITEMS:
         path = literal([PUBLISH_FOLLOWUPS_FIELD, item], ARRAY(Text))
         metadata = metadata.op("#-")(path)
     try:
@@ -735,6 +797,122 @@ async def _reap_presigned_object(
     )
 
 
+async def _mark_for_review(
+    job_uuid: uuid.UUID,
+    attempt_id: str,
+    dataset_id: uuid.UUID,
+    reason: str,
+    error: str,
+    *guards,
+    dropped: tuple[str, ...] = (_ARCHIVE_KEY,),
+    kept: dict[str, str] | None = None,
+) -> bool:
+    """Take the items ``dropped`` off the storage record and mark the job for review, while it owes the archive and ``guards`` hold; returns whether it did.
+
+    The job keeps its archive flags, and so its hold, flagged as failed, with
+    ``kept`` beside them in place of any key an earlier mark kept. The mark is
+    logged once.
+    """
+    import app.core.db as db_module
+
+    record = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
+    metadata = IngestJob.user_metadata.op("-")(
+        literal(ARCHIVE_OWED_KEY_METADATA_KEY, Text)
+    )
+    for item in dropped:
+        path = literal([PUBLISH_FOLLOWUPS_FIELD, item], ARRAY(Text))
+        metadata = metadata.op("#-")(path)
+    review = {
+        "archive_failed": True,
+        "archive_error": error,
+        ARCHIVE_REVIEW_METADATA_KEY: reason,
+        **(kept or {}),
+    }
+    async with db_module.async_session() as session:
+        written = await session.execute(
+            update(IngestJob)
+            .where(
+                IngestJob.id == job_uuid,
+                record["attempt_id"].astext == attempt_id,
+                record.has_key(_ARCHIVE_KEY),
+                *guards,
+            )
+            .values(user_metadata=metadata.op("||")(literal(review, JSONB)))
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+    if written.rowcount:
+        structlog.get_logger().warning(
+            "archive_needs_review",
+            job_id=str(job_uuid),
+            dataset_id=str(dataset_id),
+            reason=reason,
+        )
+    return bool(written.rowcount)
+
+
+async def _unarchivable_reason(file_path: str, archive_key: str) -> str | None:
+    """Why no attempt can archive the upload as things are, or None when one can; raises when a place can't tell.
+
+    An absent staging directory or bucket answers "not found" for every file
+    in it, so each must be there before a missing upload counts.
+    """
+    from app.platform.storage import get_storage
+
+    if not Path(settings.upload_staging_dir).is_dir():
+        raise RuntimeError("The upload staging directory is not there.")
+    await get_storage().health_check()
+    if await _upload_missing(file_path):
+        stored = await _stored_size(archive_key)
+        return "original_missing" if stored is None else "archive_unverified"
+    return "archive_unknown" if _outside_staging(file_path) else None
+
+
+async def _review_unarchivable(job_uuid: uuid.UUID, row, record) -> set[str]:
+    """Mark a job whose owed archive can't be made for review, once that has held for a day; returns the items that settles.
+
+    The first attempt to find it so notes when, and one that finds an upload
+    it can archive clears the note. The staged upload's delete goes with the
+    archive, since a held job keeps an upload that comes back. The key stays
+    on the job for a retry, except for an upload never archived from where it
+    is. Lands only while no other run has written the archive meanwhile.
+    """
+    archive_key, writer = record[_ARCHIVE_KEY], record.get(_ARCHIVE_WRITER)
+    try:
+        reason = await _unarchivable_reason(row.file_path, archive_key)
+        outside = _outside_staging(row.file_path)
+    except Exception:  # broad: a place that can't tell is no proof the upload is gone
+        return set()
+    noted = _UNARCHIVABLE_SINCE in record
+    if reason is None:
+        if noted:
+            await _clear_unarchivable_note(job_uuid, row.owed_attempt)
+        return set()
+    if not noted:
+        path = literal([PUBLISH_FOLLOWUPS_FIELD, _UNARCHIVABLE_SINCE], ARRAY(Text))
+        now = func.to_jsonb(func.now())
+        metadata = func.jsonb_set(IngestJob.user_metadata, path, now)
+        await _write_record(job_uuid, row.owed_attempt, metadata)
+        return set()
+    kept = {ARCHIVE_OWED_KEY_METADATA_KEY: archive_key}
+    stored = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
+    settled = (*_ARCHIVE_ITEMS, _REAPS_STAGED_UPLOAD)
+    marked = await _mark_for_review(
+        job_uuid,
+        row.owed_attempt,
+        row.dataset_id,
+        reason,
+        "The staged upload is gone, or outside the upload staging directory.",
+        IngestJob.dataset_id == row.dataset_id,
+        stored[_ARCHIVE_WRITER].astext.is_not_distinct_from(writer),
+        _recorded_time(stored, _UNARCHIVABLE_SINCE)
+        <= func.now() - _UNARCHIVABLE_MIN_AGE,
+        dropped=settled,
+        kept={} if outside else kept,
+    )
+    return set(settled) if marked else set()
+
+
 async def _review_archive_of_no_upload(
     job_uuid: uuid.UUID,
     attempt_id: str,
@@ -752,8 +930,6 @@ async def _review_archive_of_no_upload(
     failed and marked for review, which is logged once. A store that can't
     answer leaves the item owed.
     """
-    import app.core.db as db_module
-
     try:
         in_place = await _stored_size(archive_key) is not None
     except Exception:  # broad: an unreadable store leaves the archive owed
@@ -761,37 +937,8 @@ async def _review_archive_of_no_upload(
     if in_place and not failed_before:
         return await _confirm_archive(job_uuid, attempt_id)
     reason = "archive_unverified" if in_place else "original_missing"
-    record = IngestJob.user_metadata[PUBLISH_FOLLOWUPS_FIELD]
-    path = literal([PUBLISH_FOLLOWUPS_FIELD, _ARCHIVE_KEY], ARRAY(Text))
-    review = func.jsonb_build_object(
-        "archive_failed",
-        true(),
-        "archive_error",
-        "The job names no staged upload.",
-        ARCHIVE_REVIEW_METADATA_KEY,
-        reason,
-    )
-    async with db_module.async_session() as session:
-        written = await session.execute(
-            update(IngestJob)
-            .where(
-                IngestJob.id == job_uuid,
-                record["attempt_id"].astext == attempt_id,
-                record.has_key(_ARCHIVE_KEY),
-            )
-            .values(
-                user_metadata=IngestJob.user_metadata.op("#-")(path).op("||")(review)
-            )
-            .execution_options(synchronize_session=False)
-        )
-        await session.commit()
-    if written.rowcount:
-        structlog.get_logger().warning(
-            "archive_needs_review",
-            job_id=str(job_uuid),
-            dataset_id=str(dataset_id),
-            reason=reason,
-        )
+    error = "The job names no staged upload."
+    await _mark_for_review(job_uuid, attempt_id, dataset_id, reason, error)
     return True
 
 
@@ -932,7 +1079,8 @@ async def _settle_storage_items(
     that archive is confirmed. A deleted dataset owes no archive: one left under
     its key is deleted, then the item and the job's archive flags go together.
     A job naming no upload keeps its flags and is marked for review, unless
-    storage already holds its archive.
+    storage already holds its archive. So is one whose upload has been gone,
+    or outside the staging directory, for a day.
     The delete is confirmed only once nothing it should remove is left. What a
     raster replacement superseded is deleted unless a live catalog row names
     it, or, for its COG, a VRT may read it.
@@ -965,6 +1113,7 @@ async def _settle_storage_items(
             local_copy,
             failed_before=failed_before,
             rewrite=bool(record.get(_ARCHIVE_REWRITE)),
+            noted=_UNARCHIVABLE_SINCE in record,
         )
         # A copy found in place is the one the record named when it was taken.
         writer = named or record.get(_ARCHIVE_WRITER)
@@ -972,6 +1121,8 @@ async def _settle_storage_items(
             job_uuid, attempt_id, vouched=True, writer=writer
         ):
             left.discard(_ARCHIVE_KEY)
+        else:
+            left -= await _review_unarchivable(job_uuid, row, record)
     if _REAPS_STAGED_UPLOAD in left:
         reaped = await _reap_presigned_object(job_uuid, row.user_metadata, file_path)
         if _ARCHIVE_KEY not in left:
@@ -997,19 +1148,24 @@ async def _settle_storage_items(
     return left
 
 
-def _next_attempt_at(record):
-    """The record's next attempt, or NULL when it names none or one not shaped like a time.
+def _recorded_time(record, field: str):
+    """The time in the record's ``field``, or NULL when it names none or one not shaped like a time.
 
-    Only ``_schedule_retry`` writes it, so its ISO shape is enough to make the
-    cast safe.
+    Only the database's own clock is written there, so its ISO shape is enough
+    to make the cast safe.
     """
-    value = record[_NEXT_ATTEMPT_AT].astext
+    value = record[field].astext
     return case(
         (
             value.regexp_match("^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"),
             cast(value, DateTime(timezone=True)),
         )
     )
+
+
+def _next_attempt_at(record):
+    """The record's next attempt, or NULL when it names none."""
+    return _recorded_time(record, _NEXT_ATTEMPT_AT)
 
 
 def _is_due(record):
@@ -1483,17 +1639,21 @@ def _established_archive_key(row) -> str | None:
     with the id of the job that wrote it or, for a fan-out layer, its
     parent's, so no other upload to the dataset is archived under it. A
     ``staging/`` upload's archive was mostly named after a temporary download,
-    which no row records. A key storage would refuse establishes nothing.
+    which no row records. A key storage would refuse establishes nothing. A
+    job marked for review while its archive was owed records the key itself.
     """
     from app.platform.storage.titiler_url import resolve_current_storage_key
 
-    path = row.file_path
-    if not path or not Path(path).is_absolute() or not _in_staging_dir(path):
-        return None
-    owners = (str(row.id), (row.user_metadata or {}).get("fan_out_parent_id"))
-    if not any(owner and Path(path).name.startswith(f"{owner}_") for owner in owners):
-        return None
-    key = original_archive_key(row.dataset_id, path)
+    metadata = row.user_metadata or {}
+    key = metadata.get(ARCHIVE_OWED_KEY_METADATA_KEY)
+    if not (isinstance(key, str) and key.startswith(f"originals/{row.dataset_id}/")):
+        path = row.file_path
+        if not path or not Path(path).is_absolute() or not _in_staging_dir(path):
+            return None
+        owners = (str(row.id), metadata.get("fan_out_parent_id"))
+        if not any(o and Path(path).name.startswith(f"{o}_") for o in owners):
+            return None
+        key = original_archive_key(row.dataset_id, path)
     try:
         resolve_current_storage_key(key)
     except ValueError:
@@ -1511,7 +1671,7 @@ async def _review_reason(row, key: str | None) -> str | None:
     """
     if key is None:
         return "archive_unknown"
-    if staged_file_stat(Path(row.file_path)) is not None:
+    if not await _upload_missing(row.file_path):
         return None
     if await _stored_size(key) is None:
         return "original_missing"

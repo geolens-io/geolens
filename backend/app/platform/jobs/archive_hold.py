@@ -32,6 +32,7 @@ from app.core.identity import Identity
 from app.core.url_redaction import redact_url_credentials
 from app.platform.catalog_locks import bounded_row_lock
 from app.platform.jobs.models import (
+    ARCHIVE_OWED_KEY_METADATA_KEY,
     ARCHIVE_PENDING_METADATA_KEY,
     ARCHIVE_RELEASED_METADATA_KEY,
     ARCHIVE_REVIEW_METADATA_KEY,
@@ -47,6 +48,7 @@ _HOLD_KEYS = (
     "archive_error",
     ARCHIVE_PENDING_METADATA_KEY,
     ARCHIVE_REVIEW_METADATA_KEY,
+    ARCHIVE_OWED_KEY_METADATA_KEY,
 )
 
 
@@ -224,7 +226,7 @@ class _Found:
 
     key: str | None
     archived: bool
-    local: bool
+    upload: bool
     copies: tuple[_Readable, ...]
 
     @property
@@ -240,8 +242,8 @@ class _Found:
 
     @property
     def retryable(self) -> bool:
-        """Whether a retry would archive the upload: it owes one when the row names the key and the local upload is there."""
-        return self.key is not None and self.local and not self.archived
+        """Whether a retry would archive the upload: it owes one when the row names the key and the upload is where ``file_path`` says."""
+        return self.key is not None and self.upload and not self.archived
 
 
 async def _storage_check(job: IngestJob) -> _Found:
@@ -254,7 +256,7 @@ async def _storage_check(job: IngestJob) -> _Found:
     presigned object it owns. Only a place that says the file isn't there
     counts as its absence: raises when the filesystem or storage can't tell.
     """
-    from app.processing.ingest.publish_followups import _stored_size
+    from app.processing.ingest.publish_followups import _stored_size, _upload_missing
 
     key = _archive_key(job)
     local = _local_upload(job)
@@ -267,7 +269,8 @@ async def _storage_check(job: IngestJob) -> _Found:
         archived = stored == size
     else:
         archived = (job.user_metadata or {}).get("archive_failed") is None
-    return _Found(key, archived, local is not None, tuple(copies))
+    upload = key is not None and not await _upload_missing(job.file_path)
+    return _Found(key, archived, upload, tuple(copies))
 
 
 async def _storage_unavailable(
