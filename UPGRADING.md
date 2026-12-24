@@ -1103,13 +1103,17 @@ and base type. A replacement that meets both conditions still pauses the
 policy when its data holds a row older than the retention window, because
 nobody has seen how many of the new rows the policy would delete. A file
 re-upload, a re-upload from a service and a publish from the CLI or a
-desktop connector all count as replacements. A refresh of a service or
-database dataset reads the dataset's own source again and keeps the policy
-whatever the age of its rows. A refresh that detects an incompatible column
-pauses the policy even if the old type returns before the refresh finishes.
-Restoring a previous version also pauses retention because someone could
-have changed the archived table. Check the date column and save again to
-resume.
+desktop connector all count as replacements. If one of these runs on a
+schedule and sends rows older than the window, it pauses the policy on every
+run and old rows accumulate. Send only rows inside the window, or save the
+policy again after each run. Data identical to the current table replaces
+nothing, so the policy stays on and keeps deleting expired rows. A refresh
+of a service or database dataset reads the dataset's own source again and
+keeps the policy whatever the age of its rows. A refresh that detects an
+incompatible column pauses the policy even if the old type returns before
+the refresh finishes. Restoring a previous version also pauses retention
+because someone could have changed the archived table. Check the date column
+and save again to resume.
 
 Before a logical database restore, use the [staged helpers](#stage-the-upgrade-helpers)
 or the copies that [closing the upgrade](RUNBOOK.md#close-the-upgrade) installs.

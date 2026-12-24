@@ -523,6 +523,7 @@ async def test_a_restore_pauses_retention_until_the_restored_column_is_confirmed
         detail = await client.get(f"/datasets/{dataset.id}", headers=admin_auth_header)
         assert detail.json()["retention"] is None
         assert detail.json()["paused_retention"] == {"column": "seen_at", "days": 30}
+        assert await _cleared_reasons(session, dataset) == ["retention_table_replaced"]
     finally:
         await _remove(session, dataset)
 
