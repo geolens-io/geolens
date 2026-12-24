@@ -159,12 +159,15 @@ def test_a_directory_the_app_user_cannot_use_stops_the_container(tmp_path: Path)
     assert "1001:1001" in error
 
 
-def test_a_marker_the_app_user_cannot_update_stops_the_container(tmp_path: Path):
+@pytest.mark.parametrize("mode", [0o400, 0o200])
+def test_a_marker_the_app_user_cannot_read_and_update_stops_the_container(
+    tmp_path: Path, mode: int
+):
     _populate(tmp_path)
     marker = tmp_path / "backups" / ".last-success"
-    marker.chmod(0o400)
-    if os.access(marker, os.W_OK):
-        pytest.skip("this user can write a read-only file")
+    marker.chmod(mode)
+    if os.access(marker, os.R_OK | os.W_OK):
+        pytest.skip("this user can read and write any file")
     result, _ = _start(tmp_path)
     assert result.returncode != 0
     assert "started" not in result.stdout
