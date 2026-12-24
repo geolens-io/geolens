@@ -49,10 +49,11 @@ def services(compose):
 
 
 class TestInf02SecurityOpt:
-    """api, worker, migrate (and existing db, titiler, frontend) declare no-new-privileges=true."""
+    """api, worker, migrate, backup (and existing db, titiler, frontend) declare no-new-privileges=true."""
 
     @pytest.mark.parametrize(
-        "service", ["api", "worker", "migrate", "db", "titiler", "frontend"]
+        "service",
+        ["api", "worker", "migrate", "db", "titiler", "frontend", "backup"],
     )
     def test_service_has_no_new_privileges(self, services, service):
         sec_opts = services[service].get("security_opt", [])
@@ -92,18 +93,18 @@ def test_app_replaces_the_shell_that_starts_it(path):
 
 
 class TestInf03CapDrop:
-    """api, worker, frontend, titiler, migrate declare cap_drop: [ALL]."""
+    """api, worker, frontend, titiler, migrate, backup declare cap_drop: [ALL]."""
 
     @pytest.mark.parametrize(
-        "service", ["api", "worker", "frontend", "titiler", "migrate"]
+        "service", ["api", "worker", "frontend", "titiler", "migrate", "backup"]
     )
     def test_service_drops_all_caps(self, services, service):
         cap_drop = services[service].get("cap_drop", [])
         assert "ALL" in cap_drop, f"{service} missing cap_drop: [ALL]"
 
-    @pytest.mark.parametrize("service", ["api", "worker", "migrate"])
+    @pytest.mark.parametrize("service", ["api", "worker", "migrate", "backup"])
     def test_setpriv_services_have_required_cap_add(self, services, service):
-        """api and worker chown volumes, drop to uid 1001 and need KILL for Docker's root init; migrate shares the list."""
+        """api, worker and backup chown volumes, drop to uid 1001 and need KILL for Docker's root init; migrate shares the list."""
         cap_add = set(services[service].get("cap_add", []))
         required = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "KILL", "SETGID", "SETUID"}
         missing = required - cap_add
@@ -168,15 +169,19 @@ class TestInf05PortBindings:
 
 
 class TestInf07ReadOnlyFilesystem:
-    """api, worker, titiler, migrate run with read_only: true + tmpfs."""
+    """api, worker, titiler, migrate, backup run with read_only: true + tmpfs."""
 
-    @pytest.mark.parametrize("service", ["api", "worker", "titiler", "migrate"])
+    @pytest.mark.parametrize(
+        "service", ["api", "worker", "titiler", "migrate", "backup"]
+    )
     def test_service_is_read_only(self, services, service):
         assert services[service].get("read_only") is True, (
             f"{service} missing read_only: true"
         )
 
-    @pytest.mark.parametrize("service", ["api", "worker", "titiler", "migrate"])
+    @pytest.mark.parametrize(
+        "service", ["api", "worker", "titiler", "migrate", "backup"]
+    )
     def test_service_has_tmpfs(self, services, service):
         tmpfs = services[service].get("tmpfs", [])
         assert tmpfs, f"{service} missing tmpfs mounts (required with read_only)"
