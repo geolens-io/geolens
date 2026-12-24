@@ -22,7 +22,7 @@ export function breakLabel(i: number, breaks: number[]): string {
 }
 
 // 'positron' is the key older saved maps carry.
-const LIGHT_BASEMAP_IDS = new Set(['openfreemap-positron', 'positron', 'openfreemap-bright', 'openstreetmap', 'osm-standard']);
+const LIGHT_BASEMAP_IDS = new Set(['openfreemap-positron', 'positron', 'openfreemap-bright', 'openstreetmap', 'osm-standard', 'voyager', 'carto-positron']);
 
 /**
  * The tone a legend puts behind translucent swatches, so that on a dark panel

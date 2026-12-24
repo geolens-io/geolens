@@ -219,6 +219,15 @@ describe('AuditLogViewer below 1280px', () => {
     expect(link).toHaveFocus();
   });
 
+  it('lists the hidden resource id and address in the row details', async () => {
+    const user = userEvent.setup();
+    renderViewer();
+    await user.click(screen.getByTestId('audit-details-toggle'));
+    const details = screen.getByText('Expanded log details').parentElement as HTMLElement;
+    expect(within(details).getByText(LOG.resource_id)).toBeInTheDocument();
+    expect(within(details).getByText(LOG.ip_address)).toBeInTheDocument();
+  });
+
   it('keeps the sorted column on screen', () => {
     renderViewer('/admin/audit?sort=ip_address&order=asc');
     expect(screen.getByRole('columnheader', { name: /IP Address/i })).not.toHaveClass('max-xl:hidden');

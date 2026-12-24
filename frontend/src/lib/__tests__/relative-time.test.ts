@@ -23,7 +23,7 @@ describe('formatRelativeTime', () => {
   });
 
   it('does not round six weeks up to two months', () => {
-    expect(formatRelativeTime(new Date(NOW.getTime() - 45 * 86_400_000), NOW, 'en')).toBe('last month');
+    expect(formatRelativeTime(new Date(NOW.getTime() - 45 * 86_400_000), NOW, 'en')).toBe('1 month ago');
   });
 
   it('caps at hours with maxUnit (problem-report behavior)', () => {

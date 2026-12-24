@@ -423,6 +423,7 @@ export function DatasetChatPanel({
         <Button
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
+          title={t('common:viewer.ai.launch')}
           className="pointer-events-auto gap-2 rounded-full shadow-lg max-sm:size-11 max-sm:p-0"
         >
           <Sparkles className="size-4" aria-hidden="true" />
