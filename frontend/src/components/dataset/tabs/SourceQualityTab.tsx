@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, type ReactNode } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
@@ -125,7 +125,29 @@ export function SourceQualityTab({
     return children;
   };
 
-  const selectedCategories = useMemo(() => dataset.theme_category ?? [], [dataset.theme_category]);
+  const savedCategories = useMemo(() => dataset.theme_category ?? [], [dataset.theme_category]);
+  // The server replaces the whole list, and the cached dataset trails a save
+  // until its refetch lands. So the boxes and every request come from the ticks
+  // held here, and `stored` is the last list a save confirmed (null means the
+  // cached one). The ref lets a save in flight read ticks made after it began.
+  const [tickedCategories, setTickedCategories] = useState<string[] | null>(null);
+  const themeEdit = useRef<{ ticked: string[] | null; stored: string[] | null; saving: boolean }>({
+    ticked: null,
+    stored: null,
+    saving: false,
+  });
+  const setTicked = useCallback((next: string[] | null) => {
+    themeEdit.current.ticked = next;
+    setTickedCategories(next);
+  }, []);
+  const selectedCategories = tickedCategories ?? savedCategories;
+  // A list arriving from the server is newer than one confirmed here, whether
+  // it echoes the last save or carries someone else's change, and it replaces
+  // the ticks unless a save is still going out.
+  useEffect(() => {
+    themeEdit.current.stored = null;
+    if (!themeEdit.current.saving) setTicked(null);
+  }, [savedCategories, setTicked]);
 
   const handleFrequencyChange = useCallback(
     (value: string) => {
@@ -153,21 +175,32 @@ export function SourceQualityTab({
 
   const handleThemeCategoryToggle = useCallback(
     async (category: string, checked: boolean) => {
-      const updated = checked
-        ? [...selectedCategories, category]
-        : selectedCategories.filter((c) => c !== category);
-
+      const edit = themeEdit.current;
+      const next = (edit.ticked ?? savedCategories).filter((c) => c !== category);
+      if (checked) next.push(category);
+      setTicked(next);
+      // One request at a time: two in flight can reach the server out of
+      // order, and the earlier list would replace the later one.
+      if (edit.saving) return;
+      edit.saving = true;
       try {
-        await updateDataset.mutateAsync({
-          datasetId,
-          data: { theme_category: updated },
-        });
+        for (let sending = edit.ticked; sending && sending !== edit.stored; sending = edit.ticked) {
+          await updateDataset.mutateAsync({
+            datasetId,
+            data: { theme_category: sending },
+          });
+          edit.stored = sending;
+        }
         toast.success(t('iso.themeCategoryUpdated'));
       } catch {
+        // Back to what the server holds, so the boxes match it and a retry starts from it.
+        setTicked(edit.stored);
         toast.error(t('iso.themeCategoryUpdateFailed'));
+      } finally {
+        edit.saving = false;
       }
     },
-    [datasetId, selectedCategories, t, updateDataset],
+    [datasetId, savedCategories, setTicked, t, updateDataset],
   );
 
   return (

@@ -334,6 +334,8 @@ restart and what to do when an upgrade fails partway.
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
   page changes dataset.
+- Ticking several theme categories quickly on a dataset's Metadata tab no longer
+  keeps only the last one. Every tick and untick is now saved.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
   link replace the tokens in one request, so a failure or a page reload no longer
   loses the embed token's allowed domains, nor a domain another tab adds
