@@ -66,7 +66,11 @@ from app.processing.ingest.arcgis_errors import (
     ARCGIS_ERROR_RESPONSE_RE,
     fetch_arcgis_error_detail,
 )
-from app.processing.ingest.gdal_drivers import local_input_driver_args
+from app.processing.ingest.gdal_drivers import (
+    attachments_omitted_unread,
+    local_input_driver_args,
+    offered_layers,
+)
 from app.processing.ingest.geojson_crs import flag_unresolved_crs
 from app.core.async_io import run_in_thread_draining
 from app.processing.ingest.validation import validate_content_directives
@@ -474,7 +478,7 @@ class OgrinfoResult(TypedDict, total=False):
     columns: list[dict[str, str]]
     sample_rows: list[dict]
     all_layers: list[dict] | None
-    attachments_omitted: bool
+    attachments_omitted: bool | None
     driver: str | None
     crs_id: str | None
     crs_unresolved: bool
@@ -762,15 +766,6 @@ def extract_srid_from_json(coord_system: dict) -> int | None:
     return None
 
 
-# A file geodatabase keeps a feature class's attachments in `<name>__ATTACH`
-# and the link back to it in `<name>__ATTACHREL`; neither is a dataset.
-_GDB_ATTACHMENT_SUFFIXES = ("__ATTACH", "__ATTACHREL")
-
-
-def _is_gdb_attachment_table(layer: dict) -> bool:
-    return layer.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
-
-
 def _extract_common_layer_metadata(
     data: dict, layer_name: str | None
 ) -> tuple[dict, dict]:
@@ -799,14 +794,7 @@ def _extract_common_layer_metadata(
     all_found = data.get("layers", [])
     if not all_found:
         raise KeyError("no layers in ogrinfo JSON output")
-    # The suffixes mean attachment only in a geodatabase. They are never
-    # offered there; a source that holds nothing else keeps them so it still
-    # previews.
-    layers = all_found
-    if data.get("driverShortName") == "OpenFileGDB":
-        layers = [
-            lyr for lyr in all_found if not _is_gdb_attachment_table(lyr)
-        ] or all_found
+    layers = offered_layers(data.get("driverShortName"), all_found)
 
     target_layer = layers[0]
     if layer_name:
@@ -934,7 +922,8 @@ async def run_ogrinfo(
     """Run ogrinfo to detect CRS and layer metadata.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count, all_layers,
-    attachments_omitted, driver, crs_id (the ``authority:code`` of the layer's
+    attachments_omitted (None for a geodatabase whose other layers this didn't
+    read), driver, crs_id (the ``authority:code`` of the layer's
     CRS, from JSON output only), and crs_unresolved (True, with srid None, for
     a GeoJSON file that declares a CRS GDAL could not resolve to an EPSG code).
     When multiple layers exist and no layer_name is specified, all_layers lists them.
@@ -987,6 +976,11 @@ async def run_ogrinfo(
         try:
             data = json.loads(stdout.decode(errors="replace"))
             _, metadata = _extract_common_layer_metadata(data, layer_name)
+            if layer_name:
+                # ogrinfo reported only the named layer.
+                metadata["attachments_omitted"] = attachments_omitted_unread(
+                    metadata["driver"]
+                )
             return await flag_unresolved_crs(file_path, metadata)
         except KeyError:
             # No layers in JSON output but command succeeded — return empty shell.
@@ -1032,6 +1026,7 @@ async def run_ogrinfo(
             "Could not read the GeoJSON file's coordinate system from ogrinfo"
         )
     result["all_layers"] = None
+    result["attachments_omitted"] = attachments_omitted_unread(result["driver"])
     return await flag_unresolved_crs(file_path, result)
 
 
@@ -1045,8 +1040,8 @@ async def run_ogrinfo_preview(
     fallback lists no other layers when one is named.
 
     Returns dict with keys: srid, geometry_type, layer_name, feature_count,
-    columns, sample_rows, all_layers, and driver, crs_id and crs_unresolved
-    as ``run_ogrinfo`` sets them. With ``layer_name`` the keys describe that layer, and all_layers
+    columns, sample_rows, all_layers, and attachments_omitted, driver, crs_id
+    and crs_unresolved as ``run_ogrinfo`` sets them. With ``layer_name`` the keys describe that layer, and all_layers
     still lists every layer of a multi-layer source.
     """
     if layer_name:

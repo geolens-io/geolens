@@ -257,11 +257,16 @@ def _follow_ups(
                 f"with --unmapped-owner until its owner can take it: "
                 f"{entry.owner_pending}; a later run hands it over",
             )
-        for layer, _dataset, has in attachment_losses(item, entry):
+        for source, _dataset, has in attachment_losses(item, entry):
+            found = (
+                f"{source} has attachments"
+                if has == "has"
+                else f"couldn't check whether {source} has attachments"
+            )
             add(
                 item["id"],
                 "attachments",
-                f"layer {layer} {has} attachments, which GeoLens doesn't import yet",
+                f"{found}, which GeoLens doesn't import yet",
             )
         for text in _relationship_losses(item, entry):
             add(item["id"], "relationships", text)

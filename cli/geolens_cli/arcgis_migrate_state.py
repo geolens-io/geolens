@@ -210,8 +210,9 @@ class ItemState:
     # or run held for review ({"blocked": id}), with the data revision it was
     # sent with, until its outcome is settled.
     refreshing: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # Imported service layer -> whether the probe reported attachments (None:
-    # it didn't say); None until the service is probed by this version.
+    # Imported service layer or data file -> whether the probe or the preview
+    # reported attachments (None: it didn't say); None until a version that
+    # records it reads the source.
     attachments: dict[str, bool | None] | None = None
     # Imported service layer -> the relationship classes it declares, as
     # {"id", "name", "related", "cardinality", "role"}; None until probed by this

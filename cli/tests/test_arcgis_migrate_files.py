@@ -47,6 +47,8 @@ class FakeFiles:
     def __init__(self, fake, *, layer_names: list[str] | None = None) -> None:
         self.fake = fake
         self.layer_names = layer_names
+        # What the preview says of attachments; {} is a server that says nothing.
+        self.omitted: dict[str, bool | None] = {}
         self.uploads: list[bytes] = []
         self.commits: dict[str, dict] = {}
         self.fan_outs: list[dict] = []
@@ -83,6 +85,7 @@ class FakeFiles:
             "feature_count": 2,
             "sample_rows": [],
             "layer_name": "f",
+            **self.omitted,
         }
         if self.layer_names:
             body["layers"] = [{"name": n} for n in self.layer_names]
@@ -2066,3 +2069,164 @@ def test_cutover_refuses_while_a_replanned_items_import_is_unfinished(
     [check] = payload["cutover"]["checks"]
     assert [found["item"] for found in check["items"]] == [D3]
     assert _state(plan_file)["items"][D3]["pending_upload"]
+
+
+GEODATABASE = {"type": "File Geodatabase"}
+
+
+def _cutover(runner, plan_file: Path, *args: str):
+    """The cutover's attachment check, and the report's attachment lines."""
+    result, payload = _migrate(runner, plan_file, "--cutover", *args)
+    losses = [
+        item["reason"]
+        for check in payload["cutover"]["checks"]
+        if check["check"] == "attachment-loss"
+        for item in check["items"]
+    ]
+    report = json.loads((plan_file.parent / "arcgis-migration-report.json").read_text())
+    texts = [f["text"] for f in report["follow_ups"] if f["kind"] == "attachments"]
+    return result, payload["cutover"], losses, texts
+
+
+def _only_file(plan_file: Path) -> None:
+    plan = json.loads(plan_file.read_text())
+    for item in plan["items"]:
+        if item["id"] != D3:
+            item["action"] = "skip"
+    plan_file.write_text(json.dumps(plan))
+
+
+@pytest.mark.parametrize(
+    ("omitted", "has", "text"),
+    [
+        (
+            {"attachments_omitted": True},
+            "has",
+            "the file has attachments, which GeoLens doesn't import yet",
+        ),
+        (
+            {"attachments_omitted": None},
+            "may have",
+            "couldn't check whether the file has attachments, which GeoLens "
+            "doesn't import yet",
+        ),
+        (
+            {},
+            "may have",
+            "couldn't check whether the file has attachments, which GeoLens "
+            "doesn't import yet",
+        ),
+    ],
+    ids=["true", "null", "missing"],
+)
+def test_cutover_asks_about_a_geodatabase_that_has_or_may_have_attachments(
+    runner, tmp_path, geolens, portal, omitted, has, text
+):
+    files = FakeFiles(geolens)
+    files.omitted = omitted
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+
+    result, cutover, losses, texts = _cutover(runner, plan_file)
+
+    assert result.exit_code == 1
+    assert cutover["refused"] == ["attachment-loss"]
+    [job] = files.commits
+    assert losses == [f"the file ({dataset_id(job)}) {has} attachments"]
+    assert texts == [text]
+
+
+def test_cutover_takes_a_geodatabases_attachment_loss_once_accepted(
+    runner, tmp_path, geolens, portal
+):
+    FakeFiles(geolens).omitted = {"attachments_omitted": True}
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+
+    result, cutover, _, _ = _cutover(runner, plan_file, "--accept-attachment-loss")
+
+    assert result.exit_code == 0, result.output
+    assert cutover["marked"] is True
+
+
+def test_cutover_passes_a_geodatabase_the_server_found_without_attachments(
+    runner, tmp_path, geolens, portal
+):
+    FakeFiles(geolens).omitted = {"attachments_omitted": False}
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+
+    result, cutover, losses, texts = _cutover(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert cutover["marked"] is True and losses == texts == []
+
+
+def test_cutover_asks_about_a_geodatabase_an_earlier_cli_migrated(
+    runner, tmp_path, geolens, portal
+):
+    FakeFiles(geolens).omitted = {"attachments_omitted": False}
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+    result, _ = _migrate(runner, plan_file)
+    assert result.exit_code == 0, result.output
+    state = _state(plan_file)
+    state["items"][D3]["attachments"] = None
+    (plan_file.parent / "arcgis-migration-state.json").write_text(json.dumps(state))
+
+    result, cutover, losses, _ = _cutover(runner, plan_file)
+
+    assert result.exit_code == 1
+    assert "attachment-loss" in cutover["refused"]
+    assert losses[0].endswith("may have attachments")
+
+
+def test_cutover_does_not_ask_about_a_csv_nothing_was_said_of(
+    runner, tmp_path, geolens, portal
+):
+    FakeFiles(geolens)
+    plan_file = _plan(tmp_path)
+    _only_file(plan_file)
+
+    result, cutover, losses, _ = _cutover(runner, plan_file)
+
+    assert result.exit_code == 0, result.output
+    assert cutover["marked"] is True and losses == []
+
+
+def test_a_fan_out_records_the_attachments_for_each_layer(
+    runner, tmp_path, geolens, portal
+):
+    files = FakeFiles(geolens, layer_names=["Roads", "Parcels"])
+    files.omitted = {"attachments_omitted": True}
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+
+    result, _, losses, _ = _cutover(runner, plan_file)
+
+    assert result.exit_code == 1
+    assert losses == [
+        f"the file holding layer {name} ({dataset_id(name)}) has attachments"
+        for name in ("Roads", "Parcels")
+    ]
+
+
+def test_a_resumed_import_keeps_what_the_preview_said_of_attachments(
+    runner, tmp_path, geolens, portal
+):
+    files = FakeFiles(geolens)
+    files.omitted = {"attachments_omitted": True}
+    commit = files.commit
+    files.commit = lambda job, seen: (500, _problem(500, "down"))
+    plan_file = _plan(tmp_path, **GEODATABASE)
+    _only_file(plan_file)
+    result, _ = _migrate(runner, plan_file)
+    assert result.exit_code == 1
+
+    files.commit = commit
+    files.omitted = {"attachments_omitted": False}
+    result, _, losses, _ = _cutover(runner, plan_file)
+
+    assert result.exit_code == 1
+    assert len(files.uploads) == 1
+    assert losses and losses[0].endswith("has attachments")

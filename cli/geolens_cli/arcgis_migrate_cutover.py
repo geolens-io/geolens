@@ -14,6 +14,7 @@ from typing import Any
 
 from . import arcgis_plan as _plan
 from .arcgis_layer_properties import recorded_notes
+from .arcgis_migrate_files import JOB_KEY, LAYER_PREFIX
 from .arcgis_migrate_groups import wanted_groups
 from .arcgis_migrate_shared import double_recorded
 from .arcgis_portal import PortalClient, PortalError
@@ -80,25 +81,41 @@ def _unfinished(plan: Mapping[str, Any], state: MigrationState) -> list[dict[str
 def attachment_losses(
     item: Mapping[str, Any], entry: ItemState | None
 ) -> list[tuple[str, str, str]]:
-    """``(layer, dataset, "has" | "may have")`` for each migrated layer of a
-    service item whose attachments stay behind, or that the probe didn't say."""
-    if item.get("removed") or item["action"] != _plan.IMPORT_LAYERS or not entry:
+    """``(source, dataset, "has" | "may have")`` for each migrated layer or data
+    file whose attachments stay behind, or that GeoLens couldn't check. Of the
+    data files only a geodatabase can hold attachments, so no other is asked
+    about when nothing was recorded."""
+    if item.get("removed") or item["action"] not in _plan.DATASET_ACTIONS or not entry:
         return []
+    is_file = item["action"] == _plan.IMPORT_FILE
     flags = entry.attachments or {}
-    return [
-        (layer, dataset, "has" if flags.get(layer) else "may have")
-        for layer, dataset in entry.layer_datasets.items()
-        if flags.get(layer) is not False
-    ]
+    losses = []
+    for key, dataset in entry.layer_datasets.items():
+        flag = flags.get(key)
+        if flag is False or (
+            flag is None and is_file and item["type"] != "File Geodatabase"
+        ):
+            continue
+        source = _file_source(key) if is_file else f"layer {key}"
+        losses.append((source, dataset, "has" if flag else "may have"))
+    return losses
+
+
+def _file_source(key: str) -> str:
+    """How to name a data file's dataset: attachments are known per file, so a
+    layer is named only to say which dataset is meant."""
+    if key == JOB_KEY:
+        return "the file"
+    return f"the file holding layer {key.removeprefix(LAYER_PREFIX)}"
 
 
 def _attachments(
     plan: Mapping[str, Any], state: MigrationState
 ) -> list[dict[str, str]]:
     return [
-        {"item": item["id"], "reason": f"layer {layer} ({dataset}) {has} attachments"}
+        {"item": item["id"], "reason": f"{source} ({dataset}) {has} attachments"}
         for item in plan["items"]
-        for layer, dataset, has in attachment_losses(item, state.items.get(item["id"]))
+        for source, dataset, has in attachment_losses(item, state.items.get(item["id"]))
     ]
 
 
