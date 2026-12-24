@@ -966,6 +966,25 @@ prompt. A `config.toml` that isn't valid stops commands that need the saved
 instance, and `geolens login` no longer replaces it. The MCP server refuses the
 same addresses in `GEOLENS_INSTANCE`. Check scripts and saved logins.
 
+If you publish the same version 2 manifest on a schedule, the first run after
+the upgrade undoes sharing changes made in GeoLens on datasets whose entries
+name `visibility` or `groups`. That can remove people's access or give it back.
+It never gives access back on a dataset whose data was changed in GeoLens since
+its last publish: such an entry only takes access away, and warning `A053` says
+that narrower sharing was kept. Run the manifest with `dry_run` first. Affected
+datasets answer `update`, and warning `A057` marks the ones more people could
+open. To manage sharing in GeoLens, leave both fields out of the entry.
+`visibility: private` without `groups` also ends a group share made in GeoLens.
+
+Sharing that can't be put back stays as it is. The entry answers `skip` with a
+warning: `A056` when one of the owner's shared maps needs the access or a publish
+key may not add a group the entry names, and `A020` when the caller can't make
+the dataset public. If a map in the same manifest gives up the access, run the
+manifest again to finish. A repeated entry can also fail with `dataset_busy`, in
+the entry's `errors`, while a refresh is running or another change holds the
+dataset. A scheduled publish that always passed can fail this way; run it again
+later.
+
 When the CLI can't read a server reply, some commands now exit 5 instead of
 1 or 4. A script that retries on 4 or 5 should run these commands with
 `--json` and check `status` first: `unreadable` means the work may have

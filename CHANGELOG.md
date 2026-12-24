@@ -396,6 +396,23 @@ restart and what to do when an upgrade fails partway.
   warning `A076` with the values that changed. Views kept from an earlier
   edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
   which saves the view on screen.
+- Publishing an unchanged version 2 manifest entry again now sets the dataset's
+  sharing back to the `visibility` and `groups` it names if someone changed them
+  in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group
+  the entry left out could keep access. The answer is `update`; the data and
+  other edits made in GeoLens are left alone. If the data was changed in GeoLens
+  since the last publish, the entry only takes access away, and warning `A053`
+  says that narrower sharing was kept. If the sharing can't be put back, the
+  answer is still `skip`, with the reason as a warning. While another change
+  holds the dataset, the answer is `dataset_busy`. An entry that names neither
+  field keeps the current sharing.
+- When a version 2 manifest entry changes only a dataset's sharing and more
+  people can now see the dataset, the apply says so with warning `A057`. Only
+  the dry run did before.
+- A publish that changes only a dataset's sharing no longer clears the import
+  warnings on the dataset page: `GET /api/jobs/by-dataset/{id}` leaves such
+  jobs out. One that ran before the upgrade still hides them until the next
+  import.
 - On the Structure tab, if someone changes or replaces a field while you
   edit it, you can review the current value and keep or discard your draft.
   Attribute responses now include `attribute_version`. Pass it as the optional

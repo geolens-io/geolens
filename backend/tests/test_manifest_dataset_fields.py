@@ -1440,7 +1440,7 @@ async def test_a_skipped_replay_reports_no_refused_public(
     )
     extra = {} if fallback is None else {"public_fallback": fallback}
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, task = await _queue_update(
             test_db_session, user, replay["entry"], **extra
         )
@@ -2035,7 +2035,7 @@ async def test_a_skip_of_a_completed_apply_is_not_job_pending(
         client, test_db_session, admin_auth_header, user, "audience-done-skip"
     )
 
-    with _publish_key(test_db_session):
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
         result, _ = await _queue_update(test_db_session, user, replay["entry"])
 
     assert result.action == "skip", result

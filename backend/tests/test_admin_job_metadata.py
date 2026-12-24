@@ -61,6 +61,7 @@ BOOKKEEPING = {
     "manifest_attributes": [{"source_name": "PARK_NAME", "title": "Park name"}],
     "manifest_tile_cache_version": 3,
     "tileset_unpacked_bytes": 4096,
+    "sharing_only": True,
     "presigned": True,
     "s3_key": "staging/job/campus.zip",
     "upload_id": "multipart-upload-id",

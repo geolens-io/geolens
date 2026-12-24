@@ -103,6 +103,7 @@ from app.processing.ingest.manifest_settlement import (
 from app.processing.ingest.manifest_sharing_update import (
     DataChangedDuringPublish,
     needs_import,
+    restore_sharing,
     update_sharing,
 )
 from app.processing.ingest.manifest_schemas import (
@@ -1313,17 +1314,21 @@ async def _answer_completed(
     sharing_only: bool,
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
-    or with ``sharing_only`` its new sharing published without importing the
-    data again. None when it must be queued as an update instead
-    (``needs_import``)."""
+    with the sharing it names put back if GeoLens changed it since, or with
+    ``sharing_only`` its new sharing published without importing the data
+    again. None when it must be queued as an update instead
+    (``needs_import``), which an unchanged entry never is."""
     if existing_dataset is None:
         raise key_not_owned()
     await _admit_key_dataset(db, existing_dataset, user)
-    if sharing_only and fields is not None:
+    if fields is not None:
         try:
-            if await needs_import(db, dataset.key, completed_job, existing_dataset):
+            if sharing_only and await needs_import(
+                db, dataset.key, completed_job, existing_dataset
+            ):
                 return None
-            return await update_sharing(
+            publish = update_sharing if sharing_only else restore_sharing
+            answered = await publish(
                 db,
                 request,
                 user,
@@ -1332,9 +1337,9 @@ async def _answer_completed(
                 prepared,
                 completed_job,
                 existing_dataset,
-                job_metadata=lambda: _job_metadata(
+                job_metadata=lambda entry: _job_metadata(
                     db,
-                    dataset,
+                    entry,
                     prepared,
                     fingerprint,
                     user,
@@ -1346,8 +1351,10 @@ async def _answer_completed(
         except InvalidRequestError as exc:
             # Deleted since it was looked up, as ``_admit_key_dataset`` answers.
             raise key_not_owned() from exc
+        if answered is not None:
+            return answered
     await attach_unchanged_entry(
-        db, dataset, user, fields, existing_dataset.id, dry_run=request.dry_run
+        db, user, fields, existing_dataset.id, dry_run=request.dry_run
     )
     result = ManifestApplyEntryResult(
         dataset_key=dataset.key,

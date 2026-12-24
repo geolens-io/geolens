@@ -101,7 +101,9 @@ def _dataset_links(facts: _DatasetFacts, app_url: str, api_url: str, *, settled:
     )
 
 
-def _with_groups(visibility: str, groups: list[str] | None, role_granted: bool) -> str:
+def level_with_groups(
+    visibility: str, groups: list[str] | None, role_granted: bool
+) -> str:
     """The level a dataset at ``visibility`` ends at once shared with exactly
     ``groups``, None keeping its groups: grants make a private dataset
     restricted, and losing them all makes a restricted one private unless a
@@ -192,7 +194,7 @@ async def describe_results(
         planned = _pending_visibility(entries, result)
         planned_groups = result.planned_groups if _writes(result) else None
         if result.dataset_id is None:
-            result.visibility = _with_groups(
+            result.visibility = level_with_groups(
                 planned or "private", planned_groups, False
             )
             result.groups = planned_groups or []
@@ -208,7 +210,7 @@ async def describe_results(
                 )
         except Exception:  # broad: a lookup failure must not fail the apply
             log.exception("manifest_visibility_failed")
-            result.visibility = planned and _with_groups(
+            result.visibility = planned and level_with_groups(
                 planned, planned_groups, result.role_granted
             )
             result.groups = planned_groups
@@ -216,7 +218,7 @@ async def describe_results(
         if found is None:
             continue
         facts[result.dataset_id] = found
-        result.visibility = _with_groups(
+        result.visibility = level_with_groups(
             planned or found.stored_visibility, planned_groups, result.role_granted
         )
         groups = planned_groups if planned_groups is not None else names

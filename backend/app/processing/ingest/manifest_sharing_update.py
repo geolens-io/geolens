@@ -1,14 +1,19 @@
-"""A version 2 republish whose entry changes only its dataset's sharing.
+"""A version 2 republish that writes only its dataset's sharing.
 
-The dataset keeps its data, which must still be what its key's last publish
-left; otherwise the entry is queued as an update. The apply decides the
-entry's visibility and groups as an update's does, then publishes them itself,
-in one transaction, through the step a replacement's worker ends with
+Either the entry changes nothing but its visibility and groups
+(``update_sharing``), or it repeats the last publish of its key while the
+dataset is shared otherwise, as after a change in GeoLens
+(``restore_sharing``). The dataset keeps its data. Unless that data is still
+what the key's last publish left, a changed entry is queued as an update, and
+a repeated one gives nobody more access. The apply decides the entry's
+visibility and groups as an update's does, then publishes them itself, in one
+transaction, through the step a replacement's worker ends with
 (``apply_manifest_replacement``) and the checks that worker makes before it.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -19,26 +24,49 @@ from app.core.identity import Identity
 from app.platform.audit import AuditEvent, audit_emit
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.jobs import ledger
-from app.platform.jobs.models import ADMITTED_CAPABILITY_METADATA_KEY, IngestJob
+from app.platform.jobs.models import (
+    ADMITTED_CAPABILITY_METADATA_KEY,
+    ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
+    ADMITTED_PUBLISH_KEY_METADATA_KEY,
+    ADMITTED_RAW_SOURCE_METADATA_KEY,
+    MANIFEST_VERSION_METADATA_KEY,
+    SHARING_ONLY_METADATA_KEY,
+    IngestJob,
+)
+from app.platform.record_audience import VISIBILITY_ORDER, PublicationRefused
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import ACTIVE_RUN_STATUSES, DatasetBusyError
 from app.processing.embeddings.helpers import defer_embedding
 from app.processing.ingest.manifest_dataset_fields import (
+    COLLECTION_METADATA_KEY,
+    EDITED_SINCE_PUBLISH,
+    GROUPS_GRANTED_METADATA_KEY,
+    GROUPS_METADATA_KEY,
+    GROUPS_PLANNED_FROM_METADATA_KEY,
+    PUBLIC_FALLBACK_METADATA_KEY,
+    REQUESTED_GROUPS_METADATA_KEY,
+    REQUESTED_VISIBILITY_METADATA_KEY,
     ManifestEntryFields,
+    ManifestEntryRefused,
     changed_since_publish,
     check_job_capabilities,
     granted_now,
+    more_visible_messages,
+    note_groups_left_off,
     note_more_visible,
     note_raced_warnings,
+    public_refused_message,
     refuse_a_share_its_job_refuses,
     resolve_entry_collection,
     resolve_entry_groups,
 )
-from app.processing.ingest.manifest_publication import decide_publication
+from app.processing.ingest.manifest_links import level_with_groups
+from app.processing.ingest.manifest_publication import STATUS_KEPT, decide_publication
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
     ManifestApplyRequest,
     ManifestDataset,
+    ManifestMessage,
 )
 from app.processing.ingest.manifest_sources import ManifestPreparedSource
 from app.processing.ingest.publication import require_submitter_can_write
@@ -50,6 +78,52 @@ SHARING_WOULD_CHANGE = (
 SHARING_CHANGED = (
     "Manifest dataset sharing was updated. Its data is unchanged and was not "
     "imported again."
+)
+SHARING_WOULD_BE_RESTORED = (
+    "Manifest dataset entry is unchanged, but the dataset isn't shared as it "
+    "names. The sharing would be updated to match. The data would stay as it "
+    "is, with any changes made in GeoLens."
+)
+SHARING_RESTORED = (
+    "Manifest dataset entry is unchanged, but the dataset wasn't shared as it "
+    "names, so the sharing was updated to match. The data was left as it is, "
+    "with any changes made in GeoLens."
+)
+SHARING_WOULD_BE_NARROWED = (
+    "Manifest dataset entry is unchanged. The dataset has sharing the entry "
+    "doesn't name, which would be removed. The data would stay as it is, with "
+    "any changes made in GeoLens."
+)
+SHARING_NARROWED = (
+    "Manifest dataset entry is unchanged. The dataset had sharing the entry "
+    "doesn't name, which was removed. The data was left as it is, with any "
+    "changes made in GeoLens."
+)
+
+_MANIFEST_KEY = "manifest_key"
+
+# All a repeated entry's job may carry. The rest of what an apply stores, such
+# as the title, status or attribute text, would be written over edits made in
+# GeoLens, so a field this list doesn't name is left alone.
+_RESTORE_KEYS = frozenset(
+    {
+        _MANIFEST_KEY,
+        MANIFEST_VERSION_METADATA_KEY,
+        "reupload",
+        "dataset_id",
+        "visibility",
+        REQUESTED_VISIBILITY_METADATA_KEY,
+        PUBLIC_FALLBACK_METADATA_KEY,
+        GROUPS_METADATA_KEY,
+        REQUESTED_GROUPS_METADATA_KEY,
+        GROUPS_PLANNED_FROM_METADATA_KEY,
+        GROUPS_GRANTED_METADATA_KEY,
+        COLLECTION_METADATA_KEY,
+        ADMITTED_CAPABILITY_METADATA_KEY,
+        ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
+        ADMITTED_PUBLISH_KEY_METADATA_KEY,
+        ADMITTED_RAW_SOURCE_METADATA_KEY,
+    }
 )
 
 
@@ -112,6 +186,11 @@ async def _refuse_while_data_is_replaced(
     """
     if await changed_since_publish(db, completed_job, existing) is not False:
         raise DataChangedDuringPublish
+    await _refuse_while_a_run_is_active(db, existing)
+
+
+async def _refuse_while_a_run_is_active(db: AsyncSession, existing: Any) -> None:
+    """The second half of ``_refuse_while_data_is_replaced``, on its terms."""
     active = await db.scalar(
         select(DatasetRefreshRun.id)
         .where(
@@ -136,7 +215,7 @@ async def update_sharing(
     completed_job: IngestJob,
     existing: Any,
     *,
-    job_metadata: Callable[[], dict],
+    job_metadata: Callable[[ManifestDataset], dict],
     lock_rows: Callable[[], Awaitable[None]],
 ) -> ManifestApplyEntryResult:
     """Publish the visibility and groups of an entry whose data matches
@@ -148,17 +227,17 @@ async def update_sharing(
     data changed before its rows were locked, or a run that may replace it is
     pending or running; applying again once that ends imports changed data. A
     dry run doesn't look for a run, as an update's doesn't.
-    ``job_metadata`` builds what an update's job would store as the entry
-    stands, and ``lock_rows`` takes the dataset's catalog rows and judges the
-    caller again under them. The job is created and completed in the
+    ``job_metadata`` builds what an update's job would store for an entry as
+    its fields stand, and ``lock_rows`` takes the dataset's catalog rows and
+    judges the caller again under them. The job is created and completed in the
     transaction that publishes the sharing, so a refusal or failure leaves
     neither. A dry run writes nothing. Commits.
     """
-    await check_job_capabilities(db, user, job_metadata())
+    await check_job_capabilities(db, user, job_metadata(dataset))
     await decide_publication(db, fields, dataset, existing)
     await resolve_entry_collection(db, dataset, user, fields, dry_run=request.dry_run)
     await resolve_entry_groups(db, dataset, user, fields, existing)
-    metadata = job_metadata()
+    metadata = job_metadata(dataset)
     await refuse_a_share_its_job_refuses(db, user, dataset, fields, existing, metadata)
     if request.dry_run:
         note_more_visible(dataset, fields, existing)
@@ -177,8 +256,258 @@ async def update_sharing(
     # Refused, not queued as an update, which takes its run slot before these
     # rows and could deadlock with a job that holds the slot and waits for them.
     await _refuse_while_data_is_replaced(db, completed_job, existing)
-    # The record of this publish, which the next apply of the key compares
-    # against, as it does a replacement's.
+    result = await _publish_sharing(
+        db, user, dataset, fields, prepared, existing, metadata, SHARING_CHANGED
+    )
+    # The publish wrote the entry's title and summary, which the embedding is
+    # built from; its task skips text that did not change.
+    await defer_embedding(existing)
+    return result
+
+
+def _shared_as_named(
+    dataset: ManifestDataset, visibility: str, granted: set[uuid.UUID]
+) -> bool:
+    """Whether a dataset at ``visibility`` with the groups ``granted`` has
+    the sharing ``dataset`` names, an omitted field naming what it has. Role
+    grants aren't read, so False can still turn out to change nothing."""
+    level = dataset.visibility or visibility
+    if dataset.groups is None:
+        return level == visibility
+    names = [str(group_id) for group_id in dataset.groups]
+    return (
+        granted == set(dataset.groups)
+        and level_with_groups(level, names, False) == visibility
+    )
+
+
+def _narrowed(
+    dataset: ManifestDataset, visibility: str, granted: set[uuid.UUID]
+) -> ManifestDataset:
+    """``dataset`` with the visibility and groups that would let anyone new
+    read a dataset at ``visibility`` with the groups ``granted`` taken out:
+    what is left lowers the level, removes groups, or omits both."""
+    rank = VISIBILITY_ORDER.index
+    named = dataset.visibility or visibility
+    level = dataset.visibility if rank(named) < rank(visibility) else None
+    groups = dataset.groups
+    if groups is not None:
+        kept = [group_id for group_id in groups if group_id in granted]
+        # Naming a group a private dataset keeps from before would let it in.
+        # A restricted dataset's groups are all within a wider level's readers.
+        activates = visibility == "private" and kept
+        within = visibility == "restricted" and rank(named) > rank(visibility)
+        groups = None if activates or within else kept
+    return dataset.model_copy(update={"visibility": level, "groups": groups})
+
+
+def _names_more(
+    dataset: ManifestDataset,
+    visibility: str,
+    granted: set[uuid.UUID],
+    left_off: set[uuid.UUID],
+) -> bool:
+    """Whether ``dataset`` names a level or a group, other than those
+    ``left_off``, that a dataset at ``visibility`` with the groups ``granted``
+    lacks. A private dataset lacks every group."""
+    named = set(dataset.groups or ()) - left_off
+    if visibility != "private":
+        named -= granted
+    rank = VISIBILITY_ORDER.index
+    return bool(named) or rank(dataset.visibility or visibility) > rank(visibility)
+
+
+def _narrower_kept_message(
+    dataset: ManifestDataset, changed: bool | None
+) -> ManifestMessage:
+    """Warning A053 for a repeated entry that names wider sharing than its
+    dataset has, whose data ``changed`` in GeoLens, None when that can't be
+    told: the audience it names was chosen for the data it published."""
+    cause = (
+        f"The data in {dataset.title!r} was changed in GeoLens since the last publish"
+        if changed
+        else f"GeoLens can't tell whether the data in {dataset.title!r} was "
+        "changed since the last publish"
+    )
+    return ManifestMessage(
+        code=EDITED_SINCE_PUBLISH,
+        severity="warning",
+        message=(
+            f"{cause}, so the narrower sharing it has in GeoLens was kept. This "
+            "publish gives nobody new access to it."
+        ),
+        fix=(
+            "To share it with more people, change its sharing in GeoLens, or "
+            "publish changed data."
+        ),
+    )
+
+
+def _kept_warnings(
+    dataset: ManifestDataset, refused: ManifestEntryRefused
+) -> list[ManifestMessage]:
+    """What refused a repeated entry's sharing, as the warnings its skip
+    carries."""
+    cause = refused.__cause__
+    if isinstance(cause, PublicationRefused):
+        return [
+            public_refused_message(
+                dataset,
+                "warning",
+                publish_key=cause.reason == "key",
+                outcome="keeps the sharing it has",
+            )
+        ]
+    return [m.model_copy(update={"severity": "warning"}) for m in refused.messages]
+
+
+async def _plan_restore(
+    db: AsyncSession,
+    user: Identity,
+    entry: ManifestDataset,
+    fields: ManifestEntryFields,
+    existing: Any,
+    job_metadata: Callable[[ManifestDataset], dict],
+) -> dict:
+    """Decide in ``fields`` the sharing ``entry`` puts back, and return what
+    its job stores. Raises what refuses it; writes nothing."""
+    await decide_publication(db, fields, entry, existing)
+    fields.messages[:] = [m for m in fields.messages if m.code != STATUS_KEPT]
+    await resolve_entry_groups(db, entry, user, fields, existing)
+    metadata = {
+        key: value for key, value in job_metadata(entry).items() if key in _RESTORE_KEYS
+    }
+    await check_job_capabilities(db, user, metadata)
+    await refuse_a_share_its_job_refuses(db, user, entry, fields, existing, metadata)
+    return metadata
+
+
+async def restore_sharing(
+    db: AsyncSession,
+    request: ManifestApplyRequest,
+    user: Identity,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields,
+    prepared: ManifestPreparedSource,
+    completed_job: IngestJob,
+    existing: Any,
+    *,
+    job_metadata: Callable[[ManifestDataset], dict],
+    lock_rows: Callable[[], Awaitable[None]],
+) -> ManifestApplyEntryResult | None:
+    """Publish the sharing an entry names when it repeats ``completed_job``,
+    the last publish of its key, and the dataset is shared otherwise now.
+    None, with nothing written but a collection the entry names, when the
+    dataset is shared as the entry names or as near to it as this may bring
+    it; ``fields`` then holds the warnings that say why. A refused sharing is
+    one of those: failing the entry would also refuse the manifest's maps, and
+    the map that needs the access may be the one about to give it up.
+
+    Takes what ``update_sharing`` takes and publishes by the same checks. It
+    never asks for an import (``needs_import``): the entry chose no new
+    sharing, and importing would overwrite changes made in GeoLens, which a
+    repeated entry leaves alone. Data that isn't known to be what the job
+    left can hold more than the entry shares, so it then only takes access
+    away, and warning A053 says what it kept back. An apply compares and
+    decides holding the catalog rows, which every writer of the dataset's
+    sharing or data version takes. Commits only what it publishes, or a dry
+    run.
+    """
+    # A collection the entry creates is written before the rows are taken, as
+    # ``update_sharing`` does.
+    await resolve_entry_collection(db, dataset, user, fields, dry_run=request.dry_run)
+    if dataset.visibility is None and dataset.groups is None:
+        return None
+    if not request.dry_run:
+        await lock_rows()
+    record = existing.record
+    await db.refresh(record, attribute_names=["visibility", "record_status"])
+    visibility = record.visibility
+    granted = await granted_now(db, existing.id)
+    if _shared_as_named(dataset, visibility, granted):
+        return None
+
+    entry = dataset
+    changed = await changed_since_publish(db, completed_job, existing)
+    if changed is not False:
+        entry = _narrowed(dataset, visibility, granted)
+        left_off = await note_groups_left_off(db, dataset, user, fields, existing)
+        if _names_more(dataset, visibility, granted, left_off):
+            fields.messages.append(_narrower_kept_message(dataset, changed))
+    # A level the dataset has already needs no permission to keep. The status
+    # may have been changed in GeoLens too, and stays.
+    entry = entry.model_copy(
+        update={
+            "publication": None,
+            "visibility": None if entry.visibility == visibility else entry.visibility,
+        }
+    )
+    noted = list(fields.messages)
+    try:
+        metadata = await _plan_restore(db, user, entry, fields, existing, job_metadata)
+    except ManifestEntryRefused as refused:
+        # Drops what the plan decided and warned of: none of it happens.
+        fields.messages[:] = noted + _kept_warnings(dataset, refused)
+        return None
+    left = fields.settled or fields
+    if (
+        level_with_groups(
+            left.visibility or visibility, left.group_names, left.role_granted
+        )
+        == visibility
+        and (granted if left.groups is None else set(left.groups)) == granted
+    ):
+        return None
+
+    if request.dry_run:
+        note_more_visible(entry, fields, existing)
+        result = ManifestApplyEntryResult(
+            dataset_key=dataset.key,
+            action="update",
+            dataset_id=existing.id,
+            message=(
+                SHARING_WOULD_BE_RESTORED
+                if changed is False
+                else SHARING_WOULD_BE_NARROWED
+            ),
+        )
+        await db.commit()
+        return result
+    await _refuse_while_a_run_is_active(db, existing)
+    return await _publish_sharing(
+        db,
+        user,
+        dataset,
+        fields,
+        prepared,
+        existing,
+        metadata,
+        SHARING_RESTORED if changed is False else SHARING_NARROWED,
+        repeats=True,
+    )
+
+
+async def _publish_sharing(
+    db: AsyncSession,
+    user: Identity,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields,
+    prepared: ManifestPreparedSource,
+    existing: Any,
+    metadata: dict,
+    message: str,
+    *,
+    repeats: bool = False,
+) -> ManifestApplyEntryResult:
+    """Publish what ``metadata`` stores onto ``existing``, holding its catalog
+    rows, with the job that records it. ``repeats`` says the entry repeats
+    its key's last publish. Commits."""
+    record = existing.record
+    await db.refresh(record, attribute_names=["visibility", "record_status"])
+    before = (record.visibility, record.record_status)
+    granted = await granted_now(db, existing.id)
+    # For a changed entry this is the record of its publish, which the next
+    # apply of the key compares against, as it does a replacement's.
     job = ledger.create(
         db,
         created_by=user.id,
@@ -186,7 +515,7 @@ async def update_sharing(
         dataset_id=existing.id,
         source_filename=prepared.source_filename,
         source_layer=prepared.source_layer,
-        user_metadata=metadata,
+        user_metadata={**metadata, SHARING_ONLY_METADATA_KEY: True},
     )
     await db.flush()
     # The checks a replacement's worker makes under the same rows, and its
@@ -201,9 +530,18 @@ async def update_sharing(
         db, existing, job_id=str(job.id), user_id=str(user.id), user_metadata=metadata
     )
     note_raced_warnings(fields, dataset, job)
-    details: dict[str, object] = {"visibility": existing.record.visibility}
+    left_with = await granted_now(db, existing.id)
+    fields.messages += more_visible_messages(
+        dataset,
+        before,
+        (record.visibility, record.record_status),
+        added_groups=bool(left_with - granted),
+        group_names=(fields.settled or fields).group_names,
+        published=True,
+    )
+    details: dict[str, object] = {"visibility": record.visibility}
     if fields.groups is not None:
-        details["group_ids"] = sorted(map(str, await granted_now(db, existing.id)))
+        details["group_ids"] = sorted(map(str, left_with))
     await audit_emit(
         db,
         AuditEvent(
@@ -214,9 +552,17 @@ async def update_sharing(
             details=details,
         ),
     )
+    if repeats:
+        # The key's last publish stays the one the next apply compares
+        # against: it says which data version was published, and a run held
+        # for review since then must stay newer than it.
+        job.user_metadata = {
+            key: value
+            for key, value in (job.user_metadata or {}).items()
+            if key != _MANIFEST_KEY
+        }
     await db.flush()
     await ledger.complete(db, job.id, job.attempt_id, mirror=job)
-    message = SHARING_CHANGED
     if prepared.kind == "upload" and prepared.upload is not None:
         message += " Cancel the unused upload."
     result = ManifestApplyEntryResult(
@@ -230,7 +576,4 @@ async def update_sharing(
     result.mark_settled()
     await db.commit()
     await invalidate_catalog_cache()
-    # The publish wrote the entry's title and summary, which the embedding is
-    # built from; its task skips text that did not change.
-    await defer_embedding(existing)
     return result
