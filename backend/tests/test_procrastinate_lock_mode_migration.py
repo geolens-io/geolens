@@ -95,9 +95,12 @@ async def test_a_prepared_fetch_neither_waits_for_nor_fails_on_the_new_column(
         assert _fetch(worker, queue) == second
 
 
-@pytest.mark.parametrize("index_usable", [None, False, True])
+@pytest.mark.parametrize(
+    ("index_usable", "index_statements"),
+    [(None, ["CREATE"]), (False, ["DROP", "CREATE"]), (True, [])],
+)
 def test_the_interim_fetch_is_installed_before_the_index_and_the_column(
-    monkeypatch, index_usable
+    monkeypatch, index_usable, index_statements
 ):
     executed: list[str] = []
 
@@ -129,3 +132,10 @@ def test_the_interim_fetch_is_installed_before_the_index_and_the_column(
         < position("ADD COLUMN lock_mode")
         < position(migration._FETCH_JOB_WITH_LOCK_MODE)
     )
+
+    statements = [
+        sql.split()[0]
+        for sql in executed
+        if "procrastinate_jobs_todo_doing_lock_idx_v1" in sql
+    ]
+    assert statements == index_statements
