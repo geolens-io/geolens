@@ -668,7 +668,7 @@ restart and what to do when an upgrade fails partway.
   the keyboard.
 - When the builder's side panels squeeze the map, the legend narrows, then
   folds to its button, so it no longer covers the panel beside it. It is hidden
-  on a map too narrow for the button.
+  while the map is less than about 100 px wide.
 - The sign-in page has one top-level heading, and headings on the Import page
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in

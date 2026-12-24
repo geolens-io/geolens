@@ -275,9 +275,15 @@ describe('PluginHost in a map of limited height', () => {
     expect(anchor().style.visibility).toBe('');
   });
 
-  it('draws nothing on a map narrower than the toggle', () => {
-    renderAtWidth(16);
+  it.each([16, 68])('draws nothing on a %i px map, too narrow for an open panel', (width) => {
+    renderAtWidth(width);
     expect(anchor().style.visibility).toBe('hidden');
+  });
+
+  it('lets an opened panel\'s title shrink, so its fold button keeps its width', async () => {
+    renderAtWidth(116);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'plugins.bottom' }));
+    expect(screen.getByText('plugins.bottom')).toHaveClass('min-w-0', 'truncate');
   });
 
   it('shrinks the panel to the room between the toolbar and the attribution', () => {

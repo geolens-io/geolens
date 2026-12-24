@@ -75,6 +75,8 @@ const ANCHOR_SIDE_PX = 16;
 const ANCHOR_FAR_PX = 8;
 // A narrower panel clips its legend labels, so it folds to its toggle instead.
 const MIN_PANEL_WIDTH_PX = 160;
+// Below this an opened panel has no room for its fold and close buttons.
+const MIN_OPEN_WIDTH_PX = 80;
 const ANCHORS = Object.keys(ANCHOR_POSITIONS) as PluginAnchor[];
 
 // Bottom anchors rise with an expanded attribution so its credits stay readable.
@@ -104,8 +106,8 @@ function bottomLayout(
   if (!corner) return { bottom, maxHeight: undefined, maxWidth: undefined, compact: false, hidden: false };
   // A panel wider than a squeezed map would cover the builder panel beside it.
   const maxWidth = corner.mapWidth > 0 ? Math.max(0, corner.mapWidth - side - ANCHOR_FAR_PX) : undefined;
-  // Not even the toggle fits, so nothing is drawn; the plugin stays mounted.
-  const hidden = maxWidth !== undefined && maxWidth < FOLDED_TOGGLE_PX;
+  // Nothing is drawn where a toggle could only open an unusable panel; the plugin stays mounted.
+  const hidden = maxWidth !== undefined && maxWidth < MIN_OPEN_WIDTH_PX;
   // Only the left anchor shares its x range with the left controls.
   const top = anchor === 'bottom-left' ? Math.max(TOP_BAND_PX, leftBottom + TOP_GAP_PX) : TOP_BAND_PX;
   const room = corner.mapHeight - bottom - top;

@@ -127,12 +127,12 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
               }
             >
               <Icon className={folded ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 shrink-0 text-muted-foreground'} />
-              {!folded && <span className="text-xs font-medium flex-1">{label}</span>}
+              {!folded && <span className="min-w-0 flex-1 truncate text-xs font-medium">{label}</span>}
             </button>
           ) : (
             <>
               <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="text-xs font-medium flex-1">{label}</span>
+              <span className="min-w-0 flex-1 truncate text-xs font-medium">{label}</span>
             </>
           )}
           {!folded && (
