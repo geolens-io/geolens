@@ -1289,7 +1289,7 @@
       "export": "Exporter",
       "import": "Importer"
     },
-    "exportHint": "Télécharger `{{filename}}` avec les sources, couches, filtres, étiquettes, sprites, glyphes et métadonnées de viewport.",
+    "exportHint": "Télécharger {{filename}} avec les sources, couches, filtres, étiquettes, sprites, glyphes et métadonnées de viewport.",
     "exportButton": "Exporter JSON",
     "importButton": "Importer JSON",
     "importHint": "L'importation crée une nouvelle carte — votre carte actuelle ne sera pas modifiée.",

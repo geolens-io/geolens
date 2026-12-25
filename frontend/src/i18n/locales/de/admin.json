@@ -87,21 +87,21 @@
     },
     "rejectDialog": {
       "title": "Benutzer ablehnen",
-      "description": "Möchten Sie die Registrierung von \"{{username}}\" wirklich ablehnen? Der Zugang zum System wird verweigert.",
+      "description": "Möchten Sie die Registrierung von „{{username}}“ wirklich ablehnen? Der Zugang zum System wird verweigert.",
       "error": "Benutzer konnte nicht abgelehnt werden",
       "rejecting": "Wird abgelehnt...",
       "reject": "Ablehnen"
     },
     "deactivateDialog": {
       "title": "Benutzer deaktivieren",
-      "description": "Möchten Sie \"{{username}}\" wirklich deaktivieren? Die Anmeldung wird nicht mehr möglich sein.",
+      "description": "Möchten Sie „{{username}}“ wirklich deaktivieren? Die Anmeldung wird nicht mehr möglich sein.",
       "error": "Benutzer konnte nicht deaktiviert werden",
       "deactivating": "Wird deaktiviert...",
       "deactivate": "Deaktivieren"
     },
     "resetPasswordDialog": {
       "title": "Passwort zurücksetzen",
-      "description": "Legen Sie ein neues Passwort für \"{{username}}\" fest und teilen Sie es der Person mit.",
+      "description": "Legen Sie ein neues Passwort für „{{username}}“ fest und teilen Sie es der Person mit.",
       "passwordLabel": "Neues Passwort",
       "passwordPlaceholder": "Mindestens 12 Zeichen",
       "hint": "Das alte Passwort funktioniert nicht mehr, ebenso wenig die bestehenden Sitzungen und API-Schlüssel des Kontos.",
@@ -173,7 +173,7 @@
   },
   "userDelete": {
     "title": "Benutzer löschen",
-    "description": "Möchten Sie den Benutzer \"{{username}}\" wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden. Vorhandene Datensätze bleiben erhalten, zeigen aber \"Gelöschter Benutzer\" als Ersteller an.",
+    "description": "Möchten Sie den Benutzer „{{username}}“ wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden. Vorhandene Datensätze bleiben erhalten, zeigen aber „Gelöschter Benutzer“ als Ersteller an.",
     "deleting": "Wird gelöscht...",
     "error": "Benutzer konnte nicht gelöscht werden",
     "confirmPrompt": "Geben Sie {{username}} ein, um das Löschen zu bestätigen"
@@ -527,7 +527,7 @@
     "revokeSuccess": "Freigabe-Token widerrufen",
     "revokeFailed": "Token konnte nicht widerrufen werden",
     "revokeDialogTitle": "Freigabelink widerrufen",
-    "revokeDialogDescription": "Möchten Sie den Freigabelink für \"{{map}}\" wirklich widerrufen? Alle Personen mit diesem Link verlieren den Zugang.",
+    "revokeDialogDescription": "Möchten Sie den Freigabelink für „{{map}}“ wirklich widerrufen? Alle Personen mit diesem Link verlieren den Zugang.",
     "revokeDialogCancel": "Abbrechen",
     "revokeDialogConfirm": "Widerrufen"
   },
@@ -677,7 +677,7 @@
       "branding": {
         "title": "Markenzeichen",
         "description": "Steuern Sie die Sichtbarkeit des GeoLens-Brandings in der Anwendung",
-        "showBadge": "\"Powered by GeoLens\"-Fußzeilenhinweis anzeigen"
+        "showBadge": "„Powered by GeoLens“-Fußzeilenhinweis anzeigen"
       }
     },
     "network": {
@@ -921,7 +921,7 @@
     "addProvider": "SAML-Provider hinzufügen",
     "loading": "SAML-Provider werden geladen...",
     "loadFailed": "SAML-Provider konnten nicht geladen werden",
-    "emptyState": "Keine SAML-Provider konfiguriert. Klicken Sie auf \"SAML-Provider hinzufügen\", um Ihren IdP zu registrieren.",
+    "emptyState": "Keine SAML-Provider konfiguriert. Klicken Sie auf „SAML-Provider hinzufügen“, um Ihren IdP zu registrieren.",
     "provider": "Provider",
     "idpEntityId": "IdP Entity ID",
     "status": "Status",
@@ -957,7 +957,7 @@
     "groupRoleMappingHint": "Ordnet IdP-Gruppennamen GeoLens-Rollen zu. JSON-Objektformat.",
     "enabledToggle": "Aktiviert",
     "deleteTitle": "SAML-Provider löschen",
-    "deleteDescription": "Möchten Sie \"{{name}}\" wirklich löschen? Benutzer, die sich über diesen IdP angemeldet haben, können sich nicht mehr authentifizieren.",
+    "deleteDescription": "Möchten Sie „{{name}}“ wirklich löschen? Benutzer, die sich über diesen IdP angemeldet haben, können sich nicht mehr authentifizieren.",
     "created": "SAML-Provider erstellt",
     "createFailed": "SAML-Provider konnte nicht erstellt werden",
     "updated": "SAML-Provider aktualisiert",

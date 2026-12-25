@@ -87,21 +87,21 @@
     },
     "rejectDialog": {
       "title": "Rejeter l'utilisateur",
-      "description": "Êtes-vous sûr de vouloir rejeter l'inscription de \"{{username}}\" ? Cela lui refusera l'accès au système.",
+      "description": "Êtes-vous sûr de vouloir rejeter l'inscription de « {{username}} » ? Cela lui refusera l'accès au système.",
       "error": "Échec du rejet de l'utilisateur",
       "rejecting": "Rejet...",
       "reject": "Rejeter"
     },
     "deactivateDialog": {
       "title": "Désactiver l'utilisateur",
-      "description": "Êtes-vous sûr de vouloir désactiver \"{{username}}\" ? Cette personne ne pourra plus se connecter.",
+      "description": "Êtes-vous sûr de vouloir désactiver « {{username}} » ? Cette personne ne pourra plus se connecter.",
       "error": "Échec de la désactivation de l'utilisateur",
       "deactivating": "Désactivation...",
       "deactivate": "Désactiver"
     },
     "resetPasswordDialog": {
       "title": "Réinitialiser le mot de passe",
-      "description": "Définissez un nouveau mot de passe pour \"{{username}}\" et communiquez-le à cette personne.",
+      "description": "Définissez un nouveau mot de passe pour « {{username}} » et communiquez-le à cette personne.",
       "passwordLabel": "Nouveau mot de passe",
       "passwordPlaceholder": "Minimum 12 caractères",
       "hint": "L'ancien mot de passe cesse de fonctionner, tout comme les sessions et les clés d'API du compte.",
@@ -173,7 +173,7 @@
   },
   "userDelete": {
     "title": "Supprimer l'utilisateur",
-    "description": "Êtes-vous sûr de vouloir supprimer l'utilisateur \"{{username}}\" ? Cette action est irréversible. Ses jeux de données seront conservés mais afficheront \"Utilisateur supprimé\" comme créateur.",
+    "description": "Êtes-vous sûr de vouloir supprimer l'utilisateur « {{username}} » ? Cette action est irréversible. Ses jeux de données seront conservés mais afficheront « Utilisateur supprimé » comme créateur.",
     "deleting": "Suppression...",
     "error": "Échec de la suppression de l'utilisateur",
     "confirmPrompt": "Saisissez {{username}} pour confirmer la suppression"
@@ -527,7 +527,7 @@
     "revokeSuccess": "Jeton de partage révoqué",
     "revokeFailed": "Échec de la révocation du jeton",
     "revokeDialogTitle": "Révoquer le lien de partage",
-    "revokeDialogDescription": "Êtes-vous sûr de vouloir révoquer le lien de partage de \"{{map}}\" ? Toute personne disposant de ce lien perdra l'accès.",
+    "revokeDialogDescription": "Êtes-vous sûr de vouloir révoquer le lien de partage de « {{map}} » ? Toute personne disposant de ce lien perdra l'accès.",
     "revokeDialogCancel": "Annuler",
     "revokeDialogConfirm": "Révoquer"
   },
@@ -677,7 +677,7 @@
       "branding": {
         "title": "Image de marque",
         "description": "Contrôlez la visibilité de la marque GeoLens dans l'application",
-        "showBadge": "Afficher le libellé de pied de page \"Powered by GeoLens\""
+        "showBadge": "Afficher le libellé de pied de page « Powered by GeoLens »"
       }
     },
     "network": {
@@ -921,7 +921,7 @@
     "addProvider": "Ajouter un fournisseur SAML",
     "loading": "Chargement des fournisseurs SAML...",
     "loadFailed": "Échec du chargement des fournisseurs SAML",
-    "emptyState": "Aucun fournisseur SAML configuré. Cliquez sur \"Ajouter un fournisseur SAML\" pour enregistrer votre IdP.",
+    "emptyState": "Aucun fournisseur SAML configuré. Cliquez sur « Ajouter un fournisseur SAML » pour enregistrer votre IdP.",
     "provider": "Fournisseur",
     "idpEntityId": "Entity ID de l'IdP",
     "status": "Statut",
@@ -957,7 +957,7 @@
     "groupRoleMappingHint": "Associe les noms de groupes IdP aux rôles GeoLens. Format objet JSON.",
     "enabledToggle": "Activé",
     "deleteTitle": "Supprimer le fournisseur SAML",
-    "deleteDescription": "Voulez-vous vraiment supprimer \"{{name}}\" ? Les utilisateurs qui se sont connectés via cet IdP ne pourront plus s'authentifier.",
+    "deleteDescription": "Voulez-vous vraiment supprimer « {{name}} » ? Les utilisateurs qui se sont connectés via cet IdP ne pourront plus s'authentifier.",
     "created": "Fournisseur SAML créé",
     "createFailed": "Échec de la création du fournisseur SAML",
     "updated": "Fournisseur SAML mis à jour",

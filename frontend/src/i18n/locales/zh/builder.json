@@ -1296,7 +1296,7 @@
       "export": "导出",
       "import": "导入"
     },
-    "exportHint": "下载包含数据源、图层、筛选器、标注、sprites、glyphs 和视口元数据的 `{{filename}}`。",
+    "exportHint": "下载包含数据源、图层、筛选器、标注、sprites、glyphs 和视口元数据的 {{filename}}。",
     "exportButton": "导出 JSON",
     "importButton": "导入 JSON",
     "importHint": "导入会创建一个新地图——您当前的地图不会被更改。",

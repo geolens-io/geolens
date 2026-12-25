@@ -1289,7 +1289,7 @@
       "export": "Exportieren",
       "import": "Importieren"
     },
-    "exportHint": "`{{filename}}` mit Quellen, Layern, Filtern, Beschriftungen, Sprites, Glyphen und Viewport-Metadaten herunterladen.",
+    "exportHint": "{{filename}} mit Quellen, Layern, Filtern, Beschriftungen, Sprites, Glyphen und Viewport-Metadaten herunterladen.",
     "exportButton": "JSON exportieren",
     "importButton": "JSON importieren",
     "importHint": "Beim Importieren wird eine neue Karte erstellt – Ihre aktuelle Karte bleibt unverändert.",
