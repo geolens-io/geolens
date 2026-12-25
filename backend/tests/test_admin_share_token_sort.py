@@ -11,10 +11,13 @@ Requirements:
 """
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 
+from app.modules.embed_tokens.models import EmbedToken
 from tests.factories import create_map_via_api
 
 PASSWORD = "TestPass1234!"  # Meets 12-char + 3-class policy
@@ -444,3 +447,33 @@ async def test_lists_a_private_map_that_an_embed_token_opens(
     assert listed["total"] == 1
     assert listed["tokens"][0]["embed_token_count"] == 1
     assert listed["tokens"][0]["token"] is None
+
+
+@pytest.mark.anyio
+async def test_an_expired_embed_token_neither_lists_nor_counts(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """An expired token opens nothing: its private map isn't listed, and a public map counts 0."""
+    token = f"mexp{uuid.uuid4().hex[:10]}"
+    private = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    public_id = await _publish(client, admin_auth_header, f"{token} b")
+    for map_id in (private["id"], public_id):
+        created = await client.post(
+            f"/maps/{map_id}/embed-tokens/",
+            json={"name": "site"},
+            headers=admin_auth_header,
+        )
+        assert created.status_code == 201, created.text
+    assert (await _list(client, admin_auth_header, search=token))["total"] == 2
+
+    await test_db_session.execute(
+        update(EmbedToken)
+        .where(EmbedToken.map_id.in_([uuid.UUID(private["id"]), uuid.UUID(public_id)]))
+        .values(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+    )
+    await test_db_session.commit()
+
+    listed = await _list(client, admin_auth_header, search=token)
+    assert _names(listed) == [f"{token} b"]
+    assert listed["total"] == 1
+    assert listed["tokens"][0]["embed_token_count"] == 0

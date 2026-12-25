@@ -48,12 +48,13 @@ async def get_active_allowed_origins(
 
 
 def active_embed_count_subquery() -> Subquery:
-    """Per-map count of ACTIVE embed tokens, as a joinable subquery.
+    """Per-map count of the embed tokens that still open a map, neither revoked
+    nor expired, as a joinable subquery.
 
     Columns: ``map_id`` and ``embed_count``. A subquery rather than a scalar
     helper because the caller (the admin share-token listing) needs the count
     for a whole page of maps in one statement, in both the SELECT list and the
-    ORDER BY. A map with no active token has no row here, so the caller
+    ORDER BY. A map with no such token has no row here, so the caller
     coalesces the outer-joined value to 0.
     """
     return (
@@ -61,7 +62,7 @@ def active_embed_count_subquery() -> Subquery:
             EmbedToken.map_id,
             func.count().label("embed_count"),
         )
-        .where(EmbedToken.is_active.is_(True))
+        .where(EmbedToken.is_active.is_(True), EmbedToken.expires_at > func.now())
         .group_by(EmbedToken.map_id)
         .subquery()
     )
