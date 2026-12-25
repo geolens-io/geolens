@@ -85,7 +85,6 @@ vi.mock('@/components/builder/SettingsEditorScene', () => ({
 
 vi.mock('@/components/map-plugins', () => ({
   PluginHost: () => null,
-  PluginSidebar: () => null,
   getPlugins: () => [],
   getEnabledPluginDefinitions: () => [],
   getDefaultPluginIds: () => [],

@@ -73,7 +73,6 @@ vi.mock('@/components/ui/switch', () => ({
 
 vi.mock('@/components/map-plugins', () => ({
   PluginHost: () => null,
-  PluginSidebar: () => null,
   getPlugins: () => [],
   // SettingsEditorScene now renders the admin-filtered list via
   // getEnabledPluginDefinitions; mirror the single built-in this suite asserts.
@@ -83,7 +82,7 @@ vi.mock('@/components/map-plugins', () => ({
   getDefaultPluginIds: () => [],
   resolveAvailablePluginIds: () => [],
   samePluginIds: () => true,
-  usePartitionedPlugins: () => ({ byAnchor: {}, sidebar: [] }),
+  usePartitionedPlugins: () => ({ byAnchor: {} }),
 }));
 
 vi.mock('@/hooks/use-maps', () => ({

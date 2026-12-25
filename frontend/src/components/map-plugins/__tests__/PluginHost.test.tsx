@@ -6,7 +6,7 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import { LayoutGrid } from 'lucide-react';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import { registerPlugin, getPlugins } from '../registry';
-import { PluginHost, PluginSidebar, usePartitionedPlugins } from '../PluginHost';
+import { PluginHost, usePartitionedPlugins } from '../PluginHost';
 import type { PluginContext } from '../types';
 
 // Mock useEnabledPlugins — controls admin filtering
@@ -26,7 +26,6 @@ const initialState = usePluginStore.getState();
 const PLUGIN_A_ID = '_test-host-a';
 const PLUGIN_B_ID = '_test-host-b';
 const PLUGIN_CRASH_ID = '_test-host-crash';
-const PLUGIN_SIDEBAR_ID = '_test-host-sidebar';
 const PLUGIN_BOTTOM_ID = '_test-host-bottom';
 
 function PluginA({ ctx }: { ctx: PluginContext }) {
@@ -52,17 +51,12 @@ function BottomPlugin() {
   );
 }
 
-function SidebarPlugin() {
-  return <div data-testid="plugin-sidebar">Sidebar plugin</div>;
-}
-
 // Register once — registry is module-level
 if (!getPlugins().find((w) => w.id === PLUGIN_A_ID)) {
   registerPlugin({ id: PLUGIN_A_ID, labelKey: 'plugins.a', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'top-left' }, component: PluginA });
   registerPlugin({ id: PLUGIN_B_ID, labelKey: 'plugins.b', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'top-right' }, component: PluginB });
   registerPlugin({ id: PLUGIN_CRASH_ID, labelKey: 'plugins.crash', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'bottom-left' }, component: CrashingPlugin });
   registerPlugin({ id: PLUGIN_BOTTOM_ID, labelKey: 'plugins.bottom', icon: LayoutGrid, placement: { mode: 'floating', anchor: 'bottom-left' }, component: BottomPlugin });
-  registerPlugin({ id: PLUGIN_SIDEBAR_ID, labelKey: 'plugins.sidebar', icon: LayoutGrid, placement: { mode: 'sidebar' }, component: SidebarPlugin });
 }
 
 const testCtx: PluginContext = {
@@ -75,11 +69,6 @@ const testCtx: PluginContext = {
 function TestPluginHost({ ctx }: { ctx: PluginContext }) {
   const { byAnchor } = usePartitionedPlugins();
   return <PluginHost byAnchor={byAnchor} ctx={ctx} />;
-}
-
-function TestPluginSidebar({ ctx }: { ctx: PluginContext }) {
-  const { sidebar } = usePartitionedPlugins();
-  return <PluginSidebar plugins={sidebar} ctx={ctx} />;
 }
 
 describe('PluginHost', () => {
@@ -139,12 +128,6 @@ describe('PluginHost', () => {
     usePluginStore.getState().open(PLUGIN_A_ID);
     render(<TestPluginHost ctx={testCtx} />);
     expect(screen.queryByTestId('plugin-a')).toBeNull();
-  });
-
-  it('partitions sidebar plugins for sidebar rendering', () => {
-    usePluginStore.getState().open(PLUGIN_SIDEBAR_ID);
-    render(<TestPluginSidebar ctx={testCtx} />);
-    expect(screen.getByTestId('plugin-sidebar')).toBeInTheDocument();
   });
 
   // --- Error boundary ---
