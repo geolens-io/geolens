@@ -76,9 +76,9 @@ class FeatureCollectionStream(StreamingResponse):
 
     The body holds a pooled connection while the client reads, so it ends
     after *deadline_seconds* (0 means none), which covers the whole page, not
-    one batch query. A failed or cut-off body never sends its final message, so a gzip
-    response stays unterminated; the iterator is closed here rather than left
-    to the garbage collector after the request's session is gone.
+    one batch query. A failed or cut-off body never sends its final message, so
+    a gzip response stays unterminated; the iterator is closed here rather than
+    left to the garbage collector after the request's session is gone.
     """
 
     media_type = "application/geo+json"
