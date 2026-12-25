@@ -13586,7 +13586,7 @@ export interface components {
             max_zoom?: number | null;
             /**
              * Style Config
-             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, is warning A062, or info in a dry run that can't read the raster yet. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
              */
             style_config?: {
                 [key: string]: unknown;
