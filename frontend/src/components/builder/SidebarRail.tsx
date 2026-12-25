@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Layers, LayoutGrid, Plus, Settings, Table2 } from 'lucide-react';
+import { LayoutGrid, ListTree, Plus, Settings, Table2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ColorizedGeometryIcon, extractStyleHints, getLayerColors, isDiscreteColorStyle } from '@/components/map/layer-icons';
 import { legendFacts } from '@/components/map/legend-facts';
@@ -99,7 +99,7 @@ export const SidebarRail = memo(function SidebarRail({
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={onOpenLayers}
           >
-            <Layers className="h-[26px] w-[26px]" aria-hidden="true" />
+            <ListTree className="h-[26px] w-[26px]" aria-hidden="true" />
           </button>
         </TooltipTrigger>
         <TooltipContent side="right" sideOffset={8} className="text-xs">
