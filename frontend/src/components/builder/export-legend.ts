@@ -35,7 +35,7 @@ export function exportClassRows(classes: LegendClasses[], t: Translator): Export
       return {
         kind: 'class',
         text: target !== 'color' && stops
-          ? formatBreakValue(stops[i])
+          ? formatBreakValue(stops[i], stops)
           : item.label ?? (item.other ? t('common:viewer.legend.other') : breakLabel(i, breaks)),
         target,
         color: item.color || MAP_COLORS.icon.fallback,

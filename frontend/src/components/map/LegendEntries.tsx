@@ -251,7 +251,7 @@ function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: C
 
 /** A size item's label: the value a continuous size draws it at, else its class range. */
 function sizeLabel(i: number, breaks: number[], stops?: number[]): string {
-  return stops ? formatBreakValue(stops[i]) : breakLabel(i, breaks);
+  return stops ? formatBreakValue(stops[i], stops) : breakLabel(i, breaks);
 }
 
 /** Radius classes as circles of each class's size. */

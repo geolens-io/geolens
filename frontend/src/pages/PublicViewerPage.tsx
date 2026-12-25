@@ -67,7 +67,7 @@ function PublicViewer() {
 
   const [drawnLayers, setDrawnLayers] = useState<ReadonlyMap<string, DrawnLayer>>();
 
-  // An embed keeps colour and icon classes readable without a host opt-in: it opens
+  // An embed keeps colour classes readable without a host opt-in: it opens
   // the legend by default when a shown layer is styled by class. It waits for
   // what the map drew, since a failed cluster fetch falls back to plain points.
   const layers = data?.layers;
@@ -77,7 +77,7 @@ function PublicViewer() {
       if (!layer.visible || layer.show_in_legend === false) return false;
       const facts = legendFacts(layer, drawnLayers.get(key));
       const classes = [...(facts?.classes ?? []), ...(facts?.cluster?.steps ? [facts.cluster.steps.classes] : [])];
-      return classes.some((c) => c.target === 'color' || c.target === 'icon');
+      return classes.some((c) => c.target === 'color');
     });
   }, [isEmbed, layers, drawnLayers]);
   const effectiveShowLegend = legendParam !== null ? legendParam === 'true' : !isEmbed || embedNeedsLegend;
