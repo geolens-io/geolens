@@ -804,6 +804,25 @@ describe('inline cell editor', () => {
       expect(cell(250)).toHaveFocus();
     });
 
+    it.each([
+      ['scrolls to it', 0],
+      ['stays where the user scrolled to', 7],
+    ])('%s when the row moves out of view before the save ends', async (_name, scrolled) => {
+      onTestFinished(() => { rowRegion.fits = Infinity; });
+      rowRegion.fits = 2;
+      const { user, refetch, cell, table } = setup();
+      let save!: () => void;
+      apiFetch.mockReturnValueOnce(new Promise((resolve) => { save = () => resolve({}); }));
+      await user.click(cell(100));
+      await user.keyboard('250{Enter}');
+      if (scrolled) table.scrollTop = scrolled;
+      refetch([[2, 200], [3, 300], [1, 250]]);
+      await act(async () => save());
+      expect(table).toHaveFocus();
+      if (scrolled) expect(table.scrollTop).toBe(scrolled);
+      else expect(table.scrollTop).toBeGreaterThan(0);
+    });
+
     it('does not look for the row in another dataset', async () => {
       const { user, refetch, cell } = setup();
       await user.click(cell(100));

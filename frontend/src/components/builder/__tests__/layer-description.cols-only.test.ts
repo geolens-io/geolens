@@ -120,14 +120,18 @@ describe('layers that read a column by a computed name', () => {
 });
 
 describe('columns the rows endpoint cannot return', () => {
-  const colsFor = (columns: string[]) => {
+  const colsFor = (columns: string[], colsOnly = true) => {
     const layer = { ...SAVED_LAYERS.polygon, dataset_column_info: columns.map((name) => ({ name, type: 'text' })) };
-    const { tileColumns, layers } = describeLayers([toSyncInput(layer)], { ...RENDER_CONTEXTS.builder, colsOnly: true });
+    const { tileColumns, layers } = describeLayers([toSyncInput(layer)], { ...RENDER_CONTEXTS.builder, colsOnly });
     return tileColumns.get(layers[0].sourceId);
   };
 
   it('leave out a mixed-case or unusual name, which a popup can fetch', () => {
     expect(colsFor(['Zone', 'zone2', 'Straßen Name'])).toEqual([]);
+  });
+
+  it('include a mixed-case name in an embed whose popups fetch no rows', () => {
+    expect(colsFor(['Zone', 'zone2', 'Straßen Name'], false)).toEqual(['Zone']);
   });
 
   it('include an enum column, which the rows endpoint leaves out', () => {

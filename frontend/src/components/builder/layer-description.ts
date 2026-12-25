@@ -521,9 +521,11 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
     requirements.set(entry.sourceId, source);
     source.lineMetrics ||= needsLineMetrics(layer);
     for (const column of getDataDrivenColumnsForLayer(layer)) source.columns.add(column);
-    // Columns a popup cannot fetch from the rows endpoint, such as enums, stay in the tile.
+    // Columns a popup cannot fetch from the rows endpoint, such as enums, stay in the tile. Without
+    // colsOnly a popup fetches no row, and a name with capitals would be gone below zoom 10.
     for (const column of layer.dataset_column_info ?? []) {
-      if (TILE_COLUMN_NAME.test(column.name) && !isListableColumn(column.name, column.type)) source.heldColumns.add(column.name);
+      const fetchable = isListableColumn(column.name, column.type) && (ctx.colsOnly || !/[A-Z]/.test(column.name));
+      if (TILE_COLUMN_NAME.test(column.name) && !fetchable) source.heldColumns.add(column.name);
     }
     const sourceType = ctx.boundedGeoJson.has(layer.id) && drawsBoundedGeoJson(layer, entry) ? 'geojson' : 'vector';
     // An adapter can throw on a saved style it cannot read. That layer draws

@@ -384,8 +384,9 @@ export function AttributeTable({
   const editorRef = useRef<HTMLInputElement>(null);
   const caretRef = useRef<EditCaret>(null);
   const savingCellRef = useRef<EditingCell | null>(null);
-  // The cell last closed with a key, its button, and what was focused for it.
+  // The cell last closed with a key, where the rows were scrolled to, its button, and what was focused for it.
   const closedCell = useRef<EditingCell | null>(null);
+  const closedScrollTop = useRef<number | undefined>(undefined);
   const closedButton = useRef<HTMLButtonElement>(null);
   const refocused = useRef<HTMLElement | null>(null);
   // Per row, the versions this person's saves replaced and the last one returned,
@@ -850,7 +851,11 @@ export function AttributeTable({
                 setEditError(null);
                 setEditingCell(null);
               }}
-              onKeyClose={() => { closedCell.current = currentEdit; refocused.current = null; }}
+              onKeyClose={() => {
+                closedCell.current = currentEdit;
+                closedScrollTop.current = parentRef.current?.scrollTop;
+                refocused.current = null;
+              }}
               isSaving={isSaving}
               compact={isCompact}
             />
@@ -1027,7 +1032,7 @@ export function AttributeTable({
     const target = closedButton.current ?? region;
     if (from === target) return;
     // Follow a row that a refetch moved, not one the user scrolled away from.
-    if (target === region && from !== document.body) {
+    if (target === region && (from !== document.body || region.scrollTop === closedScrollTop.current)) {
       scrollToRow(rows.findIndex((row) => row.original.gid === cell.rowGid));
     }
     target.focus({ preventScroll: target === region || from === region });
