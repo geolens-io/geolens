@@ -316,6 +316,65 @@ describe('sharing in the story details dialog', () => {
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(calls).toEqual(['groups ', 'details {"visibility":"internal"}']);
+    expect(toast.success).toHaveBeenCalledWith('Details saved', { description: 'Groups saved.' });
+  });
+
+  it('names the last visibility when it changes twice during one save', async () => {
+    const { user } = openDialog({ ...STORY, visibility: 'internal' });
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    server = { ...server, visibility: 'private' };
+    vi.mocked(updateStory).mockImplementationOnce(
+      async () => ({ ...server, title: 'Hurricanes!', visibility: 'internal', document: null }) as unknown as StoryResponse,
+    );
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Internal.');
+  });
+
+  it('reports success when the visibility picked replaces one changed meanwhile', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await removeGroup(user, 'Surveyors');
+    await pickVisibility(user, 'Public');
+    server = { ...server, visibility: 'internal' };
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(server.visibility).toBe('public');
+    expect(toast.success).toHaveBeenCalledWith('Details saved', { description: 'Groups saved.' });
+  });
+
+  it('says the story is private when a group just added is taken off before the title is saved', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    vi.mocked(updateStory).mockImplementationOnce(
+      async () => ({ ...server, title: 'Hurricanes!', visibility: 'private', document: null }) as unknown as StoryResponse,
+    );
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(toast.success).toHaveBeenCalledWith('Details saved', {
+      description: 'Groups removed. Only you and admins can read this story.',
+    });
+  });
+
+  it('says a second group is not saved, also after an earlier try found another visibility', async () => {
+    const { user } = openDialog({ ...STORY, visibility: 'public' });
+    vi.mocked(updateStory).mockRejectedValueOnce(new ApiError('Nope', 500));
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    server = { ...server, visibility: 'private' };
+    await saveDetails(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nope');
+
+    vi.mocked(setStoryGroups).mockRejectedValueOnce(blockedBy([{ id: 'm1', name: 'Tracks', can_share: true }]));
+    await addGroup(user, 'Planners');
+    await saveDetails(user);
+    const question = await screen.findByRole('alertdialog');
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent("The group change isn't saved yet.");
   });
 
   it('widens the visibility before it adds a group, which then needs no map shared', async () => {

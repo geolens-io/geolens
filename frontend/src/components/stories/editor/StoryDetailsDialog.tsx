@@ -68,6 +68,8 @@ interface SaveFailure {
   stillShared?: GroupRef[];
   /** The visibility the server answered with, when someone else changed it. */
   changed?: string | null;
+  /** The author still has to answer for the maps, so the groups aren't saved. */
+  groupsWait?: boolean;
 }
 
 interface StoryDetailsDialogProps {
@@ -203,7 +205,8 @@ function StoryDetailsForm({
     let saved: SavedPart | null = null;
     let changed = sendsVisibility ? null : changedEarlier;
     let sharedMaps = 0;
-    let groupsNote: string | null = null;
+    // Each answer replaces the last, so the messages name what the story ended up as.
+    let answered = story.visibility;
     let hiddenDatasets: HiddenDatasets = [];
     setFailure(null);
     setChangedEarlier(null);
@@ -214,8 +217,9 @@ function StoryDetailsForm({
           const result = await updateStory(story.id, body);
           if (!same()) return;
           onSaved(result);
-          if (audienceDiffers(visibility, result.visibility)) changed = result.visibility;
-          else if (sendsVisibility) changed = null;
+          answered = result.visibility;
+          if (sendsVisibility) changed = null;
+          changed = changed || audienceDiffers(visibility, answered) ? answered : null;
           setVisibility(result.visibility);
           setPicked(false);
           // Someone else shared the story after this dialog read its groups.
@@ -239,17 +243,13 @@ function StoryDetailsForm({
           onGroupsSaved(result);
           // A visibility still to be saved stays picked.
           const visibilityWaits = sendsVisibility && !detailsFirst;
-          if (audienceDiffers(visibilityWaits ? story.visibility : visibility, result.visibility)) {
-            changed = result.visibility;
-          }
+          answered = result.visibility;
+          changed =
+            changed || audienceDiffers(visibilityWaits ? story.visibility : visibility, answered) ? answered : null;
           if (!visibilityWaits) setVisibility(result.visibility);
           setGroupMaps(null);
           hiddenDatasets = result.hidden_datasets ?? [];
           sharedMaps = result.shared_map_ids?.length ?? 0;
-          groupsNote =
-            sharedMaps > 0
-              ? t('groups.sharedMaps', { count: sharedMaps })
-              : t(GROUPS_SAVED_KEYS[result.visibility] ?? 'groups.saved');
         }
         saved = part;
       }
@@ -260,7 +260,12 @@ function StoryDetailsForm({
       const part = pending[saved === null ? 0 : 1];
       if (part === 'groups') {
         setGroupMaps(maps ?? null);
-        setFailure({ saved, changed, reason: maps ? undefined : formatMutationError('stories:groups.failed', err) });
+        setFailure({
+          saved,
+          changed,
+          groupsWait: maps !== undefined && saved === null,
+          reason: maps ? undefined : formatMutationError('stories:groups.failed', err),
+        });
       } else {
         setFailure({
           saved,
@@ -275,6 +280,9 @@ function StoryDetailsForm({
     } finally {
       setSaving(false);
     }
+    let groupsNote: string | null = null;
+    if (sharedMaps > 0) groupsNote = t('groups.sharedMaps', { count: sharedMaps });
+    else if (pending.includes('groups')) groupsNote = t(GROUPS_SAVED_KEYS[answered] ?? 'groups.saved');
     if (changed) {
       setFailure({ saved: null, changed });
       if (sharedMaps > 0) toast.success(groupsNote);
@@ -349,6 +357,7 @@ function StoryDetailsForm({
         <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3 text-sm">
           {failure.saved === 'groups' && <p>{t('details.onlyGroupsSaved')}</p>}
           {failure.saved === 'details' && <p>{t('details.onlyDetailsSaved')}</p>}
+          {failure.groupsWait && <p>{t('groups.notSaved')}</p>}
           {failure.reason && <p>{failure.reason}</p>}
           {failure.changed && (
             <p>
@@ -358,16 +367,11 @@ function StoryDetailsForm({
           {failure.stillShared && (
             <p>{t('details.stillShared', { groups: failure.stillShared.map((g) => g.name).join(', ') })}</p>
           )}
-          {failure.maps ? (
+          {failure.maps && (
             <>
               <p>{t('details.visibilityBlocked')}</p>
               <BlockingMapsList maps={failure.maps.maps} unreadableMaps={failure.maps.unreadableMaps} />
             </>
-          ) : (
-            !failure.saved &&
-            !failure.reason &&
-            !failure.stillShared &&
-            !failure.changed && <p>{t('groups.notSaved')}</p>
           )}
         </div>
       )}
