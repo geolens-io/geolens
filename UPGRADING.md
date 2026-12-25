@@ -74,6 +74,10 @@ and tenant, [local backups](RUNBOOK.md#what-each-backup-cycle-captures) skip
 files with generated names such as `workspace.json` unless the dump lists them
 as part of a ready export.
 
+If you registered foreign tables, or views that call functions with restricted
+access, [give `geolens_reader` access to them](#exports-read-as-geolens_reader)
+before upgrading.
+
 Before upgrading to 1.38, pause new credentialed service imports, re-uploads
 and manual refreshes. Let those jobs finish before starting the upgrade.
 Queued jobs survive in PostgreSQL, but their one-time credentials sit in the
@@ -1008,8 +1012,11 @@ On a single-tenant server, releases after 1.38.0 read the table behind a dataset
 export as `geolens_reader` instead of the application's database login. Every
 install has this role, and GeoLens grants it each table it creates or registers.
 Exports of the two kinds of registered dataset below fail until you give the
-role what the login already has. Run the SQL as a superuser, connected to the
-GeoLens database.
+role what the login already has. Do it before you upgrade, and no export fails.
+
+Run the SQL in the GeoLens database as a superuser. On a managed database, use
+the owner of the object instead: the foreign server for a user mapping, or the
+database, schema, table or function for a grant.
 
 **Foreign tables.** A registered foreign table, or a table with a foreign
 partition or inheritance child, needs a user mapping for `geolens_reader` on its
@@ -1034,15 +1041,33 @@ installs older than 1.11 can lack:
 SELECT shobj_description('geolens_reader'::regrole, 'pg_authid');
 ```
 
-If this doesn't return `geolens-managed-reader-role:v1`, run
-`docker compose exec -T db /usr/local/bin/configure-runtime-db-role` first, or
-[reconcile an external database](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
-That also revokes `CONNECT` on the database from `PUBLIC`, so grant it by name to
-any other login that needs it. An unmarked role that has a mapping is refused
-later, and `scripts/restore.sh` then fails.
+If this doesn't return `geolens-managed-reader-role:v1`, mark the role first. An
+unmarked role that has a mapping makes `scripts/restore.sh` fail.
 
-Create a mapping for each server. For `postgres_fdw`, which requires a password
-because `geolens_reader` isn't a superuser:
+1. Step 3 revokes `CONNECT` on the database from `PUBLIC`. Grant it by name to
+   every login except `POSTGRES_USER` that uses the database, such as a separate
+   tile login:
+
+   ```sql
+   GRANT CONNECT ON DATABASE <database> TO <login>;
+   ```
+
+2. Step 3 refuses an unmarked role that already has a mapping. List any mappings,
+   note their options, which only a superuser can see, and drop them:
+
+   ```sql
+   SELECT srvname, umoptions FROM pg_user_mappings WHERE usename = 'geolens_reader';
+   ```
+
+   ```sql
+   DROP USER MAPPING FOR geolens_reader SERVER "<server>";
+   ```
+
+3. Run `docker compose exec -T db /usr/local/bin/configure-runtime-db-role`, or
+   [reconcile an external database](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+
+Then create a mapping for each server, the dropped ones included. `postgres_fdw`
+requires a password here, because `geolens_reader` isn't a superuser:
 
 ```sql
 CREATE USER MAPPING FOR geolens_reader SERVER "<server>"
@@ -1056,22 +1081,22 @@ that can only read.
 role that reads a view, not against the view's owner. If you revoked it from
 `PUBLIC` for a function that a registered view calls, grant it to the role. With
 the [dedicated runtime login](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install),
-that applies to every function in the `data` schema. A function that isn't
-`SECURITY DEFINER` and reads tables outside `data` also needs `SELECT` on them,
-and `USAGE` on their schema, for the role.
+that applies to every function in the `data` schema.
 
 ```sql
 GRANT EXECUTE ON FUNCTION <schema>.<function>(<argument types>) TO geolens_reader;
 ```
 
-Repeat these grants after a restore. The scheduled and pre-upgrade backups leave
-grants out, and `scripts/restore.sh` gives the role back only its access to the
-tables in `data`. A user mapping is part of the dump and comes back with it, but
-without its options if the login that takes the backup isn't a superuser. In that
-case, run `DROP USER MAPPING FOR geolens_reader SERVER "<server>"` and create it
-again.
+A function that isn't `SECURITY DEFINER` and reads tables outside `data` also
+needs `SELECT` on them, and `USAGE` on their schema, for the role.
 
-To check a dataset, read a row the way an export does:
+**After a restore.** Repeat the grants to `geolens_reader`: the scheduled and
+pre-upgrade backups leave grants out, and `scripts/restore.sh` gives back only
+the role's access to the tables in `data`. User mappings come back with the dump,
+but without their options if the login that takes the backup isn't a superuser.
+Drop those and create them again.
+
+**To check a dataset,** read a row the way an export does:
 
 ```sql
 BEGIN;
