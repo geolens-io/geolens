@@ -246,8 +246,8 @@ describe('MapCoordReadout representative-fraction segment', () => {
     const { map } = makeFakeMap({ lat: 0, lng: 0, zoom: 12 });
     const { container } = render(<MapCoordReadout map={map} showScale />);
 
-    const expected = formatRepresentativeFraction(0, 12); // e.g. "1:144.4k"
-    expect(container.textContent).toContain(expected.slice(2)); // the value part e.g. "144.4k"
+    const expected = formatRepresentativeFraction(0, 12); // e.g. "1:72.2k"
+    expect(container.textContent).toContain(expected.slice(2)); // the value part e.g. "72.2k"
     expect(container.textContent).toMatch(/1:/);
   });
 
@@ -255,7 +255,7 @@ describe('MapCoordReadout representative-fraction segment', () => {
     const { map, fire, setCenter, state } = makeFakeMap({ lat: 0, lng: 0, zoom: 12 });
     const { container } = render(<MapCoordReadout map={map} showScale />);
 
-    const initialValue = formatRepresentativeFraction(0, 12).slice(2); // e.g. "144.4k"
+    const initialValue = formatRepresentativeFraction(0, 12).slice(2); // e.g. "72.2k"
     expect(container.textContent).toContain(initialValue);
 
     act(() => {

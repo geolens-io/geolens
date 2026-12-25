@@ -912,6 +912,8 @@ restart and what to do when an upgrade fails partway.
   rule's column while it is paused updates the name in `paused_retention`.
 - Leave now leaves after browser Back in the map builder and the admin
   settings. The question about unsaved changes came back each time.
+- The map builder's scale readout (1:N) shows the true scale. It showed twice
+  the real number.
 
 ### Security
 
