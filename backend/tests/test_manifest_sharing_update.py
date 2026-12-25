@@ -1,4 +1,4 @@
-"""A version 2 republish that changes only a dataset's sharing publishes it without importing the data again, unless the data changed since the last publish.
+"""A version 2 republish that changes only a dataset's sharing, or a raster's details under a publish key, imports no data, unless the data changed since the last publish.
 
 Requirements: the docker database must be running with migrations applied.
 """
@@ -24,6 +24,7 @@ from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetGroupGrant,
     Record,
+    RecordKeyword,
 )
 from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
@@ -33,7 +34,11 @@ from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
 )
 from app.processing.ingest.manifest_publication import changes_only_sharing
-from app.processing.ingest.manifest_sharing_update import SHARING_CHANGED
+from app.processing.ingest.manifest_sharing_update import (
+    DETAILS_CHANGED,
+    DETAILS_WOULD_CHANGE,
+    SHARING_CHANGED,
+)
 from app.processing.ingest.publication import (
     PublicVisibilityRefused,
     WriteAccessRevoked,
@@ -43,6 +48,7 @@ from app.processing.ingest.manifest_sources import (
     manifest_dataset_fingerprint,
     manifest_job_metadata,
 )
+from app.processing.raster.models import RasterAsset
 from tests.factories import create_dataset, stored_api_key
 from tests.test_dataset_refresh_runs import (
     _stubbed_reupload_dispatch,
@@ -348,6 +354,93 @@ async def test_a_publish_key_changes_a_rasters_sharing_only_while_its_data_is_un
             assert record == ("private", "published")
     finally:
         await _delete_job(test_db_session, upload_id)
+        await _cleanup_raster(test_db_session, published)
+
+
+@pytest.mark.parametrize(
+    "case", ["same_file", "dry_run", "other_file", "other_crs", "changed_in_geolens"]
+)
+async def test_a_publish_key_updates_a_rasters_details_when_it_sends_the_same_file(
+    test_db_session, raster_storage, case
+):
+    user = await _admin(test_db_session)
+    published = await _published_raster(test_db_session, raster_storage, user)
+    checksum = _resurveyed(published)
+    await test_db_session.execute(
+        update(RasterAsset)
+        .where(RasterAsset.dataset_id == published.dataset_id)
+        .values(
+            source_sha256="b" * 64
+            if case == "other_file"
+            else checksum.removeprefix("sha256:")
+        )
+    )
+    await test_db_session.commit()
+    if case == "changed_in_geolens":
+        await _bump_tile_cache_version(test_db_session, published.dataset_id)
+    cog = select(RasterAsset.asset_uri).where(
+        RasterAsset.dataset_id == published.dataset_id
+    )
+    cog_before = await test_db_session.scalar(cog)
+    first = await _pending_upload(test_db_session, user.id, published.staged)
+    second = await _pending_upload(test_db_session, user.id, published.staged)
+    crs = "EPSG:3857" if case == "other_crs" else "EPSG:4326"
+
+    async def publish(upload_id):
+        entry = _raster_entry(
+            published.key,
+            f"upload:{upload_id}",
+            checksum,
+            title="Renamed terrain",
+            metadata={"crs": crs, "tags": ["survey"]},
+        )
+        return await _apply_raster(
+            test_db_session,
+            _raster_request(entry, version="2", dry_run=case == "dry_run"),
+            user,
+        )
+
+    async def title():
+        return await test_db_session.scalar(
+            select(Record.title)
+            .join(Dataset, Dataset.record_id == Record.id)
+            .where(Dataset.id == published.dataset_id)
+        )
+
+    title_before = await title()
+    try:
+        with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+            result, defer = await publish(first)
+            defer.assert_not_awaited()
+            if case == "same_file":
+                assert (result.action, result.message, result.errors) == (
+                    "update",
+                    f"{DETAILS_CHANGED} Cancel the unused upload.",
+                    [],
+                ), result
+                assert result.unused_upload_id == first
+                assert await title() == "Renamed terrain"
+                tags = await test_db_session.scalars(
+                    select(RecordKeyword.keyword).where(
+                        RecordKeyword.record_id == published.record_id
+                    )
+                )
+                assert "survey" in set(tags)
+                again, _defer = await publish(second)
+                assert (again.action, again.job_id) == ("skip", result.job_id), again
+            elif case == "dry_run":
+                assert (result.action, result.message) == (
+                    "update",
+                    DETAILS_WOULD_CHANGE,
+                ), result
+            else:
+                assert (result.action, _codes(result)) == ("error", ["A054"]), result
+        if case != "same_file":
+            assert await title() == title_before
+        assert await test_db_session.scalar(cog) == cog_before
+    finally:
+        await _delete_job(test_db_session, first)
+        await _delete_job(test_db_session, second)
         await _cleanup_raster(test_db_session, published)
 
 

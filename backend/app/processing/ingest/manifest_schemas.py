@@ -114,7 +114,11 @@ ManifestChecksum = Annotated[
             "update of a raster_cog entry replaces the raster's data on the "
             "same dataset. A publish key can't replace a raster, because a "
             "replaced raster can't be restored: apply reports that entry as "
-            "an error (A054 in version 2) and queues nothing."
+            "an error (A054 in version 2) and queues nothing. In version 2, a "
+            "publish key's entry whose checksum is that of the file the raster "
+            "was made from updates the dataset's details and sharing and "
+            "leaves its data alone, unless the data was changed in GeoLens "
+            "since the last publish."
         ),
     ),
 ]

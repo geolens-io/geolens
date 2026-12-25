@@ -110,6 +110,7 @@ from app.processing.ingest.manifest_sharing_update import (
     needs_import,
     note_data_not_sent,
     restore_sharing,
+    same_raster_for_publish_key,
     update_sharing,
 )
 from app.processing.ingest.manifest_schemas import (
@@ -682,6 +683,13 @@ async def _classify_dataset(
     action, publication = classify_entry(
         entry, fingerprint, user, fields, job, in_flight=in_flight is not None
     )
+    if (
+        action == "update"
+        and fields is not None
+        and completed is not None
+        and await same_raster_for_publish_key(db, entry, prepared, job, existing)
+    ):
+        action = "share"
     entry.publication = publication
     return action, prepared, job, existing, fingerprint
 
@@ -1317,24 +1325,24 @@ async def _answer_completed(
     completed_job: IngestJob,
     existing_dataset: Any,
     *,
-    sharing_only: bool,
+    without_data: bool,
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
     with the sharing it names put back if GeoLens changed it since and
     warning A053 if GeoLens changed the data, or with
-    ``sharing_only`` its new sharing published without importing the data
-    again. None when it must be queued as an update instead
+    ``without_data`` its new sharing and details published without importing
+    the data again. None when it must be queued as an update instead
     (``needs_import``), which an unchanged entry never is."""
     if existing_dataset is None:
         raise key_not_owned()
     await _admit_key_dataset(db, existing_dataset, user)
     if fields is not None:
         try:
-            if sharing_only and await needs_import(
+            if without_data and await needs_import(
                 db, dataset.key, completed_job, existing_dataset
             ):
                 return None
-            publish = update_sharing if sharing_only else restore_sharing
+            publish = update_sharing if without_data else restore_sharing
             answered = await publish(
                 db,
                 request,
@@ -1414,7 +1422,7 @@ async def _reserve_or_settle_entry(
             fingerprint,
             job,
             existing_dataset,
-            sharing_only=classification == "share",
+            without_data=classification == "share",
         )
         if answered is not None:
             return answered

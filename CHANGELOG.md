@@ -445,6 +445,12 @@ restart and what to do when an upgrade fails partway.
   GeoLens only said "unchanged", though the data no longer matched yours. The
   warning says that your data wasn't sent again, that GeoLens kept its version,
   and how to use yours instead. A dry run says the same.
+- A publish key can now change a raster's title, description, tags, collection,
+  status or groups through a version 2 manifest. It was refused with `A054`,
+  because the entry counted as a replacement of the raster. GeoLens now compares
+  the file's checksum with the file the raster was made from, updates the details
+  if they match and leaves the data alone. A different file, another `crs`, or
+  data changed in GeoLens since the last publish is still refused.
 - One version 2 publish can now lower the sharing of a dataset and of the maps in
   the same request that show it. It used to refuse the dataset with `A056`. A map
   loses readers first and keeps that sharing even if the dataset is then refused

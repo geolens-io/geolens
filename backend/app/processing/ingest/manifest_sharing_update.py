@@ -62,15 +62,23 @@ from app.processing.ingest.manifest_dataset_fields import (
     resolve_entry_groups,
 )
 from app.processing.ingest.manifest_links import level_with_groups
-from app.processing.ingest.manifest_publication import STATUS_KEPT, decide_publication
+from app.processing.ingest.manifest_publication import (
+    STATUS_KEPT,
+    changes_only_sharing,
+    decide_publication,
+)
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
     ManifestApplyRequest,
     ManifestDataset,
     ManifestMessage,
 )
-from app.processing.ingest.manifest_sources import ManifestPreparedSource
+from app.processing.ingest.manifest_sources import (
+    ManifestPreparedSource,
+    parse_manifest_crs,
+)
 from app.processing.ingest.publication import require_submitter_can_write
+from app.processing.raster.models import RasterAsset
 
 SHARING_WOULD_CHANGE = (
     "Manifest dataset sharing would be updated. Its data is unchanged and "
@@ -78,6 +86,14 @@ SHARING_WOULD_CHANGE = (
 )
 SHARING_CHANGED = (
     "Manifest dataset sharing was updated. Its data is unchanged and was not "
+    "imported again."
+)
+DETAILS_WOULD_CHANGE = (
+    "Manifest dataset details would be updated. Its data is unchanged and "
+    "would not be imported again."
+)
+DETAILS_CHANGED = (
+    "Manifest dataset details were updated. Its data is unchanged and was not "
     "imported again."
 )
 SHARING_WOULD_BE_RESTORED = (
@@ -139,10 +155,38 @@ class DataChangedDuringPublish(DatasetBusyError):
         )
 
 
+async def same_raster_for_publish_key(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    prepared: ManifestPreparedSource,
+    completed_job: IngestJob,
+    existing: Any,
+) -> bool:
+    """Whether a publish key sent the very raster ``existing`` was made from,
+    in the CRS ``completed_job``, the last publish of the key, read it in.
+
+    Such a key may not replace a raster, so an entry that changes only the
+    dataset's details is published without its data. Whether GeoLens changed
+    the data since is ``needs_import``'s to say."""
+    if not (
+        is_publish_key(db)
+        and prepared.file_type == "raster"
+        and existing.record.record_type == "raster_dataset"
+    ):
+        return False
+    crs = parse_manifest_crs(dataset.metadata.crs if dataset.metadata else None)
+    if crs != (completed_job.user_metadata or {}).get("srid_override"):
+        return False
+    applied = await db.scalar(
+        select(RasterAsset.source_sha256).where(RasterAsset.dataset_id == existing.id)
+    )
+    return applied is not None and prepared.source.checksum == f"sha256:{applied}"
+
+
 async def needs_import(
     db: AsyncSession, key: str, completed_job: IngestJob, existing: Any
 ) -> bool:
-    """Whether an entry that changes only sharing must import its data too,
+    """Whether an entry sent with unchanged data must import that data too,
     because the dataset isn't known to hold what ``completed_job``, the last
     publish of ``key``, left, or a run of the key is held for review.
 
@@ -219,9 +263,9 @@ async def update_sharing(
     job_metadata: Callable[[ManifestDataset], dict],
     lock_rows: Callable[[], Awaitable[None]],
 ) -> ManifestApplyEntryResult:
-    """Publish the visibility and groups of an entry whose data matches
-    ``completed_job``, the last publish of its key, without importing it
-    again.
+    """Publish the visibility, groups and other details of an entry whose
+    data matches ``completed_job``, the last publish of its key, without
+    importing it again.
 
     The caller has admitted the key's owner and found that the entry needs no
     import (``needs_import``). Raises ``DatasetBusyError`` when the dataset's
@@ -234,6 +278,7 @@ async def update_sharing(
     transaction that publishes the sharing, so a refusal or failure leaves
     neither. A dry run writes nothing. Commits.
     """
+    details = not changes_only_sharing(dataset, completed_job.user_metadata or {})
     await check_job_capabilities(db, user, job_metadata(dataset))
     await decide_publication(db, fields, dataset, existing)
     await resolve_entry_collection(db, dataset, user, fields, dry_run=request.dry_run)
@@ -246,7 +291,7 @@ async def update_sharing(
             dataset_key=dataset.key,
             action="update",
             dataset_id=existing.id,
-            message=SHARING_WOULD_CHANGE,
+            message=DETAILS_WOULD_CHANGE if details else SHARING_WOULD_CHANGE,
         )
         await db.commit()
         return result
@@ -258,7 +303,14 @@ async def update_sharing(
     # rows and could deadlock with a job that holds the slot and waits for them.
     await _refuse_while_data_is_replaced(db, completed_job, existing)
     result = await _publish_sharing(
-        db, user, dataset, fields, prepared, existing, metadata, SHARING_CHANGED
+        db,
+        user,
+        dataset,
+        fields,
+        prepared,
+        existing,
+        metadata,
+        DETAILS_CHANGED if details else SHARING_CHANGED,
     )
     # The publish wrote the entry's title and summary, which the embedding is
     # built from; its task skips text that did not change.
