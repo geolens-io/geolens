@@ -15,7 +15,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: `bg-primary text-primary-foreground hover:bg-primary/90 ${filledEdge}`,
+        // Mixed with black: a see-through fill drops the label below 4.5:1 on a light page.
+        default: `bg-primary text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] dark:hover:bg-primary/90 ${filledEdge}`,
         // destructive-foreground is tuned dark-on-dark for the solid light fill;
         // on dark:bg-destructive/60 it drops to 2.61:1 against WCAG's 4.5:1
         // floor. text-white is 6.24:1 there (as upstream shadcn) and >5.9:1 on

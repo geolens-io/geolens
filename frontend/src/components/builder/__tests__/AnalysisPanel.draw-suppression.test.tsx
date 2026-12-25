@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@/test/test-utils';
@@ -17,7 +17,7 @@ import type { MapLayerResponse } from '@/types/api';
  * draw mode is running. The lifecycle is the fragile part: `finish` drops
  * TerraDraw to static mode WITHOUT going through `stopDrawing`, which is why
  * the flag mirrors `isDrawing` from one effect rather than being set at each
- * call site.
+ * call site. A finished area holds the flag until its double-click is over.
  */
 
 Element.prototype.hasPointerCapture = vi.fn(() => false);
@@ -53,11 +53,17 @@ vi.mock('@/components/dataset/hooks/use-dataset', () => ({
 // a real map. TerraDrawMapLibreGLAdapter needs a live GL context otherwise.
 // vi.hoisted: the mock factories run at import time, before this file's own
 // module-level bindings would be initialized.
-const { finishRef, stopSpy, setModeSpy } = vi.hoisted(() => ({
-  finishRef: { current: null as ((id: string | number) => void) | null },
-  stopSpy: vi.fn(),
-  setModeSpy: vi.fn(),
-}));
+// TerraDraw turns double-click zoom off in its drawing modes and on again when
+// one stops, so the mock does too.
+const { finishRef, stopSpy, setModeSpy, zoom } = vi.hoisted(() => {
+  const zoom = { onDoubleClick: true };
+  return {
+    zoom,
+    finishRef: { current: null as ((id: string | number) => void) | null },
+    stopSpy: vi.fn(() => { zoom.onDoubleClick = true; }),
+    setModeSpy: vi.fn((mode: string) => { zoom.onDoubleClick = mode === 'static'; }),
+  };
+});
 
 vi.mock('terra-draw', () => ({
   TerraDraw: class {
@@ -91,13 +97,18 @@ const polygonLayer = {
   dataset_geometry_type: 'MultiPolygon',
 } as unknown as MapLayerResponse;
 
+const doubleClickZoom = {
+  enable: () => { zoom.onDoubleClick = true; },
+  disable: () => { zoom.onDoubleClick = false; },
+};
+
 function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   // startDrawing bails without a map; the adapter is mocked. on/off: the
   // finished polygon sets a mask, whose style.load subscription
   // attaches to the map.
   const mapInstanceRef = {
-    current: { on: vi.fn(), off: vi.fn() } as unknown as MaplibreMap,
+    current: { on: vi.fn(), off: vi.fn(), doubleClickZoom } as unknown as MaplibreMap,
   };
   return render(
     <QueryClientProvider client={qc}>
@@ -116,9 +127,14 @@ async function startDrawing(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   finishRef.current = null;
+  zoom.onDoubleClick = true;
   stopSpy.mockClear();
   setModeSpy.mockClear();
   useMapDrawStore.setState({ drawActive: false });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('AnalysisPanel draw-mode pointer ownership (#726)', () => {
@@ -134,19 +150,39 @@ describe('AnalysisPanel draw-mode pointer ownership (#726)', () => {
     expect(useMapDrawStore.getState().drawActive).toBe(true);
   });
 
-  it('releases the pointer when the polygon is finished', async () => {
+  it('releases the pointer once the double-click that finished the polygon is over', async () => {
     const user = userEvent.setup();
     renderPanel();
     await startDrawing(user);
-    expect(useMapDrawStore.getState().drawActive).toBe(true);
+    expect(zoom.onDoubleClick).toBe(false);
 
-    // The regression that per-call-site updates would miss: finish keeps the
-    // TerraDraw instance alive in static mode instead of calling stopDrawing,
-    // so clicks must start resolving features again without a stop().
+    vi.useFakeTimers();
     act(() => finishRef.current?.('feature-1'));
+    // Finishing keeps the TerraDraw instance alive in static mode.
     expect(setModeSpy).toHaveBeenCalledWith('static');
     expect(stopSpy).not.toHaveBeenCalled();
+    // The map's click and dblclick events are still to come.
+    expect(useMapDrawStore.getState().drawActive).toBe(true);
+    expect(zoom.onDoubleClick).toBe(false);
+
+    act(() => vi.advanceTimersByTime(500));
     expect(useMapDrawStore.getState().drawActive).toBe(false);
+    expect(zoom.onDoubleClick).toBe(true);
+  });
+
+  it('keeps the zoom off in an area started right after another', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await startDrawing(user);
+    vi.useFakeTimers();
+    act(() => finishRef.current?.('feature-1'));
+    fireEvent.click(screen.getByText('Clear'));
+    fireEvent.click(screen.getByText('Draw clip area', { selector: 'button' }));
+    expect(zoom.onDoubleClick).toBe(false);
+
+    act(() => vi.advanceTimersByTime(500));
+    expect(zoom.onDoubleClick).toBe(false);
+    expect(useMapDrawStore.getState().drawActive).toBe(true);
   });
 
   it('releases the pointer when drawing is cancelled', async () => {
@@ -157,6 +193,7 @@ describe('AnalysisPanel draw-mode pointer ownership (#726)', () => {
     // gives every variant of that button the accessible name "Draw clip area".
     await user.click(screen.getByText('Cancel'));
     expect(useMapDrawStore.getState().drawActive).toBe(false);
+    expect(zoom.onDoubleClick).toBe(true);
   });
 
   it('releases the pointer when the panel unmounts mid-draw', async () => {

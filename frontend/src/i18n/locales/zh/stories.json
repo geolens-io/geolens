@@ -211,7 +211,7 @@
       "searchMaps": "搜索地图",
       "noMapsFound": "未找到地图",
       "moreMaps": "显示更多地图",
-      "editInBuilder": "在 Builder 中编辑地图",
+      "editInBuilder": "在地图构建器中编辑地图",
       "opensInNewTab": "（在新标签页中打开）",
       "mapMissing": "未找到此场景的地图，它可能已被删除。",
       "currentMapIs": "地图：{{name}}",

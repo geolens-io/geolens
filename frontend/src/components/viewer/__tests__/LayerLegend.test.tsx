@@ -524,3 +524,17 @@ describe('LayerLegend terrain consistency (Fix 1)', () => {
     expect(screen.getByText('⛰')).toBeInTheDocument();
   });
 });
+
+it('shows neither the panel nor its button when the map has nothing to list', () => {
+  render(<LayerLegend layers={[layer({ show_in_legend: false })]} visibleLayers={new Set()} onToggleVisibility={vi.fn()} isOpen onToggle={vi.fn()} />);
+  expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('starts and ends lower by the height of the basemap notice', () => {
+  render(<LayerLegend layers={[layer()]} visibleLayers={new Set()} onToggleVisibility={vi.fn()} isOpen onToggle={vi.fn()} />);
+  for (const element of [screen.getByRole('region'), screen.getByTestId('legend-room')]) {
+    expect(element).toHaveClass('top-[calc(3.5rem+var(--basemap-notice-height,0px))]');
+    expect(element.className).toMatch(/h-\[.*-var\(--basemap-notice-height,0px\)/);
+  }
+});

@@ -32,6 +32,7 @@ beforeEach(() => {
 // just need the children to render — replace it with a passthrough wrapper.
 vi.mock('@vis.gl/react-maplibre', () => ({
   Popup: ({ children }: { children: ReactNode }) => <div data-testid="popup">{children}</div>,
+  useMap: () => ({}),
 }));
 
 function makeFeature(overrides: Partial<FeatureInfo> = {}): FeatureInfo {
@@ -101,10 +102,10 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(document.querySelector('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
   });
 
-  it('EASY-11 — video URL value renders a <video controls preload=metadata>', async () => {
+  it('EASY-11 — video URL value on this site renders a <video controls preload=metadata>', async () => {
     const features: FeatureInfo[] = [
       makeFeature({
-        properties: { clip: 'https://example.com/x.mp4' },
+        properties: { clip: `${window.location.origin}/media/x.mp4` },
         visibleFields: ['clip'],
       }),
     ];
@@ -115,7 +116,7 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     expect(video).toHaveAttribute('preload', 'metadata');
   });
 
-  it('links a video URL under the player so a blocked cross-host video stays reachable', () => {
+  it('offers only the link for a video on another host, which the page policy blocks', () => {
     render(
       <FeaturePopup
         longitude={0}
@@ -131,6 +132,7 @@ describe('FeaturePopup — EASY-11 rich-text rendering', () => {
     );
     const anchor = screen.getByRole('link', { name: 'https://example.com/x.mp4' });
     expect(anchor).toHaveAttribute('href', 'https://example.com/x.mp4');
+    expect(document.querySelector('video')).toBeNull();
     expect(anchor).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
@@ -936,10 +938,12 @@ describe('FeaturePopup: click to load media from other sites', () => {
     expect(document.querySelector('img')).toHaveAttribute('referrerpolicy', 'no-referrer');
   });
 
-  it('ask mode covers videos too', async () => {
-    setMode('ask');
+  it.each(['ask', 'always'])('%s mode offers no button or player for a video on another host', async (mode) => {
+    setMode(mode);
     renderPopup(clip);
-    await expectAsk(/load video from cdn\.example\.org/i);
+    await waitFor(() => expect(screen.getByRole('link', { name: clip })).toBeInTheDocument());
+    expect(askButtons(/load/i)).toHaveLength(0);
+    expect(document.querySelector('video')).toBeNull();
   });
 
   it('a click does not carry over to a new popup', async () => {

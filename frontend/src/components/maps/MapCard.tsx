@@ -48,7 +48,7 @@ export const MapCard = memo(function MapCard({ map, onDelete }: MapCardProps) {
       {/* Thumbnail — full-width banner on mobile, fixed side thumbnail from sm up */}
       <Link
         to={`/maps/${map.id}`}
-        className="w-full h-40 sm:w-44 sm:h-28 shrink-0 bg-muted flex items-center justify-center overflow-hidden"
+        className="relative w-full h-40 sm:w-44 sm:h-auto sm:min-h-28 shrink-0 bg-muted flex items-center justify-center overflow-hidden"
         aria-label={t('maps.card.previewAlt', { name: map.name })}
         title={t('maps.card.previewAlt', { name: map.name })}
       >
@@ -56,7 +56,7 @@ export const MapCard = memo(function MapCard({ map, onDelete }: MapCardProps) {
           <img
             src={thumbnailSrc}
             alt={t('maps.card.previewAlt', { name: map.name })}
-            className="w-full h-full object-cover"
+            className="absolute inset-0 size-full object-cover"
             loading="lazy"
             onError={() => setImgError(true)}
           />
@@ -111,7 +111,7 @@ export const MapCard = memo(function MapCard({ map, onDelete }: MapCardProps) {
                 size="icon"
                 className="text-muted-foreground hover:text-destructive transition-colors duration-150 shrink-0"
                 onClick={() => onDelete(map.id)}
-                aria-label={t('maps.card.delete')}
+                aria-label={t('maps.card.deleteNamed', { name: map.name })}
               >
                 <Trash2 className="h-4 w-4" />
               </Button>

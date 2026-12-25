@@ -12,6 +12,7 @@ import {
 import { Slider } from '@/components/ui/slider';
 import { Button } from '@/components/ui/button';
 import { ColorRampPicker } from './ColorRampPicker';
+import { MissingColumnNotice } from './MissingColumnNotice';
 import { useColumnValues, useColumnStats } from '@/hooks/use-maps';
 import {
   getRampColors,
@@ -829,7 +830,6 @@ export function DataDrivenStyleEditor({
   // colours would describe sublayers that don't exist.
   const isMixedGeometry = isGenericGeometryType(layer.dataset_geometry_type);
   const noCompatibleColumns = filteredColumns.length === 0;
-  const selectedColumnMissing = Boolean(column) && !columns.some((c) => c.name === column);
   const graduatedStatsUnavailable =
     mode === 'graduated' &&
     Boolean(column) &&
@@ -954,11 +954,7 @@ export function DataDrivenStyleEditor({
         </p>
       )}
 
-      {selectedColumnMissing && (
-        <p className="rounded-md bg-warning/15 px-2 py-1.5 text-mini leading-snug text-warning">
-          {t('dataDriven.missingColumnHelp', { column })}
-        </p>
-      )}
+      <MissingColumnNotice column={column} columns={columns} help={t('dataDriven.missingColumnHelp')} />
 
       {graduatedStatsUnavailable && (
         <p className="rounded-md bg-warning/15 px-2 py-1.5 text-mini leading-snug text-warning">

@@ -36,6 +36,7 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Only the dataset owner or an admin may modify this dataset.':
     'errors.notAuthorizedResource',
   'Registration is disabled': 'errors.registrationDisabled',
+  'URLs targeting private/internal networks are not allowed': 'errors.privateNetworkUrl',
   'Export failed': 'errors.exportFailed',
   'Job not found': 'errors.jobNotFound',
   'Feature not found': 'errors.featureNotFound',
@@ -167,6 +168,7 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.refreshCredentialStoreUnavailable',
   'Could not stage the service credential for this refresh. Check that the credential store is reachable and try again.':
     'errors.refreshCredentialStoreUnavailable',
+  'Query timed out': 'errors.analysisTimedOut',
 };
 
 // The VRT source-compatibility 422 (validate_sources in
@@ -351,6 +353,20 @@ const STORY_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   story_frame_host_not_allowed: 'errors.storyFrameHostNotAllowed',
 };
 
+// The analysis refusals about a column. The server's wording is a contract;
+// test_analysis_refusal_messages.py matches each one against this table.
+const ANALYSIS_COLUMN_REFUSALS: [RegExp, ApiErrorDescriptor['key'], string?][] = [
+  [/^Unknown dissolve column: (['"])(.+)\1$/, 'errors.analysisUnknownDissolveColumn'],
+  [/^Unknown join column: (['"])(.+)\1$/, 'errors.analysisUnknownJoinColumn'],
+  [/^Both layers have a column named (['"])(.+?)\1, and an overlay/, 'errors.analysisSharedColumn'],
+  [/^The source dataset already has a column named (['"])(.+?)\1, which/, 'errors.analysisSourceColumnTaken'],
+  [/^by_field conflicts with the generated (['"])(.+?)\1 column/, 'errors.analysisSourceColumnTaken'],
+  [/^The overlay layer has a column named (['"])(.+?)\1, which/, 'errors.analysisOverlayColumnTaken'],
+  [/^Column (['"])(.+?)\1 uses the '(.+?)' prefix, which/, 'errors.analysisReservedColumn', 'prefix'],
+  [/^Two transferred columns would both be named (['"])(.+?)\1 in/, 'errors.analysisJoinColumnTwice'],
+  [/^Column (['"])(.+?)\1 has type '(.+?)' and can't be used to group/, 'errors.analysisColumnNotGroupable', 'type'],
+];
+
 function descriptorForMessage(message: string, status: number): ApiErrorDescriptor {
   const exactKey = EXACT_ERROR_KEYS[message.trim()];
   if (exactKey) return { key: exactKey };
@@ -462,7 +478,7 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
     return { key: 'errors.refreshSourceUrlBlocked' };
   }
 
-  // The four analysis 4xx literals not covered above. The 429 is the user's own
+  // The analysis 4xx literals not covered above. The 429 is the user's own
   // job holding the one-per-user slot, not generic rate-limit advice.
   if (/^An analysis job is already running/i.test(message)) {
     return { key: 'errors.analysisJobAlreadyRunning' };
@@ -473,14 +489,11 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
   if (/^mask_dataset_id must reference a polygon dataset/i.test(message)) {
     return { key: 'errors.analysisMaskPolygonRequired' };
   }
-  const unknownDissolveColumn = message.match(
-    /^Unknown dissolve column: '(.+)'$/i,
-  );
-  if (unknownDissolveColumn) {
-    return {
-      key: 'errors.analysisUnknownDissolveColumn',
-      values: { column: unknownDissolveColumn[1] },
-    };
+  for (const [pattern, key, extra] of ANALYSIS_COLUMN_REFUSALS) {
+    const refusal = message.match(pattern);
+    if (refusal) {
+      return { key, values: { column: refusal[2], ...(extra && { [extra]: refusal[3] }) } };
+    }
   }
 
   // The write door's unknown-column refusal adds this tail only for columns

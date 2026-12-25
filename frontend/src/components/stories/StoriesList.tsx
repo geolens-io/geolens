@@ -16,6 +16,7 @@ import { VisibilityBadge } from '@/components/maps/VisibilityBadge';
 import { storyAssetPath } from '@/api/stories';
 import { AssetImage } from '@/components/widgets/image/AssetImage';
 import { useDeleteStory, useDuplicateStory, useStories } from '@/hooks/use-stories';
+import { useLeaveEmptyPage } from '@/hooks/use-leave-empty-page';
 import { usePermissions } from '@/hooks/use-permissions';
 import { canEditStory } from './can-edit-story';
 import { formatDate } from '@/lib/format';
@@ -37,6 +38,7 @@ export function StoriesList() {
   const { data, isLoading, isFetching, error, refetch } = useStories({ skip, limit: PAGE_SIZE });
   const duplicateStory = useDuplicateStory();
   const deleteStory = useDeleteStory();
+  useLeaveEmptyPage({ shown: data?.stories.length, total: data?.total, isFetching }, skip, PAGE_SIZE, setSkip);
 
   function handleDuplicate(story: StorySummary) {
     duplicateStory.mutate(story.id, {
@@ -46,18 +48,12 @@ export function StoriesList() {
 
   function handleDeleteConfirm() {
     if (!deleting) return;
-    // The last story on a later page is going, so that page will be empty.
-    const leavingPage = data?.stories.length === 1 && skip > 0;
-    deleteStory.mutate(
-      { id: deleting.id, leavingPage },
-      {
-        onSuccess: () => {
-          toast.success(t('list.deleted'));
-          setDeleting(null);
-          if (leavingPage) setSkip(skip - PAGE_SIZE);
-        },
+    deleteStory.mutate(deleting.id, {
+      onSuccess: () => {
+        toast.success(t('list.deleted'));
+        setDeleting(null);
       },
-    );
+    });
   }
 
   return (

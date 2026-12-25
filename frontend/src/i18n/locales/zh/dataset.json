@@ -232,6 +232,7 @@
     "showing_many": "正在显示第 {{start}}-{{end}} 行，共约 {{total}} 行",
     "showing_other": "正在显示第 {{start}}-{{end}} 行，共约 {{total}} 行",
     "previous": "上一页",
+    "next": "下一页",
     "filter": "筛选...",
     "filterColumn": "筛选 {{column}}",
     "editSaved": "单元格已更新",

@@ -493,7 +493,9 @@ function ShareLinkSettings({
                 </Button>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">{t('share.expirationHint')}</p>
+            {expirationPreset === 'custom' && canUseAdvancedSharing && (
+              <p className="text-xs text-muted-foreground">{t('share.expirationHint')}</p>
+            )}
           </div>
 
           {/* Domain restriction */}
@@ -1105,6 +1107,7 @@ export function ShareDialog({
   // current `visibility` prop until the mutation actually succeeds, so
   // cancelling leaves the old selection intact.
   const [pendingVisibility, setPendingVisibility] = useState<MapVisibility | null>(null);
+  const [pendingRegenerate, setPendingRegenerate] = useState<'link' | 'embed' | null>(null);
 
   // The backend refuses PUT /maps/{id} with 400 when a map is switched to
   // public while it still holds non-public dataset layers
@@ -1571,6 +1574,29 @@ export function ShareDialog({
             {visibilityDialog.body}
           </ConfirmDialog>
 
+          <ConfirmDialog
+            open={pendingRegenerate === 'link'}
+            onOpenChange={() => setPendingRegenerate(null)}
+            title={t('share.regenerateLinkConfirmTitle')}
+            description={t('share.regenerateLinkConfirmDescription')}
+            confirm={{
+              label: t('share.regenerateLink', { defaultValue: 'Regenerate link' }),
+              onClick: () => void handleRegenerateShareLink(),
+              variant: 'destructive',
+            }}
+          />
+          <ConfirmDialog
+            open={pendingRegenerate === 'embed'}
+            onOpenChange={() => setPendingRegenerate(null)}
+            title={t('share.regenerateEmbedConfirmTitle')}
+            description={t('share.regenerateEmbedConfirmDescription')}
+            confirm={{
+              label: t('share.regenerate', { defaultValue: 'Regenerate' }),
+              onClick: () => void handleRegenerateEmbedToken(),
+              variant: 'destructive',
+            }}
+          />
+
           {publishMap.isPending && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -1642,7 +1668,7 @@ export function ShareDialog({
                           variant="outline"
                           size="sm"
                           className="h-7 text-xs"
-                          onClick={handleRegenerateShareLink}
+                          onClick={() => setPendingRegenerate('link')}
                           disabled={rotateShareToken.isPending || createShareToken.isPending}
                         >
                           {(rotateShareToken.isPending || createShareToken.isPending) ? (
@@ -1784,7 +1810,7 @@ export function ShareDialog({
                           variant="outline"
                           size="sm"
                           className="h-7 text-xs"
-                          onClick={handleRegenerateEmbedToken}
+                          onClick={() => setPendingRegenerate('embed')}
                           disabled={rotateEmbedToken.isPending || createEmbedToken.isPending}
                         >
                           {(rotateEmbedToken.isPending || createEmbedToken.isPending) ? (

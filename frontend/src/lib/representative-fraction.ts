@@ -3,23 +3,25 @@
  *
  * Used by MapCoordReadout for the optional `showScale` segment.
  *
- * Formula: classic Web Mercator meters-per-pixel.
- *   M_PER_PX = 156543.03392 * cos(lat * π / 180) / 2^zoom
- * Reference: https://wiki.openstreetmap.org/wiki/Zoom_levels
+ * Formula: Web Mercator meters-per-pixel at MapLibre's zoom.
+ *   M_PER_PX = 78271.51696 * cos(lat * π / 180) / 2^zoom
  */
 
-/** Meters per pixel at zoom 0 (earth circumference / tile size). */
-const EARTH_CIRC_FACTOR = 156543.03392;
+/**
+ * Meters per pixel at MapLibre zoom 0, where the world is 512 px wide. Tables
+ * for 256 px tiles, such as OpenStreetMap's, list twice this value.
+ */
+const METERS_PER_PIXEL_ZOOM_0 = 40075016.68557849 / 512;
 
 /**
- * Classic Web Mercator meters-per-pixel at geographic latitude `lat` (degrees)
+ * Web Mercator meters-per-pixel at geographic latitude `lat` (degrees)
  * and MapLibre zoom level `zoom`.
  *
  * At ±90° the cosine is 0 (or a tiny float); the returned value approaches 0.
  * Callers must handle sub-1 denominators — `formatRfValue` clamps them to "1".
  */
 export function metersPerPixel(lat: number, zoom: number): number {
-  return EARTH_CIRC_FACTOR * Math.cos((lat * Math.PI) / 180) / Math.pow(2, zoom);
+  return METERS_PER_PIXEL_ZOOM_0 * Math.cos((lat * Math.PI) / 180) / Math.pow(2, zoom);
 }
 
 /**

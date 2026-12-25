@@ -143,7 +143,7 @@ export const PluginPanel = memo(function PluginPanel({ def, children, compact = 
                 document.querySelector<HTMLElement>(`[data-tool-plugin="${def.id}"]`)?.focus();
               }}
               className="shrink-0 rounded-sm p-1 hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors min-h-6 min-w-6 flex items-center justify-center"
-              aria-label={t('plugins.closePlugin')}
+              aria-label={t('plugins.closePlugin', { name: label })}
             >
               <X className="h-3 w-3" />
             </button>

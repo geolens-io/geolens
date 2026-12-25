@@ -25,7 +25,7 @@ export const MapCardGrid = memo(function MapCardGrid({ map, onDelete }: MapCardP
   );
 
   return (
-    <Card className="flex flex-col overflow-hidden hover:shadow-md hover:border-primary/20 hover:bg-accent/50 transition-[color,background-color,box-shadow,border-color,opacity] duration-200 ease-out">
+    <Card density="flush" className="flex flex-col overflow-hidden hover:shadow-md hover:border-primary/20 hover:bg-accent/50 transition-[color,background-color,box-shadow,border-color,opacity] duration-200 ease-out">
       {/* Thumbnail */}
       <Link
         to={`/maps/${map.id}`}
@@ -100,7 +100,7 @@ export const MapCardGrid = memo(function MapCardGrid({ map, onDelete }: MapCardP
                   size="icon"
                   className="h-7 w-7 text-muted-foreground hover:text-destructive transition-colors duration-150"
                   onClick={() => onDelete(map.id)}
-                  aria-label={t('maps.card.delete')}
+                  aria-label={t('maps.card.deleteNamed', { name: map.name })}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

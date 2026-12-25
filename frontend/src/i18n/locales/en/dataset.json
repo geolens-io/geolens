@@ -232,6 +232,7 @@
     "showing_many": "Showing {{start}}-{{end}} of ~{{total}} rows",
     "showing_other": "Showing {{start}}-{{end}} of ~{{total}} rows",
     "previous": "Previous",
+    "next": "Next",
     "filter": "Filter...",
     "filterColumn": "Filter {{column}}",
     "editSaved": "Cell updated",

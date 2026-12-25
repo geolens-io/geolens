@@ -77,6 +77,7 @@ vi.mock('@/components/builder/map-sync', async (importOriginal) => {
 });
 
 import { toast } from 'sonner';
+import { tileRetryProtocol } from '@/lib/tile-retry-protocol';
 import { useAuthStore } from '@/stores/auth-store';
 
 type FakeMap = {
@@ -276,6 +277,29 @@ describe('BuilderMap raster/DEM tile auth errors (fix #890)', () => {
     // The mint that did run is reported once, attributed to the error path.
     expect(reportState.remint).toHaveBeenCalledTimes(1);
     expect(reportState.remint).toHaveBeenCalledWith('builder', 'tile-error');
+  });
+
+  it('asks again, with the session, for a raster tile the server refused as busy', async () => {
+    await renderBuilderMap(makeLayer({ dataset_record_type: 'raster_dataset' }));
+    const transform = mapState.fakeMap.setTransformRequest.mock.lastCall![0];
+    const tile = `${window.location.origin}/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/1.png`;
+    const request = transform(tile);
+    expect(request).toEqual({ url: `geolens-tile://${tile}`, headers: { Authorization: 'Bearer access-token' } });
+
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '0' } }))
+      .mockResolvedValueOnce(new Response('tile'));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      await expect(tileRetryProtocol(request, new AbortController())).resolves.toHaveProperty('data');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (const [url, init] of fetcher.mock.calls) {
+        expect(url).toBe(tile);
+        expect(init.headers).toEqual({ Authorization: 'Bearer access-token' });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('surfaces the auth toast for a raster 401 instead of swallowing it', async () => {
