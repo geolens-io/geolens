@@ -218,9 +218,10 @@ async def test_an_embed_token_reads_no_items_to_sort(
 
 
 def _pre_sorting_tag(dataset: Dataset, base: str, params: list, limit: int) -> str:
-    """The items ETag as it was computed before ``sortby`` sorted, by hand."""
+    """The items ETag of a page whose key doesn't say that it is sorted, by hand."""
     material = json.dumps(
         [
+            1,
             str(dataset.id),
             dataset.current_version,
             dataset.tile_cache_version,
