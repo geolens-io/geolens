@@ -81,6 +81,8 @@ function sameExpression(a: unknown, b: unknown): boolean {
  * The picker ramp and direction behind the colors a heatmap draws, or null when
  * they are no ramp's. A stored expression decides over the stored name, so that
  * rebuilding from the result never replaces colors the name doesn't describe.
+ * The exception is a heatmap named Inferno or Plasma that holds the default
+ * ramp's colors: it resolves to its name, and a rebuild draws that ramp.
  */
 export function resolveHeatmapRamp(
   paint: Record<string, unknown>,

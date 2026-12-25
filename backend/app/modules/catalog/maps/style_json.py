@@ -692,7 +692,8 @@ def _line_arrow_companion_layer(
 
 
 # The seven colors the builder tints elevation with, per ramp: frontend
-# `getRampColors(name, 7)`, plus the three marked below. Names match in any case and unknown ones use YlOrRd.
+# `getRampColors(name, 7)`, plus the three marked below. Names match in any case
+# and unknown ones use YlOrRd.
 _COLOR_RELIEF_RAMPS: dict[str, str] = {
     "YlOrRd": "#ffffcc #ffe692 #febf5a #fd8d3c #f43d25 #ca0923 #800026",
     "YlGnBu": "#ffffd9 #e0f3b2 #97d6b9 #41b6c4 #1f80b8 #24429b #081d58",

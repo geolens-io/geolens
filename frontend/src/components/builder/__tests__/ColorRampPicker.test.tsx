@@ -21,6 +21,11 @@ describe('ColorRampPicker — Reverse toggle', () => {
     expect(screen.getByTestId('reverse-ramp-toggle')).toBeInTheDocument();
   });
 
+  it('disables Reverse when no handler can apply it', () => {
+    render(<ColorRampPicker rampName="custom" onChange={vi.fn()} mode="graduated" />);
+    expect(screen.getByTestId('reverse-ramp-toggle')).toBeDisabled();
+  });
+
   it('calls onReversedChange(true) when Reverse is toggled on', async () => {
     const user = userEvent.setup();
     const onReversedChange = vi.fn();
