@@ -7,6 +7,31 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Through PgBouncer 1.20 or later in transaction mode, dataset exports now work
+  in every format. Before, PgBouncer refused the statement timeout that all
+  formats but GeoParquet sent as a connection option.
+
+### Security
+
+- On a single-tenant server, dataset exports now read their table as
+  `geolens_reader`, the read-only role map tiles already use, instead of the
+  application's database login. This covers every format, and the checks that a
+  GET or HEAD runs when no cached file answers it. The `where` filter language
+  stays the main control. When the login can't switch to the role, the role
+  has no `SELECT` on the table or row-level security applies to it there,
+  GeoLens logs the warning `export_reader_unavailable` and exports as the
+  login, as before. A KML or KMZ export whose geometry needs repair does the
+  same when the role can't create temporary views. Two kinds of registered
+  dataset need a step from you before they export again: a foreign table needs
+  a user mapping for `geolens_reader`, and a view that calls functions with
+  restricted access needs `EXECUTE` on them for it. See
+  [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
+  FlatGeobuf and GeoJSON exports of some datasets imported before 1.23 no
+  longer carry GDAL's stored layer metadata. Multi-tenant servers and workspace
+  exports keep the roles they had.
+
 ## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
