@@ -57,6 +57,7 @@ from ._sdk_helpers import (
     connect_failed,
     long_request_timeout,
     make_client,
+    network_error_text,
     request_was_sent,
     reset_error_output,
     set_error_output,
@@ -268,7 +269,7 @@ def _credential_format_problem(value: object) -> Optional[str]:
 
 
 def _supplied_credential_error(option: str, problem: str) -> str:
-    label = "API key" if option == "--api-key" else "token"
+    article, label = ("an", "API key") if option == "--api-key" else ("a", "token")
     if problem == "whitespace":
         return (
             f"{option} must not start or end with whitespace. "
@@ -276,7 +277,7 @@ def _supplied_credential_error(option: str, problem: str) -> str:
         )
     return (
         f"{option} must use only ASCII characters. "
-        f"Pass a {label} that can be sent in an HTTP header."
+        f"Pass {article} {label} that can be sent in an HTTP header."
     )
 
 
@@ -870,7 +871,7 @@ def apply_manifest_command(
         if request_was_sent(exc) and (created_uploads or not dry_run):
             # The request may have reached the server. Its error is on stderr
             # already, but a JSON report needs it too.
-            message = f"Network error: {type(exc.__context__).__name__}"
+            message = network_error_text(exc.__context__)
             if not dry_run:
                 advice = _manifest_apply.MAY_HAVE_APPLIED
                 message = f"{message}. {advice}" if state.json_mode else advice
@@ -905,7 +906,7 @@ def apply_manifest_command(
                 state.output.warn(warning + ", ".join(str(job_id) for job_id in failed))
             _fail_manifest_apply(
                 state,
-                f"Network error: {type(exc.__context__).__name__}",
+                network_error_text(exc.__context__),
                 exit_code,
                 cancelled,
                 failed,

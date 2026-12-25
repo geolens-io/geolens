@@ -373,6 +373,8 @@ restart and what to do when an upgrade fails partway.
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. It lists the layers and exits 2, and the new
   `--layer` option picks one.
+- When `geolens` can't connect through a proxy, the error names the proxy's host
+  and port, without its user name or password.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated
   values and numbers above 2147483647 were lost without a warning, or failed the
   import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
