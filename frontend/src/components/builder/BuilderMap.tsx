@@ -22,6 +22,7 @@ import { useTileTokens, useInvalidateTileTokens } from '@/hooks/use-tile-token';
 import { isSessionRenewalPending, useTileAuthRecovery, useVisibleTileTokenRefresh } from '@/hooks/use-tile-auth-recovery';
 import { useTileTokenError } from './hooks/use-tile-token-error';
 import { getEnvConfig } from '@/lib/env';
+import { queryDrawnFeatures } from '@/lib/map-style';
 import { pushReportEntry, reportTileTokenRemint } from '@/lib/report';
 import { useAuthStore } from '@/stores/auth-store';
 import { useWebGLRecovery } from '@/hooks/use-webgl-recovery';
@@ -49,7 +50,6 @@ import {
   ensureRasterDemTerrainSource,
   normalizeTerrainExaggeration,
   refreshVectorSourceTiles,
-  registerBasemapStyleGeneration,
   syncRenderContext,
   TERRAIN_SOURCE_ID,
 } from './map-sync';
@@ -58,7 +58,8 @@ import { resolveTerrainSourceLayer } from './map-stack';
 import { isGenericGeometryType } from './layer-adapters/shared';
 import { mixedInteractiveLayerIds } from './layer-adapters/mixed-adapter';
 import { maybeWarnSmallDemCoverage, resetSmallDemWarning } from './terrain-coverage';
-import { applyMapBasemapAppearance, syncMapComposition } from './map-composition-sync';
+import { syncMapComposition } from './map-composition-sync';
+import { useBasemapAppearance } from './hooks/use-basemap-appearance';
 import type { MapLibreEvent, MapMouseEvent } from 'maplibre-gl';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { MapBasemapConfig, MapLayerResponse, MapTerrainConfig } from '@/types/api';
@@ -95,6 +96,8 @@ interface BuilderMapProps {
   terrainConfig?: MapTerrainConfig | null;
   basemapConfig?: MapBasemapConfig | null;
   onMapRef?: (map: MaplibreMap | null) => void;
+  /** A new number remounts MapGL, whose controls otherwise stay on the map a pause destroyed. */
+  mapVisit?: number;
   showBasemapLabels?: boolean;
 }
 
@@ -207,6 +210,7 @@ export const BuilderMap = memo(function BuilderMap({
   terrainConfig = null,
   basemapConfig = null,
   onMapRef,
+  mapVisit,
   showBasemapLabels = true,
 }: BuilderMapProps) {
   const { t } = useTranslation('builder');
@@ -215,7 +219,7 @@ export const BuilderMap = memo(function BuilderMap({
   const managedSourcesRef = useRef<Set<string>>(new Set());
   // Mount-time projection for the MapGL prop, frozen because a CHANGED prop
   // hits react-maplibre's unguarded _updateSettings setter, which throws mid
-  // style-swap; runtime toggles go through applyMapBasemapAppearance.
+  // style-swap; runtime toggles go through useBasemapAppearance.
   const [initialProjection] = useState(() => basemapConfig?.projection ?? 'mercator');
   const errorHandlerRef = useRef<((e: { error: { message?: string; status?: number }; sourceId?: string }) => void) | null>(null);
   const styleImageMissingHandlerRef = useRef<((id: string) => void) | null>(null);
@@ -550,12 +554,6 @@ export const BuilderMap = memo(function BuilderMap({
     (e: MapLibreEvent) => {
       const map = e.target;
       mapRef.current = map;
-      // FIRST thing in the map-creation path, so this is the
-      // earliest-registered `style.load` listener and the basemap paint cache
-      // is invalidated before any appearance pass runs against a newly loaded
-      // style. Registering it lazily from the appearance helper would put it
-      // behind the persistent handler below.
-      registerBasemapStyleGeneration(map);
       // Keep the state mirror in sync with the ref so consumers (e.g.
       // MapCoordReadout) re-render when the map binds.
       setMapInstance(map);
@@ -819,25 +817,31 @@ export const BuilderMap = memo(function BuilderMap({
     });
   }, [applyTerrainConfig, refreshQueryLayerIds]);
 
+  const { attachMap, drawBasemapAppearance } = useBasemapAppearance({
+    mapRef,
+    mapReady,
+    basemapConfig,
+    showBasemapLabels,
+    getLayerIds: () => layersRef.current.map(({ id }) => ({ id })),
+  });
+
   // Re-add data layers after basemap switch (persistent listener). Unlike a
   // per-URL map.once(), this listener survives any number of rapid style swaps;
   // a cleanup that removed it before style.load fired would drop the sync.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (!tileConfigReady) return;
 
     const onStyleLoad = () => {
-      const { layers: l, tokenMap: t, showBasemapLabels: sbl, basemapConfig: bc } = syncInputsRef.current;
+      const { layers: l, tokenMap: t, tileConfigReady: configReady } = syncInputsRef.current;
       managedSourcesRef.current = new Set();
       lastOrderKeyRef.current = '';
       // Gate on tokenMap presence so a later token arrival is picked up by the
       // main sync effect's tokenMap dep — no separate retry needed.
-      if (l.some((layer) => layer.dataset_id && !t.has(layer.dataset_id))) {
+      if (!configReady || l.some((layer) => layer.dataset_id && !t.has(layer.dataset_id))) {
         // The swap reset the style's projection and basemap appearance; restore
-        // them even while the token gate defers layer sync, so token
-        // availability never controls projection.
-        applyMapBasemapAppearance({ map, basemapConfig: bc, showBasemapLabels: sbl });
+        // them even while the data layers wait for their config or tokens.
+        drawBasemapAppearance(map);
         return;
       }
       // Post-basemap-swap: defer terrain to the next idle (immediateTerrain=false).
@@ -848,7 +852,7 @@ export const BuilderMap = memo(function BuilderMap({
     return () => {
       map.off('style.load', onStyleLoad);
     };
-  }, [mapReady, tileConfigReady, composeSync]);
+  }, [mapReady, composeSync, drawBasemapAppearance]);
 
   /**
    * Run a full layer sync against the map, mirroring ViewerMap's `runSync`. The
@@ -970,16 +974,8 @@ export const BuilderMap = memo(function BuilderMap({
     };
 
     const handleClick = (e: MapMouseEvent) => {
-      if (!map.isStyleLoaded()) return;
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = queryLayerIdsRef.current;
-
-      if (queryLayers.length === 0) {
-        setPopupInfo(null);
-        return;
-      }
-
-      const hits = map.queryRenderedFeatures(e.point, { layers: queryLayers });
+      const hits = queryDrawnFeatures(map, e.point, queryLayerIdsRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         handleClusterHit(clusterHit.feature, clusterHit.hit, e.lngLat);
@@ -1004,9 +1000,7 @@ export const BuilderMap = memo(function BuilderMap({
     const handleMouseMove = (e: MapMouseEvent) => {
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
-        if (!map.isStyleLoaded()) return;
         if (measureActiveRef.current || drawActiveRef.current) return;
-        const queryLayers = queryLayerIdsRef.current;
 
         let canvas;
         try {
@@ -1016,12 +1010,7 @@ export const BuilderMap = memo(function BuilderMap({
         }
         if (!canvas) return;
 
-        if (queryLayers.length === 0) {
-          canvas.style.cursor = '';
-          return;
-        }
-
-        const features = map.queryRenderedFeatures(e.point, { layers: queryLayers });
+        const features = queryDrawnFeatures(map, e.point, queryLayerIdsRef.current);
         // Mirror handleClick's per-feature filter so the cursor only signals
         // interactivity when at least one hit is a cluster or on a popup-enabled layer.
         const interactive = features.some((f) => {
@@ -1036,8 +1025,6 @@ export const BuilderMap = memo(function BuilderMap({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = queryLayerIdsRef.current;
-      if (queryLayers.length === 0) return;
       let canvas: HTMLCanvasElement | null = null;
       try {
         canvas = map.getCanvas();
@@ -1049,7 +1036,7 @@ export const BuilderMap = memo(function BuilderMap({
         (canvas.clientWidth || canvas.width) / 2,
         (canvas.clientHeight || canvas.height) / 2,
       ];
-      const hits = map.queryRenderedFeatures(point, { layers: queryLayers });
+      const hits = queryDrawnFeatures(map, point, queryLayerIdsRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         event.preventDefault();
@@ -1198,23 +1185,6 @@ export const BuilderMap = memo(function BuilderMap({
     terrainLayerKey,
     tokenSig,
   ]);
-
-  // Reorder and restyle basemap labels/details when appearance controls change.
-  // Data labels must be re-stacked above basemap labels after toggling.
-  //
-  // If basemap_position='top', run the reorderBasemapAboveData pass LAST so
-  // basemap fill/raster layers end up ABOVE data geometry; the standard
-  // pipeline above assumes basemap-below-data.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    applyMapBasemapAppearance({
-      map,
-      basemapConfig,
-      showBasemapLabels,
-      reorderDataLayerIds: layersRef.current.map((l) => ({ id: l.id })),
-    });
-  }, [basemapConfig, showBasemapLabels, mapReady]);
 
   // Track whether we've restored a saved view (skip auto-fit on initial load)
   const hasSavedView = !!(initialViewState?.center_lng != null && initialViewState?.center_lat != null);
@@ -1390,6 +1360,8 @@ export const BuilderMap = memo(function BuilderMap({
         </div>
       )}
       <MapGL
+        key={mapVisit}
+        ref={attachMap}
         initialViewState={defaultView}
         mapStyle={mapStyle}
         styleDiffing={false}

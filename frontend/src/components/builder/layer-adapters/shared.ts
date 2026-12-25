@@ -354,6 +354,15 @@ export function setDynamicPaintProperty(
   );
 }
 
+/**
+ * Set a basemap paint value with no easing. MapLibre otherwise fades from the
+ * style's own value, so a map would open on the basemap it replaces.
+ */
+export function setBasemapPaintProperty(map: MaplibreMap, layerId: string, key: string, value: unknown): void {
+  setDynamicPaintProperty(map, layerId, `${key}-transition`, { duration: 0, delay: 0 });
+  setDynamicPaintProperty(map, layerId, key, value);
+}
+
 /** Layout half of `setDynamicPaintProperty` — same boundary, same rationale. */
 export function setDynamicLayoutProperty(
   map: Pick<MaplibreMap, 'setLayoutProperty'>,
