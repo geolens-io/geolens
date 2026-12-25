@@ -12,6 +12,7 @@ import type { StoryDraftResponse, StoryResponse } from '@/types/api';
 vi.mock('@/api/stories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/stories')>()),
   createStory: vi.fn(),
+  getStoryDraft: vi.fn(async () => { throw new Error('offline'); }),
   updateStory: vi.fn(),
   uploadStoryImage: vi.fn(),
 }));
@@ -166,7 +167,7 @@ describe('StoryDetailsDialog cover', () => {
     const user = userEvent.setup();
     renderDetails();
     const save = screen.getByRole('button', { name: 'Save details' });
-    expect(save).toBeEnabled();
+    await waitFor(() => expect(save).toBeEnabled());
 
     await user.upload(screen.getByTestId('story-image-input'), new File(['png'], 'cover.png', { type: 'image/png' }));
     await waitFor(() => expect(save).toBeDisabled());

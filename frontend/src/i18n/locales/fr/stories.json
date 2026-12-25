@@ -63,6 +63,8 @@
     "saveFailed": "Impossible d'enregistrer les détails",
     "onlyGroupsSaved": "Les groupes sont enregistrés. Les autres changements ne le sont pas encore.",
     "onlyDetailsSaved": "Les autres changements sont enregistrés. Le changement de groupes ne l'est pas encore.",
+    "stillShared": "Enregistré, mais le récit n'est pas privé : ces groupes peuvent toujours le lire, car ils ont été ajoutés ailleurs entre-temps : {{groups}}. Pour leur retirer l'accès, supprimez-les ci-dessus et enregistrez à nouveau.",
+    "stillSharedUnknown": "Enregistré, mais le récit n'est pas privé : un groupe ajouté ailleurs entre-temps peut toujours le lire. Rechargez la page pour voir lequel.",
     "cover": {
       "heading": "Image de couverture",
       "hint": "Affichée sur la fiche de l’histoire et au-dessus de son premier chapitre. Elle change quand vous enregistrez ces détails.",

@@ -2591,6 +2591,19 @@ describe('sharing a map with groups', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('stays open while a group change is being saved', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    vi.mocked(useMapAudienceBusy).mockReturnValue(true);
+    setup({ visibility: 'restricted', groups: [SURVEYORS], hasShareToken: false, onOpenChange });
+
+    await user.click(screen.getByRole('button', { name: 'stub change groups' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    vi.mocked(useMapAudienceBusy).mockReturnValue(false);
+  });
+
   it('opens the group editor on a private map without changing visibility', async () => {
     const user = userEvent.setup();
     const { publishMapFn } = setup({ visibility: 'private', groups: [], hasShareToken: false });

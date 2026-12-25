@@ -969,7 +969,7 @@ export function ShareDialog({
   // While the group picker's list is open, Escape closes the list, not the dialog.
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [groupsUnsaved, setGroupsUnsaved] = useState(false);
-  const closeGuard = useGroupCloseGuard(groupsUnsaved, onOpenChange);
+  const closeGuard = useGroupCloseGuard(groupsUnsaved, onOpenChange, groupsUnsaved && audienceBusy);
   // The restrict_public_visibility instance setting caps
   // non-admins at non-public; the server enforces it with a 403, this only
   // disables the Public choice.

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { render, screen, waitFor, within } from '@/test/test-utils';
-import { setStoryGroups, updateStory } from '@/api/stories';
+import { getStoryDraft, setStoryGroups, updateStory } from '@/api/stories';
 import { listMyGroups } from '@/api/groups';
 import { ApiError } from '@/api/client';
 import type { StoryDraftResponse, StoryGroupsResponse, StoryResponse } from '@/types/api';
@@ -10,6 +10,7 @@ import { StoryDetailsDialog } from '../StoryDetailsDialog';
 
 vi.mock('@/api/stories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/stories')>()),
+  getStoryDraft: vi.fn(),
   setStoryGroups: vi.fn(),
   updateStory: vi.fn(),
 }));
@@ -53,6 +54,7 @@ function serve(story: StoryDraftResponse) {
   server = story;
   unreadable = [];
   calls.length = 0;
+  vi.mocked(getStoryDraft).mockImplementation(async () => server);
   vi.mocked(updateStory).mockImplementation(async (_id, body) => {
     calls.push(`details ${JSON.stringify(body)}`);
     const closed = server.groups?.length ? 'restricted' : 'private';
@@ -74,8 +76,8 @@ function serve(story: StoryDraftResponse) {
   });
 }
 
-function Editor({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
-  const [story, setStory] = useState(server);
+function Editor({ loaded, onOpenChange }: { loaded: StoryDraftResponse; onOpenChange: (open: boolean) => void }) {
+  const [story, setStory] = useState(loaded);
   const [open, setOpen] = useState(true);
   return (
     <StoryDetailsDialog
@@ -93,10 +95,11 @@ function Editor({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   );
 }
 
-function openDialog(story: StoryDraftResponse) {
-  serve(story);
+/** `now` is what the server holds when another editor changed the story after the page loaded it. */
+function openDialog(story: StoryDraftResponse, now = story) {
+  serve(now);
   const onOpenChange = vi.fn();
-  render(<Editor onOpenChange={onOpenChange} />);
+  render(<Editor loaded={story} onOpenChange={onOpenChange} />);
   return { user: userEvent.setup(), onOpenChange };
 }
 type User = ReturnType<typeof userEvent.setup>;
@@ -309,6 +312,66 @@ describe('sharing in the story details dialog', () => {
     await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(calls).toEqual([]);
+  });
+
+  it('stays open while a save runs, so its refusal is seen', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    let refuse!: (error: Error) => void;
+    vi.mocked(updateStory).mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
+    await addGroup(user, 'Surveyors');
+    await pickVisibility(user, 'Internal');
+    await saveDetails(user);
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    refuse(new ApiError('Nope', 500));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nope');
+    expect(calls).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('says who still reads a story made private when a group was added elsewhere', async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
+    await pickVisibility(user, 'Private');
+    server = { ...server, groups: [PLANNERS] };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the story isn't private: .*: Planners\./);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Restricted');
+
+    calls.length = 0;
+    await removeGroup(user, 'Planners');
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(calls).toEqual(['groups ']);
+    expect(server.visibility).toBe('private');
+  });
+
+  it("says a group still reads the story when it can't read which", async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
+    await pickVisibility(user, 'Private');
+    server = { ...server, groups: [PLANNERS] };
+    vi.mocked(getStoryDraft).mockRejectedValue(new ApiError('Nope', 500));
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Reload the page to see which/);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('starts from the groups the server has now, not the ones the page loaded', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED, { ...STORY });
+    await addGroup(user, 'Planners');
+    expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(calls).toEqual(['groups g-2']);
   });
 
   it('closes without a question when the sharing is unchanged', async () => {

@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import {
+  getStoryDraft,
   setStoryGroups,
   sharingMapsClears,
   storyAssetPath,
@@ -30,6 +31,7 @@ import { useGroupDraft } from '@/hooks/use-group-draft';
 import { getVisibilityLabel } from '@/i18n/labels';
 import { formatMutationError } from '@/lib/error-map';
 import type {
+  GroupRef,
   StoryDraftResponse,
   StoryGroupsResponse,
   StoryResponse,
@@ -62,6 +64,8 @@ interface SaveFailure {
   reason?: string;
   /** Maps narrower than the visibility picked. */
   maps?: MapsBlockingStory;
+  /** Everything is saved, but these groups, picked by someone else, still read the story. */
+  stillShared?: GroupRef[];
 }
 
 interface StoryDetailsDialogProps {
@@ -69,6 +73,7 @@ interface StoryDetailsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (story: StoryResponse) => void;
+  /** The groups the server has now, after a save or a fresh read. */
   onGroupsSaved: (result: StoryGroupsResponse) => void;
 }
 
@@ -76,7 +81,8 @@ interface StoryDetailsDialogProps {
 export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroupsSaved }: StoryDetailsDialogProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [sharingUnsaved, setSharingUnsaved] = useState(false);
-  const guard = useGroupCloseGuard(sharingUnsaved, onOpenChange);
+  const [saving, setSaving] = useState(false);
+  const guard = useGroupCloseGuard(sharingUnsaved, onOpenChange, saving);
   return (
     <Dialog open={open} onOpenChange={guard.onOpenChange}>
       <DialogContent
@@ -93,6 +99,7 @@ export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroup
           onGroupsSaved={onGroupsSaved}
           onPickerOpenChange={setPickerOpen}
           onSharingUnsavedChange={setSharingUnsaved}
+          onSavingChange={setSaving}
           onClose={() => onOpenChange(false)}
         />
         {guard.confirm}
@@ -107,6 +114,7 @@ function StoryDetailsForm({
   onGroupsSaved,
   onPickerOpenChange,
   onSharingUnsavedChange,
+  onSavingChange,
   onClose,
 }: {
   story: StoryDraftResponse;
@@ -114,6 +122,7 @@ function StoryDetailsForm({
   onGroupsSaved: (result: StoryGroupsResponse) => void;
   onPickerOpenChange: (open: boolean) => void;
   onSharingUnsavedChange: (unsaved: boolean) => void;
+  onSavingChange: (saving: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('stories');
@@ -126,6 +135,10 @@ function StoryDetailsForm({
   // Saving mid-upload would keep the old cover and close the dialog, cancelling the upload.
   const [coverUploading, setCoverUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  useTableDraft(saving, onSavingChange);
+  // A save sends the whole group list, so it waits for the server's current
+  // one: the page's copy could put back a group removed since it loaded.
+  const [groupsRead, setGroupsRead] = useState(false);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
   // Maps some chosen group can't read. The groups are saved once the author answers.
   const [groupMaps, setGroupMaps] = useState<MapsBlockingStory | null>(null);
@@ -139,6 +152,28 @@ function StoryDetailsForm({
   const visibilityChanged =
     visibility !== story.visibility && !(groups.dirty && reach(visibility) === 0 && reach(story.visibility) === 0);
   useTableDraft(groups.dirty || visibilityChanged, onSharingUnsavedChange);
+
+  /** Takes over the server's groups, and returns them. */
+  async function readGroups(): Promise<GroupRef[] | null> {
+    const same = captureAccount();
+    const draft = await getStoryDraft(story.id);
+    if (!same()) return null;
+    const read = draft.groups ?? [];
+    const known = new Set(currentGroups.map((g) => g.id));
+    if (draft.visibility !== story.visibility || read.length !== known.size || read.some((g) => !known.has(g.id))) {
+      onGroupsSaved({ visibility: draft.visibility, groups: read });
+      setVisibility((picked) => (picked === story.visibility ? draft.visibility : picked));
+    }
+    return read;
+  }
+
+  const readOnOpen = useEffectEvent(readGroups);
+  useEffect(() => {
+    // Without an answer the page's list has to do; the save has its own errors.
+    void readOnOpen()
+      .catch(() => null)
+      .then(() => setGroupsRead(true));
+  }, []);
 
   async function save(confirm?: ShareBlockingMaps) {
     const body: StoryUpdate = {};
@@ -170,6 +205,20 @@ function StoryDetailsForm({
           if (!same()) return;
           onSaved(result);
           setVisibility(result.visibility);
+          // Someone else shared the story after this dialog read its groups.
+          if (visibility === 'private' && result.visibility === 'restricted' && !groups.dirty) {
+            const read = await readGroups().catch(() => null);
+            if (!same()) return;
+            const stillShared = read?.filter((g) => !currentGroups.some((c) => c.id === g.id)) ?? [];
+            if (stillShared.length > 0) {
+              setFailure({ saved: null, stillShared });
+              return;
+            }
+            if (!read && currentGroups.length === 0) {
+              setFailure({ saved: null, reason: t('details.stillSharedUnknown') });
+              return;
+            }
+          }
         } else {
           const result = await setStoryGroups(story.id, groups.selected.map((g) => g.id), confirm);
           if (!same()) return;
@@ -258,7 +307,7 @@ function StoryDetailsForm({
         visibility={visibility}
         hadGroups={currentGroups.length > 0}
         draft={groups}
-        busy={saving}
+        busy={saving || !groupsRead}
         onEdit={() => setFailure(null)}
         inputRef={pickerRef}
         onPickerOpenChange={onPickerOpenChange}
@@ -269,13 +318,16 @@ function StoryDetailsForm({
           {failure.saved === 'groups' && <p>{t('details.onlyGroupsSaved')}</p>}
           {failure.saved === 'details' && <p>{t('details.onlyDetailsSaved')}</p>}
           {failure.reason && <p>{failure.reason}</p>}
+          {failure.stillShared && (
+            <p>{t('details.stillShared', { groups: failure.stillShared.map((g) => g.name).join(', ') })}</p>
+          )}
           {failure.maps ? (
             <>
               <p>{t('details.visibilityBlocked')}</p>
               <BlockingMapsList maps={failure.maps.maps} unreadableMaps={failure.maps.unreadableMaps} />
             </>
           ) : (
-            !failure.saved && !failure.reason && <p>{t('groups.notSaved')}</p>
+            !failure.saved && !failure.reason && !failure.stillShared && <p>{t('groups.notSaved')}</p>
           )}
         </div>
       )}
@@ -335,10 +387,10 @@ function StoryDetailsForm({
         </ul>
       </ConfirmDialog>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
+        <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
           {t('common:cancel')}
         </Button>
-        <Button type="submit" disabled={!title.trim() || saving || coverUploading}>
+        <Button type="submit" disabled={!title.trim() || saving || coverUploading || !groupsRead}>
           {saving ? t('details.saving') : t('details.save')}
         </Button>
       </DialogFooter>
