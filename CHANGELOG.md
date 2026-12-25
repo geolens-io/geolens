@@ -164,13 +164,11 @@ restart and what to do when an upgrade fails partway.
   `details`. Audit retention is off by default, so the values are kept until an
   administrator sets it, including after the feature, its dataset or the
   editing account is deleted. `UPGRADING.md` names the setting.
-- The catalog has a Needs attention filter for people who can edit datasets. It
-  lists the datasets you can edit whose source is missing, unreachable or overdue
-  for a refresh, or whose latest refresh failed or was blocked, says why for
-  each, and links to the dataset's Source tab. `GET /api/search/datasets/` takes
+- The catalog has a Needs attention filter for signed-in users. It lists the
+  datasets you can edit whose source is missing, unreachable or overdue for a
+  refresh, or whose latest refresh failed or was blocked, says why for each,
+  and links to the dataset's Source tab. `GET /api/search/datasets/` takes
   `needs_attention=true` and then gives each result `attention_reasons`.
-  `GET /api/search/facets/` takes it too, so the counts beside the filters follow
-  this filter.
 - Releases now include `image-digests.json` so operators can check which
   images passed the production smoke test. A retry can no longer replace
   numbered image tags after an interrupted release or move stable aliases
@@ -373,34 +371,6 @@ restart and what to do when an upgrade fails partway.
 - License can be edited on a dataset's Metadata tab, and the "License is
   required" check links to it. Before, only the API could set it, so that check
   could block publishing.
-- "Save details" in a story's Details dialog now also saves a change to its
-  groups. Before, the dialog closed and dropped the change, so a group that was
-  taken off the list could still read the story. The separate "Save groups"
-  button is gone, and the dialog stays open and says what isn't saved when the
-  server refuses a part. Picking Private on a story that only its groups can read
-  now takes the groups off. If someone else added a group in the meantime, the
-  dialog stays open and names the groups that can still read the story. Saving
-  the groups of a story, map or dataset also says so when its visibility was
-  changed somewhere else in the meantime. Closing
-  the story or map sharing dialog with Escape, X or a click outside asks first
-  when a sharing change isn't saved, and a dataset's Access tab keeps an unsaved
-  group change when you switch tabs.
-- After you share a story with a group, the Details dialog names the datasets in
-  its maps that the group can't read. Before, its members could open a story with
-  an empty map and nothing said why. `PUT /api/stories/{id}/groups/` answers with
-  `hidden_datasets`.
-- An API key that stopped working because its account's role, password, sign-in
-  method or status changed is no longer shown as active. Settings, the admin's
-  Edit User dialog and a dataset's write keys now mark it as stopped and say why.
-  A dataset's owner sees that someone else's key stopped, but not why. The three
-  API key lists return `stopped_reason`, and `is_active` still means only that
-  the key wasn't revoked.
-- A signed-out visitor who opens a link to a dataset they can't see gets a Sign
-  in button. That button and the header's Sign In return to the same page
-  afterwards, also with single sign-on.
-- For a dataset that isn't public, the curl, Python and QGIS examples on its
-  Access tab now say that they need an API key. Signed-out visitors no longer get
-  an empty Validation Status card on the Metadata tab.
 - Revoking several embed tokens at once from the admin page no longer answers 500
   when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
