@@ -109,7 +109,9 @@ describe('workspace export permission', () => {
 
   it('leaves out a stored grant the server refuses, so another change can be saved', async () => {
     const user = userEvent.setup();
-    const { onSave } = renderTab({
+    const onSave = vi.fn();
+    renderTab({
+      onSave,
       settings: permissionSettings({
         admin: { manage_users: true, manage_settings: true },
         editor: { manage_users: true, upload: true },

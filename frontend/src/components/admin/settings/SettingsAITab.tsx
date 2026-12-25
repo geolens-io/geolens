@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, Info, Loader2, XCircle, AlertTriangle, Zap } from 'lucide-react';
 import { SettingsFormActions } from './SettingsFormActions';
@@ -25,6 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { SettingSourceBadge } from './SettingSourceBadge';
 import { findSetting } from './utils';
 import { useSettingsForm, type ResetHandler } from './useSettingsForm';
+import { useFieldRefusals, type FieldRefusalProps } from './useFieldRefusals';
 import { useApiKeyStatus } from '@/hooks/use-settings';
 import {
   useEmbeddingStats,
@@ -37,11 +38,9 @@ import { useEdition } from '@/hooks/use-edition';
 import { detectEmbeddingDims } from '@/api/settings';
 import type { ClaudePlatform, SettingItem } from '@/api/settings';
 import { probeAIStatus } from '@/api/admin';
-import { ApiError } from '@/api/client';
-import { describeFieldErrors } from '@/lib/error-map';
 import type { AIProbeCheck, AIProbeReport } from '@/types/api';
 
-interface TabProps {
+interface TabProps extends FieldRefusalProps {
   settings: SettingItem[];
   envOnly: boolean;
   onSave: (changes: Record<string, unknown>) => void | Promise<boolean>;
@@ -49,13 +48,7 @@ interface TabProps {
   isSaving: boolean;
   settingsUpdatedAt?: number;
   saveFailed?: boolean;
-  /** The failed save's error, whose field errors mark the inputs they name. */
-  saveError?: unknown;
   onDirtyChange?: (dirty: boolean) => void;
-  /** Fields whose refusal a discard or reset retired. The page holds them so
-   *  they stay retired when the tab remounts. */
-  dismissedFieldKeys?: readonly string[];
-  onDismissFieldErrors?: (keys: readonly string[]) => void;
 }
 
 // Product names, so they stay untranslated.
@@ -78,51 +71,16 @@ const AI_FIELDS = [
   { key: 'embedding_dims', defaultValue: '0', coerce: String },
 ] as const;
 
-// Setting keys with a text or number input, and that input's id.
-const FIELD_INPUT_IDS = {
-  max_ai_tokens_per_user_per_day: 'max-ai-tokens-per-day',
-  llm_model: 'llm-model',
-  openai_base_url: 'openai-base-url',
-  embedding_model: 'embedding-model',
-  embedding_base_url: 'embedding-base-url',
-  embedding_dims: 'embedding-dims',
-} as const;
-type FieldKey = keyof typeof FIELD_INPUT_IDS;
-
-export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, saveError, onDirtyChange, dismissedFieldKeys = [], onDismissFieldErrors }: TabProps) {
+export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange, ...refusals }: TabProps) {
   const { t } = useTranslation('admin');
-  const fieldLabels: Record<FieldKey, string> = {
-    max_ai_tokens_per_user_per_day: t('ai.labels.maxAiTokensPerDay'),
-    llm_model: t('ai.labels.model'),
-    openai_base_url: t('ai.labels.openaiBaseUrl'),
-    embedding_model: t('ai.labels.embeddingModel'),
-    embedding_base_url: t('ai.labels.embeddingBaseUrl'),
-    embedding_dims: t('ai.labels.embeddingDims'),
+  const refusable = {
+    max_ai_tokens_per_user_per_day: { id: 'max-ai-tokens-per-day', label: t('ai.labels.maxAiTokensPerDay') },
+    llm_model: { id: 'llm-model', label: t('ai.labels.model') },
+    openai_base_url: { id: 'openai-base-url', label: t('ai.labels.openaiBaseUrl') },
+    embedding_model: { id: 'embedding-model', label: t('ai.labels.embeddingModel') },
+    embedding_base_url: { id: 'embedding-base-url', label: t('ai.labels.embeddingBaseUrl') },
+    embedding_dims: { id: 'embedding-dims', label: t('ai.labels.embeddingDims') },
   };
-  const { fields: fieldErrors } = describeFieldErrors(
-    saveError instanceof ApiError ? saveError.fieldErrors : undefined,
-    Object.fromEntries(
-      Object.entries(fieldLabels).map(([key, label]) => [`settings.${key}`, label]),
-    ),
-  );
-  const fieldError = (key: FieldKey) =>
-    dismissedFieldKeys.includes(key) ? undefined : fieldErrors[`settings.${key}`];
-  const invalidProps = (key: FieldKey) =>
-    fieldError(key)
-      ? { 'aria-invalid': true, 'aria-describedby': `${FIELD_INPUT_IDS[key]}-error` }
-      : {};
-  const invalidMessage = (key: FieldKey) =>
-    fieldError(key) ? (
-      <p id={`${FIELD_INPUT_IDS[key]}-error`} className="text-sm text-destructive">
-        {fieldError(key)}
-      </p>
-    ) : null;
-  // After a refused save, focus the first field the server named so a screen
-  // reader reads its label and the message tied to it.
-  const firstInvalidField = (Object.keys(FIELD_INPUT_IDS) as FieldKey[]).find(fieldError);
-  useEffect(() => {
-    if (firstInvalidField) document.getElementById(FIELD_INPUT_IDS[firstInvalidField])?.focus();
-  }, [saveError, firstInvalidField]);
   const { can } = usePermissions();
   const canManageUsers = can('manage_users');
   // The shared useAIStatusReader hook keeps ai-status surfaces from drifting
@@ -152,23 +110,8 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
     backfillJob.data?.status === 'running' ||
     Boolean(embeddingStats?.current_run);
 
-  const { values, setters, dirty, hasDirty, discard: discardDraft, onReset: resetField } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
-  const discard = () => {
-    discardDraft();
-    onDismissFieldErrors?.(Object.keys(FIELD_INPUT_IDS));
-  };
-  const valuesRef = useRef(values);
-  valuesRef.current = values;
-  const onReset = async (key: string) => {
-    const sent = (values as Record<string, unknown>)[key];
-    const succeeded = await resetField(key);
-    // A field edited after the reset was sent holds a draft the server never
-    // saw, so its refusal stands.
-    if (succeeded === true && (valuesRef.current as Record<string, unknown>)[key] === sent) {
-      onDismissFieldErrors?.([key]);
-    }
-    return succeeded;
-  };
+  const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { fieldError, invalidProps, invalidMessage, discard, onReset } = useFieldRefusals(refusable, refusals, { values, ...form });
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
   const [probe, setProbe] = useState<AIProbeReport | null>(null);

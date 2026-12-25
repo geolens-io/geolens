@@ -48,6 +48,9 @@ _GITHUB_PUBLIC_HOSTS = frozenset({"github.com", "api.github.com"})
 class OAuthProviderConfigurationError(ValueError):
     """An OAuth provider configuration violates a security invariant."""
 
+    #: The provider field at fault, when one alone is.
+    field: str | None = None
+
 
 class OAuthCredentialDestinationError(OAuthProviderConfigurationError):
     """A credential destination changed without an explicit secret rotation."""
@@ -182,7 +185,11 @@ def _provider_endpoint_values(
             "OAuth providers must use either discovery or explicit endpoints, not both"
         )
     for field in _OAUTH_ENDPOINT_FIELDS:
-        _reject_obvious_internal_endpoint(values.get(field))
+        try:
+            _reject_obvious_internal_endpoint(values.get(field))
+        except OAuthProviderConfigurationError as exc:
+            exc.field = field
+            raise
     return values
 
 

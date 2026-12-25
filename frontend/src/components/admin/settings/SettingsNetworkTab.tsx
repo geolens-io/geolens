@@ -9,12 +9,13 @@ import { SettingsFormActions } from './SettingsFormActions';
 import { findSetting } from './utils';
 import { coerceStoryFrameHosts, StoryFrameHostsField } from './StoryFrameHostsField';
 import { useSettingsForm, type ResetHandler } from './useSettingsForm';
+import { useFieldRefusals, type FieldRefusalProps } from './useFieldRefusals';
 import { useNotificationStatus, useSendTestNotification } from '@/hooks/use-settings';
 import type { SettingItem, NotificationTestChannelResult } from '@/api/settings';
 import type { StoryFrameHost } from '@/types/api';
 import { Textarea } from '@/components/ui/textarea';
 
-interface TabProps {
+interface TabProps extends FieldRefusalProps {
   settings: SettingItem[];
   envOnly: boolean;
   onSave: (changes: Record<string, unknown>) => void;
@@ -60,9 +61,16 @@ function ChannelResult({ result }: { result: NotificationTestChannelResult }) {
   );
 }
 
-export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {
+export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange, ...refusals }: TabProps) {
   const { t } = useTranslation('admin');
-  const { values, setters, dirty, hasDirty, discard, onReset } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { invalidProps, invalidMessage, discard, onReset } = useFieldRefusals({
+    cors_allowed_origins: { id: 'cors-origins', label: t('settings.network.corsAllowedOrigins') },
+    global_rate_limit: { id: 'global-rate-limit', label: t('settings.network.globalRateLimit') },
+    ogc_items_max_page_size: { id: 'ogc-items-max-page-size', label: t('settings.network.ogcItemsMaxPageSize') },
+    semantic_search_rate_limit: { id: 'semantic-search-rate-limit', label: t('settings.network.semanticSearchRateLimit') },
+    basemap_proxy_rate_limit: { id: 'basemap-proxy-rate-limit', label: t('settings.network.basemapProxyRateLimit') },
+  }, refusals, { values, ...form });
 
   // Notification channel status + test-send.
   const { data: notifStatus, isLoading: notifLoading } = useNotificationStatus();
@@ -99,7 +107,9 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
           placeholder={t('settings.network.corsAllowedOriginsPlaceholder')}
           rows={3}
           className="max-w-md"
+          {...invalidProps('cors_allowed_origins')}
         />
+        {invalidMessage('cors_allowed_origins')}
       </div>
 
       <div className="space-y-2">
@@ -117,7 +127,9 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.global_rate_limit(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('global_rate_limit')}
         />
+        {invalidMessage('global_rate_limit')}
       </div>
 
       <div className="space-y-2">
@@ -135,7 +147,9 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.ogc_items_max_page_size(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('ogc_items_max_page_size')}
         />
+        {invalidMessage('ogc_items_max_page_size')}
       </div>
 
       <div className="space-y-2">
@@ -153,7 +167,9 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.semantic_search_rate_limit(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('semantic_search_rate_limit')}
         />
+        {invalidMessage('semantic_search_rate_limit')}
       </div>
 
       <div className="space-y-2">
@@ -171,7 +187,9 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.basemap_proxy_rate_limit(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('basemap_proxy_rate_limit')}
         />
+        {invalidMessage('basemap_proxy_rate_limit')}
       </div>
 
       <StoryFrameHostsField

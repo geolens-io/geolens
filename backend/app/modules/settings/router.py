@@ -423,6 +423,19 @@ async def _refuse_password_lockout(
 _PROVIDER_SLUG_CONSTRAINT = "oauth_providers_slug_key"
 
 
+def _provider_refused(
+    exc: oauth_service.OAuthProviderConfigurationError,
+) -> HTTPException:
+    """The 422 for a refused provider configuration, naming the field at fault."""
+    if exc.field is None:
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        )
+    return FieldValidationError(
+        detail=str(exc), field_errors=[(["body", exc.field], "value_error", None)]
+    )
+
+
 async def _refuse_duplicate_slug(
     db: AsyncSession, exc: IntegrityError, slug: str | None
 ) -> NoReturn:
@@ -1150,10 +1163,7 @@ async def create_oauth_provider(
     try:
         provider = await oauth_service.create_provider(db, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
+        raise _provider_refused(exc) from exc
     except IntegrityError as exc:
         await _refuse_duplicate_slug(db, exc, body.slug)
     ip = get_client_ip(request)
@@ -1256,10 +1266,7 @@ async def update_oauth_provider(
     try:
         provider = await oauth_service.update_provider(db, provider, body)
     except oauth_service.OAuthProviderConfigurationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
+        raise _provider_refused(exc) from exc
     except IntegrityError as exc:
         await _refuse_duplicate_slug(db, exc, body.slug)
 
