@@ -181,13 +181,17 @@
       "fileTooLarge": "File is larger than the {{size}} MB limit",
       "fileTooSmall": "File is smaller than the minimum size",
       "tooManyFiles": "Up to {{max}} files per batch",
-      "kindOnly": "{{ext}} files are not imported in this mode. Choose \"{{mode}}\" instead"
+      "kindOnly": "{{ext}} files are not imported in this mode. Choose \"{{mode}}\" instead",
+      "zipShapefile": "A shapefile is several files. Put them all in one ZIP and drop that",
+      "zipGeodatabase": "A geodatabase is a folder. Zip the whole .gdb folder and drop that"
     },
     "sizeLimit": "Max 500 MB per file",
     "sizeLimitDynamic": "Max {{size}} MB per file",
     "batchLimit": "Up to {{max}} files per batch",
     "fileRejected": "{{filename}}: {{reason}}",
-    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored."
+    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored.",
+    "namesAndMore_one": "{{names}} and {{count}} more",
+    "namesAndMore_other": "{{names}} and {{count}} more"
   },
   "stac": {
     "label": "STAC API URL · paste the catalog root endpoint",

@@ -148,7 +148,9 @@
       "fileTooLarge": "Die Datei überschreitet das Limit von {{size}} MB",
       "fileTooSmall": "Die Datei ist kleiner als die Mindestgröße",
       "tooManyFiles": "Bis zu {{max}} Dateien pro Stapel",
-      "kindOnly": "{{ext}}-Dateien werden in diesem Modus nicht importiert. Wählen Sie stattdessen „{{mode}}“"
+      "kindOnly": "{{ext}}-Dateien werden in diesem Modus nicht importiert. Wählen Sie stattdessen „{{mode}}“",
+      "zipShapefile": "Ein Shapefile besteht aus mehreren Dateien. Packen Sie alle in ein ZIP und legen Sie dieses ab",
+      "zipGeodatabase": "Eine Geodatabase ist ein Ordner. Packen Sie den gesamten .gdb-Ordner in ein ZIP und legen Sie dieses ab"
     },
     "sizeLimit": "Maximal 500 MB pro Datei",
     "sizeLimitDynamic": "Maximal {{size}} MB pro Datei",
@@ -157,7 +159,9 @@
     "browse": "Durchsuchen",
     "toUpload": "zum Hochladen",
     "subtext": "GeoLens erkennt Geometrie, KRS und Schema, bevor es in den Katalog übernommen wird. Stapel bis zu {{max}} Dateien.",
-    "tilesetSubtext": "GeoLens prüft jedes Archiv und liest dessen tileset.json, bevor etwas gespeichert wird."
+    "tilesetSubtext": "GeoLens prüft jedes Archiv und liest dessen tileset.json, bevor etwas gespeichert wird.",
+    "namesAndMore_one": "{{names}} und {{count}} weitere",
+    "namesAndMore_other": "{{names}} und {{count}} weitere"
   },
   "stac": {
     "label": "STAC-API-URL · Katalog-Stammendpunkt einfügen",

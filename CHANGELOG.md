@@ -872,6 +872,9 @@ restart and what to do when an upgrade fails partway.
   ImageServer URL each get their own message, a detected coordinate column that
   holds text can be selected, and **Load more** is gone once every STAC item is
   listed.
+- Dropping the files of a shapefile or a `.gdb` folder on the import page gives
+  one message that says to zip them, instead of an error for each file. Other
+  refused files share one message per reason.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

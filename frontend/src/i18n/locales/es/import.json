@@ -148,7 +148,9 @@
       "fileTooLarge": "El archivo supera el límite de {{size}} MB",
       "fileTooSmall": "El archivo es menor que el tamaño mínimo",
       "tooManyFiles": "Hasta {{max}} archivos por lote",
-      "kindOnly": "Los archivos {{ext}} no se importan en este modo. Elija «{{mode}}»"
+      "kindOnly": "Los archivos {{ext}} no se importan en este modo. Elija «{{mode}}»",
+      "zipShapefile": "Un shapefile consta de varios archivos. Póngalos todos en un ZIP y suelte ese ZIP",
+      "zipGeodatabase": "Una geodatabase es una carpeta. Comprima toda la carpeta .gdb en un ZIP y suelte ese ZIP"
     },
     "sizeLimit": "Máximo 500 MB por archivo",
     "sizeLimitDynamic": "Máximo {{size}} MB por archivo",
@@ -157,7 +159,9 @@
     "browse": "Examinar",
     "toUpload": "para cargar",
     "subtext": "GeoLens detectará geometría, CRS y esquema antes de enviarlo al catálogo. Lotes de hasta {{max}} archivos.",
-    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada."
+    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada.",
+    "namesAndMore_one": "{{names}} y {{count}} más",
+    "namesAndMore_other": "{{names}} y {{count}} más"
   },
   "stac": {
     "label": "URL de API STAC · pegue el endpoint raíz del catálogo",

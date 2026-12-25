@@ -181,13 +181,17 @@
       "fileTooLarge": "文件超过 {{size}} MB 的限制",
       "fileTooSmall": "文件小于最小大小",
       "tooManyFiles": "每批最多 {{max}} 个文件",
-      "kindOnly": "此模式不导入 {{ext}} 文件。请改选“{{mode}}”"
+      "kindOnly": "此模式不导入 {{ext}} 文件。请改选“{{mode}}”",
+      "zipShapefile": "Shapefile 由多个文件组成。请将它们全部放入一个 ZIP 后再拖放",
+      "zipGeodatabase": "地理数据库是一个文件夹。请将整个 .gdb 文件夹压缩为 ZIP 后再拖放"
     },
     "sizeLimit": "每个文件最大 500 MB",
     "sizeLimitDynamic": "每个文件最大 {{size}} MB",
     "batchLimit": "每批最多 {{max}} 个文件",
     "fileRejected": "{{filename}}：{{reason}}",
-    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。"
+    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。",
+    "namesAndMore_one": "{{names}} 等，另有 {{count}} 个",
+    "namesAndMore_other": "{{names}} 等，另有 {{count}} 个"
   },
   "stac": {
     "label": "STAC API URL · 粘贴目录根端点",

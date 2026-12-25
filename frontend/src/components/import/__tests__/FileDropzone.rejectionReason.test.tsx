@@ -78,4 +78,50 @@ describe('FileDropzone rejection reason', () => {
     expect(message).toContain(i18n.t('import:upload.kindTileset'));
     expect(message).toContain(i18n.t('import:dropzone.rejectionReason.fileTooLarge', { size: 1 }));
   });
+
+  describe('a drop with many unsupported files', () => {
+    const inFolder = (path: string) =>
+      Object.defineProperty(new File(['x'], path.split('/').pop()!), 'webkitRelativePath', { value: path });
+
+    async function drop(files: File[], allowedExtensions = ['.gpkg', '.zip']) {
+      const onFilesAccepted = vi.fn();
+      const user = userEvent.setup({ applyAccept: false });
+      render(<FileDropzone onFilesAccepted={onFilesAccepted} allowedExtensions={allowedExtensions} />);
+      await user.upload(screen.getByLabelText(i18n.t('import:dropzone.ariaLabel')), files);
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      return { onFilesAccepted, messages: vi.mocked(toast.error).mock.calls.map(([m]) => m as string) };
+    }
+
+    it('says once to zip a loose shapefile, and takes the other files', async () => {
+      const { messages, onFilesAccepted } = await drop(
+        ['roads.shp', 'roads.shx', 'roads.dbf', 'roads.prj', 'roads.shp.xml', 'ok.gpkg'].map((n) => new File(['x'], n)),
+      );
+      expect(messages).toEqual([`roads.shp: ${i18n.t('import:dropzone.rejectionReason.zipShapefile')}`]);
+      expect(onFilesAccepted.mock.calls[0][0].map((f: File) => f.name)).toEqual(['ok.gpkg']);
+    });
+
+    it('puts the advice on a shapefile above the other refusals', async () => {
+      const { messages } = await drop(['roads.shp', 'roads.shx', 'notes.pdf'].map((n) => new File(['x'], n)));
+      expect(messages.map((m) => m.split(':')[0])).toEqual(['notes.pdf', 'roads.shp']);
+    });
+
+    it('says once to zip a geodatabase folder', async () => {
+      const { messages } = await drop(
+        ['gdb', 'timestamps', 'a00000001.gdbtable', 'a00000001.gdbtablx', 'a1.atx'].map((n) => inFolder(`city.gdb/${n}`)),
+      );
+      expect(messages).toEqual([`city.gdb: ${i18n.t('import:dropzone.rejectionReason.zipGeodatabase')}`]);
+    });
+
+    it('puts other unsupported files in one message', async () => {
+      const { messages } = await drop(['a.pdf', 'b.txt', 'c.doc', 'd.exe', 'e.dbf'].map((n) => new File(['x'], n)));
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatch(/^a\.pdf, b\.txt, c\.doc and 2 more: .*\.gpkg, \.zip/);
+    });
+
+    it('does not advise a ZIP that the instance refuses', async () => {
+      const { messages } = await drop([new File(['x'], 'roads.shp')], ['.gpkg']);
+      expect(messages[0]).toContain('.gpkg');
+      expect(messages[0]).not.toContain('ZIP');
+    });
+  });
 });
