@@ -198,7 +198,8 @@ function ApiSnippet({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const curlUrl = withLimit(ogcFeaturesUrl, 10);
-  const itemsNeedKey = needsKey && isOnThisServer(ogcFeaturesUrl, apiBaseUrl);
+  // Asked about the address as printed: a stored one can read as a path on this server and still print another host.
+  const itemsNeedKey = needsKey && isOnThisServer(curlUrl, apiBaseUrl);
   const curlKey = itemsNeedKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
   const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, itemsNeedKey);
 
