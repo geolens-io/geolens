@@ -520,6 +520,19 @@ describe('ReuploadDialog', () => {
     );
   });
 
+  it('says before the confirm that attachments are left out', async () => {
+    const user = userEvent.setup();
+    previewMutateAsync.mockResolvedValueOnce(makePreviewResponse({ attachments_omitted: true }));
+    renderDialog();
+
+    await openFileSource(user);
+    await dropFile('assets.gdb.zip');
+    await screen.findByRole('button', { name: 'Confirm Re-Upload' });
+
+    expect(screen.getByText(/GeoLens doesn't import attachments/)).toBeInTheDocument();
+    expect(commitMutateAsync).not.toHaveBeenCalled();
+  });
+
   it('lists the review reasons and sends the fingerprint of what it showed', async () => {
     const user = userEvent.setup();
     previewMutateAsync.mockResolvedValueOnce(
