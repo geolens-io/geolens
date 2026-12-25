@@ -590,6 +590,13 @@ describe.each(['toolbar', 'rail'] as const)('FilterPanel filter controls and URL
     expect(select(testCase.filter)).toBeInTheDocument();
   });
 
+  it('sets an organization whose name is the "any" value of the sheet', async () => {
+    mockCatalog.summaries = { source_organization: ['__all__'], srid: [] };
+    const user = await setup();
+    await choose(user, 'Organization', '__all__');
+    expect(url()).toBe('?q=roads&source_organization=__all__&record_type=vector_dataset');
+  });
+
   it('writes each keyword at once and removes one or all of them', async () => {
     const user = await setup();
     await user.click(screen.getByRole('button', { name: 'Keywords' }));

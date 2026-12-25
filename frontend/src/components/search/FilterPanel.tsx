@@ -141,7 +141,6 @@ export function FilterPanel({
         : t('filters.datasetCount', { count: totalResults })
       : null;
 
-  // Closures rather than components because they share the date draft and `setSpatialPanelOpen`.
   const renderDesktopDateFilter = (fullWidth = false) => {
     if (dateFrom || dateTo) return <DateAddedChip onRemove={dateDraft.clear} />;
 

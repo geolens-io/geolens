@@ -46,7 +46,7 @@ function FilterSelect({
   return (
     <Select
       value={anyLabel ? value || ANY_VALUE : value}
-      onValueChange={(val) => onChange(val === ANY_VALUE ? '' : val)}
+      onValueChange={(val) => onChange(anyLabel && val === ANY_VALUE ? '' : val)}
     >
       <SelectTrigger
         size={compact ? 'sm' : 'default'}
