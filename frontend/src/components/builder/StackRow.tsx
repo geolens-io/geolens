@@ -198,11 +198,12 @@ export const StackRow = memo(function StackRow({
   const renderMode = (layer.style_config as Record<string, unknown> | null | undefined)?.render_mode as string | undefined;
   const hasLabels = !!layer.label_config?.column && renderMode !== 'heatmap';
 
-  // Name the styled column: the icon's category bands alone can't say what the colours mean.
+  // Name the styled column: the icon alone can't say what the colours or symbols mean.
   const categories = legendFacts(layer)?.classes?.find((entry) => entry.mode === 'categorical');
   // A size classification stores its own column, which doesn't name the colours.
   const sizeTarget = layer.style_config?.target === 'radius' || layer.style_config?.target === 'width';
-  const summaryColumn = (!sizeTarget && layer.style_config?.column) || categories?.title;
+  // An icon mapping has a column of its own, whatever classification the layer still stores.
+  const summaryColumn = (!sizeTarget && categories?.target !== 'icon' && layer.style_config?.column) || categories?.title;
   const categoricalSummary = categories && summaryColumn
     ? t('stackRow.categoricalSummary', {
         column: summaryColumn,

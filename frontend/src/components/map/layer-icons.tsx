@@ -6,6 +6,7 @@ import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
 import type { MapLayerResponse } from '@/types/api';
 import { legendFacts, rampGradient } from './legend-facts';
 import type { LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
+import { SpriteIcon } from './SpriteIcon';
 import { lineStrokeParts } from './line-dash';
 import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, SwatchBacking, UNDERLAY, isTranslucent } from './LegendEntries';
 
@@ -285,6 +286,7 @@ export function ColorizedGeometryIcon({
 }) {
   if (layerType === 'vrt') return <Layers className="h-3.5 w-3.5 text-muted-foreground" />;
   if (layerType === 'raster') return <Grid3x3 className="h-3.5 w-3.5 text-muted-foreground" />;
+  if (swatch?.icon) return <SpriteIcon icon={swatch.icon} opacity={swatch.opacity} />;
 
   const gt = (geometryType ?? '').toUpperCase();
   // Element-level opacity is for the LAYER opacity only. The sub-icons apply the

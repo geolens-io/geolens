@@ -9,13 +9,14 @@ const CLASS_INDENT = 14;
 /** Wide enough for the largest circle and for a width class's line. */
 const SIZE_CELL = 24;
 const COLOR_CELL = 14;
+export const ICON_CELL = 18;
 const MAX_RADIUS = 10;
 const MAX_LINE_WIDTH = 8;
 
 /** One row the exported legend draws under a classified layer's name. */
 export type ExportClassRow =
   | { kind: 'text'; text: string }
-  | { kind: 'class'; text: string; target: LegendClasses['target']; color: string; size: number };
+  | { kind: 'class'; text: string; target: LegendClasses['target']; color: string; size: number; icon?: string };
 
 /** The rows for every classification a layer draws, titled and labelled as the on-screen legend does. */
 export function exportClassRows(classes: LegendClasses[], t: Translator): ExportClassRow[] {
@@ -39,6 +40,7 @@ export function exportClassRows(classes: LegendClasses[], t: Translator): Export
         target,
         color: item.color || MAP_COLORS.icon.fallback,
         size: target === 'width' ? Math.min(size, MAX_LINE_WIDTH) : size > 0 ? Math.max(1, size * scale) : 0,
+        ...(item.icon ? { icon: item.icon } : {}),
       };
     });
     return title ? [{ kind: 'text' as const, text: title }, ...rows] : rows;
@@ -82,6 +84,36 @@ export function drawGlyphChip(
   ctx.fillText(glyph, x + (size - ctx.measureText(glyph).width) / 2, y + (size - glyphPx) / 2);
 }
 
+/** An image as the map holds it: RGBA pixels, unpremultiplied. */
+type MapImage = { data: { width: number; height: number; data: Uint8Array | Uint8ClampedArray } };
+
+/** Reads an image off the map by id; undefined for one it doesn't have, which it draws as nothing. */
+export type ReadMapImage = (id: string) => MapImage | undefined;
+
+/** Draws a layer's icon from the map's own copy of it, centred on (`cx`, `cy`). */
+export function drawMapIcon(
+  ctx: CanvasRenderingContext2D,
+  image: MapImage | undefined,
+  { cx, cy, size, rotate, opacity }: { cx: number; cy: number; size: number; rotate: number; opacity: number },
+): void {
+  if (!image) return;
+  const { width, height, data } = image.data;
+  const cell = document.createElement('canvas');
+  cell.width = width;
+  cell.height = height;
+  const cellCtx = cell.getContext('2d');
+  if (!cellCtx) return;
+  const pixels = cellCtx.createImageData(width, height);
+  pixels.data.set(data);
+  cellCtx.putImageData(pixels, 0, 0);
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.translate(cx, cy);
+  ctx.rotate((rotate * Math.PI) / 180);
+  ctx.drawImage(cell, -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+
 /** The text, or as much of its start as fits `maxWidth` with an ellipsis. */
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -102,7 +134,7 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number):
 export function drawClassRow(
   ctx: CanvasRenderingContext2D,
   row: ExportClassRow,
-  { x, right, y, rowH, dpr, geometryType, swatch }: {
+  { x, right, y, rowH, dpr, geometryType, swatch, readImage }: {
     x: number;
     right: number;
     y: number;
@@ -110,19 +142,24 @@ export function drawClassRow(
     dpr: number;
     geometryType: string | null | undefined;
     swatch: LegendSwatch | null;
+    readImage: ReadMapImage;
   },
 ): void {
   const left = x + CLASS_INDENT * dpr;
   const middle = y + rowH / 2;
   let textX = left;
   if (row.kind === 'class') {
-    const cell = (row.target === 'color' ? COLOR_CELL : SIZE_CELL) * dpr;
+    const cell = (row.target === 'icon' ? ICON_CELL : row.target === 'color' ? COLOR_CELL : SIZE_CELL) * dpr;
     textX = left + cell + 8 * dpr;
     const geometry = (geometryType ?? '').toUpperCase();
     const opacity = swatch?.opacity ?? 1;
     const fillAlpha = opacity * (swatch?.fillOpacity ?? 1);
     ctx.fillStyle = row.color;
-    if (row.target === 'width' || (row.target === 'color' && geometry.includes('LINE'))) {
+    if (row.icon) {
+      drawMapIcon(ctx, readImage(row.icon), {
+        cx: left + cell / 2, cy: middle, size: cell, rotate: swatch?.icon?.rotate ?? 0, opacity,
+      });
+    } else if (row.target === 'width' || (row.target === 'color' && geometry.includes('LINE'))) {
       const width = row.target === 'width' ? row.size : 2.5;
       if (width > 0) {
         ctx.globalAlpha = fillAlpha;

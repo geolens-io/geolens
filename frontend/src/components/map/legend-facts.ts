@@ -11,6 +11,7 @@ import {
   getFeatureOpacity,
   resolveAdapterType,
 } from '@/components/builder/layer-adapters/shared';
+import { resolveSymbolConfig, symbolIcons } from '@/components/builder/layer-adapters/symbol-adapter';
 import type { LayerAdapter } from '@/components/builder/layer-adapters/types';
 import { nullGuardField } from '@/lib/maplibre-filter-utils';
 import { isDemTerrainVisualSuppressed } from '@/components/builder/map-sync';
@@ -65,19 +66,22 @@ export interface LegendSwatch {
   pattern: { id: string; tint: string | null } | null;
   /** A line's dash pattern, in line widths as MapLibre reads it; null for a solid line. */
   dash?: number[] | null;
+  /** The sprite icon a symbol layer draws in place of a shape, and its turn in degrees. */
+  icon?: { id: string; rotate: number } | null;
 }
 
 /** One classification the map draws, as the legend lists it. */
 export interface LegendClasses {
   mode: 'categorical' | 'graduated';
-  target: 'color' | 'radius' | 'width';
+  target: 'color' | 'radius' | 'width' | 'icon';
   /** The classified attribute, named for the legend. */
   title: string;
   /**
-   * One entry per class: its colour, its size on a size target, and a category's
-   * label. `other` marks the class of every value the other classes don't list.
+   * One entry per class: its colour, its size on a size target, its icon on an
+   * icon target, and a category's label. `other` marks the class of every value
+   * the other classes don't list.
    */
-  items: { color: string; size?: number; label?: string; other?: boolean }[];
+  items: { color: string; size?: number; icon?: string; label?: string; other?: boolean }[];
   /** Graduated class breaks; empty for categories. */
   breaks: number[];
   /**
@@ -266,10 +270,21 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
         ...(dash ? { dash } : {}),
       };
     }
-    // A cluster's unclustered points and a symbol layer's swatch follow the circle rules.
+    case 'symbol': {
+      const symbol = resolveSymbolConfig(layer.style_config);
+      const { byValue, fallback } = symbolIcons(symbol);
+      return {
+        fill: null,
+        fillOpacity: 1,
+        opacity,
+        stroke: null,
+        pattern: null,
+        icon: { id: byValue[0]?.icon ?? fallback, rotate: symbol.iconRotation ?? 0 },
+      };
+    }
+    // A cluster's unclustered points follow the circle rules.
     case 'circle':
     case 'cluster':
-    case 'symbol':
       return {
         fill: stringOrNull(resolveCirclePaint(paint)['circle-color']),
         fillOpacity: featureOpacity(paint, 'circle'),
@@ -817,6 +832,19 @@ function colorTitle(config: StyleConfig, column: string): string {
   return (storedColumn && sizeClassified ? config.sizeLabel : undefined) ?? displayColumn(column);
 }
 
+/** The icons a symbol layer draws by value, then the one every other value gets when the filter lets one through. */
+function iconClasses(layer: LegendLayer): LegendClasses[] | null {
+  const { column, byValue, fallback } = symbolIcons(resolveSymbolConfig(layer.style_config));
+  if (column === null) return null;
+  const color = MAP_COLORS.icon.fallback;
+  const items: LegendClasses['items'] = byValue.map(({ value, icon }) => ({ color, icon, label: value }));
+  const allowed = filteredValues(layer.filter, column, columnIsNumeric(layer, column));
+  const reachesFallback = allowed === null
+    || allowed.some((value) => !byValue.some((entry) => entry.value === (value === null ? '' : String(value))));
+  if (reachesFallback) items.push({ color, icon: fallback, other: true });
+  return [{ mode: 'categorical', target: 'icon', title: displayColumn(column), items, breaks: [] }];
+}
+
 // Symbol icons, heatmaps and rasters draw none of the vector colour or size classes.
 const CLASSED_KINDS = new Set<LayerAdapter['type']>(['fill', 'line', 'circle', 'cluster', 'mixed']);
 
@@ -829,6 +857,7 @@ function classesFor(
   kind: LayerAdapter['type'],
   swatch: LegendSwatch | null,
 ): LegendClasses[] | null {
+  if (kind === 'symbol') return iconClasses(layer);
   if (!CLASSED_KINDS.has(kind)) return null;
   const config = layer.style_config ?? {};
   const paint = layer.paint ?? {};

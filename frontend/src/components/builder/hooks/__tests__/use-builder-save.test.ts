@@ -4680,6 +4680,33 @@ describe('SHARE-09 export PNG composition', () => {
     expect(fillAtFillRect).toContainEqual({ style: '#3b82f6', alpha: 0.3 });
   });
 
+  it('takes symbol icons for the exported legend from the map, by value and alone', () => {
+    const getImage = vi.fn(() => undefined);
+    const mockMap = Object.assign(makeExportMap(), { getImage });
+    const symbol = (id: string, config: object) => makeLayer({
+      id,
+      display_name: id,
+      dataset_geometry_type: 'POINT',
+      style_config: { render_mode: 'symbol', symbol: config } as never,
+    });
+    const state = makeSaveState({
+      localName: '',
+      localDescription: '',
+      localLayers: [
+        symbol('One icon', { iconImage: 'star' }),
+        symbol('By value', { iconImage: 'marker', categoryColumn: 'kind', categories: [{ value: 'school', icon: 'cross' }] }),
+      ],
+      mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+    });
+    const { result } = renderHook(() => useBuilderSave(state));
+
+    act(() => { result.current.handleExportPNG(); });
+    act(() => { fireRenderCallback(mockMap); });
+
+    expect(getImage.mock.calls.flat()).toEqual(['geolens:star', 'geolens:cross', 'geolens:marker']);
+    expect(fillTextSpy.mock.calls.map((c: unknown[]) => c[0])).toEqual(expect.arrayContaining(['One icon', 'By value', 'school']));
+  });
+
   describe('class rows', () => {
     function exportLayers(localLayers: MapLayerResponse[], mockMap = makeExportMap()) {
       const state = makeSaveState({

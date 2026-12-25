@@ -71,25 +71,32 @@ function spriteIconId(icon: string): string {
 
 const GEOLENS_SPRITE: ImageSpec = { kind: 'sprite', id: GEOLENS_SPRITE_ID, url: GEOLENS_SPRITE_PATH };
 
+/**
+ * The icons a symbol layer draws: one per value of `column` that has its own, and
+ * the fallback for every other feature. `column` is null when no value has one.
+ */
+export function symbolIcons(symbol: SymbolStyleConfig): {
+  column: string | null;
+  byValue: { value: string; icon: string }[];
+  fallback: string;
+} {
+  const fallback = spriteIconId(symbol.iconImage || DEFAULT_ICON);
+  // Skip null values too: the match input renders null as "", so a null-valued
+  // entry could never match.
+  const byValue = (symbol.categoryColumn ? symbol.categories ?? [] : []).flatMap(({ value, icon }) =>
+    value === undefined || value === null || !icon ? [] : [{ value: String(value), icon: spriteIconId(icon) }]);
+  return { column: byValue.length > 0 ? symbol.categoryColumn! : null, byValue, fallback };
+}
+
 function iconImageExpression(symbol: SymbolStyleConfig): string | unknown[] {
-  const fallback = symbol.iconImage || DEFAULT_ICON;
-  if (!symbol.categoryColumn || !symbol.categories?.length) return spriteIconId(fallback);
-  const pairs: unknown[] = [];
-  for (const entry of symbol.categories) {
-    // Skip null values too: the to-string input below renders null as "", so a
-    // null-valued pair could never match.
-    if (entry.value === undefined || entry.value === null || !entry.icon) continue;
-    pairs.push(String(entry.value), spriteIconId(entry.icon));
-  }
-  if (pairs.length === 0) {
-    // Zero pairs would emit ['match', input, fallback] (length 3 < the spec
-    // minimum 5): addLayer throws (swallowed) and the symbol layer silently
-    // never renders. Backend export mirrors this guard.
-    return spriteIconId(fallback);
-  }
+  const { column, byValue, fallback } = symbolIcons(symbol);
+  // Zero pairs would emit ['match', input, fallback] (length 3 < the spec
+  // minimum 5): addLayer throws (swallowed) and the symbol layer silently
+  // never renders. Backend export mirrors this guard.
+  if (column === null) return fallback;
   // To-string the input and stringify labels so numeric MVT values match the
   // stringified sample values the editor stores.
-  return ['match', ['to-string', ['get', symbol.categoryColumn]], ...pairs, spriteIconId(fallback)];
+  return ['match', ['to-string', ['get', column]], ...byValue.flatMap(({ value, icon }) => [value, icon]), fallback];
 }
 
 function symbolLayout(input: AdapterLayerInput): Record<string, unknown> {

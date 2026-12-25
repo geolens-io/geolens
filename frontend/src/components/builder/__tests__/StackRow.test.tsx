@@ -1052,6 +1052,19 @@ describe('categorical subtitle (ux #840)', () => {
     expect(screen.getByTestId('stack-row-categories')).toHaveTextContent('fall · 2 categories');
   });
 
+  it('names the column that picks the icon, not one a leftover classification stores', () => {
+    const layer = makeLayer({
+      dataset_geometry_type: 'POINT',
+      style_config: {
+        ...categoricalConfig,
+        render_mode: 'symbol',
+        symbol: { iconImage: 'marker', categoryColumn: 'kind', categories: [{ value: 'school', icon: 'star' }, { value: 'park', icon: 'tree' }] },
+      } as MapLayerResponse['style_config'],
+    });
+    render(<StackRow {...defaultProps({ layer })} />);
+    expect(screen.getByTestId('stack-row-categories')).toHaveTextContent('kind · 2 categories');
+  });
+
   it('counts the categories a builder style lists, not the colour of every other value', () => {
     const paint = { 'circle-color': buildCategoricalExpression('fall', [['Fell', '#f59e0b'], ['Found', '#94a3b8']], '#cccccc') };
     const layer = makeLayer({ dataset_geometry_type: 'POINT', paint, style_config: categoricalConfig });

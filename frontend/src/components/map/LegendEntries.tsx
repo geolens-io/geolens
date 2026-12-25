@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { breakLabel, formatBreakValue } from '@/lib/legend-utils';
 import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
+import { SpriteIcon } from './SpriteIcon';
 import { lineStrokeParts } from './line-dash';
 import { rampGradient } from './legend-facts';
 import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
@@ -123,6 +124,7 @@ interface GeometrySwatchProps {
 }
 
 export function GeometrySwatch(props: GeometrySwatchProps) {
+  if (props.style?.icon) return <SpriteIcon icon={props.style.icon} opacity={props.style.opacity} />;
   const geometry = (props.geometryType ?? '').toUpperCase();
   // Dots back themselves, and a line is thinner than its cell, so a backing
   // would read as a box of its own.
@@ -218,15 +220,16 @@ interface ClassListProps {
   otherLabel: string;
 }
 
-/** Colour classes: a swatch per class, labelled by its category or break range. */
+/** Colour and icon classes: a swatch per class, labelled by its category or break range. */
 function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: ClassListProps) {
   return (
     <ul className="space-y-0.5">
       {items.map((item, i) => {
         const label = item.label ?? (item.other ? otherLabel : breakLabel(i, breaks));
+        const swatch = s && item.icon ? { ...s, icon: { rotate: s.icon?.rotate ?? 0, id: item.icon } } : s;
         return (
           <li key={i} className="flex items-center gap-1.5">
-            <GeometrySwatch geometryType={geometryType} color={item.color} style={s} />
+            <GeometrySwatch geometryType={geometryType} color={item.color} style={swatch} />
             <span className="text-muted-foreground min-w-0 break-words" title={label}>{label}</span>
           </li>
         );
@@ -294,7 +297,7 @@ function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
   );
 }
 
-const CLASS_LISTS = { color: ColorClassList, radius: RadiusClassList, width: WidthClassList };
+const CLASS_LISTS = { color: ColorClassList, icon: ColorClassList, radius: RadiusClassList, width: WidthClassList };
 
 interface LegendClassesListProps {
   classes: LegendClasses[];

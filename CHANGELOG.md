@@ -875,6 +875,9 @@ restart and what to do when an upgrade fails partway.
   gradient, so the map, the legend and the arrows use one plain color from it,
   and the builder no longer offers gradients for lines. The saved gradient stays
   until you pick a color.
+- A layer drawn with icons shows those icons in the legend, the layer list and
+  the exported PNG, not a blue dot. With icons by value, the legend lists each
+  value with its icon, and the style editor shows the value beside its field.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

@@ -1,7 +1,13 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HeatmapLegend, LegendClassesList } from '../LegendEntries';
 import type { LegendClasses, LegendRamp, LegendSwatch } from '../legend-facts';
+
+const SPRITE = {
+  marker: { x: 0, y: 0, width: 24, height: 24 },
+  star: { x: 24, y: 0, width: 24, height: 24 },
+};
+vi.mock('@/hooks/use-maps', () => ({ useMapSprite: () => ({ data: SPRITE }) }));
 
 function legendSwatch(overrides: Partial<LegendSwatch> = {}): LegendSwatch {
   return { fill: null, fillOpacity: 1, opacity: 1, stroke: null, pattern: null, ...overrides };
@@ -32,6 +38,35 @@ describe('LegendClassesList', () => {
     expect(screen.getByText('Residential')).toBeInTheDocument();
     expect(screen.getByText('Mixed Residential/Commercial')).toBeInTheDocument();
     expect(screen.queryByText('01')).not.toBeInTheDocument();
+  });
+
+  it('draws the icon of each value from the sprite sheet, next to its name', () => {
+    render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({ icon: { id: 'geolens:star', rotate: 45 }, opacity: 0.5 })}
+        classes={[{
+          mode: 'categorical',
+          target: 'icon',
+          title: 'kind',
+          items: [
+            { color: '#888888', icon: 'geolens:star', label: 'School' },
+            { color: '#888888', icon: 'geolens:missing', label: 'Clinic' },
+            { color: '#888888', icon: 'geolens:marker', other: true },
+          ],
+          breaks: [],
+        }]}
+      />,
+    );
+
+    const rows = screen.getAllByRole('listitem').map((row) => [row.textContent, row.querySelector('[data-icon]')?.getAttribute('data-icon')]);
+    expect(rows).toEqual([['School', 'star'], ['Clinic', 'missing'], ['Other', 'marker']]);
+    const [star, missing] = screen.getAllByTestId('sprite-icon').map((icon) => icon.firstElementChild as HTMLElement);
+    expect(star.style.backgroundImage).toContain('/maps/sprites/geolens.png');
+    expect(star.style.backgroundPosition).toBe('-18px 0px');
+    expect(star.style.transform).toBe('rotate(45deg)');
+    expect(star.style.opacity).toBe('0.5');
+    expect(missing.style.backgroundImage).toBe('');
   });
 
   it('wraps long class labels instead of truncating them', () => {

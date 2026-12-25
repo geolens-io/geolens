@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { ColorizedGeometryIcon, LayerTypeIcon, type LayerTypeIconLayer } from '../layer-icons';
 import type { LegendSwatch } from '../legend-facts';
 import { buildCategoricalExpression } from '@/lib/color-ramps';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { SAVED_LAYERS } from '@/test/fixtures/saved-layers';
+
+vi.mock('@/hooks/use-maps', () => ({ useMapSprite: () => ({ data: undefined }) }));
 
 function legendSwatch(overrides: Partial<LegendSwatch> = {}): LegendSwatch {
   return { fill: null, fillOpacity: 1, opacity: 1, stroke: null, pattern: null, ...overrides };
@@ -97,7 +99,7 @@ describe('discrete bands for categorical styles (ux #840)', () => {
   it('draws no class colours for a symbol layer with a leftover classification', () => {
     const { container } = render(<LayerTypeIcon layer={SAVED_LAYERS.symbolWithLeftoverClassification} iconId="symbols" />);
     expect(container.querySelectorAll('stop')).toHaveLength(0);
-    expect(container.querySelector('.lucide-circle')).toHaveAttribute('fill', MAP_COLORS.icon.fallback);
+    expect(container.querySelector('[data-testid="sprite-icon"]')).toHaveAttribute('data-icon', 'marker');
   });
 
   it('draws a size classification in its classes\' colour when no colour classes are listed', () => {
