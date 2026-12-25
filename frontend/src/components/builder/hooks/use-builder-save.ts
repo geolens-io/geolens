@@ -294,7 +294,8 @@ function applyBaselineRegistration(
 ): MapLayerResponse[] {
   if ('add' in registration) {
     const layer = registration.add;
-    return baseline.some((l) => l.id === layer.id) ? baseline : [...baseline, { ...layer }];
+    // -1 marks a layer whose stored position no save has set yet; buildLayerDiff reads it.
+    return baseline.some((l) => l.id === layer.id) ? baseline : [...baseline, { ...layer, sort_order: -1 }];
   }
   return baseline.filter((l) => !registration.remove.has(l.id));
 }
@@ -447,14 +448,11 @@ export function buildLayerDiff(
     const baseline = baselineById.get(layer.id);
     return baseline ? baseline.sort_order !== layer.sort_order : false;
   });
-  // The baseline lists a layer created since the last save last, whatever position the
-  // server gave it. A position that doesn't follow the one before it means the stored
-  // order differs from that list, so matching the list doesn't prove the order is saved.
-  const createdOutOfOrder = baselineLayers.some(
-    (layer, i) => i > 0 && layer.sort_order <= baselineLayers[i - 1].sort_order,
-  );
+  // The baseline lists a layer created since the last save last, wherever the server
+  // stored it, so an order that matches the baseline may still not be the stored one.
+  const createdSinceSave = baselineLayers.some((layer, i) => i > 0 && layer.sort_order < 0);
   const orderChanged =
-    stableJson(baselineExistingOrder) !== stableJson(currentExistingOrder) || sortOrderChanged || createdOutOfOrder;
+    stableJson(baselineExistingOrder) !== stableJson(currentExistingOrder) || sortOrderChanged || createdSinceSave;
 
   const diff: MapLayerDiffRequest = {};
   if (added.length > 0) diff.added = added;

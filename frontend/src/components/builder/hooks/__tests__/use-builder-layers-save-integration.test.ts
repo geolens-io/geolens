@@ -227,6 +227,22 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
   });
 
+  it('sends the order for a duplicate stored above its source because the stored positions have a gap', async () => {
+    const below = makeBuilderLayer({ id: 'below', dataset_id: 'ds-below', sort_order: 3 });
+    const { result, mutate } = renderCombined(makeBuilderMap([keep, below]));
+    act(() => { result.current.handleDuplicateRendering('below'); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    // The copy asks for a position between the two, so the server lists it before its source.
+    expect(data.sort_order).toBe(2);
+    act(() => { onSuccess(makeBuilderLayer({ id: 'copy', dataset_id: 'ds-below', sort_order: data.sort_order })); });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep', 'below', 'copy']);
+
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff)).toEqual([
+      { order: ['keep', 'below', 'copy'] },
+    ]);
+  });
+
   it('grouped add-dataset: the created layer is not diff.added, but its folder-group membership still shows as an update diff (must not silently drop the PATCH)', async () => {
     const existingA = makeBuilderLayer({ id: 'existing-a', dataset_id: 'ds-existing-a', sort_order: 0 });
     const mapData = makeBuilderMap([existingA]);
