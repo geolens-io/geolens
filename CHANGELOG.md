@@ -935,8 +935,10 @@ restart and what to do when an upgrade fails partway.
   used to ignore it and now looks more transparent. In the builder, 3D mode saved
   85%, so this affects layers with Layer opacity below 85%, and 85% gives the old
   3D look back. An API client, a manifest or an imported style may have saved
-  another value. If a manifest publishes the map, change the opacity there. The
-  style editor says that Fill opacity is for the flat shape at lower zooms.
+  another value. If a manifest publishes the map, change the opacity there. A 3D
+  layer whose saved 3D opacity is below its Layer opacity keeps it until you move
+  Layer opacity. From then on Layer opacity decides, up to 85%. The style editor
+  says that Fill opacity is for the flat shape at lower zooms.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.
