@@ -91,15 +91,25 @@ CURL
   chmod +x "$SHIM/git" "$SHIM/curl"
 }
 
+# A shell can't trap a signal that was ignored when it started, and CI runners
+# ignore PIPE. Start the script with the default actions, or with PIPE ignored if
+# PIPE_ACTION says so, and record its PID for the stubs that signal it.
+LAUNCH='$SIG{$_} = "DEFAULT" for qw(HUP INT TERM);
+  $SIG{PIPE} = $ENV{PIPE_ACTION} || "DEFAULT";
+  open(my $f, ">", $ENV{SCRIPT_PID}) or die; print $f $$; close $f;
+  exec @ARGV or die'
+
 # $1=dir, rest=installer args. An empty tty.in declines prompts.
 run_install() {
   _dir="$1"; shift
   ( cd "$_dir" \
-    && env "PATH=$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
+    && env "PATH=${EXTRA_BIN:+$EXTRA_BIN:}$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
          TEST_TTY="${TEST_TTY:-false}" CHECKOUT_TAG="${TAG:-}" PULL_RC="${PULL_RC:-0}" CURL_RC="${CURL_RC:-0}" \
          UP_RC="${UP_RC:-0}" TRY_UPGRADE="${TRY_UPGRADE:-}" UNREADY="${UNREADY:-}" GEOLENS_VERSION=9.9.9 \
-         GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=admin \
-         sh "$INSTALL_SH" "$@" </dev/null > "$_dir/out.txt" 2>&1 )
+         SIGNAL_AT="${SIGNAL_AT:-}" SIGNAL="${SIGNAL:-}" READER_GONE="${READER_GONE:-}" \
+         SCRIPT_PID="$WORK/pid" PIPE_ACTION="${PIPE_ACTION:-}" \
+         GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD="${ADMIN_PASSWORD-admin}" \
+         perl -e "$LAUNCH" "${RUN_SHELL:-sh}" "$INSTALL_SH" "$@" </dev/null > "${OUT:-$_dir/out.txt}" 2>&1 )
   echo $? > "$_dir/code.txt"
 }
 
@@ -321,7 +331,8 @@ for state in lock both record; do
     esac
     if [ "$(cat "$dir/code.txt")" != 0 ] && cmp -s "$dir/.env" "$dir/original" &&
        [ ! -e "$dir/docker.log" ] && ! grep -q UPGRADE_SH_INVOKED "$dir/out.txt" &&
-       grep -q 'staged' "$dir/out.txt" && grep -q 'RUNBOOK.md section 10' "$dir/out.txt" &&
+       grep -q 'RUNBOOK.md section 10' "$dir/out.txt" &&
+       { [ "$state" != record ] || grep -q 'staged' "$dir/out.txt"; } &&
        { [ "$state" = record ] || [ -d "$bk/in-progress" ]; } &&
        { [ "$state" != record ] || [ ! -e "$bk/in-progress" ]; } &&
        { [ "$state" = lock ] || grep -qx 'project=deployed' "$bk/rollback.txt"; }; then
@@ -344,7 +355,7 @@ else bad "failed pull left a stale lock"; fi
 
 ( UP_RC=1 run_install "$dir" )
 if [ "$(cat "$dir/code.txt")" != 0 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
-   grep -Fq 'unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory . -f docker-compose.prod.yml ps -a migrate' "$dir/out.txt" &&
+   grep -Fq 'docker ps -a --format' "$dir/out.txt" &&
    grep -q 'RUNBOOK.md section 10' "$dir/out.txt"; then
   ok "an uncertain stack launch keeps the lock and points to the installed release"
 else bad "missing migration lock or release recovery instructions"; fi
@@ -356,9 +367,9 @@ rm "$dir/.env"
 if [ "$(cat "$dir/code.txt")" = 7 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
    grep -Fq 'compose -f docker-compose.yml up -d' "$dir/docker.log" &&
    grep -Fq "$dir/backups/pre-upgrade/in-progress" "$dir/out.txt" &&
-   grep -Fq 'docker compose --project-directory . -f docker-compose.yml ps -a migrate' "$dir/out.txt" &&
-   grep -Fq 'missing container' "$dir/out.txt" &&
-   grep -Fq 'Only after' "$dir/out.txt" &&
+   grep -Fq 'docker ps -a --format' "$dir/out.txt" &&
+   grep -Fq 'missing container is inconclusive' "$dir/out.txt" &&
+   grep -Fq 'Remove it only when' "$dir/out.txt" &&
    grep -Fq 'rmdir backups/pre-upgrade/in-progress' "$dir/out.txt"; then
   ok "failed fresh startup explains how to check migration status and clear the lock safely"
 else bad "failed fresh startup lost the lock or its recovery instructions"; fi
@@ -375,12 +386,6 @@ if [ "$(cat "$dir/code.txt")" = 0 ] && [ "$(sort -u "$dir/projects.log" 2>/dev/n
    [ "$(cat "$dir/files.log")" = "$(printf '%s\n%s' "$files" "$files")" ]; then
   ok "subdirectory-first overrides use the installation root"
 else bad "the first file changed the Compose project"; fi
-( UP_RC=1 run_install "$dir" )
-if [ "$(cat "$dir/code.txt")" != 0 ] && [ -d "$dir/backups/pre-upgrade/in-progress" ] &&
-   grep -Fq 'unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory . ps -a migrate' "$dir/out.txt"; then
-  ok "recovery uses the full Compose file list in .env"
-else bad "recovery dropped a Compose override"; fi
-
 for writer in api worker; do
   dir="$WORK/unready-$writer"
   make_install_dir "$dir" "1.37.0"
@@ -391,6 +396,151 @@ for writer in api worker; do
     ok "a live but unready $writer blocks installer success"
   else bad "$writer liveness passed for readiness"; fi
 done
+
+# --- Options: answered before anything is written, locked or started --------
+mkdir "$WORK/options"
+for shell in sh bash dash; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  for option in --help -h --bogus extra; do
+    for how in file pipe; do
+      if [ "$how" = file ]; then
+        ( cd "$WORK/options" && PATH="$SHIM:$PATH" "$shell" "$SCRIPT_DIR/../install.sh" "$option" ) \
+          < /dev/null > "$WORK/stdout" 2> "$WORK/stderr"
+      else
+        ( cd "$WORK/options" && PATH="$SHIM:$PATH" "$shell" -s -- "$option" ) \
+          < "$SCRIPT_DIR/../install.sh" > "$WORK/stdout" 2> "$WORK/stderr"
+      fi
+      rc=$?
+      case "$option" in
+        -h|--help) want=0; text="$WORK/stdout" ;;
+        *) want=2; text="$WORK/stderr" ;;
+      esac
+      if [ "$rc" = "$want" ] && grep -q '^Usage: install.sh' "$text" && [ -z "$(ls -A "$WORK/options")" ] &&
+         { [ "$want" = 0 ] || grep -Fq "Unknown option: $option" "$text"; }; then
+        ok "$option exits $want and changes nothing ($shell, $how)"
+      else bad "$option exited $rc or changed something ($shell, $how)"; fi
+    done
+  done
+done
+
+dir="$WORK/piped-upgrade"
+make_install_dir "$dir" "1.2.3"
+make_git_stub "v1.2.4"
+( cd "$dir" && PATH="$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL=file:///fake TEST_TTY=false \
+    sh -s -- --upgrade < "$INSTALL_SH" > out.txt 2>&1 )
+if grep -qx 'UPGRADE_SH_INVOKED args=1.2.4' "$dir/out.txt"; then
+  ok "sh -s -- --upgrade still upgrades"
+else bad "the piped --upgrade option was lost"; fi
+
+mkdir "$WORK/claim-bin" "$WORK/stty-bin"
+cat > "$WORK/claim-bin/mkdir" <<'STUB'
+#!/bin/sh
+/bin/mkdir "$@" || exit 1
+case "$*" in */in-progress) kill "-$CLAIM_SIGNAL" "$(cat "$SCRIPT_PID")" ;; esac
+STUB
+cat > "$WORK/stty-bin/stty" <<'STUB'
+#!/bin/sh
+echo "$*" >> stty.log
+if [ "$1" = -echo ]; then kill -TERM "$(cat "$SCRIPT_PID")"; fi
+STUB
+chmod +x "$WORK/claim-bin/mkdir" "$WORK/stty-bin/stty"
+
+# --- Interruptions: the lock stays only while a migration may be running ----
+for shell in bash dash; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  for signal in HUP INT PIPE TERM; do
+    for point in pull up; do
+      dir="$WORK/$shell-$signal-$point"
+      make_install_dir "$dir" "1.2.4"
+      ( RUN_SHELL="$shell" SIGNAL_AT="$point" SIGNAL="$signal" run_install "$dir" )
+      lock="$dir/backups/pre-upgrade/in-progress"
+      if [ "$point" = pull ]; then
+        if [ "$(cat "$dir/code.txt")" = 130 ] && [ ! -e "$lock" ] && ! grep -q ' up ' "$dir/docker.log"; then
+          ok "$signal before the start releases the lock ($shell)"
+        else bad "$signal before the start left the lock or went on ($shell)"; fi
+        continue
+      fi
+      if [ "$(cat "$dir/code.txt")" = 130 ] && [ -d "$lock" ] &&
+         grep -q 'migration may still be running' "$dir/out.txt" && grep -q 'rmdir backups' "$dir/out.txt"; then
+        ok "$signal during the start keeps the lock and explains it ($shell)"
+      else bad "$signal during the start lost the lock or its explanation ($shell)"; fi
+      : > "$dir/docker.log"
+      ( RUN_SHELL="$shell" run_install "$dir" )
+      clear="$(sed -n 's/^  \(rmdir .*\)/\1/p' "$dir/out.txt")"
+      if [ "$(cat "$dir/code.txt")" = 1 ] && [ -d "$lock" ] && [ ! -s "$dir/docker.log" ] &&
+         grep -Fq "ps -ef | grep -E" "$dir/out.txt" && grep -Fq 'docker ps -a --format' "$dir/out.txt" &&
+         ( cd "$dir" && sh -c "$clear" ) && [ ! -e "$lock" ]; then
+        ok "the refusal after $signal gives the checks and a command that clears the lock ($shell)"
+      else bad "the refusal after $signal lacks usable steps ($shell)"; fi
+    done
+  done
+
+  for action in DEFAULT IGNORE; do
+    dir="$WORK/$shell-closed-pipe-$action"
+    make_install_dir "$dir" "1.2.4"
+    mkfifo "$dir/pipe"
+    { sed '/^Pulling/q' >/dev/null; exec <&-; : > "$dir/gone"; } < "$dir/pipe" &
+    ( RUN_SHELL="$shell" PIPE_ACTION="$action" OUT="$dir/pipe" READER_GONE="$dir/gone" run_install "$dir" )
+    wait
+    if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ] &&
+       grep -q ' pull ' "$dir/docker.log" && ! grep -q ' up ' "$dir/docker.log"; then
+      ok "losing the reader of its output releases the lock ($shell, PIPE $action)"
+    else bad "a closed output pipe left the lock or went on ($shell, PIPE $action)"; fi
+  done
+
+  for signal in HUP INT TERM; do
+    dir="$WORK/$shell-claim-$signal"
+    make_install_dir "$dir" "1.2.4"
+    ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/claim-bin" CLAIM_SIGNAL="$signal" run_install "$dir" )
+    if [ "$(cat "$dir/code.txt")" = 130 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ] &&
+       [ -d "$dir/backups/pre-upgrade" ] && [ ! -e "$dir/docker.log" ]; then
+      ok "$signal while the lock is taken still stops the installer ($shell)"
+    else bad "$signal while the lock is taken was lost ($shell)"; fi
+  done
+
+  for prompt in hidden none; do
+    dir="$WORK/$shell-echo-$prompt"
+    make_install_dir "$dir" "1.2.4"
+    if [ "$prompt" = hidden ]; then
+      sed '/^GEOLENS_ADMIN_PASSWORD=/d' "$dir/.env" > "$dir/new"
+      mv "$dir/new" "$dir/.env"
+      ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/stty-bin" TEST_TTY=true ADMIN_PASSWORD="" run_install "$dir" )
+      # The prompt itself turns echo on once, and the handler does it again.
+      want="$(printf '%s\n' -echo echo echo)"
+    else
+      ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/stty-bin" SIGNAL_AT=pull SIGNAL=TERM run_install "$dir" )
+      want=""
+    fi
+    if [ "$(cat "$dir/code.txt")" = 130 ] && [ "$(cat "$dir/stty.log" 2>/dev/null)" = "$want" ]; then
+      ok "an interruption touches terminal echo only after the hidden prompt ($shell, prompt $prompt)"
+    else bad "wrong terminal echo after an interruption ($shell, prompt $prompt)"; fi
+  done
+
+  dir="$WORK/$shell-handoff"
+  make_install_dir "$dir" "1.2.3"
+  sed 's/^exit 0$/kill -TERM $$; echo SURVIVED/' "$dir/scripts/upgrade.sh" > "$dir/stub"
+  cat "$dir/stub" > "$dir/scripts/upgrade.sh"
+  ( RUN_SHELL="$shell" run_install "$dir" --upgrade )
+  if grep -q UPGRADE_SH_INVOKED "$dir/out.txt" && ! grep -q SURVIVED "$dir/out.txt"; then
+    ok "the upgrade that the installer hands off to can be interrupted ($shell)"
+  else bad "the handoff left signals ignored ($shell)"; fi
+done
+
+# A directory that can't be created is not a lock to clear.
+dir="$WORK/unwritable"
+make_install_dir "$dir" "1.2.4"
+: > "$dir/backups"
+run_install "$dir"
+if [ "$(cat "$dir/code.txt")" = 1 ] && grep -q 'Could not create' "$dir/out.txt" && ! grep -q rmdir "$dir/out.txt"; then
+  ok "a lock that can't be created is not reported as another run"
+else bad "a failed mkdir was reported as another run"; fi
+
+for script in install.sh upgrade.sh; do
+  sed -n '/^lock_steps() {$/,/^}$/p' "$SCRIPT_DIR/../$script" > "$WORK/steps-$script"
+done
+if [ -s "$WORK/steps-install.sh" ] && cmp -s "$WORK/steps-install.sh" "$WORK/steps-upgrade.sh"; then
+  ok "the installer and the upgrade script print the same lock steps"
+else bad "the lock steps of install.sh and upgrade.sh differ"; fi
 
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"
