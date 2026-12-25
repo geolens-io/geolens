@@ -149,11 +149,15 @@ while url:
     features += page["features"]
     url = next((link["href"] for link in page["links"] if link["rel"] == "next"), None)
 
-gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+gdf = (
+    gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    if features
+    else gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+)
 gdf.head()`;
 }
 
-const PYTHON_TOKENS = /(#.*|"[^"\n]*"|\b(?:import|from|as|while|for|in|if|None)\b)/;
+const PYTHON_TOKENS = /(#.*|"[^"\n]*"|\b(?:import|from|as|while|for|in|if|else|None)\b)/;
 
 function highlightPython(code: string): React.ReactNode {
   // A split on one capture group puts the matches at the odd positions.

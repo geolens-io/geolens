@@ -33,6 +33,9 @@ function fieldOf(dataset: DatasetResponse, field: string): unknown {
   return (dataset as unknown as Record<string, unknown>)[field];
 }
 
+/** Sorts the API's UTC times as text. `Date.parse` would drop their microseconds, and "Z" would sort after a fraction. */
+const sortable = (time: string) => time.replace('Z', '');
+
 /**
  * Saves `data` unless someone else changed one of its fields since the edit
  * began. The server refuses any version but the current one, and that version
@@ -55,8 +58,12 @@ export async function saveDatasetFields(
   const fields = Object.keys(data);
   const oldest = fields
     .flatMap((field) => starts[field]?.updated_at ?? [])
-    .reduce<string | undefined>((a, b) => (a !== undefined && Date.parse(a) <= Date.parse(b) ? a : b), undefined);
+    .reduce<string | undefined>((a, b) => (a !== undefined && sortable(a) <= sortable(b) ? a : b), undefined);
   let expected = oldest !== undefined && own?.from.has(oldest) ? own.to : oldest;
+
+  const refuseOtherSession = () => {
+    if (useAuthStore.getState().sessionEpoch !== sessionEpoch) throw supersededSessionError();
+  };
 
   for (let retried = false; ; retried = true) {
     try {
@@ -75,12 +82,14 @@ export async function saveDatasetFields(
       if (!isStaleWrite(error)) throw error;
     }
 
+    // Another account's own request for this dataset must go on.
+    refuseOtherSession();
     // A refetch already under way may have read the dataset before the change.
     const detailKey = queryKeys.datasets.detail(datasetId);
     await qc.cancelQueries({ queryKey: detailKey });
     const latest = await getDataset(datasetId);
     // Another account's cache must not get this dataset, nor the save go out under its name.
-    if (useAuthStore.getState().sessionEpoch !== sessionEpoch) throw supersededSessionError();
+    refuseOtherSession();
     qc.setQueryData(detailKey, latest);
 
     const conflicts = fields.flatMap((field) => {

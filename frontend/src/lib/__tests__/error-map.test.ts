@@ -389,6 +389,10 @@ describe('API error localization boundary', () => {
       { key: 'errors.columnNameInvalid', values: { name: "owner's" } },
     ],
     [
+      String.raw`Invalid column name: 'a\\b\'c"d\u200b\xa0\te'. Must start with a letter or underscore.`,
+      { key: 'errors.columnNameInvalid', values: { name: 'a\\b\'c"d\u200b\u00a0\te' } },
+    ],
+    [
       "Column name 'gid' is reserved. Reserved names: geom, geom_4326, gid",
       { key: 'errors.columnNameReserved', values: { name: 'gid' } },
     ],

@@ -123,8 +123,12 @@ it('shows why a column name was refused at that column until it is edited', asyn
 
   expect(asset).toHaveFocus();
   expect(asset).toBeInvalid();
-  expect(asset).toHaveAccessibleDescription(/"Asset Name" can't be a column name.*letters, digits and underscores/);
+  expect(asset).toHaveAccessibleDescription(/"Asset Name" can't be a column name.*letters A to Z, digits and underscores/);
   expect(height).toBeValid();
+
+  await user.type(height, '_m');
+  expect(asset).toBeInvalid();
+  expect(screen.getByRole('alert')).toBeInTheDocument();
 
   await user.type(asset, 's');
   expect(asset).toBeValid();

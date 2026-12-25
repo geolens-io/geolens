@@ -9,9 +9,11 @@ import { PendingEditsBar } from '@/components/dataset/PendingEditsBar';
 import { TemporalExtentCard } from '@/components/dataset/TemporalExtentCard';
 import { useDataset } from '@/components/dataset/hooks/use-dataset';
 import { buildDatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
+import { useDatasetFieldEdit } from '@/components/dataset/hooks/use-dataset-field-edit';
 import { saveDatasetFields } from '@/components/dataset/hooks/save-dataset-fields';
 import { useDraftEditing, type DraftConflict } from '@/components/dataset/hooks/use-draft-editing';
 import { queryKeys } from '@/lib/query-keys';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { useAuthStore } from '@/stores/auth-store';
 import type { DatasetResponse } from '@/types/api';
 
@@ -219,6 +221,33 @@ describe('pending edits', () => {
     expect(qc.getQueryData(queryKeys.datasets.detail('ds-1'))).toBeUndefined();
   });
 
+  it("leaves another account's own request alone when it signed in during the save", async () => {
+    const data = server.read() as unknown as DatasetResponse;
+    server.updateDataset.mockImplementationOnce(async () => {
+      useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+      void qc.prefetchQuery({ queryKey: queryKeys.datasets.detail('ds-1'), queryFn: async () => data });
+      throw new ApiError('Conflict', 409, { code: 'stale_write' });
+    });
+    await expect(saveDatasetFields(qc, 'ds-1', { summary: 'mine' }, { summary: data }))
+      .rejects.toMatchObject({ status: 401, unconfirmed: true });
+    await waitFor(() => expect(qc.getQueryData(queryKeys.datasets.detail('ds-1'))).toEqual(data));
+    expect(server.getDataset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['2026-01-01T00:00:00.123100Z', '2026-01-01T00:00:00.123900Z'],
+    ['2026-01-01T00:00:00Z', '2026-01-01T00:00:00.000100Z'],
+  ])('saves from the older of two starts, %s and %s', async (older, newer) => {
+    const at = (updated_at: string) => ({ ...server.read(), updated_at }) as unknown as DatasetResponse;
+    for (const starts of [{ summary: at(older), license: at(newer) }, { license: at(newer), summary: at(older) }]) {
+      server.updateDataset.mockClear();
+      server.updateDataset.mockResolvedValueOnce(server.read());
+      const data = Object.fromEntries(Object.keys(starts).map((field) => [field, 'mine']));
+      await saveDatasetFields(new QueryClient(), 'ds-1', data, starts);
+      expect(sent()[0].expected_updated_at).toBe(older);
+    }
+  });
+
   it('stops after a second refusal, saying so and keeping the edit', async () => {
     const { drafts, save } = await renderDrafts();
     act(() => drafts.current.stagePendingDraft('summary', 'mine'));
@@ -351,6 +380,30 @@ describe('a field saved on its own', () => {
     expect(server.read()).toMatchObject({ data_vintage_start: '2021-06-15' });
     return { user, question, input };
   }
+
+  it("keeps the start of the next dataset's editor when a refusal for the one before it arrives late", async () => {
+    const other = { ...server.read(), id: 'ds-2', updated_at: '2026-02-02T00:00:00Z' };
+    qc.setQueryData(queryKeys.datasets.detail('ds-1'), server.read());
+    qc.setQueryData(queryKeys.datasets.detail('ds-2'), other);
+    const { result, rerender } = renderHook(({ id }) => useDatasetFieldEdit(id, 'data_vintage_start'), {
+      wrapper, initialProps: { id: 'ds-1' },
+    });
+    act(() => result.current.onEditStart());
+    server.change({ data_vintage_start: '2021-06-15' });
+    let refuse!: () => void;
+    server.updateDataset.mockReturnValueOnce(new Promise((_, reject) => {
+      refuse = () => reject(new ApiError('Conflict', 409, { code: 'stale_write' }));
+    }));
+    const late = result.current.onSave('2022-02-02');
+    rerender({ id: 'ds-2' });
+    act(() => result.current.onEditStart());
+    refuse();
+    await act(() => expect(late).rejects.toBeInstanceOf(StaleEditError));
+
+    server.updateDataset.mockResolvedValueOnce(other);
+    await act(() => result.current.onSave('2023-03-03'));
+    expect(sent().at(-1)).toMatchObject({ expected_updated_at: other.updated_at });
+  });
 
   it('keeps mine when asked to', async () => {
     const { user, question } = await editStart();

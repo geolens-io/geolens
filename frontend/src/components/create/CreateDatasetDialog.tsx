@@ -116,7 +116,7 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
   }
 
   function updateColumn(id: number, field: 'name' | 'type', value: string) {
-    if (field === 'name') setRefusedColumn(null);
+    if (field === 'name') setRefusedColumn((refused) => (refused?.id === id ? null : refused));
     setColumns((prev) =>
       prev.map((c) => (c.id === id ? { ...c, [field]: value } : c)),
     );
