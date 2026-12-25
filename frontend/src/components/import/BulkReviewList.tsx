@@ -513,7 +513,11 @@ export function BulkReviewList({
                   )}
                   <button
                     type="button"
-                    onClick={() => onRemove(entry.id)}
+                    onClick={() => {
+                      // Its import button is inside the row, so another one opens.
+                      if (isExpanded) setExpandedId(entries.find((e) => e.id !== entry.id)?.id ?? null);
+                      onRemove(entry.id);
+                    }}
                     disabled={entry.status === 'committing' || entry.status === 'tracking'}
                     className="rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                     aria-label={t('bulk.removeNamedFile', { name: entry.fileName })}

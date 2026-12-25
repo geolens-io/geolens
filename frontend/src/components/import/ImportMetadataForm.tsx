@@ -152,10 +152,10 @@ export function ImportMetadataForm({
     const numeric = (previewColumns ?? []).filter((c) =>
       ['Real', 'Integer', 'Integer64'].includes(c.type),
     );
-    if (numeric.length > 0) return numeric;
-    // Fallback: if no numeric columns exist but auto-detected columns were
-    // identified, show all columns so the user can select them manually.
-    if (detectedGeometryColumns?.x_column || detectedGeometryColumns?.y_column) {
+    // One bad value types a detected column as String, so any detected column
+    // outside the numeric ones brings back every column.
+    const detected = [detectedGeometryColumns?.x_column, detectedGeometryColumns?.y_column];
+    if (detected.some((name) => name && !numeric.some((c) => c.name === name))) {
       return previewColumns ?? [];
     }
     return numeric;

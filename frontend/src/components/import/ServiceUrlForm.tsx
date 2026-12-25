@@ -420,18 +420,26 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
     setStep('probing');
     setError(null);
 
+    const auth = isArcGisShaped ? undefined : buildServiceAuth();
     try {
       // ArcGIS forwards a bare bearer token; a non-ArcGIS-shaped URL forwards
       // the structured `auth` object, which can also describe basic or a named
       // header.
       const result = isArcGisShaped
         ? await probeService(trimmed, currentToken || undefined)
-        : await probeService(trimmed, undefined, buildServiceAuth());
+        : await probeService(trimmed, undefined, auth);
       setProbeResult(result);
       setStep('layer-select');
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : t('serviceUrl.connectFailed');
-      setCredentialRefusal(err instanceof ApiError && err.status === 403 ? msg : null);
+      const refused = err instanceof ApiError && err.status === 403;
+      const sentCredential = isArcGisShaped ? Boolean(currentToken) : Boolean(auth);
+      const msg = refused && sentCredential
+        ? t('serviceUrl.credentialRefused')
+        : err instanceof ApiError && err.message === t('common:errors.serviceNotRecognized')
+          && /\/ImageServer(\/|\?|$)/i.test(trimmed)
+          ? t('serviceUrl.imageServerUnsupported')
+          : err instanceof ApiError ? err.message : t('serviceUrl.connectFailed');
+      setCredentialRefusal(refused ? msg : null);
       setError(msg);
       setStep('idle');
       toast.error(msg);
@@ -828,6 +836,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
               {t('serviceUrl.supported', { defaultValue: 'Supported:' })}{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">WFS</code>{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">ArcGIS FeatureServer</code>{' '}
+              <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">ArcGIS MapServer</code>{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">OGC API Features</code>
             </span>
           </div>

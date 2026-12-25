@@ -478,4 +478,10 @@ describe('StacImportForm selection cap', () => {
     expect(boxes.filter((b) => b.getAttribute('aria-checked') === 'true')).toHaveLength(49);
     expect(boxes[55]).toBeEnabled();
   });
+
+  test('Load more is gone once every match is listed', async () => {
+    await driveToItemsStep(page(['only'], { matched: 1, next_page: { token: 'x' } }));
+    expect(await screen.findByText('only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'stac.loadMore' })).not.toBeInTheDocument();
+  });
 });

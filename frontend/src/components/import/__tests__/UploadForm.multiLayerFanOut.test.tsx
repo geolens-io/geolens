@@ -367,7 +367,7 @@ describe('UploadForm — multi-layer fan-out via commitFanOut (GPKG-03 Phase 105
 
     // On full success, toast fires and entry moves to 'tracking'
     await waitFor(() => {
-      expect(mockToast).toHaveBeenCalledWith(expect.stringContaining('Imported'));
+      expect(mockToast).toHaveBeenCalledWith(expect.stringContaining('Import of 2 layers started'));
     });
 
     // Phase transitions to tracking (all entries tracking → tracking phase)

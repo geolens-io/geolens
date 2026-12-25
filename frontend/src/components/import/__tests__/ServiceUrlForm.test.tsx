@@ -10,7 +10,7 @@
  *   titled REC_PassiveConservedAccessScore), and a name-keyed list would
  *   collapse or misroute the duplicates.
  */
-import { act, render, screen, waitFor } from '@/test/test-utils';
+import { act, cleanup, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { ServiceUrlForm } from '../ServiceUrlForm';
 import type { ProbeResponse } from '@/types/api';
@@ -880,6 +880,39 @@ describe('ServiceUrlForm portal URL guidance', () => {
     expect(urlField.hasAttribute('aria-invalid')).toBe(!credential);
     expect(tokenField.hasAttribute('aria-invalid')).toBe(credential);
     expect(tokenField.hasAttribute('aria-describedby')).toBe(credential);
+  });
+});
+
+describe('ServiceUrlForm refusals', () => {
+  async function probe(url: string, credential?: string) {
+    const user = userEvent.setup();
+    render(<ServiceUrlForm />);
+    await enterUrl(user, screen.getByPlaceholderText('serviceUrl.placeholder'), url);
+    if (credential) {
+      await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
+      await user.click(await screen.findByRole('option', { name: 'Bearer token' }));
+      await user.type(screen.getByLabelText('Bearer token'), credential);
+    }
+    await user.click(screen.getByRole('button', { name: 'Probe →' }));
+    return screen.findByRole('alert');
+  }
+
+  it('says a sent credential was refused, and asks for one when none was sent', async () => {
+    mockProbeService.mockRejectedValue(new ApiError('Provide an access token.', 403, null));
+    expect(await probe('https://example.test/wfs', 'stale')).toHaveTextContent('serviceUrl.credentialRefused');
+    cleanup();
+    expect(await probe('https://example.test/wfs')).toHaveTextContent('Provide an access token.');
+  });
+
+  it('says what to do about an ImageServer', async () => {
+    // The mocked t() answers with the key, so the refusal's text is its key here.
+    const unknown = 'common:errors.serviceNotRecognized';
+    mockProbeService.mockRejectedValue(new ApiError(unknown, 400, null));
+    expect(await probe('https://example.test/arcgis/rest/services/dem/ImageServer')).toHaveTextContent(
+      'serviceUrl.imageServerUnsupported',
+    );
+    cleanup();
+    expect(await probe('https://example.test/wfs')).toHaveTextContent(unknown);
   });
 });
 

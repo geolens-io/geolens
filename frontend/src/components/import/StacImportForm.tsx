@@ -1172,7 +1172,7 @@ export function StacImportForm() {
           })}
         </div>
 
-        {nextPage && (
+        {nextPage && !(matchedCount != null && searchResult.items.length >= matchedCount) && (
           <div className="flex justify-center">
             <Button
               type="button"

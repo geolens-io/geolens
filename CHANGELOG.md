@@ -868,6 +868,10 @@ restart and what to do when an upgrade fails partway.
 - Settings typed in an import review are kept when you visit another tab or page
   and come back. **Import All** keeps a CRS you entered and skips files that
   still need one.
+- On the import page, a refused credential, an unknown host and an ArcGIS
+  ImageServer URL each get their own message, a detected coordinate column that
+  holds text can be selected, and **Load more** is gone once every STAC item is
+  listed.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

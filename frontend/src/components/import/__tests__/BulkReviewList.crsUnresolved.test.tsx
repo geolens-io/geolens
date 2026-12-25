@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { render, screen } from '@/test/test-utils';
+import { render, screen, within } from '@/test/test-utils';
 import { BulkReviewList } from '../BulkReviewList';
 import type { FileEntry } from '@/types/api';
 
@@ -186,5 +186,28 @@ describe('BulkReviewList with coordinates that are not degrees', () => {
     await user.click(screen.getByRole('button', { name: 'Use a different CRS' }));
     expect(screen.getByLabelText('CRS Override')).toHaveFocus();
     expect(screen.getByText(/Leave empty to use EPSG:4326/)).toBeInTheDocument();
+  });
+});
+
+describe('BulkReviewList after a file is removed', () => {
+  it('opens the next file in place of the open one', async () => {
+    const user = userEvent.setup();
+    const entries = [
+      { ...withPreview('a', { crs: 4326 }), fileName: 'a.geojson' },
+      { ...withPreview('b', { crs: 4326 }), fileName: 'b.geojson' },
+    ];
+    render(
+      <BulkReviewList
+        entries={entries}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        isCommitting={false}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Remove a\.geojson/ }));
+    const details = document.getElementById('review-details-b')!;
+    expect(details).toBeVisible();
+    expect(within(details).getByRole('button', { name: 'Import Dataset' })).toBeVisible();
   });
 });

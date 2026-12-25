@@ -27,6 +27,20 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+test('a detected coordinate column typed as text stays selected', () => {
+  render(
+    <ImportMetadataForm
+      defaultName="sites.csv"
+      detectedCrs={null}
+      onCommit={vi.fn()}
+      isCommitting={false}
+      previewColumns={[{ name: 'lat', type: 'String' }, { name: 'lon', type: 'Real' }]}
+      detectedGeometryColumns={{ x_column: 'lon', y_column: 'lat', wkt_column: null }}
+    />,
+  );
+  expect(screen.getByLabelText('metadata.yColumn')).toHaveTextContent('lat');
+});
+
 async function selectGeomMode(
   user: ReturnType<typeof userEvent.setup>,
   optionText: string,
