@@ -366,8 +366,8 @@ _REPLACEMENT_LAYER_MISSING = FixedReason(
 
 
 def _shown_names(names: list[str]) -> str:
-    """Names from the source for a failure sentence, through the redaction ``fill`` skips."""
-    return redact_failure_reason(" ".join(", ".join(first_names(names)).split()))
+    """Names from the source for a failure sentence, redacted one by one."""
+    return ", ".join(first_names(names))
 
 
 def replacement_layer(layers: list[dict], recorded: str | None) -> str:

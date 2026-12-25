@@ -19,9 +19,9 @@ from app.processing.ingest import ogr
 from app.processing.ingest.gdal_drivers import only_layer_with_features
 from app.platform.extensions.defaults_catalog_port import DefaultCatalogPort
 from app.processing.ingest.tasks import reupload_file
-from app.processing.ingest.tasks_staging import record_source_layer
+from app.processing.ingest.tasks_staging import record_source_layer, replacement_layer
 from app.processing.ingest.tasks_vector import ingest_file
-from app.processing.ingest.warnings import first_names
+from app.processing.ingest.warnings import first_names, source_parts_skipped
 from tests.test_geodatabase_attachments_omitted import (  # noqa: F401 -- fixture
     _geodatabase,
     failing,
@@ -786,9 +786,38 @@ def test_only_a_name_that_opens_the_layer_again_is_recorded(
 
 
 def test_names_from_a_source_are_cut_and_cleaned():
-    crafted = ["n" * 65_000, "a\x1b[31m\nb\u202ec", "地図 – Straße.kml"] + ["x"] * 30
+    whole = ["地図 – Straße.kml", "خانه\u200cها", "क्\u200dष"]
+    crafted = ["n" * 2000, "n" * 2001, "a\x1b[31m\nb\u202ec", " ", *whole]
 
-    shown = first_names(crafted)
+    shown = first_names(crafted + ["x"] * 30)
 
-    assert len(shown) == 21 and max(map(len, shown)) == 201
-    assert shown[1:3] == ["a\ufffd[31m b\ufffdc", "地図 – Straße.kml"]
+    assert len(shown) == 21
+    assert shown[:4] == [
+        "n" * 200 + "\u2026",
+        "\u2026",
+        "a\ufffd[31m b\ufffdc",
+        "\u2026",
+    ]
+    assert shown[4:7] == whole
+
+
+@pytest.mark.parametrize("before", [0, 150])
+def test_a_password_that_reaches_past_the_cut_is_not_shown(before):
+    secret = "Zq7" * 80
+    name = f"{'n' * before} postgresql://bob:{secret}@h/db"
+
+    for shown in (
+        first_names([name])[0],
+        source_parts_skipped(empty_layers=[name])["empty_layers"][0],
+        _refusal([name, "roads"]),
+        _refusal(["roads"], recorded=name),
+    ):
+        assert "Zq7" not in shown
+        assert "postgresql://redacted@h/db" in shown
+
+
+def _refusal(names: list[str], recorded: str | None = None) -> str:
+    layers = [{"name": name, "feature_count": 1} for name in names]
+    with pytest.raises(ogr.LayerRequiredError) as refused:
+        replacement_layer(layers, recorded)
+    return str(refused.value)
