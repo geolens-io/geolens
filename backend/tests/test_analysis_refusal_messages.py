@@ -1,4 +1,4 @@
-"""The analysis column refusals still match the frontend's translation table."""
+"""The analysis refusals still match the frontend's translation table."""
 
 import re
 from pathlib import Path
@@ -13,6 +13,8 @@ from app.modules.catalog.datasets.api.router_analysis import (
     _validate_intersect_columns,
     _validate_join_fields,
 )
+from app.platform.sandbox.executor import _handle_execution_error
+from app.platform.sandbox.schemas import SandboxError
 
 ERROR_MAP = Path(__file__).resolve().parents[2] / "frontend/src/lib/error-map.ts"
 
@@ -59,6 +61,17 @@ REFUSALS = {
         lambda: _validate_dissolve_by_field(_layer("props", type_="json"), "props"),
     ),
 }
+
+
+def test_the_timeout_matches_the_frontend_table():
+    if not ERROR_MAP.is_file():
+        pytest.skip("frontend tree not present in this checkout")
+    with pytest.raises(SandboxError) as exc:
+        _handle_execution_error(Exception("statement timeout"), "SELECT 1")
+    assert (
+        f"'{exc.value.user_message}': 'errors.analysisTimedOut'"
+        in ERROR_MAP.read_text(encoding="utf-8")
+    )
 
 
 @pytest.mark.parametrize("case", REFUSALS)

@@ -150,8 +150,9 @@ export function DragGripButton({
 // Enter dismisses rather than destroys. BulkActionBar keeps its horizontal
 // variant because its confirm lives INSIDE the toolbar, not below a row. The
 // builder-wide destructive-confirm order is safe action first (left),
-// destructive last (right), as every ui/alert-dialog footer renders. The DEM editor footer, basemap-sublayer reset and render-as
-// confirms mount this component (with a container-specific className).
+// destructive last (right), as every ui/alert-dialog footer renders. The DEM
+// editor footer, basemap-sublayer reset and render-as confirms mount this
+// component (with a container-specific className).
 //
 // NOT an alertdialog: it is inline and non-modal (no aria-modal, no focus
 // trap), so that role would promise dismissal semantics it doesn't have.
