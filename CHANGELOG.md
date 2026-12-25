@@ -358,6 +358,8 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Pressing Enter in the catalog search no longer lets the suggestion list open over
+  the results.
 - The "Dates covered by the data" filter in search now takes a From and To range
   and applies it with Apply, as "Date Added" does. It used to apply the first
   digit typed for the year and close.
