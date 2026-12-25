@@ -196,6 +196,34 @@ describe('AccessTab', () => {
     expect(screen.getByText(hint)).toBeInTheDocument();
   });
 
+  it.each([
+    ['on another server', 'https://other.example.com/api/collections/ds-1/items', false],
+    ['that only starts like this server', 'https://catalog.example.com.evil.example/api/collections/ds-1/items', false],
+    ['on another port', 'https://catalog.example.com:8443/api/collections/ds-1/items', false],
+    ['without a scheme on another server', '//other.example.com/api/collections/ds-1/items', false],
+    ['that cannot be parsed', 'https://[broken/items', false],
+    ['on this server', 'https://CATALOG.example.com:443/api/collections/ds-1/items', true],
+    ['relative to this server', '/collections/ds-1/items', true],
+  ])('names a key for an OGC address %s only when it is ours', (_label, url, ours) => {
+    mockUseDistributions.mockReturnValue({
+      data: { distributions: [{ id: 'dist-ogc', distribution_type: 'ogc_features', url }], total: 1 },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset({ visibility: 'private' })} />);
+    const example = (client: string) => screen.getByRole('region', { name: `${client} code example` }).textContent;
+    const hints = () => screen.queryAllByText(/each client also needs an API key in an X-Api-Key header/).length;
+
+    expect(example('curl')?.includes('X-Api-Key')).toBe(ours);
+    expect(hints()).toBe(ours ? 1 : 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    expect(example('Python')?.includes('X-Api-Key')).toBe(ours);
+    expect(hints()).toBe(ours ? 1 : 0);
+
+    // QGIS connects to this server whatever the distribution says.
+    fireEvent.click(screen.getByRole('button', { name: 'QGIS' }));
+    expect(example('QGIS')).toContain('https://catalog.example.com/api');
+    expect(hints()).toBe(1);
+  });
+
   it('gives the API snippet a keyboard stop named after the client', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

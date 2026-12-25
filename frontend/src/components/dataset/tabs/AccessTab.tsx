@@ -131,6 +131,16 @@ function withLimit(ogcFeaturesUrl: string, limit: number): string {
   }
 }
 
+/** Whether an address is on this GeoLens server. A key never belongs in a request to another one. */
+function isOnThisServer(address: string, apiBaseUrl: string): boolean {
+  try {
+    const apiBase = new URL(apiBaseUrl, window.location.href);
+    return new URL(address, apiBase).origin === apiBase.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Follows the `next` links, since one request answers one page. GDAL's own
  * OGC API reader would do that too, but it sets column types from the first 20
@@ -188,8 +198,9 @@ function ApiSnippet({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const curlUrl = withLimit(ogcFeaturesUrl, 10);
-  const curlKey = needsKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
-  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, needsKey);
+  const itemsNeedKey = needsKey && isOnThisServer(ogcFeaturesUrl, apiBaseUrl);
+  const curlKey = itemsNeedKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
+  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, itemsNeedKey);
 
   const plainText: Record<SnippetTab, string> = {
     curl: `# Fetch the first 10 features as GeoJSON\ncurl ${curlKey}"${curlUrl}"`,
@@ -271,7 +282,10 @@ function ApiSnippet({
           {highlighted[activeTab]}
         </SnippetPre>
       </div>
-      {needsKey && <p className="mt-2 text-xs text-muted-foreground">{t('distributions.snippetKeyHint')}</p>}
+      {/* The QGIS example always connects to this server. */}
+      {(activeTab === 'qgis' ? needsKey : itemsNeedKey) && (
+        <p className="mt-2 text-xs text-muted-foreground">{t('distributions.snippetKeyHint')}</p>
+      )}
     </section>
   );
 }
