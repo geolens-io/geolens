@@ -505,6 +505,10 @@
   },
   "quality": {
     "title": "Puntuación de calidad",
+    "recompute": "Recalcular",
+    "recomputing": "Recalculando…",
+    "recomputed": "Puntuación de calidad recalculada",
+    "recomputeFailed": "No se pudo recalcular la puntuación de calidad",
     "assessedAt": "Calidad evaluada el {{date}} ({{age}})",
     "assessmentVsSource": "Esta fecha corresponde a la evaluación de calidad. Consulte Origen para saber cuándo se actualizaron los datos y conocer su vigencia.",
     "scoreExplanation": "La puntuación total combina las dimensiones de calidad disponibles. Los porcentajes indican el peso de cada dimensión.",

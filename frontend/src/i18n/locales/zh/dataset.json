@@ -467,6 +467,10 @@
   },
   "quality": {
     "title": "质量评分",
+    "recompute": "重新计算",
+    "recomputing": "正在重新计算…",
+    "recomputed": "已重新计算质量评分",
+    "recomputeFailed": "无法重新计算质量评分",
     "assessedAt": "质量评估时间：{{date}}（{{age}}）",
     "assessmentVsSource": "此日期仅表示质量评估时间。请在“来源”中查看数据更新时间和来源时效。",
     "scoreExplanation": "总分由可用的质量维度组成。百分比表示各维度的权重。",

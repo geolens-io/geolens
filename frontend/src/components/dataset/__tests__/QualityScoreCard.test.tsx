@@ -1,5 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@/test/test-utils';
 import { QualityScoreCard } from '@/components/dataset/QualityScoreCard';
+import { apiFetch } from '@/api/client';
+
+vi.mock('@/api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiFetch: vi.fn(),
+}));
 
 describe('QualityScoreCard', () => {
   const baseQualityScore = {
@@ -21,7 +27,7 @@ describe('QualityScoreCard', () => {
   });
 
   it('renders fresh quality state with timestamp, relative age, and cadence guidance', () => {
-    render(<QualityScoreCard qualityScore={baseQualityScore} updateFrequency="annually" />);
+    render(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} updateFrequency="annually" />);
 
     expect(screen.getByRole('heading', { level: 2, name: 'Quality Score' })).toBeInTheDocument();
     expect(screen.getByText('87').closest('[data-slot="card-action"]')).toBeInTheDocument();
@@ -37,6 +43,7 @@ describe('QualityScoreCard', () => {
   it('renders a metadata-only score, as a 3D Tiles tileset gets, with the other dimensions unscored', () => {
     render(
       <QualityScoreCard
+        datasetId="ds-1"
         qualityScore={{
           ...baseQualityScore,
           overall: 64,
@@ -55,6 +62,7 @@ describe('QualityScoreCard', () => {
   it('marks stale freshness and shows remediation guidance when score age exceeds cadence threshold', () => {
     render(
       <QualityScoreCard
+        datasetId="ds-1"
         qualityScore={{ ...baseQualityScore, computed_at: '2025-12-01T12:00:00Z' }}
         updateFrequency="monthly"
       />,
@@ -68,6 +76,7 @@ describe('QualityScoreCard', () => {
   it('shows missing freshness state and unknown cadence guidance when computed time is absent', () => {
     render(
       <QualityScoreCard
+        datasetId="ds-1"
         qualityScore={{ ...baseQualityScore, computed_at: null as unknown as string }}
         updateFrequency="unmapped-frequency"
       />,
@@ -84,28 +93,44 @@ describe('QualityScoreCard', () => {
 
   it('keeps assessment action appropriate to edit rights', () => {
     const score = { ...baseQualityScore, computed_at: '2025-12-01T12:00:00Z' };
-    const { rerender } = render(<QualityScoreCard qualityScore={score} updateFrequency="monthly" />);
+    const { rerender } = render(<QualityScoreCard datasetId="ds-1" qualityScore={score} updateFrequency="monthly" />);
     expect(screen.getByTestId('quality-remediation-hint')).toHaveTextContent('Ask the dataset owner');
 
-    rerender(<QualityScoreCard qualityScore={score} updateFrequency="monthly" canEdit />);
+    rerender(<QualityScoreCard datasetId="ds-1" qualityScore={score} updateFrequency="monthly" canEdit />);
     expect(screen.getByTestId('quality-remediation-hint')).toHaveTextContent('Recompute the quality assessment');
   });
 
   it('maps cadence guidance for daily, monthly, annually, and unknown frequencies', () => {
     const { rerender } = render(
-      <QualityScoreCard qualityScore={baseQualityScore} updateFrequency="daily" />,
+      <QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} updateFrequency="daily" />,
     );
     expect(screen.getByTestId('quality-cadence-guidance')).toHaveTextContent('Assessment recency uses the stated daily update cadence.');
 
-    rerender(<QualityScoreCard qualityScore={baseQualityScore} updateFrequency="monthly" />);
+    rerender(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} updateFrequency="monthly" />);
     expect(screen.getByTestId('quality-cadence-guidance')).toHaveTextContent('Assessment recency uses the stated monthly update cadence.');
 
-    rerender(<QualityScoreCard qualityScore={baseQualityScore} updateFrequency="annually" />);
+    rerender(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} updateFrequency="annually" />);
     expect(screen.getByTestId('quality-cadence-guidance')).toHaveTextContent('Assessment recency uses the stated annual update cadence.');
 
-    rerender(<QualityScoreCard qualityScore={baseQualityScore} updateFrequency="unknown" />);
+    rerender(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} updateFrequency="unknown" />);
     expect(screen.getByTestId('quality-cadence-guidance')).toHaveTextContent(
       'No periodic cadence is set; assessment recency uses a 45-day reference.',
     );
+  });
+
+  it('lets those who may write recompute the score', async () => {
+    vi.useRealTimers();
+    const { rerender } = render(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+
+    rerender(<QualityScoreCard datasetId="ds-1" qualityScore={baseQualityScore} canEdit />);
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(apiFetch).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recompute' }));
+    expect(await screen.findByRole('button', { name: 'Recomputing…' })).toBeDisabled();
+    expect(vi.mocked(apiFetch).mock.calls[0][0]).toBe('/datasets/ds-1/validate/?refresh=true');
+
+    finish({});
+    expect(await screen.findByRole('button', { name: 'Recompute' })).toBeEnabled();
   });
 });

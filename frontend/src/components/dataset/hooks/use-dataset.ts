@@ -24,6 +24,7 @@ import {
   restorePreviousVersion,
   listAttributes,
   updateAttribute,
+  recomputeQuality,
   validateDataset,
   type DatasetRowsSort,
 } from '@/api/datasets';
@@ -621,6 +622,18 @@ export function useUpdateAttribute(datasetId: string | undefined) {
         // Attribute metadata changes can affect validation warnings.
         qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
       ]);
+    },
+  });
+}
+
+export function useRecomputeQuality(datasetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => recomputeQuality(datasetId),
+    onSuccess: (result) => {
+      qc.setQueryData(queryKeys.datasets.validation(datasetId), result);
+      // Returned so the mutation stays pending until the page shows the new score.
+      return qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(datasetId) });
     },
   });
 }

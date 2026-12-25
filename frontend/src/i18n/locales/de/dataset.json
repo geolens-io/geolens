@@ -505,6 +505,10 @@
   },
   "quality": {
     "title": "Qualitätsbewertung",
+    "recompute": "Neu berechnen",
+    "recomputing": "Wird neu berechnet…",
+    "recomputed": "Qualitätsbewertung neu berechnet",
+    "recomputeFailed": "Die Qualitätsbewertung konnte nicht neu berechnet werden",
     "assessedAt": "Qualität bewertet am {{date}} ({{age}})",
     "assessmentVsSource": "Dieses Datum bezieht sich auf die Qualitätsbewertung. Unter Quelle sehen Sie, wann die Daten aktualisiert wurden und wie aktuell die Quelle ist.",
     "scoreExplanation": "Die Gesamtpunktzahl kombiniert die verfügbaren Qualitätsdimensionen. Die Prozentwerte zeigen den Anteil jeder Dimension.",

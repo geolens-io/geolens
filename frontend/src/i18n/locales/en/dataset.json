@@ -467,6 +467,10 @@
   },
   "quality": {
     "title": "Quality Score",
+    "recompute": "Recompute",
+    "recomputing": "Recomputing…",
+    "recomputed": "Quality score recomputed",
+    "recomputeFailed": "Couldn't recompute the quality score",
     "assessedAt": "Quality assessed {{date}} ({{age}})",
     "assessmentVsSource": "This date is for the quality assessment. See Source for when the dataset was updated and its source freshness.",
     "scoreExplanation": "The overall score combines available quality dimensions. Percentages show each dimension’s share.",

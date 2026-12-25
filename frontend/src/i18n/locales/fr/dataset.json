@@ -505,6 +505,10 @@
   },
   "quality": {
     "title": "Score de qualité",
+    "recompute": "Recalculer",
+    "recomputing": "Recalcul en cours…",
+    "recomputed": "Score de qualité recalculé",
+    "recomputeFailed": "Impossible de recalculer le score de qualité",
     "assessedAt": "Qualité évaluée le {{date}} ({{age}})",
     "assessmentVsSource": "Cette date concerne l’évaluation qualité. Consultez Source pour connaître la dernière mise à jour des données et leur fraîcheur.",
     "scoreExplanation": "Le score global combine les dimensions de qualité disponibles. Les pourcentages indiquent la part de chaque dimension.",

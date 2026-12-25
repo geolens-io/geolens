@@ -358,6 +358,8 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- The Quality Score card on a dataset has a Recompute button for people who can edit
+  it, so the score can follow metadata edits.
 - The Python example on a dataset's Access tab loads every feature. It loaded the
   first 10 without saying so.
 - "Click to add" on a dataset's Metadata tab opens the field for typing with one
