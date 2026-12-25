@@ -170,8 +170,8 @@ restart and what to do when an upgrade fails partway.
   for a refresh, or whose latest refresh failed or was blocked, says why for
   each, and links to the dataset's Source tab. `GET /api/search/datasets/` takes
   `needs_attention=true` and then gives each result `attention_reasons`.
-  `GET /api/search/facets/` takes it too, so the counts beside the filters match
-  the list.
+  `GET /api/search/facets/` takes it too, so the counts beside the filters follow
+  this filter.
 - Releases now include `image-digests.json` so operators can check which
   images passed the production smoke test. A retry can no longer replace
   numbered image tags after an interrupted release or move stable aliases
@@ -373,10 +373,12 @@ restart and what to do when an upgrade fails partway.
   groups. Before, the dialog closed and dropped the change, so a group that was
   taken off the list could still read the story. The separate "Save groups"
   button is gone, and the dialog stays open and says what isn't saved when the
-  server refuses a part. Picking Private on a story shared with groups now takes
-  the groups off. Closing the story or map sharing dialog with Escape, X or a
-  click outside asks first when a sharing change isn't saved, and a dataset's
-  Access tab keeps an unsaved group change when you switch tabs.
+  server refuses a part. Picking Private on a story that only its groups can read
+  now takes the groups off. If someone else added a group in the meantime, the
+  dialog stays open and names the groups that can still read the story. Closing
+  the story or map sharing dialog with Escape, X or a click outside asks first
+  when a sharing change isn't saved, and a dataset's Access tab keeps an unsaved
+  group change when you switch tabs.
 - After you share a story with a group, the Details dialog names the datasets in
   its maps that the group can't read. Before, its members could open a story with
   an empty map and nothing said why. `PUT /api/stories/{id}/groups/` answers with
@@ -384,8 +386,9 @@ restart and what to do when an upgrade fails partway.
 - An API key that stopped working because its account's role, password, sign-in
   method or status changed is no longer shown as active. Settings, the admin's
   Edit User dialog and a dataset's write keys now mark it as stopped and say why.
-  The three API key lists return `stopped_reason`, and `is_active` still means
-  only that the key wasn't revoked.
+  A dataset's owner sees that someone else's key stopped, but not why. The three
+  API key lists return `stopped_reason`, and `is_active` still means only that
+  the key wasn't revoked.
 - A signed-out visitor who opens a link to a dataset they can't see gets a Sign
   in button. That button and the header's Sign In return to the same page
   afterwards, also with single sign-on.
