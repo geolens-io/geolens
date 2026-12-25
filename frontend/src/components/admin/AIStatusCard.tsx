@@ -13,6 +13,9 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { formatNumber } from '@/lib/format';
+
+const PERCENT = { style: 'percent', maximumFractionDigits: 2 } as const;
 
 export function AIStatusCard() {
   const { t } = useTranslation('admin');
@@ -82,7 +85,7 @@ export function AIStatusCard() {
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">{t('ai.embeddingCoverage')}</span>
                   <span className="text-muted-foreground tabular-nums">
-                    {embeddingStats.coverage_percent}%
+                    {formatNumber(embeddingStats.coverage_percent / 100, PERCENT)}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full bg-muted overflow-hidden">

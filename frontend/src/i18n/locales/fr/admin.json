@@ -730,7 +730,7 @@
     "resetDefaults": "Rétablir les valeurs par défaut",
     "tabs": {
       "general": "Général",
-      "auth": "Auth",
+      "auth": "Authentification",
       "authSecurity": "Auth & Sécurité",
       "ai": "IA",
       "network": "Réseau",
@@ -895,6 +895,8 @@
     "cache": "Cache",
     "tileCache": "Cache de tuiles",
     "type": "Type",
+    "typeLocal": "Local",
+    "typeMemory": "Mémoire",
     "status": "Statut",
     "cdn": "CDN",
     "configured": "Configuré",

@@ -330,6 +330,8 @@
     "cache": "Cache",
     "tileCache": "Tile Cache",
     "type": "Type",
+    "typeLocal": "Local",
+    "typeMemory": "Memory",
     "status": "Status",
     "cdn": "CDN",
     "configured": "Configured",

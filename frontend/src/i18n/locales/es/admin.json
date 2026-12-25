@@ -730,7 +730,7 @@
     "resetDefaults": "Restablecer valores predeterminados",
     "tabs": {
       "general": "General",
-      "auth": "Auth",
+      "auth": "Autenticación",
       "authSecurity": "Auth y Seguridad",
       "ai": "IA",
       "network": "Red",
@@ -895,6 +895,8 @@
     "cache": "Caché",
     "tileCache": "Caché de teselas",
     "type": "Tipo",
+    "typeLocal": "Local",
+    "typeMemory": "Memoria",
     "status": "Estado",
     "cdn": "CDN",
     "configured": "Configurado",

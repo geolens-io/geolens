@@ -730,7 +730,7 @@
     "resetDefaults": "Auf Standardwerte zurücksetzen",
     "tabs": {
       "general": "Allgemein",
-      "auth": "Auth",
+      "auth": "Authentifizierung",
       "authSecurity": "Auth & Sicherheit",
       "ai": "KI",
       "network": "Netzwerk",
@@ -895,6 +895,8 @@
     "cache": "Cache",
     "tileCache": "Tile-Cache",
     "type": "Typ",
+    "typeLocal": "Lokal",
+    "typeMemory": "Arbeitsspeicher",
     "status": "Status",
     "cdn": "CDN",
     "configured": "Konfiguriert",

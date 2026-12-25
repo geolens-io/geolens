@@ -330,6 +330,8 @@
     "cache": "缓存",
     "tileCache": "瓦片缓存",
     "type": "类型",
+    "typeLocal": "本地",
+    "typeMemory": "内存",
     "status": "状态",
     "cdn": "CDN",
     "configured": "已配置",
