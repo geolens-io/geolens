@@ -15,6 +15,7 @@ import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useUpdateFeature } from '@/hooks/use-features';
 import { getFeature } from '@/api/features';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
+import type { BasemapEntry } from '@/api/settings';
 import type { MapLayerResponse } from '@/types/api';
 import {
   ANALYSIS_JOB_STORAGE_KEY,
@@ -201,9 +202,10 @@ vi.mock('@/hooks/use-document-title', () => ({
   useDocumentTitle: vi.fn(),
 }));
 
+const mockBasemaps = vi.hoisted(() => ({ data: [] as BasemapEntry[] }));
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: null }),
-  useBasemaps: () => ({ data: [] }),
+  useBasemaps: () => mockBasemaps,
 }));
 
 vi.mock('@/components/builder/hooks/use-builder-layout', () => ({
@@ -1617,5 +1619,26 @@ describe('MapBuilderPage Add data from a folder menu', () => {
     await user.click(screen.getByRole('button', { name: 'unifiedStack.addData' }));
     await add();
     expect(folders()).toEqual(['l-group', 'l-group', null]);
+  });
+});
+
+describe('MapBuilderPage basemap choices', () => {
+  afterEach(() => {
+    mockBasemaps.data = [];
+    mockExpandedLayerId = null;
+  });
+
+  it('offers no basemap that an administrator switched off', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: true, is_preset: true },
+      { id: 'openfreemap-dark', label: 'Dark streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /City aerial/ })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Dark streets/ })).not.toBeInTheDocument();
   });
 });

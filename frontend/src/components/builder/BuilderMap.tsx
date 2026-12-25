@@ -5,6 +5,7 @@ import { useMapDrawStore } from '@/stores/map-draw-store';
 import { isPluginIdAvailable } from '@/components/map-plugins';
 import { toast } from 'sonner';
 import { Map as MapGL, NavigationControl, ScaleControl } from '@vis.gl/react-maplibre';
+import { LoadingState } from '@/components/layout/LoadingState';
 import { useBasemaps, useEnabledPlugins, useMapDefaults, useTileConfig } from '@/hooks/use-settings';
 import {
   findBasemapById,
@@ -253,7 +254,7 @@ export const BuilderMap = memo(function BuilderMap({
   } | null>(null);
 
   const { data: basemaps, isError: basemapsFailed, refetch: reloadBasemaps } = useBasemaps();
-  const { data: mapDefaults } = useMapDefaults();
+  const { data: mapDefaults, isLoading: mapDefaultsLoading } = useMapDefaults();
   const { data: tileConfig } = useTileConfig();
   // MapLibre does not support changing a layer's source-layer in place. Wait
   // for the tenant-aware MVT prefix before the first composition so an async
@@ -1348,6 +1349,10 @@ export const BuilderMap = memo(function BuilderMap({
   }), [initialViewState?.center_lng, initialViewState?.center_lat, initialViewState?.zoom, initialViewState?.bearing, initialViewState?.pitch, mapDefaults?.center_lng, mapDefaults?.center_lat, mapDefaults?.zoom]);
 
   const { contextLost, reload } = useWebGLRecovery(mapRef, mapReady, invalidateTileTokens);
+
+  // MapLibre reads initialViewState once, so a map without a saved view waits
+  // for the administrator's default view.
+  if (mapDefaultsLoading && !hasSavedView) return <LoadingState />;
 
   return (
     <div

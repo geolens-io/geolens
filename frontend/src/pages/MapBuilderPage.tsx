@@ -47,6 +47,7 @@ const BasemapSublayerEditorFooter = lazy(() =>
 );
 import { useBasemaps } from '@/hooks/use-settings';
 import {
+  basemapChoices,
   basemapThumbnail,
   BLANK_BASEMAP_ID,
 } from '@/lib/basemap-utils';
@@ -626,7 +627,9 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
       };
     }
     const presetId = basemapState.basemapStyle;
-    const presetName = presetId
+    // A custom basemap's id is generated, so only its label is a name.
+    const custom = basemaps.find((b) => b.id === presetId && !b.is_preset);
+    const presetName = custom?.label || presetId
       .replace(/^(openfreemap-|carto-|mapbox-|maptiler-|esri-|stamen-|stadia-)/, '')
       .replace(/-/g, ' ')
       .replace(/\b\w/g, (c) => c.toUpperCase()) || t('search.basemap', { defaultValue: 'Basemap' });
@@ -640,7 +643,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
       sublayers: basemapState.sublayers,
       hasCustomAppearance: hasCustomBasemapAppearance(layers.basemapConfig, layers.showBasemapLabels),
     };
-  }, [basemapState, basemapVisible, layers.basemapConfig, layers.showBasemapLabels, t]);
+  }, [basemapState, basemapVisible, basemaps, layers.basemapConfig, layers.showBasemapLabels, t]);
 
   const isBasemapExpanded = layers.groupMeta?.['basemap-group']?.expanded ?? false;
 
@@ -1605,8 +1608,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
   if (editorScene === 'basemap-group' && basemapGroup) {
     // The scene renders its own "No basemap" card; including 'blank' would
     // duplicate it.
-    const presets = basemaps
-      .filter((b) => b.id !== BLANK_BASEMAP_ID)
+    const presets = basemapChoices(basemaps, basemapState.basemapStyle)
       .map((b) => ({
         id: b.id,
         name: b.label,
