@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PendingEditsBar } from '@/components/dataset/PendingEditsBar';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
@@ -14,6 +14,40 @@ describe('PendingEditsBar', () => {
     );
 
     expect(screen.queryByTestId('pending-edits-bar')).not.toBeInTheDocument();
+  });
+
+  it('tells the toast region how high it reaches, only while it is shown', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ top: window.innerHeight - 75 } as DOMRect);
+    const clearance = () => document.documentElement.style.getPropertyValue('--pending-edits-clearance');
+    const bar = (pendingCount: number) => (
+      <PendingEditsBar pendingCount={pendingCount} onSaveAll={vi.fn()} onCancelAll={vi.fn()} />
+    );
+
+    const { rerender } = render(bar(1));
+    expect(clearance()).toBe('75px');
+
+    rect.mockReturnValue({ top: window.innerHeight - 180 } as DOMRect);
+    fireEvent.scroll(window);
+    expect(clearance()).toBe('180px');
+
+    rerender(bar(0));
+    expect(clearance()).toBe('');
+    rect.mockRestore();
+  });
+
+  it('brings the editor being typed in into view when it appears', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const editor = <InlineEdit value="" onSave={vi.fn()} multiline initialEditing />;
+    const bar = (pendingCount: number) => (
+      <>{editor}<PendingEditsBar pendingCount={pendingCount} onSaveAll={vi.fn()} onCancelAll={vi.fn()} /></>
+    );
+    const { rerender } = render(bar(0));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    rerender(bar(1));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute('data-inline-editor');
   });
 
   it('renders pending count and action buttons when drafts are dirty', () => {

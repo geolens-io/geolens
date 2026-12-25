@@ -8,7 +8,6 @@ import {
   createDataset,
   getDataset,
   getDatasetRows,
-  updateDataset,
   setDatasetGroups,
   setDatasetRetention,
   setTargetStatus,
@@ -24,10 +23,12 @@ import {
   restorePreviousVersion,
   listAttributes,
   updateAttribute,
+  recomputeQuality,
   validateDataset,
   type DatasetRowsSort,
 } from '@/api/datasets';
 import { cancelJob } from '@/api/ingest';
+import { saveDatasetFields, type EditStarts } from './save-dataset-fields';
 import type {
   CreateDatasetRequest,
   DatasetOrigin,
@@ -105,11 +106,15 @@ function invalidateTileTokens(qc: QueryClient, datasetId: string) {
   qc.invalidateQueries({ queryKey: ['tile-tokens-batch'] });
 }
 
-export function useUpdateDataset() {
+/** `starts` holds the dataset as each field's edit began; see `saveDatasetFields`. */
+export function useUpdateDataset(datasetId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ datasetId, data }: { datasetId: string; data: DatasetUpdateRequest }) =>
-      updateDataset(datasetId, data),
+    // Saves for one dataset run one after another, so each knows the version the last one made.
+    scope: { id: `dataset-update-${datasetId}` },
+    mutationFn: ({ datasetId: id, data, starts }: {
+      datasetId: string; data: DatasetUpdateRequest; starts?: EditStarts;
+    }) => saveDatasetFields(qc, id, data, starts),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
@@ -621,6 +626,18 @@ export function useUpdateAttribute(datasetId: string | undefined) {
         // Attribute metadata changes can affect validation warnings.
         qc.invalidateQueries({ queryKey: queryKeys.datasets.validation(datasetId) }),
       ]);
+    },
+  });
+}
+
+export function useRecomputeQuality(datasetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => recomputeQuality(datasetId),
+    onSuccess: (result) => {
+      qc.setQueryData(queryKeys.datasets.validation(datasetId), result);
+      // Returned so the mutation stays pending until the page shows the new score.
+      return qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(datasetId) });
     },
   });
 }

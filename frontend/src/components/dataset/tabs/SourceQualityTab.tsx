@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { useLineageDraft, useQualityStatementDraft } from '@/hooks/use-ai-metadata';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +37,8 @@ interface SourceQualityTabProps {
   draftValues: SourceQualityDraftValues;
   onDraftSave: (field: SourceQualityDraftField, value: string) => void;
   onDraftDirtyChange: (field: SourceQualityDraftField, isDirty: boolean) => void;
+  onDraftStart?: (field: SourceQualityDraftField) => void;
+  onUnsavedChange?: (open: boolean) => void;
 }
 
 export type SourceQualityDraftField =
@@ -79,6 +82,8 @@ interface ThemeEdit {
   /** The last list a save confirmed; null means the cached one. */
   stored: string[] | null;
   saving: boolean;
+  /** The dataset as the edit began. */
+  start: DatasetResponse;
   /** The cached list this edit was last checked against. */
   cached: string[];
   /** Updates the mounted tab, which may not be the one that started the save. */
@@ -120,6 +125,8 @@ export function SourceQualityTab({
   draftValues,
   onDraftSave,
   onDraftDirtyChange,
+  onDraftStart,
+  onUnsavedChange,
 }: SourceQualityTabProps) {
   const { t, i18n } = useTranslation('dataset');
   const { isAIAvailable } = useAIAvailability();
@@ -127,7 +134,7 @@ export function SourceQualityTab({
   const [lineageDraftText, setLineageDraftText] = useState<string | null>(null);
   const qualityStatementDraft = useQualityStatementDraft();
   const [qualityDraftText, setQualityDraftText] = useState<string | null>(null);
-  const updateDataset = useUpdateDataset();
+  const updateDataset = useUpdateDataset(datasetId);
   const [themeEditorOpen, setThemeEditorOpen] = useState(false);
   const [expandedFields, setExpandedFields] = useState<Set<string>>(() => new Set());
 
@@ -207,7 +214,7 @@ export function SourceQualityTab({
     async (category: string, checked: boolean) => {
       let edit = themeEditFor(datasetId, savedCategories);
       if (!edit) {
-        edit = { ticked: null, stored: null, saving: false, cached: savedCategories, show: setTickedCategories };
+        edit = { ticked: null, stored: null, saving: false, start: dataset, cached: savedCategories, show: setTickedCategories };
         themeEdits.set(datasetId, edit);
       }
       const next = (edit.ticked ?? savedCategories).filter((c) => c !== category);
@@ -223,21 +230,24 @@ export function SourceQualityTab({
           await updateDataset.mutateAsync({
             datasetId,
             data: { theme_category: sending },
+            starts: { theme_category: edit.start },
           });
           edit.stored = sending;
         }
         toast.success(t('iso.themeCategoryUpdated'));
-      } catch {
+      } catch (err) {
+        // Someone else's list replaced the one stored here, and the page shows theirs now.
+        if (err instanceof StaleEditError) edit.stored = null;
         // Back to what the server holds, so the boxes match it and a retry starts from it.
         edit.ticked = edit.stored;
         edit.show(edit.stored);
-        toast.error(t('iso.themeCategoryUpdateFailed'));
+        toast.error(err instanceof StaleEditError ? err.message : t('iso.themeCategoryUpdateFailed'));
       } finally {
         edit.saving = false;
         if (!edit.ticked) themeEdits.delete(datasetId);
       }
     },
-    [datasetId, savedCategories, t, updateDataset],
+    [dataset, datasetId, savedCategories, t, updateDataset],
   );
 
   return (
@@ -253,6 +263,7 @@ export function SourceQualityTab({
         dataVintageStart={dataset.data_vintage_start}
         dataVintageEnd={dataset.data_vintage_end}
         capabilities={capabilities}
+        onUnsavedChange={onUnsavedChange}
       />
 
       {/* Source Information */}
@@ -285,6 +296,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.lineage_summary} testId="editable-field-shell-lineage-summary">
                 <InlineEdit
                   value={draftValues.lineage_summary}
+                  initialEditing={expandedFields.has('lineage_summary')}
                   onSave={(val) => onDraftSave('lineage_summary', val)}
                   allowClear
                   as="p"
@@ -294,6 +306,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.lineagePlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('lineage_summary', isDirty)}
+                  onEditStart={() => onDraftStart?.('lineage_summary')}
                 />
               </EditableFieldShell>
             ), t('iso.lineage'))}
@@ -322,6 +335,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.source_url} testId="editable-field-shell-source-url">
                 <InlineEdit
                   value={draftValues.source_url}
+                  initialEditing={expandedFields.has('source_url')}
                   onSave={(val) => onDraftSave('source_url', val)}
                   allowClear
                   as="p"
@@ -329,6 +343,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.sourceUrlPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('source_url', isDirty)}
+                  onEditStart={() => onDraftStart?.('source_url')}
                 />
               </EditableFieldShell>
             ), t('iso.sourceUrl'))}
@@ -342,6 +357,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.source_organization} testId="editable-field-shell-source-organization">
                 <InlineEdit
                   value={draftValues.source_organization}
+                  initialEditing={expandedFields.has('source_organization')}
                   onSave={(val) => onDraftSave('source_organization', val)}
                   allowClear
                   as="p"
@@ -349,6 +365,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.sourceOrganization')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('source_organization', isDirty)}
+                  onEditStart={() => onDraftStart?.('source_organization')}
                 />
               </EditableFieldShell>
             ), t('metadata.sourceOrganization'))}
@@ -417,6 +434,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.quality_statement} testId="editable-field-shell-quality-statement">
                 <InlineEdit
                   value={draftValues.quality_statement}
+                  initialEditing={expandedFields.has('quality_statement')}
                   onSave={(val) => onDraftSave('quality_statement', val)}
                   allowClear
                   as="p"
@@ -426,6 +444,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.qualityStatementPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('quality_statement', isDirty)}
+                  onEditStart={() => onDraftStart?.('quality_statement')}
                 />
               </EditableFieldShell>
             ), t('iso.qualityStatement'))}
@@ -449,7 +468,7 @@ export function SourceQualityTab({
       </Card>
 
       {/* Quality Score */}
-      <QualityScoreCard qualityScore={dataset.quality_detail} updateFrequency={dataset.update_frequency} canEdit={canEdit} />
+      <QualityScoreCard datasetId={dataset.id} qualityScore={dataset.quality_detail} updateFrequency={dataset.update_frequency} canEdit={canEdit} />
 
       {/* Theme Category */}
       <Card>
@@ -521,6 +540,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.license} testId="editable-field-shell-license">
                 <InlineEdit
                   value={draftValues.license}
+                  initialEditing={expandedFields.has('license')}
                   onSave={(val) => onDraftSave('license', val)}
                   allowClear
                   as="p"
@@ -528,6 +548,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.licensePlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('license', isDirty)}
+                  onEditStart={() => onDraftStart?.('license')}
                 />
               </EditableFieldShell>
             ), t('metadata.license'))}
@@ -544,6 +565,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.attribution} testId="editable-field-shell-attribution">
                 <InlineEdit
                   value={draftValues.attribution}
+                  initialEditing={expandedFields.has('attribution')}
                   onSave={(val) => onDraftSave('attribution', val)}
                   allowClear
                   as="p"
@@ -553,6 +575,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.attributionPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('attribution', isDirty)}
+                  onEditStart={() => onDraftStart?.('attribution')}
                 />
               </EditableFieldShell>
             ), t('metadata.attribution'))}
@@ -561,7 +584,7 @@ export function SourceQualityTab({
             </p>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="usage_constraints">
             <Label className="text-sm font-medium text-muted-foreground">
               {t('iso.usageConstraints')}
             </Label>
@@ -569,6 +592,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.usage_constraints} testId="editable-field-shell-usage-constraints">
                 <InlineEdit
                   value={draftValues.usage_constraints}
+                  initialEditing={expandedFields.has('usage_constraints')}
                   onSave={(val) => onDraftSave('usage_constraints', val)}
                   allowClear
                   as="p"
@@ -578,12 +602,13 @@ export function SourceQualityTab({
                   placeholder={t('iso.usageConstraintsPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('usage_constraints', isDirty)}
+                  onEditStart={() => onDraftStart?.('usage_constraints')}
                 />
               </EditableFieldShell>
             ), t('iso.usageConstraints'))}
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="access_constraints">
             <Label className="text-sm font-medium text-muted-foreground">
               {t('iso.accessConstraints')}
             </Label>
@@ -591,6 +616,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.access_constraints} testId="editable-field-shell-access-constraints">
                 <InlineEdit
                   value={draftValues.access_constraints}
+                  initialEditing={expandedFields.has('access_constraints')}
                   onSave={(val) => onDraftSave('access_constraints', val)}
                   allowClear
                   as="p"
@@ -600,12 +626,13 @@ export function SourceQualityTab({
                   placeholder={t('iso.accessConstraintsPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('access_constraints', isDirty)}
+                  onEditStart={() => onDraftStart?.('access_constraints')}
                 />
               </EditableFieldShell>
             ), t('iso.accessConstraints'))}
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="sensitivity_classification">
             <Label htmlFor="sensitivity-classification" className="text-sm font-medium text-muted-foreground">
               {t('iso.sensitivity')}
             </Label>

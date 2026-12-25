@@ -529,6 +529,7 @@ describe('DistributionsList', () => {
 
         const route = 'https://catalog.example.com/api/datasets/dataset-1/download/cog';
         expect(screen.getByText(route)).toBeInTheDocument();
+        expect(screen.getByText('COG Download')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: /^Copy .* URL$/ }));
         expect(writeText).toHaveBeenCalledWith(route);
 

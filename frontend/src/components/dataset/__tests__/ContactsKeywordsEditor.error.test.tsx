@@ -5,7 +5,13 @@
 import { render, screen, waitFor } from '@/test/test-utils';
 import { ContactsEditor } from '../ContactsEditor';
 import { KeywordsEditor } from '../KeywordsEditor';
-import { listContacts, listKeywords } from '@/api/records';
+import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
+import { ApiError } from '@/api/client';
+import { createContact, createKeyword, listContacts, listKeywords } from '@/api/records';
+import { translateApiErrorDetail } from '@/lib/error-map';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('@/api/records', () => ({
   listContacts: vi.fn(),
@@ -78,5 +84,36 @@ describe('ContactsEditor and KeywordsEditor remove controls', () => {
 
     expect(await screen.findByRole('button', { name: 'Remove contact Ada Lovelace' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Remove keyword riverine' })).toBeInTheDocument();
+  });
+});
+
+describe('a refused contact or keyword', () => {
+  beforeEach(() => vi.mocked(toast.error).mockClear());
+
+  it('gives one message with the reason for a duplicate keyword', async () => {
+    const detail = 'Duplicate keyword for this record';
+    vi.mocked(listKeywords).mockResolvedValue({ keywords: [] } as never);
+    vi.mocked(createKeyword).mockRejectedValue(new ApiError(translateApiErrorDetail(detail, 409), 409, detail));
+    render(<KeywordsEditor recordId="rec-1" canEdit />);
+
+    await userEvent.type(await screen.findByRole('textbox'), 'parks{Enter}');
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to add keyword: This dataset already has that keyword.',
+    );
+  });
+
+  it('gives one message for a contact', async () => {
+    vi.mocked(listContacts).mockResolvedValue({ contacts: [] } as never);
+    vi.mocked(createContact).mockRejectedValue(new ApiError('Refused.', 400));
+    render(<ContactsEditor recordId="rec-1" canEdit />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Add Contact' }));
+    await userEvent.type(screen.getByPlaceholderText('Name'), 'Jane');
+    await userEvent.click(screen.getByRole('button', { name: 'Add Contact' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to add contact: Refused.');
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatasetResponse } from '@/types/api';
 import type { DatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
@@ -33,6 +33,9 @@ interface DetailPanelProps {
   resolveDraftValue: (field: PendingDraftField) => string;
   stagePendingDraft: (field: PendingDraftField, value: string) => void;
   handleDraftDirtyChange: (field: PendingDraftField, isDirty: boolean) => void;
+  handleDraftStart?: (field: PendingDraftField) => void;
+  /** A date editor started or stopped holding a text that a save didn't store. */
+  onUnsavedChange?: (open: boolean) => void;
   onNavigateToValidationField: (field: string) => void;
   isTableExpanded?: boolean;
   onToggleTableExpand?: () => void;
@@ -60,6 +63,8 @@ export function DetailPanel(props: DetailPanelProps) {
     resolveDraftValue,
     stagePendingDraft,
     handleDraftDirtyChange,
+    handleDraftStart,
+    onUnsavedChange,
     onNavigateToValidationField,
     isTableExpanded,
     onToggleTableExpand,
@@ -91,6 +96,12 @@ export function DetailPanel(props: DetailPanelProps) {
   const [dataDirty, setDataDirty] = useState(false);
   const [structureDirty, setStructureDirty] = useState(false);
   useTableDraft(dataDirty || structureDirty, props.onTableDirtyChange);
+
+  const [heldDates, setHeldDates] = useState(0);
+  const trackHeldDate = useCallback((unsaved: boolean) => {
+    setHeldDates((n) => n + (unsaved ? 1 : -1));
+    onUnsavedChange?.(unsaved);
+  }, [onUnsavedChange]);
 
   const showData = isVector;
   const showStructure = isVector;
@@ -142,11 +153,17 @@ export function DetailPanel(props: DetailPanelProps) {
           summaryValue={resolveDraftValue('summary')}
           onSummaryDraftSave={(value) => stagePendingDraft('summary', value)}
           onSummaryDirtyChange={(isDirty) => handleDraftDirtyChange('summary', isDirty)}
+          onSummaryEditStart={() => handleDraftStart?.('summary')}
           onTabChange={onTabChange}
         />
       </TabsContent>
 
-      <TabsContent value="metadata" className="space-y-6">
+      <TabsContent
+        value="metadata"
+        forceMount={heldDates > 0 || undefined}
+        hidden={effectiveTab !== 'metadata'}
+        className="space-y-6"
+      >
         <MetadataTab
           dataset={dataset}
           canEdit={canEdit}
@@ -154,6 +171,8 @@ export function DetailPanel(props: DetailPanelProps) {
           draftValues={draftValues}
           onDraftSave={stagePendingDraft}
           onDraftDirtyChange={handleDraftDirtyChange}
+          onDraftStart={handleDraftStart}
+          onUnsavedChange={trackHeldDate}
           onNavigateToValidationField={onNavigateToValidationField}
           refreshWatch={refreshWatch}
         />

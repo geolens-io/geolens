@@ -30,6 +30,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useCreateDataset } from '@/components/dataset/hooks/use-dataset';
+import { ApiError } from '@/api/client';
+import { classifyApiError } from '@/lib/error-map';
 
 type ColumnType = 'text' | 'integer' | 'float' | 'date' | 'boolean' | 'timestamp';
 
@@ -56,6 +58,7 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
   const createMutation = useCreateDataset();
   const [title, setTitle] = useState('');
   const [columns, setColumns] = useState<ColumnRow[]>(() => [createEmptyColumn()]);
+  const [refusedColumn, setRefusedColumn] = useState<{ id: number; reason: string } | null>(null);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const focusColumnId = useRef<number | null>(null);
 
@@ -85,6 +88,7 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
     if (open) {
       setTitle('');
       setColumns([createEmptyColumn()]);
+      setRefusedColumn(null);
     }
   }, [open]);
 
@@ -102,11 +106,17 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
     input?.focus();
   }, [columns]);
 
+  function refuseColumn(id: number, reason: string) {
+    setRefusedColumn({ id, reason });
+    document.getElementById(`column-name-${id}`)?.focus();
+  }
+
   function removeColumn(id: number) {
     setColumns((prev) => prev.filter((c) => c.id !== id));
   }
 
   function updateColumn(id: number, field: 'name' | 'type', value: string) {
+    if (field === 'name') setRefusedColumn((refused) => (refused?.id === id ? null : refused));
     setColumns((prev) =>
       prev.map((c) => (c.id === id ? { ...c, [field]: value } : c)),
     );
@@ -145,7 +155,11 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
           navigate(`/datasets/${dataset.id}`);
         },
         onError: (err) => {
-          toast.error(err instanceof Error ? err.message : t('create.errors.createFailed'));
+          const reason = err instanceof Error ? err.message : t('create.errors.createFailed');
+          const refusedName = err instanceof ApiError ? classifyApiError(err.body, err.status).values?.name : undefined;
+          const column = columns.find((c) => c.name.trim() === refusedName);
+          if (column) refuseColumn(column.id, reason);
+          else toast.error(reason);
         },
       },
     );
@@ -180,13 +194,15 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
                 <Label>{t('create.columns')}</Label>
                 <div className="space-y-2">
                   {columns.map((col) => (
-                    <div key={col.id} className="flex items-center gap-2">
+                    <div key={col.id} className="flex flex-wrap items-center gap-2">
                       <Input
                         id={`column-name-${col.id}`}
                         placeholder={t('create.columnName')}
                         value={col.name}
                         onChange={(e) => updateColumn(col.id, 'name', e.target.value)}
                         className="flex-1"
+                        aria-invalid={refusedColumn?.id === col.id || undefined}
+                        aria-describedby={refusedColumn?.id === col.id ? `column-refused-${col.id}` : undefined}
                       />
                       <Select
                         value={col.type}
@@ -213,6 +229,11 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
+                      {refusedColumn?.id === col.id && (
+                        <p id={`column-refused-${col.id}`} role="alert" className="basis-full text-sm text-destructive">
+                          {refusedColumn.reason}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>

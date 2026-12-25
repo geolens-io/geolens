@@ -2,6 +2,8 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
 import type { DatasetResponse, UserResponse } from '@/types/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { ApiError } from '@/api/client';
+import { toast } from 'sonner';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -152,10 +154,10 @@ describe('useDraftEditing', () => {
     });
 
     expect(success).toBe(true);
-    expect(mockMutateAsync).toHaveBeenCalledWith({
+    expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'ds-1',
       data: { summary: 'updated' },
-    });
+    }));
 
     await waitFor(() => {
       expect(result.current.pendingCount).toBe(0);
@@ -184,10 +186,10 @@ describe('useDraftEditing', () => {
       await save();
     });
 
-    expect(mockMutateAsync).toHaveBeenCalledWith({
+    expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'ds-1',
       data: { summary: 'late value' },
-    });
+    }));
   });
 
   it('save after discard sends nothing (ref is reset)', async () => {
@@ -252,6 +254,32 @@ describe('useDraftEditing', () => {
     });
 
     expect(success).toBe(false);
+  });
+
+  it.each([
+    ['source_url', 'url_parsing', 'iso.sourceUrl must be an http or https address.'],
+    ['source_url', 'value_error', 'affordances.pending.sourceUrlCredential'],
+    ['attribution', 'value_error', 'affordances.pending.attributionMarkup'],
+  ] as const)('names a refused %s (%s) and keeps every edit', async (field, type, reason) => {
+    const refusal = new ApiError('The request could not be completed. Check your input.', 422);
+    refusal.fieldErrors = [{ loc: ['body', field], type, ctx: {} }];
+    mockMutateAsync.mockRejectedValueOnce(refusal);
+    const { result } = renderHook(() =>
+      useDraftEditing({ datasetId: 'ds-1', dataset: makeDataset(), isGeometryEditDirty: false }),
+    );
+    act(() => {
+      result.current.stagePendingDraft(field, 'refused');
+      result.current.stagePendingDraft('summary', 'new');
+    });
+
+    await act(async () => { await result.current.savePendingDrafts(); });
+
+    expect(toast.error).toHaveBeenLastCalledWith(
+      'affordances.pending.saveFailed',
+      expect.objectContaining({ description: reason }),
+    );
+    expect(result.current.pendingCount).toBe(2);
+    expect(result.current.resolveDraftValue(field)).toBe('refused');
   });
 
   // DatasetPage stays mounted across a route change from one
@@ -420,10 +448,10 @@ describe('draft save races', () => {
       expect(result.current.resolveDraftValue('summary')).toBe('user B draft');
       expect(result.current.pendingCount).toBe(1);
       await act(async () => expect(await result.current.savePendingDrafts()).toBe(true));
-      expect(mockMutateAsync).toHaveBeenLastCalledWith({
+      expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
         datasetId: 'A',
         data: { summary: 'user B draft' },
-      });
+      }));
     },
   );
 
@@ -474,10 +502,10 @@ describe('draft save races', () => {
       await act(async () => {
         await result.current.savePendingDrafts();
       });
-      expect(mockMutateAsync).toHaveBeenLastCalledWith({
+      expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
         datasetId: 'A',
         data: { summary: laterValue },
-      });
+      }));
     },
   );
 
@@ -503,10 +531,10 @@ describe('draft save races', () => {
     await act(async () => {
       await result.current.savePendingDrafts();
     });
-    expect(mockMutateAsync).toHaveBeenLastCalledWith({
+    expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       datasetId: 'A',
       data: { summary: 'submitted' },
-    });
+    }));
   });
 
   it('keeps a newer dataset save active when the old request finishes', async () => {
@@ -563,10 +591,10 @@ describe('draft save races', () => {
     await act(async () => {
       await result.current.savePendingDrafts();
     });
-    expect(mockMutateAsync).toHaveBeenLastCalledWith({
+    expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       datasetId: 'A',
       data: { summary: 'latest input' },
-    });
+    }));
   });
 
   it('does not clear drafts after the authentication identity changes', async () => {

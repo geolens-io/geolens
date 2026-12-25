@@ -14,20 +14,25 @@ vi.mock('@/api/records', () => ({
   updateDistribution: vi.fn(),
 }));
 
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
 vi.mock('@/api/datasets', () => ({
   fetchRelatedDatasets: vi.fn(),
 }));
 
-import { listContacts, createContact, listKeywords, updateDistribution } from '@/api/records';
+import { listContacts, createContact, createKeyword, listKeywords, updateDistribution } from '@/api/records';
 import { fetchRelatedDatasets } from '@/api/datasets';
 import {
   useContacts,
   useCreateContact,
+  useCreateKeyword,
   useKeywords,
   useRelatedDatasets,
   useSetPrimaryDistribution,
 } from '@/components/dataset/hooks/use-records';
 import { queryKeys } from '@/lib/query-keys';
+import { ApiError } from '@/api/client';
+import { toast } from 'sonner';
 
 const mockListContacts = vi.mocked(listContacts);
 const mockCreateContact = vi.mocked(createContact);
@@ -77,6 +82,31 @@ describe('useCreateContact', () => {
     await result.current.mutateAsync({ name: 'Jane', role: 'author' } as never);
 
     expect(mockCreateContact).toHaveBeenCalledWith('rec-1', { name: 'Jane', role: 'author' });
+  });
+
+  it('says which field was refused', async () => {
+    const refusal = new ApiError('email has an invalid value.', 422);
+    refusal.fieldErrors = [{ loc: ['body', 'email'], type: 'value_error', ctx: {} }];
+    mockCreateContact.mockRejectedValueOnce(refusal);
+    const { result } = renderHook(() => useCreateContact('rec-1'));
+
+    await expect(result.current.mutateAsync({ name: 'Jane', role: 'author' } as never)).rejects.toThrow();
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to add contact: Email has an invalid value.');
+  });
+});
+
+describe('useCreateKeyword', () => {
+  it('says which field was refused', async () => {
+    vi.clearAllMocks();
+    const refusal = new ApiError('Refused.', 422);
+    refusal.fieldErrors = [{ loc: ['body', 'keyword'], type: 'value_error', ctx: {} }];
+    vi.mocked(createKeyword).mockRejectedValueOnce(refusal);
+    const { result } = renderHook(() => useCreateKeyword('rec-1'));
+
+    await expect(result.current.mutateAsync({ keyword: 'x' } as never)).rejects.toThrow();
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to add keyword: Keywords has an invalid value.');
   });
 });
 
