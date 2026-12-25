@@ -185,9 +185,12 @@ def intent_required_message(dataset: ManifestDataset) -> ManifestMessage:
         severity="error",
         message=(
             f"{dataset.title!r} would be a new dataset, and a new dataset needs "
-            "publication.intent to set its status."
+            "a status."
         ),
-        fix="Send publication.intent, for example draft or published.",
+        fix=(
+            "Choose a status, for example draft or published "
+            "(publication.intent in a manifest file)."
+        ),
     )
 
 
@@ -197,8 +200,8 @@ def status_kept_message(dataset: ManifestDataset, status: str) -> ManifestMessag
         code=STATUS_KEPT,
         severity="info",
         message=(
-            f"{dataset.title!r} keeps its current status, {status!r}: the "
-            "entry sets no publication.intent."
+            f"{dataset.title!r} keeps its current status, {status!r}, because "
+            "this publish names none."
         ),
     )
 
@@ -289,8 +292,7 @@ async def decide_publication(
         fields.record_status = record.record_status
         fields.messages.append(status_kept_message(dataset, record.record_status))
     if result.widening_refused:
-        level = "internal" if dataset.visibility == "public" else dataset.visibility
-        fields.messages.append(widening_kept_message(dataset, str(level)))
+        fields.messages.append(widening_kept_message(dataset))
     if result.fell_back_for is not None:
         fields.messages.append(
             public_refused_message(

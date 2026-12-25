@@ -48,16 +48,18 @@ _SEARCH_PUBLIC_METHODS = "GET, OPTIONS"
 # (public maps and stories, public published datasets), and the map and story
 # reads drop layers, scenes and DEMs the caller can't read, so the wildcard
 # returns only what the anonymous answer already holds. The sprite sheets that
-# exported styles reference are served to anyone. Enumerated by exact
-# path, ids as canonical UUIDs, so the write routes that share these paths
+# exported styles reference, and the instance's feature flags, which name no
+# user and read no key, are served to anyone. Enumerated by exact path, ids as
+# canonical UUIDs, so the write routes that share these paths
 # (``PUT /maps/{id}``, ``PATCH /stories/{id}``) and the other routes under
-# ``/maps``, ``/stories`` and ``/datasets`` stay outside it. A trailing-slash
-# route takes both spellings, since the app registers a no-slash alias for
-# each. Aggregate is a POST only because its query is a JSON body; it reads,
-# it writes nothing.
+# ``/maps``, ``/stories``, ``/datasets`` and ``/settings`` stay outside it. A
+# trailing-slash route takes both spellings, since the app registers a no-slash
+# alias for each. Aggregate is a POST only because its query is a JSON body; it
+# reads, it writes nothing.
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _PUBLIC_READ_PATHS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"/capabilities/?"), "GET, OPTIONS"),
+    (re.compile(r"/settings/feature-flags/?"), "GET, OPTIONS"),
     (re.compile(r"/stories/?"), "GET, OPTIONS"),
     (re.compile(rf"/stories/{_UUID}"), "GET, OPTIONS"),
     (re.compile(rf"/maps/{_UUID}"), "GET, OPTIONS"),

@@ -27,6 +27,11 @@ function renderLabelEditor(labelConfig: LabelConfig, onLabelChange = vi.fn()) {
   return onLabelChange;
 }
 
+it('names a label column the dataset no longer has', () => {
+  renderLabelEditor({ column: 'score' });
+  expect(screen.getByText(/Column "score" is no longer available/)).toBeInTheDocument();
+});
+
 describe('LabelEditor zoom expressions', () => {
   it('emits a label font-size zoom expression from the first-class editor', async () => {
     const onLabelChange = renderLabelEditor({

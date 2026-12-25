@@ -215,7 +215,7 @@
       "searchMaps": "Buscar mapas",
       "noMapsFound": "No se encontraron mapas",
       "moreMaps": "Mostrar más mapas",
-      "editInBuilder": "Editar el mapa en el Builder",
+      "editInBuilder": "Editar el mapa en el editor de mapas",
       "opensInNewTab": "(se abre en una pestaña nueva)",
       "mapMissing": "No se encontró el mapa de esta escena. Puede que se haya eliminado.",
       "currentMapIs": "Mapa: {{name}}",

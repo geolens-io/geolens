@@ -368,7 +368,8 @@ async def _published_under(
 
 
 async def _keyed_map(session, owner_id, key: str, dataset_id, *, layer_key="parks"):
-    map_obj = Map(name="Original", created_by=owner_id, manifest_key=key)
+    # The name ``_map`` sends, so that publishing onto it renames nothing.
+    map_obj = Map(name="Springfield parks", created_by=owner_id, manifest_key=key)
     session.add(map_obj)
     await session.flush()
     session.add(
@@ -430,6 +431,26 @@ async def test_a_map_key_the_caller_owns_is_an_update(test_db_session, clean_tab
     ).maps
 
     assert (result.action, result.map_id, result.messages) == ("update", map_id, [])
+
+
+async def test_a_map_in_error_isnt_said_to_be_renamed(test_db_session, clean_tables):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    await _keyed_map(test_db_session, admin.id, "qgis-map-own", dataset_id)
+
+    [result] = (
+        await _dry_run(
+            test_db_session,
+            admin,
+            _map(
+                "qgis-map-own",
+                _layer(dataset_id=_UNKNOWN_DATASET_ID),
+                name="Another name",
+            ),
+        )
+    ).maps
+
+    assert (result.action, _codes(result)) == ("error", [("A052", "error", "parks")])
 
 
 @pytest.mark.parametrize("visibility", ["private", "public"])
@@ -690,7 +711,7 @@ async def test_an_unknown_basemap_is_refused(test_db_session, clean_tables):
     assert _codes(result) == [("A099", "error", None)]
     [message] = result.messages
     assert "no-such-basemap" in message.message
-    assert "GET /capabilities" in message.fix
+    assert "basemaps this server offers" in message.fix
 
 
 async def test_a_dry_run_writes_nothing_the_check_touched(
@@ -729,7 +750,7 @@ async def test_a_dry_run_writes_nothing_the_check_touched(
 
     assert result.action == "update"
     name = await test_db_session.scalar(select(Map.name).where(Map.id == map_id))
-    assert name == "Original"
+    assert name == "Springfield parks"
 
 
 async def test_the_api_returns_map_results_with_layer_keys(
@@ -894,6 +915,30 @@ _STYLED_LAYER = {
     "style_config": {"mode": "categorical", "column": "PARK_TYPE", "glow": 1},
     "paint": {"fill-color": ["match", ["get", "OWNER"], "city", "#4daf4a", "#ccc"]},
 }
+
+
+async def test_a_dry_run_says_what_a_ramp_loses_if_the_raster_it_creates_is_elevation(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    admin = await _admin(test_db_session)
+
+    request = _publish_request(
+        ["qgis-parks"],
+        _map(
+            "qgis-map-parks",
+            _layer(
+                dataset_key="qgis-parks",
+                style_config={"builder": {"colormap": "viridis"}},
+            ),
+        ),
+    )
+
+    response = await apply_manifest(test_db_session, request, admin, _http_request())
+
+    [result] = response.maps
+    assert _codes(result) == [("A062", "info", "parks")]
+    assert "if this raster holds elevations" in result.messages[0].message
 
 
 async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(

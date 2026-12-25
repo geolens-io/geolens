@@ -40,7 +40,7 @@ from app.modules.catalog.maps.manifest_columns import (
     named_columns,
     number_columns,
 )
-from app.modules.catalog.maps.manifest_layers import kept_layer
+from app.modules.catalog.maps.manifest_layers import kept_layer, named_colormap
 from app.modules.catalog.maps.manifest_sharing import planned_dataset
 from app.modules.catalog.maps.manifest_messages import (
     DATASET_NOT_READY,
@@ -86,9 +86,6 @@ _TEXT_TYPES = frozenset({"text", "character varying", "character"})
 _TIME_ONLY_TYPES = frozenset(
     {"time without time zone", "time with time zone", "interval"}
 )
-# A single-band raster's colormap, which TiTiler can't apply to several bands;
-# gray is its default and is never sent.
-_DEFAULT_COLORMAPS = ("", "gray")
 
 
 class Target(NamedTuple):
@@ -127,11 +124,8 @@ def _raster_misfits(layer: MapLayerInput, was: Any, now: Any) -> list[str]:
             if now.is_dem
             else "it isn't a DEM and the layer's earlier raster was"
         )
-    style = layer.style_config if isinstance(layer.style_config, dict) else {}
-    builder = style.get("builder") if isinstance(style.get("builder"), dict) else {}
-    # Stored under the builder; a paint key only as sent before it was moved.
-    colormap = builder.get("colormap", (layer.paint or {}).get("_colormap"))
-    if isinstance(colormap, str) and colormap not in _DEFAULT_COLORMAPS:
+    # TiTiler can't apply a colormap to several bands.
+    if named_colormap(layer) is not None:
         if now.band_count is None:
             misfits.append("the colormap needs one band, and its bands aren't recorded")
         elif now.band_count != 1:
@@ -456,10 +450,9 @@ def unsettled_sources(
         message(
             DATASET_NOT_READY,
             "error",
-            f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset the "
-            "manifest names yet: the dataset it is on hasn't finished "
-            "publishing.",
-            fix="Send the maps again once its job finishes.",
+            f"{layer_label(layer.manifest_key, layer.display_name)} can't move to its new dataset "
+            "yet: the dataset it is on hasn't finished publishing.",
+            fix="Publish again once that dataset is ready.",
             layer=layer.manifest_key,
         )
         for layer, _, _ in _moving(stored, targets)
@@ -471,8 +464,8 @@ def _stranded(layer: MapLayer) -> dict[str, Any]:
     return message(
         OTHER_REFUSAL,
         "error",
-        f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset "
-        "the manifest names: some who can read that dataset can't "
+        f"{layer_label(layer.manifest_key, layer.display_name)} can't move to its new "
+        "dataset: some who can read that dataset can't "
         "read the one it left, and this map's dashboard holds "
         "widgets this server can't read, saved by a newer GeoLens, "
         "so it can't remove the ones that may show the old "
@@ -494,10 +487,10 @@ def _judged_once_published(
         return message(
             DATASET_NOT_READY,
             "warning",
-            f"{key} moves to the dataset the manifest names once that "
-            "dataset is published, and its styling is judged then: where it "
-            "doesn't fit, the layer takes the manifest's styling.",
-            fix="Send the maps again once the dataset's job finishes.",
+            f"{key} moves to its new dataset once that dataset is published, "
+            "and its styling is judged then: where it doesn't fit, the layer "
+            "takes the styling you publish.",
+            fix="Publish again once the dataset is ready.",
             layer=layer.manifest_key,
         )
     removed = (
@@ -508,8 +501,8 @@ def _judged_once_published(
     return message(
         MOVED_LAYER_RESTYLED,
         "warning",
-        f"{key} moves to the dataset the manifest names once that "
-        "dataset is published, and takes the manifest's styling, because "
+        f"{key} moves to its new dataset once that dataset is published, "
+        "and takes the styling you publish, because "
         "some who can read it can't read the dataset the layer left, so the "
         f"layer's earlier styling isn't carried over.{removed}",
         fix="Check the layer's styling in GeoLens.",
@@ -596,9 +589,9 @@ def move_kept_layers(
             message(
                 MOVED_LAYER_RESTYLED,
                 "warning",
-                f"{layer_label(layer.manifest_key, restyled.display_name)} moved to the dataset the "
-                "manifest names and took the manifest's styling, because its "
-                f"styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
+                f"{layer_label(layer.manifest_key, restyled.display_name)} moved to its new "
+                "dataset and took the styling you published, because its "
+                f"earlier styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
                 fix="Check the layer's styling in GeoLens.",
                 layer=layer.manifest_key,
             )

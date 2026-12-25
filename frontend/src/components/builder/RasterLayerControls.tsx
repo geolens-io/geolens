@@ -97,7 +97,7 @@ export function RasterLayerControls({
           value={paint['raster-resampling'] === 'nearest' ? 'nearest' : 'linear'}
           onValueChange={(v) => setPaintProp('raster-resampling', v as 'linear' | 'nearest')}
         >
-          <SelectTrigger className="h-8 flex-1 text-xs">
+          <SelectTrigger className="h-8 flex-1 text-xs" aria-label={t('style.raster.resampling')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

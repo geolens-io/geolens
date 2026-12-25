@@ -290,3 +290,38 @@ it.each([
   expect(bob.getByText(editor)).toBeVisible();
   expect(bob.getByText('32 B / 1 KB')).toBeVisible();
 });
+
+describe('UserList status on narrow screens', () => {
+  beforeEach(() => changeTestLanguage('en'));
+  beforeEach(() => {
+    mockUseUserList.mockReturnValue({
+      data: {
+        users: [{
+          id: 'user-1', username: 'sample', email: null, roles: ['viewer'], status: 'pending', is_active: false,
+          quota_usage: null, last_login_at: null, created_at: '2026-01-01T00:00:00Z', can_reset_password: true,
+        }],
+        total: 1,
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+  });
+
+  it('sits under the username below xl in place of the Status column', () => {
+    renderList();
+
+    const compact = screen.getByTestId('user-status-compact');
+    expect(compact).toHaveClass('xl:hidden');
+    expect(compact).toHaveTextContent('Pending');
+    expect(compact.closest('td')).toHaveTextContent('sample');
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveClass('max-xl:hidden');
+  });
+
+  it('keeps the Status column while the list is sorted by it', () => {
+    renderList('/admin/users?sort=status&order=asc');
+
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).not.toHaveClass('max-xl:hidden');
+    expect(screen.queryByTestId('user-status-compact')).not.toBeInTheDocument();
+  });
+});

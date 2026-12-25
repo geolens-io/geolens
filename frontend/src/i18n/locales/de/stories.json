@@ -215,7 +215,7 @@
       "searchMaps": "Karten suchen",
       "noMapsFound": "Keine Karten gefunden",
       "moreMaps": "Weitere Karten anzeigen",
-      "editInBuilder": "Karte im Builder bearbeiten",
+      "editInBuilder": "Karte im Karten-Editor bearbeiten",
       "opensInNewTab": "(öffnet in einem neuen Tab)",
       "mapMissing": "Die Karte dieser Szene wurde nicht gefunden. Sie wurde vielleicht gelöscht.",
       "currentMapIs": "Karte: {{name}}",

@@ -86,6 +86,7 @@ export function LayerLegend({
     return terrainSourceIsShownAsLayer(terrainConfig, visibleSourceLayers) ? null : entry;
   }, [terrainConfig, layers, sorted, visibleLayers]);
 
+  const hasEntries = sorted.length > 0 || terrainEntry !== null;
   const panelId = useId();
 
   // The room beside the docked table is measured on a sentinel that shares the
@@ -164,9 +165,10 @@ export function LayerLegend({
       <div
         ref={roomRef}
         data-testid="legend-room"
-        className={`pointer-events-none invisible absolute ${edge} top-14 w-0 h-[max(0px,calc(100%-11rem-var(--viewer-data-panel-height,0px)))]`}
+        className={`pointer-events-none invisible absolute ${edge} top-[calc(3.5rem+var(--basemap-notice-height,0px))] w-0 h-[max(0px,calc(100%-11rem-var(--basemap-notice-height,0px)-var(--viewer-data-panel-height,0px)))]`}
       />
-      {/* Toggle button — always visible */}
+      {/* Toggle button, on every map with something to list */}
+      {hasEntries && (
       <button
         ref={toggleRef}
         type="button"
@@ -180,11 +182,12 @@ export function LayerLegend({
       >
         {shown ? <X className="w-4 h-4" aria-hidden="true" /> : <Layers className="w-4 h-4" aria-hidden="true" />}
       </button>
+      )}
 
       {/* Legend panel — unmounted when closed (prevents a keyboard trap into
           invisible per-layer toggles; opacity-0 + pointer-events-none alone
           would not). */}
-      {shown && (
+      {hasEntries && shown && (
       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape dismisses the region from any control focused inside it
       <div
         ref={panelRef}
@@ -193,6 +196,7 @@ export function LayerLegend({
         onScroll={updateMoreBelow}
         id={panelId}
         role="region"
+        data-map-legend
         aria-label={t('viewer.legend.title')}
         // Cap the height against the CONTAINER, not the viewport: the panel is
         // absolutely positioned inside the map, so a viewport cap would let a
@@ -202,7 +206,7 @@ export function LayerLegend({
         // table's height comes off too. The overlay, opened on request, only
         // keeps the top offset and a small bottom margin, and paints above the table.
         style={legendBackingStyle(basemapStyle)}
-        className={`absolute ${edge} top-14 w-64 overflow-y-auto bg-background/90 backdrop-blur-md rounded-lg shadow-lg border border-border/50 ${overlay ? 'z-30 max-h-[calc(100%-4.25rem)]' : 'z-10 max-h-[max(0px,calc(100%-11rem-var(--viewer-data-panel-height,0px)))]'}`}
+        className={`absolute ${edge} top-[calc(3.5rem+var(--basemap-notice-height,0px))] w-64 overflow-y-auto bg-background/90 backdrop-blur-md rounded-lg shadow-lg border border-border/50 ${overlay ? 'z-30 max-h-[calc(100%-4.25rem-var(--basemap-notice-height,0px))]' : 'z-10 max-h-[max(0px,calc(100%-11rem-var(--basemap-notice-height,0px)-var(--viewer-data-panel-height,0px)))]'}`}
       >
         <div className="p-3 border-b border-border/50">
           <h2 className="text-sm font-semibold text-foreground">

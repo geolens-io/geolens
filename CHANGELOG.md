@@ -72,13 +72,12 @@ restart and what to do when an upgrade fails partway.
   layer's `column_info` gains a `units` key, only for these two values (an
   additive change to the shared-map response and to a map's layers in the
   builder response).
-- An admin can choose whether feature popups load images and videos from other
-  sites at once or only after a click (Admin > Settings > General, "Popup
-  Images and Videos"). By default it asks first, with a button that names the
-  host, on public share links and embeds even for signed-in viewers, and
-  whenever the viewer is signed out; signed-in people in the app see images
-  at once as before. `GET /api/settings/feature-flags/`
-  gains `popup_media_loading`.
+- An admin can choose whether feature popups load images from other sites at
+  once or only after a click (Admin > Settings > General, "Popup Images"). By
+  default it asks first, with a button that names the host, on public share
+  links and embeds even for signed-in viewers, and whenever the viewer is
+  signed out; signed-in people in the app see images at once as before.
+  `GET /api/settings/feature-flags/` gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
   or replace it. Start-up stops if the factory raises or returns something that
@@ -360,6 +359,11 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- The German Unpublish button is no longer cut, and long field labels on the
+  dataset Overview no longer overlap their values. In German, French, Spanish
+  and Chinese, the refused private-network URL error, extents and several names
+  are now translated. Wording, plurals, quotation marks and admin help texts
+  are corrected.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
@@ -466,11 +470,44 @@ restart and what to do when an upgrade fails partway.
   in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group
   the entry left out could keep access. The answer is `update`; the data and
   other edits made in GeoLens are left alone. If the data was changed in GeoLens
-  since the last publish, the entry only takes access away, and warning `A053`
-  says that narrower sharing was kept. If the sharing can't be put back, the
-  answer is still `skip`, with the reason as a warning. While another change
-  holds the dataset, the answer is `dataset_busy`. An entry that names neither
-  field keeps the current sharing.
+  since the last publish, the entry only takes access away. If the sharing can't
+  be put back, the answer is still `skip`, with the reason as a warning. While
+  another change holds the dataset, the answer is `dataset_busy`. An entry that
+  names neither field keeps the current sharing.
+- Publishing an unchanged version 2 manifest entry again now warns with `A053`
+  if the dataset's data was changed in GeoLens since the last publish. Before,
+  GeoLens only said "unchanged", though the data no longer matched yours. The
+  warning says that your data wasn't sent again, that GeoLens kept its version,
+  and how to use yours instead. A dry run says the same.
+- A publish key can now change a raster's title, description, tags, collection,
+  status or groups through a version 2 manifest. It was refused with `A054`,
+  because the entry counted as a replacement of the raster. GeoLens now compares
+  the file's checksum with the file the raster was made from, updates the details
+  if they match and leaves the data alone. A different file, another `crs`, or
+  data changed in GeoLens since the last publish is still refused.
+- When a publish changes a dataset's details or sharing without importing its
+  data, the dataset's history now names the fields that changed. It used to name
+  only the visibility, even when that stayed the same.
+- A publish key's publish that adds, removes or moves a layer no longer leaves
+  the map's card without a picture. Such a change withholds or clears the stored
+  picture, and the key was refused with `A072` when it sent a new one. A publish
+  key may now replace a thumbnail or preview image that GeoLens no longer shows
+  because the map's datasets changed; one still in use stays refused.
+- When a publish keeps the map's styling (`A070`) and the layers end in another
+  order than the one sent, the message now says that they kept their places. If
+  you added a layer, it also says that the new one can be lower than you put it.
+- A version 2 publish that changes the name of an existing map now says so in new
+  warning `A078`, with both names, in a dry run too. It used to rename the map
+  and update its layers without a word.
+- The warnings of a version 2 publish use plain words that fit any desktop
+  program. They no longer name an "Organization" level, a `styling` value, an API
+  route or a sign-in that a program with an API key doesn't have. The codes are
+  the same.
+- Publishing an elevation raster with a color ramp now answers info `A062` on its
+  layer, in a dry run too: GeoLens draws elevation as shaded relief and doesn't
+  show the ramp. Before, the map turned gray and no message said why.
+  A dry run that also creates the dataset can't tell yet whether the raster holds
+  elevations, and says so.
 - One version 2 publish can now lower the sharing of a dataset and of the maps in
   the same request that show it. It used to refuse the dataset with `A056`. A map
   loses readers first and keeps that sharing even if the dataset is then refused
@@ -621,9 +658,14 @@ restart and what to do when an upgrade fails partway.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
   read access to the release files they mount. See
   [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- A web page on another origin that sends an API key can now read
+  `GET /settings/feature-flags/`, as `GET /capabilities/` already allowed. The
+  answer holds four instance settings and nothing about a user. It takes no
+  cookies, and the other settings routes stay closed.
 - API key descriptions now list the read-only POST routes and explain how
-  a publish key can update a map through a version 2 manifest. Permissions
-  are unchanged.
+  a publish key can update a map through a version 2 manifest. Settings no
+  longer says that a publish key can't update an existing map. Permissions are
+  unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
@@ -635,6 +677,16 @@ restart and what to do when an upgrade fails partway.
   so the next attempt takes a new dump that includes later edits. The printed
   rollback steps now start the old worker only after you check
   [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
+- `install.sh --help` prints the options instead of starting an installation,
+  and an unknown option stops it with exit code 2.
+- An installer or `scripts/upgrade.sh` run that is interrupted, also by a closed
+  terminal or pipe, releases its lock unless a migration may still be running.
+  In that case the next run says how to check and how to clear the lock.
+- `scripts/upgrade.sh` restarts the previous release on a first attempt if it is
+  interrupted, or its output pipe closes, after it stopped the API and worker
+  and before it saves the rollback record for the migration. Once the migration
+  has succeeded, an output pipe that closed before the new release starts no
+  longer stops the upgrade.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
@@ -702,6 +754,9 @@ restart and what to do when an upgrade fails partway.
 - A raster dataset's page is much less likely to leave gaps in its map preview
   when the server is busy. A tab loads at most six preview tiles at a time and
   retries a 429 answer up to twice.
+- Maps, stories, dashboards and embeds also retry a raster tile up to twice when
+  the server is busy. Before, that part of the map stayed blurred until the
+  reader moved it.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
@@ -857,6 +912,35 @@ restart and what to do when an upgrade fails partway.
   its action, and the resource ID and IP address in the row's details, to
   leave room on a portrait tablet. A column the list is sorted by stays
   visible.
+- On a shared map, the open basemap menu now sits above the legend. In windows
+  up to about 1366 px wide, a long legend could cover the first choices. The
+  "Basemap unavailable" message is no longer behind the legend or a story's
+  text panel; the legend moves down to make room for it.
+- Below 1280 px, the admin Jobs list shows a job's status under its filename,
+  and the Users list shows an account's status under its username. On tablets,
+  you had to scroll sideways to see whether a job had failed.
+- On a short screen, or at 200% zoom, a story's map gives up height to its text,
+  and its zoom and fullscreen buttons sit in one row.
+- Screen readers announce the names of the Keywords and date popovers in search,
+  a tab panel shows when it has keyboard focus, and the resource link in an
+  opened audit log row has enough contrast.
+- The message shown when a session ends says that unsaved changes are lost. It
+  used to say you could pick up where you left off.
+- A feature popup stays inside the map and opens in front of the legend and the
+  map buttons. Near the top edge its title and close button could be out of
+  sight, and on a phone the map buttons could cover the close button.
+- A feature popup shows a video on another site as a link only. It used to add a
+  player that the page policy kept empty.
+- Deleting the only map on the last page of the Maps list goes back a page. It
+  used to leave an empty page.
+- Each delete button on the Maps page names its map for screen readers. Cards no
+  longer leave an empty band above or below the picture, and a map with nothing
+  to list in its legend shows no legend panel.
+- When a session ends, the open page loads what a visitor may see. For an
+  account that can only view, Collections used to stay on its loading
+  placeholders.
+- In the light theme, the label of a blue button stays readable under the
+  pointer. The Resampling list of a raster layer has a name for screen readers.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
@@ -871,6 +955,22 @@ restart and what to do when an upgrade fails partway.
   address and a public draft's vector tile address had no key, and a public
   raster's XYZ address had one that failed as pasted. The point cloud and 3D
   Tiles client examples of a public draft now include the key too.
+- An uploaded raster no longer draws almost black when its values fill a small
+  part of its data type, such as a 16-bit satellite scene or an 8-bit raster
+  with a few class numbers. Without a stretch of its own, or with Min/Max, it is
+  now drawn over its data range on dataset pages, in maps and through its tile
+  address. Mosaics and band stacks of 16-bit rasters get brighter too, and so
+  does any 8-bit raster with one or two bands whose values all stay below 128,
+  such as a dark scan or percent cover. If a few extreme values fill most of the
+  range, the raster is drawn from the 2nd to the 98th percentile. These look the
+  same as before: layers set to Percentile or Std Deviation, 8-bit color
+  pictures, 8-bit grayscale pictures that reach 128, rasters with a color table,
+  terrain, floating-point rasters and single-band signed rasters.
+  Neighboring scenes uploaded as separate datasets each use their own range, so
+  their brightness may no longer match. Stored map cards and share pictures stay
+  dark until the map is saved again, and a mosaic of 8-bit class rasters stays
+  dark for now. A browser can show its cached tiles for up to an hour after the
+  upgrade; reloading the page without the cache replaces them.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground
@@ -940,6 +1040,48 @@ restart and what to do when an upgrade fails partway.
   dataset's `paused_retention`. The dataset page shows owners and admins a
   notice for as long as the rule is paused, whatever paused it. Renaming the
   rule's column while it is paused updates the name in `paused_retention`.
+- Leave now leaves after browser Back in the map builder and the admin
+  settings. The question about unsaved changes came back each time.
+- The map builder's scale readout (1:N) shows the true scale. It showed twice
+  the real number.
+- When GeoLens refuses an analysis because of a column, the map builder says
+  which column and what to do about it. Intersect, Measure, Dissolve and Join
+  all said "The submitted values are invalid." A preview that takes too long
+  now says so too.
+- Deleting a layer, a folder or several layers in the map builder says how
+  many dashboard widgets go with them, and so does the chat when it asks to
+  remove a layer. They were removed without a word.
+- When another session changed a map first, the map builder now says that
+  reloading discards the edits made here, and offers Reload in place of a
+  Retry that could only fail again.
+- Regenerate link and Regenerate in the map builder's share dialog ask first,
+  since the current link, or the pages that embed the map, stop working.
+- Finishing an area for an analysis with a double-click no longer zooms the
+  map in and opens a feature's pop-up.
+- The Bookmarks button on a shared map can be seen in the dark theme. Its icon
+  was dark on dark.
+- The share dialog's hint to leave the date blank for a link that never
+  expires now shows only beside the custom date.
+- The layer count in the map builder no longer counts folders.
+- The notice that an analysis is ready closes after a minute, so several no
+  longer pile up over the header.
+- A preview in the layer list is marked Not saved in place of Ephemeral, and a
+  map panel's close button names its panel.
+- The chat's "AI is unavailable" message is no longer see-through over older
+  messages.
+- When the chat asks to add or remove layers, it shows each layer's whole
+  name.
+- The AI chats tell the limit of questions a minute and the limit of requests
+  in progress from the daily one, which was named for all three.
+- Ask AI on the dataset page and in the map viewer names the reason when AI
+  is unavailable or switched off, or a limit is reached.
+- The message box of the map builder's chat keeps the focus after an answer,
+  and its list of commands shows the whole names.
+- Admin > Published Maps asks about one embed token in the singular, and says
+  what revoking it does.
+- When a field a map uses was deleted, the map builder's Filter and Labels
+  tabs name it, and a refused save names the field of the popup title and the
+  tab to fix it in.
 
 ### Security
 

@@ -52,7 +52,11 @@ export function KeywordFacetPicker({ facets, isLoading }: KeywordFacetPickerProp
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-0">
+      <PopoverContent
+        align="start"
+        className="w-72 p-0"
+        aria-label={t('filters.keywords', { defaultValue: 'Keywords' })}
+      >
         <div className="p-3 pb-2">
           <Input
             placeholder={t('filters.keywordSearch', { defaultValue: 'Search keywords...' })}

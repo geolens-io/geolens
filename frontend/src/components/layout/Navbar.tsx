@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { roleLabel } from '@/components/admin/role-label';
 import { ChevronDown, User, LogOut, Settings, Shield, Plus, Database, FolderOpen, Map, Menu, Layers, Upload, LogIn, LifeBuoy, Sun, Moon } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
 import { SignInLink } from '@/components/auth/SignInLink';
@@ -152,6 +153,7 @@ function UserMenu() {
   const focusMain = useMainFocusAfterNavigation();
   const { t: tAuth } = useTranslation('auth');
   const { t: tReport } = useTranslation('report');
+  const { t: tAdmin } = useTranslation('admin');
   const openReport = useReportDialog((s) => s.openReport);
   // The default stays 'system', which honors prefers-color-scheme;
   // resolvedTheme drives the icon and label.
@@ -206,7 +208,7 @@ function UserMenu() {
             <DropdownMenuLabel className="flex items-center gap-2">
               {user.username}
               <Badge variant="secondary" className="text-2xs px-1.5 py-0">
-                {user.roles?.[0]}
+                {user.roles?.[0] && roleLabel(tAdmin, user.roles[0])}
               </Badge>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

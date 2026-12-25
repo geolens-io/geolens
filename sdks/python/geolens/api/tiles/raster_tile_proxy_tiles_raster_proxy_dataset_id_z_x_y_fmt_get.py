@@ -193,14 +193,16 @@ def sync_detailed(
     ignores the parameter, because its terrain encoding cannot be recoloured.
 
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-    keeps the range the dataset already implies: the recorded per-band minimum
-    and maximum for a raster imported from a remote source that published
-    statistics, the data range read from band statistics for floating-point and
-    single-band signed integer data, a range derived from the data type for
-    other integer data, and no rescale parameter for 8-bit data, which needs
-    none. ``percentile`` and
-    ``stddev`` instead derive a range from band statistics read at request
-    time, for up to three bands. A digital elevation model ignores the
+    uses each band's minimum and maximum: the recorded ones for a raster
+    imported from a remote source that published statistics, otherwise those
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
+    known takes the range of its data type. ``percentile`` and ``stddev``
+    derive a range from band statistics read at request time, for up to three
+    bands. A digital elevation model ignores the
     parameter, and so does a request whose band statistics cannot be read,
     which falls back to ``minmax`` rather than failing.
 
@@ -307,14 +309,16 @@ def sync(
     ignores the parameter, because its terrain encoding cannot be recoloured.
 
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-    keeps the range the dataset already implies: the recorded per-band minimum
-    and maximum for a raster imported from a remote source that published
-    statistics, the data range read from band statistics for floating-point and
-    single-band signed integer data, a range derived from the data type for
-    other integer data, and no rescale parameter for 8-bit data, which needs
-    none. ``percentile`` and
-    ``stddev`` instead derive a range from band statistics read at request
-    time, for up to three bands. A digital elevation model ignores the
+    uses each band's minimum and maximum: the recorded ones for a raster
+    imported from a remote source that published statistics, otherwise those
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
+    known takes the range of its data type. ``percentile`` and ``stddev``
+    derive a range from band statistics read at request time, for up to three
+    bands. A digital elevation model ignores the
     parameter, and so does a request whose band statistics cannot be read,
     which falls back to ``minmax`` rather than failing.
 
@@ -416,14 +420,16 @@ async def asyncio_detailed(
     ignores the parameter, because its terrain encoding cannot be recoloured.
 
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-    keeps the range the dataset already implies: the recorded per-band minimum
-    and maximum for a raster imported from a remote source that published
-    statistics, the data range read from band statistics for floating-point and
-    single-band signed integer data, a range derived from the data type for
-    other integer data, and no rescale parameter for 8-bit data, which needs
-    none. ``percentile`` and
-    ``stddev`` instead derive a range from band statistics read at request
-    time, for up to three bands. A digital elevation model ignores the
+    uses each band's minimum and maximum: the recorded ones for a raster
+    imported from a remote source that published statistics, otherwise those
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
+    known takes the range of its data type. ``percentile`` and ``stddev``
+    derive a range from band statistics read at request time, for up to three
+    bands. A digital elevation model ignores the
     parameter, and so does a request whose band statistics cannot be read,
     which falls back to ``minmax`` rather than failing.
 
@@ -528,14 +534,16 @@ async def asyncio(
     ignores the parameter, because its terrain encoding cannot be recoloured.
 
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-    keeps the range the dataset already implies: the recorded per-band minimum
-    and maximum for a raster imported from a remote source that published
-    statistics, the data range read from band statistics for floating-point and
-    single-band signed integer data, a range derived from the data type for
-    other integer data, and no rescale parameter for 8-bit data, which needs
-    none. ``percentile`` and
-    ``stddev`` instead derive a range from band statistics read at request
-    time, for up to three bands. A digital elevation model ignores the
+    uses each band's minimum and maximum: the recorded ones for a raster
+    imported from a remote source that published statistics, otherwise those
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
+    known takes the range of its data type. ``percentile`` and ``stddev``
+    derive a range from band statistics read at request time, for up to three
+    bands. A digital elevation model ignores the
     parameter, and so does a request whose band statistics cannot be read,
     which falls back to ``minmax`` rather than failing.
 

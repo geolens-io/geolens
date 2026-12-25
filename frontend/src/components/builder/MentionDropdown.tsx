@@ -47,9 +47,10 @@ export function MentionDropdown({ id, items, selectedIndex, onSelect, type, labe
           ) : (
             <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           )}
-          <span className="font-medium truncate">{item.label}</span>
+          {/* A command name must stay whole; a layer name gives way to its type. */}
+          <span className={cn('font-medium', type === '/' ? 'shrink-0' : 'truncate')}>{item.label}</span>
           {item.description && (
-            <span className="text-xs text-muted-foreground ms-auto shrink-0">
+            <span className={cn('text-xs text-muted-foreground ms-auto', type === '/' ? 'min-w-0 text-end' : 'shrink-0')}>
               {item.description}
             </span>
           )}

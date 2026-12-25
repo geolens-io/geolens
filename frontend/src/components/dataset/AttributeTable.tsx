@@ -1507,7 +1507,7 @@ export function AttributeTable({
             // cursor would pair the old position with the new query.
             disabled={nextCursor === null || nextPageEmpty || isPlaceholderData}
           >
-            {t('common:next')}
+            {t('attributes.next')}
           </Button>
         </div>
       </div>

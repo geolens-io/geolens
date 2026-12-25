@@ -215,7 +215,7 @@
       "searchMaps": "Rechercher des cartes",
       "noMapsFound": "Aucune carte trouvée",
       "moreMaps": "Afficher plus de cartes",
-      "editInBuilder": "Modifier la carte dans le Builder",
+      "editInBuilder": "Modifier la carte dans l'éditeur de carte",
       "opensInNewTab": "(s'ouvre dans un nouvel onglet)",
       "mapMissing": "La carte de cette scène est introuvable. Elle a peut-être été supprimée.",
       "currentMapIs": "Carte : {{name}}",

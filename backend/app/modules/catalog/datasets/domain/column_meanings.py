@@ -16,7 +16,7 @@ MAX_INLINE_VALUE_LABEL_BYTES = 32 * 1024
 async def with_column_meanings(
     db: AsyncSession, dataset_id: uuid.UUID, columns: list[ColumnInfo]
 ) -> list[ColumnInfo]:
-    """``columns`` with their title, description, units and code labels.
+    """``columns`` with their role, title, description, units and code labels.
 
     Label sets are kept whole, smallest first, while they fit in
     ``MAX_INLINE_VALUE_LABEL_BYTES``. A column whose set doesn't fit reports
@@ -43,6 +43,7 @@ async def with_column_meanings(
     return [
         column.model_copy(
             update={
+                "semantic_role": attribute.semantic_role,
                 "title": attribute.title,
                 "description": attribute.description,
                 "units": attribute.units,
