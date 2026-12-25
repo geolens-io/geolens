@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.mocked(toast.error).mockClear();
   stored = FIELDS;
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(queryKeys.auth.permissions, { permissions: { edit_metadata: true } });
   vi.mocked(getDataset).mockImplementation(async () => read());
   vi.mocked(updateDataset).mockImplementation(async (_id, { expected_updated_at: expected, ...fields }) => {
     if (expected && expected !== read().updated_at) throw new ApiError('Conflict', 409, { code: 'stale_write' });
