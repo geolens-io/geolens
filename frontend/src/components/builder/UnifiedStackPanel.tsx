@@ -546,6 +546,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
   // has a manageable data row (its editor holds the terrain controls), so it
   // must not show the "add data" empty state.
   const isEmpty = visibleStackLayers.length === 0;
+  const layerCount = visibleStackLayers.filter((layer) => !isFolderGroupLayer(layer)).length;
 
   // Whether a search query is active. When true, drag is disabled for all rows
   // so reordering a filtered subset can't corrupt sort_order. The count Badge
@@ -636,9 +637,9 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
             {t('unifiedStack.title', { defaultValue: 'Layers' })}
           </h2>
           {/* The close button takes the badge's room: with both, the French labels overlap. */}
-          {!onClose && visibleStackLayers.length > 0 && (
+          {!onClose && layerCount > 0 && (
             <Badge variant="secondary" className="px-2 text-xs font-semibold">
-              {visibleStackLayers.length}
+              {layerCount}
             </Badge>
           )}
         </div>

@@ -931,6 +931,7 @@ restart and what to do when an upgrade fails partway.
   was dark on dark.
 - The share dialog's hint to leave the date blank for a link that never
   expires now shows only beside the custom date.
+- The layer count in the map builder no longer counts folders.
 
 ### Security
 
