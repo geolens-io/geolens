@@ -638,6 +638,12 @@
       "emptyHint": "Stellen Sie eine Frage zu den Daten dieser Karte.",
       "readOnlyNote": "Antworten sind schreibgeschützt — erkunden Sie die Daten, ohne die Karte zu ändern.",
       "error": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
+      "errorSessionExpired": "Sitzung abgelaufen. Bitte erneut anmelden.",
+      "errorForbidden": "Sie haben keine Berechtigung, den KI-Chat zu verwenden.",
+      "errorUnavailable": "Der KI-Dienst ist vorübergehend nicht verfügbar.",
+      "errorDailyLimit": "Tägliches KI-Nutzungslimit erreicht. Versuchen Sie es morgen erneut oder bitten Sie einen Admin, das Budget zu erhöhen.",
+      "errorTooMany": "Zu viele Fragen in kurzer Zeit. Warten Sie eine Minute und versuchen Sie es dann erneut.",
+      "errorInProgress": "Ihre vorherigen KI-Anfragen laufen noch. Versuchen Sie es erneut, sobald eine abgeschlossen ist.",
       "errorModelUnsupported": "Das KI-Modell dieser Seite benötigt die OpenAI Responses API. Bitten Sie einen Administrator, sie zu aktivieren oder ein anderes Modell zu wählen.",
       "retry": "Erneut versuchen",
       "queryResult": {

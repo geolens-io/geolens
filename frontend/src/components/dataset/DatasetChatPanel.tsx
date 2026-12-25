@@ -13,6 +13,7 @@ import { QueryResultTable, type QueryResult } from '@/components/viewer/ViewerCh
 import { stashChatResult, toChatResultHandoff, type ChatResultHandoff } from '@/lib/chat-result-handoff';
 import { chatOverlayCompleteness, overlayFeatureCount } from '@/lib/chat-result-completeness';
 import { cn } from '@/lib/utils';
+import { chatErrorKey } from '@/lib/chat-error';
 import type { ChatAction, ChatHistoryMessage } from '@/types/api';
 import { randomId } from '@/lib/random-id';
 
@@ -230,7 +231,7 @@ export function DatasetChatPanel({
           throw new Error(typeof data.message === 'string' ? data.message : '');
         }
       }
-    } catch {
+    } catch (err) {
       if (controller.signal.aborted) {
         setMessages((prev) => [
           ...prev,
@@ -242,7 +243,7 @@ export function DatasetChatPanel({
           {
             id: randomId(),
             role: 'error',
-            content: t(modelUnsupported ? 'common:viewer.ai.errorModelUnsupported' : 'common:viewer.ai.error'),
+            content: t(modelUnsupported ? 'common:viewer.ai.errorModelUnsupported' : (chatErrorKey(err) ?? 'common:viewer.ai.error')),
             retryMessage: userMsg,
           },
         ]);

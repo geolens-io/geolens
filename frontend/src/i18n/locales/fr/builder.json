@@ -784,9 +784,6 @@
     "cancelled": "Annulé.",
     "streamInterrupted": "Réponse interrompue — certaines modifications ont été appliquées.",
     "errorFriendly": "Quelque chose s'est mal passé. Veuillez réessayer.",
-    "errorSessionExpired": "Session expirée. Veuillez vous reconnecter.",
-    "errorForbidden": "Vous n'avez pas la permission d'utiliser le chat IA.",
-    "errorAiUnavailable": "Le service IA est temporairement indisponible.",
     "errorModelUnsupported": "Le modèle d'IA de ce site nécessite l'API Responses d'OpenAI. Demandez à un administrateur de l'activer ou de choisir un autre modèle.",
     "retry": "Réessayer",
     "undo": "Annuler",
@@ -845,8 +842,7 @@
     "bannerUnavailableTitle": "L'IA est indisponible",
     "bannerUnavailableBody": "Le service d'IA est temporairement indisponible. Réessayez dans un instant.",
     "bannerRetry": "Réessayer",
-    "bannerDismiss": "Ignorer",
-    "errorRateLimited": "Limite quotidienne d'utilisation de l'IA atteinte. Réessayez demain ou demandez à un administrateur d'augmenter le budget."
+    "bannerDismiss": "Ignorer"
   },
   "basemap": {
     "title": "Fond de carte",

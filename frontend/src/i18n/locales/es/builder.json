@@ -784,9 +784,6 @@
     "cancelled": "Cancelado.",
     "streamInterrupted": "Respuesta interrumpida — se aplicaron algunos cambios.",
     "errorFriendly": "Algo salió mal. Intente de nuevo.",
-    "errorSessionExpired": "Sesión expirada. Inicie sesión de nuevo.",
-    "errorForbidden": "No tiene permiso para usar el chat de IA.",
-    "errorAiUnavailable": "El servicio de IA no está disponible temporalmente.",
     "errorModelUnsupported": "El modelo de IA de este sitio necesita la API Responses de OpenAI. Pida a un administrador que la active o elija otro modelo.",
     "retry": "Reintentar",
     "undo": "Deshacer",
@@ -845,8 +842,7 @@
     "bannerUnavailableTitle": "La IA no está disponible",
     "bannerUnavailableBody": "El servicio de IA no está disponible temporalmente. Inténtalo de nuevo en un momento.",
     "bannerRetry": "Reintentar",
-    "bannerDismiss": "Descartar",
-    "errorRateLimited": "Se alcanzó el límite diario de uso de IA. Inténtalo de nuevo mañana o pide a un administrador que aumente el presupuesto."
+    "bannerDismiss": "Descartar"
   },
   "basemap": {
     "title": "Mapa base",

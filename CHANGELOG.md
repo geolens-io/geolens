@@ -940,6 +940,10 @@ restart and what to do when an upgrade fails partway.
   messages.
 - When the chat asks to add or remove layers, it shows each layer's whole
   name.
+- The AI chats tell the limit of questions a minute and the limit of requests
+  in progress from the daily one, which was named for all three.
+- Ask AI on the dataset page and in the map viewer names the reason when AI is
+  unavailable or a limit is reached.
 
 ### Security
 

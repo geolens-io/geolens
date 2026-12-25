@@ -784,9 +784,6 @@
     "cancelled": "已取消。",
     "streamInterrupted": "响应已中断——部分更改已应用。",
     "errorFriendly": "出现问题。请重试。",
-    "errorSessionExpired": "会话已过期。请重新登录。",
-    "errorForbidden": "您没有使用 AI 聊天的权限。",
-    "errorAiUnavailable": "AI 服务暂时不可用。",
     "errorModelUnsupported": "本站的 AI 模型需要 OpenAI Responses API。请联系管理员启用它或选择其他模型。",
     "retry": "重试",
     "undo": "撤销",
@@ -845,8 +842,7 @@
     "bannerUnavailableTitle": "AI 不可用",
     "bannerUnavailableBody": "AI 服务暂时不可用。请稍后重试。",
     "bannerRetry": "重试",
-    "bannerDismiss": "关闭",
-    "errorRateLimited": "已达到每日 AI 使用上限。请明天再试，或联系管理员提高预算。"
+    "bannerDismiss": "关闭"
   },
   "basemap": {
     "title": "底图",

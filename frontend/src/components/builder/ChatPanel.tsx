@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { sendChatMessage, streamChatMessage } from '@/api/maps';
 import { ApiError } from '@/api/client';
 import { cn } from '@/lib/utils';
+import { chatErrorKey } from '@/lib/chat-error';
 import { readSessionStorage } from '@/lib/storage';
 import { chatOverlayCompleteness, overlayFeatureCount } from '@/lib/chat-result-completeness';
 import { assertNever, normalizeLayerOpacity } from '@/components/builder/builder-action-contract';
@@ -468,13 +469,8 @@ export function ChatPanel({
   }
 
   function mapApiErrorToMessage(err: unknown): string {
-    if (err instanceof ApiError) {
-      if (err.status === 401) return t('chat.errorSessionExpired');
-      if (err.status === 403) return t('chat.errorForbidden');
-      // Surface the over-budget/rate-limit reason, not the generic fallback.
-      if (err.status === 429) return t('chat.errorRateLimited');
-      if (err.status === 502 || err.status === 503) return t('chat.errorAiUnavailable');
-    }
+    const refusal = chatErrorKey(err);
+    if (refusal) return t(refusal);
     if (err instanceof StreamModelError && err.code === 'model_requires_responses_api') {
       return t('chat.errorModelUnsupported');
     }

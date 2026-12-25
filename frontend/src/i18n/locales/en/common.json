@@ -266,6 +266,12 @@
       "emptyHint": "Ask a question about this map's data.",
       "readOnlyNote": "Answers are read-only — explore the data without changing the map.",
       "error": "Something went wrong. Please try again.",
+      "errorSessionExpired": "Session expired. Please log in again.",
+      "errorForbidden": "You don't have permission to use AI chat.",
+      "errorUnavailable": "AI service is temporarily unavailable.",
+      "errorDailyLimit": "Daily AI usage limit reached. Try again tomorrow or ask an admin to raise the budget.",
+      "errorTooMany": "Too many questions in a short time. Wait a minute, then try again.",
+      "errorInProgress": "Your earlier AI requests are still running. Try again when one finishes.",
       "errorModelUnsupported": "This site's AI model needs the OpenAI Responses API. Ask an administrator to turn it on or choose a different model.",
       "retry": "Retry",
       "queryResult": {

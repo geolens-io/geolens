@@ -1,5 +1,6 @@
 import { render, screen } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@/api/client';
 import { streamChatMessage } from '@/api/maps';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
@@ -341,6 +342,24 @@ describe('ViewerChatPanel', () => {
     await screen.findByText(
       "This site's AI model needs the OpenAI Responses API. Ask an administrator to turn it on or choose a different model.",
     );
+  });
+
+  it.each([
+    [429, '10 per 1 minute', 'Too many questions in a short time. Wait a minute, then try again.'],
+    [503, 'Selected LLM provider API key not configured', 'AI service is temporarily unavailable.'],
+  ])('names the reason of a refusal (%s)', async (status, detail, message) => {
+    setAvailable(true);
+    // eslint-disable-next-line require-yield
+    mockStream.mockImplementation(async function* () {
+      throw new ApiError('refused', status, detail);
+    });
+
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await userEvent.type(screen.getByPlaceholderText('Ask about this map...'), 'hi');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText(message);
   });
 
   it('shows a retry-able error bubble when the stream fails', async () => {

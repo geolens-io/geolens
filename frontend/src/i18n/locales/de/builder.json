@@ -784,9 +784,6 @@
     "cancelled": "Abgebrochen.",
     "streamInterrupted": "Antwort unterbrochen — einige Änderungen wurden angewendet.",
     "errorFriendly": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
-    "errorSessionExpired": "Sitzung abgelaufen. Bitte erneut anmelden.",
-    "errorForbidden": "Sie haben keine Berechtigung, den KI-Chat zu verwenden.",
-    "errorAiUnavailable": "Der KI-Dienst ist vorübergehend nicht verfügbar.",
     "errorModelUnsupported": "Das KI-Modell dieser Seite benötigt die OpenAI Responses API. Bitten Sie einen Administrator, sie zu aktivieren oder ein anderes Modell zu wählen.",
     "retry": "Erneut versuchen",
     "undo": "Rückgängig",
@@ -845,8 +842,7 @@
     "bannerUnavailableTitle": "Die KI ist nicht verfügbar",
     "bannerUnavailableBody": "Der KI-Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es gleich noch einmal.",
     "bannerRetry": "Erneut versuchen",
-    "bannerDismiss": "Schließen",
-    "errorRateLimited": "Tägliches KI-Nutzungslimit erreicht. Versuchen Sie es morgen erneut oder bitten Sie einen Admin, das Budget zu erhöhen."
+    "bannerDismiss": "Schließen"
   },
   "basemap": {
     "title": "Basiskarte",

@@ -638,6 +638,12 @@
       "emptyHint": "Posez une question sur les données de cette carte.",
       "readOnlyNote": "Les réponses sont en lecture seule — explorez les données sans modifier la carte.",
       "error": "Une erreur s'est produite. Veuillez réessayer.",
+      "errorSessionExpired": "Session expirée. Veuillez vous reconnecter.",
+      "errorForbidden": "Vous n'avez pas la permission d'utiliser le chat IA.",
+      "errorUnavailable": "Le service IA est temporairement indisponible.",
+      "errorDailyLimit": "Limite quotidienne d'utilisation de l'IA atteinte. Réessayez demain ou demandez à un administrateur d'augmenter le budget.",
+      "errorTooMany": "Trop de questions en peu de temps. Attendez une minute, puis réessayez.",
+      "errorInProgress": "Vos demandes IA précédentes sont encore en cours. Réessayez quand l'une d'elles sera terminée.",
       "errorModelUnsupported": "Le modèle d'IA de ce site nécessite l'API Responses d'OpenAI. Demandez à un administrateur de l'activer ou de choisir un autre modèle.",
       "retry": "Réessayer",
       "queryResult": {

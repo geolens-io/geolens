@@ -2171,6 +2171,28 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['10 per 1 minute', 'Too many questions in a short time. Wait a minute, then try again.'],
+    [
+      'Too many AI requests in progress. Try again when one finishes.',
+      'Your earlier AI requests are still running. Try again when one finishes.',
+    ],
+    [
+      'Daily AI token budget exceeded. Try again later.',
+      'Daily AI usage limit reached. Try again tomorrow or ask an admin to raise the budget.',
+    ],
+  ])('names the limit behind a 429 (%s)', async (detail, message) => {
+    // eslint-disable-next-line require-yield
+    mockStreamChat.mockImplementationOnce(async function* () {
+      throw new ApiError('Too many requests', 429, detail);
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await typeAndSend(user, 'one more');
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
   it('401 falls through to existing inline error bubble — banner NOT rendered', async () => {
     // eslint-disable-next-line require-yield
     mockStreamChat.mockImplementationOnce(async function* () {

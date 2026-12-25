@@ -784,9 +784,6 @@
     "cancelled": "Cancelled.",
     "streamInterrupted": "Response interrupted — some changes were applied.",
     "errorFriendly": "Something went wrong. Please try again.",
-    "errorSessionExpired": "Session expired. Please log in again.",
-    "errorForbidden": "You don't have permission to use AI chat.",
-    "errorAiUnavailable": "AI service is temporarily unavailable.",
     "errorModelUnsupported": "This site's AI model needs the OpenAI Responses API. Ask an administrator to turn it on or choose a different model.",
     "retry": "Retry",
     "undo": "Undo",
@@ -845,8 +842,7 @@
     "bannerUnavailableTitle": "AI is unavailable",
     "bannerUnavailableBody": "The AI service is temporarily unavailable. Try again in a moment.",
     "bannerRetry": "Retry",
-    "bannerDismiss": "Dismiss",
-    "errorRateLimited": "Daily AI usage limit reached. Try again tomorrow or ask an admin to raise the budget."
+    "bannerDismiss": "Dismiss"
   },
   "basemap": {
     "title": "Basemap",
