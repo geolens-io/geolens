@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
+import { act, cleanup, fireEvent, render, screen, within } from '@/test/test-utils';
 import { FilterPanel } from '../FilterPanel';
+import { useUrlSearchSync } from '../hooks/use-url-search-sync';
 import { useSearchStore } from '@/stores/search-store';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -8,9 +10,33 @@ const mockFacets = {
   record_type: { vector_dataset: 10, raster_dataset: 5, vrt_dataset: 0, table: 1, collection: 3 },
 };
 
+const mockFullFacets = {
+  record_type: {
+    vector_dataset: 10,
+    raster_dataset: 5,
+    vrt_dataset: 4,
+    table: 3,
+    tiles3d_dataset: 2,
+    pointcloud_dataset: 1,
+  },
+  keywords: [
+    { value: 'water', count: 4 },
+    { value: 'roads', count: 3 },
+    { value: 'soil', count: 2 },
+  ],
+  collections: [
+    { id: 'c1', name: 'Hydrology', dataset_count: 7 },
+    { id: 'c2', name: 'Transport', dataset_count: 3 },
+  ],
+};
+const mockCatalog = {
+  facets: mockFacets as typeof mockFacets | typeof mockFullFacets,
+  summaries: undefined as { source_organization: string[]; srid: number[] } | undefined,
+};
+
 vi.mock('@/components/search/hooks/use-search', () => ({
-  useFacets: () => ({ data: mockFacets, isLoading: false }),
-  useCatalogSummary: () => ({ data: undefined, isLoading: false }),
+  useFacets: () => ({ data: mockCatalog.facets, isLoading: false }),
+  useCatalogSummary: () => ({ data: mockCatalog.summaries, isLoading: false }),
 }));
 
 // Mock SavedSearches to avoid auth complexity
@@ -313,5 +339,448 @@ describe('FilterPanel identity reset (fix #1761 review round 4)', () => {
 
     expect(screen.getByLabelText('From')).toBeInTheDocument();
     expect(screen.getByLabelText('To')).toBeInTheDocument();
+  });
+});
+
+// Both layouts offer the same filters through the same controls; only the rail
+// has "Needs attention", and it folds geometry, CRS and date added away.
+describe.each(['toolbar', 'rail'] as const)('FilterPanel filter controls and URL parameters (%s)', (desktopLayout) => {
+  type User = ReturnType<typeof userEvent.setup>;
+
+  beforeAll(() => {
+    // Radix Select needs these in jsdom.
+    Element.prototype.hasPointerCapture = vi.fn();
+    Element.prototype.releasePointerCapture = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  beforeEach(() => {
+    mockCatalog.facets = mockFullFacets;
+    mockCatalog.summaries = { source_organization: ['USGS', 'Census'], srid: [4326, 3857] };
+    window.history.replaceState({}, '', '/');
+  });
+
+  afterEach(() => {
+    cleanup();
+    mockCatalog.facets = mockFacets;
+    mockCatalog.summaries = undefined;
+    useAuthStore.setState({ token: null });
+    useSearchStore.getState().resetFilters();
+    window.history.replaceState({}, '', '/');
+  });
+
+  function Workspace() {
+    useUrlSearchSync();
+    return (
+      <FilterPanel totalResults={18} allTypesTotal={25} showMobile={false} desktopLayout={desktopLayout} />
+    );
+  }
+
+  const url = () => decodeURIComponent(window.location.search);
+
+  /** Renders on page 2 of a "roads" search, with the folded filters in view. */
+  async function setup(state: Partial<ReturnType<typeof useSearchStore.getState>> = {}): Promise<User> {
+    useSearchStore.setState({ q: 'roads', offset: 20, record_type: 'vector_dataset', ...state });
+    const user = userEvent.setup();
+    render(<Workspace />);
+    expect(url()).toContain('offset=20');
+    if (desktopLayout === 'rail') {
+      await user.click(screen.getByRole('button', { name: 'Advanced filters' }));
+    }
+    return user;
+  }
+
+  const select = (name: string) => screen.getByRole('combobox', { name });
+
+  async function choose(user: User, name: string, option: string) {
+    await user.click(select(name));
+    await user.click(screen.getByRole('option', { name: option }));
+  }
+
+  async function optionsOf(user: User, name: string) {
+    await user.click(select(name));
+    const options = screen.getAllByRole('option').map((option) => option.textContent);
+    await user.keyboard('{Escape}');
+    return options;
+  }
+
+  /** Chips that remove a set value: the one in its control's place, and in the rail also one under "Active refinements". */
+  const removeControls = (label: string) => screen.getAllByRole('button', { name: `Remove ${label} filter` });
+
+  async function removeWithEachChip(user: User, label: string, set: () => void, without: string) {
+    const count = removeControls(label).length;
+    expect(count).toBe(desktopLayout === 'rail' ? 2 : 1);
+    for (let i = 0; i < count; i += 1) {
+      act(() => {
+        set();
+        useSearchStore.getState().setPage(20);
+      });
+      await user.click(removeControls(label)[i]);
+      expect(url()).toBe(without);
+    }
+  }
+
+  it('is reached by Tab in the order it is read', async () => {
+    useAuthStore.setState({ token: 'token' });
+    const user = await setup();
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+
+    const button = (name: string) => screen.getByRole('button', { name });
+    const type = screen.getByRole('radio', { name: /^Vector/ });
+    const order = desktopLayout === 'rail'
+      ? [
+          button('Clear filters'),
+          button('Remove Vector filter'),
+          screen.getByRole('checkbox', { name: 'Needs attention' }),
+          type,
+          button('Keywords'),
+          select('Collection'),
+          button('Location'),
+          button('Dates covered by the data'),
+          select('Organization'),
+          button('Advanced filters'),
+          select('Geometry Type'),
+          select('CRS'),
+          button('Date Added'),
+          select('Sort'),
+        ]
+      : [
+          type,
+          button('Keywords'),
+          select('Collection'),
+          button('Location'),
+          button('Date Added'),
+          button('Dates covered by the data'),
+          select('Sort'),
+          button('Clear filters'),
+          select('Geometry Type'),
+          select('Organization'),
+          select('CRS'),
+        ];
+    for (const control of order) {
+      await user.tab();
+      expect(control).toHaveFocus();
+    }
+    await user.tab();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('shows the same filters to an anonymous user, less "Needs attention"', async () => {
+    useAuthStore.setState({ token: 'token' });
+    await setup();
+    const names = () => [
+      ...screen.getAllByRole('radio'),
+      ...screen.getAllByRole('combobox'),
+      ...screen.getAllByRole('button'),
+    ].map((control) => control.getAttribute('aria-label') ?? control.textContent);
+    const signedIn = names();
+    const attention = screen.queryByRole('checkbox', { name: 'Needs attention' });
+    if (desktopLayout === 'rail') expect(attention).toHaveAccessibleDescription(/^Datasets you can edit/);
+    else expect(attention).toBeNull();
+
+    act(() => useAuthStore.setState({ token: null }));
+
+    expect(names()).toEqual(signedIn);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('heads every filter in the rail with its name, and only Sort in the toolbar', async () => {
+    await setup();
+    const names = [
+      'Type', 'Keywords', 'Collection', 'Location', 'Dates covered by the data', 'Organization',
+      'Geometry Type', 'CRS', 'Date Added', 'Sort',
+    ];
+    const headings = screen
+      .getAllByText((text, element) => names.includes(text) && !element?.closest('button'))
+      .map((element) => element.textContent);
+    expect(headings).toEqual(desktopLayout === 'rail' ? names : ['Sort']);
+  });
+
+  it('writes the record type at once and keeps the other filters', async () => {
+    const user = await setup({ geometry_type: 'POINT' });
+    const name = (label: string, count: number) =>
+      desktopLayout === 'rail' ? `${label}${count}` : `${label} (${count})`;
+    expect(screen.getAllByRole('radio').map((option) => option.textContent)).toEqual([
+      name('All', 25),
+      name('Vector', 10),
+      name('Raster', 5),
+      name('Virtual Raster', 4),
+      name('Table', 3),
+      name('3D Tiles', 2),
+      name('Point cloud', 1),
+    ]);
+
+    for (const [label, value] of [
+      ['Raster', 'raster_dataset'],
+      ['Virtual Raster', 'vrt_dataset'],
+      ['Table', 'table'],
+      ['3D Tiles', 'tiles3d_dataset'],
+      ['Point cloud', 'pointcloud_dataset'],
+      ['Vector', 'vector_dataset'],
+    ]) {
+      act(() => useSearchStore.getState().setPage(20));
+      await user.click(screen.getByRole('radio', { name: new RegExp(`^${label}`) }));
+      expect(url()).toBe(`?q=roads&geometry_type=POINT&record_type=${value}`);
+    }
+
+    await user.click(screen.getByRole('radio', { name: /^All/ }));
+    expect(url()).toBe('?q=roads&geometry_type=POINT');
+    await user.click(screen.getByRole('radio', { name: /^Table/ }));
+    // Choosing the chosen type again returns to All.
+    await user.click(screen.getByRole('radio', { name: /^Table/ }));
+    expect(url()).toBe('?q=roads&geometry_type=POINT');
+    expect(screen.getByRole('radio', { name: /^All/ })).toBeChecked();
+  });
+
+  it('offers geometry for vector datasets only, and CRS for every type but tables', async () => {
+    await setup();
+    const offered = () => ['Geometry Type', 'CRS'].filter((name) => screen.queryByRole('combobox', { name }));
+
+    expect(offered()).toEqual(['Geometry Type', 'CRS']);
+    act(() => useSearchStore.getState().setFilter('record_type', 'raster_dataset'));
+    expect(offered()).toEqual(['CRS']);
+    act(() => useSearchStore.getState().setFilter('record_type', 'table'));
+    expect(offered()).toEqual([]);
+  });
+
+  it.each([
+    {
+      filter: 'Collection',
+      options: ['Hydrology (7)', 'Transport (3)'],
+      pick: 'Transport (3)',
+      with: '?q=roads&record_type=vector_dataset&collection_id=c2',
+      chip: 'Transport',
+      set: () => useSearchStore.getState().setFilter('collection_id', 'c2'),
+    },
+    {
+      filter: 'Geometry Type',
+      options: ['Point', 'LineString', 'Polygon', 'MultiPoint', 'MultiLineString', 'MultiPolygon'],
+      pick: 'Polygon',
+      with: '?q=roads&geometry_type=POLYGON&record_type=vector_dataset',
+      chip: 'Polygon',
+      set: () => useSearchStore.getState().setFilter('geometry_type', 'POLYGON'),
+    },
+    {
+      filter: 'Organization',
+      options: ['USGS', 'Census'],
+      pick: 'Census',
+      with: '?q=roads&source_organization=Census&record_type=vector_dataset',
+      chip: 'Census',
+      set: () => useSearchStore.getState().setFilter('source_organization', 'Census'),
+    },
+    {
+      filter: 'CRS',
+      options: ['EPSG:4326', 'EPSG:3857'],
+      pick: 'EPSG:3857',
+      with: '?q=roads&srid=3857&record_type=vector_dataset',
+      chip: 'EPSG:3857',
+      set: () => useSearchStore.getState().setFilter('srid', '3857'),
+    },
+  ])('writes $filter at once, and a chip in its place removes it', async (testCase) => {
+    const user = await setup();
+    expect(select(testCase.filter)).toHaveTextContent(testCase.filter);
+    expect(select(testCase.filter)).toHaveAttribute('title', testCase.filter);
+    expect(await optionsOf(user, testCase.filter)).toEqual(testCase.options);
+
+    await choose(user, testCase.filter, testCase.pick);
+    expect(url()).toBe(testCase.with);
+    expect(screen.queryByRole('combobox', { name: testCase.filter })).not.toBeInTheDocument();
+
+    await removeWithEachChip(user, testCase.chip, testCase.set, '?q=roads&record_type=vector_dataset');
+    expect(select(testCase.filter)).toBeInTheDocument();
+  });
+
+  it('writes each keyword at once and removes one or all of them', async () => {
+    const user = await setup();
+    await user.click(screen.getByRole('button', { name: 'Keywords' }));
+    await user.click(screen.getByRole('checkbox', { name: /^water/ }));
+    expect(url()).toBe('?q=roads&keywords=water&record_type=vector_dataset');
+    await user.click(screen.getByRole('checkbox', { name: /^soil/ }));
+    expect(url()).toBe('?q=roads&keywords=water&keywords=soil&record_type=vector_dataset');
+    await user.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(url()).toBe('?q=roads&record_type=vector_dataset');
+    await user.keyboard('{Escape}');
+
+    const setTwo = () => useSearchStore.getState().setFilter('keywords', ['water', 'soil']);
+    act(setTwo);
+    await removeWithEachChip(user, 'water', setTwo, '?q=roads&keywords=soil&record_type=vector_dataset');
+
+    act(() => useSearchStore.getState().setFilter('keywords', ['water', 'roads', 'soil']));
+    if (desktopLayout === 'rail') {
+      expect(removeControls('roads')).toHaveLength(2);
+    } else {
+      expect(screen.queryByRole('button', { name: 'Remove roads filter' })).not.toBeInTheDocument();
+      await user.click(removeControls('Keywords (3)')[0]);
+      expect(url()).toBe('?q=roads&record_type=vector_dataset');
+    }
+  });
+
+  it('removes the area with its drawn shape and predicate', async () => {
+    const setArea = () => useSearchStore.setState({
+      bbox: '-10,-10,10,10',
+      geometry: 'drawn-shape',
+      spatial_predicate: 'within',
+    });
+    const user = await setup();
+    await user.click(screen.getByRole('button', { name: 'Location' }));
+    expect(useSearchStore.getState().spatialPanelOpen).toBe(true);
+    act(setArea);
+    expect(url()).toBe(
+      '?q=roads&bbox=-10,-10,10,10&geometry=drawn-shape&spatial_predicate=within&record_type=vector_dataset&offset=20',
+    );
+
+    await removeWithEachChip(user, 'Area selected', setArea, '?q=roads&record_type=vector_dataset');
+    expect(screen.getByRole('button', { name: 'Location' })).toBeInTheDocument();
+  });
+
+  it('writes the date added on Apply only', async () => {
+    const user = await setup();
+    const before = '?q=roads&record_type=vector_dataset&offset=20';
+    await user.click(screen.getByRole('button', { name: 'Date Added' }));
+    const from = screen.getByLabelText('From');
+    const to = screen.getByLabelText('To');
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    expect(from).toHaveFocus();
+    expect(apply).toBeDisabled();
+    fireEvent.change(from, { target: { value: '2024-01-01' } });
+    fireEvent.change(to, { target: { value: '2024-12-31' } });
+    expect(url()).toBe(before);
+    await user.tab();
+    expect(to).toHaveFocus();
+    await user.tab();
+    expect(apply).toHaveFocus();
+
+    await user.click(apply);
+    expect(url()).toBe('?q=roads&record_type=vector_dataset&date_from=2024-01-01&date_to=2024-12-31');
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+
+    await removeWithEachChip(
+      user,
+      '2024-01-01 - 2024-12-31',
+      () => useSearchStore.setState({ date_from: '2024-01-01', date_to: '2024-12-31' }),
+      '?q=roads&record_type=vector_dataset',
+    );
+    await user.click(screen.getByRole('button', { name: 'Date Added' }));
+    expect(screen.getByLabelText('From')).toHaveValue('');
+    expect(screen.getByLabelText('To')).toHaveValue('');
+  });
+
+  it('drops a date draft that was not applied', async () => {
+    const user = await setup();
+    await user.click(screen.getByRole('button', { name: 'Date Added' }));
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2024-12-31' } });
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Date Added' }));
+    expect(screen.getByLabelText('To')).toHaveValue('');
+  });
+
+  it.each([
+    ['From', '2024-01-01/..', '2024-01-01 - ..'],
+    ['To', '../2024-01-01', '.. - 2024-01-01'],
+  ])('writes the dates covered at once from the %s input', async (label, interval, chip) => {
+    const user = await setup();
+    await user.click(screen.getByRole('button', { name: 'Dates covered by the data' }));
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '2024-01-01' } });
+    expect(url()).toBe(`?q=roads&datetime=${interval}&record_type=vector_dataset`);
+    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+
+    await removeWithEachChip(
+      user,
+      `Dates covered by the data: ${chip}`,
+      () => useSearchStore.getState().setFilter('datetime', interval),
+      '?q=roads&record_type=vector_dataset',
+    );
+  });
+
+  it('writes the sort at once and leaves the default out', async () => {
+    const user = await setup();
+    expect(select('Sort')).toHaveTextContent('Relevance');
+    expect(select('Sort')).toHaveAttribute('title', 'Sort');
+    expect(await optionsOf(user, 'Sort')).toEqual(['Relevance', 'Date Added', 'Name', 'Last Updated']);
+    await choose(user, 'Sort', 'Last Updated');
+    expect(url()).toBe('?q=roads&record_type=vector_dataset&sort_by=last_updated');
+    act(() => useSearchStore.getState().setPage(20));
+    await choose(user, 'Sort', 'Relevance');
+    expect(url()).toBe('?q=roads&record_type=vector_dataset');
+  });
+
+  it('clears the query, every filter and the sort with Clear filters', async () => {
+    const user = await setup({
+      keywords: ['water'], geometry_type: 'POINT', srid: '3857', source_organization: 'USGS',
+      collection_id: 'c1', bbox: '-10,-10,10,10', datetime: '2024-01-01/..', date_from: '2024-01-01', sort_by: 'name',
+    });
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(url()).toBe('');
+    expect(screen.queryByRole('button', { name: /^Remove/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+  });
+});
+
+describe('FilterPanel rail for a signed-in user', () => {
+  beforeEach(() => {
+    mockCatalog.facets = mockFullFacets;
+    mockCatalog.summaries = { source_organization: ['USGS'], srid: [3857] };
+    useAuthStore.setState({ token: 'token' });
+    window.history.replaceState({}, '', '/');
+  });
+
+  afterEach(() => {
+    cleanup();
+    mockCatalog.facets = mockFacets;
+    mockCatalog.summaries = undefined;
+    useAuthStore.setState({ token: null });
+    useSearchStore.getState().resetFilters();
+    window.history.replaceState({}, '', '/');
+  });
+
+  function Workspace() {
+    useUrlSearchSync();
+    return <FilterPanel totalResults={18} showMobile={false} desktopLayout="rail" />;
+  }
+
+  it('writes Needs attention at once and removes it when unchecked', () => {
+    useSearchStore.setState({ offset: 20 });
+    render(<Workspace />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Needs attention' }));
+    expect(window.location.search).toBe('?needs_attention=true');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Needs attention' }));
+    expect(window.location.search).toBe('');
+  });
+
+  it('lists the active refinements in the order of the controls', () => {
+    useSearchStore.setState({
+      needs_attention: true, record_type: 'table', collection_id: 'gone', geometry_type: 'POINT',
+      source_organization: 'USGS', srid: '3857', bbox: '1,2,3,4', date_from: '2024-01-01',
+      datetime: '../2024-12-31', keywords: ['water', 'soil'],
+    });
+    render(<Workspace />);
+    const refinements = within(screen.getByText('Active refinements').parentElement as HTMLElement);
+    expect(refinements.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Needs attention', 'Table', 'Collection', 'Point', 'USGS', 'EPSG:3857', 'Area selected', '2024-01-01',
+      'Dates covered by the data: .. - 2024-12-31', 'water', 'soil',
+    ].map((label) => `Remove ${label} filter`));
+  });
+
+  it('shares no element id with the mobile sheet mounted beside it', () => {
+    const dateInputIds = () => Array.from(document.querySelectorAll('input[type="date"]'), (input) => input.id);
+    // As on the search page, where CSS shows one of the two.
+    render(<><Workspace /><FilterPanel totalResults={18} showDesktop={false} /></>);
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced filters' }));
+    // A popover's inputs are in the document only while it is open.
+    const panelDateIds = ['Date Added', 'Dates covered by the data'].flatMap((name) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      const ids = dateInputIds();
+      expect(ids).toHaveLength(2);
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(dateInputIds()).toEqual([]);
+      return ids;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(dateInputIds()).toHaveLength(4);
+    expect(screen.getAllByRole('checkbox', { name: 'Needs attention', hidden: true })).toHaveLength(2);
+    const ids = [...panelDateIds, ...Array.from(document.querySelectorAll('[id]'), (element) => element.id)];
+    expect(ids).toEqual([...new Set(ids)]);
   });
 });
