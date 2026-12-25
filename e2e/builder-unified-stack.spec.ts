@@ -331,8 +331,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     await expect(editor).not.toBeVisible({ timeout: 5_000 });
 
     // Focus must return to the originating stack row
-    const focusedId = await page.evaluate(() => document.activeElement?.id ?? '');
-    expect(focusedId, 'Focus should return to a stack-row element after closing the editor').toMatch(/^stack-row-/);
+    await expect(firstRow, 'Focus should return to the stack row after closing the editor').toBeFocused();
 
     // A11y Tab-traversal assertion: tab forward from body and verify we reach
     // expected focusable elements (Save button, Share button, layer rows)
