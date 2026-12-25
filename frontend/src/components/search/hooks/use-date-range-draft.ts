@@ -1,33 +1,53 @@
 import { useCallback, useState } from 'react';
+import { formatTemporalInterval, parseTemporalInterval } from '@/components/search/filter-options';
 import { useSearchStore } from '@/stores/search-store';
 
+const store = () => useSearchStore.getState();
+
+/** Where each pair of dates lives in the search store. */
+const RANGES = {
+  /** "Date Added" */
+  added: {
+    read: (): [string, string] => [store().date_from, store().date_to],
+    write: (from: string, to: string) => {
+      store().setFilter('date_from', from);
+      store().setFilter('date_to', to);
+    },
+  },
+  /** "Dates covered by the data" */
+  covered: {
+    read: () => parseTemporalInterval(store().datetime),
+    write: (from: string, to: string) => store().setFilter('datetime', formatTemporalInterval(from, to)),
+  },
+};
+
+export type DateRange = keyof typeof RANGES;
 export type DateRangeDraft = ReturnType<typeof useDateRangeDraft>;
 
 /**
- * The "Date Added" bounds as typed. They reach the search store only through
- * `apply`, so the user can type both before a search refetch.
+ * A pair of dates as typed. They reach the search store only through `apply`,
+ * so the user can type both before a search refetch: a date input reports a
+ * date from the first digit of its year.
  */
-export function useDateRangeDraft() {
-  const [from, setFrom] = useState(() => useSearchStore.getState().date_from);
-  const [to, setTo] = useState(() => useSearchStore.getState().date_to);
+export function useDateRangeDraft(range: DateRange) {
+  const { read, write } = RANGES[range];
+  const [from, setFrom] = useState(() => read()[0]);
+  const [to, setTo] = useState(() => read()[1]);
 
   /** Replaces the draft with the applied dates. */
   const sync = useCallback(() => {
-    setFrom(useSearchStore.getState().date_from);
-    setTo(useSearchStore.getState().date_to);
-  }, []);
+    const [appliedFrom, appliedTo] = read();
+    setFrom(appliedFrom);
+    setTo(appliedTo);
+  }, [read]);
 
-  const apply = () => {
-    useSearchStore.getState().setFilter('date_from', from);
-    useSearchStore.getState().setFilter('date_to', to);
-  };
+  const apply = () => write(from, to);
 
   /** Removes the applied dates and the draft. */
   const clear = () => {
-    useSearchStore.getState().setFilter('date_from', '');
-    useSearchStore.getState().setFilter('date_to', '');
+    write('', '');
     sync();
   };
 
-  return { from, to, setFrom, setTo, sync, apply, clear };
+  return { range, from, to, setFrom, setTo, sync, apply, clear };
 }

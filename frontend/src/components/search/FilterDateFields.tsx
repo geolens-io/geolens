@@ -3,9 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatTemporalInterval, parseTemporalInterval } from './filter-options';
-import type { DateRangeDraft } from './hooks/use-date-range-draft';
-import { useSearchStore } from '@/stores/search-store';
+import type { DateRange, DateRangeDraft } from './hooks/use-date-range-draft';
 
 const STACKED = 'grid gap-2';
 const SIDE_BY_SIDE = 'grid gap-3 sm:grid-cols-2';
@@ -35,25 +33,32 @@ function DateInput({ id, label, compact, ...inputProps }: DateInputProps) {
   return compact ? field : <div className="space-y-1">{field}</div>;
 }
 
-/** The "Date Added" bounds, which take effect on Apply. */
-export function DateAddedFields({
+/** Id suffixes of the two inputs. */
+const INPUT_IDS: Record<DateRange, [string, string]> = {
+  added: ['date-from', 'date-to'],
+  covered: ['temporal-start', 'temporal-end'],
+};
+
+/** A pair of dates, which take effect on Apply. */
+export function DateRangeFields({
   idPrefix,
   compact = false,
   draft,
   onApply,
 }: DateFieldsProps & { draft: DateRangeDraft; onApply: () => void }) {
   const { t } = useTranslation('search');
+  const [fromId, toId] = INPUT_IDS[draft.range];
   const inputs = (
     <>
       <DateInput
-        id={`${idPrefix}-date-from`}
+        id={`${idPrefix}-${fromId}`}
         label={t('filters.dateFrom')}
         compact={compact}
         value={draft.from}
         onChange={(e) => draft.setFrom(e.target.value)}
       />
       <DateInput
-        id={`${idPrefix}-date-to`}
+        id={`${idPrefix}-${toId}`}
         label={t('filters.dateTo')}
         compact={compact}
         value={draft.to}
@@ -85,34 +90,5 @@ export function DateAddedFields({
       <div className={SIDE_BY_SIDE}>{inputs}</div>
       {applyButton}
     </>
-  );
-}
-
-/** The bounds of the dates the data covers, which take effect at once. */
-export function DataCoverageFields({ idPrefix, compact = false }: DateFieldsProps) {
-  const { t } = useTranslation('search');
-  const [start, end] = parseTemporalInterval(useSearchStore((s) => s.datetime));
-  const setCoverage = (nextStart: string, nextEnd: string) =>
-    useSearchStore.getState().setFilter('datetime', formatTemporalInterval(nextStart, nextEnd));
-  // Uncontrolled in the popover, which a chip replaces once either date is set.
-  const shown = (date: string) => (compact ? { defaultValue: date } : { value: date });
-
-  return (
-    <div className={compact ? STACKED : SIDE_BY_SIDE}>
-      <DateInput
-        id={`${idPrefix}-temporal-start`}
-        label={t('filters.dateFrom')}
-        compact={compact}
-        {...shown(start)}
-        onChange={(e) => setCoverage(e.target.value, end)}
-      />
-      <DateInput
-        id={`${idPrefix}-temporal-end`}
-        label={t('filters.dateTo')}
-        compact={compact}
-        {...shown(end)}
-        onChange={(e) => setCoverage(start, e.target.value)}
-      />
-    </div>
   );
 }
