@@ -121,7 +121,7 @@ export function SourceQualityTab({
   onDraftSave,
   onDraftDirtyChange,
 }: SourceQualityTabProps) {
-  const { t } = useTranslation('dataset');
+  const { t, i18n } = useTranslation('dataset');
   const { isAIAvailable } = useAIAvailability();
   const lineageDraft = useLineageDraft();
   const [lineageDraftText, setLineageDraftText] = useState<string | null>(null);
@@ -139,6 +139,9 @@ export function SourceQualityTab({
     });
   }, []);
 
+  // German nouns keep their capital, and French quotes the field name as it is.
+  const keepLabelCase = /^(de|fr)\b/.test(i18n.language);
+
   /** Renders a compact empty state when value is empty and field is editable */
   const renderReadFirstField = (
     fieldName: string,
@@ -154,7 +157,7 @@ export function SourceQualityTab({
           className="text-sm text-muted-foreground italic hover:text-foreground transition-colors"
           onClick={() => toggleExpanded(fieldName)}
         >
-          {t('inline.clickToAdd', { defaultValue: 'Click to add {{field}}', field: label.toLowerCase() })}
+          {t('inline.clickToAdd', { defaultValue: 'Click to add {{field}}', field: keepLabelCase ? label : label.toLowerCase() })}
         </button>
       );
     }

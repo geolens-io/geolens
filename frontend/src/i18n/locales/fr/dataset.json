@@ -35,7 +35,7 @@
   "inline": {
     "noDescription": "Ajouter une description...",
     "saveFailed": "Échec de la sauvegarde — veuillez réessayer.",
-    "clickToAdd": "Cliquer pour ajouter {{field}}",
+    "clickToAdd": "Cliquer pour renseigner le champ « {{field}} »",
     "noSummaryYet": "Aucun résumé ajouté pour l'instant.",
     "addSummary": "Ajouter un résumé"
   },
