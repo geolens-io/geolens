@@ -14,11 +14,13 @@ import pytest
 from sqlalchemy import delete, select, update
 
 import app.core.db as db_module
+from app.core.processing_port import DATASET_UNAVAILABLE
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import DatasetGroupGrant
 from app.modules.catalog.maps import manifest_apply, manifest_narrowing
 from app.modules.catalog.maps.models import Map, MapGroupGrant, MapShareToken
 from app.modules.catalog.stories.models import Story
+from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.extensions.defaults_processing_port import DefaultProcessingPort
 from app.processing.ingest import manifest_maps, manifest_service
 from tests.factories import create_dataset, stored_api_key
@@ -79,7 +81,7 @@ async def user(client, admin_auth_header, test_db_session, clean_tables):
 @pytest.fixture
 async def data(client, test_db_session, user):
     """Builds the dataset's entry, always over the same uploaded file."""
-    headers = test_db_session.info.pop("publisher_headers")
+    headers = test_db_session.info["publisher_headers"]
     sent = await _uploaded(client, headers, DATA)
     return lambda **sharing: {**sent, **sharing}
 
@@ -471,7 +473,8 @@ async def test_a_narrowing_that_fails_halfway_leaves_the_map_and_blocks_the_data
         )
 
     assert _coded(result) == [("A056", "error")]
-    assert _coded(on_map) == [("A052", "error")]
+    assert _coded(on_map) == [("A052", "error"), ("A099", "error")]
+    assert on_map.messages[1].message == manifest_apply.MAP_APPLY_FAILED
     assert await _record(test_db_session, dataset_id) == ("public", "published")
     assert await _level(test_db_session, map_id) == "public"
     assert await _live_links(test_db_session, map_id) == 1
@@ -665,6 +668,105 @@ async def test_a_publish_that_would_not_write_the_map_leaves_its_sharing_and_lin
     assert await _live_links(test_db_session, map_id) == 1
 
 
+async def test_a_busy_map_is_named_as_the_reason(test_db_session, user, data):
+    dataset_id, map_id = await _both(test_db_session, user, data, "internal")
+
+    async def busy(*_args):
+        raise CatalogLockConflict("held")
+
+    with patch.object(manifest_narrowing, "_lock_map_key", busy):
+        result, [on_map], _ = await _publish(
+            test_db_session,
+            user,
+            data(visibility="private"),
+            _map_entry(visibility="private"),
+        )
+
+    assert _coded(result) == [("A056", "error")]
+    assert _coded(on_map) == [("A052", "error"), ("A099", "error")]
+    assert on_map.messages[1].message == manifest_apply.MAP_BUSY
+    assert await _record(test_db_session, dataset_id) == ("internal", "published")
+    assert await _level(test_db_session, map_id) == "internal"
+
+
+async def test_a_layer_by_id_keeps_the_general_answer(test_db_session, user, data):
+    """What a key belongs to isn't told to a layer that names the dataset by id."""
+    dataset_id, _ = await _both(test_db_session, user, data, "internal")
+    test_db_session.add(other := Map(name="Other", created_by=user.id))
+    other.visibility = "internal"
+    await test_db_session.flush()
+    test_db_session.add(
+        manifest_narrowing.MapLayer(map_id=other.id, dataset_id=dataset_id)
+    )
+    await test_db_session.commit()
+
+    result, [on_map], _ = await _publish(
+        test_db_session,
+        user,
+        data(visibility="private"),
+        _map(MAP, _layer(dataset_id=str(dataset_id)), visibility="private"),
+    )
+
+    assert _coded(result) == [("A056", "error")]
+    [told] = on_map.messages
+    assert told.code == "A052"
+    assert told.message.endswith(DATASET_UNAVAILABLE)
+
+
+async def test_a_dataset_already_at_its_groups_level_needs_no_map_lowered(
+    test_db_session, user, data
+):
+    group = await _group(test_db_session, user.id)
+    dataset_id, map_id = await _both(test_db_session, user, data, "internal")
+    await _set_record(test_db_session, dataset_id, "restricted", "published")
+    test_db_session.add(DatasetGroupGrant(dataset_id=dataset_id, group_id=group.id))
+    await test_db_session.commit()
+    sharing = {"visibility": "private", "groups": [str(group.id)]}
+    levels = []
+    real = manifest_service._run_entries
+
+    async def look(*args):
+        levels.append(await _level(test_db_session, map_id))
+        return await real(*args)
+
+    with patch.object(manifest_service, "_run_entries", look):
+        _, [on_map], _ = await _publish(
+            test_db_session, user, data(**sharing), _map_entry(**sharing)
+        )
+
+    assert (levels, on_map.action) == (["internal"], "update")
+    assert await _level(test_db_session, map_id) == "restricted"
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "no_link"])
+async def test_a_waiting_map_says_when_its_links_ended(
+    client, admin_auth_header, test_db_session, clean_tables, linked
+):
+    _stage_fixture()
+    owner = await _admin_user(test_db_session)
+    await _manifest_dataset(test_db_session, owner, DATA, "public", "published")
+    made = await _apply_maps(test_db_session, owner, _map_entry(visibility="public"))
+    map_id = made.maps[0].map_id
+    owner = await _admin_user(test_db_session)
+    await test_db_session.execute(
+        delete(MapShareToken).where(MapShareToken.map_id == map_id)
+    )
+    if linked:
+        await _share_link(test_db_session, map_id, owner.id)
+    await test_db_session.commit()
+    entry = await _uploaded(client, admin_auth_header, DATA, visibility="private")
+    owner = await _admin_user(test_db_session)
+
+    _, [waiting], _ = await _publish(
+        test_db_session, owner, entry, _map_entry(visibility="private")
+    )
+
+    assert _coded(waiting) == [("A052", "error"), ("A077", "info")]
+    ended = "Its share links and embeds no longer work." in waiting.messages[1].message
+    assert ended == linked
+    assert await _live_links(test_db_session, map_id) == 0
+
+
 async def test_a_map_left_as_it_is_leaves_the_maps_that_depend_on_it(
     test_db_session, user, data
 ):
@@ -790,7 +892,8 @@ async def test_only_the_callers_own_datasets_decide_that_a_map_is_lowered_first(
         "published",
     )
     _, other = await _editor(client, test_db_session, admin_auth_header)
-    roads = {**data(visibility="internal"), "key": "roads-data"}
+    headers = test_db_session.info["publisher_headers"]
+    roads = await _uploaded(client, headers, "roads-data", visibility="internal")
     roads_id = await _published_v2(test_db_session, other if theirs else user, roads)
     await _set_record(test_db_session, roads_id, "internal", "published")
     # On the map, but in no layer the publish names.

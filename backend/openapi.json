@@ -14269,6 +14269,7 @@
       "ManifestApplyResponse": {
         "properties": {
           "accepted": {
+            "description": "True when at least one dataset or map entry isn't in error. A map with info A077 lost readers even when this is false.",
             "title": "Accepted",
             "type": "boolean"
           },

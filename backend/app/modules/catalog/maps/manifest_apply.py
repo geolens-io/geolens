@@ -1101,7 +1101,10 @@ async def _write_map(
     }
 
 
-def _refusal(exc: HTTPException) -> str:
+def _refusal(exc: HTTPException | CatalogLockConflict) -> str:
+    if isinstance(exc, CatalogLockConflict):
+        # The wait may have run out for the publisher's account, not the map.
+        return ACCOUNT_BUSY if str(exc) == ACCOUNT_BUSY else MAP_BUSY
     detail = exc.detail
     if isinstance(detail, dict):
         detail = detail.get("message", "")
@@ -1140,14 +1143,9 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
                 had_thumbnail = locked.thumbnail_uri is not None
                 cleared = await clear_map_images(session, result["map_id"], locked)
         await session.commit()
-    except HTTPException as exc:
+    except (HTTPException, CatalogLockConflict) as exc:
         await session.rollback()
         return _error_result(entry.key, _refusal(exc))
-    except CatalogLockConflict as exc:
-        await session.rollback()
-        # The wait that ran out was for the publisher's account, not the map.
-        busy = ACCOUNT_BUSY if str(exc) == ACCOUNT_BUSY else MAP_BUSY
-        return _error_result(entry.key, busy)
     except Exception:  # broad: one map's failure must not fail the other maps
         await session.rollback()
         log.exception("manifest_map_apply_failed", map_key=entry.key)

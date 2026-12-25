@@ -8282,6 +8282,8 @@ export type ManifestApplyRequest = {
 export type ManifestApplyResponse = {
     /**
      * Accepted
+     *
+     * True when at least one dataset or map entry isn't in error. A map with info A077 lost readers even when this is false.
      */
     accepted: boolean;
     /**

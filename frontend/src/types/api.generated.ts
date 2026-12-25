@@ -13284,7 +13284,10 @@ export interface components {
         };
         /** ManifestApplyResponse */
         ManifestApplyResponse: {
-            /** Accepted */
+            /**
+             * Accepted
+             * @description True when at least one dataset or map entry isn't in error. A map with info A077 lost readers even when this is false.
+             */
             accepted: boolean;
             /** Dry Run */
             dry_run: boolean;

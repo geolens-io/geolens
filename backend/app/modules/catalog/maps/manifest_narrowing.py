@@ -23,12 +23,12 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import structlog
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -42,13 +42,16 @@ from app.modules.catalog.datasets.domain.models import (
     DatasetGroupGrant,
     Record,
 )
-from app.modules.catalog.group_sharing import SharePlan
+from app.modules.catalog.group_sharing import SharePlan, level_with_groups
 from app.modules.catalog.maps.manifest_apply import (
+    MAP_APPLY_FAILED,
     _lock_map_key,
     _may_edit_maps,
+    _refusal,
     _writable_map,
 )
 from app.modules.catalog.maps.manifest_messages import (
+    OTHER_REFUSAL,
     SHARING_LOWERED_FIRST,
     listed,
     message,
@@ -66,7 +69,7 @@ from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.planned_sharing import PlannedSharing, judging_maps_as
 from app.modules.catalog.maps.schemas import MapUpdate
 from app.modules.catalog.maps.service_history import record_map_history_event
-from app.modules.catalog.maps.service_links import links_retired_last
+from app.modules.catalog.maps.service_links import has_live_links, links_retired_last
 from app.modules.catalog.maps.service_update import apply_map_update
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.record_audience import (
@@ -90,6 +93,8 @@ class _Narrowing:
     is_admin: bool
     sharing: PlannedSharing
     group_names: list[str]
+    # Whether writing it ended a share link or an embed.
+    links_ended: bool = False
 
 
 async def _datasets_to_narrow(
@@ -101,31 +106,31 @@ async def _datasets_to_narrow(
     """The title and level of each dataset of the caller's on the map that
     ``entries`` would still take readers away from. Another owner's dataset
     is never narrowed by the caller's entry, and must not shape the answer."""
+    granted = (
+        select(func.array_agg(DatasetGroupGrant.group_id))
+        .where(DatasetGroupGrant.dataset_id == Dataset.id)
+        .scalar_subquery()
+    )
     rows = await session.execute(
-        select(Dataset.id, Record.title, Record.visibility)
+        select(Dataset.id, Record.title, Record.visibility, granted)
         .join(Record, Record.id == Dataset.record_id)
-        .join(MapLayer, MapLayer.dataset_id == Dataset.id)
         .where(
-            MapLayer.map_id == map_id,
             Dataset.id.in_(sorted(entries)),
             Record.created_by == user.id,
+            exists().where(
+                MapLayer.map_id == map_id, MapLayer.dataset_id == Dataset.id
+            ),
         )
-        .distinct()
         .order_by(Record.title, Dataset.id)
     )
     found = []
-    for dataset_id, title, now in rows.all():
+    for dataset_id, title, now, groups in rows.all():
         entry = entries[dataset_id]
-        level = entry.visibility or now
-        loses = VISIBILITY_ORDER.index(level) < VISIBILITY_ORDER.index(now)
-        if not loses and entry.group_ids is not None:
-            granted = await session.scalars(
-                select(DatasetGroupGrant.group_id).where(
-                    DatasetGroupGrant.dataset_id == dataset_id
-                )
-            )
-            loses = bool(set(granted) - set(entry.group_ids))
-        if loses:
+        level, removed = entry.visibility or now, set()
+        if entry.group_ids is not None:
+            level = level_with_groups(level, bool(entry.group_ids))
+            removed = set(groups or ()) - set(entry.group_ids)
+        if removed or VISIBILITY_ORDER.index(level) < VISIBILITY_ORDER.index(now):
             found.append((title, now))
     return found
 
@@ -141,9 +146,6 @@ async def _plan(
     """The sharing ``entry`` leaves its map with when that only takes readers
     away and one of the datasets needs it, else None: also for a map the
     caller can't write, and for sharing the map's own apply would refuse."""
-    # A public level never takes readers away by itself.
-    if entry.visibility == "public":
-        return None
     map_obj, writable = await _writable_map(session, entry.key, user, lock=lock)
     if map_obj is None or not writable or map_obj.visibility == "private":
         return None
@@ -272,6 +274,8 @@ async def _lowered_first(
         "not updated."
     )
     fix = "Publish the map again."
+    if plan.links_ended:
+        text += " Its share links and embeds no longer work."
     if waiting:
         fix = "Publish again once the datasets are ready."
         names = listed([f"{title} ({now.capitalize()})" for title, now in waiting])
@@ -287,27 +291,31 @@ async def _narrow_one(
     *,
     write: bool,
     ip_address: str | None,
-) -> _Narrowing | None:
+) -> _Narrowing | str | None:
     """Plan one map and, with ``write``, write and commit its sharing. Ends
     the transaction either way. A map that can't be narrowed is left as it
-    is, and then blocks its datasets as any other shared map does."""
+    is, and then blocks its datasets as any other shared map does; the reason
+    is returned when the attempt was refused or failed."""
     try:
         if write:
             await _lock_map_key(session, entry.key)
             await lock_entry_groups(session, entry)
         plan = await _plan(session, entry, user, entries, lock=write)
         if plan is not None and write:
+            linked = await has_live_links(session, plan.map_id)
             async with links_retired_last(session):
                 await _narrow(session, plan, user, ip_address)
+            ended = linked and not await has_live_links(session, plan.map_id)
+            plan = replace(plan, links_ended=ended)
         await session.commit()
         return plan
-    except (HTTPException, CatalogLockConflict):
-        # The map's own apply meets the same refusal and reports it.
+    except (HTTPException, CatalogLockConflict) as exc:
         await session.rollback()
+        return _refusal(exc)
     except Exception:  # broad: the datasets and maps are still judged on their own
         await session.rollback()
         log.exception("manifest_map_narrowing_failed", map_key=entry.key)
-    return None
+        return MAP_APPLY_FAILED
 
 
 @asynccontextmanager
@@ -330,21 +338,31 @@ async def maps_narrowed_first(
     map's sharing. A dry run writes nothing, and the shared-map guard judges
     those maps as planned inside the block. The dict it yields holds, once
     the block ends, by map key the message a map's result carries when its
-    own publish writes nothing."""
+    own publish writes nothing: what it lost, or why it couldn't be narrowed."""
     planned: dict[str, _Narrowing] = {}
+    notes: dict[str, dict[str, Any]] = {}
     by_key = {entry.key: entry for entry in maps}
 
     async def narrow(entry: Any, *, write: bool) -> None:
         plan = await _narrow_one(
             session, entry, user, entries, write=write, ip_address=ip_address
         )
-        if plan is not None:
+        if isinstance(plan, _Narrowing):
             planned[entry.key] = plan
+        elif plan is not None and write:
+            notes[entry.key] = message(OTHER_REFUSAL, "error", plan)
 
     def judged() -> dict[uuid.UUID, PlannedSharing]:
         return {plan.map_id: plan.sharing for plan in planned.values()}
 
-    for entry in maps if await _may_edit_maps(session, user) else ():
+    # An entry that names no sharing, or Public, takes no readers away.
+    lowering = [
+        entry
+        for entry in maps
+        if entry.visibility != "public"
+        and (entry.visibility is not None or entry.groups is not None)
+    ]
+    for entry in lowering if await _may_edit_maps(session, user) else ():
         await narrow(entry, write=False)
     # A map left out blocks its datasets again, which can fail another map.
     while planned:
@@ -357,7 +375,6 @@ async def maps_narrowed_first(
         wanted, planned = list(planned), {}
         for key in wanted:
             await narrow(by_key[key], write=True)
-    notes: dict[str, dict[str, Any]] = {}
     with judging_maps_as(session, judged() if dry_run else {}):
         yield notes
     if dry_run:

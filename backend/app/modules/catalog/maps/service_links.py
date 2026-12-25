@@ -10,7 +10,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import event
+from sqlalchemy import event, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,9 @@ from app.modules.catalog.authorization import (
     ANONYMOUS_MAP_VISIBILITIES,
     RESTRICTED_MAP_VISIBILITY,
 )
+from app.modules.catalog.maps.models import MapShareToken
 from app.modules.catalog.maps.service_public import revoke_share_token_by_map
+from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.service import (
     revoke_embed_tokens_by_map,
     revoke_embed_tokens_for_dropped_datasets,
@@ -95,6 +97,22 @@ def _refuse_commit_while_held(session: Session) -> None:
         raise RuntimeError(
             "A map's link revocations are held: commit after links_retired_last."
         )
+
+
+async def has_live_links(session: AsyncSession, map_id: uuid.UUID) -> bool:
+    """Whether a share link or an embed of the map still works."""
+    return bool(
+        await session.scalar(
+            select(
+                or_(
+                    *(
+                        exists().where(token.map_id == map_id, token.is_active)
+                        for token in (MapShareToken, EmbedToken)
+                    )
+                )
+            )
+        )
+    )
 
 
 async def _revoke_links(session: AsyncSession, map_id: uuid.UUID) -> None:
