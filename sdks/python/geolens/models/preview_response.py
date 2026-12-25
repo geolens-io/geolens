@@ -42,9 +42,9 @@ class PreviewResponse:
             srid_override. Default: False.
         crs_required (bool | Unset): True when the file has geometry but no CRS that GeoLens can use, so the import
             fails unless srid_override gives one. Default: False.
-        coordinates_outside_lonlat (bool | Unset): True when the file is read as EPSG:4326 but holds coordinates outside
-            the range of longitude and latitude. Without srid_override, the import removes geometry outside that range.
-            Default: False.
+        coordinates_outside_lonlat (bool | Unset): True when the file's own geometry is read as EPSG:4326 but has
+            coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry
+            outside that range. Coordinate columns of a table are not checked here. Default: False.
         left_out_formats (list[str] | Unset): For a ZIP that is imported only in part, the names of the data formats
             left out, such as GeoJSON. Empty when nothing is left out.
         layers (list[LayerPreview] | None | Unset): List of all layers in multi-layer sources (e.g. GeoPackage). Null

@@ -11898,7 +11898,7 @@ export type PreviewResponse = {
     /**
      * Coordinates Outside Lonlat
      *
-     * True when the file is read as EPSG:4326 but holds coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range.
+     * True when the file's own geometry is read as EPSG:4326 but has coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range. Coordinate columns of a table are not checked here.
      */
     coordinates_outside_lonlat?: boolean;
     /**

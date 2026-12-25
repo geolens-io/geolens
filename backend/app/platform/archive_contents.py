@@ -17,6 +17,10 @@ GEODATABASE = "File geodatabase"
 TILESET = "3D Tiles"
 GEOTIFF = "GeoTIFF"
 
+# zipfile raises NotImplementedError for a member that asks for a newer ZIP
+# version than it supports.
+_UNREADABLE = (OSError, zipfile.BadZipFile, NotImplementedError)
+
 _FORMAT_BY_SUFFIX = {
     ".shp": SHAPEFILE,
     ".gpkg": "GeoPackage",
@@ -120,7 +124,7 @@ def unreadable_archive_refusal(path: str) -> UnsafeUploadError | None:
         return None
     try:
         formats, others = _read_members(path)
-    except (OSError, zipfile.BadZipFile):
+    except _UNREADABLE:
         return None
     if TILESET in formats:
         return UnsafeUploadError(
@@ -171,7 +175,7 @@ def left_out_formats(
         return []
     try:
         formats, _others = _read_members(path)
-    except (OSError, zipfile.BadZipFile):
+    except _UNREADABLE:
         return []
     left = {label for label in formats if label not in read}
     per_file = _ONE_LAYER_PER_FILE.get(driver or "")

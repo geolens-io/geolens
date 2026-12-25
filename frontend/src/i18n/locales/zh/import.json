@@ -194,10 +194,10 @@
     "sizeLimit": "每个文件最大 500 MB",
     "sizeLimitDynamic": "每个文件最大 {{size}} MB",
     "batchLimit": "每批最多 {{max}} 个文件",
-    "fileRejected": "{{filename}}：{{reason}}",
-    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。",
     "namesAndMore_one": "{{names}} 等，另有 {{count}} 个",
-    "namesAndMore_other": "{{names}} 等，另有 {{count}} 个"
+    "namesAndMore_other": "{{names}} 等，另有 {{count}} 个",
+    "fileRejected": "{{filename}}：{{reason}}",
+    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。"
   },
   "stac": {
     "label": "STAC API URL · 粘贴目录根端点",
@@ -545,7 +545,7 @@
     "crsPlaceholderEmpty": "EPSG 代码",
     "crsHelpText": "覆盖检测到的 CRS（EPSG 代码）。留空以使用检测到的值。",
     "crsUnresolved": "此文件声明了 GeoLens 无法解析为 EPSG 代码的 CRS。请输入其坐标所用的 EPSG 代码，否则导入会失败。",
-    "crsMissing": "GeoLens 在此文件中未找到 CRS。请输入其坐标所用的 EPSG 代码，否则无法开始导入。",
+    "crsMissing": "GeoLens 在此文件中未找到可对应 EPSG 代码的 CRS。请输入其坐标所用的 EPSG 代码，否则无法开始导入。",
     "crsAssumed": "GeoLens 在此文件中未找到 CRS。如果文件包含坐标，将按经度和纬度（EPSG:4326）读取，除非您输入其他 EPSG 代码。",
     "temporalStartLabel": "开始日期",
     "temporalEndLabel": "结束日期",
@@ -729,6 +729,7 @@
     "removeNamedFile": "移除 {{name}}",
     "defaultsConfirmTitle": "使用默认值导入批次？",
     "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的修改（包括名称、描述、可见性、几何和栅格设置）将被舍弃，但会保留您输入的 CRS（除非您选择了其他坐标列）。仍缺少 CRS 的文件不会导入。多图层文件仅导入所选图层。",
+    "defaultsConfirmCheckCrs": "标记为“检查 CRS”的文件也会导入，但超出经纬度范围的几何会被移除。",
     "confirmDefaults": "使用默认值导入",
     "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中",
     "emptyLayer": "空",

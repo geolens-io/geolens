@@ -194,10 +194,10 @@
     "sizeLimit": "Max 500 MB per file",
     "sizeLimitDynamic": "Max {{size}} MB per file",
     "batchLimit": "Up to {{max}} files per batch",
-    "fileRejected": "{{filename}}: {{reason}}",
-    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored.",
     "namesAndMore_one": "{{names}} and {{count}} more",
-    "namesAndMore_other": "{{names}} and {{count}} more"
+    "namesAndMore_other": "{{names}} and {{count}} more",
+    "fileRejected": "{{filename}}: {{reason}}",
+    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored."
   },
   "stac": {
     "label": "STAC API URL · paste the catalog root endpoint",
@@ -545,7 +545,7 @@
     "crsPlaceholderEmpty": "EPSG code",
     "crsHelpText": "Override the detected CRS (EPSG code). Leave empty to use detected value.",
     "crsUnresolved": "This file declares a CRS GeoLens couldn't resolve to an EPSG code. Enter the EPSG code its coordinates use; the import fails without one.",
-    "crsMissing": "GeoLens found no CRS in this file. Enter the EPSG code its coordinates use; the import can't start without it.",
+    "crsMissing": "GeoLens found no CRS in this file that it can match to an EPSG code. Enter the EPSG code its coordinates use; the import can't start without it.",
     "crsAssumed": "GeoLens found no CRS in this file. If it has coordinates, they are read as longitude and latitude (EPSG:4326) unless you enter another EPSG code.",
     "temporalStartLabel": "Start Date",
     "temporalEndLabel": "End Date",
@@ -729,6 +729,7 @@
     "removeNamedFile": "Remove {{name}}",
     "defaultsConfirmTitle": "Import batch with defaults?",
     "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. Edits in the review forms, including names, descriptions, visibility, geometry, and raster settings, will be discarded, but a CRS you entered is kept unless you chose other coordinate columns. Files that still need a CRS are not imported. Each multi-layer file imports only its selected layer.",
+    "defaultsConfirmCheckCrs": "Files marked \"Check CRS\" are imported too, without their geometry outside longitude and latitude.",
     "confirmDefaults": "Import with defaults",
     "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued",
     "emptyLayer": "empty",

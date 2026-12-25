@@ -7,12 +7,14 @@ import shutil
 import subprocess
 import uuid
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
 from fastapi import HTTPException
 
 from app.core.upload_errors import IngestCeilingError, UnsafeUploadError
+from app.platform.archive_contents import left_out_formats
 from app.platform.vector_preview import preview_vector_file
 
 pytestmark = pytest.mark.anyio
@@ -133,6 +135,25 @@ async def test_an_unreadable_zip_is_refused_by_what_it_holds(
     assert detail["code"] == code
     assert detail.get("formats") == formats
     assert "secret" not in detail["message"] and "/vsizip" not in detail["message"]
+
+
+async def test_a_zip_of_a_newer_version_is_not_an_internal_error(tmp_path):
+    """A ZIP that zipfile can't read stays preview_failed and has nothing to list."""
+    path = Path(_zip(tmp_path / "new.zip", "a.shp", "b.geojson"))
+    data = bytearray(path.read_bytes())
+    entry = data.index(b"PK\x01\x02")
+    data[entry + 6 : entry + 8] = (90).to_bytes(2, "little")
+    path.write_bytes(data)
+    with pytest.raises(HTTPException) as caught:
+        await preview_vector_file(
+            mock.AsyncMock(side_effect=RuntimeError("no driver")),
+            str(path),
+            None,
+            job_id=uuid.uuid4(),
+            downloaded=None,
+        )
+    assert caught.value.detail["code"] == "preview_failed"
+    assert left_out_formats(str(path), driver="ESRI Shapefile", layers=["a"]) == []
 
 
 async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):

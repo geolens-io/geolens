@@ -111,7 +111,7 @@ class PreviewResponse(BaseModel):
     )
     coordinates_outside_lonlat: bool = Field(
         default=False,
-        description="True when the file is read as EPSG:4326 but holds coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range.",
+        description="True when the file's own geometry is read as EPSG:4326 but has coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range. Coordinate columns of a table are not checked here.",
     )
     left_out_formats: list[str] = Field(
         default_factory=list,

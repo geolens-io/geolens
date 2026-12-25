@@ -211,7 +211,7 @@ export function IngestWarningsBanner({
           className="mt-0.5 size-4 shrink-0 text-warning"
           aria-hidden="true"
         />
-        <div className="flex-1 space-y-3">
+        <div className="min-w-0 flex-1 space-y-3 wrap-anywhere">
           {compact ? (
             <button
               type="button"

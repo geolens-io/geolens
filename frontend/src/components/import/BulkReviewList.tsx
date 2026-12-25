@@ -585,13 +585,14 @@ export function BulkReviewList({
                           size="sm"
                           onClick={() => onIngestAllLayers(entry.id)}
                           disabled={isCommitting || layersNote(entry) !== null || (entry.status !== 'preview' && !entry.canRetryFanOut)}
+                          aria-describedby={layersNote(entry) ? `ingest-all-layers-note-${entry.id}` : undefined}
                           data-testid={`ingest-all-layers-${entry.id}`}
                         >
                           <Layers className="me-1 size-3" />
                           {t('bulk.ingestAllLayers', { count: entry.previewData.layers.length })}
                         </Button>
                         {layersNote(entry) && (
-                          <p className="mt-1 text-xs text-muted-foreground">{layersNote(entry)}</p>
+                          <p id={`ingest-all-layers-note-${entry.id}`} className="mt-1 text-xs text-muted-foreground">{layersNote(entry)}</p>
                         )}
                       </div>
                     )}
@@ -679,7 +680,10 @@ export function BulkReviewList({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('bulk.defaultsConfirmTitle')}</DialogTitle>
-            <DialogDescription>{t('bulk.defaultsConfirmDescription')}</DialogDescription>
+            <DialogDescription>
+              {t('bulk.defaultsConfirmDescription')}
+              {entries.some((e) => pillStatus(e) === 'check-crs') && ` ${t('bulk.defaultsConfirmCheckCrs')}`}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDefaults(null)}>{t('common:cancel')}</Button>

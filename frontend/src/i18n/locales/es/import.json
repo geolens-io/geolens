@@ -161,13 +161,13 @@
     "sizeLimit": "Máximo 500 MB por archivo",
     "sizeLimitDynamic": "Máximo {{size}} MB por archivo",
     "batchLimit": "Hasta {{max}} archivos por lote",
+    "namesAndMore_one": "{{names}} y {{count}} más",
+    "namesAndMore_other": "{{names}} y {{count}} más",
     "fileRejected": "{{filename}}: {{reason}}",
     "browse": "Examinar",
     "toUpload": "para cargar",
     "subtext": "GeoLens detectará geometría, CRS y esquema antes de enviarlo al catálogo. Lotes de hasta {{max}} archivos.",
-    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada.",
-    "namesAndMore_one": "{{names}} y {{count}} más",
-    "namesAndMore_other": "{{names}} y {{count}} más"
+    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada."
   },
   "stac": {
     "label": "URL de API STAC · pegue el endpoint raíz del catálogo",
@@ -462,7 +462,7 @@
     "crsPlaceholderEmpty": "Código EPSG",
     "crsHelpText": "Anular el CRS detectado (código EPSG). Deje vacío para usar el valor detectado.",
     "crsUnresolved": "Este archivo declara un CRS que GeoLens no pudo resolver a un código EPSG. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación falla.",
-    "crsMissing": "GeoLens no encontró ningún CRS en este archivo. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación no puede empezar.",
+    "crsMissing": "GeoLens no encontró en este archivo ningún CRS que corresponda a un código EPSG. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación no puede empezar.",
     "crsAssumed": "GeoLens no encontró ningún CRS en este archivo. Si tiene coordenadas, se leen como longitud y latitud (EPSG:4326), salvo que introduzca otro código EPSG.",
     "temporalStartLabel": "Fecha de inicio",
     "temporalEndLabel": "Fecha de fin",
@@ -648,6 +648,7 @@
     "removeNamedFile": "Eliminar {{name}}",
     "defaultsConfirmTitle": "¿Importar el lote con valores predeterminados?",
     "defaultsConfirmDescription": "Se usarán los nombres de archivo y la visibilidad privada. Se descartarán los cambios en los formularios de revisión, incluidos nombre, descripción, visibilidad, geometría y ajustes ráster, pero se conserva el CRS que haya introducido, salvo que haya elegido otras columnas de coordenadas. Los archivos a los que aún les falta un CRS no se importan. Cada archivo con varias capas importa solo la capa seleccionada.",
+    "defaultsConfirmCheckCrs": "Los archivos marcados con «Revisar CRS» también se importan, sin la geometría que está fuera del rango de longitud y latitud.",
     "confirmDefaults": "Importar con valores predeterminados",
     "progressDetailWithFailures": "{{done}} completos · {{failed}} fallidos o cancelados · {{active}} en curso · {{queued}} en cola",
     "emptyLayer": "vacía",

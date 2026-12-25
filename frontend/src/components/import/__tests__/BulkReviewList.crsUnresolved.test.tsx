@@ -207,9 +207,24 @@ describe('BulkReviewList and an entered CRS', () => {
     expect(all).toBeEnabled();
     await user.type(screen.getByLabelText('CRS Override'), '2056');
     expect(all).toBeDisabled();
-    expect(screen.getByText(/applies to this layer only/)).toBeInTheDocument();
+    expect(all).toHaveAccessibleDescription(/applies to this layer only/);
     await user.clear(screen.getByLabelText('CRS Override'));
     expect(all).toBeEnabled();
+  });
+
+  it.each([[true, 1], [false, 0]])('names files to check in the Import All dialog (out of range: %s)', async (outside, count) => {
+    const user = userEvent.setup();
+    render(
+      <BulkReviewList
+        entries={[withPreview('a', { crs: 4326, coordinates_outside_lonlat: outside }), withPreview('b', { crs: 4326 })]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        isCommitting={false}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Import All with Defaults' }));
+    expect(screen.queryAllByText(/marked "Check CRS" are imported too/)).toHaveLength(count);
   });
 
   it('marks a file whose coordinates need a look until a CRS is entered', async () => {
