@@ -610,6 +610,10 @@ restart and what to do when an upgrade fails partway.
 - An installer or `scripts/upgrade.sh` run that is interrupted, also by a closed
   terminal or pipe, releases its lock unless a migration may still be running.
   In that case the next run says how to check and how to clear the lock.
+- `scripts/upgrade.sh` restarts the previous release on a first attempt if it is
+  interrupted, or its output pipe closes, after it stopped the API and worker
+  and before the migration. Once the migration has succeeded, a closed output
+  pipe no longer stops the upgrade.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

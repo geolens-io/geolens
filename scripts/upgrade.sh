@@ -174,19 +174,25 @@ status_hint() {
 # install.sh and upgrade.sh print the same steps. The container list covers
 # every Compose project, because the interrupted run may have used another name.
 lock_steps() {
+  _project="$(sed -n 's/^project=//p' "$PROJECT_ROOT/backups/pre-upgrade/rollback.txt" 2>/dev/null)" || _project=""
+  case "$_project" in
+    ''|*[!a-z0-9_-]*) _project="not recorded (the default is the directory name)" ;;
+  esac
   cat >&2 <<EOF
 An installer or upgrade that is still running, or was interrupted, holds this lock:
   $PROJECT_ROOT/backups/pre-upgrade/in-progress
+Compose project: $_project
 Remove it only when both checks show that nothing is still running.
   1. No installer, upgrade or Compose command for this directory:
        ps -ef | grep -E '[i]nstall\.sh|[u]pgrade\.sh|[d]ocker[ -]compose'
      An installer started with "curl ... | sh" is listed only as "sh", so also check
      the terminal that started it.
-  2. No migration for this install:
-       docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
+  2. No migration in that Compose project, the first column of the list:
+       docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
      Wait while a migrate container is "Up" or an api container is "health: starting".
-     An api that keeps restarting beside a migrate container with "Exited (0)" is no
-     reason to keep the lock: that migration has finished.
+     An api that keeps restarting runs the migrations again on each start. That is no
+     reason to keep the lock only if migrate shows "Exited (0)" from this same run and
+     both use the same database.
      No containers is normal if a first install stopped before it created any. In any
      other case a missing container is inconclusive: ask the database operator whether
      the migration has ended.
@@ -605,9 +611,12 @@ PROJECT="$(printf '%s\n' "$_rendered" | awk '/^name: / {gsub(/"/, "", $2); print
 case "$PROJECT" in
   ''|*[!a-z0-9_-]*) fail "Could not identify the Compose project. $BACKUP_TAIL" ;;
 esac
-# No signal may land between taking the lock and the trap that releases it.
-trap '' HUP INT PIPE TERM
-if ! (umask 077 && mkdir "$LOCK"); then
+# Hold a signal back until the trap that releases the lock is in place. The
+# child ignores it, so mkdir can't take the lock and still report a failure.
+SIGNALED=false
+trap 'SIGNALED=true' HUP INT PIPE TERM
+if ! (trap '' HUP INT PIPE TERM; umask 077 && mkdir "$LOCK"); then
+  [ "$SIGNALED" = false ] || exit 1
   if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
     lock_steps
     fail "Another install or upgrade may be running. Nothing was changed."
@@ -627,6 +636,7 @@ cleanup_upgrade() {
 }
 trap cleanup_upgrade EXIT
 trap 'exit 1' HUP INT PIPE TERM
+[ "$SIGNALED" = false ] || exit 1
 
 # The record is data, never shell input. Check the whole identity before a
 # retry can use a file from another release, project or database.
@@ -1056,7 +1066,12 @@ writers_ready() {
   return 1
 }
 
+WRITERS_HANDLED=false
 report_restore() {
+  WRITERS_HANDLED=true
+  # A signal or a message that nobody can read must not stop the restart.
+  set +e
+  trap '' HUP INT PIPE TERM
   if [ "$RETRY" = 1 ]; then
     warn "A previous attempt may have committed migrations. Leaving writers stopped. See $RECORD."
     return 0
@@ -1075,7 +1090,21 @@ report_restore() {
     || warn "Your backup may now lack recent edits. Stop api + worker and take a new one before you retry."
 }
 
+# Until rollback_trap takes over, no migration can have started, so any exit
+# brings the previous writers back.
+outage_trap() {
+  rc=$?
+  set +e
+  trap '' HUP INT PIPE TERM
+  if [ "$rc" -ne 0 ] && [ "$WRITERS_HANDLED" = false ]; then
+    warn "Upgrade stopped before any migration."
+    report_restore
+  fi
+  cleanup_upgrade
+}
+
 say "Step 2/5: stopping api + worker — the upgrade outage starts here"
+trap outage_trap EXIT
 # A failed stop cannot guarantee a consistent snapshot.
 if ! compose stop api worker >/dev/null 2>&1; then
   report_restore
@@ -1213,11 +1242,9 @@ rollback_trap() {
         fi ;;
       unknown)
         warn "Migration outcome unknown. Keep api and worker stopped. The .env pin is unchanged."
-        warn "Compose project: $PROJECT"
         lock_steps ;;
       starting)
         warn "Stack startup is unresolved. The new pin is in place, and Compose may have launched migrate again."
-        warn "Compose project: $PROJECT"
         lock_steps ;;
       failed)
         warn "Keep api and worker stopped until you finish the upgrade or restore the original database."
@@ -1260,6 +1287,9 @@ fi
 
 # --- Step 7: run migrations (fail-closed) BEFORE bringing the app up ---------
 say "Step 3/5: running database migrations (fail-closed)"
+# Before the record exists: once it does, a failed write would leave the
+# writers stopped.
+say "  rollback record: $RECORD"
 # Publish the verified rollback target atomically before Docker can start
 # migration work. A pre-launch db recreate failure can still resume normal
 # writes, so it must not pin a snapshot that a future attempt would reuse.
@@ -1269,7 +1299,6 @@ if [ "$RETRY" = 0 ]; then
   rollback_record > "$_tmp_record"
   mv "$_tmp_record" "$RECORD"
 fi
-say "  rollback record: $RECORD"
 # Even a failed launch command can mean the response was lost. Only a
 # successful wait with a single numeric exit status establishes completion.
 MIGRATION_STATE=unknown
@@ -1288,8 +1317,13 @@ case "$m_exit" in
     compose logs --tail 30 migrate 2>&1 | sed 's/^/  /' >&2
     fail "Migrations did NOT complete. The database may already hold part of ${TARGET_VERSION}'s migrations, and $TARGET_VERSION was NOT started. The version pin in .env still reads ${PREVIOUS_VERSION}." ;;
 esac
-say "  migrations applied."
-say ""
+# The old writers can't run on the new schema, so only the new release ends the
+# outage. From here on, output that nobody reads must not stop the script. Drop
+# it after the first failed write: bash 3.2 keeps the text and puts it into the
+# next command substitution, and Compose dies when it writes to a closed pipe.
+trap '' PIPE
+say "  migrations applied." || exec >/dev/null
+say "" || exec >/dev/null
 
 # --- Step 8: pin the new version, bring the app up, health gate --------------
 # The .env pin moves here, once the migrations have committed, not before
@@ -1297,12 +1331,13 @@ say ""
 # whose migrations had not run, and re-running this script would read that pin
 # as the installed version, decide there was nothing to upgrade, and exit 0
 # with the app still stopped.
-say "Step 4/5: pinning GEOLENS_VERSION=$TARGET_VERSION in .env"
+say "Step 4/5: pinning GEOLENS_VERSION=$TARGET_VERSION in .env" || exec >/dev/null
 export GEOLENS_VERSION="$TARGET_VERSION"
 update_env_value GEOLENS_VERSION "$TARGET_VERSION"
-say ""
+say "" || exec >/dev/null
 
-say "Step 5/5: starting GeoLens $TARGET_VERSION — the outage ends here"
+say "Step 5/5: starting GeoLens $TARGET_VERSION — the outage ends here" || exec >/dev/null
+printf '\n' >&2 || exec 2>/dev/null
 # The full stack includes migrate. A disconnected Compose client cannot tell
 # us whether the one-shot has run again or which writers have already started.
 MIGRATION_STATE=starting

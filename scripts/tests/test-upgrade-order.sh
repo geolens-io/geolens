@@ -81,6 +81,16 @@ LOG="${DOCKER_LOG:?}"
 MIGRATE_MODE="${DOCKER_MIGRATE_MODE:-ok}"
 STOP_MODE="${DOCKER_STOP_MODE:-ok}"
 DB_RECREATE_MODE="${DOCKER_DB_RECREATE_MODE:-ok}"
+# Hold the call named by READER_AT until nobody reads the output any more.
+await_reader_exit() {
+  [ "${READER_AT:-}" = "$1" ] || return 0
+  _tries=0
+  while [ ! -e "$READER_GONE" ] && [ "$_tries" -lt 100 ]; do
+    _tries=$((_tries + 1))
+    # test-wait: the reader closes the pipe in another process
+    /bin/sleep 0.1
+  done
+}
 if [ "$1" = "compose" ]; then
   shift
   # strip "-f <file>"
@@ -94,12 +104,12 @@ if [ "$1" = "compose" ]; then
   done
   case "$1" in
     version) exit 0 ;;
-    stop)    echo "stop_app" >> "$LOG"; [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
+    stop)    echo "stop_app" >> "$LOG"; await_reader_exit stop; [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
     pull)
       echo "pull" >> "$LOG"
       [ "$MIGRATE_MODE" != failed-pull ] || exit 1
       if [ "$MIGRATE_MODE" = interrupted-pull ]; then
-        kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$DOCKER_UPGRADE_PID")"
+        kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$SCRIPT_PID")"
       fi
       exit 0 ;;
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
@@ -143,6 +153,7 @@ if [ "$1" = "compose" ]; then
         fi
       done
       echo "backup" >> "$LOG"
+      [ "$MIGRATE_MODE" != interrupted-dump ] || kill -TERM "$(cat "$SCRIPT_PID")"
       printf 'PGDMP-%s\n' "${DOCKER_REVISION:-0111_map_removed_layer_ids}"
       exit 0 ;;
     up)
@@ -254,6 +265,7 @@ if [ "$1" = "wait" ]; then
   # `mv .env.tmp.$$ .env` cannot rename, which is the fallible step that used to
   # reach the EXIT trap with the auto-restore still armed.
   [ -n "${DOCKER_SEAL_DIR:-}" ] && chmod a-w "$DOCKER_SEAL_DIR" 2>/dev/null
+  await_reader_exit wait
   case "$MIGRATE_MODE" in
     disconnected) exit 1 ;;
     empty) exit 0 ;;
@@ -261,18 +273,8 @@ if [ "$1" = "wait" ]; then
     invalid) echo unknown; exit 0 ;;
     interrupted)
       # The wait itself succeeds, so only the signal can stop the upgrade.
-      kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$DOCKER_UPGRADE_PID")"
+      kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$SCRIPT_PID")"
       echo 0
-      exit 0 ;;
-    reader-gone)
-      # Fail the migration once nobody reads the upgrade's output any more.
-      _tries=0
-      while [ ! -e "$DOCKER_READER_GONE" ] && [ "$_tries" -lt 100 ]; do
-        _tries=$((_tries + 1))
-        # test-wait: the reader closes the pipe in another process
-        /bin/sleep 0.1
-      done
-      echo 3
       exit 0 ;;
   esac
   [ "$MIGRATE_MODE" = "fail" ] && echo 3 || echo 0
@@ -490,8 +492,14 @@ seed_db_dockerfile() {
 DOCKERFILE_TARGET_FOR_TESTS='FROM --platform=linux/amd64 postgis/postgis:17-3.6
 '
 
-# The stub signals the recorded PID: its own parent can be the subshell of a
-# command substitution instead of upgrade.sh.
+# A shell can't trap a signal that was ignored when it started, and CI runners
+# ignore PIPE. Start the script with the default actions, or with PIPE ignored if
+# PIPE_ACTION says so, and record its PID for the stubs that signal it.
+LAUNCH='$SIG{$_} = "DEFAULT" for qw(HUP INT TERM);
+  $SIG{PIPE} = $ENV{PIPE_ACTION} || "DEFAULT";
+  open(my $f, ">", $ENV{SCRIPT_PID}) or die; print $f $$; close $f;
+  exec @ARGV or die'
+
 run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
   _mode="$1"; shift
   make_stubs "$_mode"
@@ -508,7 +516,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
     printf '%s\n' "${CONFIRM-yes}" > "$WORK/confirm"
     UPGRADE_TTY="$WORK/confirm"
   fi
-  ( env "PATH=$SHIM:$PATH" GEOLENS_REPO_URL="file:///fake" \
+  ( env "PATH=${EXTRA_BIN:+$EXTRA_BIN:}$SHIM:$PATH" GEOLENS_REPO_URL="file:///fake" \
       DOCKER_LOG="$CALLLOG" DOCKER_MIGRATE_MODE="$_mode" GIT_LOG="$GITLOG" \
       DOCKER_STOP_MODE="${STOP_MODE:-ok}" \
       DOCKER_VERIFY_MODE="${VERIFY_MODE:-ok}" \
@@ -535,11 +543,20 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_DB_BUILT_IMAGE_MISSING="${DB_BUILT_IMAGE_MISSING:-0}" \
       DOCKER_MIGRATE_CID_MISSING="${MIGRATE_CID_MISSING:-0}" \
       DOCKER_UNREADY="${UNREADY:-}" DOCKER_LEFT_WRITER="${LEFT_WRITER:-}" DOCKER_LEFT_STATE="${LEFT_STATE:-}" \
-      DOCKER_SIGNAL="${SIGNAL:-TERM}" DOCKER_READER_GONE="${READER_GONE:-}" \
-      DOCKER_UPGRADE_PID="$WORK/upgrade.pid" \
-      sh -c 'echo $$ > "$DOCKER_UPGRADE_PID"; exec "$@"' sh \
+      DOCKER_SIGNAL="${SIGNAL:-TERM}" READER_AT="${READER_AT:-}" READER_GONE="$WORK/gone" \
+      SCRIPT_PID="$WORK/pid" PIPE_ACTION="${PIPE_ACTION:-}" perl -e "$LAUNCH" \
       "${RUN_SHELL:-sh}" "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "${OUT:-$WORK/out.txt}" 2>&1 )
   echo $? > "$WORK/code.txt"
+}
+
+# $1=last output line that is read, $2=stubbed call that waits until the reader
+# has gone, $3=migrate mode. $shell and $action come from the caller's loop.
+run_without_reader() {
+  rm -f "$WORK/pipe" "$WORK/gone"
+  mkfifo "$WORK/pipe"
+  { sed "/$1/q" >/dev/null; exec <&-; : > "$WORK/gone"; } < "$WORK/pipe" &
+  (RUN_SHELL="$shell" PIPE_ACTION="$action" OUT="$WORK/pipe" READER_AT="$2" run_upgrade "$3" 1.2.4)
+  wait
 }
 
 # Position of an event in the call log (line number; empty if absent).
@@ -709,9 +726,31 @@ else
   bad "TERM during pull did not abort cleanly (exit=$(cat "$WORK/code.txt"))"
 fi
 
+mkdir "$WORK/claim-bin" "$WORK/record-bin"
+cat > "$WORK/claim-bin/mkdir" <<'STUB'
+#!/bin/sh
+/bin/mkdir "$@" || exit 1
+case "$*" in */in-progress) kill -TERM "$(cat "$SCRIPT_PID")" ;; esac
+STUB
+# Publishing the rollback record starts with this chmod.
+cat > "$WORK/record-bin/chmod" <<'STUB'
+#!/bin/sh
+case "$*" in
+  *.rollback.*)
+    _tries=0
+    while [ ! -e "$READER_GONE" ] && [ "$_tries" -lt 100 ]; do
+      _tries=$((_tries + 1))
+      # test-wait: the reader closes the pipe in another process
+      /bin/sleep 0.1
+    done ;;
+esac
+exec /bin/chmod "$@"
+STUB
+chmod +x "$WORK/claim-bin/mkdir" "$WORK/record-bin/chmod"
+
 for shell in bash dash; do
   command -v "$shell" >/dev/null 2>&1 || continue
-  for signal in HUP PIPE; do
+  for signal in HUP INT PIPE; do
     seed_prod_env
     (RUN_SHELL="$shell" SIGNAL="$signal" run_upgrade interrupted-pull 1.2.4)
     if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of pull)" ] && [ -z "$(pos_of stop_app)" ] \
@@ -730,18 +769,76 @@ for shell in bash dash; do
       bad "$signal during the migration lost the lock or its explanation ($shell)"
     fi
   done
+
   seed_prod_env
-  rm -f "$WORK/pipe" "$WORK/gone"
-  mkfifo "$WORK/pipe"
-  { sed '/^  rollback record/q' >/dev/null; exec <&-; : > "$WORK/gone"; } < "$WORK/pipe" &
-  (RUN_SHELL="$shell" OUT="$WORK/pipe" READER_GONE="$WORK/gone" run_upgrade reader-gone 1.2.4)
-  wait
-  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of migrate_up)" ] && [ -z "$(pos_of app_up)" ] \
-     && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ] && [ -f "$FAKE/backups/pre-upgrade/rollback.txt" ]; then
-    ok "a failed migration releases the lock even when its output has no reader ($shell)"
+  (RUN_SHELL="$shell" run_upgrade interrupted-dump 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of restore_app)" ] && [ -z "$(pos_of migrate_up)" ] \
+     && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ] && grep -q 'api + worker are running again' "$WORK/out.txt"; then
+    ok "TERM during the dump brings the old writers back ($shell)"
   else
-    bad "a closed output pipe left the lock after a finished migration ($shell)"
+    bad "TERM during the dump left the writers stopped ($shell)"
   fi
+
+  seed_prod_env
+  (RUN_SHELL="$shell" EXTRA_BIN="$WORK/claim-bin" run_upgrade ok 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -z "$(pos_of pull)$(pos_of stop_app)" ] \
+     && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ]; then
+    ok "TERM while the lock is taken still stops the upgrade ($shell)"
+  else
+    bad "TERM while the lock is taken was lost ($shell)"
+  fi
+
+  for action in DEFAULT IGNORE; do
+    where="$shell, PIPE $action"
+    # Whatever fails after the stop, the old writers have to come back.
+    for failure in stop revision verify none; do
+      seed_prod_env
+      mode=ok; STOP_MODE=ok; VERIFY_MODE=ok
+      case "$failure" in
+        stop) STOP_MODE=fail ;;
+        revision) mode=no-revision ;;
+        verify) VERIFY_MODE=fail ;;
+      esac
+      run_without_reader '^Step 2' stop "$mode"
+      STOP_MODE=ok; VERIFY_MODE=ok
+      if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of stop_app)" ] && [ -n "$(pos_of restore_app)" ] \
+         && [ -z "$(pos_of migrate_up)" ] && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ]; then
+        ok "the old writers come back although nobody reads the output (failure: $failure, $where)"
+      else
+        bad "a closed output pipe left the old writers stopped (failure: $failure, $where)"
+      fi
+    done
+
+    # The record blocks an automatic restart, so no write may fail between
+    # publishing it and the migration.
+    seed_prod_env
+    EXTRA_BIN="$WORK/record-bin"
+    run_without_reader '^Step 3' record ok
+    EXTRA_BIN=""
+    if [ -n "$(pos_of restore_app)$(pos_of app_up)" ] && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ]; then
+      ok "a pipe closed around the rollback record leaves writers running ($where)"
+    else
+      bad "a pipe closed around the rollback record left the writers stopped ($where)"
+    fi
+
+    seed_prod_env
+    run_without_reader '^  rollback record' wait ok
+    if [ -n "$(pos_of app_up)" ] && grep -qx 'GEOLENS_VERSION=1.2.4' "$FAKE/.env" \
+       && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ]; then
+      ok "the new release starts after the migration although nobody reads the output ($where)"
+    else
+      bad "a closed output pipe stopped the upgrade after its migration ($where)"
+    fi
+
+    seed_prod_env
+    run_without_reader '^  rollback record' wait fail
+    if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of migrate_up)" ] && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] \
+       && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ] && [ -f "$FAKE/backups/pre-upgrade/rollback.txt" ]; then
+      ok "a failed migration releases the lock although nobody reads the output ($where)"
+    else
+      bad "a closed output pipe left the lock after a finished migration ($where)"
+    fi
+  done
 done
 
 # ============================================================================
@@ -929,10 +1026,12 @@ cp "$WORK/out.txt" "$WORK/with-record.txt"
 mv "$FAKE/backups/pre-upgrade/rollback.txt" "$WORK/rollback.txt"
 (PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
 for out in with-record out; do
+  case "$out" in with-record) project=original ;; *) project='not recorded .*' ;; esac
   if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -Fq 'docker ps -a --format' "$WORK/$out.txt" \
      && grep -q 'rmdir backups/pre-upgrade/in-progress' "$WORK/$out.txt" \
+     && grep -q "^Compose project: $project\$" "$WORK/$out.txt" \
      && ! grep -q 'docker compose' "$WORK/$out.txt"; then
-    ok "a stale lock lists migrations in every project instead of guessing one ($out)"
+    ok "a stale lock names the recorded project and never guesses one ($out)"
   else
     bad "a stale lock guessed the project or gave no steps ($out)"
   fi
@@ -954,7 +1053,7 @@ run_upgrade stack-error 1.2.4
 if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -qx 'GEOLENS_VERSION=1.2.4' "$FAKE/.env" \
    && [ -d "$FAKE/backups/pre-upgrade/in-progress" ] && [ -z "$(pos_of restore_app)" ] \
    && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -Fq 'docker ps -a --format' "$WORK/out.txt" \
-   && grep -q 'Compose project: example$' "$WORK/out.txt"; then
+   && grep -q '^Compose project: example$' "$WORK/out.txt"; then
   ok "an interrupted stack start may have relaunched migrate and retains the lock"
 else
   bad "an interrupted stack start allowed rollback over an unresolved launch"
@@ -2674,7 +2773,7 @@ for result in launch-error ambiguous ps-error disconnected empty partial invalid
      && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] && [ ! -s "$CALLLOG.readiness" ] \
      && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env" \
      && grep -Fq 'docker ps -a --format' "$WORK/out.txt" \
-     && grep -q 'Compose project: example$' "$WORK/out.txt" \
+     && grep -q '^Compose project: example$' "$WORK/out.txt" \
      && ! grep -q 'rm -sf migrate\|scripts/restore.sh' "$WORK/out.txt"; then
     ok "$result leaves both releases stopped and prints only read-only migration checks"
   else

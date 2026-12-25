@@ -87,10 +87,12 @@ resolve_latest_remote_tag() {
 }
 
 # Dash runs an EXIT trap only for signals that have a handler of their own.
-# Restore terminal echo in case a hidden prompt was interrupted. Ignoring TTOU
-# keeps stty from stopping a background run.
+# Restore terminal echo only if this script's hidden prompt turned it off: a
+# background run shares the terminal with other programs. Ignoring TTOU keeps
+# stty from stopping such a run.
+echo_off=false
 trap_signals() {
-  trap '(trap "" TTOU; stty echo </dev/tty) 2>/dev/null || :; exit 130' HUP INT PIPE TERM
+  trap '[ "$echo_off" = false ] || (trap "" TTOU; stty echo </dev/tty) 2>/dev/null || :; exit 130' HUP INT PIPE TERM
 }
 trap_signals
 
@@ -146,19 +148,25 @@ fresh_checkout() (
 # install.sh and upgrade.sh print the same steps. The container list covers
 # every Compose project, because the interrupted run may have used another name.
 lock_steps() {
+  _project="$(sed -n 's/^project=//p' "$PROJECT_ROOT/backups/pre-upgrade/rollback.txt" 2>/dev/null)" || _project=""
+  case "$_project" in
+    ''|*[!a-z0-9_-]*) _project="not recorded (the default is the directory name)" ;;
+  esac
   cat >&2 <<EOF
 An installer or upgrade that is still running, or was interrupted, holds this lock:
   $PROJECT_ROOT/backups/pre-upgrade/in-progress
+Compose project: $_project
 Remove it only when both checks show that nothing is still running.
   1. No installer, upgrade or Compose command for this directory:
        ps -ef | grep -E '[i]nstall\.sh|[u]pgrade\.sh|[d]ocker[ -]compose'
      An installer started with "curl ... | sh" is listed only as "sh", so also check
      the terminal that started it.
-  2. No migration for this install:
-       docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
+  2. No migration in that Compose project, the first column of the list:
+       docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
      Wait while a migrate container is "Up" or an api container is "health: starting".
-     An api that keeps restarting beside a migrate container with "Exited (0)" is no
-     reason to keep the lock: that migration has finished.
+     An api that keeps restarting runs the migrations again on each start. That is no
+     reason to keep the lock only if migrate shows "Exited (0)" from this same run and
+     both use the same database.
      No containers is normal if a first install stopped before it created any. In any
      other case a missing container is inconclusive: ask the database operator whether
      the migration has ended.
@@ -189,9 +197,12 @@ claim_install_lock() {
   install_lock="$recovery/in-progress"
   hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery, both from this installer's release."
   [ ! -L "$recovery" ] || fail "Refusing a symlink at $recovery. $hint"
-  # No signal may land between taking the lock and the trap that releases it.
-  trap '' HUP INT PIPE TERM
-  if ! (umask 077 && mkdir -p "$recovery" && mkdir "$install_lock"); then
+  # Hold a signal back until the trap that releases the lock is in place. The
+  # child ignores it, so mkdir can't take the lock and still report a failure.
+  signaled=false
+  trap 'signaled=true' HUP INT PIPE TERM
+  if ! (trap '' HUP INT PIPE TERM; umask 077 && mkdir -p "$recovery" && mkdir "$install_lock"); then
+    [ "$signaled" = false ] || exit 130
     if [ -e "$install_lock" ] || [ -L "$install_lock" ]; then
       lock_steps || :
       fail "Another install or upgrade may be running. Nothing was changed."
@@ -201,6 +212,7 @@ claim_install_lock() {
   install_starting=false
   trap release_install_lock EXIT
   trap_signals
+  [ "$signaled" = false ] || exit 130
   if [ -e "$recovery/rollback.txt" ] || [ -L "$recovery/rollback.txt" ]; then
     fail "An upgrade is still open in $recovery/rollback.txt. $hint"
   fi
@@ -626,7 +638,9 @@ ensure_admin_credentials() {
     # headless `curl | sh` install would otherwise do for an internet-facing app.
     admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
     if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
+      echo_off=true
       admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
+      echo_off=false
     fi
     if [ -z "$admin_password" ]; then
       admin_password="$(generate_password)"

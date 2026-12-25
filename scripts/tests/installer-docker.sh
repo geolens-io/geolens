@@ -39,7 +39,7 @@ case "$*" in
     fi
     printf '%s\n' "${COMPOSE_FILE:-}" >> files.log
     printf '%s %s\n' "${GEOLENS_VERSION:-source}" "$*" >> docker.log
-    case "$*" in *" ${SIGNAL_AT:-none} "*) kill "-$SIGNAL" "$PPID" ;; esac
+    case "$*" in *" ${SIGNAL_AT:-none} "*) kill "-$SIGNAL" "$(cat "$SCRIPT_PID")" ;; esac
     # Hold this call until the installer's output pipe has lost its reader.
     _tries=0
     while [ -n "${READER_GONE:-}" ] && [ ! -e "$READER_GONE" ] && [ "$_tries" -lt 100 ]; do

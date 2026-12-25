@@ -91,16 +91,25 @@ CURL
   chmod +x "$SHIM/git" "$SHIM/curl"
 }
 
+# A shell can't trap a signal that was ignored when it started, and CI runners
+# ignore PIPE. Start the script with the default actions, or with PIPE ignored if
+# PIPE_ACTION says so, and record its PID for the stubs that signal it.
+LAUNCH='$SIG{$_} = "DEFAULT" for qw(HUP INT TERM);
+  $SIG{PIPE} = $ENV{PIPE_ACTION} || "DEFAULT";
+  open(my $f, ">", $ENV{SCRIPT_PID}) or die; print $f $$; close $f;
+  exec @ARGV or die'
+
 # $1=dir, rest=installer args. An empty tty.in declines prompts.
 run_install() {
   _dir="$1"; shift
   ( cd "$_dir" \
-    && env "PATH=$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
+    && env "PATH=${EXTRA_BIN:+$EXTRA_BIN:}$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL="${REMOTE-file:///fake}" \
          TEST_TTY="${TEST_TTY:-false}" CHECKOUT_TAG="${TAG:-}" PULL_RC="${PULL_RC:-0}" CURL_RC="${CURL_RC:-0}" \
          UP_RC="${UP_RC:-0}" TRY_UPGRADE="${TRY_UPGRADE:-}" UNREADY="${UNREADY:-}" GEOLENS_VERSION=9.9.9 \
          SIGNAL_AT="${SIGNAL_AT:-}" SIGNAL="${SIGNAL:-}" READER_GONE="${READER_GONE:-}" \
-         GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD=admin \
-         "${RUN_SHELL:-sh}" "$INSTALL_SH" "$@" </dev/null > "${OUT:-$_dir/out.txt}" 2>&1 )
+         SCRIPT_PID="$WORK/pid" PIPE_ACTION="${PIPE_ACTION:-}" \
+         GEOLENS_ADMIN_USERNAME=admin GEOLENS_ADMIN_PASSWORD="${ADMIN_PASSWORD-admin}" \
+         perl -e "$LAUNCH" "${RUN_SHELL:-sh}" "$INSTALL_SH" "$@" </dev/null > "${OUT:-$_dir/out.txt}" 2>&1 )
   echo $? > "$_dir/code.txt"
 }
 
@@ -423,11 +432,23 @@ if grep -qx 'UPGRADE_SH_INVOKED args=1.2.4' "$dir/out.txt"; then
   ok "sh -s -- --upgrade still upgrades"
 else bad "the piped --upgrade option was lost"; fi
 
+mkdir "$WORK/claim-bin" "$WORK/stty-bin"
+cat > "$WORK/claim-bin/mkdir" <<'STUB'
+#!/bin/sh
+/bin/mkdir "$@" || exit 1
+case "$*" in */in-progress) kill "-$CLAIM_SIGNAL" "$(cat "$SCRIPT_PID")" ;; esac
+STUB
+cat > "$WORK/stty-bin/stty" <<'STUB'
+#!/bin/sh
+echo "$*" >> stty.log
+if [ "$1" = -echo ]; then kill -TERM "$(cat "$SCRIPT_PID")"; fi
+STUB
+chmod +x "$WORK/claim-bin/mkdir" "$WORK/stty-bin/stty"
+
 # --- Interruptions: the lock stays only while a migration may be running ----
-# INT is left out: a shell started in the background ignores it.
 for shell in bash dash; do
   command -v "$shell" >/dev/null 2>&1 || continue
-  for signal in HUP PIPE TERM; do
+  for signal in HUP INT PIPE TERM; do
     for point in pull up; do
       dir="$WORK/$shell-$signal-$point"
       make_install_dir "$dir" "1.2.4"
@@ -454,16 +475,46 @@ for shell in bash dash; do
     done
   done
 
-  dir="$WORK/$shell-closed-pipe"
-  make_install_dir "$dir" "1.2.4"
-  mkfifo "$dir/pipe"
-  { sed '/^Pulling/q' >/dev/null; exec <&-; : > "$dir/gone"; } < "$dir/pipe" &
-  ( RUN_SHELL="$shell" OUT="$dir/pipe" READER_GONE="$dir/gone" run_install "$dir" )
-  wait
-  if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ] &&
-     grep -q ' pull ' "$dir/docker.log" && ! grep -q ' up ' "$dir/docker.log"; then
-    ok "losing the reader of its output releases the lock ($shell)"
-  else bad "a closed output pipe left the lock or went on ($shell)"; fi
+  for action in DEFAULT IGNORE; do
+    dir="$WORK/$shell-closed-pipe-$action"
+    make_install_dir "$dir" "1.2.4"
+    mkfifo "$dir/pipe"
+    { sed '/^Pulling/q' >/dev/null; exec <&-; : > "$dir/gone"; } < "$dir/pipe" &
+    ( RUN_SHELL="$shell" PIPE_ACTION="$action" OUT="$dir/pipe" READER_GONE="$dir/gone" run_install "$dir" )
+    wait
+    if [ "$(cat "$dir/code.txt")" != 0 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ] &&
+       grep -q ' pull ' "$dir/docker.log" && ! grep -q ' up ' "$dir/docker.log"; then
+      ok "losing the reader of its output releases the lock ($shell, PIPE $action)"
+    else bad "a closed output pipe left the lock or went on ($shell, PIPE $action)"; fi
+  done
+
+  for signal in HUP INT TERM; do
+    dir="$WORK/$shell-claim-$signal"
+    make_install_dir "$dir" "1.2.4"
+    ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/claim-bin" CLAIM_SIGNAL="$signal" run_install "$dir" )
+    if [ "$(cat "$dir/code.txt")" = 130 ] && [ ! -e "$dir/backups/pre-upgrade/in-progress" ] &&
+       [ -d "$dir/backups/pre-upgrade" ] && [ ! -e "$dir/docker.log" ]; then
+      ok "$signal while the lock is taken still stops the installer ($shell)"
+    else bad "$signal while the lock is taken was lost ($shell)"; fi
+  done
+
+  for prompt in hidden none; do
+    dir="$WORK/$shell-echo-$prompt"
+    make_install_dir "$dir" "1.2.4"
+    if [ "$prompt" = hidden ]; then
+      sed '/^GEOLENS_ADMIN_PASSWORD=/d' "$dir/.env" > "$dir/new"
+      mv "$dir/new" "$dir/.env"
+      ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/stty-bin" TEST_TTY=true ADMIN_PASSWORD="" run_install "$dir" )
+      # The prompt itself turns echo on once, and the handler does it again.
+      want="$(printf '%s\n' -echo echo echo)"
+    else
+      ( RUN_SHELL="$shell" EXTRA_BIN="$WORK/stty-bin" SIGNAL_AT=pull SIGNAL=TERM run_install "$dir" )
+      want=""
+    fi
+    if [ "$(cat "$dir/code.txt")" = 130 ] && [ "$(cat "$dir/stty.log" 2>/dev/null)" = "$want" ]; then
+      ok "an interruption touches terminal echo only after the hidden prompt ($shell, prompt $prompt)"
+    else bad "wrong terminal echo after an interruption ($shell, prompt $prompt)"; fi
+  done
 
   dir="$WORK/$shell-handoff"
   make_install_dir "$dir" "1.2.3"
