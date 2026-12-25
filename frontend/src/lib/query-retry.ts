@@ -11,7 +11,7 @@ export function isQueryTimeout(body: unknown): boolean {
  * answer has one of `finalStatuses`.
  */
 export function retryUpTo(max: number, finalStatuses: readonly number[] = []) {
-  return (failureCount: number, error: unknown): boolean =>
+  return (failureCount: number, error: Error): boolean =>
     failureCount < max &&
     !(error instanceof ApiError && (isQueryTimeout(error.body) || finalStatuses.includes(error.status)));
 }
