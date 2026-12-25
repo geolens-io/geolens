@@ -8,11 +8,11 @@ import userEvent from '@testing-library/user-event';
 import { UserList } from '../UserList';
 import type { UserResponse } from '@/types/api';
 
-const { mockUseUserList } = vi.hoisted(() => ({ mockUseUserList: vi.fn() }));
+const { mockUseUserList, approve } = vi.hoisted(() => ({ mockUseUserList: vi.fn(), approve: vi.fn() }));
 
 vi.mock('@/hooks/use-admin', () => ({
   useUserList: (...args: unknown[]) => mockUseUserList(...args),
-  useApproveUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
+  useApproveUser: () => ({ mutateAsync: approve, error: null, isPending: false }),
   useRejectUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
   useDeactivateUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
 }));
@@ -42,6 +42,8 @@ const pendingUser: UserResponse = {
 };
 
 beforeEach(() => {
+  // jsdom has no scrollIntoView, which the open role list calls.
+  Element.prototype.scrollIntoView = vi.fn();
   mockUseUserList.mockReset();
   mockUseUserList.mockReturnValue({
     data: { users: [pendingUser], total: 1 },
@@ -75,5 +77,28 @@ describe('UserList approve dialog', () => {
     await user.click(await screen.findByRole('menuitem', { name: /approve/i }));
 
     expect(screen.getByRole('combobox', { name: /role/i })).toHaveTextContent(role);
+  });
+
+  it.each([
+    ['follows settings that load after the dialog opened', null, 'editor'],
+    ['keeps a role chosen before the settings loaded', 'Admin', 'admin'],
+    ['keeps the preselected role when it is picked before the settings loaded', 'Viewer', 'viewer'],
+  ])('%s', async (_name, choice, sent) => {
+    settings.admin = true;
+    settings.tabs = {};
+    approve.mockClear();
+    const user = userEvent.setup();
+    const { rerender } = render(<UserList />);
+    await user.click(screen.getByRole('button', { name: /pending-alice/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /approve/i }));
+    if (choice) {
+      await user.click(screen.getByRole('combobox', { name: /role/i }));
+      await user.click(await screen.findByRole('option', { name: choice }));
+    }
+
+    settings.tabs = { auth: [{ key: 'registration_default_role', value: 'editor' }] };
+    rerender(<UserList />);
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(approve).toHaveBeenCalledExactlyOnceWith({ userId: 'u1', role: sent });
   });
 });

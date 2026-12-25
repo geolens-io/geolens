@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from sqlalchemy import (
+    Select,
     Text,
     Uuid,
     any_,
@@ -315,7 +316,9 @@ async def get_map_embed_scope(
     )
 
 
-def _map_admits_embed_token(minter_id: uuid.UUID | None) -> ColumnElement[bool]:
+def _map_admits_embed_token(
+    minter_id: uuid.UUID | ColumnElement | None,
+) -> ColumnElement[bool]:
     """The map isn't restricted to its groups and, while public visibility is
     restricted to admins, is public or the token's minter is an admin now:
     the rule that refuses such a mint. Reads the setting as committed."""
@@ -325,6 +328,14 @@ def _map_admits_embed_token(minter_id: uuid.UUID | None) -> ColumnElement[bool]:
         Map.visibility.in_(ANONYMOUS_MAP_VISIBILITIES),
         literal("admin") == any_(minter_roles),
     )
+
+
+def on_maps_admitting_embed_token(
+    stmt: Select, *, map_id: ColumnElement, minter_id: ColumnElement
+) -> Select:
+    """``stmt`` over embed tokens, less those their map no longer admits
+    (``_map_admits_embed_token``)."""
+    return stmt.join(Map, Map.id == map_id).where(_map_admits_embed_token(minter_id))
 
 
 async def map_embeds_dataset(

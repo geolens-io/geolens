@@ -50,6 +50,8 @@ describe('AdminSettingsPage reset confirmation', () => {
     ['ai', setting('embedding_base_url', 'https://ai.example/v1'), 'Reset', /go to a different service/i],
     ['auth', setting('login_rate_limit', 30), 'Reset', /let more requests through, or refuse people/i],
     ['network', setting('global_rate_limit', 30), 'Reset', /let more requests through, or refuse people/i],
+    ['network', setting('semantic_search_rate_limit', 30), 'Reset', /let more requests through, or refuse people/i],
+    ['network', setting('basemap_proxy_rate_limit', 30), 'Reset', /let more requests through, or refuse people/i],
     ['ai', setting('ai_enabled', false), 'Reset', /lift a limit or a rule/i],
     ['general', setting('require_metadata_for_publish', true), 'Reset', /lift a limit or a rule/i],
     ['storage', setting('max_storage_bytes_per_user', 1024), 'Reset', /lift a limit or a rule/i],

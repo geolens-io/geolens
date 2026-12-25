@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event';
-import { render, screen, waitFor } from '@/test/test-utils';
+import { act, render, screen, waitFor } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
 import type { SettingItem } from '@/api/settings';
 import { useState, type ComponentProps } from 'react';
@@ -135,7 +135,10 @@ describe('SettingsAITab field errors', () => {
     expect(screen.getByLabelText('OpenAI-Compatible Base URL')).toHaveFocus();
   });
 
-  it('keeps the refusal when the field was edited after the reset was sent', async () => {
+  it.each([
+    ['edited', 'x'],
+    ['edited and changed back', 'x{Backspace}'],
+  ])('keeps the refusal when the field was %s after the reset was sent', async (_name, keys) => {
     const user = userEvent.setup();
     let finish!: (ok: boolean) => void;
     const onReset = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
@@ -155,9 +158,9 @@ describe('SettingsAITab field errors', () => {
     );
     const input = screen.getByLabelText('OpenAI-Compatible Base URL');
     await user.click(screen.getByRole('button', { name: /reset/i }));
-    await user.type(input, 'x');
-    finish(true);
-    await waitFor(() => expect(onReset).toHaveBeenCalled());
+    await user.type(input, keys);
+    await act(async () => finish(true));
+    expect(onReset).toHaveBeenCalled();
     expect(input).toHaveAttribute('aria-invalid', 'true');
   });
 });

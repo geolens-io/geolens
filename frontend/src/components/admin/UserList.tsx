@@ -142,7 +142,10 @@ export function UserList() {
   const signupRole = Object.values(appSettings?.tabs ?? {})
     .flat()
     .find((s) => s.key === 'registration_default_role')?.value;
-  const [approveRole, setApproveRole] = useState('viewer');
+  // Null until the administrator opens the role list, so settings that load while
+  // the dialog is open set the preselected role, but never replace a choice.
+  const [chosenRole, setChosenRole] = useState<string | null>(null);
+  const approveRole = chosenRole ?? (typeof signupRole === 'string' ? signupRole : 'viewer');
   const [rejectingUser, setRejectingUser] = useState<UserResponse | null>(null);
   const [deactivatingUser, setDeactivatingUser] = useState<UserResponse | null>(null);
   const [resettingPasswordUser, setResettingPasswordUser] = useState<UserResponse | null>(null);
@@ -201,7 +204,7 @@ export function UserList() {
 
   function handleApprove(user: UserResponse) {
     setApprovingUser(user);
-    setApproveRole(typeof signupRole === 'string' ? signupRole : 'viewer');
+    setChosenRole(null);
   }
 
   function handleReject(user: UserResponse) {
@@ -519,7 +522,12 @@ export function UserList() {
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="approve-role">{t('users.approveDialog.roleLabel')}</Label>
-            <RoleSelect id="approve-role" value={approveRole} onChange={setApproveRole} />
+            <RoleSelect
+              id="approve-role"
+              value={approveRole}
+              onChange={setChosenRole}
+              onOpen={() => setChosenRole((chosen) => chosen ?? approveRole)}
+            />
           </div>
           {approveUser.error && (
             <p className="text-sm text-destructive">
