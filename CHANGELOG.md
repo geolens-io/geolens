@@ -84,9 +84,9 @@ CQL2 filters that 1.38.0 accepted get a `400`. See
 - A quality score query that times out no longer counts as 100. Its component is
   stored as null and the other components share its weight, as for table
   datasets. Refresh the score to compute it again under the longer limit.
-- Through PgBouncer 1.20 or later in transaction mode, dataset exports now work
-  in every format. Before, PgBouncer refused the statement timeout that all
-  formats but GeoParquet sent as a connection option.
+- On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
+  dataset exports now work in every format. Before, PgBouncer refused the
+  statement timeout that all formats but GeoParquet sent as a connection option.
 
 ### Security
 
