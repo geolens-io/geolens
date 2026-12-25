@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/test-utils';
+import { render, screen, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import type { SettingItem } from '@/api/settings';
@@ -87,6 +87,10 @@ describe('SettingsAITab — queued backfill (#1542)', () => {
     renderTab();
 
     await user.click(screen.getByRole('button', { name: /Regenerate All/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent(/every catalog record to your embedding provider/i);
+    expect(hoisted.mutate).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate All' }));
 
     expect(hoisted.mutate).toHaveBeenCalledTimes(1);
     const [variables, options] = hoisted.mutate.mock.calls[0];

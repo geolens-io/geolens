@@ -432,7 +432,11 @@
     "sectionApiKeys": "API-Schlüssel-Status",
     "sectionInference": "Inferenz (LLM)",
     "sectionSemanticSearch": "Semantische Suche & Embeddings",
-    "usedForInference": "Inferenz"
+    "usedForInference": "Inferenz",
+    "regenerateAllConfirm": {
+      "title": "Alle Embeddings neu generieren?",
+      "description": "Dadurch wird der Text aller Katalogeinträge erneut an Ihren Embedding-Anbieter gesendet, was Kosten verursachen kann. Die semantische Suche funktioniert weiter, während die Embeddings ersetzt werden."
+    }
   },
   "apiKeys": {
     "title": "API-Schlüssel",
@@ -884,6 +888,15 @@
       "sameOriginHint": "Manche Videoplayer brauchen ihre eigene Herkunft zum Abspielen. Der Rahmen behält diese Herkunft, wohin die Website ihn auch führt, also erhält sie auch jede andere freigegebene Website, die er öffnet. Nur für eine Website einschalten, der Sie mit allen freigegebenen Websites vertrauen.",
       "remove": "{{host}} entfernen",
       "reloadHint": "Bereits geöffnete Seiten übernehmen die Liste nach dem Neuladen."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Alle Rollenberechtigungen zurücksetzen?",
+      "rolePermissions": "Jede Rolle erhält sofort und für alle Benutzer wieder ihre Standardberechtigungen. Die in dieser Tabelle gespeicherten Änderungen gehen verloren.",
+      "basemaps": "Dadurch werden sofort und für alle auch sämtliche benutzerdefinierten Basiskarten samt API-Schlüsseln entfernt. Karten, die eine entfernte Basiskarte verwenden, verlieren ihren Hintergrund.",
+      "corsOrigins": "Dadurch werden die eingetragenen Ursprünge sofort entfernt. Websites unter diesen Ursprüngen können die API nicht mehr aus dem Browser aufrufen, sofern der Standardwert sie nicht enthält.",
+      "storyFrameHosts": "Dadurch werden alle freigegebenen Websites sofort entfernt. Einbettungen und Videos von diesen Websites erscheinen nicht mehr in Storys.",
+      "publicVisibility": "Der Standardwert gilt sofort, ohne Speichern. Damit können möglicherweise auch Personen ohne Administratorrolle Datensätze und Karten öffentlich machen.",
+      "uploadExtensions": "Die Standardliste ersetzt Ihre Liste sofort, ohne Speichern. Dateitypen, die Sie ausgeschlossen haben, werden möglicherweise wieder angenommen."
     }
   },
   "infrastructure": {

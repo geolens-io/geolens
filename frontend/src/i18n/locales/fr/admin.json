@@ -432,7 +432,11 @@
     "sectionApiKeys": "Statut des clés API",
     "sectionInference": "Inférence (LLM)",
     "sectionSemanticSearch": "Recherche sémantique et embeddings",
-    "usedForInference": "Inférence"
+    "usedForInference": "Inférence",
+    "regenerateAllConfirm": {
+      "title": "Régénérer tous les embeddings ?",
+      "description": "Cela renvoie le texte de toutes les fiches du catalogue à votre fournisseur d'embeddings, qui peut le facturer. La recherche sémantique continue de fonctionner pendant le remplacement des embeddings."
+    }
   },
   "apiKeys": {
     "title": "Clés API",
@@ -884,6 +888,15 @@
       "sameOriginHint": "Certains lecteurs vidéo ont besoin de leur propre origine pour lire. Le cadre garde cette origine où que le site l’emmène, donc tout autre site approuvé qu’il ouvre la reçoit aussi. À activer seulement pour un site auquel vous confiez tous les sites approuvés.",
       "remove": "Retirer {{host}}",
       "reloadHint": "Les pages déjà ouvertes prennent en compte la liste après un rechargement."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Réinitialiser toutes les permissions par rôle ?",
+      "rolePermissions": "Chaque rôle retrouve ses permissions par défaut, immédiatement et pour tous les utilisateurs. Les modifications enregistrées dans ce tableau sont perdues.",
+      "basemaps": "Cela supprime aussi tous les fonds de carte personnalisés avec leurs clés API, immédiatement et pour tout le monde. Les cartes qui utilisent un fond supprimé perdent leur arrière-plan.",
+      "corsOrigins": "Cela supprime immédiatement les origines saisies. Les sites web de ces origines ne peuvent plus appeler l'API depuis le navigateur, sauf si la valeur par défaut les contient.",
+      "storyFrameHosts": "Cela supprime immédiatement tous les sites approuvés. Les intégrations et les vidéos de ces sites n'apparaissent plus dans les récits.",
+      "publicVisibility": "La valeur par défaut s'applique immédiatement, sans cliquer sur Enregistrer. Elle peut permettre à des personnes non administratrices de rendre publics des jeux de données et des cartes.",
+      "uploadExtensions": "La liste par défaut remplace immédiatement la vôtre, sans cliquer sur Enregistrer. Des types de fichiers que vous aviez exclus peuvent être de nouveau acceptés."
     }
   },
   "infrastructure": {

@@ -46,6 +46,18 @@ const TAB_LABELS: Record<TabKey, string> = {
   appearance: 'settings.tabs.appearance',
 };
 
+// A reset is sent at once, with no Save step, so one that throws away what an
+// administrator entered or loosens a rule for everyone asks first. The Auth and
+// AI tabs ask for their own settings.
+const RESET_WARNINGS: Record<string, string> = {
+  role_permissions: 'settings.resetConfirm.rolePermissions',
+  basemaps: 'settings.resetConfirm.basemaps',
+  cors_allowed_origins: 'settings.resetConfirm.corsOrigins',
+  story_frame_hosts: 'settings.resetConfirm.storyFrameHosts',
+  restrict_public_visibility: 'settings.resetConfirm.publicVisibility',
+  upload_allowed_extensions: 'settings.resetConfirm.uploadExtensions',
+};
+
 const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
   settings: SettingItem[];
   envOnly: boolean;
@@ -115,6 +127,10 @@ export function AdminSettingsPage() {
       })),
     [updateMutation.error],
   );
+  const [pendingReset, setPendingReset] = useState<{
+    key: string;
+    answer: (confirmed: boolean) => void;
+  } | null>(null);
 
   if (!activeTab) {
     return <Navigate to="/admin/settings/general" replace />;
@@ -130,11 +146,23 @@ export function AdminSettingsPage() {
     );
   }
 
-  function handleReset(key: string) {
+  function sendReset(key: string) {
     return resetMutation.mutateAsync([key]).then(
       () => true,
       () => false,
     );
+  }
+
+  function handleReset(key: string) {
+    if (!Object.hasOwn(RESET_WARNINGS, key)) return sendReset(key);
+    return new Promise<boolean>((answer) => setPendingReset({ key, answer })).then(
+      (confirmed) => confirmed && sendReset(key),
+    );
+  }
+
+  function answerReset(confirmed: boolean) {
+    pendingReset?.answer(confirmed);
+    setPendingReset(null);
   }
 
   if (isLoading) {
@@ -206,6 +234,27 @@ export function AdminSettingsPage() {
           />
         </SettingsResets.Provider>
       </div>
+
+      <AlertDialog open={pendingReset !== null} onOpenChange={(open) => { if (!open) answerReset(false); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingReset?.key === 'role_permissions'
+                ? t('settings.resetConfirm.rolePermissionsTitle')
+                : t('settings.auth.resetConfirmTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingReset && t(RESET_WARNINGS[pendingReset.key])}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => answerReset(true)}>
+              {t('settings.auth.resetConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Unsaved changes navigation guard: a modal AlertDialog forcing an
           explicit Stay/Leave, like DatasetPage, so a backdrop click can't

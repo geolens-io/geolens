@@ -451,6 +451,10 @@
     "providers": {
       "anthropic": "Anthropic",
       "openaiCompatible": "OpenAI 兼容"
+    },
+    "regenerateAllConfirm": {
+      "title": "重新生成所有嵌入？",
+      "description": "这会将每条目录记录的文本再次发送给您的嵌入提供商，可能会产生费用。替换嵌入期间，语义搜索仍可使用。"
     }
   },
   "apiKeys": {
@@ -903,6 +907,15 @@
       "sameOriginHint": "某些视频播放器需要保留自身来源才能播放。无论网站把框架带到哪里，框架都会保留该来源，因此它打开的任何其他已批准网站也会获得该来源。仅对您愿意连同所有已批准网站一并信任的网站启用。",
       "remove": "移除 {{host}}",
       "reloadHint": "已打开的页面需重新加载后才会使用此列表。"
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "重置所有角色权限？",
+      "rolePermissions": "所有角色会立即恢复默认权限，并对所有用户生效。您在此表中保存的更改将丢失。",
+      "basemaps": "这还会立即为所有人删除全部自定义底图及其 API 密钥。使用已删除底图的地图将失去背景。",
+      "corsOrigins": "这会立即删除您输入的来源。除非默认值包含这些来源，否则其网站将无法再从浏览器调用 API。",
+      "storyFrameHosts": "这会立即删除所有已批准的网站。来自这些网站的嵌入内容和视频将不再显示在故事中。",
+      "publicVisibility": "默认值会立即生效，无需点击保存。这可能会允许非管理员公开数据集和地图。",
+      "uploadExtensions": "默认列表会立即替换您的列表，无需点击保存。您排除的文件类型可能会再次被接受。"
     }
   },
   "saml": {

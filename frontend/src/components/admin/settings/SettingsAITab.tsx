@@ -212,6 +212,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
   const [regenerate, setRegenerate] = useState(true);
   const [regenPending, setRegenPending] = useState<'queue' | 'ai' | null>(null);
   const [missedTenants, setMissedTenants] = useState(0);
+  const [confirmRegenerateAll, setConfirmRegenerateAll] = useState(false);
   const [pending, setPending] = useState<
     { kind: 'save'; changes: Record<string, unknown> } | { kind: 'reset'; key: string } | null
   >(null);
@@ -699,7 +700,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
                     variant="outline"
                     size="sm"
                     className="flex-1"
-                    onClick={() => handleBackfill(true)}
+                    onClick={() => setConfirmRegenerateAll(true)}
                     disabled={backfill.isPending || backfillRunning}
                   >
                     {backfill.isPending && backfill.variables?.force === true ? (
@@ -829,6 +830,19 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
       <Separator />
 
       <SettingsFormActions dirty={dirty} hasDirty={hasDirty} envOnly={envOnly} isSaving={isSaving} onSave={handleSave} onDiscard={discard} onDirtyChange={onDirtyChange} />
+
+      <AlertDialog open={confirmRegenerateAll} onOpenChange={setConfirmRegenerateAll}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('ai.regenerateAllConfirm.title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('ai.regenerateAllConfirm.description')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => handleBackfill(true)}>{t('ai.regenerateAll')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
         <AlertDialogContent>

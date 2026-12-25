@@ -676,6 +676,9 @@ restart and what to do when an upgrade fails partway.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
+- In Admin settings, "Reset to Defaults" for role permissions, "Regenerate All"
+  for embeddings and resets that remove custom basemaps, allowed origins or
+  story sites now ask before they act on the whole installation.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

@@ -451,6 +451,10 @@
     "providers": {
       "anthropic": "Anthropic",
       "openaiCompatible": "OpenAI-compatible"
+    },
+    "regenerateAllConfirm": {
+      "title": "Regenerate all embeddings?",
+      "description": "This sends the text of every catalog record to your embedding provider again, which may charge for it. Semantic search keeps working while the embeddings are replaced."
     }
   },
   "apiKeys": {
@@ -903,6 +907,15 @@
       "sameOriginHint": "Some video players need their own origin to play. The frame keeps that origin wherever the site sends it, so any other approved site it opens gets it too. Turn it on only for a site you trust with every approved site.",
       "remove": "Remove {{host}}",
       "reloadHint": "Pages already open pick up the list after a reload."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Reset all role permissions?",
+      "rolePermissions": "Every role gets its default permissions back, at once and for all users. The changes you saved in this table are lost.",
+      "basemaps": "This also removes all custom basemaps with their API keys, at once and for everyone. Maps that use a removed basemap lose their background.",
+      "corsOrigins": "This removes the origins you entered, at once. Websites on those origins can no longer call the API from the browser unless the default lists them.",
+      "storyFrameHosts": "This removes every approved site, at once. Embeds and videos from those sites no longer appear in stories.",
+      "publicVisibility": "The default takes effect immediately, without pressing Save. It can let people who are not administrators make datasets and maps public.",
+      "uploadExtensions": "The default list replaces yours immediately, without pressing Save. File types you left out may be accepted again."
     }
   },
   "saml": {
