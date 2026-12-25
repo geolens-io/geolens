@@ -850,7 +850,7 @@ export function AttributeTable({
                 setEditError(null);
                 setEditingCell(null);
               }}
-              onKeyClose={() => { closedCell.current = currentEdit; }}
+              onKeyClose={() => { closedCell.current = currentEdit; refocused.current = null; }}
               isSaving={isSaving}
               compact={isCompact}
             />

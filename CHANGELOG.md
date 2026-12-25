@@ -362,7 +362,8 @@ restart and what to do when an upgrade fails partway.
   as "Straßen Name" or "pop.density", no longer shows empty cells in the dataset's
   Data tab, the map builder's attribute table and the viewer's map data panel. It
   also sorts, filters and saves edits like any other column. The feature write
-  API stores values in such columns, where it answered 422; `?column=value`
+  API stores values in such columns, where it answered 422, so a PUT that leaves
+  one out now succeeds and clears it, as for any other column; `?column=value`
   filters on features, which skipped them, now apply; and distinct values, column
   statistics, related records and dashboard widgets accept them. On OGC API
   Features items, which ignored such a `?Name=value` too, the first request after

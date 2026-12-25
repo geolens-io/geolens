@@ -790,6 +790,20 @@ describe('inline cell editor', () => {
       expect(table).toHaveFocus();
     });
 
+    it('leaves focus on the cell closed before, when the user returns to it during a save', async () => {
+      const { user, cell } = setup();
+      await user.click(cell(100));
+      await user.keyboard('{Escape}');
+      let save!: () => void;
+      apiFetch.mockReturnValueOnce(new Promise((resolve) => { save = () => resolve({}); }));
+      await user.click(cell(200));
+      await user.keyboard('250{Enter}');
+      act(() => cell(100).focus());
+      await act(async () => save());
+      expect(cell(200)).toBeInTheDocument();
+      expect(cell(100)).toHaveFocus();
+    });
+
     it('leaves focus the user moved, during the save or after it', async () => {
       const { user, refetch, cell } = setup();
       let save!: () => void;
