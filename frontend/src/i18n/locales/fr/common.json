@@ -773,7 +773,8 @@
       "notIncludedData": "Jeux de données et cartes",
       "notIncludedSecrets": "Secrets et certificats des fournisseurs (secrets client et certificats de signature du fournisseur d'identité)",
       "notIncludedListLabel": "Ce que cet export n'inclut pas",
-      "backupNote": "Pour une sauvegarde complète capable de restaurer tout cela, consultez le <1>guide de sauvegarde et de restauration</1>."
+      "backupNote": "Pour une sauvegarde complète capable de restaurer tout cela, consultez le <1>guide de sauvegarde et de restauration</1>.",
+      "basemapKeys": "Le fichier contient bien les clés d'API des fonds de carte personnalisés. Ces clés sont aussi visibles par toute personne qui ouvre une carte, car le navigateur les utilise pour charger les tuiles."
     },
     "validateFailed": "La validation de la connectivité a échoué",
     "validate": {

@@ -791,7 +791,8 @@
       "notIncludedData": "数据集和地图",
       "notIncludedSecrets": "提供商密钥和证书（客户端密钥和身份提供商签名证书）",
       "notIncludedListLabel": "此导出未包含的内容",
-      "backupNote": "如需完整备份以恢复以上全部内容，请参阅<1>备份与恢复指南</1>。"
+      "backupNote": "如需完整备份以恢复以上全部内容，请参阅<1>备份与恢复指南</1>。",
+      "basemapKeys": "该文件包含自定义底图的 API 密钥。任何能打开地图的人也能看到这些密钥，因为浏览器需要用它们加载瓦片。"
     },
     "validate": {
       "title": "验证连通性",

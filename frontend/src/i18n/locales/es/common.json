@@ -773,7 +773,8 @@
       "notIncludedData": "Conjuntos de datos y mapas",
       "notIncludedSecrets": "Secretos y certificados de los proveedores (secretos de cliente y certificados de firma del proveedor de identidad)",
       "notIncludedListLabel": "Qué queda fuera de esta exportación",
-      "backupNote": "Para una copia de seguridad completa que pueda restaurar todo esto, consulta la <1>guía de copias de seguridad y restauración</1>."
+      "backupNote": "Para una copia de seguridad completa que pueda restaurar todo esto, consulta la <1>guía de copias de seguridad y restauración</1>.",
+      "basemapKeys": "El archivo sí contiene las claves de API de los mapas base personalizados. Esas claves también las puede ver cualquiera que abra un mapa, porque el navegador las usa para cargar las teselas."
     },
     "validateFailed": "La validación de conectividad falló",
     "validate": {

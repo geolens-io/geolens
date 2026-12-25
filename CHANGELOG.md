@@ -692,6 +692,8 @@ restart and what to do when an upgrade fails partway.
 - A new map opens at the default view set in Settings > Map. The builder no
   longer offers a basemap an administrator switched off, except on a map that
   already uses it, and shows a custom basemap by its name.
+- Admin > Config Operations says that the exported file contains the API keys of
+  custom basemaps.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

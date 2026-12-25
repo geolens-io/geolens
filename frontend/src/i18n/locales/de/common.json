@@ -773,7 +773,8 @@
       "notIncludedData": "Datensätze und Karten",
       "notIncludedSecrets": "Anbietergeheimnisse und -zertifikate (Client-Geheimnisse und Signaturzertifikate des Identitätsanbieters)",
       "notIncludedListLabel": "Was dieser Export nicht enthält",
-      "backupNote": "Für ein vollständiges Backup, das all dies wiederherstellen kann, siehe die <1>Backup- und Wiederherstellungsanleitung</1>."
+      "backupNote": "Für ein vollständiges Backup, das all dies wiederherstellen kann, siehe die <1>Backup- und Wiederherstellungsanleitung</1>.",
+      "basemapKeys": "Die Datei enthält die API-Schlüssel eigener Basiskarten. Diese Schlüssel sieht auch jeder, der eine Karte öffnen kann, weil der Browser damit die Kacheln lädt."
     },
     "validateFailed": "Konnektivitätsprüfung fehlgeschlagen",
     "validate": {
