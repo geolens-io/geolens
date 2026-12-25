@@ -70,7 +70,7 @@ const saveStateSpy = vi.hoisted(() => vi.fn());
 vi.mock('@/components/builder/BuilderMap', async () => {
   const { useEffect } = await import('react');
   return {
-    BuilderMap: ({ onMapRef }: { onMapRef?: (map: unknown) => void }) => {
+    BuilderMap: ({ onMapRef, mapVisit }: { onMapRef?: (map: unknown) => void; mapVisit?: number }) => {
       if (mockBuilderMapThrows) throw new Error('BuilderMap crashed for the round-5 test');
       useEffect(() => {
         builderMapMounts.count += 1;
@@ -78,7 +78,7 @@ vi.mock('@/components/builder/BuilderMap', async () => {
         return () => { onMapRef?.(null); };
       // eslint-disable-next-line react-hooks/exhaustive-deps -- hand the test's map once per mount
       }, []);
-      return <div data-testid="builder-map" />;
+      return <div data-testid="builder-map" data-map-visit={mapVisit} />;
     },
   };
 });
@@ -1348,6 +1348,27 @@ describe('MapBuilderPage round 5: the map error boundary wraps BuilderMap alone'
     });
     expect(highlightPaintedOn(secondMap)).toBe(true);
     expect(selectedRows()).toHaveLength(1);
+  });
+
+  it('highlights the selected row again on the map a pause builds', async () => {
+    const page = (mode: 'visible' | 'hidden', visit: number) => (
+      <Activity mode={mode}><MapBuilderPage mapVisit={visit} /></Activity>
+    );
+    const view = render(page('visible', 0), { route: '/maps/map-1' });
+    openTableViaKebab('l-trails');
+    const firstMap = mockPageMap!;
+    fireEvent.click(screen.getByRole('region', { name: 'Trails' }).querySelectorAll('tr[data-index]')[1]);
+    await waitFor(() => expect(highlightPaintedOn(firstMap)).toBe(true));
+
+    view.rerender(page('hidden', 0));
+    const secondMap = makeFakeMap();
+    mockPageMap = secondMap;
+    view.rerender(page('visible', 1));
+
+    expect(screen.getByTestId('builder-map').dataset.mapVisit).toBe('1');
+    expect(selectedRows()).toHaveLength(1);
+    expect(highlightPaintedOn(secondMap)).toBe(true);
+    expect(secondMap.fitBounds).not.toHaveBeenCalled();
   });
 
   it('retry repaints a replacement map whose style.load fired before attach, without duplicate sources', async () => {

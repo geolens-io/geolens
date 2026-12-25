@@ -108,6 +108,8 @@ type FakeMap = {
   emit: (event: string, payload?: unknown) => void;
 };
 
+const mapMounts = vi.hoisted(() => ({ count: 0 }));
+
 const mapState = vi.hoisted(() => {
   const handlers = new Map<string, Set<(payload?: unknown) => void>>();
   // The viewport the small-DEM coverage guard measures against.
@@ -199,6 +201,7 @@ vi.mock('@vis.gl/react-maplibre', async () => {
       React.useEffect(() => {
         onLoad?.({ target: mapState.fakeMap });
       }, [onLoad]);
+      React.useEffect(() => { mapMounts.count += 1; }, []);
       return <div data-testid="mapgl">{children}</div>;
     },
     NavigationControl: () => null,
@@ -528,5 +531,17 @@ describe('BuilderMap style.load token gate', () => {
       'source-',
     );
     expect(mapState.fakeMap.setProjection).toHaveBeenCalledWith({ type: 'globe' });
+  });
+
+  it('builds a new map for a new visit, and only then', () => {
+    const page = (opacity: number, mapVisit: number) => (
+      <BuilderMap layers={[{ ...makeDemLayer(true), opacity }]} basemapStyle="openfreemap-positron" terrainConfig={null} mapVisit={mapVisit} />
+    );
+    const { rerender } = render(page(1, 0));
+    const first = mapMounts.count;
+    rerender(page(0.5, 0));
+    expect(mapMounts.count).toBe(first);
+    rerender(page(0.5, 1));
+    expect(mapMounts.count).toBe(first + 1);
   });
 });

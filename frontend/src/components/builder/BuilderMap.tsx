@@ -95,6 +95,8 @@ interface BuilderMapProps {
   terrainConfig?: MapTerrainConfig | null;
   basemapConfig?: MapBasemapConfig | null;
   onMapRef?: (map: MaplibreMap | null) => void;
+  /** A new number remounts MapGL, whose controls otherwise stay on the map a pause destroyed. */
+  mapVisit?: number;
   showBasemapLabels?: boolean;
 }
 
@@ -207,6 +209,7 @@ export const BuilderMap = memo(function BuilderMap({
   terrainConfig = null,
   basemapConfig = null,
   onMapRef,
+  mapVisit,
   showBasemapLabels = true,
 }: BuilderMapProps) {
   const { t } = useTranslation('builder');
@@ -1375,6 +1378,7 @@ export const BuilderMap = memo(function BuilderMap({
         </div>
       )}
       <MapGL
+        key={mapVisit}
         ref={attachMap}
         initialViewState={defaultView}
         mapStyle={mapStyle}

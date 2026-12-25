@@ -130,7 +130,7 @@ function focusLayersButton() {
   document.querySelector<HTMLElement>('[data-testid="rail-layers-btn"], [data-row-id]')?.focus();
 }
 
-export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+export function MapBuilderPage({ onDirtyChange, mapVisit }: { onDirtyChange?: (dirty: boolean) => void; mapVisit?: number }) {
   const { id } = useParams<{ id: string }>();
   // The intent is read once at mount, so useBuilderSave can defer the first
   // auto-capture until the layer-add effect has synced, whichever of the API
@@ -2228,6 +2228,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                   initialViewState={layers.initialViewState}
                   terrainConfig={basemapState.terrainConfig}
                   onMapRef={handleMapRef}
+                  mapVisit={mapVisit}
                   showBasemapLabels={basemapState.showBasemapLabels}
                   basemapConfig={basemapState.config}
                 />
