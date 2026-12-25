@@ -966,8 +966,9 @@ Shapefile exports hold UTF-8 text instead of Latin-1. Change a script that reads
 the `.dbf` as Latin-1. If your columns have names outside Latin-1, such as Greek
 or Chinese, export those datasets again: earlier files left the columns out
 without a message. An accented letter now takes two of the ten bytes in a column
-name, so a shortened name can lose one more letter: `Départemen` becomes
-`Départeme`. Update scripts and joins that use such a name.
+name, so names with accents can be cut that were whole before, or cut shorter:
+`propriété` becomes `propriét`, and `Départemen` becomes `Départeme`. Update
+scripts and joins that use such a name.
 
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
