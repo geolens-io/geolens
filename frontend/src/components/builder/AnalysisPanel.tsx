@@ -923,9 +923,12 @@ export function AnalysisPanel({
   useEffect(() => {
     const map = mapInstanceRef?.current;
     if (!drawSettling || !map) return;
+    const finished = drawRef.current;
     const timer = setTimeout(() => setDrawSettling(false), DRAW_SETTLE_MS);
     return () => {
       clearTimeout(timer);
+      // A new drawing has turned the zoom off for itself.
+      if (drawRef.current && drawRef.current !== finished) return;
       map.doubleClickZoom.enable();
     };
   }, [drawSettling, mapInstanceRef]);
@@ -940,6 +943,7 @@ export function AnalysisPanel({
   const startDrawing = useCallback(() => {
     const map = mapInstanceRef?.current;
     if (!map || drawRef.current) return;
+    setDrawSettling(false);
     // The preview is stale the moment drawing begins: the next line drops any
     // layer-sourced mask and cancelling leaves no mask, so a preview computed
     // against the old mask must not linger. The 'finish' handler still

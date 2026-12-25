@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@/test/test-utils';
@@ -168,6 +168,21 @@ describe('AnalysisPanel draw-mode pointer ownership (#726)', () => {
     act(() => vi.advanceTimersByTime(500));
     expect(useMapDrawStore.getState().drawActive).toBe(false);
     expect(zoom.onDoubleClick).toBe(true);
+  });
+
+  it('keeps the zoom off in an area started right after another', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await startDrawing(user);
+    vi.useFakeTimers();
+    act(() => finishRef.current?.('feature-1'));
+    fireEvent.click(screen.getByText('Clear'));
+    fireEvent.click(screen.getByText('Draw clip area', { selector: 'button' }));
+    expect(zoom.onDoubleClick).toBe(false);
+
+    act(() => vi.advanceTimersByTime(500));
+    expect(zoom.onDoubleClick).toBe(false);
+    expect(useMapDrawStore.getState().drawActive).toBe(true);
   });
 
   it('releases the pointer when drawing is cancelled', async () => {
