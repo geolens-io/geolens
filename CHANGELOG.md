@@ -847,6 +847,9 @@ restart and what to do when an upgrade fails partway.
   player that the page policy kept empty.
 - Deleting the only map on the last page of the Maps list goes back a page. It
   used to leave an empty page.
+- Each delete button on the Maps page names its map for screen readers. Cards no
+  longer leave an empty band above or below the picture, and a map with nothing
+  to list in its legend shows no legend panel.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

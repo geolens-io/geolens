@@ -524,3 +524,9 @@ describe('LayerLegend terrain consistency (Fix 1)', () => {
     expect(screen.getByText('⛰')).toBeInTheDocument();
   });
 });
+
+it('shows neither the panel nor its button when the map has nothing to list', () => {
+  render(<LayerLegend layers={[layer({ show_in_legend: false })]} visibleLayers={new Set()} onToggleVisibility={vi.fn()} isOpen onToggle={vi.fn()} />);
+  expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});

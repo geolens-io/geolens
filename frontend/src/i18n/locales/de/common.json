@@ -681,6 +681,7 @@
       "previewAlt": "Vorschau von {{name}}",
       "updated": "Aktualisiert {{date}}",
       "delete": "Karte löschen",
+      "deleteNamed": "{{name}} löschen",
       "dashboard": "Dashboard"
     }
   },

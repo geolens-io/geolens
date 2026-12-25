@@ -86,6 +86,7 @@ export function LayerLegend({
     return terrainSourceIsShownAsLayer(terrainConfig, visibleSourceLayers) ? null : entry;
   }, [terrainConfig, layers, sorted, visibleLayers]);
 
+  const hasEntries = sorted.length > 0 || terrainEntry !== null;
   const panelId = useId();
 
   // The room beside the docked table is measured on a sentinel that shares the
@@ -166,7 +167,8 @@ export function LayerLegend({
         data-testid="legend-room"
         className={`pointer-events-none invisible absolute ${edge} top-[calc(3.5rem+var(--basemap-notice-height,0px))] w-0 h-[max(0px,calc(100%-11rem-var(--basemap-notice-height,0px)-var(--viewer-data-panel-height,0px)))]`}
       />
-      {/* Toggle button — always visible */}
+      {/* Toggle button, on every map with something to list */}
+      {hasEntries && (
       <button
         ref={toggleRef}
         type="button"
@@ -180,11 +182,12 @@ export function LayerLegend({
       >
         {shown ? <X className="w-4 h-4" aria-hidden="true" /> : <Layers className="w-4 h-4" aria-hidden="true" />}
       </button>
+      )}
 
       {/* Legend panel — unmounted when closed (prevents a keyboard trap into
           invisible per-layer toggles; opacity-0 + pointer-events-none alone
           would not). */}
-      {shown && (
+      {hasEntries && shown && (
       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape dismisses the region from any control focused inside it
       <div
         ref={panelRef}

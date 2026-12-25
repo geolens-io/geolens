@@ -681,6 +681,7 @@
       "previewAlt": "Aperçu de {{name}}",
       "updated": "Mis à jour {{date}}",
       "delete": "Supprimer la carte",
+      "deleteNamed": "Supprimer {{name}}",
       "dashboard": "Tableau de bord"
     }
   },
