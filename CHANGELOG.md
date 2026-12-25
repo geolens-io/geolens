@@ -373,6 +373,14 @@ restart and what to do when an upgrade fails partway.
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. It lists the layers and exits 2, and the new
   `--layer` option picks one.
+- `geolens publish --no-wait` says the import is queued and prints the command
+  that follows it, `geolens status --job JOB_ID`, which is new. It used to say
+  "Published" and link to a page that doesn't exist. While there is no dataset,
+  `dataset_url` in its JSON output, and `url` in the JSON output of `geolens
+  analysis materialize`, are null.
+- When an import fails, `geolens publish` and `geolens analysis materialize` show
+  the job's own reason. After a publish the command says who can see the dataset,
+  in `visibility` in the JSON output.
 - When `geolens` can't connect through a proxy, the error names the proxy's host
   and port, without its user name or password.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated

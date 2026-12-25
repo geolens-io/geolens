@@ -1471,22 +1471,48 @@ def whoami(ctx: typer.Context) -> None:
 def status(
     ctx: typer.Context,
     dataset_id: Annotated[
-        str,
+        Optional[str],
         typer.Argument(help="Dataset UUID"),
-    ],
+    ] = None,
+    job: Annotated[
+        Optional[str],
+        typer.Option(
+            "--job",
+            help="Show an import job instead, by the job id that a command printed",
+        ),
+    ] = None,
 ) -> None:
-    """Show a dataset's catalog and source status."""
-    state: AppState = ctx.obj
-    try:
-        from uuid import UUID
+    """Show a dataset's catalog and source status, or how far a job is."""
+    from uuid import UUID
 
-        dataset_uuid = UUID(dataset_id)
+    state: AppState = ctx.obj
+    if (dataset_id is None) == (job is None):
+        raise typer.BadParameter("Pass a dataset id or --job, one of the two")
+    try:
+        dataset_uuid = UUID(dataset_id or job)
     except ValueError as exc:
         raise typer.BadParameter(
-            "Dataset id must be a UUID", param_hint="dataset_id"
+            f"{'Dataset' if dataset_id else 'Job'} id must be a UUID",
+            param_hint="dataset_id" if dataset_id else "--job",
         ) from exc
 
     sdk = state.sdk()
+    if job is not None:
+        payload = _refresh.job_status_payload(
+            _refresh.fetch_job_status(
+                sdk.client,
+                dataset_uuid,
+                instance=state.active_instance(),
+                credential_kind=sdk.credential_kind,
+                credential_provenance=sdk.credential_provenance,
+            ),
+            web_origin=_publish._web_origin(state.active_instance()),
+        )
+        if state.json_mode:
+            state.output.json(payload)
+        elif not state.quiet:
+            _refresh.render_job_status(state.output.console_stdout, payload)
+        return
     # Refresh-retry once on 401 so a scripted `status` check does not hard-fail
     # on an access token that expired since login.
     dataset = _refresh.fetch_dataset_status(
@@ -1623,22 +1649,20 @@ def publish(
     """Upload a vector or raster file and publish it as a dataset.
 
     Runs the 3-step ingest flow (upload → preview → commit) via the SDK.
-    On success, prints the dataset URL bound by ROADMAP SC#4. With
-    ``--wait`` (default), polls the job-status endpoint to resolve the
-    dataset_id; ``--no-wait`` returns immediately with a job-search URL.
+    By default the command waits for the import, then prints the dataset's
+    address and who can see it. With --no-wait it returns once the import is
+    queued and prints the geolens status command that follows it.
 
-    A file with more than one layer needs ``--layer``: without it nothing is
+    A file with more than one layer needs --layer: without it nothing is
     published and the command lists the layers and exits 2.
 
-    With ``--wait``, a job that fails, is cancelled, or does not
-    finish within the poll window exits non-zero and prints a failure line
-    instead of "Published:"; ``--json`` carries the terminal status. A job
-    that fanned out into one import per layer is a success (exit 0), not a
-    failure — ``--json`` status is ``"fanned_out"`` and no single dataset id
-    is printed.
+    An import that fails, is cancelled or doesn't finish in time exits non-zero
+    and prints why instead of "Published:". --json carries the job's status. An
+    import split into one job per layer exits 0 with the status "fanned_out" and
+    no dataset id.
 
-    Commit is NOT idempotent. On a duplicate commit (job
-    already processed), prints "already committed" and exits 1.
+    An upload can be committed once. A second commit prints "already committed"
+    and exits 1.
     """
     from rich.progress import Progress, SpinnerColumn, TextColumn
 
@@ -1813,14 +1837,13 @@ def publish(
                 publish_status = _publish.reported_status(effective_status, reason)
                 publish_stopped_because = reason
                 if reason == "terminal" and effective_status == "failed":
-                    publish_failure = (
-                        f"Publish job {job_id} failed. Its error is on the "
-                        f"job record: GET /jobs/{job_id}."
+                    publish_failure = _publish.job_failed_text(
+                        "Publish", job_id, outcome.error_message
                     )
                 elif reason == "terminal" and effective_status == "cancelled":
                     publish_failure = (
                         f"Publish job {job_id} was cancelled. "
-                        f"Check GET /jobs/{job_id}."
+                        f"Check it with: geolens status --job {job_id}"
                     )
                 elif reason == "terminal" and effective_status == "fanned_out":
                     # fanned_out is terminal and a success, not a timeout: the
@@ -1831,8 +1854,8 @@ def publish(
                     publish_message = (
                         f"Publish job {job_id} fanned out into one import "
                         f"per layer; each layer is importing as its own "
-                        f"dataset. Check GET /jobs/{job_id} or the datasets "
-                        f"list for progress."
+                        f"dataset. Check the datasets list for "
+                        f"progress."
                     )
                     # A note appended only to publish_message would be cosmetic:
                     # with extras_failures empty, Stage 5 would never run and
@@ -1854,7 +1877,7 @@ def publish(
                     publish_failure = (
                         f"Publish job {job_id} reached status "
                         f"{effective_status!r}, which will not produce a "
-                        f"dataset. Check GET /jobs/{job_id}."
+                        f"dataset. Check it with: geolens status --job {job_id}"
                     )
                 elif reason == "token_expired":
                     publish_exit_code = EXIT_AUTH
@@ -1873,20 +1896,20 @@ def publish(
                     publish_failure = (
                         f"Publish job {job_id} was accepted, but its status "
                         f"could not be read ({outcome.detail}). Check it before "
-                        f"retrying: GET /jobs/{job_id}."
+                        f"retrying: geolens status --job {job_id}"
                     )
                 elif reason == "network_error":
                     publish_exit_code = EXIT_NETWORK
                     publish_failure = (
                         f"Publish job {job_id} was accepted, but its status "
                         "could not be read. Check it before retrying: "
-                        f"GET /jobs/{job_id}."
+                        f"geolens status --job {job_id}"
                     )
                 else:  # "timeout"
                     publish_failure = (
                         f"Publish job {job_id} was still {effective_status} "
                         f"after {int(_publish._DEFAULT_POLL_TIMEOUT_SECONDS)}s "
-                        f"and has not finished. Check GET /jobs/{job_id}."
+                        f"and has not finished. Check it with: geolens status --job {job_id}"
                     )
             else:
                 wait_outcome_known = True
@@ -1914,7 +1937,10 @@ def publish(
     dataset_url = _publish.construct_dataset_url(
         instance,
         dataset_id=dataset_id,
-        job_id=str(job_id),
+    )
+
+    visibility = (
+        _publish.dataset_visibility(sdk.client, dataset_id) if dataset_id else None
     )
 
     commit_status = getattr(commit, "status", None)
@@ -1922,10 +1948,11 @@ def publish(
         "dataset_url": dataset_url,
         "job_id": str(job_id),
         "dataset_id": str(dataset_id) if dataset_id else None,
+        "visibility": visibility,
         "status": publish_status if wait_outcome_known else commit_status,
         "stopped_because": publish_stopped_because,
     }
-    if commit_unknown is not None:
+    if publish_failure:
         payload["error_message"] = publish_failure
     if tags or collection:
         payload["extras_failures"] = extras_failures
@@ -1943,8 +1970,12 @@ def publish(
             state.output.error(publish_failure)
         elif publish_message:
             state.output.success(publish_message)
+        elif dataset_url is None:
+            state.output.success(_publish.queued_text("Import", job_id))
         else:
             state.output.success(f"Published: {dataset_url}")
+            if visibility:
+                state.output.info(_publish.visibility_text(visibility))
         for failure in extras_failures:
             state.output.warn(f"Dataset created, but: {failure}")
     if publish_failure or extras_failures:
@@ -2853,9 +2884,8 @@ def analysis_materialize(
             materialize_status = _publish.reported_status(effective_status, reason)
             materialize_stopped_because = reason
             if reason == "terminal" and effective_status == "failed":
-                materialize_failure = (
-                    f"Analysis job {job_id} failed. Its error is on the job "
-                    f"record: GET /jobs/{job_id}."
+                materialize_failure = _publish.job_failed_text(
+                    "Analysis", job_id, outcome.error_message
                 )
             elif reason == "terminal" and effective_status == "cancelled":
                 # Reachable because resolve_dataset_id treats cancelled as
@@ -2863,7 +2893,7 @@ def analysis_materialize(
                 # which implies it might finish.
                 materialize_failure = (
                     f"Analysis job {job_id} was cancelled. "
-                    f"Check GET /jobs/{job_id}."
+                    f"Check it with: geolens status --job {job_id}"
                 )
             elif reason == "terminal" and effective_status == "fanned_out":
                 # A fanned-out job is a success whose children each carry their
@@ -2871,14 +2901,14 @@ def analysis_materialize(
                 # out today, so this is defensive.
                 materialize_message = (
                     f"Analysis job {job_id} fanned out into one import per "
-                    f"layer; check GET /jobs/{job_id} or the datasets list "
+                    f"layer; check `geolens status --job {job_id}` or the datasets list "
                     f"for the resulting datasets."
                 )
             elif reason == "terminal":
                 materialize_failure = (
                     f"Analysis job {job_id} reached status "
                     f"{effective_status!r}, which will not produce a "
-                    f"dataset. Check GET /jobs/{job_id}."
+                    f"dataset. Check it with: geolens status --job {job_id}"
                 )
             elif reason == "token_expired":
                 materialize_exit_code = EXIT_AUTH
@@ -2896,13 +2926,13 @@ def analysis_materialize(
                 materialize_failure = (
                     f"Analysis job {job_id} was accepted, but its status could "
                     f"not be read ({outcome.detail}). Check it before retrying: "
-                    f"GET /jobs/{job_id}."
+                    f"geolens status --job {job_id}"
                 )
             elif reason == "network_error":
                 materialize_exit_code = EXIT_NETWORK
                 materialize_failure = (
                     f"Analysis job {job_id} was accepted, but its status could "
-                    f"not be read. Check it before retrying: GET /jobs/{job_id}."
+                    f"not be read. Check it before retrying: geolens status --job {job_id}"
                 )
             else:
                 # Only reachable with an explicit --timeout: the default
@@ -2911,14 +2941,12 @@ def analysis_materialize(
                 materialize_failure = (
                     f"Analysis job {job_id} was still {effective_status} "
                     f"after {int(timeout or 0)}s and has not finished. "
-                    f"Check GET /jobs/{job_id}."
+                    f"Check it with: geolens status --job {job_id}"
                 )
 
     if resolved is not None:
         materialize_status = late_status or outcome.status
-    url = _publish.construct_dataset_url(
-        instance, dataset_id=resolved, job_id=job_id
-    )
+    url = _publish.construct_dataset_url(instance, dataset_id=resolved)
     payload = {
         "job_id": job_id,
         "dataset_id": resolved,
@@ -2935,6 +2963,8 @@ def analysis_materialize(
             state.output.error(materialize_failure)
         elif materialize_message:
             state.output.success(materialize_message)
+        elif url is None:
+            state.output.success(_publish.queued_text("Analysis", job_id))
         else:
             state.output.success(url)
     if materialize_failure:

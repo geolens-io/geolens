@@ -1281,7 +1281,7 @@ class TestAnalysisMaterializeCli:
         )
         assert result.exit_code == 1, result.output
         assert "failed" in result.output
-        assert "job record" in result.output
+        assert "geolens status --job" in result.output
         assert "still running" not in result.output
         assert "has not finished" not in result.output
 
