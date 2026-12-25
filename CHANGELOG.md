@@ -841,6 +841,13 @@ restart and what to do when an upgrade fails partway.
   address and a public draft's vector tile address had no key, and a public
   raster's XYZ address had one that failed as pasted. The point cloud and 3D
   Tiles client examples of a public draft now include the key too.
+- An uploaded raster no longer draws almost black when its values fill a small
+  part of its data type, such as a 16-bit satellite scene or an 8-bit class
+  raster. Without a stretch of its own, or with Min/Max, it is now drawn over
+  its data range on dataset pages, in maps and through its tile address. Saved
+  maps that use Percentile or Std Deviation, 8-bit color imagery, rasters with a
+  color table and terrain look the same as before. A browser can show its cached
+  tiles for up to an hour after the upgrade.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground

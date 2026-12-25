@@ -25,6 +25,7 @@ Security: invalid pmin/pmax/sigma rejected before Titiler called.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 from unittest.mock import MagicMock
@@ -45,7 +46,7 @@ def _make_auth_response(
     open_path: str = "/app/staging/rasters/test.tif",
     render_params: str = "bidx=1&rescale=0,65535",
     band_count: int = 1,
-    data_range_default: bool = False,
+    data_range_dtype: str | None = None,
     cache_status: str = "public",
     palette: bool = False,
 ) -> httpx.Response:
@@ -57,7 +58,11 @@ def _make_auth_response(
             "X-GeoLens-Cache-Status": cache_status,
             "X-GeoLens-Render-Params": render_params,
             "X-GeoLens-Band-Count": str(band_count),
-            **({"X-GeoLens-Data-Range-Default": "1"} if data_range_default else {}),
+            **(
+                {"X-GeoLens-Data-Range-Default": data_range_dtype}
+                if data_range_dtype
+                else {}
+            ),
             **({"X-GeoLens-Palette": "1"} if palette else {}),
         },
         content=b"",
@@ -136,7 +141,7 @@ class TestRasterColormapProxy:
         """Replace raster_auth_check so tests don't touch the DB."""
         self._auth_render_params = "bidx=1&rescale=0,65535"
         self._auth_open_path = "/app/staging/rasters/test.tif"
-        self._auth_data_range_default = False
+        self._auth_data_range_dtype: str | None = None
         self._auth_band_count = 1  # default single-band; override in multi-band tests
         self._auth_cache_status = "public"
         self._auth_palette = False
@@ -146,7 +151,7 @@ class TestRasterColormapProxy:
                 self._auth_open_path,
                 self._auth_render_params,
                 self._auth_band_count,
-                self._auth_data_range_default,
+                self._auth_data_range_dtype,
                 self._auth_cache_status,
                 self._auth_palette,
             )
@@ -309,7 +314,7 @@ class TestRasterColormapProxy:
     ):
         """Class ids keep their values and the band selection stays."""
         self._auth_palette = True
-        self._auth_data_range_default = True
+        self._auth_data_range_dtype = "float32"
         self._auth_render_params = "bidx=1&rescale=0,65535"
         params = {"colormap_name": "gray"} if stretch == "gray" else {}
         if stretch in ("percentile", "stddev"):
@@ -388,7 +393,7 @@ class TestRasterColormapProxy:
 
     async def test_float_default_stretch_uses_the_data_range(self, client):
         self._auth_render_params = "rescale=0,1.0"
-        self._auth_data_range_default = True
+        self._auth_data_range_dtype = "float32"
         for params in ({}, {"stretch": "minmax"}):
             resp = await client.get(_TILE_PATH, params=params)
             assert resp.status_code in (200, 204)
@@ -402,12 +407,55 @@ class TestRasterColormapProxy:
         self, client
     ):
         self._auth_render_params = "rescale=0,1.0"
-        self._auth_data_range_default = True
+        self._auth_data_range_dtype = "float32"
         self._stats_status = 500
         resp = await client.get(_TILE_PATH)
         assert resp.status_code in (200, 204)
         assert "rescale=0,1.0" in self._tile_titiler_calls[0]
         assert "no-store" in resp.headers["cache-control"]
+
+    @staticmethod
+    def _band(lo, hi, p2, p98) -> dict:
+        return {"min": lo, "max": hi, "percentile_2": p2, "percentile_98": p98}
+
+    async def _default_ranges(self, client, dtype, *bands) -> list[str]:
+        self._auth_data_range_dtype = dtype
+        self._auth_band_count = len(bands)
+        self._stats_payload = {f"b{i}": b for i, b in enumerate(bands, start=1)}
+        resp = await client.get(_TILE_PATH)
+        assert resp.status_code == 200
+        assert "no-store" not in resp.headers["cache-control"]
+        return re.findall(r"rescale=([^&]+)", self._tile_titiler_calls[-1])
+
+    async def test_uint16_imagery_is_drawn_over_each_bands_data_range(self, client):
+        ranges = await self._default_ranges(
+            client,
+            "uint16",
+            self._band(0, 5300, 200, 4100),
+            self._band(12, 4000, 300, 3000),
+            self._band(5, 3000, 100, 2500),
+            self._band(0, 65535, 0, 65535),
+        )
+        assert ranges == ["0,5300", "12,4000", "5,3000"]
+
+    async def test_a_hot_pixel_in_one_band_clips_every_drawn_band(self, client):
+        ranges = await self._default_ranges(
+            client,
+            "uint16",
+            self._band(0, 65535, 200, 4100),
+            self._band(12, 4000, 300, 3000),
+            self._band(7, 90, 8, 8),
+        )
+        assert ranges == ["200,4100", "300,3000", "7,90"]
+
+    @pytest.mark.parametrize("dtype", ["uint8", "float32"])
+    async def test_other_types_keep_their_full_data_range(self, client, dtype):
+        band = self._band(1, 200, 1, 3)
+        assert await self._default_ranges(client, dtype, band) == ["1,200"]
+
+    async def test_a_single_value_raster_keeps_the_dtype_rescale(self, client):
+        band = self._band(7, 7, 7, 7)
+        assert await self._default_ranges(client, "uint16", band) == ["0,65535"]
 
     async def test_unflagged_raster_default_stretch_makes_no_statistics_call(
         self, client
@@ -419,7 +467,7 @@ class TestRasterColormapProxy:
 
     async def test_float_custom_percentile_scans_once(self, client):
         self._auth_render_params = "rescale=0,1.0"
-        self._auth_data_range_default = True
+        self._auth_data_range_dtype = "float32"
         resp = await client.get(
             _TILE_PATH, params={"stretch": "percentile", "pmin": 5, "pmax": 95}
         )
@@ -556,7 +604,7 @@ class TestRasterColormapProxy:
         self, client
     ):
         self._auth_band_count = 3
-        self._auth_data_range_default = True
+        self._auth_data_range_dtype = "float32"
         self._auth_render_params = (
             "bidx=1&bidx=2&bidx=3&rescale=0,1.0&rescale=0,1.0&rescale=0,1.0"
         )
