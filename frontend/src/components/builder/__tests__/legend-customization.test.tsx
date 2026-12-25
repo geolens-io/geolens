@@ -235,7 +235,8 @@ describe('classes in both legends', () => {
     const noBreaks = { ...SAVED_LAYERS.graduatedColor, style_config: { ...SAVED_LAYERS.graduatedColor.style_config, breaks: undefined } };
     const container = legends.builder(noBreaks);
 
-    expect(container.querySelectorAll('div[aria-hidden="true"]')).toHaveLength(3);
+    expect(container.querySelectorAll('div[aria-hidden="true"]')).toHaveLength(4);
+    expect(screen.getByText('viewer.legend.noValue')).toBeInTheDocument();
   });
 
   it('builder legend shows the icon row for a style that names a column but draws no classes', () => {

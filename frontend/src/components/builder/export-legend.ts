@@ -34,9 +34,11 @@ export function exportClassRows(classes: LegendClasses[], t: Translator): Export
       const size = item.size ?? 0;
       return {
         kind: 'class',
-        text: target !== 'color' && stops
-          ? formatBreakValue(stops[i])
-          : item.label ?? (item.other ? t('common:viewer.legend.other') : breakLabel(i, breaks)),
+        text: item.missing
+          ? t('common:viewer.legend.noValue')
+          : target !== 'color' && stops
+            ? formatBreakValue(stops[i])
+            : item.label ?? (item.other ? t('common:viewer.legend.other') : breakLabel(i, breaks)),
         target,
         color: item.color || MAP_COLORS.icon.fallback,
         size: target === 'width' ? Math.min(size, MAX_LINE_WIDTH) : size > 0 ? Math.max(1, size * scale) : 0,

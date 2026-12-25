@@ -73,6 +73,8 @@ const sized = (color: string, sizes: number[]) => sizes.map((size) => ({ color, 
 const colored = (colors: string[]) => colors.map((color) => ({ color }));
 /** The class of every value a `match` doesn't list. */
 const other = (color: string) => ({ color, other: true });
+/** The class of features without a value, in the colour the style builders' null guard gives them. */
+const NO_VALUE = { color: '#cccccc', missing: true };
 const categories = (title: string, items: LegendClasses['items']): LegendClasses =>
   ({ mode: 'categorical', target: 'color', title, items, breaks: [] });
 
@@ -92,7 +94,7 @@ const ZONING_CLASSES: LegendClasses = {
 /** The fixtures whose paint draws a classification; every other fixture has none. */
 const fixtureClasses: Partial<Record<keyof typeof SAVED_LAYERS, LegendClasses[]>> = {
   categorical: [ZONING_CLASSES],
-  graduatedColor: [graduated('color', 'pop', colored(['#fee8c8', '#fdbb84', '#e34a33']), [1000, 5000])],
+  graduatedColor: [graduated('color', 'pop', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 5000])],
   graduatedRadius: [graduated('radius', 'Magnitude', sized('#dc2626', [4, 8, 14]), [5, 6])],
   graduatedWidth: [graduated('width', 'flow', sized('#0284c7', [1, 3, 6]), [10, 100])],
 };
@@ -521,7 +523,7 @@ const classRows: ClassRow[] = [
   [
     'graduated colours without stored breaks',
     { ...SAVED_LAYERS.graduatedColor, style_config: { ...SAVED_LAYERS.graduatedColor.style_config, breaks: undefined } },
-    [graduated('color', 'pop', colored(['#fee8c8', '#fdbb84', '#e34a33']), [1000, 5000])],
+    [graduated('color', 'pop', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 5000])],
   ],
   [
     'a colour step with no stored classification',
@@ -693,7 +695,7 @@ const classRows: ClassRow[] = [
     }),
     [
       graduated('radius', 'mag', sized('#fee8c8', [4, 8, 14]), [6, 7]),
-      graduated('color', 'depth km', colored(['#fee8c8', '#fdbb84', '#e34a33']), [50, 200]),
+      graduated('color', 'depth km', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [50, 200]),
     ],
   ],
   [
@@ -752,12 +754,12 @@ const classRows: ClassRow[] = [
   [
     'graduated colours other than the stored ones',
     graduatedPop(['case', ['==', ['get', 'pop'], null], '#cccccc', ['step', ['get', 'pop'], '#000000', 1000, '#fdbb84', 5000, '#e34a33']]),
-    [graduated('color', 'pop', colored(['#000000', '#fdbb84', '#e34a33']), [1000, 5000])],
+    [graduated('color', 'pop', [...colored(['#000000', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 5000])],
   ],
   [
     'graduated breaks other than the stored ones',
     graduatedPop(['case', ['==', ['get', 'pop'], null], '#cccccc', ['step', ['get', 'pop'], '#fee8c8', 1000, '#fdbb84', 6000, '#e34a33']]),
-    [graduated('color', 'pop', colored(['#fee8c8', '#fdbb84', '#e34a33']), [1000, 6000])],
+    [graduated('color', 'pop', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 6000])],
   ],
   [
     'a graduated config over a match',
@@ -767,7 +769,7 @@ const classRows: ClassRow[] = [
   [
     'a graduated config with neither colours nor sizes',
     { ...SAVED_LAYERS.graduatedColor, style_config: { mode: 'graduated', column: 'pop', breaks: [1000] } },
-    [graduated('color', 'pop', colored(['#fee8c8', '#fdbb84', '#e34a33']), [1000, 5000])],
+    [graduated('color', 'pop', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 5000])],
   ],
   [
     'a mixed layer whose points and lines draw other colours than its fills',
@@ -806,7 +808,7 @@ const classRows: ClassRow[] = [
   [
     'a fill pattern of null, which leaves the classed fill colour drawing',
     { ...SAVED_LAYERS.graduatedColor, paint: { ...SAVED_LAYERS.graduatedColor.paint, 'fill-pattern': null } },
-    [graduated('color', 'pop', colored(['#fee8c8', '#fdbb84', '#e34a33']), [1000, 5000])],
+    [graduated('color', 'pop', [...colored(['#fee8c8', '#fdbb84', '#e34a33']), NO_VALUE], [1000, 5000])],
   ],
   [
     'a line pattern that draws over a classed line colour',
@@ -917,6 +919,39 @@ it('lists a 3D layer at the opacity its 3D shapes draw with, not the flat fill\'
     style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.6 } } as never,
   });
   expect(legendFacts(layer)?.swatch).toMatchObject({ fillOpacity: 0.6, opacity: 0.5 });
+});
+
+describe('legendFacts for features without a value', () => {
+  const NULL_COLOR = '#010203';
+  const layer = (overrides: Partial<MapLayerResponse> = {}, nullColor = NULL_COLOR) => savedLayer({
+    dataset_geometry_type: 'POINT',
+    dataset_column_info: [{ name: 'pop', type: 'integer' }],
+    paint: { 'circle-color': buildGraduatedExpression('pop', [10], ['#fee8c8', '#e34a33'], nullColor) },
+    ...overrides,
+  });
+  const lastItem = (drawn: MapLayerResponse) => legendFacts(drawn)?.classes?.[0].items.at(-1);
+  const hidden = { color: '#e34a33' };
+
+  it.each<[string, MapLayerResponse, object]>([
+    ['the null colour', layer(), { color: NULL_COLOR, missing: true }],
+    ['no entry when that colour draws nothing', layer({}, 'rgba(0,0,0,0)'), hidden],
+    ['no entry under a filter that needs a value', layer({ filter: ['all', buildNullSafeNumericComparison('pop', '>', 5)] as never }), hidden],
+    ['no entry under a filter that rules out null', layer({ filter: ['!=', ['get', 'pop'], null] as never }), hidden],
+    ['an entry when only one branch of the filter needs a value',
+      layer({ filter: ['any', buildNullSafeNumericComparison('pop', '>', 5), ['==', ['get', 'kind'], 'x']] as never }), { color: NULL_COLOR, missing: true }],
+    ['an entry when the filter is on another column', layer({ filter: ['==', ['get', 'kind'], 'x'] as never }), { color: NULL_COLOR, missing: true }],
+  ])('lists %s', (_name, drawn, expected) => {
+    expect(lastItem(drawn)).toEqual(expected);
+  });
+
+  it('gives the entry the size those features draw at, and none when they draw at no size', () => {
+    const sizedToo = (nullSize: number) => layer({ paint: {
+      'circle-color': buildGraduatedExpression('pop', [10], ['#fee8c8', '#e34a33']),
+      'circle-radius': ['case', ['==', ['get', 'pop'], null], nullSize, ['step', ['get', 'pop'], 4, 10, 8]],
+    } });
+    expect(lastItem(sizedToo(3))).toEqual({ ...NO_VALUE, size: 3 });
+    expect(lastItem(sizedToo(0))).toEqual({ color: '#e34a33', size: 8 });
+  });
 });
 
 describe('legendFacts for icons', () => {

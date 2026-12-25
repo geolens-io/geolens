@@ -96,6 +96,12 @@ describe('discrete bands for categorical styles (ux #840)', () => {
     expect(container.querySelectorAll('stop')).toHaveLength(8);
   });
 
+  it('leaves the colour of features without a value out of the bands', () => {
+    const { container } = render(<LayerTypeIcon layer={SAVED_LAYERS.graduatedColor} iconId="grad" />);
+    expect(container.innerHTML).toContain('#e34a33');
+    expect(container.innerHTML).not.toContain('#cccccc');
+  });
+
   it('draws no class colours for a symbol layer with a leftover classification', () => {
     const { container } = render(<LayerTypeIcon layer={SAVED_LAYERS.symbolWithLeftoverClassification} iconId="symbols" />);
     expect(container.querySelectorAll('stop')).toHaveLength(0);

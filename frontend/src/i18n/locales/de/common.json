@@ -530,6 +530,7 @@
       "weightedBy": "Gewichtet nach: {{column}}",
       "weightedByScaled": "Gewichtet nach: {{column}} (skaliert)",
       "other": "Sonstige",
+      "noValue": "Kein Wert",
       "sampled": "Bei dieser Zoomstufe wird nur eine Stichprobe angezeigt. Zoomen Sie hinein, um alle Objekte zu sehen.",
       "cluster": {
         "server": "Beim Herauszoomen zu Clustern zusammengefasst",
