@@ -6,7 +6,7 @@ import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
 import { SpriteIcon } from './SpriteIcon';
 import { lineStrokeParts } from './line-dash';
 import { rampGradient } from './legend-facts';
-import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
+import type { LegendClasses, LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
 
 // Swatch colours are data, so forced colors must not repaint them; the edge keeps
 // a swatch visible against the system background. In dark mode a faint edge keeps
@@ -350,6 +350,16 @@ export const LegendClassesList = memo(function LegendClassesList({ classes, geom
   );
 });
 
+/** The classes a cluster's circles are coloured by, under a title that says they count points. */
+export function ClusterStepsLegend({ steps }: { steps: NonNullable<NonNullable<LegendFacts['cluster']>['steps']> }) {
+  const { t } = useTranslation('common');
+  return (
+    <div className="space-y-1">
+      <div className="text-mini font-medium text-muted-foreground">{t('viewer.legend.cluster.pointsPerCluster')}</div>
+      <LegendClassesList classes={[steps.classes]} geometryType="POINT" style={steps.swatch} />
+    </div>
+  );
+}
 
 interface HeatmapLegendProps {
   name: string;

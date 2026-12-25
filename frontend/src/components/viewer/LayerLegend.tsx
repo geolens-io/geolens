@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import type { MapTerrainConfig, SharedLayerResponse } from '@/types/api';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
+import { ClusterStepsLegend, HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
 import { legendBackingStyle } from '@/lib/legend-utils';
 import { ChevronDown, Eye, EyeOff, Layers, Table2, X } from 'lucide-react';
 import { createViewerLayerEntries, isTerrainBackingLiveVisible } from '@/components/viewer/layer-identity';
@@ -314,9 +314,8 @@ export function LayerLegend({
                   ) : null
                 )}
                 {isVisible && facts?.cluster?.steps && (
-                  <div className="mt-1.5 ms-6 space-y-1 text-xs">
-                    <div className="text-mini font-medium text-muted-foreground">{t('viewer.legend.cluster.pointsPerCluster')}</div>
-                    <LegendClassesList classes={[facts.cluster.steps.classes]} geometryType="POINT" style={facts.cluster.steps.swatch} />
+                  <div className="mt-1.5 ms-6 text-xs">
+                    <ClusterStepsLegend steps={facts.cluster.steps} />
                   </div>
                 )}
               </li>
