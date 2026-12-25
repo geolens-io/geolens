@@ -387,6 +387,7 @@ restart and what to do when an upgrade fails partway.
   instead of a Python traceback. Proxy URLs, credentials, paths and exception
   text stay out of the output, the saved login is left unchanged, and
   `geolens logout` still clears it locally. (thanks @chrishimm, #4663)
+  The retry that follows a token refresh reports it the same way.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
   (thanks @swastiktawate, #4604)

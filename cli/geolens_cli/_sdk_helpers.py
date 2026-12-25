@@ -674,9 +674,13 @@ def call_sdk_with_reauth(
         if credential_provenance == "stored-bearer":
             new_access = _auth.try_refresh(instance)
             if new_access:
-                retry_sdk = make_client(
-                    instance, bearer_token=new_access, provenance="stored-bearer"
-                )
+                try:
+                    retry_sdk = make_client(
+                        instance, bearer_token=new_access, provenance="stored-bearer"
+                    )
+                except ClientConfigurationError as exc:
+                    _report_error(str(exc))
+                    raise typer.Exit(EXIT_USAGE) from None
                 kwargs[client_kwarg] = retry_sdk.client
                 if on_reauthenticated is not None:
                     on_reauthenticated(retry_sdk.client)
