@@ -682,24 +682,35 @@ restart and what to do when an upgrade fails partway.
 - The Permissions tab offers managing users and settings to administrators
   only, as the server does, so a save is no longer lost to a right that can't be
   given. The import page, the Create menu, collections and the dataset page now
-  follow the rights an administrator set for a role instead of its name.
+  follow the rights an administrator set for a role instead of its name. A role
+  that may create layers but not upload keeps the STAC and database sources.
 - Admin > Jobs finds the jobs whose original waits on an archive hold: a status
-  filter lists them, and the list marks them "Complete, archive on hold".
+  filter lists them, the list marks them "Complete, archive on hold", and the
+  open row names the place where the job records the upload.
 - When the server refuses a change on the General, Authentication, Storage or
   Network settings, or a sign-in provider, the form names and marks the field.
-- Every form that takes a new password states the whole rule, and a refusal says
-  what is missing. The browser no longer names 8 characters as the minimum.
+- Every form that takes a new password says what makes a strong one, and a
+  refusal says what is missing. The browser no longer names 8 characters as the
+  minimum.
 - A new map opens at the default view set in Settings > Map. The builder no
   longer offers a basemap an administrator switched off, except on a map that
-  already uses it, and shows a custom basemap by its name.
+  already uses it, where it is marked as switched off. A custom basemap appears
+  by its name.
 - Admin > Config Operations says that the exported file contains the API keys of
   custom basemaps.
 - The admin overview reports whether a background worker runs, and no longer
   says "All Systems Operational" while imports wait for one.
 - Small repairs on the admin pages: creating a user says whether the username or
   the email is in use, approving a sign-up preselects the role set for new
-  sign-ups, an empty job list says whether filters caused it, and Settings > Map
-  states the limits of the default view.
+  sign-ups, an empty job list says whether filters caused it, Settings > Map
+  states the limits of the default view, embeddings can't be started without
+  their API key, and deleting an empty group no longer speaks of its members.
+- In Admin settings, a reset that loosens a rule, deletes something or breaks
+  addresses in use asks first and names the present value and the default.
+- Published Maps also lists a map that only an embed token opens.
+- Sign-in says when an account waits for its email address to be confirmed, or
+  when you declined at the sign-in provider. A refused configuration import
+  names the setting or provider.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a
