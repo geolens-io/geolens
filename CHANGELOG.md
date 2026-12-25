@@ -29,8 +29,8 @@ and releases use semantic versioning.
   restricted access needs `EXECUTE` on them for it. See
   [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
   FlatGeobuf and GeoJSON exports of some datasets imported before 1.23 no
-  longer carry GDAL's stored layer metadata. Multi-tenant servers and workspace
-  exports keep the roles they had.
+  longer carry GDAL's stored layer metadata. Exports in `multi_tenant` mode, and
+  workspace exports, keep the roles they had.
 
 ## [1.38.0] - 2026-12-26
 

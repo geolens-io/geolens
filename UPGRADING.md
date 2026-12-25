@@ -1065,6 +1065,8 @@ unmarked role that has a mapping makes `scripts/restore.sh` fail.
 
 3. Run `docker compose exec -T db /usr/local/bin/configure-runtime-db-role`, or
    [reconcile an external database](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+   Releases before 1.11 don't have this command, so there do these steps after
+   the upgrade.
 
 Then create a mapping for each server, the dropped ones included. `postgres_fdw`
 requires a password here, because `geolens_reader` isn't a superuser:
