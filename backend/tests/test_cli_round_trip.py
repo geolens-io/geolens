@@ -355,7 +355,8 @@ class TestPublishRoundTrip:
         assert deferrer.job.task_name == ingest_file.name
         job_id = defer.await_args.kwargs["job_id"]
         assert (
-            f"Published: {base_url}/datasets?job_id={job_id}"
+            f"Import queued as job {job_id}. "
+            f"Check it with: geolens status --job {job_id}"
             in result.output.splitlines()
         )
 
