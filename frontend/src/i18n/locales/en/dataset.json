@@ -12,6 +12,8 @@
     "errorTitle": "Dataset not found",
     "errorMessage": "The requested dataset could not be loaded.",
     "notFoundMessage": "It may have been deleted, or you may not have access to it.",
+    "notFoundAnonymous": "It may have been deleted, or you may need to sign in to see it.",
+    "signIn": "Sign in",
     "backToSearch": "Back to search",
     "mapPreview": "Map Preview",
     "export": "Export",

@@ -183,9 +183,17 @@ export function LoginPage() {
   }, [navigate]);
 
   const from = (location.state as { from?: string } | null)?.from;
+  useEffect(() => {
+    // An SSO sign-in leaves the app and returns to a new page load, which reads
+    // the destination from here.
+    if (!token && from) writeSessionStorage('geolens-login-redirect', from);
+  }, [token, from]);
   if (token) {
     return <Navigate to={postSignInPath(from)} replace />;
   }
+
+  // Pressing Sign in on the home page isn't being stopped on the way somewhere.
+  const askedToContinue = !!from && from !== '/';
 
   // In SSO-only mode, treat absent password_login_enabled (older
   // servers) and a config fetch error (fail-open) as "password login allowed".
@@ -284,9 +292,9 @@ export function LoginPage() {
             <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
               {t('signIn')}
             </h1>
-            {(from || (!configLoading && showPasswordForm)) && (
+            {(askedToContinue || (!configLoading && showPasswordForm)) && (
               <p className="mt-1 text-sm text-muted-foreground">
-                {from ? t('common:errors.authenticationRequired') : t('signInHint')}
+                {askedToContinue ? t('common:errors.authenticationRequired') : t('signInHint')}
               </p>
             )}
           </div>

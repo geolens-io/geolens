@@ -12,6 +12,8 @@
     "errorTitle": "Datensatz nicht gefunden",
     "errorMessage": "Der angeforderte Datensatz konnte nicht geladen werden.",
     "notFoundMessage": "Möglicherweise wurde er gelöscht oder Sie haben keinen Zugriff darauf.",
+    "notFoundAnonymous": "Möglicherweise wurde er gelöscht, oder Sie müssen sich anmelden, um ihn zu sehen.",
+    "signIn": "Anmelden",
     "backToSearch": "Zurück zur Suche",
     "mapPreview": "Kartenvorschau",
     "export": "Exportieren",

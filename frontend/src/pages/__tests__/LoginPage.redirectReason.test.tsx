@@ -25,6 +25,18 @@ describe('LoginPage redirect reason', () => {
     expect(screen.getByText('Sign in to continue.')).toBeInTheDocument();
   });
 
+  it('gives no reason to a visitor who pressed Sign in on the home page', () => {
+    renderLogin({ from: '/' });
+
+    expect(screen.queryByText('Sign in to continue.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the destination for an SSO sign-in, which reloads the app', () => {
+    renderLogin({ from: '/datasets/abc#data' });
+
+    expect(sessionStorage.getItem('geolens-login-redirect')).toBe('/datasets/abc#data');
+  });
+
   it('gives no reason on a direct visit', () => {
     renderLogin(null);
 

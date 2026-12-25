@@ -382,6 +382,9 @@ restart and what to do when an upgrade fails partway.
   Edit User dialog and a dataset's write keys now mark it as stopped and say why.
   The three API key lists return `stopped_reason`, and `is_active` still means
   only that the key wasn't revoked.
+- A signed-out visitor who opens a link to a dataset they can't see gets a Sign
+  in button. That button and the header's Sign In return to the same page
+  afterwards, also with single sign-on.
 - Revoking several embed tokens at once from the admin page no longer answers 500
   when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
