@@ -209,13 +209,13 @@ function StoryDetailsForm({
           if (visibility === 'private' && result.visibility === 'restricted' && !groups.dirty) {
             const read = await readGroups().catch(() => null);
             if (!same()) return;
-            const stillShared = read?.filter((g) => !currentGroups.some((c) => c.id === g.id)) ?? [];
-            if (stillShared.length > 0) {
-              setFailure({ saved: null, stillShared });
+            if (!read) {
+              setFailure({ saved: null, reason: t('details.stillSharedUnknown') });
               return;
             }
-            if (!read && currentGroups.length === 0) {
-              setFailure({ saved: null, reason: t('details.stillSharedUnknown') });
+            const stillShared = read.filter((g) => !currentGroups.some((c) => c.id === g.id));
+            if (stillShared.length > 0) {
+              setFailure({ saved: null, stillShared });
               return;
             }
           }
@@ -276,6 +276,8 @@ function StoryDetailsForm({
         <Label htmlFor={visibilityId}>{t('details.visibilityLabel')}</Label>
         <Select
           value={visibility}
+          // Picking Private takes the groups off, so they have to be here first.
+          disabled={!groupsRead}
           onValueChange={(value) => {
             setVisibility(value);
             setFailure(null);

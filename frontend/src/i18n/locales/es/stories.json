@@ -63,8 +63,8 @@
     "saveFailed": "No se pudieron guardar los detalles",
     "onlyGroupsSaved": "Los grupos se han guardado. Los demás cambios aún no.",
     "onlyDetailsSaved": "Los demás cambios se han guardado. El cambio de grupos aún no.",
-    "stillShared": "Guardado, pero la historia no es privada: estos grupos aún pueden leerla porque se añadieron entretanto en otro lugar: {{groups}}. Para quitarles el acceso, elimínelos arriba y guarde de nuevo.",
-    "stillSharedUnknown": "Guardado, pero la historia no es privada: un grupo añadido entretanto en otro lugar aún puede leerla. Recargue la página para ver cuál.",
+    "stillShared": "Guardado, pero la historia no es privada: estos grupos aún pueden leerla porque se añadieron entretanto en otro lugar: {{groups}}. Para quitarles el acceso, elimínalos arriba y guarda de nuevo.",
+    "stillSharedUnknown": "Guardado, pero la historia sigue compartida con al menos un grupo y no se pudo comprobar la lista de grupos. Recarga la página para ver qué grupos pueden leerla.",
     "cover": {
       "heading": "Imagen de portada",
       "hint": "Se muestra en la tarjeta de la historia y sobre su primer capítulo. Cambia al guardar estos detalles.",

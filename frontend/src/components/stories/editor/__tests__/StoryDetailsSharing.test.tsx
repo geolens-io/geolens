@@ -111,7 +111,9 @@ async function addGroup(user: User, name: string) {
 const removeGroup = (user: User, name: string) => user.click(screen.getByRole('button', { name: `Remove ${name}` }));
 const saveDetails = (user: User) => user.click(screen.getByRole('button', { name: 'Save details' }));
 async function pickVisibility(user: User, name: string) {
-  await user.click(screen.getByRole('combobox', { name: 'Who can read it' }));
+  const field = screen.getByRole('combobox', { name: 'Who can read it' });
+  await waitFor(() => expect(field).toBeEnabled());
+  await user.click(field);
   await user.click(await screen.findByRole('option', { name }));
 }
 
@@ -353,15 +355,34 @@ describe('sharing in the story details dialog', () => {
     expect(server.visibility).toBe('private');
   });
 
-  it("says a group still reads the story when it can't read which", async () => {
-    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
+  it.each([
+    ['shows no group', []],
+    ['shows a group', [SURVEYORS]],
+  ])("says the group list couldn't be checked when it %s", async (_label, groups) => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal', groups });
     await pickVisibility(user, 'Private');
-    server = { ...server, groups: [PLANNERS] };
+    server = { ...server, groups: [...groups, PLANNERS] };
     vi.mocked(getStoryDraft).mockRejectedValue(new ApiError('Nope', 500));
     await saveDetails(user);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Reload the page to see which/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the list of groups couldn't be checked/);
     expect(onOpenChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('offers no visibility until the groups are read, so Private takes them all off', async () => {
+    let answer!: (draft: StoryDraftResponse) => void;
+    serve(RESTRICTED);
+    vi.mocked(getStoryDraft).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    render(<Editor loaded={STORY} onOpenChange={vi.fn()} />);
+    const user = userEvent.setup();
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toBeDisabled();
+
+    answer(RESTRICTED);
+    await pickVisibility(user, 'Private');
+    await saveDetails(user);
+    await waitFor(() => expect(calls).toEqual(['groups ']));
+    expect(server.visibility).toBe('private');
   });
 
   it('starts from the groups the server has now, not the ones the page loaded', async () => {

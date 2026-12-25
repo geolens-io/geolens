@@ -64,7 +64,7 @@
     "onlyGroupsSaved": "The groups are saved. The other changes aren't saved yet.",
     "onlyDetailsSaved": "The other changes are saved. The group change isn't saved yet.",
     "stillShared": "Saved, but the story isn't private: these groups can still read it, because they were added somewhere else in the meantime: {{groups}}. To close it to them, remove them above and save again.",
-    "stillSharedUnknown": "Saved, but the story isn't private: a group added somewhere else in the meantime can still read it. Reload the page to see which.",
+    "stillSharedUnknown": "Saved, but the story is still shared with at least one group, and the list of groups couldn't be checked. Reload the page to see which groups can read it.",
     "cover": {
       "heading": "Cover image",
       "hint": "Shown on the story's card and above its first chapter. It changes when you save these details.",
