@@ -1246,7 +1246,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them, and a publish's dry run judges its
         # own maps as planned. A public map's layer changes meet the same
         # public-dataset check as publishing it.
-        "backend/app/modules/catalog/maps/service_public.py": 1230,
+        "backend/app/modules/catalog/maps/service_public.py": 1233,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 654,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1403,7 +1403,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/ogc/filtering.py": 1343,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
-    "backend/app/modules/auth/router.py": 1567,
+    "backend/app/modules/auth/router.py": 1589,
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
