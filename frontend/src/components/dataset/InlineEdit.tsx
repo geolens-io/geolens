@@ -21,16 +21,13 @@ interface InlineEditProps {
   onDirtyChange?: (isDirty: boolean) => void;
   /** The editor opened on the current value. */
   onEditStart?: () => void;
-  /** The question about someone else's value opened or closed. */
-  onConflictChange?: (open: boolean) => void;
+  /** The editor started or stopped holding a text that a save didn't store. */
+  onUnsavedChange?: (unsaved: boolean) => void;
   /** Start in edit mode immediately (e.g. after clicking "Add" CTA). */
   initialEditing?: boolean;
   /** Emit an emptied value so the consumer can stage a clear.
    * Off by default — non-clearable fields (title) must never save empty. */
   allowClear?: boolean;
-  /** When the server refuses the value (422), keep the single-line editor open
-   * with the typed text and show the server's sentence under it. */
-  keepRefusedDraft?: boolean;
   /** Input type of the single-line editor; `date` yields and expects ISO `YYYY-MM-DD`. */
   inputType?: 'text' | 'date';
   /** Shown in view mode in place of `value`, which stays the editable raw value. */
@@ -48,10 +45,9 @@ export function InlineEdit({
   canEdit = true,
   onDirtyChange,
   onEditStart,
-  onConflictChange,
+  onUnsavedChange,
   initialEditing = false,
   allowClear = false,
-  keepRefusedDraft = false,
   inputType = 'text',
   displayValue,
 }: InlineEditProps) {
@@ -121,36 +117,29 @@ export function InlineEdit({
     const incompleteInput = inputRef.current?.validity.badInput === true;
     try {
       if (!incompleteInput && (trimmed || allowClear) && trimmed !== value && trimmed !== openedValueRef.current) {
-        // Wrap onSave in try/catch so a rejected mutation never
-        // strands the editor open or produces an unhandled rejection.
         await onSave(trimmed);
       }
     } catch (err) {
-      if (keepRefusedDraft && err instanceof ApiError && err.status === 422) {
-        const input = inputRef.current;
-        // The editor can close while the save is out, and then only a toast is seen.
-        if (!input) toast.error(err.message);
-        // A date typed since then isn't the one that was refused.
-        else if (input.value === draft) setRefusal(err.message);
-        return;
+      const input = inputRef.current;
+      const reason = err instanceof ApiError || err instanceof StaleEditError
+        ? err.message
+        : t('dataset:inline.saveFailed');
+      // The editor can close while the save is out, and then only a toast is seen.
+      if (!input) toast.error(reason);
+      else if (err instanceof StaleEditError && err.conflicts.length > 0) {
+        unansweredRef.current = true;
+        setTheirs(String(err.conflicts[0].theirs ?? ''));
       }
-      if (err instanceof StaleEditError) {
-        if (!inputRef.current) toast.error(err.message);
-        else if (err.conflicts.length > 0) {
-          unansweredRef.current = true;
-          setTheirs(String(err.conflicts[0].theirs ?? ''));
-        }
-        else setRefusal(err.message);
-        return;
-      }
-      toast.error(t('dataset:inline.saveFailed'));
+      // A text typed since then isn't the one that was refused.
+      else if (input.value === draft) setRefusal(reason);
+      return;
     }
     unansweredRef.current = false;
     setTheirs(null);
     setRefusal(null);
     emitDirtyChange(false);
     setEditing(false);
-  }, [draft, value, allowClear, keepRefusedDraft, onSave, emitDirtyChange, t]);
+  }, [draft, value, allowClear, onSave, emitDirtyChange, t]);
 
   const cancel = useCallback(() => {
     unansweredRef.current = false;
@@ -177,11 +166,12 @@ export function InlineEdit({
   };
 
   const hasConflict = theirs !== null;
+  const isHeld = hasConflict || refusal !== null;
   useEffect(() => {
-    if (!hasConflict || !onConflictChange) return undefined;
-    onConflictChange(true);
-    return () => onConflictChange(false);
-  }, [hasConflict, onConflictChange]);
+    if (!isHeld || !onUnsavedChange) return undefined;
+    onUnsavedChange(true);
+    return () => onUnsavedChange(false);
+  }, [isHeld, onUnsavedChange]);
 
   // On a tab switch only; leaving the page has asked already.
   const [pathname] = useState(() => window.location.pathname);
@@ -323,7 +313,7 @@ export function InlineEdit({
           aria-describedby={refusal ? refusalId : undefined}
         />
         {refusal && (
-          <p id={refusalId} role="alert" className="mt-1 text-xs text-destructive">{refusal}</p>
+          <span id={refusalId} role="alert" className="mt-1 block text-xs font-normal tracking-normal text-destructive">{refusal}</span>
         )}
         {theirs !== null && (
           <EditConflict

@@ -38,7 +38,7 @@ interface SourceQualityTabProps {
   onDraftSave: (field: SourceQualityDraftField, value: string) => void;
   onDraftDirtyChange: (field: SourceQualityDraftField, isDirty: boolean) => void;
   onDraftStart?: (field: SourceQualityDraftField) => void;
-  onConflictChange?: (open: boolean) => void;
+  onUnsavedChange?: (open: boolean) => void;
 }
 
 export type SourceQualityDraftField =
@@ -126,7 +126,7 @@ export function SourceQualityTab({
   onDraftSave,
   onDraftDirtyChange,
   onDraftStart,
-  onConflictChange,
+  onUnsavedChange,
 }: SourceQualityTabProps) {
   const { t } = useTranslation('dataset');
   const { isAIAvailable } = useAIAvailability();
@@ -258,7 +258,7 @@ export function SourceQualityTab({
         dataVintageStart={dataset.data_vintage_start}
         dataVintageEnd={dataset.data_vintage_end}
         capabilities={capabilities}
-        onConflictChange={onConflictChange}
+        onUnsavedChange={onUnsavedChange}
       />
 
       {/* Source Information */}

@@ -32,7 +32,9 @@ const DOCK_REACH = '12rem';
 const prefersReducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
 
 // The launcher always clears the sticky pending-edits bar, which sits higher once the footer scrolls in.
-const LAUNCHER_ABOVE_PENDING_BAR = 'bottom-44 sm:bottom-32';
+// A question in the bar makes it taller than these offsets.
+const LAUNCHER_ABOVE_PENDING_BAR =
+  'bottom-[max(11rem,calc(var(--pending-edits-clearance,0px)+0.5rem))] sm:bottom-[max(8rem,calc(var(--pending-edits-clearance,0px)+0.5rem))]';
 // The open dialog gives way on short viewports (the 100dvh term) so it keeps a usable height.
 const DIALOG_ABOVE_PENDING_BAR =
   'bottom-(--ask-ai-bottom) [--ask-ai-bottom:clamp(2.5rem,100dvh_-_18rem,11rem)] sm:[--ask-ai-bottom:clamp(2.5rem,100dvh_-_18rem,8rem)]';

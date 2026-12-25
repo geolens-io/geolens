@@ -12,6 +12,7 @@ import { buildDatasetEditCapabilities } from '@/components/dataset/hooks/use-dat
 import { saveDatasetFields } from '@/components/dataset/hooks/save-dataset-fields';
 import { useDraftEditing, type DraftConflict } from '@/components/dataset/hooks/use-draft-editing';
 import { queryKeys } from '@/lib/query-keys';
+import { useAuthStore } from '@/stores/auth-store';
 import type { DatasetResponse } from '@/types/api';
 
 /** A server that refuses any version but the current one, as the dataset PATCH does. */
@@ -181,6 +182,43 @@ describe('pending edits', () => {
     expect(server.read()).toMatchObject({ summary: 'theirs' });
   });
 
+  it('asks when someone puts back the value the edit began on, after the user replaced it', async () => {
+    const { drafts, save } = await renderDrafts();
+    const { data } = drafts.current;
+    act(() => drafts.current.stagePendingDraft('summary', 'first'));
+    await save();
+    server.change({ summary: 'old' });
+    await expect(act(() => saveDatasetFields(qc, 'ds-1', { summary: 'second' }, { summary: data })))
+      .rejects.toMatchObject({ conflicts: [{ field: 'summary', theirs: 'old' }] });
+    expect(server.read()).toMatchObject({ summary: 'old' });
+  });
+
+  it('forgets a question answered by typing the other value', async () => {
+    const { drafts, save } = await renderDrafts();
+    act(() => drafts.current.stagePendingDraft('summary', 'mine'));
+    server.change({ summary: 'theirs' });
+    expect(await save()).toBe(false);
+    act(() => drafts.current.stagePendingDraft('summary', 'theirs'));
+    act(() => drafts.current.stagePendingDraft('summary', 'later edit'));
+    expect(drafts.current.conflicts).toEqual([]);
+    expect(await save()).toBe(true);
+    expect(server.read()).toMatchObject({ summary: 'later edit' });
+  });
+
+  it('sends nothing more once another account has signed in', async () => {
+    const data = server.read() as unknown as DatasetResponse;
+    server.change({ license: 'theirs' });
+    server.getDataset.mockImplementationOnce(async () => {
+      qc.clear();
+      useAuthStore.setState((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+      return server.read();
+    });
+    await expect(saveDatasetFields(qc, 'ds-1', { summary: 'mine' }, { summary: data }))
+      .rejects.toMatchObject({ status: 401, unconfirmed: true });
+    expect(server.updateDataset).toHaveBeenCalledTimes(1);
+    expect(qc.getQueryData(queryKeys.datasets.detail('ds-1'))).toBeUndefined();
+  });
+
   it('stops after a second refusal, saying so and keeping the edit', async () => {
     const { drafts, save } = await renderDrafts();
     act(() => drafts.current.stagePendingDraft('summary', 'mine'));
@@ -338,6 +376,20 @@ describe('a field saved on its own', () => {
     fireEvent.change(input, { target: { value: '2020-01-01' } });
     await user.click(question.getByRole('button', { name: 'Keep mine' }));
     await waitFor(() => expect(server.read()).toMatchObject({ data_vintage_start: '2020-01-01' }));
+  });
+
+  it.each([
+    ['a refusal', new ApiError('You may not do this.', 403), 'You may not do this.'],
+    ['a dropped connection', new TypeError('Failed to fetch'), 'Failed to save — please try again.'],
+  ])('keeps the typed text and says why when "Keep mine" ends in %s', async (_name, error, reason) => {
+    const { user, question, input } = await editStart();
+    server.updateDataset.mockRejectedValueOnce(error);
+    await user.click(question.getByRole('button', { name: 'Keep mine' }));
+    expect(await screen.findByText(reason)).toHaveAttribute('role', 'alert');
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue('2022-02-02');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(server.read()).toMatchObject({ data_vintage_start: '2022-02-02' }));
   });
 
   it('does not answer the question on Enter', async () => {

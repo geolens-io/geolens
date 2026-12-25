@@ -346,10 +346,10 @@ export function DatasetPage() {
 
   const titleEdit = useDatasetFieldEdit(id ?? '', 'title');
   const [hasTableDraft, setHasTableDraft] = useState(false);
-  // The title and the dates keep their own drafts, unsaved while their question is open.
-  const [openConflicts, setOpenConflicts] = useState(0);
-  const trackConflict = useCallback((open: boolean) => setOpenConflicts((n) => n + (open ? 1 : -1)), []);
-  const hasUnsavedChanges = metadataPendingCount > 0 || openConflicts > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
+  // The title and the dates keep their own drafts, unsaved after a refused save.
+  const [heldEdits, setHeldEdits] = useState(0);
+  const trackHeldEdit = useCallback((open: boolean) => setHeldEdits((n) => n + (open ? 1 : -1)), []);
+  const hasUnsavedChanges = metadataPendingCount > 0 || heldEdits > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
   const blocker = useUnsavedGuard(hasUnsavedChanges);
   // A save can finish, or a sign-out drop the draft, while the dialog is asking.
   const answered = useRef<typeof blocker>(null);
@@ -650,7 +650,7 @@ export function DatasetPage() {
         title={dataset.title}
         onTitleSave={titleEdit.onSave}
         onTitleEditStart={titleEdit.onEditStart}
-        onTitleConflictChange={trackConflict}
+        onTitleUnsavedChange={trackHeldEdit}
         canEditTitle={canEdit}
         breadcrumbs={[{ label: t('breadcrumbs.datasets'), to: '/' }]}
         actions={headerActions}
@@ -940,7 +940,7 @@ export function DatasetPage() {
             stagePendingDraft={stagePendingDraft}
             handleDraftDirtyChange={handleDraftDirtyChange}
             handleDraftStart={handleDraftStart}
-            onConflictChange={trackConflict}
+            onUnsavedChange={trackHeldEdit}
             onNavigateToValidationField={handleNavigateToValidationField}
             isTableExpanded={isDataTabExpanded}
             onToggleTableExpand={toggleDataTabExpand}

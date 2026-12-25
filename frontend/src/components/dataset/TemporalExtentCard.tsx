@@ -12,7 +12,7 @@ interface TemporalExtentCardProps {
   dataVintageStart?: string | null;
   dataVintageEnd?: string | null;
   capabilities: DatasetEditCapabilities;
-  onConflictChange?: (open: boolean) => void;
+  onUnsavedChange?: (open: boolean) => void;
 }
 
 export function TemporalExtentCard({
@@ -20,7 +20,7 @@ export function TemporalExtentCard({
   dataVintageStart,
   dataVintageEnd,
   capabilities,
-  onConflictChange,
+  onUnsavedChange,
 }: TemporalExtentCardProps) {
   const { t } = useTranslation('dataset');
   const vintageStart = useDatasetFieldEdit(datasetId, 'data_vintage_start');
@@ -44,9 +44,8 @@ export function TemporalExtentCard({
                 displayValue={dataVintageStart ? formatDate(dataVintageStart) : undefined}
                 inputType="date"
                 allowClear
-                keepRefusedDraft
                 onEditStart={vintageStart.onEditStart}
-                onConflictChange={onConflictChange}
+                onUnsavedChange={onUnsavedChange}
                 onSave={vintageStart.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_start.editable}
@@ -65,9 +64,8 @@ export function TemporalExtentCard({
                 displayValue={dataVintageEnd ? formatDate(dataVintageEnd) : undefined}
                 inputType="date"
                 allowClear
-                keepRefusedDraft
                 onEditStart={vintageEnd.onEditStart}
-                onConflictChange={onConflictChange}
+                onUnsavedChange={onUnsavedChange}
                 onSave={vintageEnd.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_end.editable}

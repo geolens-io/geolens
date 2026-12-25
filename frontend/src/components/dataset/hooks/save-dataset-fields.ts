@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { ApiError } from '@/api/client';
+import { ApiError, supersededSessionError } from '@/api/client';
 import { getDataset, updateDataset } from '@/api/datasets';
 import { queryKeys } from '@/lib/query-keys';
 import { StaleEditError } from '@/lib/stale-edit-error';
@@ -48,7 +48,8 @@ export async function saveDatasetFields(
 ): Promise<DatasetResponse> {
   let writes = ownWritesByClient.get(qc);
   if (!writes) ownWritesByClient.set(qc, (writes = new Map()));
-  const ownKey = `${useAuthStore.getState().user?.id}:${datasetId}`;
+  const { user, sessionEpoch } = useAuthStore.getState();
+  const ownKey = `${user?.id}:${datasetId}`;
   const own = writes.get(ownKey);
 
   const fields = Object.keys(data);
@@ -78,17 +79,18 @@ export async function saveDatasetFields(
     const detailKey = queryKeys.datasets.detail(datasetId);
     await qc.cancelQueries({ queryKey: detailKey });
     const latest = await getDataset(datasetId);
+    // Another account's cache must not get this dataset, nor the save go out under its name.
+    if (useAuthStore.getState().sessionEpoch !== sessionEpoch) throw supersededSessionError();
     qc.setQueryData(detailKey, latest);
 
     const conflicts = fields.flatMap((field) => {
       const start = starts[field];
       const theirs = fieldOf(latest, field);
-      // An edit that began on a later version has seen this value replaced.
+      // A value the user stored since this edit's start has replaced the one it began on.
       const mine = own?.fields[field];
       const known = [
-        start && fieldOf(start, field),
+        mine && mine.start === start?.updated_at ? mine.value : start && fieldOf(start, field),
         (data as Record<string, unknown>)[field],
-        ...(mine && mine.start === start?.updated_at ? [mine.value] : []),
       ].map(normalize);
       return start && !known.includes(normalize(theirs)) ? [{ field, theirs }] : [];
     });

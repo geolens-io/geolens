@@ -50,7 +50,7 @@ interface DatasetDetailHeaderProps {
   title: string;
   onTitleSave?: (newTitle: string) => Promise<void>;
   onTitleEditStart?: () => void;
-  onTitleConflictChange?: (open: boolean) => void;
+  onTitleUnsavedChange?: (open: boolean) => void;
   canEditTitle?: boolean;
   actions?: DatasetDetailHeaderAction[];
   breadcrumbs?: DatasetDetailHeaderBreadcrumb[];
@@ -94,7 +94,7 @@ export function DatasetDetailHeader({
   title,
   onTitleSave,
   onTitleEditStart,
-  onTitleConflictChange,
+  onTitleUnsavedChange,
   canEditTitle = false,
   actions = [],
   breadcrumbs,
@@ -139,7 +139,7 @@ export function DatasetDetailHeader({
                 value={title}
                 onSave={onTitleSave!}
                 onEditStart={onTitleEditStart}
-                onConflictChange={onTitleConflictChange}
+                onUnsavedChange={onTitleUnsavedChange}
                 as="span"
                 canEdit
                 className="inline"

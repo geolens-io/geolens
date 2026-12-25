@@ -136,14 +136,14 @@ describe('TemporalExtentCard editing', () => {
     });
   });
 
-  it('closes the editor when the save fails for another reason', async () => {
+  it('keeps the typed date with the reason when the save fails for another reason', async () => {
     mutateAsync.mockRejectedValueOnce(new ApiError('Service unavailable', 503));
     renderCard();
     fireEvent.click(screen.getByText('Jan 1, 1950'));
     const input = screen.getByDisplayValue('1950-01-01');
     fireEvent.change(input, { target: { value: '1950-01-02' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(screen.getByText('Jan 1, 1950')).toBeInTheDocument());
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable');
+    expect(input).toHaveValue('1950-01-02');
   });
 });

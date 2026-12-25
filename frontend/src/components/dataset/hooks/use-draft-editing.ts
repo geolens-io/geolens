@@ -121,6 +121,13 @@ export function useDraftEditing({ datasetId, dataset, isGeometryEditDirty }: Use
     };
   }, [scope, resetDrafts]);
 
+  const dropConflict = useCallback((field: PendingDraftField) => {
+    setStale((current) => {
+      const left = current?.conflicts.filter((conflict) => conflict.field !== field) ?? [];
+      return current && left.length > 0 ? new StaleEditError(left, current.latest) : null;
+    });
+  }, []);
+
   const stagePendingDraft = useCallback(
     (field: PendingDraftField, value: string) => {
       if (!isCurrent()) return;
@@ -131,6 +138,7 @@ export function useDraftEditing({ datasetId, dataset, isGeometryEditDirty }: Use
       if (submitted === undefined && normalizedNext === normalizeDatasetValue(dataset?.[field])) {
         delete next[field];
         delete startsRef.current[field];
+        dropConflict(field);
       } else {
         next[field] = normalizedNext;
         startsRef.current[field] ??= dataset;
@@ -138,7 +146,7 @@ export function useDraftEditing({ datasetId, dataset, isGeometryEditDirty }: Use
       pendingDraftsRef.current = next;
       setPendingDrafts(next);
     },
-    [dataset, isCurrent],
+    [dataset, dropConflict, isCurrent],
   );
 
   /** An editor opened. A field that is already being edited keeps its first start. */
@@ -266,10 +274,9 @@ export function useDraftEditing({ datasetId, dataset, isGeometryEditDirty }: Use
         pendingDraftsRef.current = next;
         setPendingDrafts(next);
       }
-      const left = stale.conflicts.filter((conflict) => conflict.field !== field);
-      setStale(left.length > 0 ? new StaleEditError(left, stale.latest) : null);
+      dropConflict(field);
     },
-    [isCurrent, stale],
+    [dropConflict, isCurrent, stale],
   );
 
   const discardPendingDrafts = useCallback(() => {

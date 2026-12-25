@@ -176,4 +176,15 @@ describe('someone else changes the field while its editor is open', () => {
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Another page')).toBeNull());
   });
+
+  it('keeps a title that could not be saved, and asks before leaving the page', async () => {
+    const user = renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Parks' }, { timeout: 10_000 }));
+    vi.mocked(updateDataset).mockRejectedValue(new ApiError('You may not do this.', 403));
+    await user.keyboard('{Control>}a{/Control}Mine{Enter}');
+    expect(await screen.findByText('You may not do this.')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Mine')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Elsewhere' }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+  });
 });

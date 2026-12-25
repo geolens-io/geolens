@@ -34,8 +34,8 @@ interface DetailPanelProps {
   stagePendingDraft: (field: PendingDraftField, value: string) => void;
   handleDraftDirtyChange: (field: PendingDraftField, isDirty: boolean) => void;
   handleDraftStart?: (field: PendingDraftField) => void;
-  /** A question about someone else's date opened or closed. */
-  onConflictChange?: (open: boolean) => void;
+  /** A date editor started or stopped holding a text that a save didn't store. */
+  onUnsavedChange?: (open: boolean) => void;
   onNavigateToValidationField: (field: string) => void;
   isTableExpanded?: boolean;
   onToggleTableExpand?: () => void;
@@ -64,7 +64,7 @@ export function DetailPanel(props: DetailPanelProps) {
     stagePendingDraft,
     handleDraftDirtyChange,
     handleDraftStart,
-    onConflictChange,
+    onUnsavedChange,
     onNavigateToValidationField,
     isTableExpanded,
     onToggleTableExpand,
@@ -161,7 +161,7 @@ export function DetailPanel(props: DetailPanelProps) {
           onDraftSave={stagePendingDraft}
           onDraftDirtyChange={handleDraftDirtyChange}
           onDraftStart={handleDraftStart}
-          onConflictChange={onConflictChange}
+          onUnsavedChange={onUnsavedChange}
           onNavigateToValidationField={onNavigateToValidationField}
           refreshWatch={refreshWatch}
         />
