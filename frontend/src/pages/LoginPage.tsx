@@ -18,7 +18,7 @@ import { useBranding } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { isSafeHttpUrl } from '@/lib/safe-http-url';
 import { postSignInPath } from '@/lib/post-sign-in-path';
-import { writeSessionStorage } from '@/lib/storage';
+import { removeSessionStorage, writeSessionStorage } from '@/lib/storage';
 import {
   GLOBE_VIEW,
   landDotsPath,
@@ -186,7 +186,10 @@ export function LoginPage() {
   useEffect(() => {
     // An SSO sign-in leaves the app and returns to a new page load, which reads
     // the destination from here.
-    if (!token && from) writeSessionStorage('geolens-login-redirect', from);
+    if (token) return;
+    if (from) writeSessionStorage('geolens-login-redirect', from);
+    // A destination left by a sign-in nobody finished isn't where this one goes.
+    else removeSessionStorage('geolens-login-redirect');
   }, [token, from]);
   if (token) {
     return <Navigate to={postSignInPath(from)} replace />;

@@ -31,6 +31,12 @@ export function OAuthCallbackPage() {
     // Taken before anything else so it is gone whatever happens next.
     const expectedNonce = takeSsoNonce();
 
+    // A failed sign-in keeps its destination for the next try.
+    const backToLogin = (oauthError?: string) => {
+      const from = readSessionStorage('geolens-login-redirect') ?? undefined;
+      navigate('/login', { replace: true, state: from || oauthError ? { from, oauthError } : undefined });
+    };
+
     // Fragment, not query params, to keep tokens out of server logs.
     const hash = window.location.hash.replace(/^#/, '');
     const params = new URLSearchParams(hash || window.location.search);
@@ -38,7 +44,7 @@ export function OAuthCallbackPage() {
     const error = params.get('error');
     if (error) {
       window.history.replaceState(window.history.state, '', '/oauth/callback');
-      navigate('/login', { replace: true, state: { oauthError: error } });
+      backToLogin(error);
       return;
     }
 
@@ -54,7 +60,7 @@ export function OAuthCallbackPage() {
     // Only a sign-in this tab started may complete here. Anything else
     // installs nothing and leaves the current session alone.
     if (!expectedNonce || !nonce || !nonceMatches(expectedNonce, nonce)) {
-      navigate('/login', { replace: true });
+      backToLogin();
       return;
     }
 
@@ -78,7 +84,7 @@ export function OAuthCallbackPage() {
       // An incomplete fragment is not evidence that credentials were rejected.
       // Avoid /auth/logout/ here because it revokes every session for the user.
       useAuthStore.getState().logout();
-      navigate('/login', { replace: true });
+      backToLogin();
       return;
     }
 
@@ -98,7 +104,7 @@ export function OAuthCallbackPage() {
         navigate(postSignInPath(redirect), { replace: true });
       })
       .catch(() => {
-        if (mountedRef.current) navigate('/login', { replace: true });
+        if (mountedRef.current) backToLogin();
       });
   }, [navigate]);
 

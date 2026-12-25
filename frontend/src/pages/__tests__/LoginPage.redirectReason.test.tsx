@@ -37,6 +37,13 @@ describe('LoginPage redirect reason', () => {
     expect(sessionStorage.getItem('geolens-login-redirect')).toBe('/datasets/abc#data');
   });
 
+  it('drops the destination an unfinished sign-in left behind', () => {
+    sessionStorage.setItem('geolens-login-redirect', '/datasets/abc');
+    renderLogin(null);
+
+    expect(sessionStorage.getItem('geolens-login-redirect')).toBeNull();
+  });
+
   it('gives no reason on a direct visit', () => {
     renderLogin(null);
 
