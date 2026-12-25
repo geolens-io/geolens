@@ -479,7 +479,7 @@ async def rename_reserved_columns(
             if LOADED_ROW_KEY in all_column_names and not source_key:
                 await session.execute(
                     text(
-                        f'ALTER TABLE "{schema}"."{table_name}" '
+                        f"ALTER TABLE {_qtable(table_name, schema=schema)} "
                         f"RENAME COLUMN {LOADED_ROW_KEY} TO gid"
                     )
                 )

@@ -60,6 +60,7 @@ from app.platform.jobs.models import (
 )
 from app.platform.jobs.schemas import (
     DbfTruncationCollisionWarning,
+    IngestJobWarning,
     JobCancelResponse,
     JobStatusBatchEntry,
     JobStatusBatchRequest,
@@ -813,18 +814,7 @@ async def _job_to_status_response(
     logger = structlog.get_logger()
 
     warning_message: str | None = None
-    warnings: list[
-        ReservedRenameWarning
-        | DbfTruncationCollisionWarning
-        | MercatorClipWarning
-        | ZmDroppedWarning
-        | SourcePartsSkippedWarning
-        | ManifestCollectionRefusedWarning
-        | ManifestAttributeUnmatchedWarning
-        | ManifestPublicFallbackWarning
-        | ManifestGroupsLeftOffWarning
-        | ManifestWideningKeptWarning
-    ] = []
+    warnings: list[IngestJobWarning] = []
     archive_failed = False
     temporal_parse_errors: dict[TemporalParseKey, str] = {}
     if job.user_metadata and isinstance(job.user_metadata, dict):
