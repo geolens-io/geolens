@@ -295,7 +295,7 @@ async def reject_ill_typed_filter(
 
     Raises:
         ValueError: PostgreSQL refuses the filter on type grounds (SQLSTATE
-            class 42 or 22, except a missing table, privilege or column).
+            class 42 or 22, except a missing table, privilege, column or object).
             Other database errors propagate unchanged.
     """
     await read_filter_strings_as_rendered(db)
@@ -306,11 +306,12 @@ async def reject_ill_typed_filter(
         state = getattr(e.orig, "sqlstate", None) or getattr(
             e.orig.__cause__, "sqlstate", None
         )
-        # A missing table, privilege or column is the server's fault, not the filter's.
+        # A missing table, privilege, column or foreign server user mapping is
+        # the server's fault, not the filter's.
         if (
             state
             and state[:2] in ("42", "22")
-            and state not in ("42P01", "42501", "42703")
+            and state not in ("42P01", "42501", "42703", "42704")
         ):
             raise ValueError(
                 f"Filter '{where}' does not fit the column types of this dataset"
@@ -374,6 +375,7 @@ async def export_dataset(
     deadline: float | None = None,
     xy: bool = False,
     kml_repair: KmlRepair | None = None,
+    as_reader: bool = False,
 ) -> tuple[str, str, str]:
     """Export a dataset table to a file.
 
@@ -394,6 +396,8 @@ async def export_dataset(
         xy: CSV only; add WGS 84 ``longitude`` and ``latitude`` columns.
         kml_repair: KML and KMZ only; given when a selected row's geometry
             needs repair before LIBKML will write it.
+        as_reader: read the table as ``geolens_reader``, as ``export_reader``
+            answered for this request.
 
     Returns:
         Tuple of (file_path, download_filename, media_type).
@@ -445,6 +449,7 @@ async def export_dataset(
                 format_key=format_key,
                 pmtiles_maxzoom=pmtiles_maxzoom,
                 deadline=deadline,
+                as_reader=as_reader,
             )
 
             # DEFLATE of a multi-GB shapefile is CPU-bound, so it runs off the
@@ -482,6 +487,7 @@ async def export_dataset(
             xy=xy,
             tileset_name=os.path.splitext(filename)[0],
             kml_repair=kml_repair,
+            as_reader=as_reader,
         )
         if format_key == "gpkg":
             # Off the event loop: a SQLite write over a file that can be

@@ -58,6 +58,7 @@ def mock_export_service(monkeypatch):
         pmtiles_maxzoom=None,
         column_info=None,
         deadline=None,
+        as_reader=False,
     ):
         if format_key not in FORMAT_MAP:
             raise ValueError(f"Unsupported export format: {format_key}")

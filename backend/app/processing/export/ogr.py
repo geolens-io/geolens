@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.platform.export_formats import ExportFormat
 from app.processing.raster.vrt import gdal_vector_safe_env
 from app.core.csv_safety import escape_csv_formula
+from app.processing.export.reader import READER_SETTINGS
 from app.processing.export.where_validator import canonical_where
 
 # build_pg_conn_str is imported at call scope: a module-scope import snapshots
@@ -428,16 +429,17 @@ class KmlRepair:
 
 def _kml_repaired_args(
     schema: str, table_name: str, where: str | None, repair: KmlRepair
-) -> list[str]:
-    """Source arguments that read the selected rows with repaired geometry.
+) -> tuple[list[str], str]:
+    """Source arguments that read the selected rows with repaired geometry, and
+    the statements to run before them.
 
-    ogr2ogr's own connection reads a temporary view, created in a transaction
-    it rolls back at the end, so no other session can see it and nothing is
-    left however the export ends. The view lists the table's columns in order
-    with their types; only ``geom`` differs, holding the repaired WGS 84
-    geometry. A view has no primary key, so ``PGSQL_OGR_FID`` names the
-    column GDAL takes as the feature id when reading the table. The layer
-    takes the table's name, so the file matches a read of the table. Names
+    ogr2ogr's own connection reads a temporary view, created in the transaction
+    ``_transaction_args`` rolls back at the end, so no other session can see it
+    and nothing is left however the export ends. The view lists the table's
+    columns in order with their types; only ``geom`` differs, holding the
+    repaired WGS 84 geometry. A view has no primary key, so ``PGSQL_OGR_FID``
+    names the column GDAL takes as the feature id when reading the table. The
+    layer takes the table's name, so the file matches a read of the table. Names
     are validated by the caller; ``where`` is the same validated fragment
     ``-where`` would push down.
     """
@@ -461,15 +463,45 @@ def _kml_repaired_args(
         "PERFORM set_config('search_path', "
         "'pg_temp, ' || current_setting('search_path'), true); END $kml$"
     )
-    args = [
+    args: list[str] = []
+    if repair.fid_column is not None:
+        args += ["--config", "PGSQL_OGR_FID", repair.fid_column]
+    args += [repaired, "-nln", f"{schema}.{table_name}"]
+    return args, f"CREATE TEMP VIEW {rows} AS {selected}; {build}"
+
+
+# GDAL drops the schema from the name of a layer in current_schema(). A
+# search_path of catalog, data makes that data for the reader, which can't use
+# catalog, so pg_catalog, always searched first anyway, is named first.
+_KEEP_LAYER_NAME_SQL = (
+    "SELECT set_config('search_path', "
+    "'pg_catalog, ' || current_setting('search_path'), true)"
+)
+
+
+def _transaction_args(
+    timeout_seconds: float, *, as_reader: bool, setup: str | None
+) -> list[str]:
+    """Open options that run every read in one transaction, rolled back at the end.
+
+    GDAL sends no BEGIN or COMMIT of its own after a prelude that starts with
+    BEGIN, so the role and timeout hold for the whole export. A pooler refuses
+    or drops them as connection options. ``setup`` runs under both.
+    """
+    statements = [
+        "BEGIN",
+        f"SET LOCAL statement_timeout = {int(timeout_seconds * 1000)}",
+    ]
+    if as_reader:
+        statements += [_KEEP_LAYER_NAME_SQL, *READER_SETTINGS]
+    if setup is not None:
+        statements.append(setup)
+    return [
         "-oo",
-        f"PRELUDE_STATEMENTS=BEGIN; CREATE TEMP VIEW {rows} AS {selected}; {build}",
+        f"PRELUDE_STATEMENTS={'; '.join(statements)}",
         "-oo",
         "CLOSING_STATEMENTS=ROLLBACK",
     ]
-    if repair.fid_column is not None:
-        args += ["--config", "PGSQL_OGR_FID", repair.fid_column]
-    return args + [repaired, "-nln", f"{schema}.{table_name}"]
 
 
 def _source_args(
@@ -482,8 +514,10 @@ def _source_args(
     use_xy: bool,
     kml: bool,
     kml_repair: KmlRepair | None,
-) -> list[str]:
+) -> tuple[list[str], str | None]:
     """How ogr2ogr reads the selected rows: the table, a SELECT or repaired rows.
+
+    Also returns the statements the last of these runs first, else None.
 
     Raises:
         ValueError: ``where`` fails validation or comes without ``filter_columns``.
@@ -508,11 +542,12 @@ def _source_args(
         args += ["-spat", *(str(v) for v in bbox[:4]), "-spat_srs", "EPSG:4326"]
 
     if use_xy:
-        return args + ["-sql", _xy_select_sql(schema, table_name, row_filter)]
+        return args + ["-sql", _xy_select_sql(schema, table_name, row_filter)], None
     if kml and kml_repair is not None:
-        return args + _kml_repaired_args(schema, table_name, row_filter, kml_repair)
+        repaired, setup = _kml_repaired_args(schema, table_name, row_filter, kml_repair)
+        return args + repaired, setup
     args.append(f"{schema}.{table_name}")
-    return args + (["-where", row_filter] if row_filter else [])
+    return args + (["-where", row_filter] if row_filter else []), None
 
 
 _FGB_NULL_GEOMETRY_REFUSAL = "NULL geometry not supported with spatial index"
@@ -537,6 +572,7 @@ async def run_ogr2ogr_export(
     xy: bool = False,
     tileset_name: str | None = None,
     kml_repair: KmlRepair | None = None,
+    as_reader: bool = False,
 ) -> None:
     """Run ogr2ogr to export a PostGIS table to a file.
 
@@ -568,6 +604,8 @@ async def run_ogr2ogr_export(
             caller has checked the layer holds points and has no such columns.
         kml_repair: KML and KMZ only; read the selected rows with repaired
             geometry (``_kml_repaired_args``) instead of the table.
+        as_reader: Read as ``geolens_reader``; only when ``export_reader``
+            found it can.
 
     Raises:
         ValueError: If ``where`` fails validation, before any process starts.
@@ -599,18 +637,17 @@ async def run_ogr2ogr_export(
     elif target_srs:
         cmd.extend(["-t_srs", target_srs])
 
-    cmd.extend(
-        _source_args(
-            schema,
-            table_name,
-            where,
-            bbox,
-            filter_columns=filter_columns,
-            use_xy=use_xy,
-            kml=kml,
-            kml_repair=kml_repair,
-        )
+    source_args, setup = _source_args(
+        schema,
+        table_name,
+        where,
+        bbox,
+        filter_columns=filter_columns,
+        use_xy=use_xy,
+        kml=kml,
+        kml_repair=kml_repair,
     )
+    cmd.extend(source_args)
 
     if format_key == "gpkg":
         # GeoPackage reserves the "gpkg" prefix and SQLite "sqlite_", so such a
@@ -653,22 +690,19 @@ async def run_ogr2ogr_export(
         # fixed name rather than the dataset's.
         cmd.extend(["-dsco", f"NAME={tileset_name}"] if tileset_name else [])
 
-    # Kill-on-timeout bounds the subprocess wall-clock; libpq statement_timeout
+    # Kill-on-timeout bounds the subprocess wall-clock; statement_timeout
     # caps the query so it stops when the child is killed. The bound is the
     # request's, read once as late as possible. `_communicate_with_timeout`
     # kills on cancellation, but nothing cancels a GET handler on client
     # disconnect, so this deadline bounds an orphan.
     export_timeout = export_subprocess_timeout_seconds(deadline)
+    cmd.extend(_transaction_args(export_timeout, as_reader=as_reader, setup=setup))
     # The input is a PG connection, not a caller document, but it is clamped
     # anyway so the structural gate has no exception site.
     export_env = gdal_vector_safe_env()
-    # Milliseconds, as an integer. GDAL sets the other two only after a KML
-    # prelude, whose filter literals must be read as validated, so they are
-    # set at connect.
-    export_env["PGOPTIONS"] = (
-        f"-c statement_timeout={int(export_timeout * 1000)} "
-        "-c standard_conforming_strings=on"
-    )
+    # GDAL sets these two only after the prelude, whose KML filter literals must
+    # be read as validated, so they are set at connect.
+    export_env["PGOPTIONS"] = "-c standard_conforming_strings=on"
     export_env["PGCLIENTENCODING"] = "UTF8"
     env = _tenant_reader_subprocess_env(schema, base_env=export_env)
     assert env is not None  # base_env is always returned in single-tenant mode
@@ -705,6 +739,7 @@ async def run_ogr2ogr_export(
             format_key=format_key,
             deadline=deadline,
             spatial_index=False,
+            as_reader=as_reader,
         )
         return
 

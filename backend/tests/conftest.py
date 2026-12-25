@@ -206,6 +206,7 @@ _TENANCY_GLOBAL_STATE_MODULES = {
     "test_replacement_preamble",  # same: it drives the same replacements
     "test_publication_settlement",  # service staging grants the reader
     "test_embed_tokens",
+    "test_export_reader_role",  # makes a login and REVOKEs table grants
     "test_features_crud",
     "test_features_geojson_z",
     "test_ogc_features",
