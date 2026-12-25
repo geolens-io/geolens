@@ -389,9 +389,8 @@ def replacement_layer(layers: list[dict], recorded: str | None) -> str:
 
 def record_source_layer(job: IngestJob, info: dict) -> None:
     """Record which of a file's layers the job reads, for the next replacement."""
-    name = info["layer_name"]
-    if info.get("all_layers") and len(name) <= 500:
-        job.source_layer = name
+    if info.get("all_layers") and len(info["layer_name"]) <= 500:
+        job.source_layer = info["layer_name"]
 
 
 def require_layer_choice(info: dict, layer_name: str | None) -> None:
