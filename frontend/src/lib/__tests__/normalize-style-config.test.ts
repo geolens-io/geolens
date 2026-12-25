@@ -85,6 +85,14 @@ describe('normalizeLayerStyleState', () => {
     expect(normalized.style_config).toMatchObject({ ramp: 'Viridis', builder: { heatmapRamp: 'Viridis' } });
   });
 
+  it('keeps the circle style a heatmap switches back to', () => {
+    const savedCirclePaint = { 'circle-color': '#d62728', 'circle-radius': 11 };
+
+    const normalized = normalizeLayerStyleState({ render_mode: 'heatmap', savedCirclePaint }, {}, 'Point');
+
+    expect(normalized.style_config?.savedCirclePaint).toEqual(savedCirclePaint);
+  });
+
   it('preserves render-mode-only style configs for DEM/raster adapters', () => {
     const normalized = normalizeLayerStyleState(
       { render_mode: 'hillshade' },

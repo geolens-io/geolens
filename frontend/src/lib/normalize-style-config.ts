@@ -269,6 +269,8 @@ export function normalizeStyleConfig(
       ramp: (builder?.heatmapRamp ?? raw.ramp ?? 'YlOrRd') as string,
       render_mode: 'heatmap',
       ...(builder ? { builder } : {}),
+      // The circle style a switch back to Point restores.
+      ...(raw.savedCirclePaint ? { savedCirclePaint: raw.savedCirclePaint } : {}),
     } as StyleConfig;
   }
 
