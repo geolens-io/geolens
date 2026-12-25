@@ -108,7 +108,7 @@ describe('JobList held archive', () => {
 
     render(<JobList />);
 
-    expect(screen.getByText('Complete, archive on hold')).toBeInTheDocument();
+    expect(compactStatus().getByText('Complete, archive on hold')).toBeInTheDocument();
   });
 
   it('labels a job without a dataset as complete, since nothing can be released', () => {
