@@ -1532,6 +1532,8 @@
     "confirmDelete": {
       "message": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden.",
       "messageDissolvesGroup": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
+      "widgets_one": "Dabei wird auch {{count}} Dashboard-Widget gelöscht.",
+      "widgets_other": "Dabei werden auch {{count}} Dashboard-Widgets gelöscht.",
       "delete": "Löschen",
       "keep": "Layer behalten"
     },

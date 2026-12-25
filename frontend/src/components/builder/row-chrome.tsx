@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { GripVertical } from 'lucide-react';
 import type { DraggableAttributes, DraggableSyntheticListeners } from '@dnd-kit/core';
 import { Button } from '@/components/ui/button';
@@ -147,10 +148,9 @@ export function DragGripButton({
 // ONE inline delete-confirmation pattern for stack rows (StackRow,
 // FolderGroupRow): destructive-tint box, small buttons, cancel autofocused so
 // Enter dismisses rather than destroys. BulkActionBar keeps its horizontal
-// single-line variant because its confirm lives INSIDE the fixed-height
-// toolbar, not below a row. The builder-wide destructive-confirm order is safe
-// action first (left), destructive last (right), as every ui/alert-dialog
-// footer renders. The DEM editor footer, basemap-sublayer reset and render-as
+// variant because its confirm lives INSIDE the toolbar, not below a row. The
+// builder-wide destructive-confirm order is safe action first (left),
+// destructive last (right), as every ui/alert-dialog footer renders. The DEM editor footer, basemap-sublayer reset and render-as
 // confirms mount this component (with a container-specific className).
 //
 // NOT an alertdialog: it is inline and non-modal (no aria-modal, no focus
@@ -162,6 +162,8 @@ interface InlineDeleteConfirmProps {
   /** ids the aria-labelledby / message paragraph; must be unique per row. */
   confirmId: string;
   message: string;
+  /** Dashboard widgets the deletion takes along, named after the message. */
+  widgetCount?: number;
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
@@ -173,12 +175,14 @@ interface InlineDeleteConfirmProps {
 export function InlineDeleteConfirm({
   confirmId,
   message,
+  widgetCount = 0,
   confirmLabel,
   cancelLabel,
   onConfirm,
   onCancel,
   className,
 }: InlineDeleteConfirmProps) {
+  const { t } = useTranslation('builder');
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- click stops row-select propagation; keydown is the Escape-cancel guard
     <div
@@ -196,6 +200,7 @@ export function InlineDeleteConfirm({
     >
       <p id={confirmId} role="alert" className="text-sm text-destructive">
         {message}
+        {widgetCount > 0 && ` ${t('layerEditor.confirmDelete.widgets', { count: widgetCount })}`}
       </p>
       <div className="flex gap-2">
         <Button

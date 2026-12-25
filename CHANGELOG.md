@@ -918,6 +918,8 @@ restart and what to do when an upgrade fails partway.
   which column and what to do about it. Intersect, Measure, Dissolve and Join
   all said "The submitted values are invalid." A preview that takes too long
   now says so too.
+- Deleting a layer, a folder or several layers in the map builder says how
+  many dashboard widgets go with them. They were removed without a word.
 
 ### Security
 

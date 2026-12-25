@@ -1532,6 +1532,8 @@
     "confirmDelete": {
       "message": "¿Está seguro? Esta acción no se puede deshacer.",
       "messageDissolvesGroup": "¿Está seguro? Esta acción no se puede deshacer y el grupo «{{group}}» también se eliminará.",
+      "widgets_one": "También se eliminará {{count}} widget del panel.",
+      "widgets_other": "También se eliminarán {{count}} widgets del panel.",
       "delete": "Eliminar",
       "keep": "Conservar capa"
     },

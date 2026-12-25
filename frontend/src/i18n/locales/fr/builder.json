@@ -1532,6 +1532,8 @@
     "confirmDelete": {
       "message": "Êtes-vous sûr ? Cette action est irréversible.",
       "messageDissolvesGroup": "Êtes-vous sûr ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
+      "widgets_one": "{{count}} widget du tableau de bord sera aussi supprimé.",
+      "widgets_other": "{{count}} widgets du tableau de bord seront aussi supprimés.",
       "delete": "Supprimer",
       "keep": "Conserver la couche"
     },

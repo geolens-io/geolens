@@ -32,6 +32,7 @@ import { computeSelectableRowIds } from '@/components/builder/selection-utils';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { cn } from '@/lib/utils';
 import type { MapLayerResponse, MapVisibility } from '@/types/api';
+import type { WidgetInstance } from '@/components/widgets/contract';
 import type { BasemapGroupInfo, BasemapSublayerInfo } from '@/components/builder/stack-types';
 import { computeDisambiguationLabels, isLayerHiddenFromMapAudience } from './map-stack';
 import { geometryClassOf, type GeometryStyleClass } from '@/lib/builder/layer-style-clipboard';
@@ -171,6 +172,8 @@ interface UnifiedStackPanelProps {
    * (see the render site).
    */
   preview?: EphemeralPreviewRowProps | null;
+  /** The dashboard draft's widgets, so a delete can say how many go with the layer. */
+  dashboardWidgets?: readonly WidgetInstance[];
   /** Puts a close button in the header in place of the layer count, for a stack shown in a sheet. */
   onClose?: () => void;
 }
@@ -357,6 +360,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
   freshLayerId = null,
   basemapPosition = 'bottom',
   preview = null,
+  dashboardWidgets,
   onClose,
 }: UnifiedStackPanelProps) {
   const { t } = useTranslation('builder');
@@ -474,6 +478,14 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
     const ordered = [...layers].sort((a, b) => a.sort_order - b.sort_order);
     return computeDisambiguationLabels(ordered, t);
   }, [layers, t]);
+
+  const widgetCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { layer_id: layerId } of dashboardWidgets ?? []) {
+      if (layerId) counts.set(layerId, (counts.get(layerId) ?? 0) + 1);
+    }
+    return counts;
+  }, [dashboardWidgets]);
 
   // Per-layer audience-visibility mismatch: a private/unpublished dataset on a
   // public/shared map is silently filtered out server-side for other audiences.
@@ -801,6 +813,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
                         onAddLayer={safeAddLayerToGroup}
                         onUngroup={safeUngroup}
                         onDeleteGroup={safeDeleteGroup}
+                        widgetCount={children.reduce((sum, c) => sum + (widgetCounts.get(c.id) ?? 0), 0)}
                         isMultiSelected={selectedIds.has(layer.id)}
                         isMultiSelectionActive={isMultiSelectionActive}
                         onCmdClick={onCmdClick}
@@ -862,6 +875,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
                                     ? (layer.display_name ?? layer.dataset_name)
                                     : null
                                 }
+                                widgetCount={widgetCounts.get(child.id)}
                                 disambiguationLabel={disambiguationLabels.get(child.id) ?? null}
                                 audienceHidden={audienceHiddenLayerIds.has(child.id)}
                                 drawsNothing={drawsNothingLayerIds?.has(child.id) ?? false}
@@ -912,6 +926,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
                     onShiftClick={onShiftClick}
                     onCheckboxClick={onCheckboxClick}
                     isFresh={layer.id === freshLayerId}
+                    widgetCount={widgetCounts.get(layer.id)}
                     disambiguationLabel={disambiguationLabels.get(layer.id) ?? null}
                     audienceHidden={audienceHiddenLayerIds.has(layer.id)}
                     drawsNothing={drawsNothingLayerIds?.has(layer.id) ?? false}
@@ -985,6 +1000,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
           onBulkApplyStyle={onBulkApplyStyle}
           isDeleting={isDeleting}
           deletingCount={deletingCount}
+          widgetCounts={widgetCounts}
         />
       )}
     </div>

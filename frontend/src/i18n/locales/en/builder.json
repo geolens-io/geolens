@@ -1543,6 +1543,8 @@
     "confirmDelete": {
       "message": "Are you sure? This cannot be undone.",
       "messageDissolvesGroup": "Are you sure? This cannot be undone, and the group \"{{group}}\" will also be removed.",
+      "widgets_one": "This also deletes {{count}} dashboard widget.",
+      "widgets_other": "This also deletes {{count}} dashboard widgets.",
       "delete": "Delete",
       "keep": "Keep layer"
     },
