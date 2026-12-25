@@ -95,7 +95,7 @@
     "editDetails": "Modifier les détails",
     "editGeometry": "Modifier les entités",
     "draw": "Dessiner",
-    "reupload": "Recharger",
+    "reupload": "Réimporter",
     "reuploadTooltip": "Remplacer le fichier source de ce jeu de données",
     "createVrtTooltip": "Créer une mosaïque VRT à partir de ce raster",
     "delete": "Supprimer",
@@ -415,24 +415,24 @@
     "hiddenVrts_other": "{{count}} VRTs que vous ne pouvez pas voir"
   },
   "reupload": {
-    "title": "Recharger le jeu de données",
+    "title": "Réimporter le jeu de données",
     "descriptions": {
-      "sourceSelect": "Choisissez une source pour ce rechargement.",
+      "sourceSelect": "Choisissez une source pour cette réimportation.",
       "select": "Sélectionnez un fichier pour remplacer les données actuelles du jeu de données.",
       "serviceConnect": "Connectez-vous à un service et choisissez une couche.",
       "layerSelect": "Choisissez la couche du service à prévisualiser.",
       "fileLayerSelect": "Choisissez la couche de ce fichier multicouche.",
       "uploading": "Téléversement et analyse du fichier...",
       "preview": "Vérifiez les modifications avant de confirmer.",
-      "committing": "Validation du rechargement...",
+      "committing": "Validation de la réimportation...",
       "tracking": "Le jeu de données est en cours de mise à jour en arrière-plan.",
       "complete": "Le jeu de données a été mis à jour avec succès.",
-      "unchanged": "Le rechargement s’est terminé sans modifier le jeu de données.",
+      "unchanged": "La réimportation s’est terminée sans modifier le jeu de données.",
       "held": "Ce remplacement a été mis en attente de révision.",
-      "error": "Un problème est survenu lors du rechargement."
+      "error": "Un problème est survenu lors de la réimportation."
     },
     "sourceSelector": {
-      "helpText": "Sélectionnez si vous souhaitez recharger depuis un fichier local ou une URL de service.",
+      "helpText": "Sélectionnez si vous souhaitez réimporter depuis un fichier local ou une URL de service.",
       "active": "Source : {{source}}",
       "file": "Fichier",
       "service": "URL de service"
@@ -448,11 +448,11 @@
       "emptyState": "Aucune couche trouvée pour ce service.",
       "unsupportedLayerType": "{{type}} ne contient aucune entité et ne peut pas servir à un nouvel envoi.",
       "previewLayer": "Prévisualiser la couche",
-      "previewing": "Préparation de la prévisualisation du rechargement...",
+      "previewing": "Préparation de la prévisualisation de la réimportation...",
       "layerLabel": "Couche :",
       "connectFailed": "Échec de la connexion au service.",
       "previewFailed": "Échec de la prévisualisation de la couche sélectionnée.",
-      "retryNeedsToken": "Si cette source nécessite une authentification, relancez le rechargement avec un nouveau jeton d'accès.",
+      "retryNeedsToken": "Si cette source nécessite une authentification, relancez la réimportation avec un nouveau jeton d'accès.",
       "columns": {
         "name": "Nom",
         "geometry": "Géométrie",
@@ -479,26 +479,26 @@
     "file": "Fichier :",
     "schemaChangeAdvisory": "Le schéma diffère de la version précédente : {{added}} colonnes ajoutées, {{removed}} supprimées.",
     "reviewReasonsLabel": "Modifications à vérifier",
-    "warningSchemaChanges": "Attention : ce rechargement inclut des modifications de schéma qui peuvent affecter les requêtes existantes.",
-    "confirmReupload": "Confirmer le rechargement",
+    "warningSchemaChanges": "Attention : cette réimportation inclut des modifications de schéma qui peuvent affecter les requêtes existantes.",
+    "confirmReupload": "Confirmer la réimportation",
     "crsInvalid": "Saisissez un code EPSG entier, par exemple 27700.",
     "crsMissing": "GeoLens n'a pas pu lire de système de coordonnées dans ce fichier. Saisissez le code EPSG de ses coordonnées ; le remplacement échoue sans lui.",
-    "committingMessage": "Validation du rechargement...",
-    "processingMessage": "Traitement du rechargement...",
+    "committingMessage": "Validation de la réimportation...",
+    "processingMessage": "Traitement de la réimportation...",
     "trackingBackground": "Le jeu de données est en cours de mise à jour en arrière-plan.",
-    "completeTitle": "Rechargement terminé !",
+    "completeTitle": "Réimportation terminée !",
     "completeMessage": "Le jeu de données a été mis à jour.",
     "unchangedTitle": "Rien n’a changé",
     "unchangedMessage": "Les données correspondaient à celles que le jeu de données contient déjà ; aucune nouvelle version n’a donc été publiée.",
     "errorFallback": "Une erreur inattendue s'est produite.",
     "tryAgain": "Réessayer",
     "refreshingOrigin": "Actualisation...",
-    "toastSuccess": "Rechargement terminé !",
-    "toastUnchanged": "Rechargement terminé : rien n’a changé",
+    "toastSuccess": "Réimportation terminée !",
+    "toastUnchanged": "Réimportation terminée : rien n’a changé",
     "uploadFailed": "Échec du téléversement. Veuillez réessayer.",
     "commitFailed": "Échec de la validation. Veuillez réessayer.",
     "originRefreshFailed": "Impossible d'actualiser les informations du jeu de données après ce conflit. Rechargez la page et réessayez.",
-    "jobFailed": "La tâche de rechargement a échoué.",
+    "jobFailed": "La tâche de réimportation a échoué.",
     "jobCancelled": "Le renvoi a été annulé."
   },
   "quality": {
@@ -951,24 +951,24 @@
       "unknown": "Origine non enregistrée"
     },
     "description": {
-      "upload": "Importé depuis un fichier. GeoLens conserve une copie propre pour les requêtes et les tuiles.",
+      "upload": "Importé depuis un fichier. GeoLens conserve sa propre copie pour les requêtes et les tuiles.",
       "postgis": "Référencé directement depuis une table existante de cette base GeoLens. Aucune copie n’a été créée.",
-      "service": "Importé depuis un service distant. GeoLens conserve une copie propre pour les requêtes et les tuiles locales.",
+      "service": "Importé depuis un service distant. GeoLens conserve sa propre copie pour les requêtes et les tuiles locales.",
       "stac": "Référencé à distance depuis un catalogue STAC. La ressource source doit rester disponible.",
-      "created": "Créé dans GeoLens et stocké comme un jeu de données propre et modifiable.",
+      "created": "Créé dans GeoLens et stocké comme un jeu de données modifiable appartenant à GeoLens.",
       "vrt": "Composé d’autres jeux de données raster gérés par GeoLens.",
       "unknown": "Aucune origine lisible par machine n’est enregistrée pour ce jeu de données.",
-      "database": "Importé depuis une base de données connectée. GeoLens garde une copie propre ; une actualisation recopie la table."
+      "database": "Importé depuis une base de données connectée. GeoLens garde sa propre copie ; une actualisation recopie la table."
     },
     "storage": {
-      "upload": "Copie propre",
+      "upload": "Copie GeoLens",
       "postgis": "Référencé sur place",
-      "service": "Copie propre",
+      "service": "Copie GeoLens",
       "stac": "Référence distante",
-      "created": "Copie propre",
+      "created": "Copie GeoLens",
       "vrt": "Composite",
       "unknown": "Non enregistré",
-      "database": "Copie propre"
+      "database": "Copie GeoLens"
     },
     "openInArcgis": "Ouvrir dans ArcGIS",
     "opensInNewTab": "s'ouvre dans un nouvel onglet",
@@ -1069,7 +1069,7 @@
         },
         "wfs": {
           "intro": "Cette source a refusé l'actualisation sans condition car elle nécessite un identifiant. Renvoyez-le ci-dessous.",
-          "escapeHatch": "Si la source est désormais publique, réimportez-la depuis la fenêtre Recharger sans identifiant pour lever cette exigence."
+          "escapeHatch": "Si la source est désormais publique, réimportez-la depuis la fenêtre Réimporter sans identifiant pour lever cette exigence."
         },
         "service": {
           "methodLabel": "Authentification",
