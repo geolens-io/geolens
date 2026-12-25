@@ -781,6 +781,7 @@
     "other": "Accès supplémentaire",
     "noDistributions": "Aucun autre téléchargement ou service n’est répertorié ici.",
     "connectWithClient": "Se connecter avec QGIS, Python ou curl",
+    "snippetKeyHint": "Ce jeu de données n'est pas ouvert à tous : chaque client a donc aussi besoin d'une clé API dans un en-tête X-Api-Key. Dans QGIS, choisissez la méthode API Header sous Authentification. Utilisez une clé en lecture seule.",
     "accessPermissions": "Qui peut accéder à ce jeu de données",
     "primary": "Principal",
     "copyUrl": "Copier l'URL",

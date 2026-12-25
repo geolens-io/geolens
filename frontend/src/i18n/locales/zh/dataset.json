@@ -743,6 +743,7 @@
     "other": "其他访问方式",
     "noDistributions": "此处未列出其他下载项或服务。",
     "connectWithClient": "使用 QGIS、Python 或 curl 连接",
+    "snippetKeyHint": "此数据集并非对所有人开放，因此每个客户端还需要在 X-Api-Key 请求头中提供 API 密钥。在 QGIS 中，请在“身份验证”下选择 API Header 方法。请使用只读密钥。",
     "accessPermissions": "谁可以访问此数据集",
     "primary": "主要",
     "copyUrl": "复制 URL",

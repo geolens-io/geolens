@@ -41,6 +41,8 @@ describe('EditorRoute', () => {
     renderWithRoutes('/');
 
     expect(screen.getByText('403')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse catalog' })).toHaveAttribute('href', '/');
+    expect(document.title).toBe('Forbidden — Editor or Admin access required - GeoLens');
   });
 
   it('renders child content for editor user', () => {

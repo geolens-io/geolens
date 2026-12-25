@@ -184,6 +184,18 @@ describe('AccessTab', () => {
     expect(within(header).getByRole('button')).toHaveClass('shrink-0');
   });
 
+  it('asks for an API key beside the API snippet only when reading needs one', () => {
+    const { rerender } = render(<AccessTab dataset={makeDataset({ visibility: 'public' })} />);
+    const snippet = () => screen.getByRole('region', { name: 'curl code example' }).textContent;
+    const hint = /each client also needs an API key in an X-Api-Key header/;
+    expect(snippet()).not.toContain('X-Api-Key');
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+
+    rerender(<AccessTab dataset={makeDataset({ visibility: 'restricted' })} />);
+    expect(snippet()).toMatch(/curl -H "X-Api-Key: YOUR_API_KEY" "http/);
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
   it('gives the API snippet a keyboard stop named after the client', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

@@ -781,6 +781,7 @@
     "other": "Acceso adicional",
     "noDistributions": "No se muestran aquí otras descargas ni servicios.",
     "connectWithClient": "Conectar con QGIS, Python o curl",
+    "snippetKeyHint": "Este conjunto de datos no está abierto a todos, así que cada cliente necesita además una clave de API en un encabezado X-Api-Key. En QGIS, elige el método API Header en Autenticación. Usa una clave de solo lectura.",
     "accessPermissions": "Quién puede acceder a este conjunto de datos",
     "primary": "Primario",
     "copyUrl": "Copiar URL",

@@ -137,11 +137,13 @@ function ApiSnippet({
   collectionId,
   ogcFeaturesUrl,
   srid,
+  needsKey,
 }: {
   apiBaseUrl: string;
   collectionId: string;
   ogcFeaturesUrl: string;
   srid: number;
+  needsKey: boolean;
 }) {
   const { t } = useTranslation('dataset');
   const [activeTab, setActiveTab] = useState<SnippetTab>('curl');
@@ -151,9 +153,10 @@ function ApiSnippet({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const curlUrl = buildCurlUrl(ogcFeaturesUrl);
+  const curlKey = needsKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
 
   const plainText: Record<SnippetTab, string> = {
-    curl: `# Fetch the first 10 features as GeoJSON\ncurl "${curlUrl}"`,
+    curl: `# Fetch the first 10 features as GeoJSON\ncurl ${curlKey}"${curlUrl}"`,
     python: `import geopandas as gpd\n\ngdf = gpd.read_file(\n    "${ogcFeaturesUrl}"\n)\ngdf.head()`,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
@@ -162,7 +165,7 @@ function ApiSnippet({
     curl: (
       <>
         <span className={SYN.com}>{'# Fetch the first 10 features as GeoJSON'}</span>{'\n'}
-        curl <span className={SYN.str}>{`"${curlUrl}"`}</span>
+        curl {curlKey}<span className={SYN.str}>{`"${curlUrl}"`}</span>
       </>
     ),
     python: (
@@ -240,6 +243,7 @@ function ApiSnippet({
           {highlighted[activeTab]}
         </SnippetPre>
       </div>
+      {needsKey && <p className="mt-2 text-xs text-muted-foreground">{t('distributions.snippetKeyHint')}</p>}
     </section>
   );
 }
@@ -488,6 +492,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit, o
           collectionId={dataset.id}
           ogcFeaturesUrl={endpoints.ogcFeaturesUrl}
           srid={dataset.srid ?? 4326}
+          needsKey={needsApiKey(dataset.visibility, dataset.record_status)}
         />
       )}
 

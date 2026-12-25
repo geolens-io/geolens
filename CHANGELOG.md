@@ -389,6 +389,10 @@ restart and what to do when an upgrade fails partway.
 - A signed-out visitor who opens a link to a dataset they can't see gets a Sign
   in button. That button and the header's Sign In return to the same page
   afterwards, also with single sign-on.
+- For a dataset that isn't public, the curl, Python and QGIS examples on its
+  Access tab now say that they need an API key. Signed-out visitors no longer get
+  an empty Validation Status card on the Metadata tab. The page that refuses the
+  import page to viewers has a title and a link to the catalog.
 - Revoking several embed tokens at once from the admin page no longer answers 500
   when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate

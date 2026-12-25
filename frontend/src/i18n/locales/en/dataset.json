@@ -743,6 +743,7 @@
     "other": "Additional Access",
     "noDistributions": "No additional downloads or services are listed here.",
     "connectWithClient": "Connect with QGIS, Python, or curl",
+    "snippetKeyHint": "This dataset isn't open to everyone, so each client also needs an API key in an X-Api-Key header. In QGIS, pick the API Header method under Authentication. Use a read-only key.",
     "accessPermissions": "Who can access this dataset",
     "primary": "Primary",
     "copyUrl": "Copy URL",

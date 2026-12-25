@@ -211,18 +211,21 @@ export function MetadataTab({
         onDraftDirtyChange={onDraftDirtyChange}
       />
 
-      <Card data-field-anchor="validation">
-        <CardHeader>
-          <CardTitle level={2} className="text-base">{t('validation.title')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ValidationStatus
-            datasetId={dataset.id}
-            canEdit={canEdit}
-            onNavigateToField={onNavigateToValidationField}
-          />
-        </CardContent>
-      </Card>
+      {/* The checks are read only for signed-in users. */}
+      {token && (
+        <Card data-field-anchor="validation">
+          <CardHeader>
+            <CardTitle level={2} className="text-base">{t('validation.title')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ValidationStatus
+              datasetId={dataset.id}
+              canEdit={canEdit}
+              onNavigateToField={onNavigateToValidationField}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
