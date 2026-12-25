@@ -750,3 +750,27 @@ describe('separator-only in_list and boolean != (B-054/F-05, F-06)', () => {
     expect(within(valueRow).getByRole('combobox', { name: 'Value' })).toBeInTheDocument();
   });
 });
+
+describe('a condition on a column the dataset no longer has', () => {
+  const renderFilter = (field: string) =>
+    render(
+      createElement(LayerFilterEditor, {
+        columnInfo: columns,
+        filter: ['==', ['get', field], 5] as FilterSpecification,
+        onFilterChange: vi.fn(),
+        featureCount: 0,
+      }),
+    );
+
+  it('names the column instead of pointing off-screen', () => {
+    renderFilter('score');
+    expect(screen.getByText(/Column "score" is no longer available/)).toBeInTheDocument();
+    expect(screen.queryByText(/off-screen/)).not.toBeInTheDocument();
+  });
+
+  it('says nothing about gid, which every tile carries', () => {
+    renderFilter('gid');
+    expect(screen.queryByText(/no longer available/)).not.toBeInTheDocument();
+    expect(screen.getByText(/off-screen/)).toBeInTheDocument();
+  });
+});

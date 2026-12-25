@@ -406,6 +406,7 @@
     "resetConfirmCancel": "保留样式"
   },
   "filters": {
+    "missingColumnHelp": "请选择其他列或移除该条件。",
     "title": "筛选器",
     "layerTitle": "图层筛选器",
     "clearAll": "全部清除",
@@ -438,7 +439,9 @@
     },
     "removeCondition": "移除条件"
   },
+  "missingColumn": "列“{{column}}”已不可用。",
   "labels": {
+    "missingColumnHelp": "请选择其他列或关闭标注。",
     "title": "标注",
     "scopeHelp": "标注设置仅应用于此图层。",
     "enable": "启用标注",
@@ -505,7 +508,7 @@
     "numericColumnsAvailable_one": "分级模式下有 {{count}} 个可用数值列。",
     "numericColumnsAvailable_other": "分级模式下有 {{count}} 个可用数值列。",
     "switchToGraduated": "切换到分级模式",
-    "missingColumnHelp": "列“{{column}}”已不可用。请选择其他列或清除数据驱动样式。",
+    "missingColumnHelp": "请选择其他列或清除数据驱动样式。",
     "statsUnavailableHelp": "此列的统计数据尚不可用。请选择其他数值列，或等待数据集处理完成后再试。",
     "colorRamp": "色带",
     "method": "方法",
@@ -957,7 +960,7 @@
     "mapDuplicated": "地图复制成功",
     "mapDuplicateFailed": "复制地图失败",
     "mapForkedExcluded": "地图副本已创建！已排除 {{count}} 个图层——您没有这些数据集的访问权限",
-    "popupConfigInvalidNamed": "无法保存：图层“{{layerName}}”的弹窗表达式无效。",
+    "popupConfigInvalidNamed": "无法保存：图层“{{layerName}}”的弹窗标题使用了不可用的列（{{columns}}）。请在该图层的“弹窗”选项卡中修改标题模板。",
     "popupConfigBackendRejected": "服务器拒绝了弹窗配置（{{field}}）。请调整该图层的弹窗模板后重新保存。",
     "layerFallbackName": "未命名图层",
     "terrainDisabledSourceRemoved": "3D 地形已禁用——其源图层已被移除。",
@@ -1567,6 +1570,7 @@
       "columns": "列"
     },
     "emptyResult": {
+      "missingColumn": "筛选器使用了已不可用的列，因此没有匹配结果。请修改条件或清除筛选器。",
       "title": "视野内 0 个要素——请检查筛选器",
       "help": "当前筛选器在可见地图区域内没有匹配项。匹配项可能在屏幕外——请平移或缩小地图、调整条件或清除筛选器。",
       "clear": "清除筛选器"

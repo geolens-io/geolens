@@ -717,17 +717,16 @@ export function useBuilderSave(state: SaveState) {
 
     // Block save if a layer's popup expression references unknown columns.
     // Server-side validation is shape-only, so this is the UX gate.
-    const invalidLayer = localLayers.find((l) => {
+    for (const l of localLayers) {
       const cfg = l.popup_config;
-      if (!cfg?.enabled || !cfg.expression) return false;
+      if (!cfg?.enabled || !cfg.expression) continue;
       // Skip when column metadata is absent; the server is authoritative.
-      if (!l.dataset_column_info) return false;
-      const columns = l.dataset_column_info.map((c) => c.name);
-      return !validatePlaceholders(extractPlaceholders(cfg.expression), columns).ok;
-    });
-    if (invalidLayer) {
-      const layerName = invalidLayer.display_name ?? t('toasts.layerFallbackName');
-      toast.error(t('toasts.popupConfigInvalidNamed', { layerName }), { id: 'popup-config-invalid', duration: 6000 });
+      if (!l.dataset_column_info) continue;
+      const known = l.dataset_column_info.map((c) => c.name);
+      const { ok, unknown } = validatePlaceholders(extractPlaceholders(cfg.expression), known);
+      if (ok) continue;
+      const layerName = l.display_name ?? t('toasts.layerFallbackName');
+      toast.error(t('toasts.popupConfigInvalidNamed', { layerName, columns: unknown.join(', ') }), { id: 'popup-config-invalid', duration: 6000 });
       return;
     }
     // A layer filter counts toward each widget's request, so an unedited dashboard is checked for size too.

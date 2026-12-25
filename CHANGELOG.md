@@ -948,6 +948,9 @@ restart and what to do when an upgrade fails partway.
   and its list of commands shows the whole names.
 - Admin > Published Maps asks about one embed token in the singular, and says
   what revoking it does.
+- When a field a map uses was deleted, the map builder's Filter and Labels
+  tabs name it, and a refused save names the field of the popup title and the
+  tab to fix it in.
 
 ### Security
 

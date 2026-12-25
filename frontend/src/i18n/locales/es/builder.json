@@ -406,6 +406,7 @@
     "resetConfirmCancel": "Mantener estilo"
   },
   "filters": {
+    "missingColumnHelp": "Elija otra columna o quite la condición.",
     "title": "Filtros",
     "layerTitle": "Filtro de capa",
     "clearAll": "Borrar todo",
@@ -438,7 +439,9 @@
     "clearLayer": "Borrar el filtro de {{layer}}",
     "combinator": "Condición de coincidencia"
   },
+  "missingColumn": "La columna \"{{column}}\" ya no está disponible.",
   "labels": {
+    "missingColumnHelp": "Elija otra columna o desactive las etiquetas.",
     "title": "Etiquetas",
     "scopeHelp": "La configuración de etiquetas se aplica solo a esta capa.",
     "column": "Columna",
@@ -505,7 +508,7 @@
     "numericColumnsAvailable_one": "{{count}} columna numérica disponible en modo graduado.",
     "numericColumnsAvailable_other": "{{count}} columnas numéricas disponibles en modo graduado.",
     "switchToGraduated": "Cambiar a modo graduado",
-    "missingColumnHelp": "La columna \"{{column}}\" ya no está disponible. Elija otra columna o borre el estilo basado en datos.",
+    "missingColumnHelp": "Elija otra columna o borre el estilo basado en datos.",
     "statsUnavailableHelp": "Las estadísticas aún no están disponibles para esta columna. Elija otra columna numérica o inténtelo después de procesar el dataset.",
     "colorRamp": "Rampa de colores",
     "method": "Método",
@@ -957,7 +960,7 @@
     "mapDuplicated": "Mapa duplicado exitosamente",
     "mapDuplicateFailed": "Error al duplicar el mapa",
     "mapForkedExcluded": "¡Mapa bifurcado! {{count}} capa(s) excluida(s) -- no tiene acceso a esos conjuntos de datos",
-    "popupConfigInvalidNamed": "No se puede guardar: la capa \"{{layerName}}\" tiene una expresión de popup inválida.",
+    "popupConfigInvalidNamed": "No se puede guardar: el título del popup de la capa \"{{layerName}}\" usa una columna que no está disponible ({{columns}}). Cambie la plantilla del título en la pestaña Popup de la capa.",
     "popupConfigBackendRejected": "El servidor rechazó la configuración del popup ({{field}}). Ajusta la plantilla de popup de la capa y guarda de nuevo.",
     "layerFallbackName": "Capa sin título",
     "terrainDisabledSourceRemoved": "Terreno 3D desactivado: se eliminó su capa de origen.",
@@ -1556,6 +1559,7 @@
       "columns": "Columnas"
     },
     "emptyResult": {
+      "missingColumn": "El filtro usa una columna que ya no está disponible, así que no coincide con nada. Cambie la condición o borre el filtro.",
       "title": "0 entidades a la vista: revisa tu filtro",
       "help": "El filtro actual no coincide con nada en el área visible del mapa. Puede haber coincidencias fuera de pantalla: desplázate o aleja el zoom, ajusta una condición o borra el filtro.",
       "clear": "Limpiar filtro"

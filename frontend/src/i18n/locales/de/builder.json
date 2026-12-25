@@ -406,6 +406,7 @@
     "resetConfirmCancel": "Stil behalten"
   },
   "filters": {
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder entfernen Sie die Bedingung.",
     "title": "Filter",
     "layerTitle": "Layer-Filter",
     "clearAll": "Alle löschen",
@@ -438,7 +439,9 @@
     "clearLayer": "Filter für {{layer}} löschen",
     "combinator": "Verknüpfungsbedingung"
   },
+  "missingColumn": "Spalte \"{{column}}\" ist nicht mehr verfügbar.",
   "labels": {
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder schalten Sie die Beschriftungen aus.",
     "title": "Beschriftungen",
     "scopeHelp": "Beschriftungseinstellungen gelten nur für diesen Layer.",
     "column": "Spalte",
@@ -505,7 +508,7 @@
     "numericColumnsAvailable_one": "{{count}} numerische Spalte im abgestuften Modus verfügbar.",
     "numericColumnsAvailable_other": "{{count}} numerische Spalten im abgestuften Modus verfügbar.",
     "switchToGraduated": "Zu abgestuftem Modus wechseln",
-    "missingColumnHelp": "Spalte \"{{column}}\" ist nicht mehr verfügbar. Wählen Sie eine andere Spalte oder entfernen Sie den datengesteuerten Stil.",
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder entfernen Sie den datengesteuerten Stil.",
     "statsUnavailableHelp": "Für diese Spalte sind noch keine Statistiken verfügbar. Wählen Sie eine andere numerische Spalte oder versuchen Sie es nach der Dataset-Verarbeitung erneut.",
     "colorRamp": "Farbverlauf",
     "method": "Methode",
@@ -957,7 +960,7 @@
     "mapDuplicated": "Karte erfolgreich dupliziert",
     "mapDuplicateFailed": "Karte konnte nicht dupliziert werden",
     "mapForkedExcluded": "Karte abgeleitet! {{count}} Layer ausgeschlossen -- Sie haben keinen Zugriff auf diese Datensätze",
-    "popupConfigInvalidNamed": "Speichern nicht möglich: Layer \"{{layerName}}\" hat einen ungültigen Popup-Ausdruck.",
+    "popupConfigInvalidNamed": "Speichern nicht möglich: Der Popup-Titel des Layers \"{{layerName}}\" verwendet eine Spalte, die nicht verfügbar ist ({{columns}}). Ändern Sie die Titelvorlage im Tab \"Popup\" des Layers.",
     "popupConfigBackendRejected": "Der Server hat die Popup-Konfiguration abgelehnt ({{field}}). Passen Sie die Popup-Vorlage des Layers an und speichern Sie erneut.",
     "layerFallbackName": "Unbenannter Layer",
     "terrainDisabledSourceRemoved": "3D-Gelände deaktiviert – die Quellebene wurde entfernt.",
@@ -1556,6 +1559,7 @@
       "columns": "Spalten"
     },
     "emptyResult": {
+      "missingColumn": "Der Filter verwendet eine Spalte, die nicht mehr verfügbar ist, und findet daher nichts. Ändern Sie die Bedingung oder löschen Sie den Filter.",
       "title": "0 Features im Sichtbereich – Filter prüfen",
       "help": "Der aktuelle Filter trifft im sichtbaren Kartenbereich auf nichts zu. Treffer können außerhalb des Bildschirms liegen – verschieben oder herauszoomen, eine Bedingung anpassen oder den Filter löschen.",
       "clear": "Filter löschen"

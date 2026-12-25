@@ -80,7 +80,9 @@ vi.mock('sonner', () => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { columns?: string }) => (options?.columns ? `${key} ${options.columns}` : key),
+  }),
 }));
 
 const mockBlocker = { state: 'unblocked' as const, reset: vi.fn(), proceed: vi.fn() };
@@ -1575,7 +1577,7 @@ describe('useBuilderSave', () => {
     // t() mock returns the key; we verify the NEW key (not popupConfigInvalid) is used
     // and the toast options preserve dedupe id + extended duration
     expect(toast.error).toHaveBeenCalledWith(
-      'toasts.popupConfigInvalidNamed',
+      'toasts.popupConfigInvalidNamed missing_column',
       expect.objectContaining({ id: 'popup-config-invalid', duration: 6000 }),
     );
     expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
@@ -1817,7 +1819,7 @@ describe('useBuilderSave', () => {
 
     // Same key, same options — fallback name path also goes through popupConfigInvalidNamed
     expect(toast.error).toHaveBeenCalledWith(
-      'toasts.popupConfigInvalidNamed',
+      'toasts.popupConfigInvalidNamed missing_column',
       expect.objectContaining({ id: 'popup-config-invalid', duration: 6000 }),
     );
     expect(mockUpdateMapMutateAsync).not.toHaveBeenCalled();
@@ -1845,7 +1847,7 @@ describe('useBuilderSave', () => {
     // Save must proceed — no blocking toast, mutation called
     const { toast } = await import('sonner');
     expect(toast.error).not.toHaveBeenCalledWith(
-      'toasts.popupConfigInvalidNamed',
+      expect.stringContaining('toasts.popupConfigInvalidNamed'),
       expect.anything(),
     );
     expect(mockUpdateMapMutateAsync).toHaveBeenCalled();

@@ -406,6 +406,7 @@
     "resetConfirmCancel": "Keep style"
   },
   "filters": {
+    "missingColumnHelp": "Pick another column or remove the condition.",
     "title": "Filters",
     "layerTitle": "Layer filter",
     "clearAll": "Clear all",
@@ -438,7 +439,9 @@
     },
     "removeCondition": "Remove condition"
   },
+  "missingColumn": "Column \"{{column}}\" is no longer available.",
   "labels": {
+    "missingColumnHelp": "Pick another column or turn the labels off.",
     "title": "Labels",
     "scopeHelp": "Label settings apply only to this layer.",
     "enable": "Enable labels",
@@ -505,7 +508,7 @@
     "numericColumnsAvailable_one": "{{count}} numeric column available in graduated mode.",
     "numericColumnsAvailable_other": "{{count}} numeric columns available in graduated mode.",
     "switchToGraduated": "Switch to graduated mode",
-    "missingColumnHelp": "Column \"{{column}}\" is no longer available. Pick another column or clear the data-driven style.",
+    "missingColumnHelp": "Pick another column or clear the data-driven style.",
     "statsUnavailableHelp": "Statistics are not available for this column yet. Pick another numeric column or try again after the dataset finishes processing.",
     "colorRamp": "Color Ramp",
     "method": "Method",
@@ -957,7 +960,7 @@
     "mapDuplicated": "Map duplicated successfully",
     "mapDuplicateFailed": "Failed to duplicate map",
     "mapForkedExcluded": "Map forked! {{count}} layer(s) excluded -- you don't have access to those datasets",
-    "popupConfigInvalidNamed": "Cannot save: layer \"{{layerName}}\" has an invalid popup expression.",
+    "popupConfigInvalidNamed": "Cannot save: the popup title of layer \"{{layerName}}\" uses a column that is not available ({{columns}}). Change the title template in the layer's Popup tab.",
     "popupConfigBackendRejected": "Server rejected the popup configuration ({{field}}). Adjust the layer's popup template and save again.",
     "layerFallbackName": "Untitled layer",
     "terrainDisabledSourceRemoved": "3D terrain disabled — its source layer was removed.",
@@ -1567,6 +1570,7 @@
       "columns": "Columns"
     },
     "emptyResult": {
+      "missingColumn": "The filter uses a column that is no longer available, so it matches nothing. Change the condition or clear the filter.",
       "title": "0 features in view — check your filter",
       "help": "The current filter matches nothing in the visible map area. Matches may exist off-screen — pan or zoom out, adjust a condition, or clear the filter.",
       "clear": "Clear filter"

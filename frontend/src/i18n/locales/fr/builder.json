@@ -406,6 +406,7 @@
     "resetConfirmCancel": "Conserver le style"
   },
   "filters": {
+    "missingColumnHelp": "Choisissez une autre colonne ou supprimez la condition.",
     "title": "Filtres",
     "layerTitle": "Filtre de couche",
     "clearAll": "Tout effacer",
@@ -438,7 +439,9 @@
     "clearLayer": "Effacer le filtre de {{layer}}",
     "combinator": "Condition de correspondance"
   },
+  "missingColumn": "La colonne \"{{column}}\" n'est plus disponible.",
   "labels": {
+    "missingColumnHelp": "Choisissez une autre colonne ou désactivez les étiquettes.",
     "title": "Étiquettes",
     "scopeHelp": "Les paramètres d'étiquettes s'appliquent uniquement à cette couche.",
     "column": "Colonne",
@@ -505,7 +508,7 @@
     "numericColumnsAvailable_one": "{{count}} colonne numérique disponible en mode gradué.",
     "numericColumnsAvailable_other": "{{count}} colonnes numériques disponibles en mode gradué.",
     "switchToGraduated": "Passer en mode gradué",
-    "missingColumnHelp": "La colonne \"{{column}}\" n'est plus disponible. Choisissez une autre colonne ou effacez le style piloté par les données.",
+    "missingColumnHelp": "Choisissez une autre colonne ou effacez le style piloté par les données.",
     "statsUnavailableHelp": "Les statistiques ne sont pas encore disponibles pour cette colonne. Choisissez une autre colonne numérique ou réessayez après le traitement du jeu de données.",
     "colorRamp": "Palette de couleurs",
     "method": "Méthode",
@@ -957,7 +960,7 @@
     "mapDuplicated": "Carte dupliquée avec succès",
     "mapDuplicateFailed": "Échec de la duplication de la carte",
     "mapForkedExcluded": "Carte dérivée ! {{count}} couche(s) exclue(s) -- vous n'avez pas accès à ces jeux de données",
-    "popupConfigInvalidNamed": "Impossible d'enregistrer : la couche \"{{layerName}}\" a une expression de popup invalide.",
+    "popupConfigInvalidNamed": "Impossible d'enregistrer : le titre du popup de la couche \"{{layerName}}\" utilise une colonne qui n'est pas disponible ({{columns}}). Modifiez le modèle du titre dans l'onglet Popup de la couche.",
     "popupConfigBackendRejected": "Le serveur a rejeté la configuration du popup ({{field}}). Ajustez le modèle de popup de la couche et enregistrez à nouveau.",
     "layerFallbackName": "Couche sans titre",
     "terrainDisabledSourceRemoved": "Relief 3D désactivé — sa couche source a été supprimée.",
@@ -1556,6 +1559,7 @@
       "columns": "Colonnes"
     },
     "emptyResult": {
+      "missingColumn": "Le filtre utilise une colonne qui n'est plus disponible et ne correspond donc à rien. Modifiez la condition ou effacez le filtre.",
       "title": "0 entités visibles — vérifiez votre filtre",
       "help": "Le filtre actuel ne correspond à rien dans la zone visible de la carte. Des correspondances peuvent exister hors écran — déplacez la carte ou dézoomez, ajustez une condition ou effacez le filtre.",
       "clear": "Effacer le filtre"
