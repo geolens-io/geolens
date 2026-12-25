@@ -30,6 +30,7 @@ _LIMIT_CTX_KEYS = frozenset(
         "multiple_of",
         "max_digits",
         "decimal_places",
+        "min_classes",
     }
 )
 

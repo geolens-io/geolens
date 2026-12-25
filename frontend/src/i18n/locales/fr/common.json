@@ -418,9 +418,6 @@
     "remotePreviewError": "Impossible d'afficher l'aperçu de la couche distante. Le service est peut-être indisponible ou le format de la couche n'est pas pris en charge.",
     "datasetMembershipNotFound": "Appartenance au jeu de données introuvable",
     "sharedMapExpired": "Ce lien de carte partagée a expiré ou a été révoqué",
-    "forbidden": "403",
-    "forbiddenAdmin": "Interdit — Accès administrateur requis",
-    "forbiddenEditor": "Interdit — Accès éditeur ou administrateur requis",
     "loadFailed": "Échec du chargement",
     "mapMessage": "Erreur de carte — certains calques pourraient ne pas s'afficher correctement.",
     "networkUnavailable": "Réseau indisponible. Vérifiez votre connexion.",
@@ -470,7 +467,20 @@
     "passwordUnchanged": "Choisissez un nouveau mot de passe différent de l'actuel.",
     "epochUnitsNeedTemporalInteger": "Les unités d'horodatage ne s'appliquent qu'aux colonnes entières ayant le rôle temporel.",
     "timePeriodReversed": "La période ne peut pas se terminer avant d'avoir commencé. Modifiez d'abord l'autre date.",
-    "columnNotFound": "Cette colonne n'existe plus dans le jeu de données. Rechargez la page pour voir les colonnes actuelles."
+    "columnNotFound": "Cette colonne n'existe plus dans le jeu de données. Rechargez la page pour voir les colonnes actuelles.",
+    "uploadForbiddenTitle": "Vous ne pouvez pas importer de données",
+    "uploadForbidden": "Votre rôle ne permet pas de téléverser des jeux de données. Un administrateur peut changer cela.",
+    "permissionsLoadFailed": "GeoLens n'a pas pu vérifier vos permissions.",
+    "passwordTooFewClasses": "{{field}} doit contenir au moins {{limit}} de ces types : minuscules, majuscules, chiffres, symboles.",
+    "passwordTooManyBytes": "{{field}} doit faire au plus {{limit}} octets. Les lettres accentuées, les autres écritures et les émojis prennent chacun plus d'un octet.",
+    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé",
+    "emailTaken": "Cette adresse e-mail est déjà utilisée",
+    "awaitingEmailConfirmation": "Confirmez d'abord votre adresse e-mail : ouvrez le lien du message que nous vous avons envoyé, puis connectez-vous.",
+    "configurationLocked": "La configuration est définie par des variables d'environnement et ne peut pas être modifiée ici.",
+    "passwordLoginNeedsProvider": "La connexion par mot de passe ne peut pas être désactivée tant qu'aucun fournisseur de connexion n'est activé, car plus personne ne pourrait se connecter. Activez d'abord un fournisseur.",
+    "lastSignInProvider": "C'est le dernier fournisseur de connexion activé et la connexion par mot de passe est désactivée : plus personne ne pourrait se connecter. Activez d'abord un autre fournisseur ou la connexion par mot de passe.",
+    "configSettingInvalid": "Le fichier contient une valeur non valide pour le paramètre « {{setting}} ».",
+    "configProviderInvalid": "Le fournisseur de connexion numéro {{position}} du fichier n'est pas valide."
   },
   "settings": {
     "apiKeys": {

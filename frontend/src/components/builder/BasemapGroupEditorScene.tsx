@@ -10,6 +10,8 @@ interface BasemapPreset {
   id: string;
   name: string;
   provider?: string;
+  /** An administrator turned it off, so the map can't load it. */
+  switchedOff?: boolean;
 }
 
 interface BasemapSublayer {
@@ -142,6 +144,11 @@ export function BasemapGroupEditorScene({
                   <span className="mt-1 block truncate text-mini text-foreground">
                     {preset.name}
                   </span>
+                  {preset.switchedOff && (
+                    <span className="block text-2xs text-muted-foreground">
+                      {t('basemapGroup.switchedOff')}
+                    </span>
+                  )}
                   {preset.provider && (
                     <span className="block truncate text-2xs text-muted-foreground">
                       {preset.provider}

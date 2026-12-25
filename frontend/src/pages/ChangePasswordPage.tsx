@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { KeyRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { changePassword } from '@/api/auth';
+import { ApiError } from '@/api/client';
+import { describeFieldErrors } from '@/lib/error-map';
 import { useAuth } from '@/hooks/use-auth';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useSessionRestore } from '@/lib/session-sync';
@@ -30,6 +32,8 @@ export function ChangePasswordPage() {
   const restoring = useSessionRestore((s) => s.restoring);
   const { user, login, logout, profileFailed, retryProfile } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  // The server refused the new password itself, so only that field is marked.
+  const [newRefused, setNewRefused] = useState(false);
   const [working, setWorking] = useState(false);
 
   if (!token) {
@@ -75,13 +79,19 @@ export function ChangePasswordPage() {
       return;
     }
     setError(null);
+    setNewRefused(false);
     setWorking(true);
     const epoch = useAuthStore.getState().sessionEpoch;
     const sessionMoved = () => useAuthStore.getState().sessionEpoch !== epoch;
     try {
       await changePassword(current, next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('changePassword.failed'));
+      const refused = describeFieldErrors(err instanceof ApiError ? err.fieldErrors : undefined, {
+        new_password: t('changePassword.newPassword'),
+      }).fields.new_password;
+      setError(refused ?? (err instanceof Error ? err.message : t('changePassword.failed')));
+      setNewRefused(Boolean(refused));
+      if (refused) document.getElementById('new-password')?.focus();
       setWorking(false);
       return;
     }
@@ -108,6 +118,7 @@ export function ChangePasswordPage() {
   }
 
   const describedBy = error ? 'change-password-error' : undefined;
+  const othersInvalid = error && !newRefused ? true : undefined;
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-4 py-8">
@@ -134,8 +145,8 @@ export function ChangePasswordPage() {
                 required
                 autoComplete="current-password"
                 className="h-10"
-                aria-invalid={error ? true : undefined}
-                aria-describedby={describedBy}
+                aria-invalid={othersInvalid}
+                aria-describedby={othersInvalid && describedBy}
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -165,8 +176,8 @@ export function ChangePasswordPage() {
                 required
                 autoComplete="new-password"
                 className="h-10"
-                aria-invalid={error ? true : undefined}
-                aria-describedby={describedBy}
+                aria-invalid={othersInvalid}
+                aria-describedby={othersInvalid && describedBy}
               />
             </div>
             {error && (

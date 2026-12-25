@@ -1090,10 +1090,28 @@ describe('describeUploadRefusal', () => {
       422,
       'A VRT dataset would reach people',
     ],
+    ['Username already taken', 409, 'That username is already in use'],
+    ['Email already registered', 409, 'That email address is already in use'],
     ["A group named 'Planning' already exists", 409, 'A group named "Planning" already exists'],
     ['Group not found', 404, 'Group not found'],
   ])('gives the group refusal %j a readable message', (detail, status, text) => {
     expect(translateApiErrorDetail(detail, status)).toContain(text);
+  });
+});
+
+describe('refusals of account and configuration requests', () => {
+  it.each([
+    ['Confirm your email address before you sign in', 403, 'open the link in the message we sent you'],
+    ['Configuration locked to environment variables', 403, 'set by environment variables'],
+    ['Cannot disable password login while no SSO provider is enabled — enable an OAuth provider first', 409, 'Enable a provider first'],
+    ['Cannot reset password login to disabled while no SSO provider is enabled — enable an OAuth provider first', 409, 'Enable a provider first'],
+    ['Configuration import would disable every login method; enable password login or at least one SSO provider.', 422, 'Enable a provider first'],
+    ['Cannot disable the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first', 409, 'last enabled sign-in provider'],
+    ['Cannot delete the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first', 409, 'last enabled sign-in provider'],
+    ["Validation failed for setting 'login_rate_limit'.", 422, 'invalid value for the setting "login_rate_limit"'],
+    ['OAuth provider at index 1 requires a slug', 422, "Sign-in provider number 2 in the file isn't valid"],
+  ])('explains %j', (detail, status, expected) => {
+    expect(translateApiErrorDetail(detail, status)).toContain(expected);
   });
 });
 
