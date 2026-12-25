@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
@@ -51,6 +52,7 @@ def _api_key_response(key: ApiKey) -> AdminApiKeyListItem:
         dataset_id=key.dataset_id,
         created_at=key.created_at,
         last_used_at=key.last_used_at,
+        stopped_reason=key.stopped_reason(datetime.now(timezone.utc)),
     )
 
 

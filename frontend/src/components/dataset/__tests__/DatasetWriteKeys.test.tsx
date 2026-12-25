@@ -66,6 +66,16 @@ describe('DatasetWriteKeys', () => {
     expect(within(current).getByText(/^Expires /)).toBeInTheDocument();
   });
 
+  it('shows a key the account change stopped, not its expiry', async () => {
+    mockList.mockResolvedValue([makeKey({ stopped_reason: 'account_changed' })]);
+    render(<DatasetWriteKeys datasetId="ds-1" canCreate />);
+
+    const row = (await screen.findByText('Survey webhook')).closest('li') as HTMLElement;
+    expect(within(row).getByText('Stopped')).toBeInTheDocument();
+    expect(within(row).getByText(/^This key stopped working when/)).toBeInTheDocument();
+    expect(within(row).queryByText(/^Expires /)).not.toBeInTheDocument();
+  });
+
   it('marks a key expired when its expiry passes while the card is open', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {

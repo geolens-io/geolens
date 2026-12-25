@@ -133,6 +133,22 @@ describe('ApiKeySection expiry', () => {
     expect(container.querySelector('span.rounded-full')).toHaveAttribute('title', 'apiKeys.expired');
   });
 
+  it('marks a key that an account change stopped and says why', () => {
+    listing([makeKey({ stopped_reason: 'account_changed' })]);
+    const { container } = render(<ApiKeySection userId="u1" />);
+
+    expect(container.querySelector('span.rounded-full')).toHaveAttribute('title', 'apiKeys.stopped');
+    expect(screen.queryByText('apiKeys.active')).not.toBeInTheDocument();
+    expect(screen.getByText('apiKeys.stoppedReason.account_changed')).toBeVisible();
+  });
+
+  it('gives a revoked key no other reason', () => {
+    listing([makeKey({ is_active: false, stopped_reason: 'revoked' })]);
+    render(<ApiKeySection userId="u1" />);
+
+    expect(screen.queryByText(/stoppedReason/)).not.toBeInTheDocument();
+  });
+
   it('badges a key bound to one dataset', () => {
     listing([makeKey({ scope: 'dataset_write', dataset_id: 'ds-1' })]);
     render(<ApiKeySection userId="u1" />);

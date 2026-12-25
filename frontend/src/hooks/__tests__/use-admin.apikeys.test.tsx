@@ -4,13 +4,18 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
-import { useApiKeys } from '@/hooks/use-admin';
+import { useApiKeys, useResetUserPassword, useUpdateUser } from '@/hooks/use-admin';
 import type { ApiKeyResponse } from '@/types/api';
 
 const mockListApiKeys = vi.fn();
 vi.mock('@/api/admin', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/admin')>();
-  return { ...actual, listApiKeys: (...args: unknown[]) => mockListApiKeys(...args) };
+  return {
+    ...actual,
+    listApiKeys: (...args: unknown[]) => mockListApiKeys(...args),
+    updateUser: vi.fn().mockResolvedValue({}),
+    resetUserPassword: vi.fn().mockResolvedValue({}),
+  };
 });
 
 function makeKey(name: string): ApiKeyResponse {
@@ -82,5 +87,23 @@ describe('useApiKeys page-load error handling (#1805 review round 4 P2)', () => 
 
     expect(result.current.isError).toBe(false);
     expect(result.current.error).toBeNull();
+  });
+});
+
+describe('useApiKeys after an account change', () => {
+  it.each([
+    ['a role change', () => useUpdateUser(), { userId: 'u1', data: { role: 'viewer' } }],
+    ['a password reset', () => useResetUserPassword(), { userId: 'u1', password: 'unused' }],
+  ])('loads the keys again after %s', async (_name, useChange, change) => {
+    mockListApiKeys.mockReset().mockResolvedValue({ items: [makeKey('key-1')], total: 1 });
+    const { result } = renderHook(
+      () => ({ keys: useApiKeys('u1'), change: useChange() as { mutate: (v: unknown) => void } }),
+      { wrapper: createWrapper() },
+    );
+    await waitFor(() => expect(result.current.keys.items).toHaveLength(1));
+
+    result.current.change.mutate(change);
+
+    await waitFor(() => expect(mockListApiKeys).toHaveBeenCalledTimes(2));
   });
 });

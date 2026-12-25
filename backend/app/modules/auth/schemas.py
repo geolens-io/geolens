@@ -6,6 +6,7 @@ from typing import Literal, get_args
 
 from pydantic import AwareDatetime, BaseModel, EmailStr, Field, field_validator
 
+from app.modules.auth.models import ApiKeyStoppedReason
 from app.modules.quota.schemas import UserQuotaUsage
 
 # User account status enum mirrors the CHECK constraint on User.status.
@@ -342,6 +343,14 @@ class ApiKeyCreateResponse(BaseModel):
     created_at: datetime
 
 
+API_KEY_STOPPED_REASON_DESCRIPTION = (
+    "Why the key no longer authenticates; null while it does. `account_changed`: "
+    "the account's role, password, sign-in method or status changed after the "
+    "key was made, which stops its keys for good. `account_inactive`: the "
+    "account can't sign in now."
+)
+
+
 class ApiKeyListItem(BaseModel):
     id: uuid.UUID
     name: str
@@ -359,6 +368,9 @@ class ApiKeyListItem(BaseModel):
     )
     created_at: datetime
     last_used_at: datetime | None
+    stopped_reason: ApiKeyStoppedReason | None = Field(
+        default=None, description=API_KEY_STOPPED_REASON_DESCRIPTION
+    )
 
 
 class ApiKeyListResponse(BaseModel):

@@ -1,3 +1,5 @@
+import type { ApiKeyResponse } from '@/types/api';
+
 export type ApiKeyExpiryPreset = 'never' | '30d' | '90d' | '1y';
 
 export const API_KEY_EXPIRY_PRESETS: readonly ApiKeyExpiryPreset[] = ['never', '30d', '90d', '1y'];
@@ -16,13 +18,27 @@ export function isApiKeyExpired(expiresAt: string | null | undefined, now: Date 
   return !!expiresAt && new Date(expiresAt).getTime() <= now.getTime();
 }
 
-export type ApiKeyStatus = 'active' | 'expired' | 'revoked';
+export type ApiKeyStatus = 'active' | 'expired' | 'revoked' | 'stopped';
 
-/** Revoked wins over expired: a revoked key stays revoked whatever its expiry says. */
-export function apiKeyStatus(
-  key: { is_active: boolean; expires_at?: string | null },
-  now: Date,
-): ApiKeyStatus {
+interface KeyState {
+  is_active: boolean;
+  expires_at?: string | null;
+  stopped_reason?: ApiKeyResponse['stopped_reason'];
+}
+
+/** The owner's account stopped the key: nothing about the key itself did. */
+export function accountStoppedReason(key: KeyState): 'account_changed' | 'account_inactive' | null {
+  return key.stopped_reason === 'account_changed' || key.stopped_reason === 'account_inactive'
+    ? key.stopped_reason
+    : null;
+}
+
+/**
+ * Revoked wins over expired: a revoked key stays revoked whatever its expiry
+ * says. Expiry is read from the clock, since it can pass while a list is open.
+ */
+export function apiKeyStatus(key: KeyState, now: Date): ApiKeyStatus {
   if (!key.is_active) return 'revoked';
-  return isApiKeyExpired(key.expires_at, now) ? 'expired' : 'active';
+  if (isApiKeyExpired(key.expires_at, now)) return 'expired';
+  return accountStoppedReason(key) ? 'stopped' : 'active';
 }

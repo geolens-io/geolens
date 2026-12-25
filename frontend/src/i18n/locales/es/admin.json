@@ -467,6 +467,11 @@
     "retry": "Reintentar",
     "active": "Activa",
     "revoked": "Revocada",
+    "stopped": "Sin efecto",
+    "stoppedReason": {
+      "account_changed": "Esta clave dejó de funcionar al cambiar el rol, la contraseña, el método de inicio de sesión o el estado de la cuenta. Cree una clave nueva para sustituirla.",
+      "account_inactive": "Esta clave no funciona porque la cuenta no está activa."
+    },
     "created": "Creada {{date}}",
     "lastUsed": "Último uso:",
     "neverUsed": "Nunca usada",

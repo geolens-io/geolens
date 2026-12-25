@@ -24,6 +24,7 @@ import {
 import { Loader2, Trash } from 'lucide-react';
 import { ApiKeyRevealDialog } from './ApiKeyRevealDialog';
 import { ApiKeyScopeBadge } from './ApiKeyScopeBadge';
+import { ApiKeyStoppedNote } from './ApiKeyStoppedNote';
 import { ApiKeyScopeSelect } from './ApiKeyScopeSelect';
 import { ApiKeyExpirySelect } from './ApiKeyExpirySelect';
 import { Badge } from '@/components/ui/badge';
@@ -181,7 +182,7 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
           )}
           {keys.map((key) => {
             const status = apiKeyStatus(key, now);
-            const expired = status === 'expired';
+            const stopped = status === 'expired' || status === 'stopped';
             return (
             <div
               key={key.id}
@@ -206,9 +207,9 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
                   <span className="sr-only">
                     {t(`apiKeys.${status}`)}
                   </span>
-                  {expired && (
+                  {stopped && (
                     <Badge className={cn('px-1.5', semanticBadgeColors.destructive)}>
-                      {t('apiKeys.expired')}
+                      {t(`apiKeys.${status}`)}
                     </Badge>
                   )}
                   {/* An admin auditing another user's keys needs to
@@ -226,6 +227,7 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
                     </>
                   )}
                 </div>
+                <ApiKeyStoppedNote apiKey={key} now={now} />
               </div>
               {key.is_active && (
                 <Button

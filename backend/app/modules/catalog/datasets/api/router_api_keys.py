@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
@@ -199,6 +200,7 @@ async def list_dataset_api_keys(
         .scalars()
         .all()
     )
+    now = datetime.now(timezone.utc)
     return DatasetApiKeyListResponse(
         items=[
             DatasetApiKeyListItem(
@@ -211,6 +213,7 @@ async def list_dataset_api_keys(
                 dataset_id=k.dataset_id,
                 created_at=k.created_at,
                 last_used_at=k.last_used_at,
+                stopped_reason=k.stopped_reason(now),
                 user_id=k.user_id,
                 username=k.user.username,
             )
