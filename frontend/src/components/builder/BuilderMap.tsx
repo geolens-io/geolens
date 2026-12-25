@@ -969,10 +969,13 @@ export const BuilderMap = memo(function BuilderMap({
       if (layerId && featureId !== undefined) useMapSelectionStore.getState().select(layerId, featureId);
     };
 
+    // A style swap drops the layers until the next sync, and MapLibre reports a
+    // query for a missing layer as an error.
+    const drawnQueryLayerIds = () => queryLayerIdsRef.current.filter((id) => map.getLayer(id));
+
     const handleClick = (e: MapMouseEvent) => {
-      if (!map.isStyleLoaded()) return;
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = queryLayerIdsRef.current;
+      const queryLayers = drawnQueryLayerIds();
 
       if (queryLayers.length === 0) {
         setPopupInfo(null);
@@ -1004,9 +1007,8 @@ export const BuilderMap = memo(function BuilderMap({
     const handleMouseMove = (e: MapMouseEvent) => {
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
-        if (!map.isStyleLoaded()) return;
         if (measureActiveRef.current || drawActiveRef.current) return;
-        const queryLayers = queryLayerIdsRef.current;
+        const queryLayers = drawnQueryLayerIds();
 
         let canvas;
         try {
@@ -1036,7 +1038,7 @@ export const BuilderMap = memo(function BuilderMap({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = queryLayerIdsRef.current;
+      const queryLayers = drawnQueryLayerIds();
       if (queryLayers.length === 0) return;
       let canvas: HTMLCanvasElement | null = null;
       try {

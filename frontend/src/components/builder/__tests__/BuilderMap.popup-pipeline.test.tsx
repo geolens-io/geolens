@@ -227,6 +227,26 @@ describe('BuilderMap popup pipeline (fix #943)', () => {
     expect(screen.getByTestId('feature-popup')).toHaveTextContent('Parcels');
   });
 
+  it('opens a popup while other tiles are still loading', async () => {
+    await renderMap([makeLayer()]);
+    mapState.hits.features = [featureHit()];
+    mapState.fakeMap.isStyleLoaded.mockReturnValue(false);
+
+    clickMap();
+
+    expect(screen.getByTestId('feature-popup')).toHaveTextContent('Parcels');
+  });
+
+  it('queries no layer that a style swap has dropped', async () => {
+    await renderMap([makeLayer()]);
+    mapState.fakeMap.getLayer.mockImplementation((() => undefined) as never);
+    mapState.fakeMap.queryRenderedFeatures.mockClear();
+
+    clickMap();
+
+    expect(mapState.fakeMap.queryRenderedFeatures).not.toHaveBeenCalled();
+  });
+
   it('selects the clicked feature by layer and tile id, and clears the selection with the map', async () => {
     await renderMap([makeLayer()]);
     const selection = () => useMapSelectionStore.getState().selection;
