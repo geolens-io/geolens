@@ -37,15 +37,15 @@ describe('EditorRoute', () => {
     hoisted.refetch.mockClear();
   });
 
-  it('admits anyone whose role may upload', () => {
-    hoisted.permissions = { upload: true };
+  it.each(['upload', 'create_layers'])('admits anyone whose role has %s', (capability) => {
+    hoisted.permissions = { [capability]: true };
     renderRoute();
 
     expect(screen.getByText('Import page')).toBeInTheDocument();
   });
 
-  it('says what is missing and offers a way out without the upload capability', () => {
-    hoisted.permissions = { upload: false, edit_metadata: true };
+  it('says what is missing and offers a way out without a right to import', () => {
+    hoisted.permissions = { upload: false, create_layers: false, edit_metadata: true };
     renderRoute();
 
     expect(screen.queryByText('Import page')).not.toBeInTheDocument();

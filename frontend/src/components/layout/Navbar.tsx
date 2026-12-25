@@ -81,7 +81,7 @@ function CreateMenu() {
   const [vrtOpen, setVrtOpen] = useState(false);
 
   const canCreateDataset = (featureFlags?.enable_dataset_editing ?? false) && can('edit_metadata');
-  const canImport = can('upload');
+  const canImport = can('upload') || can('create_layers');
   const canCreateCollection = can('manage_collections');
   const canCreateMap = can('edit_metadata');
   const canCreateVrt = can('upload');
@@ -106,7 +106,7 @@ function CreateMenu() {
               {t('nav.dataset')}
             </DropdownMenuItem>
           )}
-          {can('upload') && (
+          {canImport && (
             <DropdownMenuItem asChild>
               <Link to="/import">
                 <Upload className="h-4 w-4" />
@@ -335,7 +335,7 @@ function MobileNav() {
             )}
             {user && (() => {
               const canCreateDataset = (featureFlags?.enable_dataset_editing ?? false) && can('edit_metadata');
-              const canImport = can('upload');
+              const canImport = can('upload') || can('create_layers');
               const canCreateCollection = can('manage_collections');
               const canCreateMap = can('edit_metadata');
               const canCreateVrt = can('upload');

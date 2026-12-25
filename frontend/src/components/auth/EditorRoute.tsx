@@ -7,7 +7,7 @@ import { LoadingState } from '@/components/layout/LoadingState';
 import { UnavailableState } from '@/components/layout/UnavailableState';
 import { usePermissions } from '@/hooks/use-permissions';
 
-/** Admits people whose role may upload datasets, as the server reports it. */
+/** Admits people whose role allows any kind of import, as the server reports it. */
 export function EditorRoute() {
   const { t } = useTranslation();
   const { permissions, can, isError, refetch } = usePermissions();
@@ -17,7 +17,7 @@ export function EditorRoute() {
       ? <ErrorState message={t('errors.permissionsLoadFailed')} onRetry={() => void refetch()} />
       : <LoadingState />;
   }
-  if (!can('upload')) {
+  if (!can('upload') && !can('create_layers')) {
     return (
       <UnavailableState
         icon={Lock}
