@@ -283,8 +283,8 @@ export function toSyncInput(layer: MapLayerResponse): SyncLayerInput {
   };
 }
 
-/** Move basemap symbol/label layers above data layers, or hide them. */
-function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 'source-') {
+/** Move basemap symbol layers above data layers. */
+function reorderBasemapLabels(map: MaplibreMap, sourcePrefix = 'source-') {
   const style = map.getStyle();
   if (!style?.layers) return;
 
@@ -294,15 +294,7 @@ function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 's
   );
 
   for (const layer of basemapSymbolLayers) {
-    if (!map.getLayer(layer.id)) continue;
-    // Read before the write below, which would otherwise pass for the style's own.
-    const { visibility } = basemapLayerState(map, layer);
-    if (show) {
-      setDynamicLayoutProperty(map, layer.id, 'visibility', visibility ?? 'visible');
-      map.moveLayer(layer.id);
-    } else {
-      map.setLayoutProperty(layer.id, 'visibility', 'none');
-    }
+    if (map.getLayer(layer.id)) map.moveLayer(layer.id);
   }
 }
 
@@ -554,9 +546,11 @@ export function applyBasemapConfigToMap(
 
     const currentLayout = 'layout' in current ? current.layout as Record<string, unknown> | undefined : undefined;
     const nextLayout = 'layout' in next ? next.layout as Record<string, unknown> | undefined : undefined;
-    if (currentLayout?.visibility !== nextLayout?.visibility && nextLayout?.visibility != null) {
+    // A style may leave visibility out, which means visible.
+    const nextVisibility = nextLayout?.visibility ?? 'visible';
+    if ((currentLayout?.visibility ?? 'visible') !== nextVisibility) {
       try {
-        setDynamicLayoutProperty(map, current.id, 'visibility', nextLayout.visibility);
+        setDynamicLayoutProperty(map, current.id, 'visibility', nextVisibility);
       } catch (error) {
         if (import.meta.env.DEV) console.warn('[map-sync] basemap layout sync failed', current.id, error);
       }
@@ -1190,9 +1184,9 @@ export function restackLayers(
   const prefix = options?.idPrefix;
   const sourcePrefix = prefix ? `${prefix}source-` : 'source-';
   reorderDataGeometry(map, layers, prefix);
-  if (options?.showBasemapLabels !== undefined) {
-    reorderBasemapLabels(map, options.showBasemapLabels, sourcePrefix);
-  }
+  // Hiding the labels is up to applyBasemapConfigToMap, the one place that
+  // writes a basemap layer's visibility.
+  if (options?.showBasemapLabels) reorderBasemapLabels(map, sourcePrefix);
   reorderDataLabels(map, layers, prefix);
   reorderBasemapAboveData(map, options?.basemapPosition, sourcePrefix);
 }

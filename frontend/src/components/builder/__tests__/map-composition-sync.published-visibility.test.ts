@@ -8,14 +8,19 @@ import { applyMapBasemapAppearance, syncMapComposition } from '../map-compositio
 import { registerBasemapStyleGeneration, toSyncInput } from '../map-sync';
 
 const HIDDEN: MapBasemapConfig = {
-  ...DEFAULT_BASEMAP_CONFIG, road_visibility: 'hidden', building_visibility: false, label_mode: 'hidden',
+  ...DEFAULT_BASEMAP_CONFIG, road_visibility: 'hidden', boundary_visibility: 'hidden', building_visibility: false, label_mode: 'hidden',
 };
-const SUBTLE: MapBasemapConfig = { ...DEFAULT_BASEMAP_CONFIG, road_visibility: 'subtle', label_mode: 'subtle' };
+const SUBTLE: MapBasemapConfig = {
+  ...DEFAULT_BASEMAP_CONFIG, road_visibility: 'subtle', boundary_visibility: 'subtle', label_mode: 'subtle',
+};
+
+const PUBLISHED = ['road', 'boundary', 'building', 'place_label'];
 
 /** A pair of each kind: one layer drawn as published, one published as hidden. */
 function addBasemap(recording: RecordingMap, published = 'none') {
   for (const [id, type, layout] of [
     ['road', 'line', {}],
+    ['boundary', 'line', {}],
     ['building', 'fill-extrusion', {}],
     ['place_label', 'symbol', { 'text-field': 'x' }],
   ] as const) {
@@ -32,28 +37,30 @@ function setup(idPrefix: string | undefined) {
   registerBasemapStyleGeneration(map);
   const layers = [SAVED_LAYERS.polygon].map(toSyncInput);
   const orderKeyRef = { current: '' };
+  const sync = (basemapConfig: MapBasemapConfig | null, showBasemapLabels = true) => {
+    // Restack on every pass.
+    orderKeyRef.current = '';
+    syncMapComposition({
+      map, layers, tokenMap: new Map(FIXTURE_TOKENS), managedSourcesRef: { current: new Set() }, orderKeyRef,
+      syncOptions: { idPrefix, mvtSourceLayerPrefix: 'data' }, basemapConfig, showBasemapLabels,
+    });
+  };
+  const draw = (basemapConfig: MapBasemapConfig | null, showBasemapLabels = true) => (
+    applyMapBasemapAppearance({ map, basemapConfig, showBasemapLabels, idPrefix, reorderDataLayerIds: layers })
+  );
   return {
     recording,
-    draw: (basemapConfig: MapBasemapConfig | null, showBasemapLabels = true) => {
-      // The data sync restacks the labels before the settings are drawn.
-      orderKeyRef.current = '';
-      syncMapComposition({
-        map, layers, tokenMap: new Map(FIXTURE_TOKENS), managedSourcesRef: { current: new Set() }, orderKeyRef,
-        syncOptions: { idPrefix, mvtSourceLayerPrefix: 'data', showBasemapLabels }, basemapConfig, showBasemapLabels,
-      });
-      applyMapBasemapAppearance({ map, basemapConfig, showBasemapLabels, idPrefix, reorderDataLayerIds: layers });
-    },
-    shown: () => ['road', 'building', 'place_label'].flatMap((id) => [id, `${id}_off`])
+    sync,
+    draw,
+    shown: () => PUBLISHED.flatMap((id) => [id, `${id}_off`])
       .filter((id) => recording.layer(id)?.layout.visibility !== 'none'),
   };
 }
 
-const PUBLISHED = ['road', 'building', 'place_label'];
-
 describe.each([['builder', undefined], ['viewer', 'viewer-']])('published visibility in the %s', (_surface, idPrefix) => {
   it.each([['no', null], ['default', DEFAULT_BASEMAP_CONFIG], ['subtle', SUBTLE]])('is kept with %s settings', (_label, config) => {
-    const { recording, draw, shown } = setup(idPrefix);
-    draw(config);
+    const { recording, sync, draw, shown } = setup(idPrefix);
+    sync(config);
     expect(shown()).toEqual(PUBLISHED);
     draw(config);
     expect(shown()).toEqual(PUBLISHED);
@@ -68,23 +75,33 @@ describe.each([['builder', undefined], ['viewer', 'viewer-']])('published visibi
     draw(null);
     expect(shown()).toEqual(PUBLISHED);
     draw(null, false);
-    expect(shown()).toEqual(['road', 'building']);
+    expect(shown()).toEqual(['road', 'boundary', 'building']);
     draw(null);
     expect(shown()).toEqual(PUBLISHED);
   });
 
-  it('comes back for symbols without text, which only the label switch hides', () => {
-    const { recording, draw } = setup(idPrefix);
-    recording.addLayer({ id: 'poi', type: 'symbol', source: 'basemap', layout: { 'icon-image': 'dot' } });
-    recording.addLayer({ id: 'poi_off', type: 'symbol', source: 'basemap', layout: { 'icon-image': 'dot', visibility: 'none' } });
-    const poi = () => ['poi', 'poi_off'].map((id) => recording.layer(id)?.layout.visibility);
-    draw(null);
-    expect(poi()).toEqual(['visible', 'none']);
-    draw(null, false);
-    expect(poi()).toEqual(['none', 'none']);
-    draw(null);
-    expect(poi()).toEqual(['visible', 'none']);
-  });
+  it.each([['no', null], ['default', DEFAULT_BASEMAP_CONFIG], ['subtle', SUBTLE]])(
+    'gives way to the label switch for every symbol, with or without text, with %s settings',
+    (_label, config) => {
+      const { recording, sync, draw } = setup(idPrefix);
+      // The names put some of them under the road, boundary and building settings as well.
+      const kinds = ['poi', 'road_oneway', 'boundary_marker', 'building_icon'];
+      const expected: Record<string, unknown> = {};
+      for (const kind of kinds) for (const text of [{}, { 'text-field': 'x' }]) for (const visibility of [undefined, 'visible', 'none']) {
+        const id = [kind, 'text-field' in text ? 'text' : 'icon', visibility].join('-');
+        recording.addLayer({ id, type: 'symbol', source: 'basemap', layout: { 'icon-image': 'dot', ...text, ...(visibility && { visibility }) } });
+        expected[id] = visibility ?? 'visible';
+      }
+      const live = () => Object.fromEntries(Object.keys(expected).map((id) => [id, recording.layer(id)?.layout.visibility ?? 'visible']));
+      const off = Object.fromEntries(Object.keys(expected).map((id) => [id, 'none']));
+      for (const pass of [sync, draw]) {
+        for (const show of [false, true, false, true]) {
+          pass(config, show);
+          expect(live()).toEqual(show ? expected : off);
+        }
+      }
+    },
+  );
 
   it('survives a lost graphics context while the layers are hidden', () => {
     const { recording, draw, shown } = setup(idPrefix);

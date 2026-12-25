@@ -580,7 +580,11 @@ function applyBasemapLayerConfig(
   return next;
 }
 
-/** `style` carries the published paint and visibility, without an earlier config applied to it. */
+/**
+ * `style` carries the published paint and visibility, without an earlier config
+ * applied to it. Switching the labels off hides every symbol layer, whichever
+ * other setting covers it, so no road or boundary icon stays behind.
+ */
 export function applyBasemapConfigToStyle(
   style: StyleSpecification,
   value: Partial<MapBasemapConfig> | null | undefined,
@@ -589,9 +593,10 @@ export function applyBasemapConfigToStyle(
   const config = normalizeBasemapConfig(value, showBasemapLabels);
   return {
     ...style,
-    layers: style.layers.map((layer) =>
-      applyBasemapLayerConfig(layer as StyleLayer, config) as StyleSpecification['layers'][number],
-    ) as StyleSpecification['layers'],
+    layers: style.layers.map((layer) => {
+      const next = applyBasemapLayerConfig(layer as StyleLayer, config);
+      return layer.type === 'symbol' && !showBasemapLabels ? withLayout(next, { visibility: 'none' }) : next;
+    }) as StyleSpecification['layers'],
   };
 }
 
