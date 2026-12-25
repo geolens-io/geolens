@@ -3644,10 +3644,12 @@ export const reuploadCommitDatasetsDatasetIdReuploadJobIdCommitPost = <ThrowOnEr
  * Preview the schema diff between old dataset and new upload.
  *
  * When the uploaded file contains multiple layers, the response includes
- * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
- * (pre-selection hint from the most-recent completed IngestJob for this
- * dataset).  Pass ``layer_name`` in the request body to target a specific
- * layer; omit it to get the default first-layer metadata.
+ * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+ * the layer this dataset's data came from. Pass ``layer_name`` in the request
+ * body to target a specific layer. Without it the preview describes that
+ * previous layer if the file has it with features, else the only layer with
+ * features, else the first. A commit without ``layer_name`` replaces the data
+ * only from the previous layer, and its job fails otherwise.
  */
 export const reuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPost = <ThrowOnError extends boolean = false>(options: Options<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostData, ThrowOnError>): RequestResult<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError> => (options.client ?? client).post<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError>({
     security: [

@@ -210,16 +210,11 @@ async def test_an_import_names_the_files_it_did_not_read(
     job = await harness.session.scalar(
         select(IngestJob).where(IngestJob.dataset_id == dataset.id)
     )
-    assert job.user_metadata["warnings"] == [
-        {
-            "kind": "source_parts_skipped",
-            "details": {
-                "empty_layers": [],
-                "ignored_files": ["more.kml"],
-                "attributes_at_risk": False,
-            },
-        }
-    ]
+    assert job.user_metadata["source_parts_skipped"] == {
+        "empty_layers": [],
+        "ignored_files": ["more.kml"],
+        "attributes_at_risk": False,
+    }
 
 
 async def test_an_empty_outer_folder_needs_no_choice(harness: _Harness):  # noqa: F811
@@ -259,3 +254,36 @@ async def test_import_and_replacement_keep_the_attributes(
         {"layer_name": "Lots"},
     )
     assert await owners() == ["Kim", "Lee"]
+
+
+@pytest.mark.parametrize("encoding", ["GBK", "x-unknown"])
+async def test_a_document_in_an_encoding_gdal_cannot_read_says_so(
+    harness: _Harness,  # noqa: F811
+    encoding: str,
+):
+    document = _document(_link("a.kml"), _LOTS).split("?>", 1)[-1]
+    path = _kmz(
+        harness.tmp_path / "in.kmz",
+        **{
+            "doc.kml": f'<?xml version="1.0" encoding="{encoding}"?>{document}',
+            "a.kml": _LOTS,
+        },
+    )
+    with pytest.raises(UnsafeUploadError) as refused:
+        await run_ogrinfo_preview(str(path))
+    assert refused.value.code == "text_not_utf8"
+
+    job = await harness.failed_import(path)
+    assert job.error_code == "text_not_utf8"
+
+
+def test_links_are_followed_in_a_utf_16_document(tmp_path):
+    path = tmp_path / "in.kmz"
+    document = _document(_link("a.kml")).split("?>", 1)[-1]
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "doc.kml",
+            f'<?xml version="1.0" encoding="UTF-16"?>{document}'.encode("utf-16"),
+        )
+        archive.writestr("a.kml", _LOTS)
+    assert kmz_parts(str(path)).root is None

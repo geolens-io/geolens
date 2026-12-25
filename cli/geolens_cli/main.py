@@ -2266,8 +2266,8 @@ def replace(
         typer.Option(
             "--layer",
             help=(
-                "Layer to commit. Required when more than one layer of the "
-                "file has features."
+                "Layer to commit. Required for a file with several layers, "
+                "unless it has the layer that the dataset's data came from."
             ),
         ),
     ] = None,
@@ -2296,7 +2296,8 @@ def replace(
 
     A dataset whose data comes from a server-stored source binding rather
     than a file cannot be replaced this way; use ``geolens refresh``
-    instead. A file with features in more than one layer requires ``--layer``.
+    instead. A file with several layers replaces the data from the layer it came
+    from; without that layer, or with none recorded, it requires ``--layer``.
     """
     from uuid import UUID
 
@@ -2387,10 +2388,9 @@ def replace(
 
             layers = _replace.layer_summaries(preview)
             if layers and layer is None:
-                layer = _publish.only_layer_with_features(layers)
-                # A server before 1.38 previews the first layer instead.
-                if layer is None or preview.layer_name != layer:
-                    state.output.error(_publish.multi_layer_refusal_message(layers))
+                layer = _replace.replacement_layer(preview, layers)
+                if layer is None:
+                    state.output.error(_replace.layer_refusal(preview, layers))
                     raise typer.Exit(EXIT_USAGE)
 
             summary = _replace.preview_summary(preview)

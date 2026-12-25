@@ -90,31 +90,6 @@ class ZmDroppedWarning(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class SourcePartsSkippedDetail(BaseModel):
-    """What an import left out of its file without being asked to.
-
-    ``empty_layers`` are the layers without features beside the one imported.
-    ``ignored_files`` are KML files in a KMZ that were not read. Both lists
-    hold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for
-    a KMZ whose links or file names make GDAL read it as a whole, which can
-    lose attributes of placemarks in folders, and placemarks of the main
-    document itself.
-    """
-
-    empty_layers: list[str]
-    ignored_files: list[str]
-    attributes_at_risk: bool
-
-    model_config = ConfigDict(extra="forbid")
-
-
-class SourcePartsSkippedWarning(BaseModel):
-    kind: Literal["source_parts_skipped"]
-    details: SourcePartsSkippedDetail
-
-    model_config = ConfigDict(extra="forbid")
-
-
 class ManifestCollectionRefusedDetail(BaseModel):
     """The collection a manifest asked for that the dataset was not added to."""
 
@@ -224,7 +199,6 @@ IngestJobWarning = Annotated[
     | DbfTruncationCollisionWarning
     | MercatorClipWarning
     | ZmDroppedWarning
-    | SourcePartsSkippedWarning
     | ManifestCollectionRefusedWarning
     | ManifestAttributeUnmatchedWarning
     | ManifestPublicFallbackWarning
@@ -263,6 +237,29 @@ class JobRetentionPaused(BaseModel):
     column: str = Field(description="The date or timestamp column the rule read.")
     days: int = Field(description="How many days of rows the rule kept.")
 
+
+class JobSourcePartsSkipped(BaseModel):
+    """What an import left out of its file without being asked to."""
+
+    empty_layers: list[str] = Field(
+        description="Layers without features beside the one imported, when no "
+        "layer was chosen. At most 20 names, then an ellipsis."
+    )
+    ignored_files: list[str] = Field(
+        description="KML files in a KMZ that were not read. At most 20 names, "
+        "then an ellipsis."
+    )
+    attributes_at_risk: bool = Field(
+        description="True for a KMZ whose links or file names make GDAL read it "
+        "as a whole, which can lose attributes of placemarks in folders, and "
+        "placemarks of the main document itself."
+    )
+
+
+_SOURCE_PARTS_SKIPPED_DESCRIPTION = (
+    "Set when the import left out parts of its file without being asked to. "
+    "Null otherwise."
+)
 
 _RETENTION_PAUSED_DESCRIPTION = (
     "Set when this job replaced the dataset's data and paused its row "
@@ -325,10 +322,13 @@ class JobStatusResponse(BaseModel):
         "job the accept queued, which publishes it. Poll that id from here on. "
         "Null otherwise.",
     )
-    # A field of its own, since a released client can refuse a reply whose
+    # Fields of their own, since a released client can refuse a reply whose
     # ``warnings`` hold a kind it doesn't know.
     retention_paused: JobRetentionPaused | None = Field(
         default=None, description=_RETENTION_PAUSED_DESCRIPTION
+    )
+    source_parts_skipped: JobSourcePartsSkipped | None = Field(
+        default=None, description=_SOURCE_PARTS_SKIPPED_DESCRIPTION
     )
 
     model_config = ConfigDict(from_attributes=True)
@@ -448,6 +448,9 @@ class JobStatusBatchEntry(BaseModel):
     )
     retention_paused: JobRetentionPaused | None = Field(
         default=None, description=_RETENTION_PAUSED_DESCRIPTION
+    )
+    source_parts_skipped: JobSourcePartsSkipped | None = Field(
+        default=None, description=_SOURCE_PARTS_SKIPPED_DESCRIPTION
     )
 
 

@@ -324,6 +324,8 @@
     "jobFailureDispatchInterrupted": "图层分发在任何图层排队前被中断。请重新上传文件以导入其图层。",
     "jobFailureDuplicateSource": "此数据源已作为另一个数据集导入。请改为刷新该数据集。",
     "jobFailureLayerRequired": "该文件包含 {{layers}} 个图层，但未选择任何图层，因此未导入任何内容。图层：{{names}}。请重新上传并选择一个图层，或将每个图层作为单独的数据集导入。在发布清单中，请设置数据源的 layer。",
+    "jobFailureReplacementLayerMissing": "数据集的数据来自图层 {{layer}}，此文件缺少该图层或其中没有要素，因此未替换任何内容。文件中的图层：{{names}}。请重新上传并选择要使用的图层。在发布清单中，请设置数据源的 layer。",
+    "jobFailureQgisProjectTable": "表 qgis_projects 存储的是 QGIS 项目而非数据，因此未导入任何内容。请选择其他图层，或上传包含图层的文件。",
     "jobFailureTextNotUtf8": "此文件中的文本不是 UTF-8 编码，因此未导入任何内容。请将文件另存为 UTF-8 后重新上传。在 Excel 中，请选择文件类型“CSV UTF-8”。对于 Shapefile，请检查 .cpg 文件中注明的编码是否与文本实际使用的编码一致。",
     "jobFailureMissingCrs": "缺少 CRS：未检测到坐标系。请确保文件包含 CRS 信息（例如 Shapefile 的 .prj 文件）。",
     "jobFailureMissingCrsDatabase": "缺少 CRS：该表的几何图形没有 SRID（SRID 为 0），或该表没有行或只有空几何图形。请重新导入并选择其坐标系。",

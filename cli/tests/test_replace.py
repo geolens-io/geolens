@@ -877,26 +877,40 @@ class TestReplaceMultiLayerRefusal:
         assert "roads (120 features)" in result.output
         assert "buildings (55 features)" in result.output
 
-    @pytest.mark.parametrize("previewed", ["roads", "buildings"])
-    def test_the_one_layer_with_features_is_committed_once_previewed(
+    @pytest.mark.parametrize(
+        ("previous", "previewed", "roads", "message"),
+        [
+            ("roads", "roads", 120, None),
+            ("roads", "roads", 0, "came from layer 'roads'"),
+            ("roads", "buildings", 0, "came from layer 'roads'"),
+            ("rivers", "buildings", 0, "came from layer 'rivers'"),
+            (None, "buildings", 0, "more than one layer"),
+        ],
+        ids=["same", "empty", "empty-other-previewed", "gone", "unrecorded"],
+    )
+    def test_only_the_layer_the_data_came_from_is_committed_unasked(
         self,
         runner,
         tmp_xdg_home,
         mock_keyring,
         monkeypatch,
         sample_geojson,
+        previous,
         previewed,
+        roads,
+        message,
     ) -> None:
-        """An older server previews the first layer, so its numbers would mislead."""
         from geolens_cli._sdk_helpers import EXIT_USAGE
         from geolens_cli.main import app
 
         items = _multi_layer_items()
-        items[0].additional_properties["feature_count"] = 0
+        items[0].additional_properties["feature_count"] = roads
         _seed_login(mock_keyring)
         _patch_dataset(monkeypatch, _ok_dataset())
         _patch_upload(monkeypatch, _ok_upload())
-        _patch_preview(monkeypatch, _ok_preview(layer_name=previewed, all_layers=items))
+        preview = _ok_preview(layer_name=previewed, all_layers=items)
+        preview.parsed.previous_source_layer = previous
+        _patch_preview(monkeypatch, preview)
         commits: list = []
 
         def commit(**kw):
@@ -912,9 +926,12 @@ class TestReplaceMultiLayerRefusal:
             app, ["replace", str(DATASET_ID), str(sample_geojson), "--yes"]
         )
 
-        chosen = previewed == "buildings"
-        assert commits == (["buildings"] if chosen else []), result.output
-        assert (result.exit_code == EXIT_USAGE) is not chosen
+        if message is None:
+            assert commits == ["roads"], result.output
+        else:
+            assert (commits, result.exit_code) == ([], EXIT_USAGE)
+            assert message in " ".join(result.output.split())
+            assert "buildings (55 features)" in result.output
 
     def test_layer_flag_commits_the_chosen_layer(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson

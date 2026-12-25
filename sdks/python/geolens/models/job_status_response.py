@@ -24,6 +24,7 @@ import datetime
 if TYPE_CHECKING:
     from ..models.dbf_truncation_collision_warning import DbfTruncationCollisionWarning
     from ..models.job_retention_paused import JobRetentionPaused
+    from ..models.job_source_parts_skipped import JobSourcePartsSkipped
     from ..models.job_status_response_temporal_parse_errors import (
         JobStatusResponseTemporalParseErrors,
     )
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     from ..models.manifest_widening_kept_warning import ManifestWideningKeptWarning
     from ..models.mercator_clip_warning import MercatorClipWarning
     from ..models.reserved_rename_warning import ReservedRenameWarning
-    from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
     from ..models.zm_dropped_warning import ZmDroppedWarning
 
 
@@ -64,8 +64,7 @@ class JobStatusResponse:
         warning_message (None | str | Unset):
         warnings (list[DbfTruncationCollisionWarning | ManifestAttributeUnmatchedWarning |
             ManifestCollectionRefusedWarning | ManifestGroupsLeftOffWarning | ManifestPublicFallbackWarning |
-            ManifestWideningKeptWarning | MercatorClipWarning | ReservedRenameWarning | SourcePartsSkippedWarning |
-            ZmDroppedWarning] | Unset):
+            ManifestWideningKeptWarning | MercatorClipWarning | ReservedRenameWarning | ZmDroppedWarning] | Unset):
         progress (float | None | Unset):
         current_step (JobStatusResponseCurrentStepType0 | None | Unset):
         rows_processed (int | None | Unset):
@@ -81,6 +80,8 @@ class JobStatusResponse:
             off until someone saves the rule again, under Structure > Retention or with `PUT
             /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the
             dataset's `paused_retention` covers every pause.
+        source_parts_skipped (JobSourcePartsSkipped | None | Unset): Set when the import left out parts of its file
+            without being asked to. Null otherwise.
     """
 
     id: UUID
@@ -105,7 +106,6 @@ class JobStatusResponse:
             | ManifestWideningKeptWarning
             | MercatorClipWarning
             | ReservedRenameWarning
-            | SourcePartsSkippedWarning
             | ZmDroppedWarning
         ]
         | Unset
@@ -119,6 +119,7 @@ class JobStatusResponse:
     temporal_parse_errors: JobStatusResponseTemporalParseErrors | Unset = UNSET
     accepted_by_job_id: None | Unset | UUID = UNSET
     retention_paused: JobRetentionPaused | None | Unset = UNSET
+    source_parts_skipped: JobSourcePartsSkipped | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -126,6 +127,7 @@ class JobStatusResponse:
             DbfTruncationCollisionWarning,
         )
         from ..models.job_retention_paused import JobRetentionPaused
+        from ..models.job_source_parts_skipped import JobSourcePartsSkipped
         from ..models.manifest_attribute_unmatched_warning import (
             ManifestAttributeUnmatchedWarning,
         )
@@ -140,7 +142,6 @@ class JobStatusResponse:
         )
         from ..models.mercator_clip_warning import MercatorClipWarning
         from ..models.reserved_rename_warning import ReservedRenameWarning
-        from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
         from ..models.zm_dropped_warning import ZmDroppedWarning
 
         id = str(self.id)
@@ -202,8 +203,6 @@ class JobStatusResponse:
                 elif isinstance(warnings_item_data, MercatorClipWarning):
                     warnings_item = warnings_item_data.to_dict()
                 elif isinstance(warnings_item_data, ZmDroppedWarning):
-                    warnings_item = warnings_item_data.to_dict()
-                elif isinstance(warnings_item_data, SourcePartsSkippedWarning):
                     warnings_item = warnings_item_data.to_dict()
                 elif isinstance(warnings_item_data, ManifestCollectionRefusedWarning):
                     warnings_item = warnings_item_data.to_dict()
@@ -268,6 +267,14 @@ class JobStatusResponse:
         else:
             retention_paused = self.retention_paused
 
+        source_parts_skipped: dict[str, Any] | None | Unset
+        if isinstance(self.source_parts_skipped, Unset):
+            source_parts_skipped = UNSET
+        elif isinstance(self.source_parts_skipped, JobSourcePartsSkipped):
+            source_parts_skipped = self.source_parts_skipped.to_dict()
+        else:
+            source_parts_skipped = self.source_parts_skipped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -308,6 +315,8 @@ class JobStatusResponse:
             field_dict["accepted_by_job_id"] = accepted_by_job_id
         if retention_paused is not UNSET:
             field_dict["retention_paused"] = retention_paused
+        if source_parts_skipped is not UNSET:
+            field_dict["source_parts_skipped"] = source_parts_skipped
 
         return field_dict
 
@@ -317,6 +326,7 @@ class JobStatusResponse:
             DbfTruncationCollisionWarning,
         )
         from ..models.job_retention_paused import JobRetentionPaused
+        from ..models.job_source_parts_skipped import JobSourcePartsSkipped
         from ..models.job_status_response_temporal_parse_errors import (
             JobStatusResponseTemporalParseErrors,
         )
@@ -335,7 +345,6 @@ class JobStatusResponse:
         from ..models.manifest_widening_kept_warning import ManifestWideningKeptWarning
         from ..models.mercator_clip_warning import MercatorClipWarning
         from ..models.reserved_rename_warning import ReservedRenameWarning
-        from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
         from ..models.zm_dropped_warning import ZmDroppedWarning
 
         d = dict(src_dict)
@@ -442,7 +451,6 @@ class JobStatusResponse:
                 | ManifestWideningKeptWarning
                 | MercatorClipWarning
                 | ReservedRenameWarning
-                | SourcePartsSkippedWarning
                 | ZmDroppedWarning
             ]
             | Unset
@@ -462,7 +470,6 @@ class JobStatusResponse:
                     | ManifestWideningKeptWarning
                     | MercatorClipWarning
                     | ReservedRenameWarning
-                    | SourcePartsSkippedWarning
                     | ZmDroppedWarning
                 ):
                     try:
@@ -502,7 +509,9 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_4 = SourcePartsSkippedWarning.from_dict(data)
+                        warnings_item_type_4 = (
+                            ManifestCollectionRefusedWarning.from_dict(data)
+                        )
 
                         return warnings_item_type_4
                     except (TypeError, ValueError, AttributeError, KeyError):
@@ -511,7 +520,7 @@ class JobStatusResponse:
                         if not isinstance(data, dict):
                             raise TypeError()
                         warnings_item_type_5 = (
-                            ManifestCollectionRefusedWarning.from_dict(data)
+                            ManifestAttributeUnmatchedWarning.from_dict(data)
                         )
 
                         return warnings_item_type_5
@@ -520,8 +529,8 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_6 = (
-                            ManifestAttributeUnmatchedWarning.from_dict(data)
+                        warnings_item_type_6 = ManifestPublicFallbackWarning.from_dict(
+                            data
                         )
 
                         return warnings_item_type_6
@@ -530,28 +539,18 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_7 = ManifestPublicFallbackWarning.from_dict(
+                        warnings_item_type_7 = ManifestGroupsLeftOffWarning.from_dict(
                             data
                         )
 
                         return warnings_item_type_7
                     except (TypeError, ValueError, AttributeError, KeyError):
                         pass
-                    try:
-                        if not isinstance(data, dict):
-                            raise TypeError()
-                        warnings_item_type_8 = ManifestGroupsLeftOffWarning.from_dict(
-                            data
-                        )
-
-                        return warnings_item_type_8
-                    except (TypeError, ValueError, AttributeError, KeyError):
-                        pass
                     if not isinstance(data, dict):
                         raise TypeError()
-                    warnings_item_type_9 = ManifestWideningKeptWarning.from_dict(data)
+                    warnings_item_type_8 = ManifestWideningKeptWarning.from_dict(data)
 
-                    return warnings_item_type_9
+                    return warnings_item_type_8
 
                 warnings_item = _parse_warnings_item(warnings_item_data)
 
@@ -654,6 +653,27 @@ class JobStatusResponse:
 
         retention_paused = _parse_retention_paused(d.pop("retention_paused", UNSET))
 
+        def _parse_source_parts_skipped(
+            data: object,
+        ) -> JobSourcePartsSkipped | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                source_parts_skipped_type_0 = JobSourcePartsSkipped.from_dict(data)
+
+                return source_parts_skipped_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(JobSourcePartsSkipped | None | Unset, data)
+
+        source_parts_skipped = _parse_source_parts_skipped(
+            d.pop("source_parts_skipped", UNSET)
+        )
+
         job_status_response = cls(
             id=id,
             status=status,
@@ -677,6 +697,7 @@ class JobStatusResponse:
             temporal_parse_errors=temporal_parse_errors,
             accepted_by_job_id=accepted_by_job_id,
             retention_paused=retention_paused,
+            source_parts_skipped=source_parts_skipped,
         )
 
         job_status_response.additional_properties = d

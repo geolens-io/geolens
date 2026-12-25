@@ -21,14 +21,15 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.core.async_io import await_draining, run_in_thread_draining
 from app.core.failure_reason import FixedReason, redact_failure_reason
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
+from app.platform.source_layer import same_layer
 from app.platform.storage import get_storage
 from app.processing.ingest.gdal_drivers import only_layer_with_features
 from app.processing.ingest.source_format import derive_source_format
 from app.processing.ingest.shapefile_source import KmzParts, kmz_parts
 from app.processing.ingest.warnings import (
-    SourcePartsSkippedWarning,
+    SourcePartsSkipped,
     first_names,
-    make_source_parts_skipped_warning,
+    source_parts_skipped,
 )
 from app.processing.ingest.tasks_common import (
     _append_job_warning,
@@ -354,6 +355,45 @@ _LAYER_REQUIRED = FixedReason(
 )
 
 
+_REPLACEMENT_LAYER_MISSING = FixedReason(
+    "The dataset's data came from layer {layer}, which this file lacks or holds "
+    "without features, so nothing was replaced. Layers in the file: {names}. "
+    "Upload it again and choose the layer to use. In a publish manifest, set the "
+    "source's layer.",
+    code="replacement_layer_missing",
+)
+
+
+def _shown_names(names: list[str]) -> str:
+    """Names from the source for a failure sentence, through the redaction ``fill`` skips."""
+    return redact_failure_reason(" ".join(", ".join(first_names(names)).split()))
+
+
+def replacement_layer(layers: list[dict], recorded: str | None) -> str:
+    """The layer that replaces a dataset's data when the request named none.
+
+    It is the layer the data came from. A different one never takes its place
+    unasked, and a dataset with no record of its layer needs a choice.
+    """
+    from app.processing.ingest.ogr import LayerRequiredError
+
+    if same := same_layer(layers, recorded):
+        return same
+    names = _shown_names([layer["name"] for layer in layers])
+    if recorded:
+        raise LayerRequiredError(
+            _REPLACEMENT_LAYER_MISSING.fill(layer=_shown_names([recorded]), names=names)
+        )
+    raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers), names=names))
+
+
+def record_source_layer(job: IngestJob, info: dict) -> None:
+    """Record which of a file's layers the job reads, for the next replacement."""
+    name = info["layer_name"]
+    if info.get("all_layers") and len(name) <= 500:
+        job.source_layer = name
+
+
 def require_layer_choice(info: dict, layer_name: str | None) -> None:
     """Refuse a source with several layers to choose from when none was chosen.
 
@@ -363,12 +403,7 @@ def require_layer_choice(info: dict, layer_name: str | None) -> None:
 
     layers = info.get("all_layers")
     if layers and not layer_name and not only_layer_with_features(layers):
-        # Source text, so it goes through the redaction that ``fill`` skips.
-        names = redact_failure_reason(
-            " ".join(
-                ", ".join(first_names([layer["name"] for layer in layers])).split()
-            )
-        )
+        names = _shown_names([layer["name"] for layer in layers])
         raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers), names=names))
 
 
@@ -376,18 +411,16 @@ def layer_to_load(info: dict, layer_name: str | None) -> str | None:
     """The layer to load from a source ``run_ogrinfo`` described.
 
     ogr2ogr reads every layer unless one is named, so a file that holds others
-    gets the name of the one ``info`` describes. A real choice between layers
-    raises ``LayerRequiredError``."""
-    require_layer_choice(info, layer_name)
+    gets the name of the one ``info`` describes."""
     if not layer_name and (info.get("all_layers") or info.get("layers_omitted")):
         return info["layer_name"]
     return layer_name
 
 
-async def skipped_parts_warning(
+async def skipped_parts(
     info: dict, file_path: str, *, requested: str | None
-) -> SourcePartsSkippedWarning | None:
-    """The warning for what an import leaves out of the file without being asked to.
+) -> SourcePartsSkipped | None:
+    """What an import leaves out of the file without being asked to.
 
     Empty layers count only when no layer was requested.
     """
@@ -397,9 +430,9 @@ async def skipped_parts_warning(
     empty = [
         layer["name"]
         for layer in info.get("all_layers") or ()
-        if not requested and layer["name"] != info["layer_name"]
+        if not requested and layer["feature_count"] == 0
     ]
-    return make_source_parts_skipped_warning(
+    return source_parts_skipped(
         empty_layers=empty,
         ignored_files=kmz.unread,
         attributes_at_risk=kmz.attributes_at_risk,

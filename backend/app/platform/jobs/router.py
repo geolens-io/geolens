@@ -49,6 +49,7 @@ from app.platform.jobs.models import (
     PUBLISH_OBLIGATIONS_FIELD,
     QUICKLOOK_ITEM,
     RETENTION_PAUSED_METADATA_KEY,
+    SOURCE_PARTS_SKIPPED_METADATA_KEY,
     TERMINAL_STATUSES,
     URL_DOWNLOAD_IN_FLIGHT_METADATA_KEY,
     WORKSPACE_TRANSFER_METADATA_KEY,
@@ -58,6 +59,7 @@ from app.platform.jobs.models import (
     publication_owner,
     published_more_than_sharing,
 )
+from app.platform.jobs.outcomes import stored_outcome
 from app.platform.jobs.schemas import (
     DbfTruncationCollisionWarning,
     IngestJobWarning,
@@ -67,6 +69,7 @@ from app.platform.jobs.schemas import (
     JobStatusBatchResponse,
     JobRefreshRunSummary,
     JobRetentionPaused,
+    JobSourcePartsSkipped,
     JobStatusResponse,
     MercatorClipWarning,
     ReservedRenameWarning,
@@ -76,7 +79,6 @@ from app.platform.jobs.schemas import (
     ManifestCollectionRefusedWarning,
     ManifestGroupsLeftOffWarning,
     ManifestWideningKeptWarning,
-    SourcePartsSkippedWarning,
     ZmDroppedWarning,
 )
 from app.platform.refresh.job_runs import (
@@ -638,7 +640,7 @@ async def _retry_capability(job: IngestJob) -> tuple[bool, str | None]:
         return True, None
     if not job.file_path:
         return False, "The source is no longer available. Start the import again."
-    if job.error_code == "layer_required":
+    if job.error_code in ("layer_required", "replacement_layer_missing"):
         return False, (
             "The file holds several layers and none was chosen. Upload it again "
             "and choose one."
@@ -726,6 +728,7 @@ def _redacted_job_status(job: IngestJob) -> JobStatusResponse:
       source data.
     - ``retention_paused``: names a retention rule, which only those who
       manage the dataset act on.
+    - ``source_parts_skipped``: names layers and files of the source.
     - ``can_retry`` / ``retry_reason``: retry is owner-or-policy, so
       ``False`` is the honest answer here, not a concealment; also spares a
       storage round trip this caller cannot act on.
@@ -748,6 +751,7 @@ def _redacted_job_status(job: IngestJob) -> JobStatusResponse:
         archive_failed=False,
         temporal_parse_errors={},
         retention_paused=None,
+        source_parts_skipped=None,
         started_at=job.started_at,
         completed_at=job.completed_at,
         created_at=job.created_at,
@@ -759,32 +763,12 @@ _WARNING_MODELS: dict[str, Any] = {
     "dbf_truncation_collision": DbfTruncationCollisionWarning,
     "mercator_clip": MercatorClipWarning,
     "zm_dropped": ZmDroppedWarning,
-    "source_parts_skipped": SourcePartsSkippedWarning,
     "manifest_collection_refused": ManifestCollectionRefusedWarning,
     "manifest_attribute_unmatched": ManifestAttributeUnmatchedWarning,
     "manifest_public_fallback": ManifestPublicFallbackWarning,
     "manifest_groups_left_off": ManifestGroupsLeftOffWarning,
     "manifest_widening_kept": ManifestWideningKeptWarning,
 }
-
-
-def _retention_paused(job: IngestJob) -> JobRetentionPaused | None:
-    import structlog
-    from pydantic import ValidationError
-
-    stored = (job.user_metadata or {}).get(RETENTION_PAUSED_METADATA_KEY)
-    if stored is None:
-        return None
-    try:
-        return JobRetentionPaused.model_validate(stored)
-    except ValidationError as exc:
-        structlog.get_logger().warning(
-            "Dropping malformed retention pause",
-            job_id=str(job.id),
-            # The input names a column.
-            errors=exc.errors(include_input=False, include_url=False),
-        )
-        return None
 
 
 async def _job_to_status_response(
@@ -876,7 +860,12 @@ async def _job_to_status_response(
         rows_failed=(job.user_metadata or {}).get("rows_failed"),
         archive_failed=archive_failed,
         temporal_parse_errors=temporal_parse_errors,
-        retention_paused=_retention_paused(job),
+        retention_paused=stored_outcome(
+            job, RETENTION_PAUSED_METADATA_KEY, JobRetentionPaused
+        ),
+        source_parts_skipped=stored_outcome(
+            job, SOURCE_PARTS_SKIPPED_METADATA_KEY, JobSourcePartsSkipped
+        ),
         started_at=job.started_at,
         completed_at=job.completed_at,
         created_at=job.created_at,

@@ -163,16 +163,14 @@ describe('IngestWarningsBanner', () => {
   it('names the empty layers and unread files an import left out', () => {
     render(
       <IngestWarningsBanner
-        job={job([
-          {
-            kind: 'source_parts_skipped',
-            details: { empty_layers: ['Outer'], ignored_files: [], attributes_at_risk: false },
+        job={{
+          ...job([]),
+          source_parts_skipped: {
+            empty_layers: ['Outer'],
+            ignored_files: ['a.kml', 'b.kml'],
+            attributes_at_risk: true,
           },
-          {
-            kind: 'source_parts_skipped',
-            details: { empty_layers: [], ignored_files: ['a.kml', 'b.kml'], attributes_at_risk: true },
-          },
-        ])}
+        }}
       />,
     );
 

@@ -33,7 +33,8 @@ class ReuploadCommitRequest:
             dataset's origin no longer matches, so a service, STAC or registered-table binding established after the upload
             is not silently rebound to an upload. A client may omit the field to skip this concurrency check.
         token (None | str | Unset): Deprecated: use the auth object with method bearer.
-        layer_name (None | str | Unset):
+        layer_name (None | str | Unset): The file's layer to replace the data from. For a file with several layers it
+            defaults to the preview's `previous_source_layer`.
         auth (None | ServiceAuthRequest | Unset): Structured credential for a protected service. Mutually exclusive with
             the token field.
         review_fingerprint (None | str | Unset): The preview's `review_fingerprint`, sent once a person has seen the

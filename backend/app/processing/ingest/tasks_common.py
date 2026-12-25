@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.processing.ingest.catalog_projection import Measurement
-    from app.processing.ingest.warnings import IngestJobWarning
+    from app.processing.ingest.warnings import IngestJobWarning, SourcePartsSkipped
     from app.platform.jobs.models import IngestJob
 
 
@@ -337,6 +337,17 @@ def _append_job_warning(job, warning: "IngestJobWarning") -> None:
         **(job.user_metadata or {}),
         "warnings": warnings_list,
     }
+
+
+def _record_skipped_parts(job, skipped: "SourcePartsSkipped | None") -> None:
+    """Record what the import left out of its file, for the job's status."""
+    from app.platform.jobs.models import SOURCE_PARTS_SKIPPED_METADATA_KEY
+
+    if skipped is not None:
+        job.user_metadata = {
+            **(job.user_metadata or {}),
+            SOURCE_PARTS_SKIPPED_METADATA_KEY: skipped,
+        }
 
 
 def _append_mercator_clip_warning(job, clip: dict | None) -> None:

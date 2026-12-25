@@ -617,6 +617,7 @@ from .infrastructure_response_oidc_providers import InfrastructureResponseOidcPr
 from .job_cancel_response import JobCancelResponse
 from .job_refresh_run_summary import JobRefreshRunSummary
 from .job_retention_paused import JobRetentionPaused
+from .job_source_parts_skipped import JobSourcePartsSkipped
 from .job_status_batch_entry import JobStatusBatchEntry
 from .job_status_batch_entry_current_step_type_0 import (
     JobStatusBatchEntryCurrentStepType0,
@@ -1072,8 +1073,6 @@ from .shared_layer_response_style_config_type_0 import (
 from .shared_map_response import SharedMapResponse
 from .source_health_response import SourceHealthResponse
 from .source_health_response_source_health import SourceHealthResponseSourceHealth
-from .source_parts_skipped_detail import SourcePartsSkippedDetail
-from .source_parts_skipped_warning import SourcePartsSkippedWarning
 from .sse_actions_event import SSEActionsEvent
 from .sse_chat_done_event import SSEChatDoneEvent
 from .sse_error_event import SSEErrorEvent
@@ -1687,6 +1686,7 @@ __all__ = (
     "JobCancelResponse",
     "JobRefreshRunSummary",
     "JobRetentionPaused",
+    "JobSourcePartsSkipped",
     "JobStatusBatchEntry",
     "JobStatusBatchEntryCurrentStepType0",
     "JobStatusBatchEntryStatusType0",
@@ -2010,8 +2010,6 @@ __all__ = (
     "ShareTokenRotatedResponse",
     "SourceHealthResponse",
     "SourceHealthResponseSourceHealth",
-    "SourcePartsSkippedDetail",
-    "SourcePartsSkippedWarning",
     "SSEActionsEvent",
     "SSEChatDoneEvent",
     "SSEErrorEvent",

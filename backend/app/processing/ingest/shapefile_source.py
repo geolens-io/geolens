@@ -139,16 +139,19 @@ def _linked_members(
         with archive.open(documents[name]) as member:
             while chunk := member.read(1_048_576):
                 parser.Parse(chunk, False)
-    except (xml.parsers.expat.ExpatError, _EntityDeclared):
-        # GDAL refuses such a document as well, or stops where this did.
+    except (xml.parsers.expat.ExpatError, _EntityDeclared, ValueError, LookupError):
+        # GDAL refuses such a document as well, or stops where this did. Python
+        # raises the last two for an encoding it can't decode or doesn't know.
         pass
     return (linked & documents.keys()) - {name}
 
 
 def _mentions(archive: zipfile.ZipFile, info: zipfile.ZipInfo, word: bytes) -> bool:
+    """Whether a member holds an ASCII ``word``, also when it is UTF-16."""
     tail = b""
     with archive.open(info) as member:
         while chunk := member.read(1_048_576):
+            chunk = chunk.replace(b"\0", b"")
             if word in tail + chunk:
                 return True
             tail = chunk[-len(word) :]

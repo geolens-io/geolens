@@ -265,6 +265,27 @@ def layer_summaries(preview: Any) -> list[dict[str, Any]]:
     return summaries
 
 
+def replacement_layer(preview: Any, layers: list[dict[str, Any]]) -> Optional[str]:
+    """The layer the dataset's data came from, when the preview read it with rows."""
+    previous = _set(getattr(preview, "previous_source_layer", None))
+    counts = [entry["feature_count"] for entry in layers if entry["name"] == previous]
+    if not previous or preview.layer_name != previous or len(counts) != 1 or counts[0] == 0:
+        return None
+    return str(previous)
+
+
+def layer_refusal(preview: Any, layers: list[dict[str, Any]]) -> str:
+    """Why a replacement of several layers needs ``--layer``, with the layers to pick."""
+    previous = _set(getattr(preview, "previous_source_layer", None))
+    listed = _publish.multi_layer_refusal_message(layers)
+    if not previous:
+        return listed
+    return (
+        f"The dataset's data came from layer {previous!r}, which this file lacks or "
+        f"holds without features.\n{listed}"
+    )
+
+
 def _set(value: Any) -> Any:
     from geolens.types import Unset
 

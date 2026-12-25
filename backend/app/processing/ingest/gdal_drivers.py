@@ -117,7 +117,7 @@ _SQLITE_DRIVERS = ("GPKG", "SQLite")
 
 
 def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
-    """The layers to offer: no geodatabase attachment tables, no QGIS style table.
+    """The layers to offer: no geodatabase attachment tables, no QGIS tables.
 
     The suffixes mean attachment only in a geodatabase. A file that holds
     nothing else keeps them all so it still previews.
@@ -129,7 +129,7 @@ def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
             if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
         ]
     elif driver in _SQLITE_DRIVERS:
-        kept = [lyr for lyr in layers if not _is_qgis_style_table(lyr)]
+        kept = [lyr for lyr in layers if not _is_qgis_table(lyr)]
     else:
         return layers
     return kept or layers
@@ -151,13 +151,30 @@ def only_layer_with_features(layers: list) -> str | None:
     return filled[0] if len(filled) == 1 and names.count(filled[0]) == 1 else None
 
 
-def _is_qgis_style_table(layer: dict) -> bool:
-    """Whether a layer is the table QGIS saves styles in, not a user's own of that name."""
-    fields = {field.get("name") for field in layer.get("fields", [])}
+# The tables QGIS keeps its styles and its projects in, with columns that tell
+# them from a user's own table of that name.
+_QGIS_TABLES = {
+    "layer_styles": {"styleQML", "styleSLD"},
+    "qgis_projects": {"metadata", "content"},
+}
+
+
+def is_qgis_project_table(info: dict) -> bool:
+    """Whether ``run_ogrinfo`` metadata describes the table QGIS keeps projects in."""
     return (
-        layer.get("name") == "layer_styles"
+        info["layer_name"] == "qgis_projects"
+        and not info["geometry_type"]
+        and _QGIS_TABLES["qgis_projects"]
+        <= {column["name"] for column in info.get("columns") or ()}
+    )
+
+
+def _is_qgis_table(layer: dict) -> bool:
+    columns = _QGIS_TABLES.get(layer.get("name", ""))
+    return (
+        columns is not None
         and not layer.get("geometryFields")
-        and {"styleQML", "styleSLD"} <= fields
+        and columns <= {field.get("name") for field in layer.get("fields", [])}
     )
 
 

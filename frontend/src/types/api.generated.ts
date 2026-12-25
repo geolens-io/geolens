@@ -3393,10 +3393,12 @@ export interface paths {
          * @description Preview the schema diff between old dataset and new upload.
          *
          *     When the uploaded file contains multiple layers, the response includes
-         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
-         *     (pre-selection hint from the most-recent completed IngestJob for this
-         *     dataset).  Pass ``layer_name`` in the request body to target a specific
-         *     layer; omit it to get the default first-layer metadata.
+         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+         *     the layer this dataset's data came from. Pass ``layer_name`` in the request
+         *     body to target a specific layer. Without it the preview describes that
+         *     previous layer if the file has it with features, else the only layer with
+         *     features, else the first. A commit without ``layer_name`` replaces the data
+         *     only from the previous layer, and its job fails otherwise.
          */
         post: operations["reupload_preview_datasets__dataset_id__reupload__job_id__preview_post"];
         delete?: never;
@@ -12821,6 +12823,27 @@ export interface components {
              */
             days: number;
         };
+        /**
+         * JobSourcePartsSkipped
+         * @description What an import left out of its file without being asked to.
+         */
+        JobSourcePartsSkipped: {
+            /**
+             * Empty Layers
+             * @description Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.
+             */
+            empty_layers: string[];
+            /**
+             * Ignored Files
+             * @description KML files in a KMZ that were not read. At most 20 names, then an ellipsis.
+             */
+            ignored_files: string[];
+            /**
+             * Attributes At Risk
+             * @description True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.
+             */
+            attributes_at_risk: boolean;
+        };
         /** JobStatusBatchEntry */
         JobStatusBatchEntry: {
             /**
@@ -12842,7 +12865,7 @@ export interface components {
             /** Error Code */
             error_code?: string | null;
             /** Warnings */
-            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["SourcePartsSkippedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
+            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
             /**
              * Can Retry
              * @default false
@@ -12857,6 +12880,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12901,7 +12926,7 @@ export interface components {
             /** Warning Message */
             warning_message?: string | null;
             /** Warnings */
-            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["SourcePartsSkippedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
+            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
             /** Progress */
             progress?: number | null;
             /** Current Step */
@@ -12941,6 +12966,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** KeywordCreate */
         KeywordCreate: {
@@ -16744,7 +16771,10 @@ export interface components {
              * @description Deprecated: use the auth object with method bearer.
              */
             token?: string | null;
-            /** Layer Name */
+            /**
+             * Layer Name
+             * @description The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.
+             */
             layer_name?: string | null;
             /** @description Structured credential for a protected service. Mutually exclusive with the token field. */
             auth?: components["schemas"]["ServiceAuthRequest"] | null;
@@ -16809,7 +16839,10 @@ export interface components {
             all_layers?: {
                 [key: string]: unknown;
             }[] | null;
-            /** Previous Source Layer */
+            /**
+             * Previous Source Layer
+             * @description The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.
+             */
             previous_source_layer?: string | null;
             /**
              * Review Reasons
@@ -17701,34 +17734,6 @@ export interface components {
              * @description When GeoLens last contacted this origin, success or failure.
              */
             last_checked_at?: string | null;
-        };
-        /**
-         * SourcePartsSkippedDetail
-         * @description What an import left out of its file without being asked to.
-         *
-         *     ``empty_layers`` are the layers without features beside the one imported.
-         *     ``ignored_files`` are KML files in a KMZ that were not read. Both lists
-         *     hold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for
-         *     a KMZ whose links or file names make GDAL read it as a whole, which can
-         *     lose attributes of placemarks in folders, and placemarks of the main
-         *     document itself.
-         */
-        SourcePartsSkippedDetail: {
-            /** Empty Layers */
-            empty_layers: string[];
-            /** Ignored Files */
-            ignored_files: string[];
-            /** Attributes At Risk */
-            attributes_at_risk: boolean;
-        };
-        /** SourcePartsSkippedWarning */
-        SourcePartsSkippedWarning: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "source_parts_skipped";
-            details: components["schemas"]["SourcePartsSkippedDetail"];
         };
         /** SsoExchangeRequest */
         SsoExchangeRequest: {

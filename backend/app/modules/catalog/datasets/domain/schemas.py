@@ -1068,7 +1068,15 @@ class ReuploadPreviewResponse(BaseModel):
     schema_diff: SchemaDiff
     # Multi-layer support fields
     all_layers: list[dict[str, Any]] | None = None
-    previous_source_layer: str | None = None
+    previous_source_layer: str | None = Field(
+        default=None,
+        description=(
+            "The layer the dataset's current data came from, when recorded. A "
+            "commit of a file with several layers and no `layer_name` replaces "
+            "the data from this layer, or fails when the file lacks it or holds "
+            "it without features."
+        ),
+    )
     review_reasons: list[ReviewReason] = Field(
         default_factory=list,
         description=(
@@ -1160,8 +1168,14 @@ class ReuploadCommitRequest(BaseModel):
         default=None, max_length=1000, description=DEPRECATED_TOKEN_SUFFIX.strip()
     )
     _validate_token = field_validator("token")(_validate_safe_token)
-    # User-chosen layer for multi-layer GPKG files
-    layer_name: str | None = Field(default=None, max_length=500)
+    layer_name: str | None = Field(
+        default=None,
+        max_length=500,
+        description=(
+            "The file's layer to replace the data from. For a file with several "
+            "layers it defaults to the preview's `previous_source_layer`."
+        ),
+    )
     auth: ServiceAuthRequest | None = Field(
         default=None, description=SERVICE_AUTH_FIELD_DESCRIPTION
     )

@@ -201,9 +201,16 @@ restart and what to do when an upgrade fails partway.
   `POST /api/ingest/commit/{job_id}` without `layer_name` answers 422 with code
   `layer_required` and the layer names, and the job can still be committed.
   A job that reaches the worker without a choice, such as a publish manifest
-  source or a re-upload that names no layer, fails with the same code, names the
-  layers and changes nothing. That job offers no retry. Attribute tables count as layers; the `layer_styles` table
-  that QGIS saves in a GeoPackage no longer does, and isn't offered for import.
+  source that names no layer, fails with the same code, names the layers and
+  changes nothing. That job offers no retry. Attribute tables count as layers.
+  The `layer_styles` and `qgis_projects` tables that QGIS saves in a GeoPackage
+  no longer do and aren't offered, and a saved project is never imported.
+- Replacing a dataset from a file with several layers, without naming one, uses
+  the layer the dataset's data came from. If the file lacks that layer or holds
+  it without features, the job fails with code `replacement_layer_missing` and
+  changes nothing. A dataset whose layer isn't recorded needs a layer name.
+- A job's status has a new field, `source_parts_skipped`. It names the empty
+  layers and the KML files that an import left out.
   The web app already sends the layer you pick. To import every layer, use
   `POST /api/ingest/commit-fan-out/{job_id}`.
   See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
@@ -375,21 +382,28 @@ restart and what to do when an upgrade fails partway.
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. When more than one has features it lists the
   layers and exits 2, and the new `--layer` option picks one. `geolens replace`
-  needs `--layer` only in that case too.
+  keeps to the layer the data came from, and needs `--layer` when the file has
+  several and that one is missing, empty or not recorded.
 - `geolens publish --no-wait` says the import is queued and prints the command
   that follows it, `geolens status --job JOB_ID`, which is new. It used to say
   "Published" and link to a page that doesn't exist. While there is no dataset,
   `dataset_url` in its JSON output, and `url` in the JSON output of `geolens
   analysis materialize`, are null.
 - When an import fails, `geolens publish` and `geolens analysis materialize` show
-  the job's own reason. After a publish the command says who can see the dataset,
-  in `visibility` in the JSON output.
+  the job's own reason, and in the JSON output `error_message` has the reason of
+  every failure. After a publish the command says who can see the dataset, in
+  `visibility` in the JSON output.
+- `geolens status --json` writes times with a `T` between date and time, as in
+  `2026-12-25T09:30:00+00:00`. It used to write a space. `geolens status --job`
+  exits 0 for a failed job, so a script has to read `status`.
 - `geolens apply --wait` fills in the dataset ID of each first import, and no
-  longer calls a finished one queued.
+  longer calls a finished one queued, also in `message` in its JSON output.
 - When `geolens` can't connect through a proxy, the error names the proxy's host
   and port, without its user name or password.
 - Importing a file in a national CRS, such as EPSG:2056, no longer warns about
-  geometry outside the Web Mercator bounds when none was removed.
+  geometry outside the Web Mercator bounds when none was removed. Polar data in
+  a CRS such as EPSG:3413 gets no warning either: features past 85.06 degrees are
+  kept, but the map can't draw them.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated
   values and numbers of 2147483647 or more were lost without a warning, or failed the
   import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
@@ -405,7 +419,8 @@ restart and what to do when an upgrade fails partway.
   folders and the main document's own placemarks, and the import now warns about
   it. It also names the KML files in a KMZ that it didn't read.
 - A CSV or Shapefile whose text isn't UTF-8 now fails with that reason and says
-  how to save the file, instead of "ogr2ogr failed (exit 1)".
+  how to save the file, instead of "ogr2ogr failed (exit 1)". So does a KML or
+  KMZ in an encoding that GDAL can't read.
 - OGC, STAC and DCAT links and the connection snippets now use your address when
   you set only `PUBLIC_APP_URL`. Both compose files filled in
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
