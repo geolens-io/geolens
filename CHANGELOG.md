@@ -358,6 +358,9 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Undo on a dataset's map now takes back one whole edit: a finished drag, a moved
+  or added vertex, or the last vertex of a line or polygon still being drawn. It
+  used to go back one mouse movement at a time.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
