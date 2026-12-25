@@ -278,7 +278,9 @@ def layer_refusal(preview: Any, layers: list[dict[str, Any]]) -> str:
     """Why a replacement of several layers needs ``--layer``, with the layers to pick."""
     previous = _set(getattr(preview, "previous_source_layer", None))
     listed = _publish.multi_layer_refusal_message(layers)
-    if not previous:
+    if not previous or any(
+        entry["name"] == previous and entry["feature_count"] != 0 for entry in layers
+    ):
         return listed
     return (
         f"The dataset's data came from layer {previous!r}, which this file lacks or "

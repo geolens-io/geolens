@@ -885,8 +885,10 @@ class TestReplaceMultiLayerRefusal:
             ("roads", "buildings", 0, "came from layer 'roads'"),
             ("rivers", "buildings", 0, "came from layer 'rivers'"),
             (None, "buildings", 0, "more than one layer"),
+            # A 1.37 server previews the first layer, whichever is recorded.
+            ("roads", "buildings", 120, "Error: This file has more than one layer"),
         ],
-        ids=["same", "empty", "empty-other-previewed", "gone", "unrecorded"],
+        ids=["same", "empty", "empty-other-previewed", "gone", "unrecorded", "first"],
     )
     def test_only_the_layer_the_data_came_from_is_committed_unasked(
         self,
@@ -932,6 +934,15 @@ class TestReplaceMultiLayerRefusal:
             assert (commits, result.exit_code) == ([], EXIT_USAGE)
             assert message in " ".join(result.output.split())
             assert "buildings (55 features)" in result.output
+
+    def test_a_name_two_layers_share_is_not_committed_unasked(self) -> None:
+        from geolens_cli.replace import replacement_layer
+
+        preview = SimpleNamespace(layer_name="roads", previous_source_layer="roads")
+        layers = [{"name": "roads", "feature_count": count} for count in (3, 4)]
+
+        assert replacement_layer(preview, layers[:1]) == "roads"
+        assert replacement_layer(preview, layers) is None
 
     def test_layer_flag_commits_the_chosen_layer(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson
