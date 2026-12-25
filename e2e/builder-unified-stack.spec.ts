@@ -734,7 +734,9 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     let folderMapId = '';
     try {
       const first = await seedDataset('E2E Folder Base');
-      seeds.push(first, await seedDataset('E2E Folder Add One'), await seedDataset('E2E Folder Add Two'));
+      seeds.push(first);
+      seeds.push(await seedDataset('E2E Folder Add One'));
+      seeds.push(await seedDataset('E2E Folder Add Two'));
       folderMapId = await createMap(request, 'E2E Folder Adds');
       const layerRes = await request.post(`${BASE_URL}/api/maps/${folderMapId}/layers/`, {
         headers: authHeaders(),

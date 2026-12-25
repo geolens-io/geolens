@@ -896,8 +896,7 @@ export function useBuilderLayers(
       // New layers prepend at the top of the user stack with sort_order 0; the
       // mutation's invalidation renumbers existing layers. Appending would bury
       // the new layer and conflict with the auto-open flyout UX. A folder's new
-      // layer goes after its last child, so the server appends it. The save
-      // baseline lists it last too, and Save sends an order only when the two differ.
+      // layer goes after its last child, so the server appends it.
       addLayerMutation.mutate(
         { mapId, data: requestedGroupId ? { dataset_id: datasetId } : { dataset_id: datasetId, sort_order: 0 } },
         {
@@ -932,14 +931,15 @@ export function useBuilderLayers(
                 ? { ...createdLayer, parent_group_id: parentGroupId }
                 : { ...createdLayer };
               setLocalLayers((prev) => {
-                // Already present (e.g. a refetch landed first): don't
-                // duplicate. Only a folder add still has to move the row.
+                // A refetch may have listed the layer already: move that row instead
+                // of adding a second one, unless it was put in a folder since.
                 const existing = prev.find((l) => l.id === createdLayer.id) as GroupedLayer | undefined;
-                if (existing && (!parentGroupId || existing.parent_group_id === parentGroupId)) return prev;
+                if (existing?.parent_group_id) return prev;
+                const next = prev.filter((l) => l.id !== createdLayer.id);
 
                 if (!parentGroupId) {
                   // Prepend at the top (sort_order 0) and renumber, matching the add request.
-                  return [insertedLayer as MapLayerResponse, ...prev].map((l, i) => ({ ...l, sort_order: i }));
+                  return [{ ...insertedLayer, ...existing } as MapLayerResponse, ...next].map((l, i) => ({ ...l, sort_order: i }));
                 }
 
                 // Insert adjacent to the group's existing block, not at index 0:
@@ -947,7 +947,6 @@ export function useBuilderLayers(
                 // child, so prepending would drag the group to the stack top after
                 // a save/reload. Insert after the group's last child (or the group
                 // row itself when empty) so the first child's position never moves.
-                const next = prev.filter((l) => l.id !== createdLayer.id);
                 const groupIdx = next.findIndex((l) => l.id === parentGroupId);
                 let lastChildIdx = -1;
                 for (let i = next.length - 1; i >= 0; i--) {

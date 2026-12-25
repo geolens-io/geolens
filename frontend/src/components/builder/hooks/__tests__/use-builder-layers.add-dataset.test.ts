@@ -305,6 +305,27 @@ describe('handleAddDataset extended signature (Phase 1040 POL-03/05)', () => {
     expect(layers[3].parent_group_id).toBe('group-1');
   });
 
+  it('moves a layer a refetch already listed to the top when its folder is gone', () => {
+    const { result, mutate } = renderBuilderLayers(makeMapData([
+      makeMockLayer({ id: 'above', sort_order: 0 }),
+      makeMockLayer({ id: 'new-layer', sort_order: 1 }),
+    ]));
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    expect(result.current.localLayers.map((l) => [l.id, l.sort_order])).toEqual([['new-layer', 0], ['above', 1]]);
+  });
+
+  it('leaves a layer a refetch already listed in the folder it was moved to meanwhile', () => {
+    const group = { ...makeMockLayer({ id: 'group-2', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const moved = { ...makeMockLayer({ id: 'new-layer', sort_order: 2 }), parent_group_id: 'group-2' } as GroupedLayer;
+    const { result, mutate } = renderBuilderLayers(makeMapData([makeMockLayer({ id: 'above', sort_order: 0 }), group, moved]));
+    act(() => { result.current.handleAddDataset('ds-99'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['above', 'group-2', 'new-layer']);
+  });
+
   it('adds at the top when the folder was ungrouped while the request ran', () => {
     const top = makeMockLayer({ id: 'top', sort_order: 0 });
     const group = { ...makeMockLayer({ id: 'group-1', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;

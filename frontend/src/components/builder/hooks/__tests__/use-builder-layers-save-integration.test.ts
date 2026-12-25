@@ -244,6 +244,27 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     ]);
   });
 
+  it('renames the folder of a duplicate that arrives after the rename was saved', async () => {
+    const child = makeBuilderLayer({
+      id: 'child',
+      sort_order: 0,
+      style_config: { builder: { folderGroupId: 'group-1', folderGroupName: 'Old' } },
+    });
+    const { result, mutate } = renderCombined(makeBuilderMap([child]));
+    act(() => { result.current.handleDuplicateRendering('child'); });
+    act(() => { result.current.handleRenameGroup('group-1', 'New'); });
+    await act(async () => { await result.current.handleSave(); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    expect(data.style_config.builder.folderGroupName).toBe('Old');
+    act(() => { onSuccess(makeBuilderLayer({ ...data, id: 'copy' })); });
+    mockPatchMapLayersMutateAsync.mockClear();
+
+    await act(async () => { await result.current.handleSave(); });
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    const copy = diff.updated.find((patch: { id: string }) => patch.id === 'copy');
+    expect(copy.style_config).toEqual({ builder: { folderGroupId: 'group-1', folderGroupName: 'New' } });
+  });
+
   it('patches only the new layer when a dataset opens a folder stored closed', async () => {
     const marker = { folderGroupId: 'group-1', folderGroupName: 'Transit', folderGroupExpanded: false };
     const child = makeBuilderLayer({ id: 'child', sort_order: 0, style_config: { builder: marker } });

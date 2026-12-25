@@ -24,7 +24,7 @@ import { legendFacts, rampGradient } from '@/components/map/legend-facts';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
 import { drawClassRow, drawGlyphChip, exportClassRows, fitClassRows } from '@/components/builder/export-legend';
 import { inferGeometryType } from '@/lib/geo-utils';
-import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence } from '@/components/builder/folder-groups';
+import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence, withPersistedFolderGroup } from '@/components/builder/folder-groups';
 import { normalizeDemStyleConfig } from '@/lib/dem-render-mode';
 import { MAP_COLORS } from '@/lib/map-colors';
 // The rendered-image paths composite from the WebGL canvas, which no DOM
@@ -296,10 +296,7 @@ function applyBaselineRegistration(
     const layer = registration.add;
     if (baseline.some((l) => l.id === layer.id)) return baseline;
     // -1 marks a layer whose stored position no save has set yet; buildLayerDiff reads it.
-    // A duplicate is stored with its source's folder marker, which preparing the baseline
-    // keeps only beside that folder's row, and a save may have dropped the row already.
-    const rows = hydrateFolderGroupLayers([layer]).layers.filter((row) => !baseline.some((l) => l.id === row.id));
-    return [...baseline, ...rows.map((row) => ({ ...row, sort_order: -1 }))];
+    return [...baseline, { ...layer, sort_order: -1 }];
   }
   return baseline.filter((l) => !registration.remove.has(l.id));
 }
@@ -393,7 +390,14 @@ export function buildLayerDiff(
   // Both sides get their folder markers from their own folder rows, so an
   // unchanged grouped map diffs empty, whether or not its layers already carry
   // the stored markers.
-  const baselinePersistedLayers = prepareLayersForPersistence(baselineLayers);
+  // A layer created since the last save keeps the marker the server stored with it:
+  // a duplicate carries its source's, and the folder may have changed since.
+  const createdById = new Map(baselineLayers.filter((l) => l.sort_order < 0).map((l) => [l.id, l]));
+  const baselinePersistedLayers = prepareLayersForPersistence(baselineLayers).map((layer) => {
+    const created = createdById.get(layer.id);
+    if (!created) return layer;
+    return { ...layer, style_config: withPersistedFolderGroup(created.style_config, getPersistedFolderGroup(created)) };
+  });
   const currentPersistedLayers = prepareLayersForPersistence(currentLayers, baselineLayers);
   const baselineById = new Map(baselinePersistedLayers.map((layer) => [layer.id, toLayerSnapshot(layer)]));
   const currentById = new Map(currentPersistedLayers.map((layer) => [layer.id, layer]));
@@ -454,7 +458,7 @@ export function buildLayerDiff(
   });
   // The baseline lists a layer created since the last save last, wherever the server
   // stored it, so an order that matches the baseline may still not be the stored one.
-  const createdSinceSave = baselineLayers.some((layer, i) => i > 0 && layer.sort_order < 0);
+  const createdSinceSave = createdById.size > 0 && baselineLayers.length > 1;
   const orderChanged =
     stableJson(baselineExistingOrder) !== stableJson(currentExistingOrder) || sortOrderChanged || createdSinceSave;
 
