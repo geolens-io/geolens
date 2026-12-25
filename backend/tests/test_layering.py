@@ -1421,7 +1421,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # passes a raster's size refusal through with its code and says when a
     # geodatabase's attachment tables were left out. A commit without a layer name
     # is refused for a file with features in several.
-    "backend/app/processing/ingest/router.py": 1711,
+    "backend/app/processing/ingest/router.py": 1716,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,

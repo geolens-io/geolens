@@ -189,9 +189,7 @@ async def test_a_preview_written_after_a_commit_keeps_the_job_taken(
 
     with _ingest_task(RuntimeError("procrastinate unreachable")) as second_task:
         second = await client.post(
-            f"/ingest/commit/{job_id}",
-            json={**_BODY, "layer_name": "roads"},
-            headers=admin_auth_header,
+            f"/ingest/commit/{job_id}", json=_BODY, headers=admin_auth_header
         )
 
     assert second.status_code == 400, second.text

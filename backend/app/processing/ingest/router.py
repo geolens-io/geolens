@@ -968,7 +968,12 @@ async def commit_import(
 
     if (job.user_metadata or {}).get(MANIFEST_UPLOAD_CREDIT_FIELD):
         raise HTTPException(status_code=400, detail=MANIFEST_UPLOAD_ONLY)
-    if job.status != "pending":
+    from app.platform.jobs.models import COMMIT_ATTEMPTED_METADATA_KEY
+
+    # A dispatched job stays pending until its worker starts.
+    if job.status != "pending" or (job.user_metadata or {}).get(
+        COMMIT_ATTEMPTED_METADATA_KEY
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Job already processed",
