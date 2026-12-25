@@ -450,6 +450,8 @@
     "crsPlaceholderEmpty": "Código EPSG",
     "crsHelpText": "Anular el CRS detectado (código EPSG). Deje vacío para usar el valor detectado.",
     "crsUnresolved": "Este archivo declara un CRS que GeoLens no pudo resolver a un código EPSG. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación falla.",
+    "crsMissing": "GeoLens no encontró ningún CRS en este archivo. Introduzca el código EPSG que usan sus coordenadas; sin él, la importación no puede empezar.",
+    "crsAssumed": "GeoLens no encontró ningún CRS en este archivo. Si tiene coordenadas, se leen como longitud y latitud (EPSG:4326), salvo que introduzca otro código EPSG.",
     "temporalStartLabel": "Fecha de inicio",
     "temporalEndLabel": "Fecha de fin",
     "temporalHelpText": "Rango de fechas para este conjunto de datos. Se utiliza para la búsqueda temporal.",
@@ -474,7 +476,10 @@
     "wkt": "WKT",
     "importing": "Importando...",
     "importDataset": "Importar conjunto de datos",
-    "crsDetected": "CRS detectado: EPSG:{{crs}} (detección automática; sin necesidad de reemplazar)"
+    "crsDetected": "CRS detectado: EPSG:{{crs}} (detección automática; sin necesidad de reemplazar)",
+    "crsReplace": "Usar otro CRS",
+    "crsReplaceHelp": "Introduzca el código EPSG que usan las coordenadas. Déjelo vacío para usar EPSG:{{crs}}.",
+    "crsOutsideLonLat": "Algunas coordenadas de este archivo están fuera del rango de longitud y latitud, así que probablemente no son EPSG:4326. Introduzca el código EPSG que usan. Sin él, la geometría fuera de ese rango se elimina durante la importación."
   },
   "jobProgress": {
     "loadingStatus": "Cargando estado del trabajo...",
@@ -620,6 +625,7 @@
     "createVrtMosaic": "Crear mosaico VRT",
     "importAsVrt": "Importar como mosaico VRT",
     "ingestAllLayers": "Ingerir las {{count}} capas como conjuntos de datos separados",
+    "layersNeedCrs": "Esta capa no tiene CRS, por lo que las capas no se pueden importar juntas. Elija una capa e introduzca su CRS abajo.",
     "activeJobs": "Trabajos activos y recientes",
     "detectingHint": "Cargando y detectando…",
     "importingFiles_one": "Importando {{count}} archivo",
@@ -718,6 +724,7 @@
     "uploading": "Subiendo",
     "detecting": "Detectando",
     "detected": "Detectado",
+    "needsCrs": "Falta el CRS",
     "importing": "Importando",
     "ready": "Listo",
     "failed": "Error"

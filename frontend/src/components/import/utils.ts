@@ -1,5 +1,6 @@
-import type { FileEntry, FilePreviewResponse } from '@/types/api';
-import { isRasterPreview, isTilesetPreview, isPointCloudPreview } from '@/lib/import-preview';
+import type { TFunction } from 'i18next';
+import type { FileEntry, FilePreviewResponse, RasterPreviewResponse } from '@/types/api';
+import { isRasterPreview, isTilesetPreview, isPointCloudPreview, needsCrs } from '@/lib/import-preview';
 import type { DataKind } from './TypeTag';
 import { kindFromExtension } from './TypeTag';
 
@@ -10,6 +11,7 @@ export {
   isPointCloudPreview,
   stripExtension,
   inferImportedKind,
+  needsCrs,
 } from '@/lib/import-preview';
 
 // Every upload door checks the deployment's extension list before it requires a tileset archive.
@@ -42,6 +44,27 @@ export function displayLayerName(
   const dot = sourceFilename.lastIndexOf('.');
   const stem = dot > 0 ? sourceFilename.slice(0, dot) : sourceFilename;
   return layerName.endsWith(`_${stem}`) ? stem : layerName;
+}
+
+/** What the review form says and asks about the CRS of an uploaded file. */
+export function crsFormProps(preview: FilePreviewResponse | RasterPreviewResponse, t: TFunction<'import'>) {
+  const file = isRasterPreview(preview) ? null : preview;
+  const detectedCrs = isRasterPreview(preview) ? preview.crs_epsg : preview.crs;
+  const crsRequired = needsCrs(preview);
+  const helpKey = file?.crs_unresolved
+    ? 'metadata.crsUnresolved'
+    : crsRequired
+      ? 'metadata.crsMissing'
+      : file && !detectedCrs
+        ? 'metadata.crsAssumed'
+        : null;
+  return {
+    detectedCrs,
+    crsRequired,
+    canReplaceCrs: true,
+    coordinatesOutsideLonLat: file?.coordinates_outside_lonlat ?? false,
+    crsHelpText: helpKey ? t(helpKey) : undefined,
+  };
 }
 
 /**

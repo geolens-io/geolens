@@ -856,6 +856,10 @@ restart and what to do when an upgrade fails partway.
 - The finish card for uploaded files shows each file's import warnings, as File
   URL and Service URL already did. It no longer calls a dataset ready when the
   import had to remove geometry.
+- The import review lets you replace a detected CRS. When a vector file or
+  raster has no CRS, the review says so and asks for its EPSG code before the
+  import can start. When a file read as EPSG:4326 has coordinates outside
+  longitude and latitude, the review warns that the import would remove them.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

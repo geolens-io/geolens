@@ -33,7 +33,7 @@ async def _run(preview, downloaded=None):
 async def test_returns_the_preview_and_passes_the_layer(tmp_path):
     """A preview that succeeds is returned as read, with the caller's layer name."""
     preview = mock.AsyncMock(return_value={"columns": []})
-    assert await _run(preview) == {"columns": []}
+    assert (await _run(preview))["columns"] == []
     preview.assert_awaited_once_with("/staged/file.gpkg", layer_name="roads")
 
 
@@ -78,6 +78,38 @@ async def test_removes_the_local_copy_after_success(tmp_path):
     downloaded.write_bytes(b"x")
     await _run(mock.AsyncMock(return_value={}), downloaded)
     assert not downloaded.exists()
+
+
+@pytest.mark.parametrize(
+    ("path", "info", "crs_required", "outside"),
+    [
+        ("a.zip", {"driver": "ESRI Shapefile", "srid": None}, True, False),
+        ("a.zip", {"driver": "ESRI Shapefile", "srid": 2056}, False, False),
+        ("a.zip", {"driver": "CSV", "srid": None, "geometry_type": None}, False, False),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326}, False, True),
+        ("a.geojson", {"driver": "GeoJSON", "srid": None}, False, True),
+        ("a.geojson", {"driver": "GeoJSON", "srid": None, "crs_unresolved": True}, True, False),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [0, -90, 360, 90]}, False, False),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [-181, 0, 1, 1]}, False, True),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": None}, False, False),
+    ],
+)  # fmt: skip
+async def test_the_preview_says_when_the_crs_needs_the_user(
+    path, info, crs_required, outside
+):
+    """crs_required marks an import that fails without a CRS; projected coordinates read as degrees are reported."""
+    preview = mock.AsyncMock(
+        return_value={
+            "geometry_type": "Point",
+            "extent": [2600000.0, 1200000.0, 2603600.0, 1202800.0],
+            **info,
+        }
+    )
+    result = await preview_vector_file(
+        preview, path, None, job_id=uuid.uuid4(), downloaded=None
+    )
+    assert result["crs_required"] is crs_required
+    assert result["coordinates_outside_lonlat"] is outside
 
 
 async def test_import_preview_passes_any_ceiling_refusal_through(

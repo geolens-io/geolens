@@ -450,6 +450,8 @@
     "crsPlaceholderEmpty": "EPSG-Code",
     "crsHelpText": "Das erkannte CRS überschreiben (EPSG-Code). Leer lassen, um den erkannten Wert zu verwenden.",
     "crsUnresolved": "Diese Datei deklariert ein CRS, das GeoLens keinem EPSG-Code zuordnen konnte. Geben Sie den EPSG-Code ihrer Koordinaten ein; ohne ihn schlägt der Import fehl.",
+    "crsMissing": "GeoLens hat in dieser Datei kein CRS gefunden. Geben Sie den EPSG-Code ihrer Koordinaten ein; ohne ihn kann der Import nicht starten.",
+    "crsAssumed": "GeoLens hat in dieser Datei kein CRS gefunden. Enthält sie Koordinaten, werden sie als Längen- und Breitengrad (EPSG:4326) gelesen, sofern Sie keinen anderen EPSG-Code eingeben.",
     "temporalStartLabel": "Startdatum",
     "temporalEndLabel": "Enddatum",
     "temporalHelpText": "Datumsbereich für diesen Datensatz. Wird für zeitliche Suche verwendet.",
@@ -474,7 +476,10 @@
     "wkt": "WKT",
     "importing": "Wird importiert...",
     "importDataset": "Datensatz importieren",
-    "crsDetected": "Erkanntes KRS: EPSG:{{crs}} (automatisch erkannt; keine Überschreibung nötig)"
+    "crsDetected": "Erkanntes KRS: EPSG:{{crs}} (automatisch erkannt; keine Überschreibung nötig)",
+    "crsReplace": "Anderes CRS verwenden",
+    "crsReplaceHelp": "Geben Sie den EPSG-Code der Koordinaten ein. Leer lassen, um EPSG:{{crs}} zu verwenden.",
+    "crsOutsideLonLat": "Einige Koordinaten in dieser Datei liegen außerhalb des Bereichs von Längen- und Breitengrad, sind also wahrscheinlich nicht EPSG:4326. Geben Sie ihren EPSG-Code ein. Ohne ihn wird Geometrie außerhalb dieses Bereichs beim Import entfernt."
   },
   "jobProgress": {
     "loadingStatus": "Auftragsstatus wird geladen...",
@@ -620,6 +625,7 @@
     "createVrtMosaic": "VRT-Mosaik erstellen",
     "importAsVrt": "Als VRT-Mosaik importieren",
     "ingestAllLayers": "Alle {{count}} Ebenen als separate Datensätze importieren",
+    "layersNeedCrs": "Diese Ebene hat kein CRS, daher können die Ebenen nicht zusammen importiert werden. Wählen Sie eine Ebene und geben Sie unten ihr CRS ein.",
     "activeJobs": "Aktive und aktuelle Jobs",
     "detectingHint": "Hochladen & Erkennen…",
     "importingFiles_one": "{{count}} Datei wird importiert",
@@ -718,6 +724,7 @@
     "uploading": "Hochladen",
     "detecting": "Erkennung",
     "detected": "Erkannt",
+    "needsCrs": "CRS fehlt",
     "importing": "Import",
     "ready": "Bereit",
     "failed": "Fehlgeschlagen"

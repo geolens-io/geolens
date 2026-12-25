@@ -11,7 +11,7 @@ import { ImportMetadataForm, type GeometryDraft } from './ImportMetadataForm';
 import { TilesetFacts } from './TilesetFacts';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
-import { isRasterPreview, isFilePreview, isTilesetPreview, isPointCloudPreview, fileExt, kindFromEntry, isSpreadsheetExt, displayLayerName } from './utils';
+import { isRasterPreview, isFilePreview, isTilesetPreview, isPointCloudPreview, fileExt, kindFromEntry, isSpreadsheetExt, displayLayerName, needsCrs, crsFormProps } from './utils';
 import { getBoundingVolumeLabel, getGeometryTypeLabel } from '@/i18n/labels';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useReportDialog } from '@/lib/report';
@@ -240,8 +240,7 @@ function ReviewFormBlock({
     <div className="col-span-full border-t border-border pt-4 mt-2">
       <ImportMetadataForm
         defaultName={preview.source_filename ?? entry.fileName}
-        detectedCrs={raster ? preview.crs_epsg : fp?.crs ?? null}
-        crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
+        {...crsFormProps(preview, t)}
         onCommit={(req) => onCommitSingle(entry.id, req)}
         isCommitting={isCommitting}
         initialRequest={entry.commitRequest}
@@ -284,6 +283,11 @@ export function BulkReviewList({
   const [drafts, setDrafts] = useState<Record<string, GeometryDraft>>({});
   const [confirmDefaults, setConfirmDefaults] = useState<'batch' | 'vrt' | null>(null);
 
+  const lacksCrs = useCallback(
+    (e: FileEntry) =>
+      needsCrs(e.previewData) && !(drafts[e.id] ? drafts[e.id].srid : e.commitRequest?.srid_override),
+    [drafts],
+  );
   // While a commit is in flight or done, the card shows what was submitted;
   // a failed entry goes back to the form's live selection, which a retry sends.
   const draftOf = useCallback(
@@ -302,7 +306,7 @@ export function BulkReviewList({
   const { readyCount, rasterReadyCount, vectorCount, rasterCount, tableCount, tilesetCount, pointcloudCount, hasMultiLayerFile } = useMemo(() => {
     let ready = 0, rasterReady = 0, vec = 0, ras = 0, tab = 0, tiles = 0, clouds = 0, multiLayer = false;
     for (const e of entries) {
-      if (e.status === 'preview') {
+      if (e.status === 'preview' && !lacksCrs(e)) {
         ready++;
         if (e.previewData && isRasterPreview(e.previewData)) rasterReady++;
       }
@@ -324,7 +328,7 @@ export function BulkReviewList({
       pointcloudCount: clouds,
       hasMultiLayerFile: multiLayer,
     };
-  }, [entries, draftOf]);
+  }, [entries, draftOf, lacksCrs]);
 
   function formatCrs(crs: number | null | undefined, fallback: string) {
     return crs ? `EPSG:${crs}` : fallback;
@@ -495,7 +499,7 @@ export function BulkReviewList({
                   {entry.dispatchUnconfirmed ? (
                     <Badge variant="outline">{t('upload.dispatchUnconfirmed')}</Badge>
                   ) : (
-                    <StatusPill status={entry.status} />
+                    <StatusPill status={entry.status === 'preview' && lacksCrs(entry) ? 'needs-crs' : entry.status} />
                   )}
                   <button
                     type="button"
@@ -563,12 +567,15 @@ export function BulkReviewList({
                           variant="outline"
                           size="sm"
                           onClick={() => onIngestAllLayers(entry.id)}
-                          disabled={isCommitting || (entry.status !== 'preview' && !entry.canRetryFanOut)}
+                          disabled={isCommitting || needsCrs(entry.previewData) || (entry.status !== 'preview' && !entry.canRetryFanOut)}
                           data-testid={`ingest-all-layers-${entry.id}`}
                         >
                           <Layers className="me-1 size-3" />
                           {t('bulk.ingestAllLayers', { count: entry.previewData.layers.length })}
                         </Button>
+                        {needsCrs(entry.previewData) && (
+                          <p className="mt-1 text-xs text-muted-foreground">{t('bulk.layersNeedCrs')}</p>
+                        )}
                       </div>
                     )}
 

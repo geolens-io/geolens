@@ -25,6 +25,13 @@ export function isPointCloudPreview(data: AnyPreview): data is PointCloudPreview
   return 'point_count' in data && 'point_format' in data;
 }
 
+/** Whether an import of this file fails unless the user enters a CRS. */
+export function needsCrs(preview: AnyPreview | null): boolean {
+  if (!preview) return false;
+  if (isRasterPreview(preview)) return !preview.crs_epsg && !preview.crs_wkt;
+  return isFilePreview(preview) && Boolean(preview.crs_required);
+}
+
 export function stripExtension(filename: string): string {
   const dot = filename.lastIndexOf('.');
   return dot > 0 ? filename.slice(0, dot) : filename;

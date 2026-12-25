@@ -450,6 +450,8 @@
     "crsPlaceholderEmpty": "Code EPSG",
     "crsHelpText": "Remplacez le SCR détecté (code EPSG). Laissez vide pour utiliser la valeur détectée.",
     "crsUnresolved": "Ce fichier déclare un SCR que GeoLens n'a pas pu résoudre en code EPSG. Saisissez le code EPSG utilisé par ses coordonnées ; sans lui, l'importation échoue.",
+    "crsMissing": "GeoLens n'a trouvé aucun SCR dans ce fichier. Saisissez le code EPSG utilisé par ses coordonnées ; l'importation ne peut pas démarrer sans lui.",
+    "crsAssumed": "GeoLens n'a trouvé aucun SCR dans ce fichier. S'il contient des coordonnées, elles sont lues comme longitude et latitude (EPSG:4326), sauf si vous saisissez un autre code EPSG.",
     "temporalStartLabel": "Date de début",
     "temporalEndLabel": "Date de fin",
     "temporalHelpText": "Plage de dates pour ce jeu de données. Utilisée pour la recherche temporelle.",
@@ -474,7 +476,10 @@
     "wkt": "WKT",
     "importing": "Importation...",
     "importDataset": "Importer le jeu de données",
-    "crsDetected": "SCR détecté : EPSG:{{crs}} (détection automatique; aucun remplacement nécessaire)"
+    "crsDetected": "SCR détecté : EPSG:{{crs}} (détection automatique; aucun remplacement nécessaire)",
+    "crsReplace": "Utiliser un autre SCR",
+    "crsReplaceHelp": "Saisissez le code EPSG utilisé par les coordonnées. Laissez vide pour utiliser EPSG:{{crs}}.",
+    "crsOutsideLonLat": "Certaines coordonnées de ce fichier sont hors des limites de longitude et de latitude ; elles ne sont donc probablement pas en EPSG:4326. Saisissez leur code EPSG. Sans lui, la géométrie hors de ces limites est supprimée lors de l'importation."
   },
   "jobProgress": {
     "loadingStatus": "Chargement du statut de la tâche...",
@@ -620,6 +625,7 @@
     "createVrtMosaic": "Créer un mosaïque VRT",
     "importAsVrt": "Importer en mosaïque VRT",
     "ingestAllLayers": "Ingérer les {{count}} couches comme jeux de données séparés",
+    "layersNeedCrs": "Cette couche n'a pas de SCR ; les couches ne peuvent donc pas être importées ensemble. Choisissez une couche et saisissez son SCR ci-dessous.",
     "activeJobs": "Tâches actives et récentes",
     "detectingHint": "Chargement & détection…",
     "importingFiles_one": "Importation de {{count}} fichier",
@@ -718,6 +724,7 @@
     "uploading": "Téléversement",
     "detecting": "Détection",
     "detected": "Détecté",
+    "needsCrs": "SCR requis",
     "importing": "Import",
     "ready": "Prêt",
     "failed": "Échec"

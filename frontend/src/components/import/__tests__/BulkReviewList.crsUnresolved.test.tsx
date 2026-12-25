@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { render, screen } from '@/test/test-utils';
 import { BulkReviewList } from '../BulkReviewList';
 import type { FileEntry } from '@/types/api';
@@ -35,11 +36,40 @@ function geojsonEntry(crs: number | null, crsUnresolved: boolean): FileEntry {
   } as FileEntry;
 }
 
-function renderEntry(entry: FileEntry) {
+function withPreview(id: string, preview: object): FileEntry {
+  const entry = geojsonEntry(null, false);
+  return { ...entry, id, previewData: { ...entry.previewData, ...preview } } as FileEntry;
+}
+
+function rasterEntry(crsWkt: string | null): FileEntry {
+  return {
+    ...geojsonEntry(null, false),
+    fileName: 'scan.tif',
+    previewData: {
+      job_id: 'job-1',
+      source_filename: 'scan.tif',
+      crs_epsg: null,
+      crs_wkt: crsWkt,
+      band_count: 1,
+      width: 20,
+      height: 20,
+      dtype: 'uint8',
+      nodata: null,
+      res_x: 1,
+      res_y: 1,
+      compression: null,
+      file_size_bytes: 400,
+      is_cog_compliant: false,
+      compliance_reason: 'No CRS',
+    },
+  } as FileEntry;
+}
+
+function renderEntry(entry: FileEntry, onCommitSingle = vi.fn()) {
   render(
     <BulkReviewList
       entries={[entry]}
-      onCommitSingle={() => {}}
+      onCommitSingle={onCommitSingle}
       onCommitAll={() => {}}
       onRemove={() => {}}
       isCommitting={false}
@@ -67,5 +97,94 @@ describe('BulkReviewList with an unresolved file CRS', () => {
 
     expect(screen.queryByLabelText('CRS Override')).not.toBeInTheDocument();
     expect(screen.queryByText(UNRESOLVED_LINE)).not.toBeInTheDocument();
+  });
+});
+
+describe('BulkReviewList with a file that needs a CRS', () => {
+  it.each([
+    ['vector', withPreview('entry-1', { crs_required: true })],
+    ['raster', rasterEntry(null)],
+  ])('holds back a %s import until a CRS is entered', async (_kind, entry) => {
+    const user = userEvent.setup();
+    const onCommitSingle = vi.fn();
+    renderEntry(entry, onCommitSingle);
+
+    expect(screen.getByText('CRS needed')).toBeInTheDocument();
+    expect(screen.queryByText('Detected')).not.toBeInTheDocument();
+    expect(screen.getByText(/found no CRS in this file/)).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Import Dataset' });
+    expect(submit).toBeDisabled();
+
+    await user.type(screen.getByLabelText('CRS Override'), '2056');
+    expect(screen.queryByText('CRS needed')).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(onCommitSingle).toHaveBeenCalledWith(
+      'entry-1',
+      expect.objectContaining({ srid_override: 2056 }),
+    );
+  });
+
+  it('lets a raster with a CRS but no EPSG code go ahead', () => {
+    renderEntry(rasterEntry('LOCAL_CS["site"]'));
+    expect(screen.getByRole('button', { name: 'Import Dataset' })).toBeEnabled();
+  });
+
+  it('counts only the files that can be imported as ready', () => {
+    render(
+      <BulkReviewList
+        entries={[withPreview('a', { crs_required: true }), withPreview('b', { crs: 4326 })]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        isCommitting={false}
+      />,
+    );
+    expect(screen.getByText('1 ready')).toBeInTheDocument();
+  });
+
+  it('does not offer to import every layer of a file that needs a CRS', () => {
+    const layers = [{ name: 'zones' }, { name: 'places' }];
+    render(
+      <BulkReviewList
+        entries={[withPreview('a', { crs_required: true, layers })]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        onIngestAllLayers={vi.fn()}
+        isCommitting={false}
+      />,
+    );
+    expect(screen.getByTestId('ingest-all-layers-a')).toBeDisabled();
+    expect(screen.getByText(/can't be imported together/)).toBeInTheDocument();
+  });
+});
+
+describe('BulkReviewList with coordinates that are not degrees', () => {
+  it('points them out and takes the CRS the user enters', async () => {
+    const user = userEvent.setup();
+    const onCommitSingle = vi.fn();
+    renderEntry(withPreview('entry-1', { crs: 4326, coordinates_outside_lonlat: true }), onCommitSingle);
+
+    const warning = screen.getByText(/outside the range of longitude and latitude/);
+    const input = screen.getByLabelText('CRS Override');
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(warning.textContent ?? ''));
+    await user.type(input, '2056');
+    expect(warning).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Import Dataset' }));
+    expect(onCommitSingle).toHaveBeenCalledWith(
+      'entry-1',
+      expect.objectContaining({ srid_override: 2056 }),
+    );
+  });
+
+  it('offers to replace a detected CRS that looks right', async () => {
+    const user = userEvent.setup();
+    renderEntry(geojsonEntry(4326, false));
+    expect(screen.queryByText(/outside the range/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Use a different CRS' }));
+    expect(screen.getByLabelText('CRS Override')).toHaveFocus();
+    expect(screen.getByText(/Leave empty to use EPSG:4326/)).toBeInTheDocument();
   });
 });

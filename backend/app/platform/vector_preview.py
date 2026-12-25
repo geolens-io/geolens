@@ -14,6 +14,7 @@ from typing import Any
 import structlog
 from fastapi import HTTPException, status
 
+from app.core.missing_crs import assumes_4326, check_missing_crs
 from app.core.upload_errors import (
     IngestCeilingError,
     UnsafeUploadError,
@@ -23,6 +24,43 @@ from app.core.upload_errors import (
 logger = structlog.get_logger(__name__)
 
 PreviewFn = Callable[..., Awaitable[dict[str, Any]]]
+
+
+def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
+    """Whether data read as EPSG:4326 has coordinates that can't be degrees.
+
+    Longitudes up to 360 pass, since the import shifts them back to -180..180.
+    """
+    extent = info.get("extent")
+    if not extent or info.get("geometry_type") is None:
+        return False
+    if info.get("srid") != 4326 and not (
+        info.get("srid") is None
+        and assumes_4326(
+            path,
+            driver=info.get("driver"),
+            crs_unresolved=bool(info.get("crs_unresolved")),
+        )
+    ):
+        return False
+    west, south, east, north = extent[:4]
+    return west < -180 or east > 360 or south < -90 or north > 90
+
+
+def _add_review_facts(path: str, info: dict[str, Any]) -> None:
+    """Add what the review has to say before an import can go well."""
+    info["crs_required"] = (
+        check_missing_crs(
+            file_path=path,
+            has_geometry=info.get("geometry_type") is not None,
+            detected_srid=info.get("srid"),
+            srid_override=None,
+            crs_unresolved=bool(info.get("crs_unresolved")),
+            driver=info.get("driver"),
+        )
+        is not None
+    )
+    info["coordinates_outside_lonlat"] = _outside_lonlat(path, info)
 
 
 async def preview_vector_file(
@@ -35,12 +73,16 @@ async def preview_vector_file(
 ) -> dict[str, Any]:
     """Run ``preview(path, layer_name=layer_name)`` and return what it reads.
 
-    A ceiling or content refusal answers 422 with its coded detail; any other
-    failure answers 422 ``preview_failed``. ``downloaded``, the local copy of
-    a stored upload, is removed on every path.
+    The result also carries ``crs_required`` and
+    ``coordinates_outside_lonlat``. A ceiling or content refusal answers 422
+    with its coded detail; any other failure answers 422 ``preview_failed``. ``downloaded``, the
+    local copy of a stored upload, is removed on every path.
     """
     try:
-        return await preview(path, layer_name=layer_name)
+        info = await preview(path, layer_name=layer_name)
+        if path is not None:
+            _add_review_facts(path, info)
+        return info
     except (IngestCeilingError, UnsafeUploadError) as exc:
         # Server-authored text that names the limit or the blocked content and
         # the way out; the generic answer below would call the file malformed.

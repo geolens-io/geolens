@@ -17,7 +17,7 @@ import type {
   CommitImportRequest,
   UrlUploadKind,
 } from '@/types/api';
-import { allowedTilesetExtensions, isFilePreview, isRasterPreview, isTilesetPreview } from './utils';
+import { allowedTilesetExtensions, crsFormProps, isFilePreview, isRasterPreview, isTilesetPreview } from './utils';
 import { ImportPreview } from './ImportPreview';
 import { ImportMetadataForm } from './ImportMetadataForm';
 import { UploadKindChoice } from './UploadKindChoice';
@@ -508,8 +508,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <ImportMetadataForm
           defaultName={previewData.source_filename ?? fp?.layer_name ?? ''}
-          detectedCrs={raster ? previewData.crs_epsg : (fp?.crs ?? null)}
-          crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
+          {...(raster ? crsFormProps(previewData, t) : fp ? crsFormProps(fp, t) : { detectedCrs: null })}
           onCommit={handleCommit}
           isCommitting={commitInFlight}
           isRaster={raster}
