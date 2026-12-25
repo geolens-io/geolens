@@ -25,7 +25,7 @@ from app.processing.export.ogr import (
     kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
-from app.processing.export.reader import export_reader, reader_can_create_views
+from app.processing.export.reader import export_reader
 from app.processing.export.schemas import ExportFormat
 from app.processing.export.service import (
     export_dataset,
@@ -582,18 +582,16 @@ async def convert(
         from app.processing.export.parquet import export_parquet
 
         assert parquet_plan is not None  # set by check_selection
-        async with export_reader(
-            db, source.table_name, schema=schema, as_reader=as_reader
-        ):
-            return await export_parquet(
-                db,
-                source.table_name,
-                source.title,
-                schema=schema,
-                plan=parquet_plan,
-                ordered=ordered,
-                deadline=deadline,
-            )
+        return await export_parquet(
+            db,
+            source.table_name,
+            source.title,
+            schema=schema,
+            plan=parquet_plan,
+            ordered=ordered,
+            deadline=deadline,
+            as_reader=as_reader,
+        )
     pmtiles_maxzoom = None
     if format == ExportFormat.pmtiles:
         # Budgeted from the dataset extent, not the request bbox, since -spat
@@ -616,8 +614,6 @@ async def convert(
                 kml_repair = await _kml_repair(
                     db, source, schema=schema, bbox=bbox, where=where, deadline=deadline
                 )
-                if as_reader and kml_repair is not None:
-                    as_reader = await reader_can_create_views(db)
         finally:
             # ogr2ogr opens its own connection, so the request's goes back to
             # the pool for the conversion, as the route left it.
