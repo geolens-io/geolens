@@ -17,7 +17,7 @@ export const FORCED_EDGE = 'forced-colors:outline forced-colors:outline-1 forced
 // Dark-mode edge only outside forced colours, where the system edge must win.
 export const SWATCH_EDGE = `dark:not-forced-colors:outline-1 dark:not-forced-colors:outline-white/25 ${FORCED_EDGE}`;
 // Outlines a line, dashes included, so a pale colour stays visible on the legend.
-const LINE_EDGE = 'not-forced-colors:[filter:drop-shadow(0_0_0.5px_var(--foreground))]';
+export const LINE_EDGE = 'not-forced-colors:[filter:drop-shadow(0_0_0.5px_var(--foreground))]';
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
 export const UNDERLAY = 'hidden forced-colors:block';

@@ -8,7 +8,7 @@ import { legendFacts, rampGradient } from './legend-facts';
 import type { LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
 import { SpriteIcon } from './SpriteIcon';
 import { lineStrokeParts } from './line-dash';
-import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, SWATCH_EDGE, SwatchBacking, UNDERLAY, isTranslucent } from './LegendEntries';
+import { FORCED_EDGE, KEEP_DATA_COLOR, KNOCKOUT, LINE_EDGE, SWATCH_EDGE, SwatchBacking, UNDERLAY, isTranslucent } from './LegendEntries';
 
 /** Shape hints for the icon glyph. Its stroke, fill opacity and pattern come from the layer's legend swatch. */
 interface StyleHints {
@@ -132,7 +132,7 @@ function LineIcon({ colors, layerId, opacityStyle, styleHints, swatch, discrete 
 
   return (
     <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center" style={opacityStyle}>
-      <svg width="14" height="14" viewBox="0 0 14 14" className={`h-3.5 w-3.5 ${KEEP_DATA_COLOR}`}>
+      <svg width="14" height="14" viewBox="0 0 14 14" className={`h-3.5 w-3.5 ${KEEP_DATA_COLOR} ${LINE_EDGE}`}>
         {parts.map((part, i) => (
           <line key={`u${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={(svgStrokeWidth + 2) * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={`${UNDERLAY} stroke-[CanvasText]`} />
         ))}

@@ -6,7 +6,8 @@ import type { LegendSwatch } from './legend-facts';
 /**
  * A map icon cut from the sprite sheet the map draws from, so it looks as it does
  * on the map, and readers without an account can load it. An icon the sheet lacks
- * leaves its space empty, as the map does.
+ * leaves its space empty, as the map does. On a dark panel it sits on a light
+ * chip, since a dark icon would disappear there.
  */
 export function SpriteIcon({ icon, opacity = 1, size = 18, className }: {
   icon: NonNullable<LegendSwatch['icon']>;
@@ -34,7 +35,7 @@ export function SpriteIcon({ icon, opacity = 1, size = 18, className }: {
       data-testid="sprite-icon"
       data-icon={name}
       aria-hidden="true"
-      className={cn('inline-flex shrink-0 rounded-sm forced-color-adjust-none dark:not-forced-colors:bg-(--legend-backing)', className)}
+      className={cn('inline-flex shrink-0 rounded-sm forced-color-adjust-none dark:not-forced-colors:bg-[var(--legend-backing,#f2f3f0)]', className)}
     >
       <span
         className="bg-no-repeat"
