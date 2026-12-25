@@ -358,6 +358,8 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Messages no longer cover Save and Discard in the bar for unsaved metadata edits,
+  and that bar no longer covers the text editor you are typing in.
 - Saving pending edits on a dataset now says which field the server refused and
   why, such as a source URL that isn't a web address, and keeps every edit. A
   refused contact or keyword shows one message with its reason, not two without.

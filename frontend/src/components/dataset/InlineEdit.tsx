@@ -186,6 +186,8 @@ export function InlineEdit({
       return (
         <div
           ref={multilineContainerRef}
+          data-inline-editor
+          className="scroll-mb-28"
           onBlur={(e) => {
             if (multilineContainerRef.current?.contains(e.relatedTarget as Node)) return;
             if (saveOnBlur) void save();

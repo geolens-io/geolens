@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -18,6 +19,33 @@ function getPendingLabel(
   return t('affordances.pending.count', { count: pendingCount });
 }
 
+const CLEARANCE_VAR = '--pending-edits-clearance';
+
+/** Publishes the bar's distance from the viewport bottom to its top edge, which the toast region stays above. */
+function usePublishedClearance(bar: HTMLElement | null) {
+  useEffect(() => {
+    if (!bar) return undefined;
+    const root = document.documentElement;
+    const measure = () => {
+      root.style.setProperty(CLEARANCE_VAR, `${Math.max(0, window.innerHeight - bar.getBoundingClientRect().top)}px`);
+    };
+    measure();
+    // The bar appears with the first keystroke, over an editor near the page bottom.
+    document.activeElement?.closest('[data-inline-editor]')?.scrollIntoView?.({ block: 'nearest' });
+    // The bar is sticky, so it rises when the page is scrolled to its end.
+    window.addEventListener('scroll', measure, { capture: true, passive: true });
+    window.addEventListener('resize', measure);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    return () => {
+      window.removeEventListener('scroll', measure, { capture: true });
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+      root.style.removeProperty(CLEARANCE_VAR);
+    };
+  }, [bar]);
+}
+
 export function PendingEditsBar({
   pendingCount,
   onSaveAll,
@@ -26,6 +54,8 @@ export function PendingEditsBar({
   className,
 }: PendingEditsBarProps) {
   const { t } = useTranslation('dataset');
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  usePublishedClearance(bar);
 
   if (pendingCount <= 0) {
     return null;
@@ -33,6 +63,7 @@ export function PendingEditsBar({
 
   return (
     <div
+      ref={setBar}
       className={cn(
         'sticky bottom-4 z-40 rounded-lg border bg-card/95 px-4 py-3 shadow-lg backdrop-blur',
         className,
