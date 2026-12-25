@@ -873,6 +873,19 @@ describe('camera padding in the floating layout', () => {
     expect(pane.padding).toEqual({ top: 0, bottom: 0, left: 472, right: 0 });
   });
 
+  it.each([
+    ['left', { left: 56, right: 456 }, '472px', ''],
+    ['right', { left: 744, right: 1144 }, '', '472px'],
+    ['center', { left: 400, right: 800 }, '', 'calc(50% + 16rem)'],
+  ] as const)('tells the map which side a %s panel covers', (position, rect, start, end) => {
+    layout.narrow = false;
+    stubRects(rect);
+    const { container } = renderWith({ layout: 'floating', panel_position: position });
+    const area = container.querySelector<HTMLElement>('[style*="--map-free"]')!;
+    expect(area.style.getPropertyValue('--map-free-start')).toBe(start);
+    expect(area.style.getPropertyValue('--map-free-end')).toBe(end);
+  });
+
   it('keeps scenes clear of a right panel', () => {
     layout.narrow = false;
     stubRects({ left: 744, right: 1144 });

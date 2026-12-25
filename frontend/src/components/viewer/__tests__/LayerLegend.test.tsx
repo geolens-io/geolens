@@ -530,3 +530,11 @@ it('shows neither the panel nor its button when the map has nothing to list', ()
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
+
+it('starts and ends lower by the height of the basemap notice', () => {
+  render(<LayerLegend layers={[layer()]} visibleLayers={new Set()} onToggleVisibility={vi.fn()} isOpen onToggle={vi.fn()} />);
+  for (const element of [screen.getByRole('region'), screen.getByTestId('legend-room')]) {
+    expect(element).toHaveClass('top-[calc(3.5rem+var(--basemap-notice-height,0px))]');
+    expect(element.className).toMatch(/h-\[.*-var\(--basemap-notice-height,0px\)/);
+  }
+});

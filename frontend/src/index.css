@@ -636,18 +636,6 @@ html [data-sonner-toaster][data-sonner-theme] {
   }
 }
 
-/* The basemap notice sits where the viewer's legend starts, so the legend moves
- * down by the notice's height while it shows: one line, or three on a phone.
- */
-[data-map-frame]:has([data-basemap-notice]) {
-  --basemap-notice-height: 3rem;
-}
-@media (max-width: 30rem) {
-  [data-map-frame]:has([data-basemap-notice]) {
-    --basemap-notice-height: 6rem;
-  }
-}
-
 /* A story's map on a short screen: the zoom and fullscreen buttons go in one row,
  * since a column of them would run under the source credits. The coordinate pill
  * moves beside the legend button to make room.

@@ -1,12 +1,31 @@
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 export function BasemapNotice({ onRetry }: { onRetry: () => void }) {
   const { t } = useTranslation('common');
+  const ref = useRef<HTMLDivElement>(null);
+
+  // The legend starts where the notice does and moves down by its height, which
+  // depends on how the text wraps.
+  useLayoutEffect(() => {
+    const notice = ref.current;
+    const frame = notice?.closest<HTMLElement>('[data-map-frame]');
+    if (!notice || !frame) return;
+    const observer = new ResizeObserver(() => {
+      frame.style.setProperty('--basemap-notice-height', `${notice.offsetHeight + 6}px`);
+    });
+    observer.observe(notice);
+    return () => {
+      observer.disconnect();
+      frame.style.removeProperty('--basemap-notice-height');
+    };
+  }, []);
+
   return (
     <div
+      ref={ref}
       role="status"
-      data-basemap-notice
       className="absolute start-[var(--map-free-start,0.75rem)] top-14 z-30 flex max-w-[calc(100%-var(--map-free-start,0.75rem)-var(--map-free-end,3.75rem))] flex-wrap items-center gap-2 rounded-md border bg-background/95 px-2 py-1 text-sm shadow-sm"
     >
       {t('map.basemapUnavailable')}
