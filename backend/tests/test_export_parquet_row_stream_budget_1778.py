@@ -26,12 +26,15 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 import shutil
+import time
 
 import pytest
 
 from app.processing.export import parquet as export_parquet_module
+from app.processing.export import selection
 from app.processing.export.ogr import ExportError
 from app.processing.export.parquet import ParquetExportPlan, export_parquet
+from app.processing.export.schemas import ExportFormat
 
 
 class _Db:
@@ -46,6 +49,36 @@ class _Db:
 
     def all(self) -> list:
         return []
+
+
+class _Savepoint:
+    """A savepoint that can't be rolled back, because of ``error``."""
+
+    is_active = True
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def __await__(self):
+        yield from ()
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        pass
+
+    async def rollback(self) -> None:
+        raise self.error
+
+
+class _FailingRollbackDb(_Db):
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def begin_nested(self):
+        return _Savepoint(self.error)
 
 
 def _plan() -> ParquetExportPlan:
@@ -166,3 +199,45 @@ class TestParquetRowStreamBudget:
             assert calls == [None]
         finally:
             shutil.rmtree(os.path.dirname(file_path), ignore_errors=True)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("error", [ConnectionResetError, asyncio.CancelledError])
+    async def test_a_failed_switch_back_to_the_login_removes_the_written_file(
+        self, monkeypatch, tmp_path, error
+    ):
+        """The path never reached the caller, so nothing else would remove it."""
+        monkeypatch.setattr(
+            export_parquet_module.settings, "upload_staging_dir", str(tmp_path)
+        )
+
+        async def _fast_stream_batches(db, sql, params, attr_names, geom_idx):
+            yield [b"\x01"], {"name": ["a"]}
+
+        monkeypatch.setattr(
+            export_parquet_module, "_stream_batches", _fast_stream_batches
+        )
+        source = selection.ExportSource(
+            title="Roads",
+            table_name="roads",
+            column_info=None,
+            has_geometry=True,
+            spatial_extent=None,
+        )
+
+        with pytest.raises(error):
+            await selection.convert(
+                _FailingRollbackDb(error()),
+                source,
+                ExportFormat.parquet,
+                schema="data",
+                target_crs=None,
+                bbox=None,
+                where=None,
+                parquet_plan=_plan(),
+                ordered=False,
+                xy=False,
+                deadline=time.monotonic() + 300,
+                as_reader=True,
+            )
+
+        assert os.listdir(tmp_path / "exports") == []

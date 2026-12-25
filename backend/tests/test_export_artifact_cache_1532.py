@@ -4983,7 +4983,15 @@ def parquet_conversions(conversions, monkeypatch):
         return parquet_export.ParquetExportPlan(["name"], "TRUE", {}, has_gid=True)
 
     async def _export(
-        db, table_name, dataset_name, *, schema, plan, deadline=None, ordered=False
+        db,
+        table_name,
+        dataset_name,
+        *,
+        schema,
+        plan,
+        deadline=None,
+        ordered=False,
+        as_reader=False,
     ):
         conversions.count += 1
         conversions.ordered.append(ordered)

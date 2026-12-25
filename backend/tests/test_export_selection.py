@@ -625,13 +625,15 @@ def route_status(monkeypatch, processes):
     # The fake sessions have no roles to switch between, so ``as_reader`` is the
     # answer the check gives, and ``switches`` the one each block was given.
     @asynccontextmanager
-    async def _export_reader(db, table_name, *, schema, as_reader=None):
+    async def _export_reader(
+        db, table_name, *, schema, as_reader=None, temporary_views=False
+    ):
         _status.switches.append(as_reader)
+        _status.temporary_views |= temporary_views
         yield _status.as_reader if as_reader is None else as_reader
 
     for module in (router, selection):
         monkeypatch.setattr(module, "export_reader", _export_reader)
-    monkeypatch.setattr(selection, "reader_can_create_views", _answer(True))
 
     async def _status(
         db, dataset, *, format, where, xy=False, method="GET", hit=False
@@ -670,6 +672,7 @@ def route_status(monkeypatch, processes):
     _status.lookups = []
     _status.as_reader = False
     _status.switches = []
+    _status.temporary_views = False
     return _status
 
 
@@ -794,7 +797,8 @@ async def test_one_answer_decides_the_role_of_every_read(
     async def _fid_column(*args, **kwargs):
         return "gid"
 
-    async def _export_parquet(*args, **kwargs):
+    async def _export_parquet(*args, as_reader=None, **kwargs):
+        route_status.switches.append(as_reader)
         path = tmp_path / "export.parquet"
         path.write_text("")
         return str(path), "Points.parquet", "application/vnd.apache.parquet"
@@ -831,7 +835,10 @@ async def test_one_answer_decides_the_role_of_every_read(
         assert bool(views) is repaired
         assert not role or not views or role[0] < views[0]
         assert argv.count("CLOSING_STATEMENTS=ROLLBACK") == 1
-    second_read = format in (ExportFormat.kml, ExportFormat.kmz, ExportFormat.parquet)
+    kml = format in (ExportFormat.kml, ExportFormat.kmz)
+    # Asked with the other checks, before it is known whether a row needs repair.
+    assert route_status.temporary_views is kml
+    second_read = kml or format == ExportFormat.parquet
     assert route_status.switches == [None] + [as_reader] * second_read
 
 
