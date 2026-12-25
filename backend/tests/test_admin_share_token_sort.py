@@ -422,3 +422,25 @@ async def test_service_layer_rejects_unmapped_sort_key(test_db_session):
         await list_share_tokens(test_db_session, sort="basemap_style")
     with pytest.raises(ValueError, match="Unsupported sort order"):
         await list_share_tokens(test_db_session, order="sideways")
+
+
+@pytest.mark.anyio
+async def test_lists_a_private_map_that_an_embed_token_opens(
+    client: AsyncClient, admin_auth_header: dict
+):
+    """A private map is listed while an active embed token opens it, and counted."""
+    token = f"memb{uuid.uuid4().hex[:10]}"
+    embedded = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    await create_map_via_api(client, admin_auth_header, name=f"{token} b")
+    created = await client.post(
+        f"/maps/{embedded['id']}/embed-tokens/",
+        json={"name": "site"},
+        headers=admin_auth_header,
+    )
+    assert created.status_code == 201, created.text
+
+    listed = await _list(client, admin_auth_header, search=token)
+    assert _names(listed) == [f"{token} a"]
+    assert listed["total"] == 1
+    assert listed["tokens"][0]["embed_token_count"] == 1
+    assert listed["tokens"][0]["token"] is None
