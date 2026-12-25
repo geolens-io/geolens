@@ -187,8 +187,9 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
-- The CLI refuses an instance URL that contains a username or password, or
-  whose port isn't a number from 0 to 65535, from `geolens login`,
+- The CLI refuses an instance URL that contains a username or password, names
+  no host (as in `https:///geolens`), or whose port isn't a number from 0 to
+  65535, from `geolens login`,
   `--instance`, `GEOLENS_INSTANCE` and the saved login. It exits 2 in text and
   JSON modes without printing the URL. If your saved URL is one of these, run
   `geolens logout`, which removes it without sending the URL's credentials to
@@ -386,12 +387,16 @@ restart and what to do when an upgrade fails partway.
   used to end in a traceback. All exit 2 in text and JSON modes, the value isn't
   printed, and `geolens logout` still clears the saved login.
   (thanks @chrishimm, #4662, #4664)
+- The CLI reads `config.toml` and a `refresh --auth-file` as UTF-8, so a
+  non-ASCII value in them is no longer misread on Windows. A file saved in
+  another encoding, such as Windows ANSI, has to be saved again as UTF-8.
 - The CLI reports an unusable proxy (`HTTP_PROXY`, `HTTPS_PROXY`,
   `ALL_PROXY`, `NO_PROXY`) or CA bundle (`SSL_CERT_FILE`) setting with one
   error line naming the setting family and exit code 2 in text and JSON modes
   instead of a Python traceback. Proxy URLs, credentials, paths and exception
   text stay out of the output, the saved login is left unchanged, and
   `geolens logout` still clears it locally. (thanks @chrishimm, #4663)
+  The retry that follows a token refresh reports it the same way.
 - Handled SDK errors in the CLI are reported as a JSON error object
   under `--json`, with any configured credential mask applied.
   (thanks @swastiktawate, #4604)
@@ -402,8 +407,8 @@ restart and what to do when an upgrade fails partway.
   administrator turns off dataset editing. That setting now hides only the
   controls that add or remove columns there, as the server already allowed.
 - The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
-  or password, or whose port isn't a number from 0 to 65535, without repeating
-  the address. Before, it sent the username and password as Basic auth,
+  or password, names no host, or whose port isn't a number from 0 to 65535,
+  without repeating the address. Before, it sent the username and password as Basic auth,
   replacing a configured `GEOLENS_TOKEN`, and wrote them to its log. Remove them
   from the address, set `GEOLENS_API_KEY` or `GEOLENS_TOKEN`, and change the
   password if those logs are shared or kept. If you used them to pass a proxy

@@ -69,7 +69,7 @@ class AppConfig:
         if not path.is_file():
             return cls()
         try:
-            data = tomllib.loads(path.read_text())
+            data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         except OSError as exc:
             raise ConfigFileCorrupt(
                 path, exc.strerror or type(exc).__name__, unreadable=True
@@ -175,7 +175,7 @@ class InstanceUrlWithCredentials(ValueError):
 
 
 class InvalidInstanceUrl(ValueError):
-    """An instance URL cannot be parsed, or its port is not usable.
+    """An instance URL cannot be parsed, names no host, or has an unusable port.
 
     The message must not repeat the URL, which can hold a password.
     """
@@ -208,7 +208,7 @@ def without_instance_credentials(url: str) -> str:
         _ = parts.port
     except ValueError:
         return "the saved profile"
-    if not parts.netloc:
+    if not parts.hostname:
         return "the saved profile"
     netloc = parts.netloc.rsplit("@", 1)[-1]
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
@@ -237,10 +237,13 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
       * strip surrounding whitespace;
       * reject a URL that cannot be parsed, or whose port is unusable;
       * reject embedded usernames or passwords unless ``allow_credentials``
-        (only local logout needs that key to remove an affected profile).
-        This check runs before the scheme check because ``active_instance()``
-        passes a URL with an unsupported scheme through unchanged;
-      * reject non-http(s) schemes via ValueError;
+        (only local logout needs that key to remove an affected profile);
+      * reject an http(s) URL with no host, as in
+        ``https:///user:password@host``, whose path can hold a password. This
+        check and the one above run before the scheme check because
+        ``active_instance()`` passes a URL that fails that one through
+        unchanged, and ``HTTPS://`` fails it;
+      * reject anything not starting ``http://`` or ``https://`` via ValueError;
       * strip trailing slashes;
       * auto-append the required ``/api`` path prefix when missing,
         idempotently — a URL that already ends in ``/api`` (or has ``/api/``
@@ -271,6 +274,8 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
         ) from None
     if not allow_credentials and instance_url_has_credentials(url):
         raise InstanceUrlWithCredentials()
+    if parts.scheme in ("http", "https") and not parts.hostname:
+        raise InvalidInstanceUrl("Instance URL must include a host name.")
     if not url.startswith(("http://", "https://")):
         raise ValueError("Instance URL must be a valid http or https URL.")
     url = url.rstrip("/")

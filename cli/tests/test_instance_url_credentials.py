@@ -250,6 +250,24 @@ class TestLogoutWithEmbeddedCredentials:
         _assert_no_synthetic_credentials(result)
         assert "the saved profile" in _all_output(result)
 
+    @pytest.mark.parametrize("json_mode", [False, True])
+    @pytest.mark.parametrize("override", [False, True])
+    @pytest.mark.parametrize("authority", [":8080", "@"])
+    def test_logout_does_not_echo_a_password_behind_a_port_or_empty_userinfo(
+        self, runner, tmp_xdg_home, mock_keyring, authority, override, json_mode
+    ) -> None:
+        url = f"https://{authority}/probeuser:probepass@geolens.example.org/api"
+        _config.write_default_instance(CLEAN_INSTANCE if override else url, "probe")
+        mock_keyring[("geolens", url)] = "tok-affected"
+        args = (["--json"] if json_mode else []) + (
+            ["--instance", url] if override else []
+        )
+        result = runner.invoke(app, [*args, "logout"])
+        assert result.exit_code == 0, result.output
+        _assert_no_synthetic_credentials(result)
+        assert "Logged out of the saved profile" in _all_output(result)
+        assert mock_keyring.get(("geolens", url)) is None
+
     def test_logout_of_an_affected_override_preserves_the_clean_default(
         self, runner, tmp_xdg_home, mock_keyring
     ) -> None:
@@ -408,11 +426,16 @@ class TestLogoutWithEmbeddedCredentials:
 
 UNPARSEABLE_MESSAGE = "Instance URL must be a valid http or https URL."
 BAD_PORT_MESSAGE = "Instance URL port must be a number from 0 to 65535."
+NO_HOST_MESSAGE = "Instance URL must include a host name."
 INVALID_MESSAGES = {
     "https://[::1": UNPARSEABLE_MESSAGE,
     "https://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
     "HTTPS://[::1": UNPARSEABLE_MESSAGE,
     "HTTPS://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
+    "https:///probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
+    "https:///probeuser:probepass@geolens.example.org/api": NO_HOST_MESSAGE,
+    "HTTPS:///probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
+    "https:probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
 }
 INVALID_URLS = list(INVALID_MESSAGES)
 

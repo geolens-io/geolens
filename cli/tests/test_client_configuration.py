@@ -265,3 +265,28 @@ def test_make_client_does_not_echo_proxy_url_or_credentials(monkeypatch):
         "Unknown scheme",
     ):
         assert leaked not in message
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_retry_after_a_token_refresh_reports_unusable_client_environment(
+    runner, tmp_xdg_home, mock_keyring, monkeypatch, json_mode
+):
+    """The settings can break between the first request and its retry."""
+    from types import SimpleNamespace
+
+    _seed_login()
+
+    def rejected(**_kwargs):
+        monkeypatch.setenv("HTTPS_PROXY", "foo://proxy.example.test:1")
+        return SimpleNamespace(status_code=401, parsed=None)
+
+    monkeypatch.setattr("geolens.api.auth.me_auth_me_get.sync_detailed", rejected)
+    monkeypatch.setattr(_auth, "try_refresh", lambda _instance: "refreshed-token")
+
+    result = runner.invoke(app, [*(["--json"] if json_mode else []), "whoami"])
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    assert "The proxy settings are not valid" in result.stderr
+    assert "proxy.example.test" not in result.output
+    if json_mode:
+        assert json.loads(result.stderr)["ok"] is False
