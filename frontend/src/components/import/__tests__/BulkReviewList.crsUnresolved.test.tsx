@@ -237,11 +237,11 @@ describe('BulkReviewList and an entered CRS', () => {
     Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     renderEntry(withPreview('entry-1', { crs: 4326, layer_name: 'filled', layers: [
-      { name: 'empty', feature_count: 0, field_count: 2 }, { name: 'filled', feature_count: 3, field_count: 2 },
+      { name: 'drafts', feature_count: 0, field_count: 2 }, { name: 'filled', feature_count: 3, field_count: 2 },
     ] }));
     const picker = screen.getAllByRole('combobox').find((c) => c.textContent?.includes('filled'))!;
     await user.click(picker);
-    expect(await screen.findByRole('option', { name: 'empty (no features, 2 columns)' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'drafts (empty, 2 columns)' })).toBeInTheDocument();
   });
 });
 

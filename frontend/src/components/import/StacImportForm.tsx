@@ -1216,7 +1216,7 @@ export function StacImportForm() {
             <button
               type="submit"
               disabled={!url.trim()}
-              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] disabled:opacity-40 dark:hover:bg-primary/90"
             >
               {t('stac.connect', { defaultValue: 'Connect' })}
             </button>

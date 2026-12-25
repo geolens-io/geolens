@@ -631,7 +631,7 @@
     "createVrtMosaic": "VRT-Mosaik erstellen",
     "importAsVrt": "Als VRT-Mosaik importieren",
     "ingestAllLayers": "Alle {{count}} Ebenen als separate Datensätze importieren",
-    "layersNeedCrs": "Diese Ebene hat kein CRS, daher können die Ebenen nicht zusammen importiert werden. Wählen Sie eine Ebene und geben Sie unten ihr CRS ein.",
+    "layersNeedCrs": "Diese Ebene hat kein CRS, daher können die Ebenen nicht zusammen importiert werden. Wählen Sie eine Ebene und geben Sie unten ihr CRS ein. Um eine weitere Ebene zu importieren, laden Sie die Datei erneut hoch.",
     "activeJobs": "Aktive und aktuelle Jobs",
     "detectingHint": "Hochladen & Erkennen…",
     "importingFiles_one": "{{count}} Datei wird importiert",
@@ -644,8 +644,8 @@
     "defaultsConfirmDescription": "Dateinamen werden als Datensatznamen verwendet; die Sichtbarkeit ist privat. Änderungen in den Prüfformularen, einschließlich Namen, Beschreibungen, Sichtbarkeit, Geometrie und Rastereinstellungen, werden verworfen, ein eingegebenes CRS bleibt jedoch erhalten, sofern Sie keine anderen Koordinatenspalten gewählt haben. Dateien, denen noch ein CRS fehlt, werden nicht importiert. Bei mehrschichtigen Dateien wird nur die ausgewählte Ebene importiert.",
     "confirmDefaults": "Mit Standardwerten importieren",
     "progressDetailWithFailures": "{{done}} abgeschlossen · {{failed}} fehlgeschlagen oder abgebrochen · {{active}} in Bearbeitung · {{queued}} in Warteschlange",
-    "noFeatures": "keine Objekte",
-    "layersIgnoreCrs": "Das eingegebene CRS gilt nur für diese Ebene. Um alle Ebenen auf einmal zu importieren, löschen Sie es."
+    "emptyLayer": "leer",
+    "layersIgnoreCrs": "Das eingegebene CRS gilt nur für diese Ebene. Um alle Ebenen auf einmal zu importieren, löschen Sie es. Um eine weitere Ebene zu importieren, laden Sie die Datei erneut hoch."
   },
   "eyebrow": "Importieren",
   "pageDescription": "Dateien hochladen, Tabellen aus Ihrem Postgres registrieren oder einen Remote-Service verbinden. GeoLens erkennt Geometrie, Schema und KRS und macht die Daten abfragbar, stilisierbar und einbettbar.",

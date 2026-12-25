@@ -80,7 +80,7 @@ export function layerOptionLabel(
 ): string {
   // GDAL can't always count a layer; an unknown count reads as unavailable, not as zero.
   const rows = layer.feature_count === 0
-    ? t('bulk.noFeatures')
+    ? t('bulk.emptyLayer')
     : t('bulk.rowCount', { count: layer.feature_count ?? 0, value: formatNumber(layer.feature_count) });
   const columns = t('bulk.columnCount', {
     count: layer.field_count ?? 0,

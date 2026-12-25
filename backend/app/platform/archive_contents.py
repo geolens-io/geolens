@@ -7,7 +7,7 @@ folder is the uploader's own text and isn't repeated in a message.
 from __future__ import annotations
 
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 
 from app.core.upload_errors import UnsafeUploadError
@@ -161,9 +161,10 @@ def left_out_formats(
 
     ``layers`` names the layers the driver found, or is None when they aren't
     known. A format it does read is listed too when one of its files gave no
-    layer: there are more files than layers, or none has the file's name. A
-    lone .dbf is a layer as well, so the count alone can miss a file. Names
-    outside ASCII aren't compared, since a ZIP may store them in any encoding.
+    layer: there are more files than layers, or more files of one name than
+    layers of that name. A lone .dbf is a layer as well, so the total alone can
+    miss a file. Names outside ASCII aren't compared, since a ZIP may store
+    them in any encoding.
     """
     read = _FORMATS_BY_DRIVER.get(driver or "")
     if read is None or not path.lower().endswith(".zip"):
@@ -176,8 +177,7 @@ def left_out_formats(
     per_file = _ONE_LAYER_PER_FILE.get(driver or "")
     if per_file and layers is not None:
         stems = formats.get(per_file, [])
-        if len(stems) > len(layers) or any(
-            stem.isascii() and stem not in layers for stem in stems
-        ):
+        without_layer = Counter(stems) - Counter(layers)
+        if len(stems) > len(layers) or any(map(str.isascii, without_layer)):
             left.add(per_file)
     return sorted(left)

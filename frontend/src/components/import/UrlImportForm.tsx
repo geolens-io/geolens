@@ -71,6 +71,12 @@ function isGoneError(err: unknown): boolean {
   return err instanceof ApiError && [404, 410].includes(err.status);
 }
 
+/** Preview the layer whose form values were kept, or else the server's default. */
+function previewKeptLayer(jobId: string) {
+  const layer = peekUrlImport()?.draft?.layer;
+  return layer ? previewFile(jobId, layer) : previewFile(jobId);
+}
+
 /**
  * Import a dataset straight from an HTTP(S) file URL.
  *
@@ -80,12 +86,6 @@ function isGoneError(err: unknown): boolean {
  * track. Single-file, single-dataset; multi-layer containers get a layer
  * picker before commit.
  */
-/** Preview the layer whose form values were kept, or else the server's default. */
-function previewKeptLayer(jobId: string) {
-  const layer = peekUrlImport()?.draft?.layer;
-  return layer ? previewFile(jobId, layer) : previewFile(jobId);
-}
-
 export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   const { t } = useTranslation('import');
   const [step, setStep] = useState<UrlStep>('idle');
@@ -622,7 +622,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
             <button
               type="submit"
               disabled={!url.trim() || !!jobId}
-              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] disabled:opacity-40 dark:hover:bg-primary/90"
             >
               {t('urlImport.fetch')}
             </button>

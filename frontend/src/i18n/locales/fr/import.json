@@ -631,7 +631,7 @@
     "createVrtMosaic": "Créer un mosaïque VRT",
     "importAsVrt": "Importer en mosaïque VRT",
     "ingestAllLayers": "Ingérer les {{count}} couches comme jeux de données séparés",
-    "layersNeedCrs": "Cette couche n'a pas de SCR ; les couches ne peuvent donc pas être importées ensemble. Choisissez une couche et saisissez son SCR ci-dessous.",
+    "layersNeedCrs": "Cette couche n'a pas de SCR ; les couches ne peuvent donc pas être importées ensemble. Choisissez une couche et saisissez son SCR ci-dessous. Pour importer une autre couche, téléversez à nouveau le fichier.",
     "activeJobs": "Tâches actives et récentes",
     "detectingHint": "Chargement & détection…",
     "importingFiles_one": "Importation de {{count}} fichier",
@@ -644,8 +644,8 @@
     "defaultsConfirmDescription": "Les noms de fichier et la visibilité privée seront utilisés. Les modifications des formulaires de vérification, notamment les noms, descriptions, visibilité, géométrie et paramètres raster, seront ignorées, mais un SCR saisi est conservé, sauf si vous avez choisi d'autres colonnes de coordonnées. Les fichiers auxquels il manque encore un SCR ne sont pas importés. Chaque fichier multicouche importe uniquement la couche sélectionnée.",
     "confirmDefaults": "Importer avec les valeurs par défaut",
     "progressDetailWithFailures": "{{done}} terminés · {{failed}} en échec ou annulés · {{active}} en cours · {{queued}} en attente",
-    "noFeatures": "aucune entité",
-    "layersIgnoreCrs": "Le SCR saisi ne s'applique qu'à cette couche. Pour importer toutes les couches à la fois, effacez-le."
+    "emptyLayer": "vide",
+    "layersIgnoreCrs": "Le SCR saisi ne s'applique qu'à cette couche. Pour importer toutes les couches à la fois, effacez-le. Pour importer une autre couche, téléversez à nouveau le fichier."
   },
   "eyebrow": "Importer",
   "pageDescription": "Chargez des fichiers, enregistrez des tables depuis votre Postgres ou connectez un service distant. GeoLens détecte la géométrie, le schéma et le SCR, puis rend les données interrogeables, stylisables et intégrables.",

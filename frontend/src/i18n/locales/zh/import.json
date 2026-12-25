@@ -717,7 +717,7 @@
     "createVrtMosaic": "创建 VRT 镶嵌",
     "importAsVrt": "作为 VRT 镶嵌导入",
     "ingestAllLayers": "将全部 {{count}} 个图层作为独立数据集导入",
-    "layersNeedCrs": "此图层没有 CRS，因此无法一起导入所有图层。请选择一个图层并在下方输入其 CRS。",
+    "layersNeedCrs": "此图层没有 CRS，因此无法一起导入所有图层。请选择一个图层并在下方输入其 CRS。要导入其他图层，请重新上传该文件。",
     "uploadProgressLabel": "{{name}} 的上传进度",
     "toggleDetails": "显示或隐藏 {{name}} 的详情",
     "removeNamedFile": "移除 {{name}}",
@@ -725,8 +725,8 @@
     "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的修改（包括名称、描述、可见性、几何和栅格设置）将被舍弃，但会保留您输入的 CRS（除非您选择了其他坐标列）。仍缺少 CRS 的文件不会导入。多图层文件仅导入所选图层。",
     "confirmDefaults": "使用默认值导入",
     "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中",
-    "noFeatures": "无要素",
-    "layersIgnoreCrs": "输入的 CRS 仅适用于此图层。要一次导入所有图层，请将其清除。"
+    "emptyLayer": "空",
+    "layersIgnoreCrs": "输入的 CRS 仅适用于此图层。要一次导入所有图层，请将其清除。要导入其他图层，请重新上传该文件。"
   },
   "status": {
     "uploading": "正在上传",

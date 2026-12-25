@@ -717,7 +717,7 @@
     "createVrtMosaic": "Create VRT Mosaic",
     "importAsVrt": "Import as VRT Mosaic",
     "ingestAllLayers": "Ingest all {{count}} layers as separate datasets",
-    "layersNeedCrs": "This layer has no CRS, so the layers can't be imported together. Choose a layer and enter its CRS below.",
+    "layersNeedCrs": "This layer has no CRS, so the layers can't be imported together. Choose a layer and enter its CRS below. To import another layer, upload the file again.",
     "uploadProgressLabel": "Upload progress for {{name}}",
     "toggleDetails": "Show or hide details for {{name}}",
     "removeNamedFile": "Remove {{name}}",
@@ -725,8 +725,8 @@
     "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. Edits in the review forms, including names, descriptions, visibility, geometry, and raster settings, will be discarded, but a CRS you entered is kept unless you chose other coordinate columns. Files that still need a CRS are not imported. Each multi-layer file imports only its selected layer.",
     "confirmDefaults": "Import with defaults",
     "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued",
-    "noFeatures": "no features",
-    "layersIgnoreCrs": "The CRS you entered applies to this layer only. To import all layers at once, clear it."
+    "emptyLayer": "empty",
+    "layersIgnoreCrs": "The CRS you entered applies to this layer only. To import all layers at once, clear it. To import another layer, upload the file again."
   },
   "status": {
     "uploading": "Uploading",
