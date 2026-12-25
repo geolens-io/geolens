@@ -610,10 +610,11 @@ def _fill_companion_layers(
             or DEFAULT_EXTRUSION_MIN_ZOOM
         )
         configured_opacity = _finite_number(builder.get("extrusionOpacity"))
-        extrusion_opacity = (
-            min(layer.opacity, EXTRUSION_OPACITY_CAP)
+        extrusion_opacity = min(
+            layer.opacity,
+            EXTRUSION_OPACITY_CAP
             if configured_opacity is None
-            else _clamp_number(configured_opacity, 0, 1)
+            else _clamp_number(configured_opacity, 0, 1),
         )
         extrusion_layer: dict[str, Any] = {
             "id": f"{layer_id}-extrusion",

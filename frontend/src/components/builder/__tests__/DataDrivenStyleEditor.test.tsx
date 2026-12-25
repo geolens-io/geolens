@@ -526,6 +526,20 @@ describe('DataDrivenStyleEditor', () => {
     });
   });
 
+  it('rounds the breaks beside the colours as the legend does', () => {
+    render(
+      <DataDrivenStyleEditor
+        layer={makeLayer({
+          style_config: { mode: 'graduated', column: 'population', target: 'color', classCount: 2, breaks: [1836.6000000000001], colors: ['#ffffcc', '#e31a1c'] } as StyleConfig,
+        })}
+        onStyleConfigChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('< 1,836.6')).toBeInTheDocument();
+    expect(screen.getByText('≥ 1,836.6')).toBeInTheDocument();
+  });
+
   describe('useEffect guard — graduated', () => {
     // The graduated-colour effect carries the same orphan check as
     // the categorical one — a settled config whose expression is missing from paint

@@ -201,11 +201,12 @@ export const StackRow = memo(function StackRow({
   const renderMode = (layer.style_config as Record<string, unknown> | null | undefined)?.render_mode as string | undefined;
   const hasLabels = !!layer.label_config?.column && renderMode !== 'heatmap';
 
-  // Name the styled column: the icon's category bands alone can't say what the colours mean.
+  // Name the styled column: the icon alone can't say what the colours or symbols mean.
   const categories = legendFacts(layer)?.classes?.find((entry) => entry.mode === 'categorical');
   // A size classification stores its own column, which doesn't name the colours.
   const sizeTarget = layer.style_config?.target === 'radius' || layer.style_config?.target === 'width';
-  const summaryColumn = (!sizeTarget && layer.style_config?.column) || categories?.title;
+  // An icon mapping has a column of its own, whatever classification the layer still stores.
+  const summaryColumn = (!sizeTarget && categories?.target !== 'icon' && layer.style_config?.column) || categories?.title;
   const categoricalSummary = categories && summaryColumn
     ? t('stackRow.categoricalSummary', {
         column: summaryColumn,
@@ -465,24 +466,21 @@ export const StackRow = memo(function StackRow({
                 {categoricalSummary}
               </span>
             )}
-            {/* Live duplicate-disambiguation badge. The label ("Copy N of M")
-                is data-driven so it is rendered verbatim; the hover/sr-only
-                text goes through t(). Mirrors the warning-tone badge in the
-                derived stack (map-stack.ts layerBadges). */}
-            {/* Badges are shrink-0 and would starve the truncating title span
-                to ~2 chars at sidebar width, so cap each at 45% of the row and
-                truncate inside; the title=/tooltip keeps the full text
-                discoverable. */}
+            {/* Tells layers with the same name apart. Its label ("1 of 2") is short
+                enough to show whole beside the name; the tooltip says it is a
+                copy. */}
             {disambiguationLabel && (
               <span
-                title={t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: '{{label}}' })}
+                title={t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: 'Copy {{label}}' })}
                 data-testid="stack-row-disambiguation"
-                className={cn('min-w-0 max-w-[45%] inline-flex items-center rounded-sm px-1 text-2xs font-medium leading-tight', semanticBadgeColors.warning)}
+                className={cn('shrink-0 whitespace-nowrap inline-flex items-center rounded-sm px-1 text-2xs font-medium leading-tight', semanticBadgeColors.warning)}
               >
-                <span className="truncate">{disambiguationLabel}</span>
-                <span className="sr-only">{t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: '{{label}}' })}</span>
+                <span aria-hidden="true">{disambiguationLabel}</span>
+                <span className="sr-only">{t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: 'Copy {{label}}' })}</span>
               </span>
             )}
+            {/* The longer badges would leave the name about two characters at sidebar
+                width, so each stops at 45% of the row and truncates inside. */}
             {/* Audience-visibility mismatch — this layer's dataset
                 would be silently filtered out for the map's public/shared
                 audience (e.g. a private dataset added to a public map). */}
@@ -776,11 +774,12 @@ export const StackRow = memo(function StackRow({
         message={
           dissolvesGroupName
             ? t('layerEditor.confirmDelete.messageDissolvesGroup', {
+                name: displayName,
                 group: dissolvesGroupName,
                 defaultValue:
-                  'Are you sure? This cannot be undone, and the group "{{group}}" will also be removed.',
+                  'Delete "{{name}}"? This cannot be undone, and the group "{{group}}" will also be removed.',
               })
-            : t('layerEditor.confirmDelete.message', { defaultValue: 'Are you sure? This cannot be undone.' })
+            : t('layerEditor.confirmDelete.message', { name: displayName, defaultValue: 'Delete "{{name}}"? This cannot be undone.' })
         }
         widgetCount={widgetCount}
         confirmLabel={t('layerEditor.confirmDelete.delete', { defaultValue: 'Delete' })}

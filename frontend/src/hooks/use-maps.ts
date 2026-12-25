@@ -27,6 +27,7 @@ import {
   fetchDatasetMaps,
   exportMapStyleJson,
   importMapStyleJson,
+  getMapSprite,
   listMapIcons,
   uploadMapIcon,
   setMapGroups,
@@ -322,6 +323,15 @@ export function useMapIcons() {
   return useQuery({
     queryKey: queryKeys.mapIcons.all,
     queryFn: listMapIcons,
+    staleTime: 60_000,
+  });
+}
+
+/** The index of the sprite sheet symbol layers draw their icons from; readable without signing in. */
+export function useMapSprite() {
+  return useQuery({
+    queryKey: queryKeys.mapIcons.sprite,
+    queryFn: getMapSprite,
     staleTime: 60_000,
   });
 }

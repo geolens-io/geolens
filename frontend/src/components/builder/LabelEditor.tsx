@@ -135,7 +135,7 @@ export function LabelEditor({ columns, labelConfig, onLabelChange, geometryType 
               value={labelConfig.column}
               onValueChange={(val) => update({ column: val })}
             >
-              <SelectTrigger className="h-7 text-xs flex-1">
+              <SelectTrigger className="h-7 text-xs flex-1" aria-label={t('labels.column')}>
                 <SelectValue placeholder={t('labels.selectColumn')} />
               </SelectTrigger>
               <SelectContent>
@@ -228,7 +228,7 @@ export function LabelEditor({ columns, labelConfig, onLabelChange, geometryType 
                 value={labelConfig.textAnchor ?? 'center'}
                 onValueChange={(val) => update({ textAnchor: val as LabelConfig['textAnchor'] })}
               >
-                <SelectTrigger className="h-7 text-xs flex-1">
+                <SelectTrigger className="h-7 text-xs flex-1" aria-label={t('labels.anchor')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

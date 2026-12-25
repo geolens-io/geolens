@@ -598,8 +598,25 @@ describe('makeStyleImageMissingResolver', () => {
     return {
       hasImage: vi.fn(() => has),
       addImage: vi.fn(),
+      getSprite: vi.fn(() => [{ id: 'geolens', url: 'https://example.com/geolens?v=1' }]),
+      setSprite: vi.fn(),
     };
   }
+
+  it.each([true, false])('loads the sprite again, once, for a GeoLens icon the map lacks (knownImagesOnly: %s)', (knownImagesOnly) => {
+    const map = fakeImageHost();
+    const resolve = makeStyleImageMissingResolver(map, { knownImagesOnly });
+    resolve('geolens:star');
+    expect(map.setSprite).toHaveBeenCalledWith([{ id: 'geolens', url: 'https://example.com/geolens?v=1' }]);
+    expect(map.addImage).not.toHaveBeenCalled();
+
+    // An icon that no longer exists must not keep the sprite loading.
+    resolve('geolens:star');
+    expect(map.setSprite).toHaveBeenCalledTimes(1);
+
+    resolve('circle_11_black');
+    expect(map.setSprite).toHaveBeenCalledTimes(1);
+  });
 
   it('stubs any missing image when knownImagesOnly is false (viewer/dataset surfaces)', () => {
     const map = fakeImageHost();

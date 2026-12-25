@@ -121,6 +121,7 @@ export const queryKeys = {
    */
   mapIcons: {
     all: ['map-icons'] as const,
+    sprite: ['map-icons', 'sprite'] as const,
   },
 
   collections: {

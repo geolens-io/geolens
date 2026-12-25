@@ -1,3 +1,4 @@
+import i18n from 'i18next';
 import { fireEvent, render, screen } from '@/test/test-utils';
 import { FillEditor } from '../FillEditor';
 import type { BaseStyleEditorProps } from '../types';
@@ -64,7 +65,7 @@ function makeProps(layer: MapLayerResponse, overrides: Partial<BaseStyleEditorPr
     t: (key: string, opts?: Record<string, unknown>) => {
       if (key === 'style.extrusionRange') {
         const o = opts ?? {};
-        return `Range: ${o.min}–${o.max}, ${o.count} features`;
+        return i18n.t('builder:style.extrusionRange', o);
       }
       const labels: Record<string, string> = {
         'style.fill': 'Fill',
@@ -193,8 +194,8 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.getByText(/Range:.*features/)).toBeInTheDocument();
-    expect(screen.getByText('Range: 10–200, 3 features')).toBeInTheDocument();
+    expect(screen.getByText(/in a sample of/)).toBeInTheDocument();
+    expect(screen.getByText('10–200 in a sample of 3 values')).toBeInTheDocument();
   });
 
   it('hides range hint when dataset_sample_values is null', () => {
@@ -212,7 +213,7 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.queryByText(/Range:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a sample of/)).not.toBeInTheDocument();
   });
 
   it('hides range hint when dataset_sample_values has an empty array for the column', () => {
@@ -230,7 +231,7 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.queryByText(/Range:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a sample of/)).not.toBeInTheDocument();
   });
 
   it('renders fractional min–max with 1 decimal place', () => {
@@ -248,7 +249,7 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.getByText('Range: 1.5–3.1, 3 features')).toBeInTheDocument();
+    expect(screen.getByText('1.5–3.1 in a sample of 3 values')).toBeInTheDocument();
   });
 
   it('renders integer min/max without .0 and uses toLocaleString for large counts', () => {
@@ -267,7 +268,16 @@ describe('FillEditor', () => {
     );
 
     // count uses toLocaleString — "2" for 2 items; min=1, max=1247
-    expect(screen.getByText('Range: 1–1,247, 2 features')).toBeInTheDocument();
+    expect(screen.getByText('1–1,247 in a sample of 2 values')).toBeInTheDocument();
+  });
+
+  it('counts a sample of one', () => {
+    const layer = makeFillLayer({
+      dataset_column_info: [{ name: 'height', type: 'integer' }],
+      dataset_sample_values: { height: [10] },
+    });
+    render(<FillEditor {...makeProps(layer, { numericColumns: [{ name: 'height', type: 'integer' }], currentHeightCol: 'height' })} />);
+    expect(screen.getByText('10–10 in a sample of 1 value')).toBeInTheDocument();
   });
 
   it('hides range hint when currentHeightCol is empty string', () => {
@@ -285,7 +295,7 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.queryByText(/Range:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a sample of/)).not.toBeInTheDocument();
   });
 
   // Rule 1 auto-fix (1136-07): API returns sample values as strings; deriveExtrusionRange
@@ -306,9 +316,9 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.getByText(/Range:.*features/)).toBeInTheDocument();
+    expect(screen.getByText(/in a sample of/)).toBeInTheDocument();
     // min=515, max=660, count=5
-    expect(screen.getByText('Range: 515–660, 5 features')).toBeInTheDocument();
+    expect(screen.getByText('515–660 in a sample of 5 values')).toBeInTheDocument();
   });
 
   it('hides range hint when all string values are non-numeric (e.g., column codes)', () => {
@@ -328,7 +338,7 @@ describe('FillEditor', () => {
       />,
     );
 
-    expect(screen.queryByText(/Range:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a sample of/)).not.toBeInTheDocument();
   });
 
   // Pin: exercises deriveExtrusionRange directly with a numeric column +
@@ -348,7 +358,7 @@ describe('FillEditor', () => {
         })}
       />,
     );
-    expect(screen.queryByText(/Range:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in a sample of/)).not.toBeInTheDocument();
   });
 
   // ── FillPatternPicker integration tests ────────────────────────────────────
@@ -360,7 +370,7 @@ describe('FillEditor', () => {
       t: (key: string, opts?: Record<string, unknown>) => {
         if (key === 'style.extrusionRange') {
           const o = opts ?? {};
-          return `Range: ${o.min}–${o.max}, ${o.count} features`;
+          return i18n.t('builder:style.extrusionRange', o);
         }
         const labels: Record<string, string> = {
           'style.fill': 'Fill',

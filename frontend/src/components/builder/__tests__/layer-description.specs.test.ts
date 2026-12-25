@@ -50,7 +50,7 @@ const OPACITY_BY_ZOOM = ['step', ['zoom'], 0.25, 10, 0.8];
 const CLUSTER_RADIUS = ['step', ['get', 'point_count'], 16, 100, 21, 750, 27];
 const CLUSTERS = ['has', 'point_count'];
 const UNCLUSTERED = ['!', ['has', 'point_count']];
-const GEOLENS_SPRITE: ImageSpec = { kind: 'sprite', id: 'geolens', url: '/api/maps/sprites/geolens' };
+const GEOLENS_SPRITE: ImageSpec = { kind: 'sprite', id: 'geolens', url: '/api/maps/sprites/geolens?v=1' };
 
 function tableSource(layer: MapLayerResponse) {
   return { source: `source-data-${layer.dataset_table_name}`, 'source-layer': `data.${layer.dataset_table_name}` };

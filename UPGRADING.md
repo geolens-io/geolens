@@ -1016,6 +1016,18 @@ started. `geolens admin users import` has no `status`: check `unconfirmed`,
 which names the user who may already exist. The 1.38.0 changelog lists the
 other exception.
 
+3D building layers now follow Layer opacity, on shared maps too. A 3D layer
+changes only if its saved 3D opacity is above its Layer opacity; it then looks
+more transparent. In the builder, 3D mode saved 85%, so look for 3D layers with
+Layer opacity below 85%, and raise it to 85% to get the old 3D look back. That
+also makes the flat shape at lower zooms less transparent. An API client, a
+manifest or an imported style may have saved another 3D opacity; raise Layer
+opacity to that value, in the manifest if it publishes the map.
+
+During a rolling upgrade, GeoLens can show the wrong uploaded icons on maps for
+up to an hour, because a 1.37 server's icon picture stays in the browser's cache
+that long.
+
 ## PostgreSQL 18.7 in the bundled database
 
 From 1.38 the bundled database runs PostgreSQL 18.7 or later. This is a minor

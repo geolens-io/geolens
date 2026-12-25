@@ -448,6 +448,13 @@ describe('BulkActionBar — Phase 1042-02 polish fixes (POL-14)', () => {
 // ---------------------------------------------------------------------------
 
 describe('BulkActionBar — bulk handler invocations (POL-09)', () => {
+  it('keeps the visible labels short, so the menu after them fits the panel', () => {
+    render(<BulkActionBar {...makeProps()} />);
+    expect(screen.queryByText('bulkActions.visibility')).not.toBeInTheDocument();
+    expect(screen.getByText('bulkActions.opacity').parentElement).toHaveClass('min-w-0', 'flex-1');
+    expect(screen.getByTestId('bulk-action-overflow')).toHaveClass('shrink-0');
+  });
+
   it('Test 16: Clicking Visibility fires onBulkVisibility(selectedIds)', () => {
     const onBulkVisibility = vi.fn();
     const selectedIds = new Set(['a', 'b']);

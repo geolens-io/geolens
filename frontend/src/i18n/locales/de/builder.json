@@ -101,7 +101,7 @@
       "selected": "Ausgewählt",
       "disabled": "Deaktiviert",
       "unsupported": "Nicht unterstützt",
-      "copy": "Kopie {{index}} von {{count}}",
+      "copy": "{{index}} von {{count}}",
       "plugins_one": "{{count}} Plugin",
       "plugins_other": "{{count}} Plugins",
       "landWaterTone": {
@@ -180,6 +180,7 @@
     "line": "Linie",
     "point": "Punkt",
     "fillOpacity": "Deckkraft der Fläche",
+    "fillOpacityFlatHelp": "Für die flache Form unterhalb von Zoom {{zoom}}. 3D-Formen verwenden nur die Deckkraft des Layers.",
     "lineOpacity": "Deckkraft der Linie",
     "pointOpacity": "Deckkraft des Punkts",
     "layerOpacity": "Deckkraft des Layers",
@@ -253,7 +254,8 @@
       "grid": "Raster"
     },
     "pattern": "Muster",
-    "extrusionRange": "Bereich: {{min}}–{{max}}, {{count}} Objekte",
+    "extrusionRange_one": "{{min}}–{{max}} in einer Stichprobe von {{count}} Wert",
+    "extrusionRange_other": "{{min}}–{{max}} in einer Stichprobe von {{count}} Werten",
     "heightColumn": "Höhenspalte",
     "heightColumnRemoved": "Die Höhenspalte „{{column}}“ wurde beim erneuten Hochladen entfernt. Wählen Sie eine neue Spalte aus oder setzen Sie diese Einstellung zurück.",
     "lineEnds": "Linienenden",
@@ -383,22 +385,8 @@
       "accent": "Akzent"
     },
     "lineGradient": {
-      "label": "Linienfarbe",
-      "solid": "Volltonfarbe",
-      "gradient": "Verlauf",
-      "addStop": "Stopp hinzufügen",
-      "removeStop": "Stopp entfernen",
-      "position": "Position",
-      "color": "Farbe",
-      "invalidPosition": "Position muss zwischen 0 und 1 liegen",
-      "duplicatePosition": "Stopp-Positionen sollten ansteigen",
-      "customExpression": "Benutzerdefinierter Ausdruck — wechsle zum erweiterten Editor",
-      "advanced": "Erweiterter Ausdruck",
-      "advancedHint": "Füge einen MapLibre line-gradient-Ausdruck ein. Erkannte kanonische Ausdrücke füllen das Stopp-Panel erneut.",
-      "applyExpression": "Anwenden",
-      "cancelExpression": "Abbrechen",
-      "parseError": "Ungültiges JSON",
-      "structureError": "Ausdruck muss ein Array sein, das mit einem bekannten Operator beginnt"
+      "color": "Linienfarbe",
+      "notDrawn": "Für diese Linie ist ein Farbverlauf gespeichert, der noch nicht dargestellt werden kann. Die Karte zeigt eine seiner Farben. Wenn Sie eine Farbe wählen, wird der Verlauf entfernt."
     },
     "validatorUnavailable": "Dieses JSON konnte nicht validiert werden – vereinfachen Sie den Wert und versuchen Sie es erneut.",
     "resetConfirmMessage": "Stil dieses Layers zurücksetzen? Rendermodus und datengesteuerter Stil gehen verloren.",
@@ -1426,7 +1414,7 @@
     "kebabCopyStyle": "Stil kopieren",
     "kebabPasteStyle": "Stil einfügen",
     "kebabPasteStyleHint": "Kopiere zuerst einen Stil von einer passenden Ebene",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Kopie {{label}}",
     "audienceHidden": "Für die Betrachter dieser Karte ausgeblendet",
     "drawsNothing": "Nicht sichtbar — Schummerung oder 3D-Terrain aktivieren"
   },
@@ -1532,8 +1520,8 @@
       "off": "Aus"
     },
     "confirmDelete": {
-      "message": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "messageDissolvesGroup": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
+      "message": "„{{name}}“ löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+      "messageDissolvesGroup": "„{{name}}“ löschen? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
       "widgets_one": "Dabei wird auch {{count}} Dashboard-Widget gelöscht.",
       "widgets_other": "Dabei werden auch {{count}} Dashboard-Widgets gelöscht.",
       "delete": "Löschen",

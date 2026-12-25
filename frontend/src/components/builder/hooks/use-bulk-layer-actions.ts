@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
+import { withLayerOpacity } from '@/components/builder/layer-adapters/fill-adapter';
 import { normalizeTerrainExaggeration } from '@/components/builder/map-sync';
 import {
   resolveFillExclusions,
@@ -285,13 +286,13 @@ export function useBulkLayerActions({
 
     // One setState call for the entire batch
     setLocalLayers((prev) =>
-      prev.map((l) => (selectedIds.has(l.id) ? { ...l, opacity } : l)),
+      prev.map((l) => (selectedIds.has(l.id) ? withLayerOpacity(l, opacity) : l)),
     );
     setHasUnsavedChanges(true);
 
     const map = mapInstanceRef.current;
     if (map && map.isStyleLoaded()) {
-      for (const l of selectedLayers) writeBuilderLayer(map, { ...l, opacity });
+      for (const l of selectedLayers) writeBuilderLayer(map, withLayerOpacity(l, opacity));
     }
   }, [layersRef, setLocalLayers, setHasUnsavedChanges, mapInstanceRef]);
 

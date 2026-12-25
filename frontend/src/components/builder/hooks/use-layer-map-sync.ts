@@ -8,6 +8,7 @@ import {
   type DescribedLayer,
   type RenderContext,
 } from '@/components/builder/layer-description';
+import { withLayerOpacity } from '@/components/builder/layer-adapters/fill-adapter';
 import { setDynamicLayoutProperty } from '@/components/builder/layer-adapters/shared';
 import { coalesceFrame } from '@/lib/builder/raf-coalesce';
 import { reconcileColorClassification } from '@/lib/color-ramps';
@@ -384,9 +385,8 @@ export function useLayerMapSync(
       opts?: { replace?: boolean; restore?: boolean },
     ) => {
       // The exclusions are applied by applyLayerUpdate at the shared commit
-      // boundary. Only the `builder.lineGradient` intent stub is handled here:
-      // dropping the gradient paint without it lets map-sync's
-      // lineGradientNeededFor() put the gradient straight back.
+      // boundary. Only a saved `builder.lineGradient` is dropped here: a line
+      // colored by data has no use for it.
       const isDataDrivenColor =
         !!config &&
         (config.mode === 'categorical' || config.mode === 'graduated') &&
@@ -430,7 +430,7 @@ export function useLayerMapSync(
 
   const handleOpacityChange = useCallback(
     (layerId: string, newOpacity: number) => {
-      applyLayerUpdate(layerId, (l) => ({ ...l, opacity: newOpacity }), writeBuilderLayer);
+      applyLayerUpdate(layerId, (l) => withLayerOpacity(l, newOpacity), writeBuilderLayer);
     },
     [applyLayerUpdate],
   );
