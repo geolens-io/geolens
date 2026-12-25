@@ -87,21 +87,21 @@
     },
     "rejectDialog": {
       "title": "Benutzer ablehnen",
-      "description": "Möchten Sie die Registrierung von \"{{username}}\" wirklich ablehnen? Der Zugang zum System wird verweigert.",
+      "description": "Möchten Sie die Registrierung von „{{username}}“ wirklich ablehnen? Der Zugang zum System wird verweigert.",
       "error": "Benutzer konnte nicht abgelehnt werden",
       "rejecting": "Wird abgelehnt...",
       "reject": "Ablehnen"
     },
     "deactivateDialog": {
       "title": "Benutzer deaktivieren",
-      "description": "Möchten Sie \"{{username}}\" wirklich deaktivieren? Die Anmeldung wird nicht mehr möglich sein.",
+      "description": "Möchten Sie „{{username}}“ wirklich deaktivieren? Die Anmeldung wird nicht mehr möglich sein.",
       "error": "Benutzer konnte nicht deaktiviert werden",
       "deactivating": "Wird deaktiviert...",
       "deactivate": "Deaktivieren"
     },
     "resetPasswordDialog": {
       "title": "Passwort zurücksetzen",
-      "description": "Legen Sie ein neues Passwort für \"{{username}}\" fest und teilen Sie es der Person mit.",
+      "description": "Legen Sie ein neues Passwort für „{{username}}“ fest und teilen Sie es der Person mit.",
       "passwordLabel": "Neues Passwort",
       "passwordPlaceholder": "Mindestens 12 Zeichen",
       "hint": "Das alte Passwort funktioniert nicht mehr, ebenso wenig die bestehenden Sitzungen und API-Schlüssel des Kontos.",
@@ -173,7 +173,7 @@
   },
   "userDelete": {
     "title": "Benutzer löschen",
-    "description": "Möchten Sie den Benutzer \"{{username}}\" wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden. Vorhandene Datensätze bleiben erhalten, zeigen aber \"Gelöschter Benutzer\" als Ersteller an.",
+    "description": "Möchten Sie den Benutzer „{{username}}“ wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden. Vorhandene Datensätze bleiben erhalten, zeigen aber „Gelöschter Benutzer“ als Ersteller an.",
     "deleting": "Wird gelöscht...",
     "error": "Benutzer konnte nicht gelöscht werden",
     "confirmPrompt": "Geben Sie {{username}} ein, um das Löschen zu bestätigen"
@@ -507,7 +507,9 @@
     "loadEmbedTokensFailed": "Fehler beim Laden der Einbettungen",
     "loadFailed": "Fehler beim Laden der veröffentlichten Karten",
     "creator": "Ersteller",
-    "activeCount": "{{count}} aktiv",
+    "activeCount_one": "{{count}} aktiv",
+    "activeCount_other": "{{count}} aktiv",
+    "activeCount_many": "{{count}} aktiv",
     "searchPlaceholder": "Nach Kartenname suchen...",
     "filterAll": "Alle",
     "filterActive": "Aktiv",
@@ -525,7 +527,7 @@
     "revokeSuccess": "Freigabe-Token widerrufen",
     "revokeFailed": "Token konnte nicht widerrufen werden",
     "revokeDialogTitle": "Freigabelink widerrufen",
-    "revokeDialogDescription": "Möchten Sie den Freigabelink für \"{{map}}\" wirklich widerrufen? Alle Personen mit diesem Link verlieren den Zugang.",
+    "revokeDialogDescription": "Möchten Sie den Freigabelink für „{{map}}“ wirklich widerrufen? Alle Personen mit diesem Link verlieren den Zugang.",
     "revokeDialogCancel": "Abbrechen",
     "revokeDialogConfirm": "Widerrufen"
   },
@@ -546,10 +548,12 @@
     "revokeSelected": "Ausgewählte widerrufen ({{count}})",
     "bulkRevokeTitle": "Einbettungstokens widerrufen",
     "bulkRevokeDescription_one": "{{count}} Einbettungstoken widerrufen? Seiten, die eine Karte damit einbetten, zeigen sie nicht mehr an. Dies kann nicht rückgängig gemacht werden.",
+    "bulkRevokeDescription_many": "{{count}} Einbettungstokens widerrufen? Seiten, die eine Karte damit einbetten, zeigen sie nicht mehr an. Dies kann nicht rückgängig gemacht werden.",
     "bulkRevokeDescription_other": "{{count}} Einbettungstokens widerrufen? Seiten, die eine Karte damit einbetten, zeigen sie nicht mehr an. Dies kann nicht rückgängig gemacht werden.",
     "bulkRevokeConfirm": "Widerrufen",
     "bulkRevokeCancel": "Abbrechen",
     "bulkRevokeSuccess_one": "{{count}} Einbettungstoken widerrufen",
+    "bulkRevokeSuccess_many": "{{count}} Einbettungstokens widerrufen",
     "bulkRevokeSuccess_other": "{{count}} Einbettungstokens widerrufen",
     "bulkRevokeFailed": "Einbettungstokens konnten nicht widerrufen werden",
     "tableLabel": "Einbettungstokens"
@@ -600,7 +604,7 @@
       "aiFeaturesDescription": "KI-gestützte Funktionen aktivieren, einschließlich Entwurf von Datensatz-Metadaten (Zusammenfassungen, Schlüsselwörter, Herkunft, Qualitätsaussagen), Kartenersteller-Chat und KI-Kartengenerierung.",
       "saved": "Einstellungen gespeichert",
       "requireMetadata": "Metadaten für Veröffentlichung erforderlich",
-      "requireMetadataDescription": "Wenn aktiviert, müssen Datensätze vollständige Metadaten haben, bevor sie veröffentlicht werden können.",
+      "requireMetadataDescription": "Wenn aktiviert, müssen Datensätze vollständige Metadaten haben (Titel, Zusammenfassung, Kontakte, Schlüsselwörter, Lizenz, räumliche Ausdehnung, KRS, Herkunft), bevor sie veröffentlicht werden können.",
       "enableDatasetEditing": "Datensatzbearbeitung aktivieren",
       "enableDatasetEditingDescription": "Geometrie-Zeichnung und Attributbearbeitung auf Datensatz-Detailseiten erlauben. Wenn deaktiviert, sind Datensätze schreibgeschützt.",
       "restrictPublicVisibility": "Öffentliche Sichtbarkeit auf Administratoren beschränken",
@@ -641,7 +645,7 @@
       "presetsTitle": "Basiskarten-Vorlagen",
       "presetsDescription": "Integrierte Basiskarten-Optionen aktivieren oder deaktivieren.",
       "customTitle": "Benutzerdefinierte Basiskarten",
-      "customDescription": "Benutzerdefinierte XYZ/TMS-Kachelquellen hinzufügen.",
+      "customDescription": "Benutzerdefinierte XYZ/TMS-Kachel-URLs oder URLs zu MapLibre-GL-Style-JSON hinzufügen.",
       "nameLabel": "Name",
       "tileUrlLabel": "Kachel-URL",
       "namePlaceholder": "Meine Basiskarte",
@@ -677,7 +681,7 @@
       "branding": {
         "title": "Markenzeichen",
         "description": "Steuern Sie die Sichtbarkeit des GeoLens-Brandings in der Anwendung",
-        "showBadge": "\"Powered by GeoLens\"-Fußzeilenhinweis anzeigen"
+        "showBadge": "„Powered by GeoLens“-Fußzeilenhinweis anzeigen"
       }
     },
     "network": {
@@ -730,7 +734,7 @@
     "resetDefaults": "Auf Standardwerte zurücksetzen",
     "tabs": {
       "general": "Allgemein",
-      "auth": "Auth",
+      "auth": "Authentifizierung",
       "authSecurity": "Auth & Sicherheit",
       "ai": "KI",
       "network": "Netzwerk",
@@ -895,6 +899,8 @@
     "cache": "Cache",
     "tileCache": "Tile-Cache",
     "type": "Typ",
+    "typeLocal": "Lokal",
+    "typeMemory": "Arbeitsspeicher",
     "status": "Status",
     "cdn": "CDN",
     "configured": "Konfiguriert",
@@ -919,7 +925,7 @@
     "addProvider": "SAML-Provider hinzufügen",
     "loading": "SAML-Provider werden geladen...",
     "loadFailed": "SAML-Provider konnten nicht geladen werden",
-    "emptyState": "Keine SAML-Provider konfiguriert. Klicken Sie auf \"SAML-Provider hinzufügen\", um Ihren IdP zu registrieren.",
+    "emptyState": "Keine SAML-Provider konfiguriert. Klicken Sie auf „SAML-Provider hinzufügen“, um Ihren IdP zu registrieren.",
     "provider": "Provider",
     "idpEntityId": "IdP Entity ID",
     "status": "Status",
@@ -955,7 +961,7 @@
     "groupRoleMappingHint": "Ordnet IdP-Gruppennamen GeoLens-Rollen zu. JSON-Objektformat.",
     "enabledToggle": "Aktiviert",
     "deleteTitle": "SAML-Provider löschen",
-    "deleteDescription": "Möchten Sie \"{{name}}\" wirklich löschen? Benutzer, die sich über diesen IdP angemeldet haben, können sich nicht mehr authentifizieren.",
+    "deleteDescription": "Möchten Sie „{{name}}“ wirklich löschen? Benutzer, die sich über diesen IdP angemeldet haben, können sich nicht mehr über ihn authentifizieren.",
     "created": "SAML-Provider erstellt",
     "createFailed": "SAML-Provider konnte nicht erstellt werden",
     "updated": "SAML-Provider aktualisiert",

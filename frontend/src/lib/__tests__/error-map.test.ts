@@ -575,6 +575,12 @@ describe('API error localization boundary', () => {
     ).toEqual({ key: 'errors.arcgisPortalHostInvalid' });
   });
 
+  it('localizes the refused private-network URL', () => {
+    expect(
+      classifyApiError('URLs targeting private/internal networks are not allowed', 400),
+    ).toEqual({ key: 'errors.privateNetworkUrl' });
+  });
+
   it('drops the dynamic SSRF diagnostic suffix from the refresh URL refusal', () => {
     expect(
       translateApiErrorDetail(

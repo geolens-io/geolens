@@ -36,6 +36,7 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Only the dataset owner or an admin may modify this dataset.':
     'errors.notAuthorizedResource',
   'Registration is disabled': 'errors.registrationDisabled',
+  'URLs targeting private/internal networks are not allowed': 'errors.privateNetworkUrl',
   'Export failed': 'errors.exportFailed',
   'Job not found': 'errors.jobNotFound',
   'Feature not found': 'errors.featureNotFound',

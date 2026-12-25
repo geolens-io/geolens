@@ -1,5 +1,5 @@
 {
-  "mapsMatchingQuery": "Mapas que coinciden con \"{{query}}\"",
+  "mapsMatchingQuery": "Mapas que coinciden con «{{query}}»",
   "loadingMaps": "Cargando mapas coincidentes...",
   "mapsError": "No se pudieron cargar los mapas coincidentes.",
   "retryMaps": "Reintentar búsqueda de mapas",
