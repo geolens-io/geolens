@@ -125,7 +125,9 @@ def sync_detailed(
     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
-    its cap gets a 422 and the job stays pending.
+    its cap gets a 422 and the job stays pending. So does a commit without
+    layer_name when the preview listed several layers (code layer_required);
+    commit-fan-out imports each layer as its own dataset.
 
     Args:
         job_id (UUID):
@@ -182,7 +184,9 @@ def sync(
     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
-    its cap gets a 422 and the job stays pending.
+    its cap gets a 422 and the job stays pending. So does a commit without
+    layer_name when the preview listed several layers (code layer_required);
+    commit-fan-out imports each layer as its own dataset.
 
     Args:
         job_id (UUID):
@@ -234,7 +238,9 @@ async def asyncio_detailed(
     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
-    its cap gets a 422 and the job stays pending.
+    its cap gets a 422 and the job stays pending. So does a commit without
+    layer_name when the preview listed several layers (code layer_required);
+    commit-fan-out imports each layer as its own dataset.
 
     Args:
         job_id (UUID):
@@ -289,7 +295,9 @@ async def asyncio(
     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
-    its cap gets a 422 and the job stays pending.
+    its cap gets a 422 and the job stays pending. So does a commit without
+    layer_name when the preview listed several layers (code layer_required);
+    commit-fan-out imports each layer as its own dataset.
 
     Args:
         job_id (UUID):

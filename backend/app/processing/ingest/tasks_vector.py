@@ -52,7 +52,6 @@ from app.processing.ingest.tasks_staging import (
     _cleanup_staging_on_failure,
     _validate_upload_file_safety,
     layer_to_load,
-    source_columns_for,
 )
 from app.platform.jobs.models import IngestJob, owned_presigned_staging_key
 from app.processing.ingest.uploaded_source import UploadedSource
@@ -751,7 +750,7 @@ async def ingest_file(
                         ),
                     },
                     archive_from=file_path,
-                    source_columns=source_columns_for(info, layer_name),
+                    source_columns=info.get("columns"),
                 )
             )
 

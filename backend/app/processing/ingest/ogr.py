@@ -493,6 +493,12 @@ class WfsCountMismatchError(IngestionError):
     total. Final: retrying under another layer name can't make it whole."""
 
 
+class LayerRequiredError(IngestionError):
+    """A multi-layer source reached a loader with no layer chosen.
+
+    Its only argument is the ``FixedReason`` to store."""
+
+
 class MissingCrsError(IngestionError):
     """A spatial source declares no CRS and no override was given.
 
@@ -859,7 +865,21 @@ _TEXT_FIELD_RE = re.compile(
     r"^(?P<name>.+?): (?P<type>[A-Za-z0-9]+)(?:\((?P<subtype>[A-Za-z0-9]+)\))? "
     r"\(\d+(?:\.\d+)?\)$"
 )
+# A line of the layer list ``ogrinfo`` prints when no layer is named:
+# ``1: roads (Point)``.
+_TEXT_LAYER_RE = re.compile(r"^\d+: (?P<name>.+?)(?: \([^()]*\))?$")
 _TEXT_DRIVER_RE = re.compile(r"using driver `(?P<driver>[^']+)' successful")
+
+
+def _text_layer_list(output: str) -> list[dict] | None:
+    """The layers a text report lists, without counts, when there are several."""
+    found = [_TEXT_LAYER_RE.match(line.strip()) for line in output.splitlines()]
+    layers = [
+        {"name": match.group("name"), "feature_count": None, "field_count": None}
+        for match in found
+        if match
+    ]
+    return layers if len(layers) > 1 else None
 
 
 def _parse_text_ogrinfo(output: str) -> dict:
@@ -1020,7 +1040,8 @@ async def run_ogrinfo(
             original_filename,
         )
 
-    result = _parse_text_ogrinfo(stdout.decode(errors="replace"))
+    text_report = stdout.decode(errors="replace")
+    result = _parse_text_ogrinfo(text_report)
     # The text report names no CRS identifier, and without a layer no
     # geometry type, so a GeoJSON CRS GDAL could not resolve would go
     # unflagged and import as WGS 84.
@@ -1028,7 +1049,7 @@ async def run_ogrinfo(
         raise IngestionError(
             "Could not read the GeoJSON file's coordinate system from ogrinfo"
         )
-    result["all_layers"] = None
+    result["all_layers"] = None if layer_name else _text_layer_list(text_report)
     result["attachments_omitted"] = attachments_omitted_unread(
         result["driver"], file_path
     )

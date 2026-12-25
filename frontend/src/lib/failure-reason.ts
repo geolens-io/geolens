@@ -38,6 +38,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   geometry_xy_not_finite: 'errors.jobFailureGeometryXyNotFinite',
   geometry_xy_not_numeric: 'errors.jobFailureGeometryXyNotNumeric',
   geometry_xy_outside_wgs84: 'errors.jobFailureGeometryXyOutsideWgs84',
+  layer_required: 'errors.jobFailureLayerRequired',
   missing_crs: 'errors.jobFailureMissingCrs',
   missing_crs_database: 'errors.jobFailureMissingCrsDatabase',
   missing_crs_raster: 'errors.jobFailureMissingCrsRaster',
@@ -103,6 +104,8 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
     "The WKT column mixes coordinate dimensions ({{dimensions}}), so no geometry was built. Give every row the same dimensions.",
   arcgis_layer_too_large:
     "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
+  layer_required:
+    "The file holds {{layers}} layers and none was chosen, so nothing was imported. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
   raster_multiple_images:
     "The file holds {{images}} images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.",
   raster_too_large:

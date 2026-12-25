@@ -340,17 +340,6 @@ def review_lines(summary: dict[str, Any]) -> list[str]:
     return lines
 
 
-def multi_layer_refusal_message(layers: list[dict[str, Any]]) -> str:
-    """Build the refusal text listing every layer, so the user can pick one."""
-    lines = [
-        f"  {entry['name']} ({entry['feature_count']} features)"
-        for entry in layers
-    ]
-    return "This file has more than one layer; pass --layer to choose one:\n" + "\n".join(
-        lines
-    )
-
-
 _REFUSAL_MESSAGES: dict[str, str] = {
     # The reverse of refresh.py's `refresh_not_applicable`: this dataset's
     # data comes from a server-stored source binding, not an upload, so a

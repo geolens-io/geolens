@@ -743,6 +743,12 @@ export function classifyApiError(detail: unknown, status = 0): ApiErrorDescripto
         values: { layers: value.unknown_layers.map(String).join(', ') },
       };
     }
+    if (value.code === 'layer_required' && Array.isArray(value.available_layers)) {
+      return {
+        key: 'errors.layerRequired',
+        values: { layers: value.available_layers.map(String).join(', ') },
+      };
+    }
 
     // Keyed on the code so rewording the server's sentence can't surface raw English.
     if (value.code === 'geometry_loss') {

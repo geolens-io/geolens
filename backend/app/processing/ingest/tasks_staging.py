@@ -19,7 +19,7 @@ from sqlalchemy import Text, func, literal, text, true, update
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.async_io import await_draining, run_in_thread_draining
-from app.core.failure_reason import redact_failure_reason
+from app.core.failure_reason import FixedReason, redact_failure_reason
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
 from app.platform.storage import get_storage
 from app.processing.ingest.source_format import derive_source_format
@@ -339,21 +339,33 @@ async def _clear_archive_pending(session, job) -> None:
     set_committed_value(job, "user_metadata", remaining)
 
 
-def source_columns_for(info: dict, layer_name: str | None) -> list[dict] | None:
-    """The ogrinfo field list, unless it may describe a layer other than the one loaded.
+_LAYER_REQUIRED = FixedReason(
+    "The file holds {layers} layers and none was chosen, so nothing was "
+    "imported. Upload it again and choose one, or import each layer as its own "
+    "dataset. In a publish manifest, set the source's layer.",
+    code="layer_required",
+)
 
-    With no layer chosen for a multi-layer source, ogrinfo reads the first layer
-    and the loader may keep another.
-    """
-    if info.get("all_layers") and not layer_name:
-        return None
-    return info.get("columns")
+
+def require_layer_choice(info: dict, layer_name: str | None) -> None:
+    """Refuse a multi-layer source when no layer was chosen.
+
+    ogr2ogr would write every layer over the last in the one table and report
+    success."""
+    from app.processing.ingest.ogr import LayerRequiredError
+
+    layers = info.get("all_layers")
+    if layers and not layer_name:
+        raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers)))
 
 
 def layer_to_load(info: dict, layer_name: str | None) -> str | None:
-    """The layer to load: ogr2ogr copies every source layer into the one table
-    unless one is named, so a geodatabase whose attachment tables were left out
-    of the preview names the layer that remains."""
+    """The layer to load from a source ``run_ogrinfo`` described.
+
+    A geodatabase whose attachment tables were left out of the preview names
+    the layer that remains, since ogr2ogr reads every layer unless one is
+    named. Several layers with none chosen raise ``LayerRequiredError``."""
+    require_layer_choice(info, layer_name)
     if not layer_name and info.get("attachments_omitted"):
         return info["layer_name"]
     return layer_name

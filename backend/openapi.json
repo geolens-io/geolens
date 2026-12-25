@@ -5884,7 +5884,7 @@
                 "type": "null"
               }
             ],
-            "description": "Multi-layer source only: name of the specific layer to ingest.",
+            "description": "Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.",
             "title": "Layer Name"
           },
           "x_column": {
@@ -58901,7 +58901,7 @@
     },
     "/ingest/commit/{job_id}": {
       "post": {
-        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending.",
+        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending. So does a commit without\nlayer_name when the preview listed several layers (code layer_required);\ncommit-fan-out imports each layer as its own dataset.",
         "operationId": "commit_import_ingest_commit__job_id__post",
         "parameters": [
           {

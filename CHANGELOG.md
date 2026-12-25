@@ -39,8 +39,10 @@ answers 403, and one that could remove a layer its draft never showed answers
 the database refuses, such as one through a read-only view, answers 400;
 renaming a dataset column also updates the saved maps that use it and answers
 409 while a map with a layer on the dataset is being saved; a record
-distribution with an unsupported type answers 422; and the settings 422 no
-longer repeats the refused value.
+distribution with an unsupported type answers 422; `POST
+/api/ingest/commit/{job_id}` answers 422 for a file with several layers unless
+`layer_name` picks one; and the settings 422 no longer repeats the refused
+value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. The CLI's exit
@@ -193,6 +195,15 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
+- Importing a file with more than one layer now needs a choice of layer.
+  `POST /api/ingest/commit/{job_id}` without `layer_name` answers 422 with code
+  `layer_required` and the layer names, and the job can still be committed.
+  A job that reaches the worker without a choice, such as a publish manifest
+  source or a re-upload that names no layer, fails with the same code and
+  changes nothing. Attribute tables count as layers. The web app already sends
+  the layer you pick. To import every layer, use
+  `POST /api/ingest/commit-fan-out/{job_id}`.
+  See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
 - The CLI refuses an instance URL that contains a username or password, names
   no host (as in `https:///geolens`), or whose port isn't a number from 0 to
   65535, from `geolens login`,
@@ -358,6 +369,9 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- `geolens publish` no longer imports only the last layer of a file with
+  several and reports success. It lists the layers and exits 2, and the new
+  `--layer` option picks one.
 - OGC, STAC and DCAT links and the connection snippets now use your address when
   you set only `PUBLIC_APP_URL`. Both compose files filled in
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to

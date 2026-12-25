@@ -3503,7 +3503,7 @@ export type CommitRequest = {
     /**
      * Layer Name
      *
-     * Multi-layer source only: name of the specific layer to ingest.
+     * Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
      */
     layer_name?: string | null;
     /**

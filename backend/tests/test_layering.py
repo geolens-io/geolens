@@ -1419,8 +1419,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot,
     # passes a raster's size refusal through with its code and says when a
-    # geodatabase's attachment tables were left out.
-    "backend/app/processing/ingest/router.py": 1708,
+    # geodatabase's attachment tables were left out. A commit without a layer name
+    # is refused for a file whose preview listed several.
+    "backend/app/processing/ingest/router.py": 1710,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1442,9 +1443,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # that lets a refresh or file re-upload of unchanged data publish nothing,
     # the rebuild of geometry from the columns a dataset's was built from, the
     # task names that keep earlier workers off newer replacements, and the
-    # refusal of a replacement over a registered table, and the source check that
-    # follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2125,
+    # refusal of a replacement over a registered table or from a multi-layer file
+    # with no layer chosen, and the source check that follows a failed fetch.
+    "backend/app/processing/ingest/tasks_reupload.py": 2129,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1485,11 +1486,12 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # File and remote-source imports own publication fencing, heartbeat phases
     # and failure settlement, and the task name that keeps earlier workers off
     # a manifest version 2 create.
-    "backend/app/processing/ingest/tasks_vector.py": 1243,
+    "backend/app/processing/ingest/tasks_vector.py": 1242,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
-    # each read path here says whether attachment tables were left out.
-    "backend/app/processing/ingest/ogr.py": 1979,
+    # each read path here says whether attachment tables were left out, and the text
+    # fallback lists the layers too, so a loader knows when a choice is needed.
+    "backend/app/processing/ingest/ogr.py": 2000,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

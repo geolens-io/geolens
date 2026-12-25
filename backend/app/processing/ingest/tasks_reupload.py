@@ -98,7 +98,7 @@ from app.processing.ingest.tasks_staging import (
     original_archive_key,
     _run_staging_pipeline,
     layer_to_load,
-    source_columns_for,
+    require_layer_choice,
     _validate_upload_file_safety,
 )
 
@@ -216,6 +216,8 @@ async def _detect_reupload_crs(
     info = await run_ogrinfo(
         file_path, layer_name=layer_name, original_filename=original_filename
     )
+    # First: the checks below read one layer's columns and CRS.
+    require_layer_choice(info, layer_name)
     srid = info.get("srid")
     geometry_type = info.get("geometry_type")
     srid_override = user_metadata.get("srid_override")
@@ -816,7 +818,7 @@ class _FileReupload(_LiveComparison):
             table_name=self.staging_table,
             has_geometry=has_geometry,
             effective_srid=self.effective_srid,
-            source_columns=source_columns_for(self.info, self.layer_name),
+            source_columns=self.info.get("columns"),
         )
         # The staging table, measured in the swap's transaction and never
         # carried forward from the preview, which can be minutes old.
@@ -1008,7 +1010,7 @@ class _FileReupload(_LiveComparison):
         )
 
     def classify(self, exc: BaseException) -> Failure:
-        from app.processing.ingest.ogr import MissingCrsError
+        from app.processing.ingest.ogr import LayerRequiredError, MissingCrsError
 
         if self.refused:
             return Failure("validation_failed", refused=True)
@@ -1021,6 +1023,8 @@ class _FileReupload(_LiveComparison):
                 "missing_crs_reupload",
                 reason=FixedReason(str(exc), code="missing_crs_reupload"),
             )
+        if isinstance(exc, LayerRequiredError):
+            return Failure("layer_required", reason=exc.args[0])
         if isinstance(exc, geometry_build_errors.GeometryBuildError):
             return Failure(exc.reason.code, reason=exc.reason)
         return Failure(_file_refresh_error_code(exc))

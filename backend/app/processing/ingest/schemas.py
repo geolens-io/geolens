@@ -280,7 +280,7 @@ class VectorCommitRequest(BaseCommitRequest):
     )
     layer_name: str | None = Field(
         default=None,
-        description="Multi-layer source only: name of the specific layer to ingest.",
+        description="Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.",
     )
     x_column: str | None = Field(
         default=None,
@@ -489,7 +489,7 @@ class CommitRequest(BaseModel):
     )
     layer_name: str | None = Field(
         default=None,
-        description="Multi-layer source only: name of the specific layer to ingest.",
+        description="Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.",
     )
     x_column: str | None = Field(
         default=None,

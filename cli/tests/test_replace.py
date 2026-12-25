@@ -90,7 +90,7 @@ class TestPreviewSummary:
 
 class TestMultiLayerRefusalMessage:
     def test_lists_every_layer_with_feature_count(self) -> None:
-        from geolens_cli.replace import multi_layer_refusal_message
+        from geolens_cli.publish import multi_layer_refusal_message
 
         message = multi_layer_refusal_message(
             [

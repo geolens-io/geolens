@@ -3774,7 +3774,9 @@ export interface paths {
          *     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
          *     size and a point cloud's size are checked against the storage quota again
          *     here. The dataset-count cap is checked here, not at upload: an account at
-         *     its cap gets a 422 and the job stays pending.
+         *     its cap gets a 422 and the job stays pending. So does a commit without
+         *     layer_name when the preview listed several layers (code layer_required);
+         *     commit-fan-out imports each layer as its own dataset.
          */
         post: operations["commit_import_ingest_commit__job_id__post"];
         delete?: never;
@@ -9589,7 +9591,7 @@ export interface components {
             nodata_override?: number | string | null;
             /**
              * Layer Name
-             * @description Multi-layer source only: name of the specific layer to ingest.
+             * @description Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
              */
             layer_name?: string | null;
             /**

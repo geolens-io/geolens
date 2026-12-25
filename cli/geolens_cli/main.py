@@ -1605,6 +1605,13 @@ def publish(
             help="Collection id or exact name to add the dataset to after commit (requires --wait)",
         ),
     ] = None,
+    layer: Annotated[
+        Optional[str],
+        typer.Option(
+            "--layer",
+            help="Layer to publish. Required when the file has more than one layer.",
+        ),
+    ] = None,
     wait: Annotated[
         bool,
         typer.Option(
@@ -1618,6 +1625,9 @@ def publish(
     On success, prints the dataset URL bound by ROADMAP SC#4. With
     ``--wait`` (default), polls the job-status endpoint to resolve the
     dataset_id; ``--no-wait`` returns immediately with a job-search URL.
+
+    A file with more than one layer needs ``--layer``: without it nothing is
+    published and the command lists the layers and exits 2.
 
     With ``--wait``, a job that fails, is cancelled, or does not
     finish within the poll window exits non-zero and prints a failure line
@@ -1682,12 +1692,16 @@ def publish(
             preview_resp = call_sdk(
                 _preview.sync_detailed, job_id=job_id, client=sdk.client
             )
-        unwrap(preview_resp, expected=_publish.PREVIEW_OK_STATUS)
+        preview = unwrap(preview_resp, expected=_publish.PREVIEW_OK_STATUS)
+        refusal = _publish.layer_refusal_message(preview, layer)
+        if refusal is not None:
+            state.output.error(refusal)
+            raise typer.Exit(EXIT_USAGE)
 
         # Stage 3: commit (not idempotent).
         progress.add_task("Committing...", total=None)
         commit_body = _publish.build_commit_request(
-            title=title, description=description
+            title=title, description=description, layer_name=layer
         )
         commit = None
         commit_unknown: Optional[WorkOutcomeUnknown] = None
@@ -2338,7 +2352,7 @@ def replace(
 
             layers = _replace.layer_summaries(preview)
             if layers and layer is None:
-                state.output.error(_replace.multi_layer_refusal_message(layers))
+                state.output.error(_publish.multi_layer_refusal_message(layers))
                 raise typer.Exit(EXIT_USAGE)
 
             summary = _replace.preview_summary(preview)

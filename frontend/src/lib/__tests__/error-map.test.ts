@@ -953,6 +953,20 @@ describe('API error localization boundary', () => {
       ),
     ).toBe('These layers were not found in the uploaded file: roads, rivers.');
   });
+  it('names the layers of a file committed without a choice', () => {
+    expect(
+      translateApiErrorDetail(
+        {
+          code: 'layer_required',
+          message: 'server text',
+          available_layers: ['places', 'stops'],
+        },
+        422,
+      ),
+    ).toBe(
+      'This file has more than one layer, so nothing was imported. Choose one, or import each layer as its own dataset. Layers: places, stops.',
+    );
+  });
   // The embed domain-lock refusal. Both compose files
   // ship PUBLIC_APP_URL defaulted to localhost, so a self-hoster reached at a
   // real hostname hits this on a stock install — and its whole value is the

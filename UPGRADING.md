@@ -1349,6 +1349,20 @@ Register the new callback with each OAuth provider before you upgrade. If the
 API isn't at your app address plus `/api`, set `PUBLIC_API_URL`. Nothing changes
 if you set both, or neither.
 
+## Name the layer when importing multi-layer files
+
+GeoLens used to load every layer of a file into one table, so a script that
+committed a multi-layer GeoPackage, workbook or zip without naming a layer got
+only the last one. From 1.38 that import is refused. Pass `layer_name` to
+`POST /api/ingest/commit/{job_id}`, `--layer` to `geolens publish`, or `layer`
+on a publish manifest source. Attribute tables count as layers, including the
+`layer_styles` and `qgis_projects` tables that QGIS can save in a GeoPackage. A
+script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
+Import jobs queued before the upgrade follow the new rule.
+
+Check datasets imported this way before the upgrade: one can hold another
+layer's rows than its title says. Re-upload the file and choose the right layer.
+
 ## Backups run without root
 
 From 1.38 the backup container starts as root only to hand over its files, then

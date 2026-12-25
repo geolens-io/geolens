@@ -149,6 +149,7 @@ def build_commit_request(
     *,
     title: str,
     description: Optional[str],
+    layer_name: Optional[str] = None,
 ) -> Any:
     """Construct a ``CommitRequest`` from the publish CLI flags.
 
@@ -161,7 +162,58 @@ def build_commit_request(
     from geolens.types import UNSET
 
     summary: Any = description if description is not None else UNSET
-    return CommitRequest(title=title, summary=summary)
+    return CommitRequest(
+        title=title,
+        summary=summary,
+        layer_name=layer_name if layer_name is not None else UNSET,
+    )
+
+
+def multi_layer_refusal_message(layers: list[dict[str, Any]]) -> str:
+    """Build the refusal text listing every layer, so the user can pick one."""
+    lines = [
+        f"  {entry['name']}"
+        + (
+            f" ({entry['feature_count']} features)"
+            if isinstance(entry["feature_count"], int)
+            else ""
+        )
+        for entry in layers
+    ]
+    return "This file has more than one layer; pass --layer to choose one:\n" + "\n".join(
+        lines
+    )
+
+
+#: Printed under the refusal ``replace`` shares, which has no such option.
+_EVERY_LAYER_HINT = (
+    "To publish every layer, run this once per layer, or import the file in the "
+    "web app, which can make each layer its own dataset."
+)
+
+
+def layer_refusal_message(preview: Any, layer: Optional[str]) -> Optional[str]:
+    """Why this preview can't be committed with ``--layer`` as given, or None.
+
+    A commit makes one dataset, so a file with several layers needs a choice.
+    """
+    listed = getattr(preview, "layers", None)
+    layers = [
+        {"name": item.name, "feature_count": getattr(item, "feature_count", None)}
+        for item in (listed if isinstance(listed, list) else [])
+    ]
+    if layer is None:
+        if not layers:
+            return None
+        return f"{multi_layer_refusal_message(layers)}\n{_EVERY_LAYER_HINT}"
+    # Rasters, tilesets and point clouds have no layers to choose from.
+    only = getattr(preview, "layer_name", None)
+    if not isinstance(only, str):
+        return "--layer applies only to vector files."
+    names = [entry["name"] for entry in layers] or [only]
+    if layer in names:
+        return None
+    return f"This file has no layer {layer!r}. Its layers: {', '.join(names)}"
 
 
 def construct_dataset_url(
