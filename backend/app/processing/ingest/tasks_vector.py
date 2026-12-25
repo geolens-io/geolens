@@ -52,6 +52,7 @@ from app.processing.ingest.tasks_staging import (
     _cleanup_staging_on_failure,
     _validate_upload_file_safety,
     layer_to_load,
+    skipped_parts_warning,
 )
 from app.platform.jobs.models import IngestJob, owned_presigned_staging_key
 from app.processing.ingest.uploaded_source import UploadedSource
@@ -546,6 +547,9 @@ async def ingest_file(
             info = await run_ogrinfo(
                 file_path, layer_name=layer_name, original_filename=source_filename
             )
+            skipped_parts = await skipped_parts_warning(
+                info, file_path, requested=layer_name
+            )
             layer_name = layer_to_load(info, layer_name)
             srid = info.get("srid")
             geometry_type = info.get("geometry_type")
@@ -671,6 +675,9 @@ async def ingest_file(
                 )
 
                 _append_job_warning(job, make_reserved_rename_warning(reserved_renames))
+
+            if skipped_parts:
+                _append_job_warning(job, skipped_parts)
 
             # 3b. Shapefile-only: DBF 10-char truncation collisions, from the
             #     ogrinfo column list.

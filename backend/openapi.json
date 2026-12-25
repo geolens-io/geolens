@@ -5884,7 +5884,7 @@
                 "type": "null"
               }
             ],
-            "description": "Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.",
+            "description": "Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.",
             "title": "Layer Name"
           },
           "x_column": {
@@ -13106,6 +13106,7 @@
                   "manifest_widening_kept": "#/components/schemas/ManifestWideningKeptWarning",
                   "mercator_clip": "#/components/schemas/MercatorClipWarning",
                   "reserved_rename": "#/components/schemas/ReservedRenameWarning",
+                  "source_parts_skipped": "#/components/schemas/SourcePartsSkippedWarning",
                   "zm_dropped": "#/components/schemas/ZmDroppedWarning"
                 },
                 "propertyName": "kind"
@@ -13122,6 +13123,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ZmDroppedWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/SourcePartsSkippedWarning"
                 },
                 {
                   "$ref": "#/components/schemas/ManifestCollectionRefusedWarning"
@@ -13330,6 +13334,7 @@
                   "manifest_widening_kept": "#/components/schemas/ManifestWideningKeptWarning",
                   "mercator_clip": "#/components/schemas/MercatorClipWarning",
                   "reserved_rename": "#/components/schemas/ReservedRenameWarning",
+                  "source_parts_skipped": "#/components/schemas/SourcePartsSkippedWarning",
                   "zm_dropped": "#/components/schemas/ZmDroppedWarning"
                 },
                 "propertyName": "kind"
@@ -13346,6 +13351,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ZmDroppedWarning"
+                },
+                {
+                  "$ref": "#/components/schemas/SourcePartsSkippedWarning"
                 },
                 {
                   "$ref": "#/components/schemas/ManifestCollectionRefusedWarning"
@@ -24709,6 +24717,56 @@
           "source_health"
         ],
         "title": "SourceHealthResponse",
+        "type": "object"
+      },
+      "SourcePartsSkippedDetail": {
+        "additionalProperties": false,
+        "description": "What an import left out of its file without being asked to.\n\n``empty_layers`` are the layers without features beside the one imported.\n``ignored_files`` are KML files in a KMZ that were not read. Both lists\nhold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for\na KMZ whose links or file names make GDAL read it as a whole, which can\nlose attributes of placemarks in folders, and placemarks of the main\ndocument itself.",
+        "properties": {
+          "empty_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Empty Layers",
+            "type": "array"
+          },
+          "ignored_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Files",
+            "type": "array"
+          },
+          "attributes_at_risk": {
+            "title": "Attributes At Risk",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "empty_layers",
+          "ignored_files",
+          "attributes_at_risk"
+        ],
+        "title": "SourcePartsSkippedDetail",
+        "type": "object"
+      },
+      "SourcePartsSkippedWarning": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "source_parts_skipped",
+            "title": "Kind",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/SourcePartsSkippedDetail"
+          }
+        },
+        "required": [
+          "kind",
+          "details"
+        ],
+        "title": "SourcePartsSkippedWarning",
         "type": "object"
       },
       "SsoExchangeRequest": {
@@ -58901,7 +58959,7 @@
     },
     "/ingest/commit/{job_id}": {
       "post": {
-        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending. So does a commit without\nlayer_name when the preview listed several layers (code layer_required);\ncommit-fan-out imports each layer as its own dataset.",
+        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending. So does a commit without\nlayer_name when the preview listed several layers (code layer_required),\nunless exactly one of them has features; commit-fan-out imports each layer\nas its own dataset.",
         "operationId": "commit_import_ingest_commit__job_id__post",
         "parameters": [
           {

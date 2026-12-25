@@ -99,6 +99,7 @@ from app.processing.ingest.tasks_staging import (
     _run_staging_pipeline,
     layer_to_load,
     require_layer_choice,
+    skipped_parts_warning,
     _validate_upload_file_safety,
 )
 
@@ -720,6 +721,9 @@ class _FileReupload(_LiveComparison):
             dataset_geometry_type=self.prior_geometry_type,
             recorded=recorded,
         )
+        self.skipped_parts = await skipped_parts_warning(
+            self.info, self.file_path, requested=self.layer_name
+        )
         self.layer_name = layer_to_load(self.info, self.layer_name)
         self.srid = self.info.get("srid")
         await run_ogr2ogr(
@@ -780,6 +784,9 @@ class _FileReupload(_LiveComparison):
             from app.processing.ingest.warnings import make_reserved_rename_warning
 
             _append_job_warning(job, make_reserved_rename_warning(reserved_renames))
+
+        if self.skipped_parts:
+            _append_job_warning(job, self.skipped_parts)
 
         # Shapefile-only. Keyed on the derived format, not the .zip suffix: a
         # File Geodatabase arrives in a .zip too and has no DBF to truncate.

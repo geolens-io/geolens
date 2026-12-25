@@ -111,6 +111,27 @@ def test_one_layer_needs_no_choice(publish) -> None:
     assert "layer_name" not in commits[0]
 
 
+def test_the_one_layer_with_features_is_named_for_the_server(publish) -> None:
+    run, commits = publish
+
+    result = run(_vector_preview([{"name": "empty", "feature_count": 0}, _LAYERS[1]]))
+
+    assert result.exit_code == 0, result.output
+    assert [body["layer_name"] for body in commits] == ["stops"]
+
+
+@pytest.mark.parametrize("count", [None, -1])
+def test_an_unknown_count_needs_a_choice(publish, count) -> None:
+    run, commits = publish
+
+    result = run(
+        _vector_preview([{"name": "empty", "feature_count": count}, _LAYERS[1]])
+    )
+
+    assert result.exit_code == EXIT_USAGE, result.output
+    assert commits == []
+
+
 @pytest.mark.parametrize("layers", [_LAYERS, None])
 def test_a_layer_the_file_lacks_is_refused(publish, layers) -> None:
     run, commits = publish

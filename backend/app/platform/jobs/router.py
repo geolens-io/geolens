@@ -75,6 +75,7 @@ from app.platform.jobs.schemas import (
     ManifestCollectionRefusedWarning,
     ManifestGroupsLeftOffWarning,
     ManifestWideningKeptWarning,
+    SourcePartsSkippedWarning,
     ZmDroppedWarning,
 )
 from app.platform.refresh.job_runs import (
@@ -636,6 +637,11 @@ async def _retry_capability(job: IngestJob) -> tuple[bool, str | None]:
         return True, None
     if not job.file_path:
         return False, "The source is no longer available. Start the import again."
+    if job.error_code == "layer_required":
+        return False, (
+            "The file holds several layers and none was chosen. Upload it again "
+            "and choose one."
+        )
     return await staged_input_available(job)
 
 
@@ -752,6 +758,7 @@ _WARNING_MODELS: dict[str, Any] = {
     "dbf_truncation_collision": DbfTruncationCollisionWarning,
     "mercator_clip": MercatorClipWarning,
     "zm_dropped": ZmDroppedWarning,
+    "source_parts_skipped": SourcePartsSkippedWarning,
     "manifest_collection_refused": ManifestCollectionRefusedWarning,
     "manifest_attribute_unmatched": ManifestAttributeUnmatchedWarning,
     "manifest_public_fallback": ManifestPublicFallbackWarning,
@@ -811,6 +818,7 @@ async def _job_to_status_response(
         | DbfTruncationCollisionWarning
         | MercatorClipWarning
         | ZmDroppedWarning
+        | SourcePartsSkippedWarning
         | ManifestCollectionRefusedWarning
         | ManifestAttributeUnmatchedWarning
         | ManifestPublicFallbackWarning

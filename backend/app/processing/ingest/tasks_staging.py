@@ -22,7 +22,14 @@ from app.core.async_io import await_draining, run_in_thread_draining
 from app.core.failure_reason import FixedReason, redact_failure_reason
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
 from app.platform.storage import get_storage
+from app.processing.ingest.gdal_drivers import only_layer_with_features
 from app.processing.ingest.source_format import derive_source_format
+from app.processing.ingest.shapefile_source import KmzParts, kmz_parts
+from app.processing.ingest.warnings import (
+    SourcePartsSkippedWarning,
+    first_names,
+    make_source_parts_skipped_warning,
+)
 from app.processing.ingest.tasks_common import (
     _append_job_warning,
     _current_tenant_role,
@@ -341,33 +348,62 @@ async def _clear_archive_pending(session, job) -> None:
 
 _LAYER_REQUIRED = FixedReason(
     "The file holds {layers} layers and none was chosen, so nothing was "
-    "imported. Upload it again and choose one, or import each layer as its own "
+    "imported. Layers: {names}. Upload it again and choose one, or import each layer as its own "
     "dataset. In a publish manifest, set the source's layer.",
     code="layer_required",
 )
 
 
 def require_layer_choice(info: dict, layer_name: str | None) -> None:
-    """Refuse a multi-layer source when no layer was chosen.
+    """Refuse a source with several layers to choose from when none was chosen.
 
     ogr2ogr would write every layer over the last in the one table and report
     success."""
     from app.processing.ingest.ogr import LayerRequiredError
 
     layers = info.get("all_layers")
-    if layers and not layer_name:
-        raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers)))
+    if layers and not layer_name and not only_layer_with_features(layers):
+        # Source text, so it goes through the redaction that ``fill`` skips.
+        names = redact_failure_reason(
+            " ".join(
+                ", ".join(first_names([layer["name"] for layer in layers])).split()
+            )
+        )
+        raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers), names=names))
 
 
 def layer_to_load(info: dict, layer_name: str | None) -> str | None:
     """The layer to load from a source ``run_ogrinfo`` described.
 
-    A file with a table left out of the preview names the layer that remains,
-    since ogr2ogr reads every layer unless one is named. Several layers with none chosen raise ``LayerRequiredError``."""
+    ogr2ogr reads every layer unless one is named, so a file that holds others
+    gets the name of the one ``info`` describes. A real choice between layers
+    raises ``LayerRequiredError``."""
     require_layer_choice(info, layer_name)
-    if not layer_name and info.get("layers_omitted"):
+    if not layer_name and (info.get("all_layers") or info.get("layers_omitted")):
         return info["layer_name"]
     return layer_name
+
+
+async def skipped_parts_warning(
+    info: dict, file_path: str, *, requested: str | None
+) -> SourcePartsSkippedWarning | None:
+    """The warning for what an import leaves out of the file without being asked to.
+
+    Empty layers count only when no layer was requested.
+    """
+    kmz = KmzParts()
+    if file_path.lower().endswith(".kmz"):
+        kmz = await run_in_thread_draining(kmz_parts, file_path)
+    empty = [
+        layer["name"]
+        for layer in info.get("all_layers") or ()
+        if not requested and layer["name"] != info["layer_name"]
+    ]
+    return make_source_parts_skipped_warning(
+        empty_layers=empty,
+        ignored_files=kmz.unread,
+        attributes_at_risk=kmz.attributes_at_risk,
+    )
 
 
 def _stored_to_source_names(

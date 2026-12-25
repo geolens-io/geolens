@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ..models.manifest_widening_kept_warning import ManifestWideningKeptWarning
     from ..models.mercator_clip_warning import MercatorClipWarning
     from ..models.reserved_rename_warning import ReservedRenameWarning
+    from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
     from ..models.zm_dropped_warning import ZmDroppedWarning
 
 
@@ -63,7 +64,8 @@ class JobStatusResponse:
         warning_message (None | str | Unset):
         warnings (list[DbfTruncationCollisionWarning | ManifestAttributeUnmatchedWarning |
             ManifestCollectionRefusedWarning | ManifestGroupsLeftOffWarning | ManifestPublicFallbackWarning |
-            ManifestWideningKeptWarning | MercatorClipWarning | ReservedRenameWarning | ZmDroppedWarning] | Unset):
+            ManifestWideningKeptWarning | MercatorClipWarning | ReservedRenameWarning | SourcePartsSkippedWarning |
+            ZmDroppedWarning] | Unset):
         progress (float | None | Unset):
         current_step (JobStatusResponseCurrentStepType0 | None | Unset):
         rows_processed (int | None | Unset):
@@ -103,6 +105,7 @@ class JobStatusResponse:
             | ManifestWideningKeptWarning
             | MercatorClipWarning
             | ReservedRenameWarning
+            | SourcePartsSkippedWarning
             | ZmDroppedWarning
         ]
         | Unset
@@ -137,6 +140,7 @@ class JobStatusResponse:
         )
         from ..models.mercator_clip_warning import MercatorClipWarning
         from ..models.reserved_rename_warning import ReservedRenameWarning
+        from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
         from ..models.zm_dropped_warning import ZmDroppedWarning
 
         id = str(self.id)
@@ -198,6 +202,8 @@ class JobStatusResponse:
                 elif isinstance(warnings_item_data, MercatorClipWarning):
                     warnings_item = warnings_item_data.to_dict()
                 elif isinstance(warnings_item_data, ZmDroppedWarning):
+                    warnings_item = warnings_item_data.to_dict()
+                elif isinstance(warnings_item_data, SourcePartsSkippedWarning):
                     warnings_item = warnings_item_data.to_dict()
                 elif isinstance(warnings_item_data, ManifestCollectionRefusedWarning):
                     warnings_item = warnings_item_data.to_dict()
@@ -329,6 +335,7 @@ class JobStatusResponse:
         from ..models.manifest_widening_kept_warning import ManifestWideningKeptWarning
         from ..models.mercator_clip_warning import MercatorClipWarning
         from ..models.reserved_rename_warning import ReservedRenameWarning
+        from ..models.source_parts_skipped_warning import SourcePartsSkippedWarning
         from ..models.zm_dropped_warning import ZmDroppedWarning
 
         d = dict(src_dict)
@@ -435,6 +442,7 @@ class JobStatusResponse:
                 | ManifestWideningKeptWarning
                 | MercatorClipWarning
                 | ReservedRenameWarning
+                | SourcePartsSkippedWarning
                 | ZmDroppedWarning
             ]
             | Unset
@@ -454,6 +462,7 @@ class JobStatusResponse:
                     | ManifestWideningKeptWarning
                     | MercatorClipWarning
                     | ReservedRenameWarning
+                    | SourcePartsSkippedWarning
                     | ZmDroppedWarning
                 ):
                     try:
@@ -493,9 +502,7 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_4 = (
-                            ManifestCollectionRefusedWarning.from_dict(data)
-                        )
+                        warnings_item_type_4 = SourcePartsSkippedWarning.from_dict(data)
 
                         return warnings_item_type_4
                     except (TypeError, ValueError, AttributeError, KeyError):
@@ -504,7 +511,7 @@ class JobStatusResponse:
                         if not isinstance(data, dict):
                             raise TypeError()
                         warnings_item_type_5 = (
-                            ManifestAttributeUnmatchedWarning.from_dict(data)
+                            ManifestCollectionRefusedWarning.from_dict(data)
                         )
 
                         return warnings_item_type_5
@@ -513,8 +520,8 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_6 = ManifestPublicFallbackWarning.from_dict(
-                            data
+                        warnings_item_type_6 = (
+                            ManifestAttributeUnmatchedWarning.from_dict(data)
                         )
 
                         return warnings_item_type_6
@@ -523,18 +530,28 @@ class JobStatusResponse:
                     try:
                         if not isinstance(data, dict):
                             raise TypeError()
-                        warnings_item_type_7 = ManifestGroupsLeftOffWarning.from_dict(
+                        warnings_item_type_7 = ManifestPublicFallbackWarning.from_dict(
                             data
                         )
 
                         return warnings_item_type_7
                     except (TypeError, ValueError, AttributeError, KeyError):
                         pass
+                    try:
+                        if not isinstance(data, dict):
+                            raise TypeError()
+                        warnings_item_type_8 = ManifestGroupsLeftOffWarning.from_dict(
+                            data
+                        )
+
+                        return warnings_item_type_8
+                    except (TypeError, ValueError, AttributeError, KeyError):
+                        pass
                     if not isinstance(data, dict):
                         raise TypeError()
-                    warnings_item_type_8 = ManifestWideningKeptWarning.from_dict(data)
+                    warnings_item_type_9 = ManifestWideningKeptWarning.from_dict(data)
 
-                    return warnings_item_type_8
+                    return warnings_item_type_9
 
                 warnings_item = _parse_warnings_item(warnings_item_data)
 

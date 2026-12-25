@@ -1072,6 +1072,8 @@ from .shared_layer_response_style_config_type_0 import (
 from .shared_map_response import SharedMapResponse
 from .source_health_response import SourceHealthResponse
 from .source_health_response_source_health import SourceHealthResponseSourceHealth
+from .source_parts_skipped_detail import SourcePartsSkippedDetail
+from .source_parts_skipped_warning import SourcePartsSkippedWarning
 from .sse_actions_event import SSEActionsEvent
 from .sse_chat_done_event import SSEChatDoneEvent
 from .sse_error_event import SSEErrorEvent
@@ -2008,6 +2010,8 @@ __all__ = (
     "ShareTokenRotatedResponse",
     "SourceHealthResponse",
     "SourceHealthResponseSourceHealth",
+    "SourcePartsSkippedDetail",
+    "SourcePartsSkippedWarning",
     "SSEActionsEvent",
     "SSEChatDoneEvent",
     "SSEErrorEvent",

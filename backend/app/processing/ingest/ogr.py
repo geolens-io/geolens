@@ -22,7 +22,7 @@ from app.core.runtime.staging import (
 )
 from app.processing.ingest.shapefile_source import (
     declares_dbf_encoding,
-    kmz_root_document,
+    kmz_parts,
     zip_dataset_root,
 )
 from app.platform.column_names import LOADED_ROW_KEY
@@ -73,6 +73,7 @@ from app.processing.ingest.gdal_drivers import (
     attachments_omitted_unread,
     local_input_driver_args,
     offered_layers,
+    only_layer_with_features,
 )
 from app.processing.ingest.geojson_crs import flag_unresolved_crs
 from app.core.async_io import run_in_thread_draining
@@ -712,7 +713,7 @@ def _resolve_source_path(file_path: str) -> str:
     if file_path.endswith(".zip"):
         folder = zip_dataset_root(file_path)
         return f"/vsizip/{file_path}" + (f"/{folder}" if folder else "")
-    if file_path.lower().endswith(".kmz") and (root := kmz_root_document(file_path)):
+    if file_path.lower().endswith(".kmz") and (root := kmz_parts(file_path).root):
         return f"/vsizip/{file_path}/{root}"
     return file_path
 
@@ -813,6 +814,9 @@ def _extract_common_layer_metadata(
     lets shapefile ingest reuse the DBF-collision detector without spawning
     a second ogrinfo subprocess.
 
+    With no ``layer_name`` the target is the layer an import would use
+    (``only_layer_with_features``), else the first.
+
     Raises KeyError if the JSON has no ``layers`` entry so callers can
     fall through to their fallback path.
     """
@@ -821,10 +825,24 @@ def _extract_common_layer_metadata(
         raise KeyError("no layers in ogrinfo JSON output")
     layers = offered_layers(data.get("driverShortName"), all_found)
 
+    # all_layers lists every layer in the report when it holds more than one;
+    # run_ogrinfo_preview asks for them all even when a layer is named.
+    all_layers = None
+    if len(layers) > 1:
+        all_layers = [
+            {
+                "name": lyr.get("name", ""),
+                "feature_count": lyr.get("featureCount"),
+                "field_count": len(lyr.get("fields", [])),
+            }
+            for lyr in layers
+        ]
+
     target_layer = layers[0]
-    if layer_name:
+    wanted = layer_name or only_layer_with_features(all_layers or [])
+    if wanted:
         for lyr in all_found:
-            if lyr.get("name") == layer_name:
+            if lyr.get("name") == wanted:
                 target_layer = lyr
                 break
 
@@ -847,19 +865,6 @@ def _extract_common_layer_metadata(
         }
         for f in target_layer.get("fields", [])
     ]
-
-    # all_layers lists every layer in the report when it holds more than one;
-    # run_ogrinfo_preview asks for them all even when a layer is named.
-    all_layers = None
-    if len(layers) > 1:
-        all_layers = [
-            {
-                "name": lyr.get("name", ""),
-                "feature_count": lyr.get("featureCount", 0),
-                "field_count": len(lyr.get("fields", [])),
-            }
-            for lyr in layers
-        ]
 
     return target_layer, {
         "srid": srid,

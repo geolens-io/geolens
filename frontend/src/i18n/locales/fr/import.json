@@ -123,6 +123,12 @@
       "features_many": "{{count}} d'entités ont perdu leurs valeurs Z ou M",
       "features_other": "{{count}} entités ont perdu leurs valeurs Z ou M"
     },
+    "sourcePartsSkipped": {
+      "title": "Des parties du fichier ont été omises",
+      "emptyLayers": "Couches sans entités : {{names}}",
+      "ignoredFiles": "Fichiers KML non lus : {{names}}",
+      "attributesAtRisk": "Le KMZ ne peut être lu que comme un tout. Il peut donc manquer des attributs de repères placés dans des dossiers et des repères du document principal. Comparez le jeu de données avec le fichier. S'il manque quelque chose, décompressez le KMZ et importez chaque fichier KML séparément."
+    },
     "archiveFailed": {
       "title": "Échec de l'archivage du fichier original",
       "description": "Le jeu de données a été importé avec succès, mais la copie du fichier source original vers le stockage durable a échoué. Le jeu de données reste interrogeable ; téléversez-le à nouveau si vous avez besoin de restaurer le fichier original."

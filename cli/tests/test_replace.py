@@ -877,6 +877,45 @@ class TestReplaceMultiLayerRefusal:
         assert "roads (120 features)" in result.output
         assert "buildings (55 features)" in result.output
 
+    @pytest.mark.parametrize("previewed", ["roads", "buildings"])
+    def test_the_one_layer_with_features_is_committed_once_previewed(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        previewed,
+    ) -> None:
+        """An older server previews the first layer, so its numbers would mislead."""
+        from geolens_cli._sdk_helpers import EXIT_USAGE
+        from geolens_cli.main import app
+
+        items = _multi_layer_items()
+        items[0].additional_properties["feature_count"] = 0
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        _patch_preview(monkeypatch, _ok_preview(layer_name=previewed, all_layers=items))
+        commits: list = []
+
+        def commit(**kw):
+            commits.append(kw["body"].layer_name)
+            return _ok_commit()
+
+        monkeypatch.setattr(
+            "geolens.api.datasets_reupload."
+            "reupload_commit_datasets_dataset_id_reupload_job_id_commit_post.sync_detailed",
+            commit,
+        )
+        result = runner.invoke(
+            app, ["replace", str(DATASET_ID), str(sample_geojson), "--yes"]
+        )
+
+        chosen = previewed == "buildings"
+        assert commits == (["buildings"] if chosen else []), result.output
+        assert (result.exit_code == EXIT_USAGE) is not chosen
+
     def test_layer_flag_commits_the_chosen_layer(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson
     ) -> None:

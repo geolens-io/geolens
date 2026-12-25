@@ -160,6 +160,27 @@ describe('IngestWarningsBanner', () => {
     expect(screen.queryByText(/lost/)).not.toBeInTheDocument();
   });
 
+  it('names the empty layers and unread files an import left out', () => {
+    render(
+      <IngestWarningsBanner
+        job={job([
+          {
+            kind: 'source_parts_skipped',
+            details: { empty_layers: ['Outer'], ignored_files: [], attributes_at_risk: false },
+          },
+          {
+            kind: 'source_parts_skipped',
+            details: { empty_layers: [], ignored_files: ['a.kml', 'b.kml'], attributes_at_risk: true },
+          },
+        ])}
+      />,
+    );
+
+    expect(screen.getByText('Layers without features: Outer')).toBeInTheDocument();
+    expect(screen.getByText('KML files that were not read: a.kml, b.kml')).toBeInTheDocument();
+    expect(screen.getAllByText(/may be missing/)).toHaveLength(1);
+  });
+
   it('still renders the pre-existing warning kinds', () => {
     render(
       <IngestWarningsBanner

@@ -120,6 +120,45 @@ function ZmDroppedBody({
   );
 }
 
+function SourcePartsSkippedBody({
+  warning,
+}: {
+  warning: Extract<IngestJobWarning, { kind: 'source_parts_skipped' }>;
+}) {
+  const { t } = useTranslation('import');
+  const {
+    empty_layers: emptyLayers,
+    ignored_files: ignoredFiles,
+    attributes_at_risk: attributesAtRisk,
+  } = warning.details;
+  return (
+    <div className="space-y-1">
+      <p className="font-medium">{t('warnings.sourcePartsSkipped.title')}</p>
+      {attributesAtRisk && (
+        <p className="text-xs text-muted-foreground">
+          {t('warnings.sourcePartsSkipped.attributesAtRisk')}
+        </p>
+      )}
+      <ul className="mt-1 list-disc ps-4 text-xs">
+        {emptyLayers.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.emptyLayers', {
+              names: emptyLayers.join(', '),
+            })}
+          </li>
+        )}
+        {ignoredFiles.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.ignoredFiles', {
+              names: ignoredFiles.join(', '),
+            })}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 export function IngestWarningsBanner({
   job,
   className,
@@ -140,6 +179,8 @@ export function IngestWarningsBanner({
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
+    (warning.kind === 'source_parts_skipped' &&
+      (warning.details.attributes_at_risk || warning.details.ignored_files.length > 0)) ||
     (warning.kind === 'mercator_clip' && warning.details.dropped_features > 0),
   ) || hasTemporalErrors;
 
@@ -199,6 +240,11 @@ export function IngestWarningsBanner({
               }
               if (warning.kind === 'zm_dropped') {
                 return <ZmDroppedBody key={`zm-${idx}`} warning={warning} />;
+              }
+              if (warning.kind === 'source_parts_skipped') {
+                return (
+                  <SourcePartsSkippedBody key={`parts-${idx}`} warning={warning} />
+                );
               }
               return null;
             })}

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from fastapi import HTTPException, status
 
 from app.platform.gdal_argv import reject_option_like_layer_name
+from app.processing.ingest.gdal_drivers import only_layer_with_features
 
 if TYPE_CHECKING:
     from app.platform.jobs.models import IngestJob
@@ -35,9 +36,10 @@ def known_layer_names(job: "IngestJob") -> set[str]:
 
 
 def _require_layer_name(job: "IngestJob") -> None:
-    """Refuse a commit that names no layer of a multi-layer source."""
+    """Refuse a commit that names no layer when the source leaves a choice."""
     # The list, not the set: two layers can share a name.
-    if len((job.user_metadata or {}).get("all_layers") or []) < 2:
+    layers = (job.user_metadata or {}).get("all_layers") or []
+    if len(layers) < 2 or only_layer_with_features(layers):
         return
     names = sorted(known_layer_names(job))
     raise HTTPException(
@@ -59,7 +61,8 @@ def validate_commit_layer_name(job: "IngestJob", layer_name: object) -> None:
 
     Rejects option-like names outright, and names absent from the preview's
     all_layers when that list exists. A commit makes one dataset, so a source
-    whose preview listed several layers needs a name. Sources with no
+    whose preview listed several layers needs a name, unless only one of them
+    has features. Sources with no
     all_layers get the dash guard only; the worker checks both again, for a
     commit whose job was never previewed.
     """

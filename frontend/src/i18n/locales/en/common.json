@@ -323,7 +323,7 @@
     "jobFailureDatasetDeleted": "The dataset was deleted before this job finished.",
     "jobFailureDispatchInterrupted": "Fan-out dispatch was interrupted before any layer was queued. Re-upload the file to import its layers.",
     "jobFailureDuplicateSource": "This source was already imported as another dataset. Refresh that dataset instead.",
-    "jobFailureLayerRequired": "The file holds {{layers}} layers and none was chosen, so nothing was imported. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
+    "jobFailureLayerRequired": "The file holds {{layers}} layers and none was chosen, so nothing was imported. Layers: {{names}}. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
     "jobFailureTextNotUtf8": "The text in this file isn't UTF-8, so nothing was imported. Save the file as UTF-8 and upload it again. In Excel, choose the file type CSV UTF-8. For a Shapefile, check that the .cpg file names the encoding its text uses.",
     "jobFailureMissingCrs": "Missing CRS: no coordinate system detected. Ensure the file includes CRS information (e.g., .prj file for Shapefiles).",
     "jobFailureMissingCrsDatabase": "Missing CRS: the table's geometries have no SRID (SRID 0), or it has no rows or only empty geometries. Import it again and choose its coordinate system.",

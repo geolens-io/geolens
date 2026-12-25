@@ -106,7 +106,7 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
   arcgis_layer_too_large:
     "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
   layer_required:
-    "The file holds {{layers}} layers and none was chosen, so nothing was imported. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
+    "The file holds {{layers}} layers and none was chosen, so nothing was imported. Layers: {{names}}. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
   raster_multiple_images:
     "The file holds {{images}} images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.",
   raster_too_large:

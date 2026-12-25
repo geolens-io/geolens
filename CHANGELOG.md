@@ -40,8 +40,8 @@ the database refuses, such as one through a read-only view, answers 400;
 renaming a dataset column also updates the saved maps that use it and answers
 409 while a map with a layer on the dataset is being saved; a record
 distribution with an unsupported type answers 422; `POST
-/api/ingest/commit/{job_id}` answers 422 for a file with several layers unless
-`layer_name` picks one; and the settings 422 no longer repeats the refused
+/api/ingest/commit/{job_id}` answers 422 for a file with features in several
+layers unless `layer_name` picks one; and the settings 422 no longer repeats the refused
 value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
@@ -195,12 +195,14 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
-- Importing a file with more than one layer now needs a choice of layer.
+- Importing a file with features in more than one layer now needs a choice of
+  layer. When only one layer has features, that one is imported and the job
+  warns about the empty ones. When the counts are unknown, a choice is needed.
   `POST /api/ingest/commit/{job_id}` without `layer_name` answers 422 with code
   `layer_required` and the layer names, and the job can still be committed.
   A job that reaches the worker without a choice, such as a publish manifest
-  source or a re-upload that names no layer, fails with the same code and
-  changes nothing. Attribute tables count as layers; the `layer_styles` table
+  source or a re-upload that names no layer, fails with the same code, names the
+  layers and changes nothing. That job offers no retry. Attribute tables count as layers; the `layer_styles` table
   that QGIS saves in a GeoPackage no longer does, and isn't offered for import.
   The web app already sends the layer you pick. To import every layer, use
   `POST /api/ingest/commit-fan-out/{job_id}`.
@@ -371,8 +373,9 @@ restart and what to do when an upgrade fails partway.
 ### Fixed
 
 - `geolens publish` no longer imports only the last layer of a file with
-  several and reports success. It lists the layers and exits 2, and the new
-  `--layer` option picks one.
+  several and reports success. When more than one has features it lists the
+  layers and exits 2, and the new `--layer` option picks one. `geolens replace`
+  needs `--layer` only in that case too.
 - `geolens publish --no-wait` says the import is queued and prints the command
   that follows it, `geolens status --job JOB_ID`, which is new. It used to say
   "Published" and link to a page that doesn't exist. While there is no dataset,

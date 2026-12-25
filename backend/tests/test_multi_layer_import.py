@@ -9,10 +9,13 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.platform.jobs.models import IngestJob
+from app.platform.jobs.router import get_retry_capability
 from app.processing.ingest import ogr
+from app.processing.ingest.gdal_drivers import only_layer_with_features
 from app.processing.ingest.tasks_vector import ingest_file
 from tests.test_geodatabase_attachments_omitted import (  # noqa: F401 -- fixture
     _geodatabase,
@@ -61,6 +64,30 @@ def _gpkg(tmp: Path, *, attributes: bool = False, single: bool = False) -> Path:
             capture_output=True,
         )
     return target
+
+
+def _gpkg_with_empty(tmp: Path, *order: str) -> Path:
+    """The layers in ``order``: ``places`` holds 3 points, any other none."""
+    target = tmp / f"empty-{uuid.uuid4().hex[:6]}.gpkg"
+    for position, name in enumerate(order):
+        source = _geojson(tmp / f"{name}.geojson", 3 if name == "places" else 0)
+        update = ["-update"] if position else []
+        subprocess.run(
+            ["ogr2ogr", "-f", "GPKG", *update, target, source, "-nln", name],
+            check=True,
+            capture_output=True,
+        )
+    return target
+
+
+async def _warnings(harness: _Harness, dataset_id: uuid.UUID) -> list[dict]:  # noqa: F811
+    jobs = await harness.session.scalars(
+        select(IngestJob)
+        .where(IngestJob.dataset_id == dataset_id)
+        .order_by(IngestJob.created_at.desc())
+        .execution_options(populate_existing=True)
+    )
+    return (jobs.first().user_metadata or {}).get("warnings") or []
 
 
 def _shapefile_zip(tmp: Path, *names: str) -> Path:
@@ -142,6 +169,10 @@ async def test_the_worker_refuses_layers_no_preview_listed(
 
     assert job.error_code == "layer_required"
     assert "2 layers" in job.error_message
+    assert "Layers: places, stops." in job.error_message
+    can_retry, reason = await get_retry_capability(job)
+    assert can_retry is False
+    assert "choose one" in reason
     assert job.dataset_id is None
 
 
@@ -364,3 +395,84 @@ async def test_a_manifest_source_without_a_layer(
         assert body["status"] == "failed"
         assert "2 layers" in body["error_message"]
         assert "In a publish manifest, set the source's layer." in body["error_message"]
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ([("a", 0), ("b", 3)], "b"),
+        ([("a", 3), ("b", 0), ("c", 0)], "a"),
+        ([("a", 3), ("b", 2)], None),
+        ([("a", 0), ("b", 0)], None),
+        ([("a", None), ("b", None)], None),
+        ([("a", 3), ("b", None)], None),
+        ([("a", 3), ("b", -1)], None),
+        ([("a", 0), ("a", 3)], None),
+        ([], None),
+    ],
+)
+def test_only_one_layer_with_features_needs_no_choice(counts, expected):
+    layers = [{"name": name, "feature_count": count} for name, count in counts]
+    assert only_layer_with_features(layers) == expected
+
+
+@pytest.mark.parametrize(
+    "order", [("empty", "places"), ("places", "empty")], ids=["first", "last"]
+)
+async def test_the_one_layer_with_features_is_previewed_and_imported(
+    harness: _Harness,  # noqa: F811
+    order: tuple[str, ...],
+):
+    path = _gpkg_with_empty(harness.tmp_path, *order)
+    replacement = path.with_name("again.gpkg")
+    shutil.copy(path, replacement)
+    job_id = await _pending_job(harness, path)
+    preview = await harness.client.post(
+        f"/ingest/preview/{job_id}", headers=harness.headers
+    )
+    assert (preview.json()["layer_name"], preview.json()["feature_count"]) == (
+        "places",
+        3,
+    )
+    assert {layer["name"] for layer in preview.json()["layers"]} == {*order}
+    with patch("app.processing.ingest.router.queue_ingest_job", new_callable=AsyncMock):
+        accepted = await harness.client.post(
+            f"/ingest/commit/{job_id}", json={"title": "One"}, headers=harness.headers
+        )
+    assert accepted.status_code == 202, accepted.text
+
+    left_out = {
+        "kind": "source_parts_skipped",
+        "details": {
+            "empty_layers": ["empty"],
+            "ignored_files": [],
+            "attributes_at_risk": False,
+        },
+    }
+    dataset = await harness.first_import(path)
+    assert dataset.feature_count == 3
+    assert left_out in await _warnings(harness, dataset.id)
+    await harness.replace(dataset, replacement)
+    assert (await harness.reload(dataset.id)).feature_count == 3
+
+
+async def test_a_requested_layer_gives_no_warning_about_the_empty_one(
+    harness: _Harness,  # noqa: F811
+):
+    path = _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    dataset = await harness.first_import(path, layer_name="places")
+    assert await _warnings(harness, dataset.id) == []
+
+
+async def test_unknown_counts_are_refused(
+    harness: _Harness,  # noqa: F811
+    failing,  # noqa: F811
+):
+    """The text report names the layers without their counts."""
+    failing("-json")
+
+    job = await harness.failed_import(
+        _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    )
+
+    assert job.error_code == "layer_required"

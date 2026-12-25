@@ -135,6 +135,22 @@ def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
     return kept or layers
 
 
+def only_layer_with_features(layers: list) -> str | None:
+    """The layer to use when none was chosen: the one listed layer with features.
+
+    None when several have features or none has, when any count is unknown, and
+    when the name isn't unique, since GDAL would then open the first of them.
+    """
+    names = [entry.get("name") for entry in layers if isinstance(entry, dict)]
+    counts = [entry.get("feature_count") for entry in layers if isinstance(entry, dict)]
+    if len(counts) < len(layers) or not all(
+        isinstance(count, int) and count >= 0 for count in counts
+    ):
+        return None
+    filled = [name for name, count in zip(names, counts, strict=True) if count]
+    return filled[0] if len(filled) == 1 and names.count(filled[0]) == 1 else None
+
+
 def _is_qgis_style_table(layer: dict) -> bool:
     """Whether a layer is the table QGIS saves styles in, not a user's own of that name."""
     fields = {field.get("name") for field in layer.get("fields", [])}

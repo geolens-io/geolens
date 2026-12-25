@@ -3503,7 +3503,7 @@ export type CommitRequest = {
     /**
      * Layer Name
      *
-     * Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
+     * Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
      */
     layer_name?: string | null;
     /**
@@ -7690,7 +7690,7 @@ export type JobStatusBatchEntry = {
     /**
      * Warnings
      */
-    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
+    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | SourcePartsSkippedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
     /**
      * Can Retry
      */
@@ -7778,7 +7778,7 @@ export type JobStatusResponse = {
     /**
      * Warnings
      */
-    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
+    warnings?: Array<ReservedRenameWarning | DbfTruncationCollisionWarning | MercatorClipWarning | ZmDroppedWarning | SourcePartsSkippedWarning | ManifestCollectionRefusedWarning | ManifestAttributeUnmatchedWarning | ManifestPublicFallbackWarning | ManifestGroupsLeftOffWarning | ManifestWideningKeptWarning>;
     /**
      * Progress
      */
@@ -14184,6 +14184,44 @@ export type SourceHealthResponse = {
      * When GeoLens last contacted this origin, success or failure.
      */
     last_checked_at?: string | null;
+};
+
+/**
+ * SourcePartsSkippedDetail
+ *
+ * What an import left out of its file without being asked to.
+ *
+ * ``empty_layers`` are the layers without features beside the one imported.
+ * ``ignored_files`` are KML files in a KMZ that were not read. Both lists
+ * hold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for
+ * a KMZ whose links or file names make GDAL read it as a whole, which can
+ * lose attributes of placemarks in folders, and placemarks of the main
+ * document itself.
+ */
+export type SourcePartsSkippedDetail = {
+    /**
+     * Empty Layers
+     */
+    empty_layers: Array<string>;
+    /**
+     * Ignored Files
+     */
+    ignored_files: Array<string>;
+    /**
+     * Attributes At Risk
+     */
+    attributes_at_risk: boolean;
+};
+
+/**
+ * SourcePartsSkippedWarning
+ */
+export type SourcePartsSkippedWarning = {
+    /**
+     * Kind
+     */
+    kind: 'source_parts_skipped';
+    details: SourcePartsSkippedDetail;
 };
 
 /**

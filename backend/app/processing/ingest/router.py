@@ -960,8 +960,9 @@ async def commit_import(
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
     its cap gets a 422 and the job stays pending. So does a commit without
-    layer_name when the preview listed several layers (code layer_required);
-    commit-fan-out imports each layer as its own dataset.
+    layer_name when the preview listed several layers (code layer_required),
+    unless exactly one of them has features; commit-fan-out imports each layer
+    as its own dataset.
     """
     job = await get_job_or_404(db, job_id, user)
 

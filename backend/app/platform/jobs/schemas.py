@@ -90,6 +90,31 @@ class ZmDroppedWarning(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SourcePartsSkippedDetail(BaseModel):
+    """What an import left out of its file without being asked to.
+
+    ``empty_layers`` are the layers without features beside the one imported.
+    ``ignored_files`` are KML files in a KMZ that were not read. Both lists
+    hold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for
+    a KMZ whose links or file names make GDAL read it as a whole, which can
+    lose attributes of placemarks in folders, and placemarks of the main
+    document itself.
+    """
+
+    empty_layers: list[str]
+    ignored_files: list[str]
+    attributes_at_risk: bool
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class SourcePartsSkippedWarning(BaseModel):
+    kind: Literal["source_parts_skipped"]
+    details: SourcePartsSkippedDetail
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class ManifestCollectionRefusedDetail(BaseModel):
     """The collection a manifest asked for that the dataset was not added to."""
 
@@ -199,6 +224,7 @@ IngestJobWarning = Annotated[
     | DbfTruncationCollisionWarning
     | MercatorClipWarning
     | ZmDroppedWarning
+    | SourcePartsSkippedWarning
     | ManifestCollectionRefusedWarning
     | ManifestAttributeUnmatchedWarning
     | ManifestPublicFallbackWarning

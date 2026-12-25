@@ -1636,7 +1636,7 @@ def publish(
         Optional[str],
         typer.Option(
             "--layer",
-            help="Layer to publish. Required when the file has more than one layer.",
+            help="Layer to publish. Required when more than one layer has features.",
         ),
     ] = None,
     wait: Annotated[
@@ -1653,8 +1653,8 @@ def publish(
     address and who can see it. With --no-wait it returns once the import is
     queued and prints the geolens status command that follows it.
 
-    A file with more than one layer needs --layer: without it nothing is
-    published and the command lists the layers and exits 2.
+    A file with features in more than one layer needs --layer: without it
+    nothing is published and the command lists the layers and exits 2.
 
     An import that fails, is cancelled or doesn't finish in time exits non-zero
     and prints why instead of "Published:". --json carries the job's status. An
@@ -1722,6 +1722,10 @@ def publish(
         if refusal is not None:
             state.output.error(refusal)
             raise typer.Exit(EXIT_USAGE)
+        # Named here too, since a server before 1.38 loads the last layer.
+        layer = layer or _publish.only_layer_with_features(
+            _publish.previewed_layers(preview)
+        )
 
         # Stage 3: commit (not idempotent).
         progress.add_task("Committing...", total=None)
@@ -2261,8 +2265,8 @@ def replace(
         typer.Option(
             "--layer",
             help=(
-                "Layer to commit. Required when the file has more than one "
-                "layer; the CLI refuses to commit an unnamed default."
+                "Layer to commit. Required when more than one layer of the "
+                "file has features."
             ),
         ),
     ] = None,
@@ -2291,9 +2295,7 @@ def replace(
 
     A dataset whose data comes from a server-stored source binding rather
     than a file cannot be replaced this way; use ``geolens refresh``
-    instead. A file with more than one layer requires ``--layer``; the CLI
-    refuses to commit an unnamed default rather than silently picking the
-    first one.
+    instead. A file with features in more than one layer requires ``--layer``.
     """
     from uuid import UUID
 
@@ -2384,8 +2386,11 @@ def replace(
 
             layers = _replace.layer_summaries(preview)
             if layers and layer is None:
-                state.output.error(_publish.multi_layer_refusal_message(layers))
-                raise typer.Exit(EXIT_USAGE)
+                layer = _publish.only_layer_with_features(layers)
+                # A server before 1.38 previews the first layer instead.
+                if layer is None or preview.layer_name != layer:
+                    state.output.error(_publish.multi_layer_refusal_message(layers))
+                    raise typer.Exit(EXIT_USAGE)
 
             summary = _replace.preview_summary(preview)
             state.output.info(

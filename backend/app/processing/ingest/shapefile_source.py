@@ -1,9 +1,11 @@
 """Facts about a zipped or Shapefile source that GDAL needs the caller to supply."""
 
 import os
+import xml.parsers.expat
 import zipfile
 import zlib
 from pathlib import PurePosixPath
+from typing import NamedTuple
 
 
 def zip_dataset_root(file_path: str) -> str | None:
@@ -35,30 +37,112 @@ def zip_dataset_root(file_path: str) -> str | None:
     return top
 
 
-def kmz_root_document(file_path: str) -> str | None:
-    """The KML member GDAL has to be pointed at in a KMZ, else None.
+class KmzParts(NamedTuple):
+    """How a KMZ is read, and what that leaves out."""
+
+    # The member GDAL has to be pointed at; None leaves the KMZ itself to GDAL.
+    root: str | None = None
+    unread: tuple[str, ...] = ()
+    attributes_at_risk: bool = False
+
+
+def kmz_parts(file_path: str) -> KmzParts:
+    """Which KML member GDAL has to be pointed at in a KMZ, and what it misses.
 
     GDAL drops the ExtendedData of every placemark in a Folder when it opens the
-    KMZ itself, and keeps it when it opens the member. A root document that links
+    KMZ itself, and keeps it when it opens the member. A main document that links
     to other members, as GDAL and GeoLens write one, only reads through the KMZ.
+    There GDAL starts at the first KML member and skips its own placemarks.
     """
     try:
         with zipfile.ZipFile(file_path) as archive:
-            documents = {}
-            for info in archive.infolist():
-                name = info.filename.replace("\\", "/").removeprefix("./")
-                parts = name.split("/")
-                if name.lower().endswith(".kml") and not {"__MACOSX", ".."} & {*parts}:
-                    documents[name] = info
-            root = next((n for n in documents if n.lower() == "doc.kml"), None)
-            root = root or next(iter(documents), None)
-            if len(documents) > 1 and _mentions(
-                archive, documents[root], b"NetworkLink"
+            documents = {
+                info.filename: info
+                for info in archive.infolist()
+                if info.filename.lower().endswith(".kml")
+                and "__MACOSX" not in info.filename
+            }
+            if not documents:
+                return KmzParts()
+            first = next(iter(documents))
+            root = next((n for n in documents if _is_doc_kml(n)), first)
+            path = root.replace("\\", "/").removeprefix("./")
+            if not _linked_members(archive, documents, root) and not (
+                path.startswith("/") or ".." in path.split("/")
             ):
-                return None
+                return KmzParts(path, tuple(n for n in documents if n != root))
+            linked = _linked_members(archive, documents, first)
+            return KmzParts(
+                unread=tuple(n for n in documents if n not in {first, *linked}),
+                attributes_at_risk=_mentions(
+                    archive, documents[first], b"<Placemark" if linked else b"<Folder"
+                )
+                or any(
+                    _mentions(archive, documents[name], tag)
+                    for name in linked
+                    for tag in (b"<Folder", b"<NetworkLink")
+                ),
+            )
     except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error):
-        return None
-    return root
+        return KmzParts()
+
+
+def _is_doc_kml(name: str) -> bool:
+    return name.replace("\\", "/").removeprefix("./").lstrip("/").lower() == "doc.kml"
+
+
+class _EntityDeclared(Exception):
+    pass
+
+
+def _linked_members(
+    archive: zipfile.ZipFile, documents: dict[str, zipfile.ZipInfo], name: str
+) -> set[str]:
+    """The other members that GDAL follows the document's links to.
+
+    GDAL follows a NetworkLink that sits directly in the outermost Document or
+    Folder, and only when its href spells the member's name exactly.
+    """
+    if len(documents) < 2 or not _mentions(archive, documents[name], b"<NetworkLink"):
+        return set()
+    open_tags: list[str] = []
+    href: list[str] = []
+    linked: set[str] = set()
+
+    def start(tag: str, _attributes: dict) -> None:
+        open_tags.append(tag)
+        href.clear()
+
+    def text(data: str) -> None:
+        if open_tags[-1] == "href" and len(href) < 100:
+            href.append(data)
+
+    def end(tag: str) -> None:
+        open_tags.pop()
+        if (
+            tag == "href"
+            and open_tags[-2:-1] == ["NetworkLink"]
+            and sum(t in ("Document", "Folder") for t in open_tags) == 1
+        ):
+            linked.add("".join(href).split("#", 1)[0])
+
+    def refuse_entity(*_args: object) -> None:
+        # Raw expat expands internal entities without a limit.
+        raise _EntityDeclared
+
+    parser = xml.parsers.expat.ParserCreate()
+    parser.StartElementHandler = start
+    parser.CharacterDataHandler = text
+    parser.EndElementHandler = end
+    parser.EntityDeclHandler = refuse_entity
+    try:
+        with archive.open(documents[name]) as member:
+            while chunk := member.read(1_048_576):
+                parser.Parse(chunk, False)
+    except (xml.parsers.expat.ExpatError, _EntityDeclared):
+        # GDAL refuses such a document as well, or stops where this did.
+        pass
+    return (linked & documents.keys()) - {name}
 
 
 def _mentions(archive: zipfile.ZipFile, info: zipfile.ZipInfo, word: bytes) -> bool:

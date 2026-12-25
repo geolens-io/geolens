@@ -6,6 +6,7 @@ time. Matching Pydantic models live in ``app.jobs.schemas``, validated by
 the router before ``JobStatusResponse`` goes out.
 """
 
+from collections.abc import Sequence
 from typing import Literal, NotRequired, TypedDict
 
 
@@ -67,11 +68,23 @@ class ZmDroppedWarning(TypedDict):
     details: ZmDroppedDetail
 
 
+class SourcePartsSkippedDetail(TypedDict):
+    empty_layers: list[str]
+    ignored_files: list[str]
+    attributes_at_risk: bool
+
+
+class SourcePartsSkippedWarning(TypedDict):
+    kind: Literal["source_parts_skipped"]
+    details: SourcePartsSkippedDetail
+
+
 IngestJobWarning = (
     ReservedRenameWarning
     | DbfTruncationCollisionWarning
     | MercatorClipWarning
     | ZmDroppedWarning
+    | SourcePartsSkippedWarning
 )
 
 
@@ -140,4 +153,28 @@ def make_zm_dropped_warning(features: int) -> ZmDroppedWarning | None:
         return None
     return ZmDroppedWarning(
         kind="zm_dropped", details=ZmDroppedDetail(features=features)
+    )
+
+
+def first_names(names: Sequence[str], limit: int = 20) -> list[str]:
+    """The first ``limit`` names, with an ellipsis for the rest."""
+    return [*names[:limit], "\u2026"] if len(names) > limit else [*names]
+
+
+def make_source_parts_skipped_warning(
+    *,
+    empty_layers: Sequence[str] = (),
+    ignored_files: Sequence[str] = (),
+    attributes_at_risk: bool = False,
+) -> SourcePartsSkippedWarning | None:
+    """Build a ``source_parts_skipped`` warning, or None when nothing was left out."""
+    if not (empty_layers or ignored_files or attributes_at_risk):
+        return None
+    return SourcePartsSkippedWarning(
+        kind="source_parts_skipped",
+        details=SourcePartsSkippedDetail(
+            empty_layers=first_names(empty_layers),
+            ignored_files=first_names(ignored_files),
+            attributes_at_risk=attributes_at_risk,
+        ),
     )

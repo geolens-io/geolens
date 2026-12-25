@@ -3775,8 +3775,9 @@ export interface paths {
          *     size and a point cloud's size are checked against the storage quota again
          *     here. The dataset-count cap is checked here, not at upload: an account at
          *     its cap gets a 422 and the job stays pending. So does a commit without
-         *     layer_name when the preview listed several layers (code layer_required);
-         *     commit-fan-out imports each layer as its own dataset.
+         *     layer_name when the preview listed several layers (code layer_required),
+         *     unless exactly one of them has features; commit-fan-out imports each layer
+         *     as its own dataset.
          */
         post: operations["commit_import_ingest_commit__job_id__post"];
         delete?: never;
@@ -9591,7 +9592,7 @@ export interface components {
             nodata_override?: number | string | null;
             /**
              * Layer Name
-             * @description Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
+             * @description Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
              */
             layer_name?: string | null;
             /**
@@ -12841,7 +12842,7 @@ export interface components {
             /** Error Code */
             error_code?: string | null;
             /** Warnings */
-            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
+            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["SourcePartsSkippedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
             /**
              * Can Retry
              * @default false
@@ -12900,7 +12901,7 @@ export interface components {
             /** Warning Message */
             warning_message?: string | null;
             /** Warnings */
-            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
+            warnings?: (components["schemas"]["ReservedRenameWarning"] | components["schemas"]["DbfTruncationCollisionWarning"] | components["schemas"]["MercatorClipWarning"] | components["schemas"]["ZmDroppedWarning"] | components["schemas"]["SourcePartsSkippedWarning"] | components["schemas"]["ManifestCollectionRefusedWarning"] | components["schemas"]["ManifestAttributeUnmatchedWarning"] | components["schemas"]["ManifestPublicFallbackWarning"] | components["schemas"]["ManifestGroupsLeftOffWarning"] | components["schemas"]["ManifestWideningKeptWarning"])[];
             /** Progress */
             progress?: number | null;
             /** Current Step */
@@ -17700,6 +17701,34 @@ export interface components {
              * @description When GeoLens last contacted this origin, success or failure.
              */
             last_checked_at?: string | null;
+        };
+        /**
+         * SourcePartsSkippedDetail
+         * @description What an import left out of its file without being asked to.
+         *
+         *     ``empty_layers`` are the layers without features beside the one imported.
+         *     ``ignored_files`` are KML files in a KMZ that were not read. Both lists
+         *     hold at most 20 names, then an ellipsis. ``attributes_at_risk`` is true for
+         *     a KMZ whose links or file names make GDAL read it as a whole, which can
+         *     lose attributes of placemarks in folders, and placemarks of the main
+         *     document itself.
+         */
+        SourcePartsSkippedDetail: {
+            /** Empty Layers */
+            empty_layers: string[];
+            /** Ignored Files */
+            ignored_files: string[];
+            /** Attributes At Risk */
+            attributes_at_risk: boolean;
+        };
+        /** SourcePartsSkippedWarning */
+        SourcePartsSkippedWarning: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "source_parts_skipped";
+            details: components["schemas"]["SourcePartsSkippedDetail"];
         };
         /** SsoExchangeRequest */
         SsoExchangeRequest: {
