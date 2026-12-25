@@ -235,6 +235,7 @@
     "filter": "Filter...",
     "filterColumn": "Filter {{column}}",
     "editSaved": "Cell updated",
+    "cannotShow": "Can't be shown",
     "editFailed": "Failed to update cell",
     "editInvalidValue": "Not a valid {{type}} value",
     "noResults": "No matching rows found.",

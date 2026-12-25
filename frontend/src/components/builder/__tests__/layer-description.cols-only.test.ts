@@ -126,8 +126,8 @@ describe('columns the rows endpoint cannot return', () => {
     return tileColumns.get(layers[0].sourceId);
   };
 
-  it('stay in the tile because a popup cannot fetch them', () => {
-    expect(colsFor(['Zone', 'zone2'])).toEqual(['Zone']);
+  it('leave out a mixed-case or unusual name, which a popup can fetch', () => {
+    expect(colsFor(['Zone', 'zone2', 'Straßen Name'])).toEqual([]);
   });
 
   it('include an enum column, which the rows endpoint leaves out', () => {
@@ -146,7 +146,7 @@ describe('the object operand of get', () => {
 });
 
 describe('a projection too long for the request line', () => {
-  const wide = Array.from({ length: 800 }, (_, index) => ({ name: `Mixed_Case_Column_${String(index).padStart(4, '0')}_x`, type: 'text' }));
+  const wide = Array.from({ length: 800 }, (_, index) => ({ name: `Mixed_Case_Column_${String(index).padStart(4, '0')}_x`, type: 'USER-DEFINED' }));
   const urlFor = (layer: typeof SAVED_LAYERS.polygon, columns: typeof wide) => {
     const { sources, layers } = describeLayers(
       [toSyncInput({ ...layer, dataset_column_info: columns })],
@@ -208,7 +208,7 @@ describe('a projection too long for the request line', () => {
 });
 
 describe('the column list as the request line fills', () => {
-  const wide = Array.from({ length: 800 }, (_, index) => ({ name: `Mixed_Case_Column_${String(index).padStart(4, '0')}_x`, type: 'text' }));
+  const wide = Array.from({ length: 800 }, (_, index) => ({ name: `Mixed_Case_Column_${String(index).padStart(4, '0')}_x`, type: 'USER-DEFINED' }));
   const describeWith = (layer: Record<string, unknown>) => {
     const { sources, layers } = describeLayers([toSyncInput(layer as never)], { ...RENDER_CONTEXTS.builder, colsOnly: true });
     return (sources.get(layers[0].sourceId) as { tiles: string[] }).tiles[0];

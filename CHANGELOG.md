@@ -358,6 +358,14 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- A column whose name has a space, an accent, a capital letter or a symbol, such
+  as "Straßen Name" or "pop.density", no longer shows empty cells in the dataset's
+  Data tab, the map builder's attribute table and the viewer's map data panel. It
+  also sorts, filters and saves edits like any other column. The feature write
+  API stores values in such columns, where it answered 422; `?column=value`
+  filters on features, which skipped them, now apply; and distinct values, column
+  statistics, related records and dashboard widgets accept them. A column the
+  table can't show, such as an enum, says so in its cells.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the

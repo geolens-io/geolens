@@ -233,6 +233,7 @@
     "showing_other": "{{start}}-{{end}} von ~{{total}} Zeilen",
     "previous": "Zurück",
     "editSaved": "Zelle aktualisiert",
+    "cannotShow": "Nicht darstellbar",
     "editFailed": "Zelle konnte nicht aktualisiert werden",
     "editInvalidValue": "Kein gültiger {{type}}-Wert",
     "filter": "Filtern...",

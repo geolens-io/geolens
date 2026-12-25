@@ -233,6 +233,7 @@
     "showing_other": "Affichage {{start}}-{{end}} sur ~{{total}} lignes",
     "previous": "Précédent",
     "editSaved": "Cellule mise à jour",
+    "cannotShow": "Affichage impossible",
     "editFailed": "Échec de la mise à jour de la cellule",
     "editInvalidValue": "Valeur {{type}} non valide",
     "filter": "Filtrer...",

@@ -7,6 +7,7 @@ import type {
   VectorSourceSpecification,
 } from 'maplibre-gl';
 import type { TileToken, UnsignedRasterTileTemplate } from '@/api/tiles';
+import { isListableColumn } from '@/lib/column-utils';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
 import { isFolderGroupLayer, isTableLayer } from '@/lib/layer-capabilities';
 import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
@@ -81,8 +82,7 @@ export interface Description {
   tileColumns: ReadonlyMap<string, readonly string[]>;
 }
 
-// The rows endpoint returns only lowercase names and no enum columns, so a popup cannot fetch the others.
-const ROWS_READABLE_NAME = /^[a-z0-9_]+$/;
+// Mirrors _COLUMN_NAME_RE in backend/app/processing/tiles/service.py: a tile carries no other column.
 const TILE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** A DEM in terrain mode shapes the terrain mesh and draws no layer of its own. */
@@ -521,10 +521,9 @@ export function describeLayers(layers: readonly SyncLayerInput[], ctx: RenderCon
     requirements.set(entry.sourceId, source);
     source.lineMetrics ||= needsLineMetrics(layer);
     for (const column of getDataDrivenColumnsForLayer(layer)) source.columns.add(column);
-    // Columns a popup cannot fetch stay in the tile.
+    // Columns a popup cannot fetch from the rows endpoint, such as enums, stay in the tile.
     for (const column of layer.dataset_column_info ?? []) {
-      const fetchable = ROWS_READABLE_NAME.test(column.name) && column.type !== 'USER-DEFINED';
-      if (TILE_COLUMN_NAME.test(column.name) && !fetchable) source.heldColumns.add(column.name);
+      if (TILE_COLUMN_NAME.test(column.name) && !isListableColumn(column.name, column.type)) source.heldColumns.add(column.name);
     }
     const sourceType = ctx.boundedGeoJson.has(layer.id) && drawsBoundedGeoJson(layer, entry) ? 'geojson' : 'vector';
     // An adapter can throw on a saved style it cannot read. That layer draws

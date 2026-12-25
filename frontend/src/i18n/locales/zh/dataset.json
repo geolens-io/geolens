@@ -235,6 +235,7 @@
     "filter": "筛选...",
     "filterColumn": "筛选 {{column}}",
     "editSaved": "单元格已更新",
+    "cannotShow": "无法显示",
     "editFailed": "更新单元格失败",
     "editInvalidValue": "不是有效的 {{type}} 值",
     "noResults": "未找到匹配的行。",

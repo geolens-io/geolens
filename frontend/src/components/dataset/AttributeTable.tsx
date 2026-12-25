@@ -780,7 +780,9 @@ export function AttributeTable({
     // An API without the field offers no sorting rather than a failing one.
     const sortable = new Set(data?.sortable_columns ?? []);
     return dataColumns.map((col) => ({
-      accessorKey: col.name,
+      // Not accessorKey: that reads "a.b" as a path and renames the column "a_b".
+      id: col.name,
+      accessorFn: (row) => row[col.name],
       header: () => (
         <>
           {titleByName.get(col.name) ?? col.name}
@@ -808,6 +810,11 @@ export function AttributeTable({
         } = cellRenderRef.current;
         const rowData = info.row.original;
         const gid = rowData.gid as number;
+        // The API lists a column it can't send, such as an enum, but leaves it
+        // out of the rows; an empty cell would read as no value.
+        if (!Object.hasOwn(rowData, col.name)) {
+          return <span className="text-muted-foreground italic">{t('attributes.cannotShow')}</span>;
+        }
         const editable = cellsEditable && page.has(gid) && !NON_EDITABLE_COLUMNS.has(col.name);
 
         if (editable && currentEdit && currentEdit.rowGid === gid && currentEdit.column === col.name) {
