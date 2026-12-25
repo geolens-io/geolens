@@ -62,6 +62,8 @@ class RefreshPollResult:
     error_message: str | None = None
     verification: dict[str, Any] | None = None
     run_id: str | None = None
+    # The dataset a finished job made or changed.
+    dataset_id: str | None = None
     exit_code: int | None = None
     stopped_because: str | None = None
     error_printed: bool = False
@@ -429,7 +431,10 @@ def wait_for_refresh(
                 return _unreadable_poll(exc)
             status = str(getattr(job, "status", "unknown"))
             if status == "complete":
-                return RefreshPollResult(status=status)
+                dataset_id = _value(getattr(job, "dataset_id", None))
+                return RefreshPollResult(
+                    status=status, dataset_id=str(dataset_id) if dataset_id else None
+                )
             if status in {"failed", "cancelled"}:
                 error = getattr(job, "error_message", None)
                 return RefreshPollResult(

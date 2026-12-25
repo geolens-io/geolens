@@ -381,6 +381,8 @@ restart and what to do when an upgrade fails partway.
 - When an import fails, `geolens publish` and `geolens analysis materialize` show
   the job's own reason. After a publish the command says who can see the dataset,
   in `visibility` in the JSON output.
+- `geolens apply --wait` fills in the dataset ID of each first import, and no
+  longer calls a finished one queued.
 - When `geolens` can't connect through a proxy, the error names the proxy's host
   and port, without its user name or password.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated
