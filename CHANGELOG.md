@@ -788,6 +788,8 @@ restart and what to do when an upgrade fails partway.
   graduated layer's ramp.
 - Switching a heatmap back to Point after reloading the map restores the
   layer's circle style instead of the default circles.
+- A name typed for a layer in the legend survives a reload on heatmaps and on
+  layers with no other styling.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export as Yellow-Orange-Red
   and five others with different stops, and the export now leaves masked pixels

@@ -256,6 +256,19 @@ export function normalizeStyleConfig(
   paint: Record<string, unknown> | null | undefined,
   geometryType: string | null,
 ): StyleConfig | null {
+  const normalized = normalizeByShape(raw, paint, geometryType);
+  // A legend rename applies to every shape, including a config that holds
+  // nothing else, so no branch below can drop it.
+  return typeof raw?.legendLabel === 'string'
+    ? { ...normalized, legendLabel: raw.legendLabel }
+    : normalized;
+}
+
+function normalizeByShape(
+  raw: Record<string, unknown> | null | undefined,
+  paint: Record<string, unknown> | null | undefined,
+  geometryType: string | null,
+): StyleConfig | null {
   const builder = normalizeBuilderStyleConfig(raw, paint);
   const renderMode = normalizeRenderMode(raw);
   if (!raw) return builder ? ({ builder } as StyleConfig) : null;

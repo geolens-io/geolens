@@ -93,6 +93,22 @@ describe('normalizeLayerStyleState', () => {
     expect(normalized.style_config?.savedCirclePaint).toEqual(savedCirclePaint);
   });
 
+  it.each([
+    ['a heatmap', { render_mode: 'heatmap' }],
+    ['a layer with no other styling', {}],
+    ['a field-name legacy config', { type: 'choropleth', column_name: 'pop' }],
+    ['a render mode', { render_mode: 'cluster' }],
+    ['builder settings', { builder: { outlineWidth: 2 } }],
+  ])('keeps the legend name of %s across saves and loads', (_shape, styling) => {
+    const load = (config: unknown) =>
+      normalizeLayerStyleState(config as Record<string, unknown>, {}, 'Point').style_config;
+
+    const loaded = load({ ...styling, legendLabel: 'Big towns' });
+
+    expect(loaded?.legendLabel).toBe('Big towns');
+    expect(load(loaded)?.legendLabel).toBe('Big towns');
+  });
+
   it('preserves render-mode-only style configs for DEM/raster adapters', () => {
     const normalized = normalizeLayerStyleState(
       { render_mode: 'hillshade' },
