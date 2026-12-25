@@ -74,9 +74,10 @@ and tenant, [local backups](RUNBOOK.md#what-each-backup-cycle-captures) skip
 files with generated names such as `workspace.json` unless the dump lists them
 as part of a ready export.
 
-If you registered foreign tables, or views that call functions with restricted
-access, [give `geolens_reader` access to them](#exports-read-as-geolens_reader)
-before upgrading.
+If you registered foreign tables, views that call functions with restricted
+access, or views whose rows depend on `current_user`,
+[prepare them for `geolens_reader`](#exports-read-as-geolens_reader) before
+upgrading.
 
 Before upgrading to 1.38, pause new credentialed service imports, re-uploads
 and manual refreshes. Let those jobs finish before starting the upgrade.
@@ -1011,20 +1012,26 @@ other exception.
 On a single-tenant server, releases after 1.38.0 read the table behind a dataset
 export as `geolens_reader` instead of the application's database login. Every
 install has this role, and GeoLens grants it each table it creates or registers.
-Exports of the two kinds of registered dataset below fail until you give the
-role what the login already has. Do it before you upgrade, and no export fails.
+Three kinds of registered dataset can need a step from you, best done before you
+upgrade. Foreign tables and views that call restricted functions fail to export
+until the role has the access described below. Views whose rows depend on
+`current_user` still export, with no error or warning, but the file can hold
+fewer rows, other rows or none.
 
 Run the SQL in the GeoLens database as a superuser. On a managed database, use
-the owner of the object instead: the foreign server for a user mapping, or the
-database, schema, table or function for a grant. Map tiles and AI queries read as
-`geolens_reader` too, so map it to a remote account that can only read, and grant
-it only functions that are safe for them to run.
+the owner of the object instead: the foreign server for a user mapping, the view
+or table for a change to it, or the database, schema, table or function for a
+grant. Map tiles and AI queries read as `geolens_reader` too, so map it to a
+remote account that can only read, and grant it only functions that are safe for
+them to run.
 
 **Foreign tables.** A registered foreign table, a table with a foreign partition
 or inheritance child, or a `security_invoker` view over either needs a user
-mapping for `geolens_reader` on the foreign table's server. Any other view uses
-its owner's mapping and needs nothing. This lists the foreign tables whose server
-has no mapping that covers the role:
+mapping on the foreign table's server that `geolens_reader` can use: its own, or
+else the one for `PUBLIC`. With `postgres_fdw`, that mapping needs a password.
+Any other view uses its owner's mapping and needs nothing. This lists the foreign
+tables whose server has no mapping for the role and no `PUBLIC` mapping with a
+password:
 
 ```sql
 SELECT f.ftrelid::regclass AS foreign_table, s.srvname AS server
@@ -1032,9 +1039,19 @@ FROM pg_foreign_table AS f
 JOIN pg_foreign_server AS s ON s.oid = f.ftserver
 WHERE NOT EXISTS (
     SELECT FROM pg_user_mappings AS m
-    WHERE m.srvid = s.oid AND m.umuser IN (0, 'geolens_reader'::regrole)
+    WHERE m.srvid = s.oid AND (
+        m.umuser = 'geolens_reader'::regrole
+        OR (m.umuser = 0 AND EXISTS (
+            SELECT FROM unnest(m.umoptions) AS o WHERE o LIKE 'password=%'
+        ))
+    )
 );
 ```
+
+A listed server that uses another wrapper may work as it is. The query doesn't
+check the role's own mapping for a password, because only a superuser can see it.
+If that mapping has none on a `postgres_fdw` server, drop it and create it again
+as below.
 
 Before you create a mapping, check that the role carries GeoLens's mark, which
 installs older than 1.11 can lack:
@@ -1091,6 +1108,28 @@ GRANT EXECUTE ON FUNCTION <schema>.<function>(<argument types>) TO geolens_reade
 A function that isn't `SECURITY DEFINER` and reads tables outside `data` also
 needs `SELECT` on them, and `USAGE` on their schema, for the role.
 
+**Views whose rows depend on `current_user`.** An export reads the view as
+`geolens_reader`, so a condition on `current_user` sees that name instead of the
+login's. `current_role` and `user` are the same value. The export succeeds and
+logs no warning, but the file can hold fewer rows, other rows or none. Change the
+view's condition, or the table it looks the role up in, so that it admits
+`geolens_reader`. Map tiles and AI queries read as this role too, so they then
+get the same rows. This lists the views to check, in every schema, because a
+view in `data` can read one elsewhere:
+
+```sql
+SELECT c.oid::regclass AS view_name
+FROM pg_class AS c
+WHERE c.relkind = 'v'
+  AND c.relnamespace NOT IN (
+      'pg_catalog'::regnamespace, 'information_schema'::regnamespace
+  )
+  AND pg_get_viewdef(c.oid) ~ '\m(CURRENT_USER|CURRENT_ROLE|USER)\M';
+```
+
+It misses a role check inside a function that a view calls, such as
+`pg_has_role` without a user name.
+
 **After a restore.** Repeat the grants to `geolens_reader`: the scheduled and
 pre-upgrade backups leave grants out, and `scripts/restore.sh` gives back only
 the role's access to the tables in `data`. User mappings come back with the dump,
@@ -1108,7 +1147,25 @@ ROLLBACK;
 ```
 
 An error about a row-level security policy means that the dataset's exports fall
-back to the login, as follows.
+back to the login, as described below.
+
+No error doesn't mean that the file holds the same rows as before, because a
+view's rows can depend on `current_user`. So if there was none, compare the number
+of rows as the role with the number as the login. `<login>` is the user in
+`DATABASE_URL_OVERRIDE`, or `POSTGRES_USER` if that is empty. If you aren't a
+superuser, connect as that login:
+
+```sql
+BEGIN;
+SET LOCAL ROLE geolens_reader;
+SELECT count(*) FROM data.<table>;
+SET LOCAL ROLE "<login>";
+SELECT count(*) FROM data.<table>;
+ROLLBACK;
+```
+
+Different numbers mean that the view needs its step above. Equal numbers can still
+be different rows, so read the view's condition too.
 
 GeoLens still exports as the login, and logs the warning
 `export_reader_unavailable`, when the role can't be used. Its `check` field says
@@ -1131,7 +1188,8 @@ FlatGeobuf and GeoJSON exports of those datasets no longer carry it. The rows an
 columns are the same.
 
 On a single-tenant server behind PgBouncer in transaction mode, every format but
-GeoParquet needs PgBouncer 1.20 or later.
+GeoParquet needs PgBouncer 1.20 or later. Behind RDS Proxy, which may refuse the
+startup option they send, those formats aren't covered.
 
 ## PostgreSQL 18.7 in the bundled database
 
