@@ -208,7 +208,11 @@
     "effectToRestricted": "Saving makes this dataset Restricted: only you, admins and members of these groups can open it.",
     "effectRestricted": "This dataset is Restricted. Saving changes which groups can open it.",
     "effectToPrivate": "Saving removes the last group. The dataset becomes Private unless other access grants remain.",
-    "effectKept": "This dataset is {{visibility}}, so saving does not change who can open it. The groups are kept."
+    "effectKept": "This dataset is {{visibility}}, so saving does not change who can open it. The groups are kept.",
+    "unsavedTitle": "Close without saving who has access?",
+    "unsavedDescription": "Your sharing changes aren't saved. Access stays as it is now.",
+    "keepEditing": "Keep editing",
+    "discard": "Discard changes"
   },
   "export": {
     "gpkg": "GeoPackage",

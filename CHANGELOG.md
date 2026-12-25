@@ -367,6 +367,14 @@ restart and what to do when an upgrade fails partway.
 - License can be edited on a dataset's Metadata tab, and the "License is
   required" check links to it. Before, only the API could set it, so that check
   could block publishing.
+- "Save details" in a story's Details dialog now also saves a change to its
+  groups. Before, the dialog closed and dropped the change, so a group that was
+  taken off the list could still read the story. The separate "Save groups"
+  button is gone, and the dialog stays open and says what isn't saved when the
+  server refuses a part. Picking Private on a story shared with groups now takes
+  the groups off. Closing the story or map sharing dialog with Escape, X or a
+  click outside asks first when a sharing change isn't saved, and a dataset's
+  Access tab keeps an unsaved group change when you switch tabs.
 - Revoking several embed tokens at once from the admin page no longer answers 500
   when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate

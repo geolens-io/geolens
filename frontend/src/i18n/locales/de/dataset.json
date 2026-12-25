@@ -208,7 +208,11 @@
     "effectToRestricted": "Durch Speichern wird dieser Datensatz „Eingeschränkt“: Nur Sie, Administratoren und Mitglieder dieser Gruppen können ihn öffnen.",
     "effectRestricted": "Dieser Datensatz ist „Eingeschränkt“. Durch Speichern ändert sich, welche Gruppen ihn öffnen können.",
     "effectToPrivate": "Durch Speichern wird die letzte Gruppe entfernt. Der Datensatz wird „Privat“, sofern keine anderen Zugriffsfreigaben bestehen.",
-    "effectKept": "Dieser Datensatz ist „{{visibility}}“, daher ändert Speichern nicht, wer ihn öffnen kann. Die Gruppen bleiben erhalten."
+    "effectKept": "Dieser Datensatz ist „{{visibility}}“, daher ändert Speichern nicht, wer ihn öffnen kann. Die Gruppen bleiben erhalten.",
+    "unsavedTitle": "Schließen, ohne den Zugriff zu speichern?",
+    "unsavedDescription": "Ihre Änderungen an der Freigabe sind nicht gespeichert. Der Zugriff bleibt, wie er jetzt ist.",
+    "keepEditing": "Weiter bearbeiten",
+    "discard": "Änderungen verwerfen"
   },
   "export": {
     "gpkg": "GeoPackage",

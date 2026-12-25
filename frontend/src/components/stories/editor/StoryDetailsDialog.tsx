@@ -1,9 +1,18 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { reportStoryWriteError, storyAssetPath, updateStory, type MapsBlockingStory } from '@/api/stories';
+import {
+  setStoryGroups,
+  sharingMapsClears,
+  storyAssetPath,
+  storyConflictFromError,
+  updateStory,
+  type MapsBlockingStory,
+  type ShareBlockingMaps,
+} from '@/api/stories';
+import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Dialog,
   DialogContent,
@@ -15,7 +24,10 @@ import {
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AssetImage } from '@/components/widgets/image/AssetImage';
+import { useGroupCloseGuard } from '@/hooks/use-group-close-guard';
+import { useGroupDraft } from '@/hooks/use-group-draft';
 import { getVisibilityLabel } from '@/i18n/labels';
+import { formatMutationError } from '@/lib/error-map';
 import type {
   StoryDraftResponse,
   StoryGroupsResponse,
@@ -24,13 +36,31 @@ import type {
   StoryVisibility,
 } from '@/types/api';
 import { StoryTextFields } from '../StoryTextFields';
-import { BlockingMapsList } from './BlockingMapsList';
+import { BlockingMapsList, blockedDescriptionKey } from './BlockingMapsList';
 import { captureAccount } from './same-account';
 import { StoryGroupShare } from './StoryGroupShare';
 import { StoryImagePicker } from './StoryImagePicker';
 import { useStoryUploads } from './use-story-uploads';
 
 const VISIBILITIES: StoryVisibility[] = ['private', 'internal', 'public'];
+
+/** How far a visibility reaches without groups; they alone tell private from restricted. */
+const reach = (visibility: string) => Math.max(0, VISIBILITIES.indexOf(visibility as StoryVisibility));
+
+const GROUPS_SAVED_KEYS: Record<string, string> = {
+  restricted: 'groups.savedRestricted',
+  private: 'groups.savedPrivate',
+};
+
+type SavedPart = 'groups' | 'details';
+
+/** What a save that didn't finish left undone, shown until the next try. */
+interface SaveFailure {
+  saved: SavedPart | null;
+  reason?: string;
+  /** Maps narrower than the visibility picked. */
+  maps?: MapsBlockingStory;
+}
 
 interface StoryDetailsDialogProps {
   story: StoryDraftResponse;
@@ -43,8 +73,10 @@ interface StoryDetailsDialogProps {
 /** Title, summary, visibility, groups and cover. These apply at once, without Publish. */
 export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroupsSaved }: StoryDetailsDialogProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [sharingUnsaved, setSharingUnsaved] = useState(false);
+  const guard = useGroupCloseGuard(sharingUnsaved, onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={guard.onOpenChange}>
       <DialogContent
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onEscapeKeyDown={(event) => {
@@ -58,8 +90,10 @@ export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroup
           onSaved={onSaved}
           onGroupsSaved={onGroupsSaved}
           onPickerOpenChange={setPickerOpen}
+          onSharingUnsavedChange={setSharingUnsaved}
           onClose={() => onOpenChange(false)}
         />
+        {guard.confirm}
       </DialogContent>
     </Dialog>
   );
@@ -70,50 +104,109 @@ function StoryDetailsForm({
   onSaved,
   onGroupsSaved,
   onPickerOpenChange,
+  onSharingUnsavedChange,
   onClose,
 }: {
   story: StoryDraftResponse;
   onSaved: (story: StoryResponse) => void;
   onGroupsSaved: (result: StoryGroupsResponse) => void;
   onPickerOpenChange: (open: boolean) => void;
+  onSharingUnsavedChange: (unsaved: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation('stories');
   const visibilityId = useId();
+  const pickerRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(story.title);
   const [summary, setSummary] = useState(story.summary ?? '');
   const [visibility, setVisibility] = useState<string>(story.visibility);
   const [cover, setCover] = useState<string | null>(story.cover_asset_id ?? null);
   // Saving mid-upload would keep the old cover and close the dialog, cancelling the upload.
   const [coverUploading, setCoverUploading] = useState(false);
-  const [blocked, setBlocked] = useState<MapsBlockingStory | null>(null);
-  const update = useMutation({ mutationFn: (body: StoryUpdate) => updateStory(story.id, body) });
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<SaveFailure | null>(null);
+  // Maps some chosen group can't read. The groups are saved once the author answers.
+  const [groupMaps, setGroupMaps] = useState<MapsBlockingStory | null>(null);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
+  const currentGroups = story.groups ?? [];
+  const groups = useGroupDraft(currentGroups);
+  // Both name a story closed to all but its owner, admins and groups, so the
+  // group list decides between them and there is no visibility to send.
+  const visibilityChanged =
+    visibility !== story.visibility && !(groups.dirty && reach(visibility) === 0 && reach(story.visibility) === 0);
+  useTableDraft(groups.dirty || visibilityChanged, onSharingUnsavedChange);
+
+  async function save(confirm?: ShareBlockingMaps) {
     const body: StoryUpdate = {};
     if (title.trim() !== story.title) body.title = title.trim();
     if ((summary.trim() || null) !== story.summary) body.summary = summary.trim() || null;
-    if (visibility !== story.visibility) body.visibility = visibility as StoryVisibility;
+    if (visibilityChanged) body.visibility = visibility as StoryVisibility;
     if (cover !== (story.cover_asset_id ?? null)) body.cover_asset_id = cover;
-    if (Object.keys(body).length === 0) {
-      onClose();
-      return;
-    }
+
+    const pending: SavedPart[] = [];
+    if (Object.keys(body).length > 0) pending.push('details');
+    if (groups.dirty) pending.push('groups');
+    // Narrowing goes first, so a refusal halfway never leaves a wider audience
+    // than either state. New groups wait for a wider visibility too: under it
+    // they add no readers, so no map has to be shared with them.
+    const addsGroups = groups.selected.some((group) => !currentGroups.some((g) => g.id === group.id));
+    const detailsFirst = visibilityChanged && (reach(visibility) < reach(story.visibility) || addsGroups);
+    if (!detailsFirst) pending.reverse();
+
     const same = captureAccount();
+    let saved: SavedPart | null = null;
+    let groupsNote: string | null = null;
+    setFailure(null);
+    setSaving(true);
     try {
-      const story = await update.mutateAsync(body);
-      if (!same()) return;
-      onSaved(story);
-      toast.success(t('details.saved'));
-      onClose();
+      for (const part of pending) {
+        if (part === 'details') {
+          const result = await updateStory(story.id, body);
+          if (!same()) return;
+          onSaved(result);
+          setVisibility(result.visibility);
+        } else {
+          const result = await setStoryGroups(story.id, groups.selected.map((g) => g.id), confirm);
+          if (!same()) return;
+          groups.reset();
+          onGroupsSaved(result);
+          // A visibility still to be saved stays picked.
+          if (!visibilityChanged) setVisibility(result.visibility);
+          setGroupMaps(null);
+          const shared = result.shared_map_ids?.length ?? 0;
+          groupsNote =
+            shared > 0
+              ? t('groups.sharedMaps', { count: shared })
+              : t(GROUPS_SAVED_KEYS[result.visibility] ?? 'groups.saved');
+        }
+        saved = part;
+      }
     } catch (err) {
       if (!same()) return;
-      reportStoryWriteError(err, 'stories:details.saveFailed', (conflict) => {
-        if (conflict.code === 'maps_narrower_than_story') setBlocked(conflict);
-      });
+      const conflict = storyConflictFromError(err);
+      const maps = conflict?.code === 'maps_narrower_than_story' ? conflict : undefined;
+      const part = pending[saved === null ? 0 : 1];
+      if (part === 'groups') {
+        setGroupMaps(maps ?? null);
+        setFailure({ saved, reason: maps ? undefined : formatMutationError('stories:groups.failed', err) });
+      } else {
+        setFailure({ saved, maps, reason: maps ? undefined : formatMutationError('stories:details.saveFailed', err) });
+      }
+      return;
+    } finally {
+      setSaving(false);
     }
+    if (pending.includes('details')) toast.success(t('details.saved'), { description: groupsNote });
+    else if (groupsNote) toast.success(groupsNote);
+    onClose();
   }
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    void save();
+  }
+
+  const canShareMaps = groupMaps !== null && sharingMapsClears(groupMaps);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -128,7 +221,10 @@ function StoryDetailsForm({
           value={visibility}
           onValueChange={(value) => {
             setVisibility(value);
-            setBlocked(null);
+            setFailure(null);
+            // The groups are what keeps a restricted story open to anyone, so
+            // picking Private takes them off, in sight, before the save.
+            if (value === 'private' && story.visibility === 'restricted') groups.edit([]);
           }}
         >
           <SelectTrigger id={visibilityId} className="w-full">
@@ -151,30 +247,58 @@ function StoryDetailsForm({
         <p className="text-xs text-muted-foreground">{t('details.visibilityHint')}</p>
       </div>
       <StoryGroupShare
-        storyId={story.id}
-        visibility={story.visibility}
-        groups={story.groups ?? []}
+        visibility={visibility}
+        hadGroups={currentGroups.length > 0}
+        draft={groups}
+        busy={saving}
+        onEdit={() => setFailure(null)}
+        inputRef={pickerRef}
         onPickerOpenChange={onPickerOpenChange}
-        onSaved={(result) => {
-          onGroupsSaved(result);
-          // The groups decide private against restricted; the select follows them.
-          setVisibility(result.visibility);
-          setBlocked(null);
-        }}
       />
       <CoverField storyId={story.id} cover={cover} onChange={setCover} onUploadingChange={setCoverUploading} />
-      {blocked && (
+      {failure && (
         <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3 text-sm">
-          <p>{t('details.visibilityBlocked')}</p>
-          <BlockingMapsList maps={blocked.maps} unreadableMaps={blocked.unreadableMaps} />
+          {failure.saved === 'groups' && <p>{t('details.onlyGroupsSaved')}</p>}
+          {failure.saved === 'details' && <p>{t('details.onlyDetailsSaved')}</p>}
+          {failure.reason && <p>{failure.reason}</p>}
+          {failure.maps ? (
+            <>
+              <p>{t('details.visibilityBlocked')}</p>
+              <BlockingMapsList maps={failure.maps.maps} unreadableMaps={failure.maps.unreadableMaps} />
+            </>
+          ) : (
+            !failure.saved && !failure.reason && <p>{t('groups.notSaved')}</p>
+          )}
         </div>
       )}
+      <ConfirmDialog
+        open={groupMaps !== null}
+        onOpenChange={(open) => !open && setGroupMaps(null)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          pickerRef.current?.focus();
+        }}
+        title={t('groups.blockedTitle')}
+        description={t(blockedDescriptionKey(true, canShareMaps))}
+        confirm={
+          canShareMaps
+            ? { label: t('groups.shareMaps'), onClick: () => void save('share_maps'), pending: saving }
+            : undefined
+        }
+      >
+        {groupMaps && (
+          <div className="space-y-2 text-sm">
+            <BlockingMapsList maps={groupMaps.maps} unreadableMaps={groupMaps.unreadableMaps} sharing />
+            {canShareMaps && <p className="text-muted-foreground">{t('groups.sharingRevokesLinks')}</p>}
+          </div>
+        )}
+      </ConfirmDialog>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           {t('common:cancel')}
         </Button>
-        <Button type="submit" disabled={!title.trim() || update.isPending || coverUploading}>
-          {update.isPending ? t('details.saving') : t('details.save')}
+        <Button type="submit" disabled={!title.trim() || saving || coverUploading}>
+          {saving ? t('details.saving') : t('details.save')}
         </Button>
       </DialogFooter>
     </form>

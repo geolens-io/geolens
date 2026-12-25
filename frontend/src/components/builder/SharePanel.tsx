@@ -50,6 +50,7 @@ import { normalizeOrigin, WildcardOriginError } from '@/lib/builder/url-normaliz
 import { isLayerHiddenFromMapAudience } from '@/components/builder/map-stack';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
 import { MapGroupShare } from '@/components/builder/MapGroupShare';
+import { useGroupCloseGuard } from '@/hooks/use-group-close-guard';
 import type { EmbedTokenResponse, GroupRef, MapLayerResponse, MapVisibility } from '@/types/api';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -967,6 +968,8 @@ export function ShareDialog({
   const audienceBusy = useMapAudienceBusy();
   // While the group picker's list is open, Escape closes the list, not the dialog.
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
+  const [groupsUnsaved, setGroupsUnsaved] = useState(false);
+  const closeGuard = useGroupCloseGuard(groupsUnsaved, onOpenChange);
   // The restrict_public_visibility instance setting caps
   // non-admins at non-public; the server enforces it with a 403, this only
   // disables the Public choice.
@@ -1419,7 +1422,7 @@ export function ShareDialog({
   })();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={closeGuard.onOpenChange}>
       <DialogContent
         className="sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onEscapeKeyDown={(event) => {
@@ -1579,6 +1582,7 @@ export function ShareDialog({
           )}
 
           <LiveAnnouncement text={savedNote.text} trigger={String(savedNote.n)} />
+          {closeGuard.confirm}
 
           {groups && groupEditorOpen && (
             <MapGroupShare
@@ -1589,6 +1593,7 @@ export function ShareDialog({
               focusOnOpen={openedFromChoice}
               onSaved={handleGroupsSaved}
               onPickerOpenChange={setGroupPickerOpen}
+              onUnsavedChange={setGroupsUnsaved}
             />
           )}
 

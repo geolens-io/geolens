@@ -65,6 +65,8 @@ interface AccessTabProps {
   /** Owner or admin, whatever their role permits: who the dataset's key list
    * and revoke endpoints serve. Defaults to `canEdit`. */
   canManageKeys?: boolean;
+  /** Reports whether group changes are waiting for "Save groups". */
+  onGroupsDirtyChange?: (dirty: boolean) => void;
 }
 
 /** The visibility values this control can move a dataset TO, in ladder order.
@@ -242,7 +244,7 @@ function ApiSnippet({
   );
 }
 
-export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }: AccessTabProps) {
+export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit, onGroupsDirtyChange }: AccessTabProps) {
   const { t } = useTranslation('dataset');
   const { endpoints, publicApiBaseUrl } = useDatasetAccessEndpoints(dataset);
   const updateDataset = useUpdateDataset();
@@ -428,6 +430,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
               datasetId={dataset.id}
               visibility={dataset.visibility}
               groups={dataset.groups}
+              onUnsavedChange={onGroupsDirtyChange}
             />
           )}
         </CardContent>

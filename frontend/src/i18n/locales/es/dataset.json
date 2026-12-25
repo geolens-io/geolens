@@ -208,7 +208,11 @@
     "effectToRestricted": "Al guardar, este conjunto de datos pasa a Restringido: solo usted, los administradores y los miembros de estos grupos podrán abrirlo.",
     "effectRestricted": "Este conjunto de datos es Restringido. Al guardar cambian los grupos que pueden abrirlo.",
     "effectToPrivate": "Al guardar se quita el último grupo. El conjunto de datos pasa a Privado, salvo que queden otros permisos de acceso.",
-    "effectKept": "Este conjunto de datos es {{visibility}}, así que guardar no cambia quién puede abrirlo. Los grupos se conservan."
+    "effectKept": "Este conjunto de datos es {{visibility}}, así que guardar no cambia quién puede abrirlo. Los grupos se conservan.",
+    "unsavedTitle": "¿Cerrar sin guardar quién tiene acceso?",
+    "unsavedDescription": "Los cambios de acceso no se han guardado. El acceso sigue como está ahora.",
+    "keepEditing": "Seguir editando",
+    "discard": "Descartar cambios"
   },
   "export": {
     "gpkg": "GeoPackage",

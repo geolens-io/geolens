@@ -208,7 +208,11 @@
     "effectToRestricted": "L'enregistrement passe ce jeu de données en Restreint : seuls vous, les administrateurs et les membres de ces groupes pourront l'ouvrir.",
     "effectRestricted": "Ce jeu de données est Restreint. L'enregistrement modifie les groupes qui peuvent l'ouvrir.",
     "effectToPrivate": "L'enregistrement retire le dernier groupe. Le jeu de données devient Privé, sauf s'il reste d'autres autorisations d'accès.",
-    "effectKept": "Ce jeu de données est {{visibility}} ; l'enregistrement ne change donc pas qui peut l'ouvrir. Les groupes sont conservés."
+    "effectKept": "Ce jeu de données est {{visibility}} ; l'enregistrement ne change donc pas qui peut l'ouvrir. Les groupes sont conservés.",
+    "unsavedTitle": "Fermer sans enregistrer qui a accès ?",
+    "unsavedDescription": "Vos changements de partage ne sont pas enregistrés. L'accès reste tel qu'il est maintenant.",
+    "keepEditing": "Continuer la modification",
+    "discard": "Abandonner les changements"
   },
   "export": {
     "gpkg": "GeoPackage",

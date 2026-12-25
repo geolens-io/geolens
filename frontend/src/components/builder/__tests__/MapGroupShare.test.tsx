@@ -60,6 +60,19 @@ describe('MapGroupShare', () => {
     expect(await screen.findByText('Pick groups, then save.')).toBeInTheDocument();
   });
 
+  it('reports a group change until it is saved', async () => {
+    mockSet.mockResolvedValue({ visibility: 'restricted', groups: [], shared_dataset_ids: [], hidden_layers: [] } as never);
+    const onUnsavedChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MapGroupShare mapId="map-1" visibility="private" groups={[]} hasLinks={false} onUnsavedChange={onUnsavedChange} />,
+    );
+    await pick(user, 'Surveyors');
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
+  });
+
   it('announces each pick after the opening hint', async () => {
     const { user } = setup({ focusOnOpen: true });
     expect(await screen.findByText('Pick groups, then save.')).toBeInTheDocument();

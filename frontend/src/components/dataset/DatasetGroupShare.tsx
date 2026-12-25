@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useSetDatasetGroups } from '@/components/dataset/hooks/use-dataset';
+import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
@@ -14,13 +15,16 @@ interface DatasetGroupShareProps {
   datasetId: string;
   visibility: string;
   groups: GroupRef[];
+  /** Reports whether group changes are waiting for "Save groups". */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }
 
-export function DatasetGroupShare({ datasetId, visibility, groups: current }: DatasetGroupShareProps) {
+export function DatasetGroupShare({ datasetId, visibility, groups: current, onUnsavedChange }: DatasetGroupShareProps) {
   const { t } = useTranslation('dataset');
   const save = useSetDatasetGroups();
   const pickerRef = useRef<HTMLInputElement>(null);
   const { selected, dirty, edit, reset, announcement, announce } = useGroupDraft(current);
+  useTableDraft(dirty, onUnsavedChange);
 
   function handleSave() {
     save.mutate(

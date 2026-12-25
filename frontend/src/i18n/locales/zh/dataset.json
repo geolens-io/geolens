@@ -208,7 +208,11 @@
     "effectToRestricted": "保存后此数据集将变为受限：只有您、管理员和这些用户组的成员可以打开它。",
     "effectRestricted": "此数据集为受限。保存将改变可以打开它的用户组。",
     "effectToPrivate": "保存将移除最后一个用户组。除非仍有其他访问授权，否则数据集将变为私有。",
-    "effectKept": "此数据集为{{visibility}}，因此保存不会改变谁可以打开它。用户组会保留。"
+    "effectKept": "此数据集为{{visibility}}，因此保存不会改变谁可以打开它。用户组会保留。",
+    "unsavedTitle": "不保存访问权限就关闭？",
+    "unsavedDescription": "您的共享更改尚未保存。访问权限将保持现状。",
+    "keepEditing": "继续编辑",
+    "discard": "放弃更改"
   },
   "export": {
     "gpkg": "GeoPackage",

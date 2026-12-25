@@ -45,3 +45,5 @@ export function useGroupDraft(current: GroupRef[]) {
     announce: (text: string) => setAnnouncement((prev) => ({ text, n: prev.n + 1 })),
   };
 }
+
+export type GroupDraft = ReturnType<typeof useGroupDraft>;

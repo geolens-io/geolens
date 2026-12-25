@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { AlertTriangle } from 'lucide-react';
 import { useMapAudienceBusy, useSetMapGroups } from '@/hooks/use-maps';
+import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { MapShareConfirmDialog } from '@/components/builder/MapShareConfirmDialog';
 import { layersHiddenFromGroups } from '@/api/maps';
@@ -25,6 +26,8 @@ interface MapGroupShareProps {
   onSaved?: (visibility: string) => void;
   /** Reports the group picker's results list opening and closing. */
   onPickerOpenChange?: (open: boolean) => void;
+  /** Reports whether group changes are waiting for "Save groups". */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }
 
 const SAVED_KEYS: Record<string, string> = {
@@ -33,7 +36,7 @@ const SAVED_KEYS: Record<string, string> = {
 };
 
 export function MapGroupShare({
-  mapId, visibility, groups: current, hasLinks, focusOnOpen, onSaved, onPickerOpenChange,
+  mapId, visibility, groups: current, hasLinks, focusOnOpen, onSaved, onPickerOpenChange, onUnsavedChange,
 }: MapGroupShareProps) {
   const { t } = useTranslation('builder');
   const save = useSetMapGroups(mapId);
@@ -42,6 +45,7 @@ export function MapGroupShare({
   useEffect(() => () => onPickerOpenChange?.(false), [onPickerOpenChange]);
   const pickerRef = useRef<HTMLInputElement>(null);
   const { selected, dirty, edit, reset, announcement, announce } = useGroupDraft(current);
+  useTableDraft(dirty, onUnsavedChange);
   const becomesRestricted = visibility === 'private' && selected.length > 0;
 
   // The layers the server says some chosen group can't read. While set, the

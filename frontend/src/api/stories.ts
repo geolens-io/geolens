@@ -149,7 +149,7 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
 /** The structured refusals story writes answer with that the editor acts on; null for any other error. */
-function storyConflictFromError(err: unknown): StoryConflict | null {
+export function storyConflictFromError(err: unknown): StoryConflict | null {
   if (!(err instanceof ApiError)) return null;
   const detail = err.body as
     | { code?: unknown; maps?: unknown; unreadable_maps?: unknown; revision?: unknown; map_ids?: unknown }
