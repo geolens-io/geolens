@@ -677,6 +677,10 @@ html [data-sonner-toaster][data-sonner-theme] {
 .maplibregl-map .maplibregl-popup {
   z-index: 15;
 }
+/* The builder's measure and legend panels are opened over the map at z-10. */
+[data-builder-canvas="true"] .maplibregl-popup {
+  z-index: 5;
+}
 /* Scoped under .maplibregl-map so these rules outrank maplibre-gl.css, whose
    lazily loaded chunk is injected after index.css and would otherwise win with
    `background: #fff` (light popover text on a white card in dark mode). */

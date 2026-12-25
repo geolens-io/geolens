@@ -55,10 +55,10 @@ const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit,
 /**
  * Keeps the popup inside the map and off the columns at its sides. The popup
  * opens above its feature, or below when only that side has room, and its card
- * then slides along, never so far that the tip on the feature comes loose: it
- * covers part of a column instead. MapLibre's own choice uses the size the popup
- * had before its rows arrived, and at a side edge it needs a map twice as wide
- * as the card.
+ * then slides along, never so far sideways that the tip on the feature comes
+ * loose: it covers part of a column instead. MapLibre's own choice uses the
+ * size the popup had before its rows arrived, and at a side edge it needs a map
+ * twice as wide as the card.
  */
 export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const root = popup.getElement();
