@@ -827,6 +827,8 @@ restart and what to do when an upgrade fails partway.
   its action, and the resource ID and IP address in the row's details, to
   leave room on a portrait tablet. A column the list is sorted by stays
   visible.
+- On a shared map, the open basemap menu now sits above the legend. In windows
+  up to about 1366 px wide, a long legend could cover the first choices.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

@@ -70,6 +70,16 @@ describe('BasemapToggle', () => {
     expect(screen.queryByText('Disabled')).not.toBeInTheDocument();
   });
 
+  it('goes above the legend only while the menu is open', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<BasemapToggle value="positron" onChange={vi.fn()} className="absolute z-10" />);
+    expect(container.firstChild).toHaveClass('z-10');
+
+    await user.click(screen.getByRole('button', { name: 'Change basemap' }));
+    expect(container.firstChild).toHaveClass('z-30');
+    expect(container.firstChild).not.toHaveClass('z-10');
+  });
+
   it('calls onChange and closes popover on basemap selection', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
