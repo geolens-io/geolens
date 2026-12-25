@@ -41,6 +41,14 @@ describe('breakLabel', () => {
     expect(stops.map((stop) => formatBreakValue(stop, stops))).toEqual(['0.001', '0.0025']);
   });
 
+  it('works out the decimals of a list once', () => {
+    const breaks = Array.from({ length: 200 }, (_, i) => i / 1000);
+    const format = vi.spyOn(Number.prototype, 'toLocaleString');
+    breaks.forEach((_, i) => breakLabel(i, breaks));
+    expect(format.mock.calls.length).toBeLessThan(breaks.length * 4);
+    format.mockRestore();
+  });
+
   it('returns empty string for empty breaks', () => {
     expect(breakLabel(0, [])).toBe('');
   });

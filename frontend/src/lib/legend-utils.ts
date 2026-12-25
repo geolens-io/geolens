@@ -13,21 +13,37 @@ function compactValue(v: number): string {
   return v.toLocaleString(locale, { maximumFractionDigits: 2 });
 }
 
+/** The decimals `all` needs to stay apart, or null when the compact form will do. */
+function plainDigits(all: number[]): number | null {
+  const values = [...new Set(all)].sort((a, b) => a - b);
+  const ambiguous = new Set(values.map(compactValue)).size < values.length
+    || values.some((value) => value !== 0 && Math.abs(value) < 0.005);
+  if (!ambiguous) return null;
+  let smallest = Infinity;
+  values.forEach((value, i) => {
+    if (value !== 0) smallest = Math.min(smallest, Math.abs(value));
+    if (i > 0) smallest = Math.min(smallest, value - values[i - 1]);
+  });
+  // One decimal past the smallest difference, within the 20 that every browser formats.
+  return Math.min(20, Math.max(0, Math.ceil(-Math.log10(smallest))) + 1);
+}
+
+// A list labels each of its classes from the same array, so the digits are worked out once.
+const digitsOf = new WeakMap<number[], { language: string; digits: number | null }>();
+
 /**
  * A break, or a size stop, as the legend writes it. The compact form gives way
  * to one with enough decimals when it would write two of `all` the same, or a
  * small value as 0.
  */
-export function formatBreakValue(v: number, all: number[] = [v]): string {
-  const values = [...new Set(all)].sort((a, b) => a - b);
-  const ambiguous = new Set(values.map(compactValue)).size < values.length
-    || values.some((value) => value !== 0 && Math.abs(value) < 0.005);
-  if (!ambiguous) return compactValue(v);
-  const gaps = values.slice(1).map((value, i) => value - values[i]);
-  const smallest = Math.min(...gaps, ...values.filter((value) => value !== 0).map(Math.abs));
-  // One decimal past the smallest difference, within the 20 that every browser formats.
-  const digits = Math.min(20, Math.max(0, Math.ceil(-Math.log10(smallest))) + 1);
-  return v.toLocaleString(i18n.language, { maximumFractionDigits: digits });
+export function formatBreakValue(v: number, all: number[]): string {
+  const { language } = i18n;
+  let known = digitsOf.get(all);
+  if (known?.language !== language) {
+    known = { language, digits: plainDigits(all) };
+    digitsOf.set(all, known);
+  }
+  return known.digits === null ? compactValue(v) : v.toLocaleString(language, { maximumFractionDigits: known.digits });
 }
 
 /** Build a human-readable label for a graduated break range. */
