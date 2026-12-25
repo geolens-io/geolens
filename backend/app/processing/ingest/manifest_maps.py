@@ -7,7 +7,14 @@ this module resolves the layers' dataset keys and reports one result per map.
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -157,12 +164,16 @@ async def maps_narrowed_first(
     request: ManifestApplyRequest,
     user: Identity,
     http_request: Request,
+    publishable: Callable[[], Awaitable[Collection[str]]],
 ) -> AsyncIterator[dict[str, dict[str, Any]]]:
     """Run the dataset entries inside the block, once the maps the publish
     takes readers away from have lost them: a dataset can't be narrowed while
     a shared map still shows it to the readers it would lose. A dry run judges
-    the entries as if they had. Yields, by map key, what to tell a map whose
-    own publish then writes nothing (``note_maps_narrowed_first``).
+    the entries as if they had. ``publishable`` runs the publish dry and
+    returns the keys of the maps it would write, the only ones that lose
+    readers here. Yields a dict that holds, after the block, by map key what
+    to tell a map whose own publish then writes nothing
+    (``note_maps_narrowed_first``).
 
     An entry whose key has a job in flight changes nothing yet, so it moves
     no map."""
@@ -196,6 +207,7 @@ async def maps_narrowed_first(
         request.maps,
         user,
         entries,
+        publishable=publishable,
         dry_run=request.dry_run,
         ip_address=_ip_address(http_request),
     ) as notes:

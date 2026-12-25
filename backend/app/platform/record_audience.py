@@ -28,6 +28,14 @@ def audience_phrase(visibility: str, group_names: list[str] | tuple = ()) -> str
     return "nobody else"
 
 
+def level_phrase(visibility: str, group_names: list[str] | tuple = ()) -> str:
+    """The level by its name in GeoLens, with who reads an item at it."""
+    return (
+        f"{visibility.capitalize()} "
+        f"(visible to {audience_phrase(visibility, group_names)})"
+    )
+
+
 def widens_audience(
     before: str | None, after: str, *, added_groups: bool = False
 ) -> bool:

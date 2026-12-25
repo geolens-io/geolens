@@ -418,7 +418,8 @@ async def share_map(
             session,
             map_obj.id,
             map_obj.name,
-            previous=result.previous,
+            # The first write already took a level the groups replace.
+            previous=audience_before or result.previous,
             group_ids=result.group_ids,
             actor=user,
             visibility=map_obj.visibility,

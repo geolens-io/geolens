@@ -613,7 +613,10 @@ async def settle_job_groups(
     else:
         return
     fields.job_refusal = _job_refused_message(
-        dataset, fields.job_refused_because, publishing=refusal is not None
+        dataset,
+        fields.job_refused_because,
+        existing.record.visibility,
+        publishing=refusal is not None,
     )
     # The refused job rolls both writes back: the dataset keeps its level and
     # groups, which the entry then reports.
@@ -662,6 +665,7 @@ async def refuse_a_share_its_job_refuses(
             _job_refused_message(
                 dataset,
                 trial.job_refused_because,
+                existing.record.visibility,
                 publishing=trial.job_refused_publishing,
                 queued=False,
             )
@@ -672,14 +676,16 @@ async def refuse_a_share_its_job_refuses(
 def _job_refused_message(
     dataset: ManifestDataset,
     because: str | None,
+    level: str,
     *,
     publishing: bool,
     queued: bool = True,
 ) -> ManifestMessage:
     """Error A056 for an entry whose job will be refused: by the guard on its
     publication (``publishing``, ``because`` being the guard's sentence), or
-    for keeping a group the entry leaves out. ``queued`` says the job is
-    already queued or held, rather than about to be."""
+    for keeping a group the entry leaves out. ``level`` is the one the
+    dataset has and keeps. ``queued`` says the job is already queued or held,
+    rather than about to be."""
     if queued:
         lead = (
             f"The publish of {dataset.title!r} already queued or held will "
@@ -690,7 +696,7 @@ def _job_refused_message(
         lead = f"{dataset.title!r} was not updated:"
         fix = "or publish with what it has now."
     if publishing:
-        parts = (lead, because)
+        parts = (lead, because and because.rstrip(".") + ".")
         fix = f"Change the dataset's level or the maps that show it in GeoLens, {fix}"
     else:
         parts = (
@@ -703,7 +709,14 @@ def _job_refused_message(
     return ManifestMessage(
         code=SHARING_KEPT,
         severity="error",
-        message=" ".join(part for part in parts if part),
+        message=" ".join(
+            part
+            for part in (
+                *parts,
+                f"The dataset keeps the level it has, {level.capitalize()}.",
+            )
+            if part
+        ),
         fix=fix,
     )
 

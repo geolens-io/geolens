@@ -443,11 +443,14 @@ restart and what to do when an upgrade fails partway.
   shared maps that show it, for example from Internal to Private or to one
   group. Before, the dataset was refused with `A056` because the map still
   showed it, and a second publish was needed. The maps now lose readers before
-  the datasets are changed, and the dry run judges both the same way. If a map
-  isn't written after that, because its dataset is still being imported or was
-  refused, info `A077` in its result says who can still see it. A shared map
-  that the publish doesn't also lower still blocks the dataset, and so does
-  replacing one group with another.
+  the datasets are changed, and the dry run judges both the same way. A map is
+  only lowered early if a dry run of the publish would write it, so a refused
+  publish leaves its sharing and share links alone. If the map isn't written
+  after that, for example because its dataset is still being imported or is
+  held for review, info `A077` in its result names the map's new level and the
+  datasets that still have their old one. A shared map that the publish doesn't
+  also lower still blocks the dataset, and so does replacing one group with
+  another. `A056` then says which level the dataset keeps.
 - A map layer whose dataset failed in the same version 2 publish now answers
   `A052` with "its dataset couldn't be published". It used to say that the
   dataset didn't exist, hadn't finished publishing or couldn't be read.

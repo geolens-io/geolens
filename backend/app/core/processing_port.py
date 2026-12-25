@@ -19,7 +19,14 @@ subsequent requests.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -719,12 +726,13 @@ class NarrowsManifestMaps(Protocol):
     """
 
     # An async context manager the publish runs its dataset entries inside.
-    # On entry each of ``maps`` that only loses readers by its entry, and
-    # shows a dataset ``entries`` (by dataset id) takes readers away from, is
-    # brought to its entry's sharing and committed. A dry run writes nothing
-    # and has the dataset checks judge those maps as planned. Yields by map
-    # key a ``ManifestMessage``-shaped dict, for the result of a map whose
-    # own publish then writes nothing.
+    # On entry each of ``maps`` that only loses readers by its entry, shows a
+    # dataset ``entries`` (by dataset id) takes readers away from, and has its
+    # key in what ``publishable`` returns is brought to its entry's sharing
+    # and committed. ``publishable`` runs the publish dry. A dry run writes
+    # nothing and has the dataset checks judge those maps as planned. The dict
+    # it yields holds, after the block, by map key a ``ManifestMessage``-shaped
+    # dict for the result of a map whose own publish then writes nothing.
     def maps_narrowed_first(
         self,
         session: AsyncSession,
@@ -732,6 +740,7 @@ class NarrowsManifestMaps(Protocol):
         user: Identity,
         entries: Mapping[uuid.UUID, EntrySharing],
         *,
+        publishable: Callable[[], Awaitable[Collection[str]]],
         dry_run: bool,
         ip_address: str | None,
     ) -> AbstractAsyncContextManager[dict[str, dict[str, Any]]]: ...

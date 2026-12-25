@@ -1605,7 +1605,16 @@ async def apply_manifest(
     # lifecycle keeps a rejected entry from triggering a synchronous lazy load
     # (MissingGreenlet) in the next entry's auth check.
     caller = IdentitySnapshot.of(user, session=True)
-    async with maps_narrowed_first(db, request, caller, http_request) as narrowed:
+
+    async def publishable() -> set[str]:
+        trial = request.model_copy(update={"dry_run": True})
+        checked = await _run_entries(db, trial, caller, http_request)
+        maps = await run_manifest_maps(db, trial, caller, checked, http_request)
+        return {result.map_key for result in maps or () if result.action != "error"}
+
+    async with maps_narrowed_first(
+        db, request, caller, http_request, publishable
+    ) as narrowed:
         results = await _run_entries(db, request, caller, http_request)
     for result in results:
         result.messages = (
