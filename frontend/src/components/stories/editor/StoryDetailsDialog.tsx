@@ -275,6 +275,7 @@ function StoryDetailsForm({
         });
       }
       setChangedEarlier(changed);
+      if (sharedMaps > 0) toast.success(t('groups.sharedMaps', { count: sharedMaps }));
       if (hiddenDatasets.length > 0) setHidden({ datasets: hiddenDatasets, closes: false });
       return;
     } finally {

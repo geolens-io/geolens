@@ -441,6 +441,20 @@ describe('sharing in the story details dialog', () => {
     });
   });
 
+  it('says that maps were shared when the title is refused after that', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    vi.mocked(setStoryGroups).mockRejectedValueOnce(blockedBy([{ id: 'm1', name: 'Private tracks', can_share: true }]));
+    vi.mocked(updateStory).mockRejectedValueOnce(new ApiError('Nope', 500));
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    await saveDetails(user);
+    await user.click(await screen.findByRole('button', { name: 'Share my maps and save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("The groups are saved. The other changes aren't saved yet.");
+    expect(toast.success).toHaveBeenCalledWith('Groups saved, and 1 of your maps is now shared with them.');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
   it('says the groups are not saved when the map question is cancelled', async () => {
     const { user, onOpenChange } = openDialog(STORY);
     vi.mocked(setStoryGroups).mockRejectedValue(blockedBy([{ id: 'm2', name: 'Their tracks', can_share: false }]));
