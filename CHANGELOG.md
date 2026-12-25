@@ -358,39 +358,6 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
-- Saving a dataset's metadata no longer replaces what someone else saved in the same
-  field meanwhile. The page names the field, shows the other value and asks which one
-  to keep. This covers the pending edits, the title and the data's start and end
-  dates. A visibility or theme category change is refused with a message instead.
-  Leaving the page with the question open asks first.
-- A dataset's title or data date that couldn't be saved stays in the open editor with
-  the reason under it, also when you switch tabs. The editor used to close and the
-  typed text was lost.
-- The report button no longer covers Save in a dataset's pending edits bar.
-- A raster's Access tab names its COG download, and Provenance on a dataset's
-  Overview says "1 feature" for a version with one.
-- "Create New Dataset" says at the column why its name was refused.
-- The Quality Score card on a dataset has a Recompute button for people who can edit
-  it, so the score can follow metadata edits.
-- The Python example on a dataset's Access tab loads every feature. It loaded the
-  first 10 without saying so. For a dataset that isn't open to everyone it shows
-  where the API key goes.
-- "Click to add" on a dataset's Metadata tab opens the field for typing with one
-  click.
-- Pressing Enter in the catalog search no longer lets the suggestion list open over
-  the results.
-- The "Dates covered by the data" filter in search now takes a From and To range
-  and applies it with Apply, as "Date Added" does. It used to apply the first
-  digit typed for the year and close. In both filters, emptying the two dates and
-  choosing Apply removes the filter.
-- Messages no longer cover Save and Discard in the bar for unsaved metadata edits,
-  and that bar no longer covers the text editor you are typing in.
-- Saving pending edits on a dataset now says which field the server refused and
-  why, such as a source URL that isn't a web address, and keeps every edit. A
-  refused contact or keyword shows one message with its reason, not two without.
-- Undo on a dataset's map now takes back one whole edit: a finished drag, a moved
-  or added vertex, or the last vertex of a line or polygon still being drawn. It
-  used to go back one mouse movement at a time.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
