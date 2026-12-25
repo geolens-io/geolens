@@ -67,7 +67,7 @@ const LAYERS = [
   makeLayer('stops', 'Stops', { parent_group_id: 'group' }),
 ];
 
-function Harness({ initialSelection = [] as string[], onClosed = () => {} }) {
+function Harness({ initialSelection = [] as string[], onClosed = () => {}, onRename = vi.fn(), onRenameGroup = vi.fn() }) {
   const [open, setOpen] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set(initialSelection));
@@ -95,7 +95,8 @@ function Harness({ initialSelection = [] as string[], onClosed = () => {} }) {
           onReorder={vi.fn()}
           onOpacityChange={vi.fn()}
           onRemove={vi.fn()}
-          onRename={vi.fn()}
+          onRename={onRename}
+          onRenameGroup={onRenameGroup}
           onDuplicate={vi.fn()}
           onKeyboardReorder={vi.fn()}
           onAddDataClick={vi.fn()}
@@ -205,7 +206,9 @@ describe('LayerStackSheet Escape', () => {
     ['a group', 'Group options for Transit', 'Rename group', 'Group name', 'Transit'],
   ])('cancels renaming %s before it closes the sheet', async (_name, menu, item, field, original) => {
     const user = userEvent.setup();
-    render(<Harness />);
+    const onRename = vi.fn();
+    const onRenameGroup = vi.fn();
+    render(<Harness onRename={onRename} onRenameGroup={onRenameGroup} />);
     await chooseFromMenu(user, menu, item);
     await user.type(await screen.findByRole('textbox', { name: field }), 'x');
 
@@ -213,6 +216,8 @@ describe('LayerStackSheet Escape', () => {
       expect(screen.queryByRole('textbox', { name: field })).toBeNull();
       expect(screen.getByText(original)).toBeInTheDocument();
     });
+    expect(onRename).not.toHaveBeenCalled();
+    expect(onRenameGroup).not.toHaveBeenCalled();
   });
 
   it('clears the layer search before it closes the sheet', async () => {

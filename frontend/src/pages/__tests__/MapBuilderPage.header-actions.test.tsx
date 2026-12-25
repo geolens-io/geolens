@@ -1502,6 +1502,48 @@ describe('MapBuilderPage layers sheet below 1100px', () => {
     await waitFor(expectDone);
   });
 
+  it.each([
+    ['opens the attribute table', 'stackRow.kebabAttributeTable'],
+    ['zooms to a layer', 'stackRow.kebabZoomToLayer'],
+  ])('below 800px also closes the layer editor when the row menu %s', async (_name, item) => {
+    mockIsEditorHidden = true;
+    mockExpandedLayerId = 'l-trails';
+    const choose = async () => {
+      const { user, unmount } = await openSheet();
+      await user.click(row('l-trails').querySelector<HTMLElement>('[data-kebab-trigger]')!);
+      await user.click(await screen.findByRole('menuitem', { name: item }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+      unmount();
+    };
+    await choose();
+    expect(mockHandleToggleExpand.mock.calls).toEqual([['']]);
+
+    // From 800px the editor has its own column and stays open.
+    mockHandleToggleExpand.mockClear();
+    mockIsEditorHidden = false;
+    await choose();
+    expect(mockHandleToggleExpand).not.toHaveBeenCalled();
+  });
+
+  it('below 800px keeps the layer editor when the row menu closes an open attribute table', async () => {
+    mockIsEditorHidden = true;
+    mockExpandedLayerId = 'l-trails';
+    const { user } = await openSheet();
+    const choose = async () => {
+      await user.click(row('l-trails').querySelector<HTMLElement>('[data-kebab-trigger]')!);
+      await user.click(await screen.findByRole('menuitem', { name: 'stackRow.kebabAttributeTable' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+    };
+    await choose();
+    expect(await screen.findByRole('button', { name: 'attributeTableDrawer.close' })).toBeInTheDocument();
+    mockHandleToggleExpand.mockClear();
+
+    await user.click(layersButton());
+    await choose();
+    expect(screen.queryByRole('button', { name: 'attributeTableDrawer.close' })).toBeNull();
+    expect(mockHandleToggleExpand).not.toHaveBeenCalled();
+  });
+
   it('closes the sheet when a suggested dataset is added to an empty map', async () => {
     mockLocalLayers = [];
     const datasetId = '11111111-1111-4111-8111-111111111111';

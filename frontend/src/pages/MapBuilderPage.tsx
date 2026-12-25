@@ -1875,6 +1875,12 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     basemapPosition: basemapState.config.basemap_position ?? 'bottom',
   };
 
+  // The narrow-screen editor sheet would cover what the table or a zoom fits the map to.
+  // Not handleCloseEditor: it moves focus to the layer's row, and the control in use keeps it.
+  const closeNarrowEditor = () => {
+    if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+  };
+
   const closeLayerSheet = () => {
     // Synchronous, so the sheet has let go of focus and whatever opens next
     // can hand it back to the Layers button.
@@ -1939,9 +1945,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
           handleCloseAttributeTable();
         }
         else if (toolbarTableLayer) {
-          // The narrow-screen editor sheet would cover the features the table fits to.
-          // Not handleCloseEditor: it moves focus to the layer's row, and the Table tool keeps it.
-          if (isEditorHidden && isEditorOpen) layers.handleToggleExpand('');
+          closeNarrowEditor();
           handleOpenAttributeTable(toolbarTableLayer.id, 'toolbar');
         }
       }}
@@ -2092,9 +2096,16 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                 onAddLayerToGroup={closingLayerSheet(handleAddLayerToFolderGroup)}
                 onSettingsClick={closingLayerSheet(handlePanelSettingsClick)}
                 onDuplicate={closingLayerSheet(handleRowDuplicate)}
-                onZoomToLayer={closingLayerSheet(layers.handleZoomToLayer)}
+                onZoomToLayer={closingLayerSheet((layerId) => {
+                  closeNarrowEditor();
+                  layers.handleZoomToLayer(layerId);
+                })}
                 onAnalyzeLayer={closingLayerSheet(handleAnalyzeLayer)}
-                onOpenAttributeTable={closingLayerSheet(handleOpenAttributeTable)}
+                onOpenAttributeTable={closingLayerSheet((layerId) => {
+                  // A second activation closes the table, which needs no room.
+                  if (attributeTableLayerId !== layerId) closeNarrowEditor();
+                  handleOpenAttributeTable(layerId);
+                })}
               />
             </PanelErrorBoundary>
           </LayerStackSheet>
