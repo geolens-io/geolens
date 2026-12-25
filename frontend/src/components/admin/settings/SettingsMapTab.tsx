@@ -155,9 +155,11 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
     setters.basemaps(basemaps.filter((b) => b.id !== id));
   }
 
+  const cannotAdd = checkingPmtilesUrl || !newName.trim() || !newUrl.trim();
+
   async function handleAdd() {
+    if (cannotAdd) return;
     setUrlError('');
-    if (!newName.trim() || !newUrl.trim()) return;
     const trimmedUrl = newUrl.trim();
     if (!isValidTileUrl(trimmedUrl)) {
       setUrlError(t('settings.basemaps.urlError'));
@@ -333,7 +335,14 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
                 />
                 <p className="text-xs text-muted-foreground">{t('settings.basemaps.apiKeyHelp', 'Use {api_key} in the tile URL as a placeholder. The key is interpolated server-side.')}</p>
               </div>
-              <Button variant="outline" size="sm" onClick={handleAdd} disabled={checkingPmtilesUrl || !newName.trim() || !newUrl.trim()}>
+              {/* Not `disabled`: adding empties the form, which would drop the keyboard focus. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleAdd}
+                aria-disabled={cannotAdd}
+                className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              >
                 {checkingPmtilesUrl ? t('settings.basemaps.checkingUrl', 'Checking…') : t('settings.basemaps.add')}
               </Button>
             </div>

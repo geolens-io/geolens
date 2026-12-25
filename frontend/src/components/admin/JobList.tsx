@@ -315,7 +315,7 @@ export function JobList() {
             size="sm"
             onClick={hasFilters ? clearFilters : undefined}
             aria-disabled={!hasFilters}
-            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
           >
             {t('jobs.filters.clear')}
           </Button>
