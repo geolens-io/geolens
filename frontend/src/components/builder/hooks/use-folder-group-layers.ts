@@ -20,6 +20,7 @@ interface UseFolderGroupLayersParams {
   layersRef: React.RefObject<MapLayerResponse[]>;
   setLocalLayers: React.Dispatch<React.SetStateAction<MapLayerResponse[]>>;
   setGroupMeta: React.Dispatch<React.SetStateAction<Record<string, { expanded: boolean }>>>;
+  openFolder: (groupId: string) => void;
   setHasUnsavedChanges: React.Dispatch<React.SetStateAction<boolean>>;
   mapInstanceRef: React.RefObject<MaplibreMap | null>;
   /** Folder ids the user deleted, which a refused layer removal never brings back. */
@@ -30,6 +31,7 @@ export function useFolderGroupLayers({
   layersRef,
   setLocalLayers,
   setGroupMeta,
+  openFolder,
   setHasUnsavedChanges,
   mapInstanceRef,
   deletedFoldersRef,
@@ -195,12 +197,9 @@ export function useFolderGroupLayers({
       // that emptied group row in the same write.
       return pruneEmptyFolderGroups(next).map((l, i) => ({ ...l, sort_order: i }));
     });
-    setGroupMeta((prev) => {
-      if (prev[groupId]?.expanded) return prev;
-      return { ...prev, [groupId]: { expanded: true } };
-    });
+    openFolder(groupId);
     setHasUnsavedChanges(true);
-  }, [setLocalLayers, setGroupMeta, setHasUnsavedChanges]);
+  }, [setLocalLayers, openFolder, setHasUnsavedChanges]);
 
   const handleMoveLayerOutOfGroup = useCallback((layerId: string) => {
     setLocalLayers((prev) => {

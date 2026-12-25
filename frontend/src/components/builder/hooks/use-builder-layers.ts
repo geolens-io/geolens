@@ -435,6 +435,19 @@ export function useBuilderLayers(
     deletedFoldersRef,
   });
 
+  const setGroupExpanded = useCallback((groupId: string, expanded: boolean) => {
+    setGroupMeta((prev) => ({ ...prev, [groupId]: { expanded } }));
+    // Only folders are remembered; the basemap row starts closed on every open.
+    const shownMapId = layersMapIdRef.current;
+    if (shownMapId && layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
+      writeFolderExpansion(shownMapId, groupId, expanded);
+    }
+  }, []);
+  // Shows a layer that was just put in the folder.
+  const openFolder = useCallback((groupId: string) => {
+    if (!groupMetaRef.current[groupId]?.expanded) setGroupExpanded(groupId, true);
+  }, [setGroupExpanded]);
+
   // Folder-group handlers (create / rename / ungroup / toggle-vis /
   // delete / add-to-group / move-out).
   const {
@@ -449,6 +462,7 @@ export function useBuilderLayers(
     layersRef,
     setLocalLayers,
     setGroupMeta,
+    openFolder,
     setHasUnsavedChanges,
     mapInstanceRef,
     deletedFoldersRef,
@@ -696,14 +710,8 @@ export function useBuilderLayers(
 
   const handleToggleGroupExpand = useCallback((groupId: string) => {
     if (!groupId) return;
-    const expanded = !(groupMetaRef.current[groupId]?.expanded ?? false);
-    setGroupMeta((prev) => ({ ...prev, [groupId]: { expanded } }));
-    // Only folders are remembered; the basemap row starts closed on every open.
-    const shownMapId = layersMapIdRef.current;
-    if (shownMapId && layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
-      writeFolderExpansion(shownMapId, groupId, expanded);
-    }
-  }, []);
+    setGroupExpanded(groupId, !(groupMetaRef.current[groupId]?.expanded ?? false));
+  }, [setGroupExpanded]);
 
   const handleZoomToLayer = useCallback((layerId: string) => {
     const map = mapInstanceRef.current;
@@ -975,9 +983,7 @@ export function useBuilderLayers(
                 // Group membership is unsaved frontend state: mark dirty so Save
                 // persists it and the refetch sync doesn't wipe it, and
                 // auto-expand the group so the child is visible.
-                setGroupMeta((prev) =>
-                  prev[parentGroupId]?.expanded ? prev : { ...prev, [parentGroupId]: { expanded: true } },
-                );
+                openFolder(parentGroupId);
               }
             }
             // Named toast when datasetName is provided; generic otherwise.
@@ -1005,7 +1011,7 @@ export function useBuilderLayers(
         },
       );
     },
-    [mapId, addLayerMutation, t, saveBaselineSyncRef, whenActive],
+    [mapId, addLayerMutation, t, saveBaselineSyncRef, whenActive, openFolder],
   );
   // Adds the entry intent's dataset once. Depends on mapData so the effect
   // re-evaluates once initializedRef is set.

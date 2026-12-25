@@ -244,6 +244,20 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     ]);
   });
 
+  it('patches only the new layer when a dataset opens a folder stored closed', async () => {
+    const marker = { folderGroupId: 'group-1', folderGroupName: 'Transit', folderGroupExpanded: false };
+    const child = makeBuilderLayer({ id: 'child', sort_order: 0, style_config: { builder: marker } });
+    const { result, mutate } = renderCombined(makeBuilderMap([child]));
+    act(() => { result.current.handleAddDataset('ds-new', undefined, 'group-1'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess(makeBuilderLayer({ id: 'new', dataset_id: 'ds-new', sort_order: 1 })); });
+    expect(result.current.groupMeta['group-1']).toEqual({ expanded: true });
+
+    await act(async () => { await result.current.handleSave(); });
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    // The folder still opens closed for everyone else.
+    expect(diff.updated).toEqual([{ id: 'new', style_config: { builder: marker } }]);
+  });
+
   it.each([
     ['ungrouped after the copy arrived', false, false],
     ['ungrouped while the copy was being made', true, false],
