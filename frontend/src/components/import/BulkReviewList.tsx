@@ -639,7 +639,7 @@ export function BulkReviewList({
       </div>
 
       {/* Action bar */}
-      <div className="flex items-center gap-3 border-t border-dashed border-border pt-4">
+      <div className="flex flex-wrap items-center gap-3 border-t border-dashed border-border pt-4">
         <div className="flex-1">
           <p className="text-xs font-semibold">
             {(tilesetCount > 0
@@ -658,7 +658,7 @@ export function BulkReviewList({
             {entries.length === 1 ? t('review.singleActionHint') : t(hasMultiLayerFile ? 'review.actionHintMultiLayer' : 'review.actionHint')}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {entries.length > 1 && rasterReadyCount >= 2 && onCommitAllAsVrt && (
             <Button
               variant="secondary"
