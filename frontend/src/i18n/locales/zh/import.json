@@ -507,7 +507,6 @@
     "cog": "COG：",
     "date": "日期：",
     "validCog": "有效 COG",
-    "willConvert": "将转换",
     "geometryType": "几何类型",
     "featureCount": "要素数量",
     "layerName": "图层名称",
@@ -725,7 +724,9 @@
     "defaultsConfirmTitle": "使用默认值导入批次？",
     "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的修改（包括名称、描述、可见性、几何和栅格设置）将被舍弃，但会保留您输入的 CRS（除非您选择了其他坐标列）。仍缺少 CRS 的文件不会导入。多图层文件仅导入所选图层。",
     "confirmDefaults": "使用默认值导入",
-    "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中"
+    "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中",
+    "noFeatures": "无要素",
+    "layersIgnoreCrs": "输入的 CRS 仅适用于此图层。要一次导入所有图层，请将其清除。"
   },
   "status": {
     "uploading": "正在上传",
@@ -734,7 +735,9 @@
     "needsCrs": "需要 CRS",
     "importing": "正在导入",
     "ready": "已就绪",
-    "failed": "已失败"
+    "failed": "已失败",
+    "checkCrs": "检查 CRS",
+    "warnings": "有警告"
   },
   "pointcloud": {
     "points": "点数",

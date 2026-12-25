@@ -4,7 +4,7 @@
  * shows it verbatim when this table doesn't otherwise recognize it, instead
  * of collapsing to the generic "submitted values are invalid" fallback.
  */
-import { requestPresignedUpload, uploadFile, uploadFromUrl } from '@/api/ingest';
+import { probeService, requestPresignedUpload, uploadFile, uploadFromUrl } from '@/api/ingest';
 import { requestPresignedReupload } from '@/api/datasets';
 import { ApiError } from '@/api/client';
 
@@ -42,6 +42,13 @@ describe('upload and reupload doors show an unmapped 422 detail verbatim', () =>
     await expect(uploadFile(new File(['PK'], 'campus.zip'))).rejects.toThrow(
       'Archive contains a path outside the tileset root: ../secrets.txt',
     );
+  });
+
+  it('the service probe names a host that does not resolve', async () => {
+    const detail = 'Could not resolve hostname: gis.example.invalid';
+    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(400, detail)));
+
+    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(detail);
   });
 
   it('the presigned upload door shows the refusal verbatim', async () => {

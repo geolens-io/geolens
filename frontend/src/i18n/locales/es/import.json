@@ -428,7 +428,6 @@
     "cog": "COG:",
     "date": "Fecha:",
     "validCog": "COG válido",
-    "willConvert": "Se convertirá",
     "geometryType": "Tipo de geometría",
     "featureCount": "Número de entidades",
     "layerName": "Nombre de la capa",
@@ -644,7 +643,9 @@
     "defaultsConfirmTitle": "¿Importar el lote con valores predeterminados?",
     "defaultsConfirmDescription": "Se usarán los nombres de archivo y la visibilidad privada. Se descartarán los cambios en los formularios de revisión, incluidos nombre, descripción, visibilidad, geometría y ajustes ráster, pero se conserva el CRS que haya introducido, salvo que haya elegido otras columnas de coordenadas. Los archivos a los que aún les falta un CRS no se importan. Cada archivo con varias capas importa solo la capa seleccionada.",
     "confirmDefaults": "Importar con valores predeterminados",
-    "progressDetailWithFailures": "{{done}} completos · {{failed}} fallidos o cancelados · {{active}} en curso · {{queued}} en cola"
+    "progressDetailWithFailures": "{{done}} completos · {{failed}} fallidos o cancelados · {{active}} en curso · {{queued}} en cola",
+    "noFeatures": "sin entidades",
+    "layersIgnoreCrs": "El CRS introducido solo se aplica a esta capa. Para importar todas las capas a la vez, bórrelo."
   },
   "eyebrow": "Importar",
   "pageDescription": "Sube archivos, registra tablas de tu Postgres o conecta un servicio remoto. GeoLens detecta geometría, esquema y CRS, luego hace los datos consultables, estilizables e integrables.",
@@ -734,7 +735,9 @@
     "needsCrs": "Falta el CRS",
     "importing": "Importando",
     "ready": "Listo",
-    "failed": "Error"
+    "failed": "Error",
+    "checkCrs": "Revisar CRS",
+    "warnings": "Advertencias"
   },
   "pointcloud": {
     "points": "Puntos",

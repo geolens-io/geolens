@@ -428,7 +428,6 @@
     "cog": "COG :",
     "date": "Date :",
     "validCog": "COG valide",
-    "willConvert": "Sera converti",
     "geometryType": "Type de géométrie",
     "featureCount": "Nombre d'entités",
     "layerName": "Nom de la couche",
@@ -644,7 +643,9 @@
     "defaultsConfirmTitle": "Importer le lot avec les valeurs par défaut ?",
     "defaultsConfirmDescription": "Les noms de fichier et la visibilité privée seront utilisés. Les modifications des formulaires de vérification, notamment les noms, descriptions, visibilité, géométrie et paramètres raster, seront ignorées, mais un SCR saisi est conservé, sauf si vous avez choisi d'autres colonnes de coordonnées. Les fichiers auxquels il manque encore un SCR ne sont pas importés. Chaque fichier multicouche importe uniquement la couche sélectionnée.",
     "confirmDefaults": "Importer avec les valeurs par défaut",
-    "progressDetailWithFailures": "{{done}} terminés · {{failed}} en échec ou annulés · {{active}} en cours · {{queued}} en attente"
+    "progressDetailWithFailures": "{{done}} terminés · {{failed}} en échec ou annulés · {{active}} en cours · {{queued}} en attente",
+    "noFeatures": "aucune entité",
+    "layersIgnoreCrs": "Le SCR saisi ne s'applique qu'à cette couche. Pour importer toutes les couches à la fois, effacez-le."
   },
   "eyebrow": "Importer",
   "pageDescription": "Chargez des fichiers, enregistrez des tables depuis votre Postgres ou connectez un service distant. GeoLens détecte la géométrie, le schéma et le SCR, puis rend les données interrogeables, stylisables et intégrables.",
@@ -734,7 +735,9 @@
     "needsCrs": "SCR requis",
     "importing": "Import",
     "ready": "Prêt",
-    "failed": "Échec"
+    "failed": "Échec",
+    "checkCrs": "Vérifier le SCR",
+    "warnings": "Avertissements"
   },
   "pointcloud": {
     "points": "Points",

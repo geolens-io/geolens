@@ -7,6 +7,7 @@ import { clearUrlImport, startUrlImport } from '@/api/url-import-session';
 import { clearServiceImport, startServicePreview } from '@/api/service-url-session';
 import { useAuthStore } from '@/stores/auth-store';
 
+const commitImport = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
   uploadFromUrl: vi.fn(),
   previewFile: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock('@/api/ingest', () => ({
   ...api,
   getJobStatus: vi.fn(async () => ({ status: 'pending' })),
   getUploadConfig: () => new Promise(() => {}),
-  commitImport: vi.fn(),
+  commitImport,
   cancelJob: vi.fn(),
   probeService: vi.fn(),
   arcgisSignin: vi.fn(),
@@ -63,6 +64,24 @@ test('a file URL review comes back with its layer and edits', async () => {
   const view = render(<UrlImportForm />);
   await editTitle('Edited paths');
   view.unmount();
+
+  render(<UrlImportForm />);
+  expect(await screen.findByLabelText('Name *')).toHaveValue('Edited paths');
+  expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
+});
+
+test('a file URL import refused while the tab was closed comes back with its layer and edits', async () => {
+  api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  api.previewFile.mockResolvedValue({ ...PREVIEW, layer_name: 'paths' });
+  let refuse!: (err: Error) => void;
+  commitImport.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+  startUrlImport('https://files.example.test/roads.gpkg');
+  const view = render(<UrlImportForm />);
+  await editTitle('Edited paths');
+  await userEvent.click(screen.getByRole('button', { name: 'Import Dataset' }));
+  expect(commitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths' }));
+  view.unmount();
+  refuse(new Error('refused'));
 
   render(<UrlImportForm />);
   expect(await screen.findByLabelText('Name *')).toHaveValue('Edited paths');

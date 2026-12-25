@@ -4,11 +4,13 @@ import { cn } from '@/lib/utils';
 import { fileEntryStatusColors } from '@/lib/status-colors';
 import type { FileEntryStatus } from '@/types/api';
 
-const STATUS_CONFIG: Partial<Record<FileEntryStatus | 'needs-crs', { key: string; pulse?: boolean }>> = {
+const STATUS_CONFIG: Partial<Record<FileEntryStatus | 'needs-crs' | 'check-crs' | 'warnings', { key: string; pulse?: boolean }>> = {
   uploading: { key: 'status.uploading', pulse: true },
   previewing: { key: 'status.detecting', pulse: true },
   preview: { key: 'status.detected' },
   'needs-crs': { key: 'status.needsCrs' },
+  'check-crs': { key: 'status.checkCrs' },
+  warnings: { key: 'status.warnings' },
   committing: { key: 'status.importing', pulse: true },
   tracking: { key: 'status.ready' },
   complete: { key: 'status.ready' },

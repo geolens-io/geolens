@@ -241,7 +241,7 @@ describe('URL import lifecycle', () => {
     const select = screen.getByLabelText('urlImport.layerLabel');
     expect(select).toBeEnabled();
     await user.click(select);
-    await user.click(await screen.findByRole('option', { name: 'layer_b' }));
+    await user.click((await screen.findAllByRole('option'))[1]);
 
     await waitFor(() =>
       expect(mockPreviewFile).toHaveBeenLastCalledWith('job-m', 'layer_b'),
@@ -272,7 +272,7 @@ describe('URL import lifecycle', () => {
 
     // Braces: the disabled picker must not open, so no layer can be chosen.
     fireEvent.keyDown(select, { key: 'ArrowDown' });
-    expect(screen.queryByRole('option', { name: 'layer_b' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
 
     // Still committing — no re-preview, and the controls that a bounce
     // through `review` would have re-enabled are all still shut.

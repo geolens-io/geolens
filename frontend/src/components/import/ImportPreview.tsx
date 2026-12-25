@@ -98,7 +98,7 @@ export function ImportPreview({ preview, source = 'file' }: ImportPreviewProps) 
           </div>
           <div>
             <span className="text-muted-foreground">{t('preview.cog')}</span>{' '}
-            {preview.is_cog_compliant ? t('preview.validCog') : t('preview.willConvert')}
+            {preview.is_cog_compliant ? t('preview.validCog') : t('detect.willConvert')}
           </div>
           {preview.temporal_start && (
             <div>

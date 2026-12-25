@@ -854,12 +854,13 @@ restart and what to do when an upgrade fails partway.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
 - The finish card for uploaded files shows each file's import warnings, as File
-  URL and Service URL already did. It no longer calls a dataset ready when the
-  import had to remove geometry.
+  URL and Service URL already did, and marks that file **Warnings** instead of
+  **Ready**.
 - The import review lets you replace a detected CRS. When a vector file or
   raster has no CRS, the review says so and asks for its EPSG code before the
   import can start. When a file read as EPSG:4326 has coordinates outside
   longitude and latitude, the review warns that the import would remove them.
+  **Ingest all layers** is off while a CRS is entered for one layer.
 - A ZIP that GeoLens can't read as one dataset is refused with the data formats
   found in it and what to do. The codes are `archive_mixed_content`,
   `archive_holds_rasters`, `archive_holds_tileset` and `archive_no_data`

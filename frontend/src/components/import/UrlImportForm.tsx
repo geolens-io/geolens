@@ -19,7 +19,7 @@ import type {
   CommitImportRequest,
   UrlUploadKind,
 } from '@/types/api';
-import { allowedTilesetExtensions, crsFormProps, isFilePreview, isRasterPreview, isTilesetPreview } from './utils';
+import { allowedTilesetExtensions, crsFormProps, isFilePreview, isRasterPreview, isTilesetPreview, layerOptionLabel } from './utils';
 import { ImportPreview } from './ImportPreview';
 import { ImportMetadataForm } from './ImportMetadataForm';
 import { OmittedDataNotes } from './OmittedDataNotes';
@@ -80,6 +80,12 @@ function isGoneError(err: unknown): boolean {
  * track. Single-file, single-dataset; multi-layer containers get a layer
  * picker before commit.
  */
+/** Preview the layer whose form values were kept, or else the server's default. */
+function previewKeptLayer(jobId: string) {
+  const layer = peekUrlImport()?.draft?.layer;
+  return layer ? previewFile(jobId, layer) : previewFile(jobId);
+}
+
 export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   const { t } = useTranslation('import');
   const [step, setStep] = useState<UrlStep>('idle');
@@ -206,9 +212,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
       setStep('previewing');
       setError(null);
       try {
-        // A remount goes back to the layer whose form values were kept.
-        const layer = peekUrlImport()?.draft?.layer;
-        const preview = await (layer ? previewFile(id, layer) : previewFile(id));
+        const preview = await previewKeptLayer(id);
         if (!mountedRef.current) return;
         setPreviewData(preview);
         setStep('review');
@@ -331,7 +335,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
           err instanceof ApiError ? err.message : t('urlImport.commitFailed');
         setError(msg);
         try {
-          const preview = await previewFile(committingJobId);
+          const preview = await previewKeptLayer(committingJobId);
           if (!mountedRef.current) return;
           setPreviewData(preview);
           setStep('review');
@@ -501,7 +505,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
               <SelectContent>
                 {fp.layers?.map((layer) => (
                   <SelectItem key={layer.name} value={layer.name}>
-                    {layer.name}
+                    {layerOptionLabel(layer, t)}
                   </SelectItem>
                 ))}
               </SelectContent>

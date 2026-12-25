@@ -87,6 +87,8 @@ describe('BulkTrackingList', () => {
 
     expect(screen.getByText('5 features lost their geometry entirely')).toBeVisible();
     expect(screen.getByText(/finished with warnings/)).toBeInTheDocument();
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
     expect(screen.queryByText(/Ready to query, style, and map/)).not.toBeInTheDocument();
   });
 

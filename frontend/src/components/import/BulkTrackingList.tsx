@@ -218,7 +218,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <Badge variant="outline" className="text-2xs">{getVisibilityLabel(t, entry.visibility)}</Badge>
                   </div>
                 </div>
-                <StatusPill status="complete" />
+                <StatusPill status={hasIngestWarnings(entry.job) ? 'warnings' : 'complete'} />
                 <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
             ))}

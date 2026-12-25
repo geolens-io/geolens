@@ -189,6 +189,62 @@ describe('BulkReviewList with coordinates that are not degrees', () => {
   });
 });
 
+describe('BulkReviewList and an entered CRS', () => {
+  it('does not import every layer at once while a CRS is entered for one', async () => {
+    const user = userEvent.setup();
+    const onIngestAllLayers = vi.fn();
+    render(
+      <BulkReviewList
+        entries={[withPreview('a', { crs: 4326, coordinates_outside_lonlat: true, layers: [{ name: 'zones' }, { name: 'places' }] })]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        onIngestAllLayers={onIngestAllLayers}
+        isCommitting={false}
+      />,
+    );
+    const all = screen.getByTestId('ingest-all-layers-a');
+    expect(all).toBeEnabled();
+    await user.type(screen.getByLabelText('CRS Override'), '2056');
+    expect(all).toBeDisabled();
+    expect(screen.getByText(/applies to this layer only/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('CRS Override'));
+    expect(all).toBeEnabled();
+  });
+
+  it('marks a file whose coordinates need a look until a CRS is entered', async () => {
+    const user = userEvent.setup();
+    renderEntry(withPreview('entry-1', { crs: 4326, coordinates_outside_lonlat: true }));
+    expect(screen.getByText('Check CRS')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('CRS Override'), '2056');
+    expect(screen.queryByText('Check CRS')).not.toBeInTheDocument();
+  });
+
+  it('shows it on a raster card', async () => {
+    const user = userEvent.setup();
+    renderEntry(rasterEntry(null));
+    await user.type(screen.getByLabelText('CRS Override'), '2056');
+    expect(screen.getAllByText(/EPSG:2056/)).toHaveLength(2);
+  });
+
+  it('says that a file without a CRS is read as longitude and latitude', () => {
+    renderEntry(geojsonEntry(null, false));
+    expect(screen.getByText(/read as longitude and latitude \(EPSG:4326\)/)).toBeInTheDocument();
+  });
+
+  it('names an empty layer in the layer list', async () => {
+    Element.prototype.hasPointerCapture = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    renderEntry(withPreview('entry-1', { crs: 4326, layer_name: 'filled', layers: [
+      { name: 'empty', feature_count: 0, field_count: 2 }, { name: 'filled', feature_count: 3, field_count: 2 },
+    ] }));
+    const picker = screen.getAllByRole('combobox').find((c) => c.textContent?.includes('filled'))!;
+    await user.click(picker);
+    expect(await screen.findByRole('option', { name: 'empty (no features, 2 columns)' })).toBeInTheDocument();
+  });
+});
+
 describe('BulkReviewList after a file is removed', () => {
   it('opens the next file in place of the open one', async () => {
     const user = userEvent.setup();

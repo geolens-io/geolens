@@ -142,6 +142,8 @@ function assetUnavailableReasonText(
   }
 }
 
+const PAGE_SIZE = 50;
+
 export function StacImportForm() {
   const { t } = useTranslation('import');
   // Per-item failures arrive in a 200 response, outside the client's error localization.
@@ -207,6 +209,9 @@ export function StacImportForm() {
   const cloudMode = catalogInfo ? cloudCoverMode(catalogInfo.conforms_to ?? []) : null;
   const items = searchResult.items;
   const matchedCount = searchResult.matched;
+  // Some catalogs cap or estimate the count, so a full last page may still have a next one.
+  const allListed = matchedCount != null && searchResult.items.length >= matchedCount
+    && searchResult.items.length % PAGE_SIZE !== 0;
   useEffect(() => {
     if (items.some((i) => i.cloud_cover != null)) setCloudCoverSeen(true);
   }, [items]);
@@ -338,7 +343,7 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo!.url,
         collections: [collection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...(auth ? { auth } : {}),
       });
       if (gen !== searchGenRef.current) return;
@@ -410,7 +415,7 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo.url,
         collections: [selectedCollection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...built.filters,
         ...(auth ? { auth } : {}),
       });
@@ -441,7 +446,7 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo.url,
         collections: [selectedCollection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...appliedFilters,
         next_page: nextPage,
         ...(auth ? { auth } : {}),
@@ -1172,7 +1177,7 @@ export function StacImportForm() {
           })}
         </div>
 
-        {nextPage && !(matchedCount != null && searchResult.items.length >= matchedCount) && (
+        {nextPage && !allListed && (
           <div className="flex justify-center">
             <Button
               type="button"

@@ -484,4 +484,10 @@ describe('StacImportForm selection cap', () => {
     expect(await screen.findByText('only')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'stac.loadMore' })).not.toBeInTheDocument();
   });
+
+  test('Load more stays after a full page, since the count may be capped', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `scene-${i}`);
+    await driveToItemsStep(page(ids, { matched: 50, next_page: { token: 'x' } }));
+    expect(await screen.findByRole('button', { name: 'stac.loadMore' })).toBeInTheDocument();
+  });
 });

@@ -507,7 +507,6 @@
     "cog": "COG:",
     "date": "Date:",
     "validCog": "Valid COG",
-    "willConvert": "Will convert",
     "geometryType": "Geometry Type",
     "featureCount": "Feature Count",
     "layerName": "Layer Name",
@@ -725,7 +724,9 @@
     "defaultsConfirmTitle": "Import batch with defaults?",
     "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. Edits in the review forms, including names, descriptions, visibility, geometry, and raster settings, will be discarded, but a CRS you entered is kept unless you chose other coordinate columns. Files that still need a CRS are not imported. Each multi-layer file imports only its selected layer.",
     "confirmDefaults": "Import with defaults",
-    "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued"
+    "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued",
+    "noFeatures": "no features",
+    "layersIgnoreCrs": "The CRS you entered applies to this layer only. To import all layers at once, clear it."
   },
   "status": {
     "uploading": "Uploading",
@@ -734,7 +735,9 @@
     "needsCrs": "CRS needed",
     "importing": "Importing",
     "ready": "Ready",
-    "failed": "Failed"
+    "failed": "Failed",
+    "checkCrs": "Check CRS",
+    "warnings": "Warnings"
   },
   "pointcloud": {
     "points": "Points",

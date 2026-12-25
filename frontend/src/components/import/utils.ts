@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { FileEntry, FilePreviewResponse, RasterPreviewResponse } from '@/types/api';
 import { isRasterPreview, isTilesetPreview, isPointCloudPreview, needsCrs } from '@/lib/import-preview';
+import { formatNumber } from '@/lib/format';
 import type { DataKind } from './TypeTag';
 import { kindFromExtension } from './TypeTag';
 
@@ -65,6 +66,27 @@ export function crsFormProps(preview: FilePreviewResponse | RasterPreviewRespons
     coordinatesOutsideLonLat: file?.coordinates_outside_lonlat ?? false,
     crsHelpText: helpKey ? t(helpKey) : undefined,
   };
+}
+
+/** Whether the file is still read as degrees although its coordinates can't all be. */
+export function coordinatesNeedCheck(preview: FilePreviewResponse, srid: number | null | undefined): boolean {
+  return Boolean(preview.coordinates_outside_lonlat) && (!srid || srid === 4326);
+}
+
+/** A layer picker's text: name, rows and columns. */
+export function layerOptionLabel(
+  layer: NonNullable<FilePreviewResponse['layers']>[number],
+  t: TFunction<'import'>,
+): string {
+  // GDAL can't always count a layer; an unknown count reads as unavailable, not as zero.
+  const rows = layer.feature_count === 0
+    ? t('bulk.noFeatures')
+    : t('bulk.rowCount', { count: layer.feature_count ?? 0, value: formatNumber(layer.feature_count) });
+  const columns = t('bulk.columnCount', {
+    count: layer.field_count ?? 0,
+    value: formatNumber(layer.field_count),
+  });
+  return t('bulk.sheetOption', { name: layer.name, rows, columns });
 }
 
 /**

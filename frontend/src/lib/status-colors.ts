@@ -118,6 +118,8 @@ export const fileEntryStatusColors: Record<string, string> = {
   previewing: semanticBadgeColors.info,
   preview: semanticBadgeColors.success,
   'needs-crs': semanticBadgeColors.warning,
+  'check-crs': semanticBadgeColors.warning,
+  warnings: semanticBadgeColors.warning,
   committing: 'border-primary/30 bg-primary/10 text-primary',
   tracking: semanticBadgeColors.success,
   complete: semanticBadgeColors.success,
