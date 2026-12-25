@@ -21,7 +21,6 @@ from sqlalchemy.orm import joinedload
 
 from app.core.identity import Identity
 from app.modules.catalog.authorization import apply_visibility_filter
-from app.modules.catalog.datasets.domain._sql_safety import SAFE_COLUMN_NAME_RE
 from app.modules.catalog.datasets.domain.models import (
     AttributeMetadata,
     Dataset,
@@ -611,11 +610,6 @@ async def get_related_records(
     target_ds = target_result.scalar_one_or_none()
     if target_ds is None:
         raise ValueError("Target dataset not found")
-
-    if not SAFE_COLUMN_NAME_RE.match(
-        rel.source_column
-    ) or not SAFE_COLUMN_NAME_RE.match(rel.target_column):
-        raise ValueError("Invalid column name in relationship")
 
     # A raster/VRT endpoint dataset (or a cold-evicted/partial
     # vector table) resolves to a missing data.<table>, raising

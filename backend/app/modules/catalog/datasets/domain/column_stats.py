@@ -155,7 +155,6 @@ async def get_distinct_values(
     column the table doesn't have.
     """
     _validate_identifier(table_name, "table name")
-    _validate_identifier(column_name, "column name")
     if allowed_tables is not None and table_name not in allowed_tables:
         raise PermissionError(f"Access denied to table: {table_name!r}")
 
@@ -214,10 +213,6 @@ async def get_column_null_cardinality(
     candidates: list[tuple[str, str, str]] = []
     for col in columns:
         if not col or col not in live_columns:
-            continue
-        try:
-            _validate_identifier(col, "column name")
-        except ValueError:
             continue
         candidates.append((col, quote_ident_for_text(col), live_columns[col][1]))
         if len(candidates) >= max_columns:
@@ -290,7 +285,6 @@ async def get_column_stats(
             ``quantiles`` always has exactly class_count - 1 entries.
     """
     _validate_identifier(table_name, "table name")
-    _validate_identifier(column_name, "column name")
     if allowed_tables is not None and table_name not in allowed_tables:
         raise PermissionError(f"Access denied to table: {table_name!r}")
 
@@ -311,7 +305,7 @@ async def get_column_stats(
         # Non-numeric: return a categorical summary instead of casting.
         distinct_q = _distinct_operand(col_q, udt_name)
         cat_sql = text(
-            # codeql[py/sql-injection] column passed _validate_identifier and is quoted by quote_ident_for_text; table via _qtable
+            # codeql[py/sql-injection] column exists in the table and is quoted by quote_ident_for_text; table via _qtable
             f"SELECT COUNT({col_q}), COUNT(DISTINCT {distinct_q}) "
             f"FROM {tbl_q} "
             f"WHERE {col_q} IS NOT NULL"
@@ -332,7 +326,7 @@ async def get_column_stats(
     fractions_str = ", ".join(str(f) for f in fractions)
 
     combined_sql = text(
-        # codeql[py/sql-injection] column passed _validate_identifier and is quoted by quote_ident_for_text; table via _qtable; fractions are computed from an int
+        # codeql[py/sql-injection] column exists in the table and is quoted by quote_ident_for_text; table via _qtable; fractions are computed from an int
         f"SELECT MIN({col_q}::numeric), MAX({col_q}::numeric), "
         f"COUNT({col_q}), AVG({col_q}::numeric), "
         f"percentile_cont(ARRAY[{fractions_str}]::double precision[]) "
