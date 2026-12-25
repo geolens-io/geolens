@@ -747,6 +747,69 @@ describe('inline cell editor', () => {
     expect(apiFetch).toHaveBeenCalledTimes(saves);
   });
 
+  describe('focus after an editor closes with a key', () => {
+    function setup() {
+      const show = (...rows: [number, number][]) => vi.mocked(useDatasetRows).mockReturnValue({
+        data: { ...ROWS_RESPONSE, rows: rows.map(([gid, population]) => ({ gid, population })), approximate_total: 3 },
+        refetch: vi.fn(),
+      } as unknown as ReturnType<typeof useDatasetRows>);
+      show([1, 100], [2, 200], [3, 300]);
+      const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
+      return {
+        user: userEvent.setup(),
+        refetch: (...rows: [number, number][]) => { show(...rows); rerender(<AttributeTable datasetId="ds" canEdit />); },
+        cell: (value: number) => screen.getByRole('button', { name: `Edit population, ${value}` }),
+        table: screen.getByRole('region', { name: 'Feature attributes' }),
+      };
+    }
+
+    it('stays on the saved cell, also when the refetch moves its row', async () => {
+      const { user, refetch, cell } = setup();
+      act(() => cell(100).focus());
+      await user.keyboard('{Enter}250{Enter}');
+      expect(cell(100)).toHaveFocus();
+      refetch([2, 200], [1, 250], [3, 300]);
+      expect(cell(250)).toHaveFocus();
+      refetch([2, 200], [3, 300], [1, 250]);
+      expect(cell(250)).toHaveFocus();
+    });
+
+    it.each(['{Escape}', '250{Escape}', '{Enter}'])('returns to the cell when %s saves nothing', async (keys) => {
+      const { user, cell } = setup();
+      await user.click(cell(100));
+      await user.keyboard(keys);
+      expect(cell(100)).toHaveFocus();
+      expect(apiFetch).not.toHaveBeenCalled();
+    });
+
+    it('goes to the table when the row leaves the page', async () => {
+      const { user, refetch, cell, table } = setup();
+      await user.click(cell(100));
+      await user.keyboard('250{Enter}');
+      refetch([2, 200], [3, 300]);
+      expect(table).toHaveFocus();
+    });
+
+    it('leaves focus the user moved, during the save or after it', async () => {
+      const { user, refetch, cell } = setup();
+      let save!: () => void;
+      apiFetch.mockReturnValueOnce(new Promise((resolve) => { save = () => resolve({}); }));
+      await user.click(cell(100));
+      await user.keyboard('250{Enter}');
+      const filter = screen.getByRole('textbox', { name: 'Filter population' });
+      act(() => filter.focus());
+      await act(async () => save());
+      expect(filter).toHaveFocus();
+
+      await user.click(cell(200));
+      await user.keyboard('{Escape}{Tab}');
+      expect(screen.getByRole('checkbox', { name: 'Select row 3' })).toHaveFocus();
+      await user.click(document.body);
+      refetch([3, 300], [2, 200]);
+      expect(document.body).toHaveFocus();
+    });
+  });
+
   it.each(['corrected', 'cancelled'])('holds the page for a failed edit until it is %s', async (outcome) => {
     showPages();
     const user = userEvent.setup();

@@ -369,6 +369,9 @@ restart and what to do when an upgrade fails partway.
 - Each editable cell in a dataset's Data tab now has a name for screen readers
   with its column and value, such as "Edit plantdate, 2024-05-01" or "Edit
   plantdate, empty". Empty cells had no name and filled ones read only their value.
+  After Enter or Escape closes a cell's editor, focus returns to that cell, or to
+  the table when the saved row is no longer on the page. It was lost before, so
+  the next Tab started at the top of the page.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
