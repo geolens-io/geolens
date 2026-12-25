@@ -1129,7 +1129,6 @@ async def create_download_token_endpoint(
     Anonymous callers are allowed for public datasets. The returned token has
     ``typ='download'``, ``scope='dataset:{dataset_id}'``, and a TTL of 120s.
     """
-
     import jwt as _jwt
 
     from app.modules.catalog.authorization import (
@@ -1334,7 +1333,6 @@ async def list_my_api_keys(
         .limit(limit)
     )
     keys = result.scalars().all()
-    now = datetime.now(UTC)
     return ApiKeyListResponse(
         items=[
             ApiKeyListItem(
@@ -1347,7 +1345,7 @@ async def list_my_api_keys(
                 dataset_id=k.dataset_id,
                 created_at=k.created_at,
                 last_used_at=k.last_used_at,
-                stopped_reason=k.stopped_reason(now),
+                stopped_reason=k.stopped_reason(datetime.now(UTC)),
             )
             for k in keys
         ],

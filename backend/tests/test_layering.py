@@ -1351,7 +1351,8 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/router_sharing.py": 581,
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
-    "backend/app/modules/admin/router_operations.py": 348,
+    # Lists the keys of an account and why each stopped.
+    "backend/app/modules/admin/router_operations.py": 350,
     "backend/app/modules/settings/router_public.py": 195,
 }
 
@@ -1522,7 +1523,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
-    "backend/app/modules/auth/dependencies.py": 1113,
+    "backend/app/modules/auth/dependencies.py": 1105,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the map
     # version layer writes check and return, each passing the caller whose
@@ -1533,8 +1534,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # creates handle idempotent repeats and dry runs.
     "backend/app/modules/catalog/features/router.py": 1864,
     # Native search and OGC Records share visibility, query parsing and pagination;
-    # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1507,
+    # the collections routes also answer under the desktop entry's gate, and the
+    # facet counts take the search's needs_attention.
+    "backend/app/modules/catalog/search/router.py": 1509,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
