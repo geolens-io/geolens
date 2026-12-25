@@ -326,6 +326,21 @@ describe('handleAddDataset extended signature (Phase 1040 POL-03/05)', () => {
     expect(result.current.localLayers.map((l) => l.id)).toEqual(['above', 'group-2', 'new-layer']);
   });
 
+  it.each([
+    ['at the top', undefined],
+    ['to a folder', 'group-1'],
+  ])('keeps an edit to a layer a refetch listed before the add %s completed', (_where, folderId) => {
+    const group = { ...makeMockLayer({ id: 'group-1', sort_order: 0 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const listed = makeMockLayer({ id: 'new-layer', sort_order: 1 });
+    const { result, mutate } = renderBuilderLayers(makeMapData([group, listed]));
+
+    act(() => { result.current.handleAddDataset('ds-99', undefined, folderId); });
+    act(() => { result.current.handleOpacityChange('new-layer', 0.4); });
+    act(() => { mutate.mock.calls[0][1].onSuccess(listed); });
+
+    expect(result.current.localLayers.find((l) => l.id === 'new-layer')?.opacity).toBe(0.4);
+  });
+
   it('adds at the top when the folder was ungrouped while the request ran', () => {
     const top = makeMockLayer({ id: 'top', sort_order: 0 });
     const group = { ...makeMockLayer({ id: 'group-1', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
