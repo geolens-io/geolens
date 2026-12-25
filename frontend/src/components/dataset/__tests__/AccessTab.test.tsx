@@ -195,7 +195,7 @@ describe('AccessTab', () => {
   it.each([
     ['public', 'headers = {}'],
     ['private', 'headers = {"X-Api-Key": "YOUR_API_KEY"}'],
-  ])('copies a Python snippet for a %s dataset that follows every page', async (visibility, headers) => {
+  ] as const)('copies a Python snippet for a %s dataset that follows every page', async (visibility, headers) => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     render(<AccessTab dataset={makeDataset({ visibility })} />);
