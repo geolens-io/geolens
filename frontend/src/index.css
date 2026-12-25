@@ -636,6 +636,27 @@ html [data-sonner-toaster][data-sonner-theme] {
   }
 }
 
+/* A story's map on a short screen: the zoom and fullscreen buttons go in one row,
+ * since a column of them would run under the source credits. The coordinate pill
+ * moves beside the legend button to make room.
+ */
+.story-map-area {
+  container: story-map / size;
+}
+@container story-map (max-height: 239px) {
+  .maplibregl-ctrl-top-right {
+    display: flex;
+    flex-direction: row-reverse;
+  }
+  .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+    display: flex;
+  }
+  .story-map-area [data-coord-readout="true"] {
+    right: auto;
+    left: 3.5rem;
+  }
+}
+
 /* Globe projection: the space behind the sphere. Nothing inside a MapLibre
  * style can paint the void around a globe: the atmosphere pass returns alpha 0
  * for rays that miss the planet, the canvas clears transparent, and the

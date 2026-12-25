@@ -261,7 +261,7 @@ export function StoryReader({
           <div
             ref={mapArea}
             className={cn(
-              floating ? 'absolute inset-0' : 'relative h-[45vh] shrink-0 md:h-auto md:min-w-0 md:flex-1',
+              floating ? 'absolute inset-0' : 'story-map-area relative basis-[45vh] md:min-w-0 md:flex-1',
             )}
           >
             <StoryMapPane
@@ -526,7 +526,8 @@ function StoryStepper({
       role="group"
       aria-label={t('reader.stepperLabel')}
       onKeyDown={handleKeyDown}
-      className={cn('flex min-h-0 flex-1 flex-col bg-background', !textOnly && 'border-t')}
+      // On a short screen the map gives up its height first, so the text keeps a few lines.
+      className={cn('flex min-h-[min(13rem,65%)] flex-1 flex-col bg-background', !textOnly && 'border-t')}
     >
       <div
         ref={contentRef}

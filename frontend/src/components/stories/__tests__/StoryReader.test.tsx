@@ -99,6 +99,15 @@ describe('narrow stepper', () => {
     expect(pane.resolved?.scene.map_id).toBe('map-a');
   });
 
+  it('keeps a minimum height for the text and lets the map shrink', () => {
+    renderReader();
+    const stepper = screen.getByRole('region', { name: 'The tracks' }).parentElement;
+    expect(stepper).toHaveClass('min-h-[min(13rem,65%)]');
+    const mapArea = screen.getByTestId('story-map').parentElement;
+    expect(mapArea).toHaveClass('story-map-area', 'basis-[45vh]');
+    expect(mapArea).not.toHaveClass('shrink-0');
+  });
+
   it('leaves the arrow keys to a code block that scrolls sideways', async () => {
     const spies = [
       vi.spyOn(HTMLPreElement.prototype, 'scrollWidth', 'get').mockReturnValue(800),
