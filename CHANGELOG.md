@@ -410,8 +410,9 @@ restart and what to do when an upgrade fails partway.
   field keeps the current sharing.
 - The API description of a manifest apply result now says what `visibility`
   and `groups` mean while a job that another account accepted from a held run
-  is pending: `groups` are the dataset's current groups, and `visibility` does
-  not yet count the groups the job shares with.
+  is pending: `visibility` does not yet count the groups the job shares with,
+  and `groups` are the dataset's current groups, or empty when `visibility`
+  reads `private`.
 - When a version 2 manifest entry changes only a dataset's sharing and more
   people can now see the dataset, the apply says so with warning `A057`. Only
   the dry run did before.
