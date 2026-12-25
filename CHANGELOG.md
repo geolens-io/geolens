@@ -372,6 +372,12 @@ restart and what to do when an upgrade fails partway.
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. It lists the layers and exits 2, and the new
   `--layer` option picks one.
+- A source column named `gid` keeps its values. Text, decimals, empty or repeated
+  values and numbers above 2147483647 were lost without a warning, or failed the
+  import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
+  the usual note that the column was renamed. A `gid` with a different whole
+  number in every row is still the feature id. To bring a lost column back,
+  replace the dataset with the same file.
 - OGC, STAC and DCAT links and the connection snippets now use your address when
   you set only `PUBLIC_APP_URL`. Both compose files filled in
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to

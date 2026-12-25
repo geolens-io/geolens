@@ -24,6 +24,7 @@ from app.processing.ingest.shapefile_source import (
     declares_dbf_encoding,
     zip_dataset_root,
 )
+from app.platform.column_names import LOADED_ROW_KEY
 from app.platform.service_items import materialise_oapif_items, recognise_esri_oapif
 from app.platform.service_endpoints import (
     assert_endpoints_stay_on_origin,
@@ -1315,6 +1316,15 @@ async def _run_file_ogr2ogr(
             or cmd[swap] != fallback_from
             or b"does not match column type" not in stderr
         ):
+            if proc.returncode == 0 and b"ERROR " in stderr:
+                # GDAL can exit 0 after it failed to read part of a file, such
+                # as the geometries past the end of a truncated .shp.
+                structlog.get_logger().warning(
+                    "ogr2ogr reported errors and exited 0",
+                    stderr=scrub_pg_destination_echo(
+                        stderr.decode(errors="replace").strip()
+                    ),
+                )
             return proc.returncode, stderr
         structlog.get_logger().info(
             "point layer holds multi-part points; storing as multi"
@@ -1400,7 +1410,7 @@ async def run_ogr2ogr(
         "-nln",
         f"{schema}.{table_name}",
         "-lco",
-        "FID=gid",
+        f"FID={LOADED_ROW_KEY}",
         # -lco PRECISION=NO forces numeric-family fields to FLOAT8/INTEGER/
         # VARCHAR instead of GDAL's default PG NUMERIC. It trades declared
         # precision/scale (values above 2^53 may lose integer precision) for
@@ -1619,7 +1629,7 @@ async def run_ogr2ogr_service(
         "-nln",
         f"{schema}.{table_name}",
         "-lco",
-        "FID=gid",
+        f"FID={LOADED_ROW_KEY}",
         # -lco PRECISION=NO: same tradeoff as run_ogr2ogr — see its comment.
         "-lco",
         "PRECISION=NO",
