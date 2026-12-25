@@ -1590,6 +1590,19 @@ async def test_the_job_list_finds_the_jobs_whose_archive_is_held(
         assert listed.status_code == 200, listed.text
         ids = {job["id"] for job in listed.json()["jobs"]}
         assert str(held) in ids
+        row = next(j for j in listed.json()["jobs"] if j["id"] == str(held))
+        assert row["archive_upload_path"] == await test_db_session.scalar(
+            select(IngestJob.file_path).where(IngestJob.id == held)
+        )
+        assert row["archive_upload_path"]
+        everything = await client.get(
+            "/admin/jobs/", params={"limit": 200}, headers=admin_auth_header
+        )
+        paths = {
+            job["id"]: job["archive_upload_path"] for job in everything.json()["jobs"]
+        }
+        assert paths[str(owed)] is None
+        assert paths[str(released)] is None
         assert not {str(owed), str(released)} & ids
     finally:
         await _drop(test_db_session, held, held_record)

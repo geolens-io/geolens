@@ -175,7 +175,7 @@ function SystemHealthCard() {
               icon={Cog}
               label={t('infrastructure.worker')}
               health={data.health.worker}
-              detail={data.health.worker.status === 'ok' ? undefined : t('infrastructure.workerStopped')}
+              detail={{ stopped: t('infrastructure.workerStopped'), error: t('infrastructure.workerUnknown') }[data.health.worker.status]}
             />
           )}
           <div className="flex items-center gap-3 py-2.5">

@@ -25,12 +25,20 @@ vi.mock('@/hooks/use-admin', () => ({
 vi.mock('@/components/admin/AIStatusCard', () => ({ AIStatusCard: () => null }));
 
 it('does not call the system operational while no worker runs', () => {
-  infrastructure.worker = { status: 'error', latency_ms: 1 };
+  infrastructure.worker = { status: 'stopped', latency_ms: 1 };
   render(<StatsOverview />);
 
   expect(screen.queryByText('All Systems Operational')).not.toBeInTheDocument();
   expect(screen.getByText('Background worker')).toBeInTheDocument();
   expect(screen.getByText(/Not running: imports and other jobs wait/)).toBeInTheDocument();
+});
+
+it('says the status is unknown when the worker could not be checked', () => {
+  infrastructure.worker = { status: 'error', latency_ms: 1 };
+  render(<StatsOverview />);
+
+  expect(screen.getByText(/Status unknown/)).toBeInTheDocument();
+  expect(screen.queryByText(/Not running/)).not.toBeInTheDocument();
 });
 
 it('lists a running worker as healthy', () => {

@@ -135,34 +135,40 @@ async def check_health(*, include_errors: bool = False) -> dict[str, Any]:
 WORKER_HEARTBEAT_STALE_SECS = 60
 
 
-async def _check_worker() -> None:
+async def _worker_reported() -> bool:
     from app.core.db import engine  # late-bind for tests
 
     async with engine.connect() as conn:
-        alive = await conn.scalar(
+        return await conn.scalar(
             text(
                 "SELECT EXISTS (SELECT 1 FROM catalog.procrastinate_workers"
                 " WHERE last_heartbeat > now() - make_interval(secs => :stale))"
             ),
             {"stale": WORKER_HEARTBEAT_STALE_SECS},
         )
-    if not alive:
-        raise LookupError(
-            f"no worker has reported in the last {WORKER_HEARTBEAT_STALE_SECS} seconds"
-        )
 
 
 async def check_worker_health() -> dict[str, Any]:
-    """Whether a background worker is running.
+    """Whether a background worker is running: ``stopped`` when none has
+    reported lately, ``error`` when the question can't be answered.
 
     Kept out of ``check_health``: ``/health`` answers for the API process, and
     a stopped worker must not restart it.
     """
+    reported = False
+
+    async def ask() -> None:
+        nonlocal reported
+        reported = await _worker_reported()
+
     token = _include_probe_errors.set(True)
     try:
-        return await _probe("worker", _check_worker())
+        result = await _probe("worker", ask())
     finally:
         _include_probe_errors.reset(token)
+    if result["status"] == "ok" and not reported:
+        result["status"] = "stopped"
+    return result
 
 
 async def check_readiness() -> dict[str, str]:

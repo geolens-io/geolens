@@ -273,7 +273,8 @@
         "upload_changed_id": "文件列表已更新。请检查列表并重新输入数据集 ID。"
       },
       "retryTimedOut": "GeoLens 未能及时响应。归档复制可能仍在进行，请几分钟后再查看此作业。",
-      "badge": "已完成，归档待处理"
+      "badge": "已完成，归档待处理",
+      "recordedAt": "任务记录的位置："
     },
     "noMatches": "没有符合这些筛选条件的任务"
   },
@@ -343,7 +344,8 @@
     "oidc": "OIDC",
     "refresh": "刷新基础设施状态",
     "worker": "后台工作进程",
-    "workerStopped": "未运行：导入和其他任务将等待其启动"
+    "workerStopped": "未运行：导入和其他任务将等待其启动",
+    "workerUnknown": "状态未知：检查失败"
   },
   "ai": {
     "title": "AI",

@@ -78,6 +78,7 @@ from app.platform.jobs.defer_guard import (
     defer_with_orphan_guard,
     make_ingest_job_failed_rollback,
 )
+from app.platform.jobs.archive_hold import held_upload_path
 from app.platform.jobs.models import (
     IngestJob,
     ACTIVE_BACKFILL_INDEX_NAME,
@@ -885,6 +886,7 @@ async def list_admin_jobs(
             source_url=_listed_source_url(job),
             restart_source=None if can_retry else _restart_source(job),
             user_metadata=public_job_metadata(job.user_metadata),
+            archive_upload_path=held_upload_path(job),
             created_by=job.created_by,
             username=username,
             started_at=job.started_at,

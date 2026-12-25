@@ -105,6 +105,7 @@ export function JobArchiveHold({ job }: { job: AdminJobResponse }) {
           datasetId={job.dataset_id as string}
           reason={reasonLabel(t, review)}
           retryable={review !== 'archive_unknown'}
+          uploadPath={job.archive_upload_path ?? null}
           panel={panel}
           onSettled={(message, owed = false) => setSettled({ message, owed })}
           onUnheard={() => setUnheard(job)}
@@ -121,12 +122,13 @@ interface HeldArchiveProps {
   datasetId: string;
   reason: string;
   retryable: boolean;
+  uploadPath: string | null;
   panel: RefObject<HTMLDivElement | null>;
   onSettled: (message: string, owed?: boolean) => void;
   onUnheard: () => void;
 }
 
-function HeldArchive({ jobId, datasetId, reason, retryable, panel, onSettled, onUnheard }: HeldArchiveProps) {
+function HeldArchive({ jobId, datasetId, reason, retryable, uploadPath, panel, onSettled, onUnheard }: HeldArchiveProps) {
   const { t } = useTranslation('admin');
   const [releaseOpen, setReleaseOpen] = useState(false);
   const retry = useRetryJobArchive();
@@ -138,6 +140,12 @@ function HeldArchive({ jobId, datasetId, reason, retryable, panel, onSettled, on
         {t('jobs.archive.held', { reason })}
       </p>
       {retryable && <p className="text-xs text-muted-foreground">{t('jobs.archive.putBack')}</p>}
+      {uploadPath && (
+        <p className="text-xs text-muted-foreground">
+          {t('jobs.archive.recordedAt')}{' '}
+          <code className="break-all rounded bg-muted px-2 py-1">{uploadPath}</code>
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"

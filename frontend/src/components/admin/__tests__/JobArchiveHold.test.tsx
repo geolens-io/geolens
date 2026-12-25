@@ -87,6 +87,12 @@ describe('JobArchiveHold', () => {
     expect(screen.getByText(/copy it in under another name, then rename it into place/)).toBeInTheDocument();
   });
 
+  it('names the place the job records', () => {
+    render(<JobArchiveHold job={{ ...heldJob(), archive_upload_path: 'staging/job-1/roads.gpkg' }} />);
+
+    expect(screen.getByText('staging/job-1/roads.gpkg')).toBeInTheDocument();
+  });
+
   it.each([
     ['archived', 'success', 'The original is archived.'],
     ['owed', 'warning', 'The archive copy failed. GeoLens will retry it automatically.'],

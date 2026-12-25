@@ -273,7 +273,8 @@
         "upload_changed_id": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie die Datensatz-ID erneut ein."
       },
       "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut.",
-      "badge": "Abgeschlossen, Archivierung angehalten"
+      "badge": "Abgeschlossen, Archivierung angehalten",
+      "recordedAt": "Der Auftrag verzeichnet es unter:"
     },
     "noMatches": "Keine Aufträge entsprechen diesen Filtern"
   },
@@ -930,7 +931,8 @@
     "oidc": "OIDC",
     "refresh": "Infrastrukturstatus aktualisieren",
     "worker": "Hintergrund-Worker",
-    "workerStopped": "Läuft nicht: Importe und andere Aufträge warten, bis er startet"
+    "workerStopped": "Läuft nicht: Importe und andere Aufträge warten, bis er startet",
+    "workerUnknown": "Status unbekannt: Die Prüfung ist fehlgeschlagen"
   },
   "saml": {
     "title": "SAML SSO",

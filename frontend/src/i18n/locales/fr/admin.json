@@ -273,7 +273,8 @@
         "upload_changed_id": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau l’identifiant du jeu de données."
       },
       "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes.",
-      "badge": "Terminée, archivage en attente"
+      "badge": "Terminée, archivage en attente",
+      "recordedAt": "La tâche l'enregistre à :"
     },
     "noMatches": "Aucune tâche ne correspond à ces filtres"
   },
@@ -930,7 +931,8 @@
     "oidc": "OIDC",
     "refresh": "Actualiser le statut de l'infrastructure",
     "worker": "Processus d'arrière-plan",
-    "workerStopped": "Arrêté : les imports et autres tâches attendent son démarrage"
+    "workerStopped": "Arrêté : les imports et autres tâches attendent son démarrage",
+    "workerUnknown": "État inconnu : la vérification a échoué"
   },
   "saml": {
     "title": "SSO SAML",

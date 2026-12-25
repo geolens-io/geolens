@@ -273,7 +273,8 @@
         "upload_changed_id": "The files changed since they were listed. Check the list and type the dataset ID again."
       },
       "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes.",
-      "badge": "Complete, archive on hold"
+      "badge": "Complete, archive on hold",
+      "recordedAt": "The job records it at:"
     },
     "noMatches": "No jobs match these filters"
   },
@@ -343,7 +344,8 @@
     "oidc": "OIDC",
     "refresh": "Refresh infrastructure status",
     "worker": "Background worker",
-    "workerStopped": "Not running: imports and other jobs wait until it starts"
+    "workerStopped": "Not running: imports and other jobs wait until it starts",
+    "workerUnknown": "Status unknown: the check failed"
   },
   "ai": {
     "title": "AI",

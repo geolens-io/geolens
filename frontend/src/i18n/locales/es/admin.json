@@ -273,7 +273,8 @@
         "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
       },
       "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos.",
-      "badge": "Completado, archivado en espera"
+      "badge": "Completado, archivado en espera",
+      "recordedAt": "El trabajo lo registra en:"
     },
     "noMatches": "Ningún trabajo coincide con estos filtros"
   },
@@ -930,7 +931,8 @@
     "oidc": "OIDC",
     "refresh": "Actualizar estado de infraestructura",
     "worker": "Proceso en segundo plano",
-    "workerStopped": "Detenido: las importaciones y otros trabajos esperan hasta que se inicie"
+    "workerStopped": "Detenido: las importaciones y otros trabajos esperan hasta que se inicie",
+    "workerUnknown": "Estado desconocido: la comprobación falló"
   },
   "saml": {
     "title": "SSO SAML",

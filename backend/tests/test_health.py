@@ -308,12 +308,23 @@ async def test_infrastructure_reports_whether_a_worker_runs(
 
     try:
         assert (await worker_status("5 seconds"))["status"] == "ok"
-        assert (await worker_status("5 minutes"))["status"] == "error"
-        assert (await worker_status(None))["status"] == "error"
+        assert (await worker_status("5 minutes"))["status"] == "stopped"
+        assert (await worker_status(None))["status"] == "stopped"
         assert "worker" not in (await client.get("/health")).json().get("providers", {})
     finally:
         await test_db_session.execute(text("DELETE FROM catalog.procrastinate_workers"))
         await test_db_session.commit()
+
+
+@pytest.mark.anyio
+async def test_a_worker_probe_that_fails_does_not_say_stopped():
+    from app.observability.health.service import check_worker_health
+
+    async def unreachable():
+        raise ConnectionError("no answer")
+
+    with patch("app.observability.health.service._worker_reported", unreachable):
+        assert (await check_worker_health())["status"] == "error"
 
 
 def test_infrastructure_response_schema():
