@@ -36,6 +36,7 @@ from app.platform.jobs.models import (
 from app.platform.record_audience import VISIBILITY_ORDER, PublicationRefused
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import ACTIVE_RUN_STATUSES, DatasetBusyError
+from app.platform.request_credential import is_publish_key
 from app.processing.embeddings.helpers import defer_embedding
 from app.processing.ingest.manifest_dataset_fields import (
     COLLECTION_METADATA_KEY,
@@ -324,7 +325,8 @@ def _narrower_kept_message(
     dataset has, whose data ``changed`` in GeoLens, None when that can't be
     told: the audience it names was chosen for the data it published."""
     cause = (
-        f"The data in {dataset.title!r} was changed in GeoLens since the last publish"
+        f"{dataset.title!r} was changed in GeoLens since the last publish, while "
+        "your data is the same as then. Your data isn't sent again"
         if changed
         else f"GeoLens can't tell whether the data in {dataset.title!r} was "
         "changed since the last publish"
@@ -333,13 +335,49 @@ def _narrower_kept_message(
         code=EDITED_SINCE_PUBLISH,
         severity="warning",
         message=(
-            f"{cause}, so the narrower sharing it has in GeoLens was kept. This "
-            "publish gives nobody new access to it."
+            f"{cause}{' and' if changed else ', so'} the narrower sharing it "
+            "has in GeoLens was kept. This publish gives nobody new access to it."
         ),
         fix=(
             "To share it with more people, change its sharing in GeoLens, or "
             "publish changed data."
         ),
+    )
+
+
+async def note_data_not_sent(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields,
+    completed_job: IngestJob,
+    existing: Any,
+) -> None:
+    """Add warning A053 to a repeated entry whose dataset changed in GeoLens
+    since ``completed_job``, the last publish of its key: "unchanged" is said
+    of the entry, and the two no longer match. Nothing is added when an A053
+    is there already, or when the job recorded no data version to compare."""
+    if any(m.code == EDITED_SINCE_PUBLISH for m in fields.messages):
+        return
+    if not await changed_since_publish(db, completed_job, existing):
+        return
+    replace = "publish it as new"
+    # A publish key may not replace a raster, so it isn't told to try.
+    if not (is_publish_key(db) and existing.record.record_type == "raster_dataset"):
+        replace = f"change the data in your project and publish again, or {replace}"
+    fields.messages.append(
+        ManifestMessage(
+            code=EDITED_SINCE_PUBLISH,
+            severity="warning",
+            message=(
+                f"Your data for {dataset.title!r} is the same as at the last "
+                "publish, but the dataset was changed in GeoLens since then. "
+                "Your data isn't sent again, and GeoLens keeps its version."
+            ),
+            fix=(
+                "To keep the version in GeoLens, do nothing. To use your data "
+                f"instead, {replace}."
+            ),
+        )
     )
 
 
@@ -408,7 +446,7 @@ async def restore_sharing(
     sharing, and importing would overwrite changes made in GeoLens, which a
     repeated entry leaves alone. Data that isn't known to be what the job
     left can hold more than the entry shares, so it then only takes access
-    away, and warning A053 says what it kept back. An apply compares and
+    away, and warning A053 says so. An apply compares and
     decides holding the catalog rows, which every writer of the dataset's
     sharing or data version takes. Commits only what it publishes, or a dry
     run.
@@ -434,6 +472,7 @@ async def restore_sharing(
         left_off = await note_groups_left_off(db, dataset, user, fields, existing)
         if _names_more(dataset, visibility, granted, left_off):
             fields.messages.append(_narrower_kept_message(dataset, changed))
+        await note_data_not_sent(db, dataset, fields, completed_job, existing)
     # A level the dataset has already needs no permission to keep. The status
     # may have been changed in GeoLens too, and stays.
     entry = entry.model_copy(

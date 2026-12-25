@@ -1362,7 +1362,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes the sharing a changed or
     # repeated entry names.
-    "backend/app/processing/ingest/manifest_service.py": 1634,
+    "backend/app/processing/ingest/manifest_service.py": 1640,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the

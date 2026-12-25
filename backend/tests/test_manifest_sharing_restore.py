@@ -42,6 +42,7 @@ from tests.test_manifest_dataset_fields import (
     _entry,
     _in_flight,
     _publish_key,
+    _published_by_manifest,
     _queue_update,
     _record,
     _request,
@@ -535,10 +536,10 @@ async def test_what_was_edited_in_geolens_stays_when_the_sharing_is_restored(
 
 @pytest.mark.parametrize("change", [_restore_previous, _delete_a_feature])
 @pytest.mark.parametrize(
-    "now, ends, message, codes",
+    "now, ends, message",
     [
-        ("public", "internal", SHARING_NARROWED, []),
-        ("private", "private", None, ["A053"]),
+        ("public", "internal", SHARING_NARROWED),
+        ("private", "private", None),
     ],
     ids=["raised", "lowered"],
 )
@@ -551,7 +552,6 @@ async def test_a_level_only_comes_down_on_data_changed_in_geolens(
     now,
     ends,
     message,
-    codes,
 ):
     _stage_fixture()
     user = await _admin(test_db_session)
@@ -567,13 +567,13 @@ async def test_a_level_only_comes_down_on_data_changed_in_geolens(
         before = await _state(test_db_session, dataset.id)
 
         preview, _task = await _queue_update(test_db_session, user, entry, dry_run=True)
-        assert _codes(preview) == codes, preview
+        assert _codes(preview) == ["A053"], preview
         assert await _state(test_db_session, dataset.id) == before
 
         result, task = await _queue_update(test_db_session, user, entry)
 
         assert preview.action == result.action == ("update" if message else "skip")
-        assert _codes(result) == codes, result
+        assert _codes(result) == ["A053"], result
         assert message is None or result.message == message
         task.defer_async.assert_not_awaited()
         assert await _record(test_db_session, dataset.id) == (ends, "published")
@@ -596,7 +596,7 @@ async def test_a_level_only_comes_down_on_data_changed_in_geolens(
 
 
 @pytest.mark.parametrize(
-    "level, has, names, ends, action, warned",
+    "level, has, names, ends, action, kept_back",
     [
         ("restricted", "a", "ab", "a", "skip", True),
         ("restricted", "ab", "a", "a", "update", False),
@@ -615,7 +615,7 @@ async def test_a_level_only_comes_down_on_data_changed_in_geolens(
     ],
 )
 async def test_groups_are_only_removed_on_data_changed_in_geolens(
-    test_db_session, clean_tables, level, has, names, ends, action, warned
+    test_db_session, clean_tables, level, has, names, ends, action, kept_back
 ):
     _stage_fixture()
     user = await _admin(test_db_session)
@@ -638,7 +638,10 @@ async def test_groups_are_only_removed_on_data_changed_in_geolens(
 
     for answer in (preview, result):
         assert answer.action == action, answer
-        assert _codes(answer) == (["A053"] if warned else [])
+        assert _codes(answer) == ["A053"]
+        [warning] = answer.messages
+        assert "isn't sent again" in warning.message
+        assert ("narrower sharing" in warning.message) is kept_back
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == (expected_level, "published")
     assert await _dataset_grants(test_db_session, dataset_id) == {
@@ -687,7 +690,8 @@ async def test_only_a_group_that_can_be_shared_with_counts_as_kept_back(
 
     result, _task = await _queue_update(test_db_session, user, entry)
 
-    assert (result.action, _codes(result)) == ("skip", ["A058"]), result
+    assert (result.action, _codes(result)) == ("skip", ["A058", "A053"]), result
+    assert "narrower sharing" not in result.messages[1].message
 
 
 async def test_data_changed_during_the_wait_keeps_the_narrower_sharing(
@@ -711,6 +715,52 @@ async def test_data_changed_during_the_wait_keeps_the_narrower_sharing(
 
     assert (result.action, _codes(result)) == ("skip", ["A053"]), result
     assert await _record(test_db_session, dataset_id) == ("private", "published")
+
+
+_NOT_SENT = "Your data isn't sent again, and GeoLens keeps its version."
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+@pytest.mark.parametrize("visibility", [None, "private"], ids=["unnamed", "named"])
+async def test_a_repeated_publish_warns_when_geolens_changed_the_data(
+    test_db_session, clean_tables, visibility, dry_run
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    entry = _entry(f"repeat-edited-{uuid.uuid4().hex[:6]}", visibility=visibility)
+    dataset_id = await _published_v2(test_db_session, user, entry)
+    await _set_record(test_db_session, dataset_id, "private", "published")
+
+    same, _task = await _queue_update(test_db_session, user, entry, dry_run=dry_run)
+    assert (same.action, same.messages) == ("skip", []), same
+
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+    before = await _state(test_db_session, dataset_id)
+    result, task = await _queue_update(test_db_session, user, entry, dry_run=dry_run)
+
+    assert (result.action, result.errors) == ("skip", []), result
+    [warning] = result.messages
+    assert (warning.code, warning.severity) == ("A053", "warning")
+    assert _NOT_SENT in warning.message
+    assert "publish again" in warning.fix
+    task.defer_async.assert_not_awaited()
+    assert await _state(test_db_session, dataset_id) == before
+
+
+async def test_a_repeated_version_1_publish_answers_the_same_on_changed_data(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    key = "repeat-edited-v1"
+    dataset_id = await _published_by_manifest(test_db_session, user, key)
+
+    same, _task = await _queue_update(test_db_session, user, _entry(key), version="1")
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+    edited, _task = await _queue_update(test_db_session, user, _entry(key), version="1")
+
+    assert same.action == "skip", same
+    assert edited.model_dump() == same.model_dump()
 
 
 def _readers(level: str, groups: set, role_granted: bool) -> set:

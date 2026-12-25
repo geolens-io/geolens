@@ -108,6 +108,7 @@ from app.processing.ingest.manifest_settlement import (
 from app.processing.ingest.manifest_sharing_update import (
     DataChangedDuringPublish,
     needs_import,
+    note_data_not_sent,
     restore_sharing,
     update_sharing,
 )
@@ -1319,7 +1320,8 @@ async def _answer_completed(
     sharing_only: bool,
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
-    with the sharing it names put back if GeoLens changed it since, or with
+    with the sharing it names put back if GeoLens changed it since and
+    warning A053 if GeoLens changed the data, or with
     ``sharing_only`` its new sharing published without importing the data
     again. None when it must be queued as an update instead
     (``needs_import``), which an unchanged entry never is."""
@@ -1353,6 +1355,10 @@ async def _answer_completed(
                 ),
                 lock_rows=lambda: _lock_rows_to_share(db, existing_dataset, user),
             )
+            if answered is None:
+                await note_data_not_sent(
+                    db, dataset, fields, completed_job, existing_dataset
+                )
         except InvalidRequestError as exc:
             # Deleted since it was looked up, as ``_admit_key_dataset`` answers.
             raise key_not_owned() from exc

@@ -436,11 +436,15 @@ restart and what to do when an upgrade fails partway.
   in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group
   the entry left out could keep access. The answer is `update`; the data and
   other edits made in GeoLens are left alone. If the data was changed in GeoLens
-  since the last publish, the entry only takes access away, and warning `A053`
-  says that narrower sharing was kept. If the sharing can't be put back, the
-  answer is still `skip`, with the reason as a warning. While another change
-  holds the dataset, the answer is `dataset_busy`. An entry that names neither
-  field keeps the current sharing.
+  since the last publish, the entry only takes access away. If the sharing can't
+  be put back, the answer is still `skip`, with the reason as a warning. While
+  another change holds the dataset, the answer is `dataset_busy`. An entry that
+  names neither field keeps the current sharing.
+- Publishing an unchanged version 2 manifest entry again now warns with `A053`
+  if the dataset's data was changed in GeoLens since the last publish. Before,
+  GeoLens only said "unchanged", though the data no longer matched yours. The
+  warning says that your data wasn't sent again, that GeoLens kept its version,
+  and how to use yours instead. A dry run says the same.
 - One version 2 publish can now lower the sharing of a dataset and of the maps in
   the same request that show it. It used to refuse the dataset with `A056`. A map
   loses readers first and keeps that sharing even if the dataset is then refused
