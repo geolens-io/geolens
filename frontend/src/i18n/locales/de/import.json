@@ -488,7 +488,7 @@
     "wkt": "WKT",
     "importing": "Wird importiert...",
     "importDataset": "Datensatz importieren",
-    "crsDetected": "Erkanntes KRS: EPSG:{{crs}} (automatisch erkannt; keine Überschreibung nötig)",
+    "crsDetected": "Erkanntes CRS: EPSG:{{crs}} (automatisch erkannt; keine Überschreibung nötig)",
     "crsReplace": "Anderes CRS verwenden",
     "crsReplaceHelp": "Geben Sie den EPSG-Code der Koordinaten ein. Leer lassen, um EPSG:{{crs}} zu verwenden.",
     "crsOutsideLonLat": "Einige Koordinaten in dieser Datei liegen außerhalb des Bereichs von Längen- und Breitengrad. Wenn die Datei nicht EPSG:4326 verwendet, geben Sie ihren EPSG-Code ein. Andernfalls wird Geometrie außerhalb dieses Bereichs beim Import entfernt."
