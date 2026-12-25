@@ -22316,7 +22316,7 @@ export interface operations {
     list_admin_jobs_admin_jobs__get: {
         parameters: {
             query?: {
-                /** @description Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. */
+                /** @description Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. 'archive_held' lists completed jobs whose original could not be archived and waits for an administrator. */
                 status?: string | null;
                 user_id?: string | null;
                 search?: string | null;

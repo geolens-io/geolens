@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
 import { useDataset } from '@/components/dataset/hooks/use-dataset';
 import { useJobsRefreshWhile, useReleaseJobArchive, useRetryJobArchive } from '@/hooks/use-admin';
+import { isArchiveHeld } from './archive-hold';
 import type { AdminJobResponse, ArchiveHoldResponse } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -86,7 +87,7 @@ export function JobArchiveHold({ job }: { job: AdminJobResponse }) {
   const [unheard, setUnheard] = useState<AdminJobResponse | null>(null);
   const metadata = job.user_metadata ?? {};
   const review = metadata.archive_review;
-  const held = job.status === 'complete' && review !== undefined && review !== null && !!job.dataset_id;
+  const held = isArchiveHeld(job);
   const note = job.status === 'complete' ? releasedNote(t, metadata.archive_released) : null;
   // The flags the server reads as an original it still keeps.
   const keepsOriginal = metadata.archive_failed != null || metadata.archive_pending != null;

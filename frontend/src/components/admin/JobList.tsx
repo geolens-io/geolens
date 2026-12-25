@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { startAgainPath } from '@/components/import/start-again';
+import { isArchiveHeld } from './archive-hold';
 import { JobArchiveHold } from './JobArchiveHold';
 import { DataTablePagination } from './DataTablePagination';
 import { SortableColumnHeader, type SortDirection } from './SortableColumnHeader';
@@ -55,6 +56,7 @@ const STATUS_OPTIONS = [
   { value: 'complete', labelKey: 'jobs.filters.complete' },
   { value: 'failed', labelKey: 'jobs.filters.failed' },
   { value: 'awaiting_review', labelKey: 'jobs.filters.awaitingReview' },
+  { value: 'archive_held', labelKey: 'jobs.filters.archiveHeld' },
   { value: 'cancelled', labelKey: 'jobs.filters.cancelled' },
   { value: 'fanned_out', labelKey: 'jobs.filters.fannedOut' },
 ];
@@ -78,13 +80,16 @@ function jobStatusLabel(t: TFunction<'admin'>, status: string): string {
 // what it is waiting on instead.
 function jobBadge(
   t: TFunction<'admin'>,
-  job: Pick<AdminJobResponse, 'status' | 'review_state'>,
+  job: Pick<AdminJobResponse, 'status' | 'review_state' | 'dataset_id' | 'user_metadata'>,
 ): { label: string; className: string } {
   if (job.review_state === 'awaiting') {
     return { label: t('jobs.reviewState.awaiting'), className: semanticBadgeColors.warning };
   }
   if (job.review_state === 'resolved') {
     return { label: t('jobs.reviewState.resolved'), className: 'bg-muted text-muted-foreground border-border' };
+  }
+  if (isArchiveHeld(job)) {
+    return { label: t('jobs.archive.badge'), className: semanticBadgeColors.warning };
   }
   return {
     label: jobStatusLabel(t, job.status),

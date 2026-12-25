@@ -194,7 +194,8 @@
       "user": "Usuario",
       "status": "Estado",
       "clear": "Limpiar",
-      "awaitingReview": "En espera de revisión"
+      "awaitingReview": "En espera de revisión",
+      "archiveHeld": "Archivado en espera"
     },
     "noJobs": "No se encontraron trabajos",
     "table": {
@@ -273,7 +274,8 @@
         "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre.",
         "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
       },
-      "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos."
+      "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos.",
+      "badge": "Completado, archivado en espera"
     }
   },
   "audit": {

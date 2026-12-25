@@ -194,7 +194,8 @@
       "user": "Benutzer",
       "status": "Status",
       "clear": "Zurücksetzen",
-      "awaitingReview": "Wartet auf Prüfung"
+      "awaitingReview": "Wartet auf Prüfung",
+      "archiveHeld": "Archivierung angehalten"
     },
     "noJobs": "Keine Aufträge gefunden",
     "table": {
@@ -273,7 +274,8 @@
         "upload_changed": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie den Namen erneut ein.",
         "upload_changed_id": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie die Datensatz-ID erneut ein."
       },
-      "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut."
+      "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut.",
+      "badge": "Abgeschlossen, Archivierung angehalten"
     }
   },
   "audit": {

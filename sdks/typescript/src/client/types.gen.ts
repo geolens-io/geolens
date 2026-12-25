@@ -18805,7 +18805,7 @@ export type ListAdminJobsAdminJobsGetData = {
         /**
          * Status
          *
-         * Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision.
+         * Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. 'archive_held' lists completed jobs whose original could not be archived and waits for an administrator.
          */
         status?: string | null;
         /**

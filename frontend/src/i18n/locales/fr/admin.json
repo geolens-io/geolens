@@ -194,7 +194,8 @@
       "user": "Utilisateur",
       "status": "Statut",
       "clear": "Effacer",
-      "awaitingReview": "En attente de révision"
+      "awaitingReview": "En attente de révision",
+      "archiveHeld": "Archivage en attente"
     },
     "noJobs": "Aucune tâche trouvée",
     "table": {
@@ -273,7 +274,8 @@
         "upload_changed": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau le nom.",
         "upload_changed_id": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau l’identifiant du jeu de données."
       },
-      "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes."
+      "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes.",
+      "badge": "Terminée, archivage en attente"
     }
   },
   "audit": {

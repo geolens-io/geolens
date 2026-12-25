@@ -1567,3 +1567,31 @@ async def test_a_release_lists_every_copy_storage_can_read(
         assert all(c["deleted_by_cleanup"] for c in detail["locations"])
     finally:
         await _drop(test_db_session, job_id, record_id)
+
+
+async def test_the_job_list_finds_the_jobs_whose_archive_is_held(
+    client, admin_auth_header, test_db_session
+) -> None:
+    held, _, held_record = await _flagged_job(
+        test_db_session, archive_review="archive_unknown"
+    )
+    owed, _, owed_record = await _flagged_job(test_db_session)
+    released, _, released_record = await _flagged_job(
+        test_db_session,
+        failed=False,
+        archive_released={"reason": "archive_unknown"},
+    )
+    try:
+        listed = await client.get(
+            "/admin/jobs/",
+            params={"status": "archive_held", "limit": 200},
+            headers=admin_auth_header,
+        )
+        assert listed.status_code == 200, listed.text
+        ids = {job["id"] for job in listed.json()["jobs"]}
+        assert str(held) in ids
+        assert not {str(owed), str(released)} & ids
+    finally:
+        await _drop(test_db_session, held, held_record)
+        await _drop(test_db_session, owed, owed_record)
+        await _drop(test_db_session, released, released_record)
