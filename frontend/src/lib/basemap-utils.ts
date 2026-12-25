@@ -516,43 +516,20 @@ export const OPACITY_PAINT_KEYS_BY_TYPE: Record<string, readonly string[]> = {
   heatmap: ['heatmap-opacity'],
 };
 
-// Write absolute master-opacity values, composed with prominence stamps applied
-// earlier in the same call. Live paint is never read: applyBasemapConfigToMap
-// feeds map.getStyle() (post-mutation) as input, so multiplying into it would
-// compound prior stamps and leave the slider monotonically downward. The
-// `prominenceStamps` map names the keys applyProminence set this call; other
-// keys default to 1.0. Writing `stamp * master` or `master` always lets the next
-// setPaintProperty diff restore values when the slider returns to 1.0.
-function applyMasterOpacity(
-  layer: StyleLayer,
-  masterOpacity: number,
-  prominenceStamps: Record<string, number> = {},
-): StyleLayer {
+/**
+ * Multiply the master opacity into the layer's own opacity. The input has to be
+ * the style's published paint, since live paint already carries the last master
+ * opacity. Expressions stay as they are.
+ */
+function applyMasterOpacity(layer: StyleLayer, masterOpacity: number): StyleLayer {
   if (!Number.isFinite(masterOpacity) || masterOpacity < 0) return layer;
-  const type = typeof layer.type === 'string' ? layer.type : '';
-  const keys = OPACITY_PAINT_KEYS_BY_TYPE[type];
-  if (!keys || keys.length === 0) return layer;
-  const existingPaint = (layer.paint ?? {}) as Record<string, unknown>;
-  const nextPaint: Record<string, unknown> = { ...existingPaint };
+  const keys = OPACITY_PAINT_KEYS_BY_TYPE[layer.type ?? ''] ?? [];
+  const paint: Record<string, unknown> = {};
   for (const key of keys) {
-    const stamp = prominenceStamps[key];
-    if (typeof stamp === 'number' && Number.isFinite(stamp)) {
-      // applyProminence stamped this key this call — compose against the
-      // fresh stamp (not the possibly-stale live paint).
-      nextPaint[key] = stamp * masterOpacity;
-    } else {
-      const existing = existingPaint[key];
-      // Expression / non-number existing values: leave untouched (safest —
-      // multiplying into an interpolate/step expression requires AST surgery).
-      if (existing != null && typeof existing !== 'number') continue;
-      // Numeric or absent: write absolute master (MapLibre default is 1.0).
-      // This guarantees the slider is reversible — at master=1 we write 1.0,
-      // not skip, so the diff loop in map-sync resets any prior compounded
-      // value back to default.
-      nextPaint[key] = masterOpacity;
-    }
+    const own = layer.paint?.[key] ?? 1;
+    if (typeof own === 'number') paint[key] = own * masterOpacity;
   }
-  return { ...layer, paint: nextPaint } as StyleLayer;
+  return withPaint(layer, paint);
 }
 
 function applyBasemapLayerConfig(
@@ -566,9 +543,6 @@ function applyBasemapLayerConfig(
   if (isBuildingLayer(next)) {
     next = withVisibility(next, config.building_visibility);
   }
-  // Paint keys applyProminence stamped this call, so applyMasterOpacity composes
-  // against them rather than live paint. Only `subtle` mode stamps paint.
-  const prominenceStamps: Record<string, number> = {};
   const roadLayer = isRoadLayer(next);
   const boundaryLayer = isBoundaryLayer(next);
   if (roadLayer) {
@@ -576,14 +550,12 @@ function applyBasemapLayerConfig(
       ? { 'line-opacity': 0.35 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.35 };
     next = applyProminence(next, config.road_visibility, subtle);
-    if (config.road_visibility === 'subtle') Object.assign(prominenceStamps, subtle);
   }
   if (boundaryLayer) {
     const subtle = next.type === 'line'
       ? { 'line-opacity': 0.4 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.45 };
     next = applyProminence(next, config.boundary_visibility, subtle);
-    if (config.boundary_visibility === 'subtle') Object.assign(prominenceStamps, subtle);
   }
   const sublayerHidden =
     (roadLayer && config.road_visibility === 'hidden') ||
@@ -595,17 +567,15 @@ function applyBasemapLayerConfig(
       'text-halo-width': 0.8,
     };
     next = applyProminence(next, config.label_mode, subtle);
-    if (config.label_mode === 'subtle') Object.assign(prominenceStamps, subtle);
   }
 
-  // Master opacity is applied LAST so it composes on top of per-sublayer
-  // prominence stamps. config.opacity is optional on MapBasemapConfig but always
-  // set by normalizeBasemapConfig.
-  next = applyMasterOpacity(next, config.opacity ?? 1, prominenceStamps);
+  // Last, so it also dims the prominence set above.
+  next = applyMasterOpacity(next, config.opacity ?? 1);
 
   return next;
 }
 
+/** `style` carries the published paint, without an earlier config applied to it. */
 export function applyBasemapConfigToStyle(
   style: StyleSpecification,
   value: Partial<MapBasemapConfig> | null | undefined,

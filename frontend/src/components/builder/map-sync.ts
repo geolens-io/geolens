@@ -414,9 +414,9 @@ function basemapPaintStateFor(map: MaplibreMap): Map<string, BasemapLayerPaintSt
  * Per KEY rather than per layer on purpose: applySublayerOverrides runs right
  * after this helper and rewrites the `*-opacity` keys, so a layer-level check
  * would discard that layer's whole snapshot every pass and re-baseline the tint
- * as pristine. Those opacity keys are harmless to re-snapshot because
- * applyMasterOpacity writes them absolutely on every pass and never consults
- * their pristine value.
+ * as pristine. For the same reason an opacity keeps its first snapshot until
+ * the style generation moves: the master opacity multiplies it, so taking an
+ * override as the original would dim the layer again on every pass.
  */
 function reconcileBasemapPaintState(
   state: BasemapLayerPaintState | undefined,
@@ -427,8 +427,9 @@ function reconcileBasemapPaintState(
   }
   for (const [key, live] of Object.entries(livePaint)) {
     if (key in state.expected && state.expected[key] === live) continue;
-    state.pristine[key] = live;
     state.expected[key] = live;
+    if (key.endsWith('-opacity')) continue;
+    state.pristine[key] = live;
     state.stamped.delete(key);
   }
   for (const key of Object.keys(state.expected)) {

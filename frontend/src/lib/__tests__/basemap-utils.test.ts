@@ -583,49 +583,14 @@ describe('applyBasemapConfigToStyle master opacity', () => {
     expect(layer.paint['line-opacity']).toBeCloseTo(0.175, 5);
   });
 
-  it('opacity=1 writes absolute 1.0 so previously-dimmed values are reset (CR-01)', () => {
-    // Master opacity is always absolute (never multiplicative
-    // against live paint). At opacity=1 we write 1.0 explicitly so the map-sync
-    // diff loop can reset any previously-stamped value back to MapLibre default.
-    // Without this, a slider drag down then back up would leave the basemap
-    // stuck at the lower value (the original bug).
+  it.each([[1, 0.1], [0.5, 0.05]])('multiplies the opacity the style publishes by %s', (opacity, expected) => {
     const style: StyleSpecification = {
       version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-opacity': 0.8 } }],
+      sources: { v: { type: 'vector', tiles: ['x'] } },
+      layers: [{ id: 'landcover-wood', type: 'fill', source: 'v', 'source-layer': 'landcover', paint: { 'fill-opacity': 0.1 } }],
     };
-    const next = applyBasemapConfigToStyle(style, { opacity: 1 });
-    const layer = next.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBe(1);
-  });
-
-  it('master opacity is reversible when reapplied (does not compound — CR-01 regression)', () => {
-    // Regression test: applying opacity 0.5 then opacity 1
-    // against the same (already-mutated) style must restore raster-opacity to 1,
-    // not stay at 0.5. The previous design multiplied against live paint and
-    // short-circuited at >=1, leaving the slider monotonic-downward.
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-    };
-    const afterFirst = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const afterSecond = applyBasemapConfigToStyle(afterFirst, { opacity: 1 });
-    const layer = afterSecond.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('compound master-opacity drags compose against fresh stamps not stale paint (CR-01 regression)', () => {
-    // Second drag: 0.5 → 0.8 must produce 0.8 (absolute), not 0.5 * 0.8 = 0.4.
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-    };
-    const afterFirst = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const afterSecond = applyBasemapConfigToStyle(afterFirst, { opacity: 0.8 });
-    const layer = afterSecond.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBeCloseTo(0.8, 5);
+    const [layer] = applyBasemapConfigToStyle(style, { opacity }).layers as unknown as { paint: { 'fill-opacity': number } }[];
+    expect(layer.paint['fill-opacity']).toBeCloseTo(expected, 5);
   });
 
   it('leaves expression-valued *-opacity untouched (no AST surgery)', () => {
@@ -672,115 +637,6 @@ describe('applyBasemapConfigToStyle master opacity', () => {
     };
     expect(layer.paint['text-opacity']).toBeCloseTo(0.225, 5);
     expect(layer.paint['icon-opacity']).toBeCloseTo(0.225, 5);
-  });
-});
-
-describe('applyBasemapConfigToStyle prominence reversibility (builder-audit #338 COMPLEX-01)', () => {
-  // Lock the prose invariants in basemap-utils.ts (master-opacity and
-  // prominence-stamp composition) with CI-enforced regression tests: a subtle+dimmed pass
-  // followed by a full+opacity-1 pass must restore the canonical *-opacity
-  // defaults (1.0) across line, symbol, and raster layer types. A future edit
-  // that adds a new stamp, a new opacity key, or reorders applyMasterOpacity
-  // relative to applyProminence will fail here rather than ship the
-  // monotonic-slider bug the comments describe.
-
-  it('line: road subtle (master 0.5) then full (master 1.0) restores line-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { v: { type: 'vector', tiles: ['x'] } },
-      layers: [
-        { id: 'road-primary', type: 'line', source: 'v', 'source-layer': 'transportation', paint: {} },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { road_visibility: 'subtle', opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as { paint: { 'line-opacity': number } };
-    expect(dimmedLayer.paint['line-opacity']).toBeCloseTo(0.35 * 0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { road_visibility: 'full', opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as { paint: { 'line-opacity': number } };
-    expect(restoredLayer.paint['line-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('symbol: label subtle (master 0.5) then full (master 1.0) restores text/icon-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { v: { type: 'vector', tiles: ['x'] } },
-      layers: [
-        {
-          id: 'place_label',
-          type: 'symbol',
-          source: 'v',
-          'source-layer': 'place',
-          layout: { 'text-field': ['get', 'name'], 'icon-image': 'dot' },
-          paint: {},
-        },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { label_mode: 'subtle', opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as {
-      paint: { 'text-opacity': number; 'icon-opacity': number };
-    };
-    expect(dimmedLayer.paint['text-opacity']).toBeCloseTo(0.55 * 0.5, 5);
-    expect(dimmedLayer.paint['icon-opacity']).toBeCloseTo(0.45 * 0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { label_mode: 'full', opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as {
-      paint: { 'text-opacity': number; 'icon-opacity': number };
-    };
-    expect(restoredLayer.paint['text-opacity']).toBeCloseTo(1, 5);
-    expect(restoredLayer.paint['icon-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('raster: master 0.5 then master 1.0 restores raster-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: {} }],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(dimmedLayer.paint['raster-opacity']).toBeCloseTo(0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(restoredLayer.paint['raster-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('mixed style: subtle+master 0.5 then full+master 1.0 restores every opacity key across all three types', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: {
-        v: { type: 'vector', tiles: ['x'] },
-        osm: { type: 'raster', tiles: ['x'], tileSize: 256 },
-      },
-      layers: [
-        { id: 'road-primary', type: 'line', source: 'v', 'source-layer': 'transportation', paint: {} },
-        {
-          id: 'place_label',
-          type: 'symbol',
-          source: 'v',
-          'source-layer': 'place',
-          layout: { 'text-field': ['get', 'name'], 'icon-image': 'dot' },
-          paint: {},
-        },
-        { id: 'osm', type: 'raster', source: 'osm', paint: {} },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, {
-      road_visibility: 'subtle',
-      label_mode: 'subtle',
-      opacity: 0.5,
-    });
-    const restored = applyBasemapConfigToStyle(dimmed, {
-      road_visibility: 'full',
-      label_mode: 'full',
-      opacity: 1,
-    });
-    const [line, symbol, raster] = restored.layers as unknown as Array<{ paint: Record<string, number> }>;
-    expect(line.paint['line-opacity']).toBeCloseTo(1, 5);
-    expect(symbol.paint['text-opacity']).toBeCloseTo(1, 5);
-    expect(symbol.paint['icon-opacity']).toBeCloseTo(1, 5);
-    expect(raster.paint['raster-opacity']).toBeCloseTo(1, 5);
   });
 });
 

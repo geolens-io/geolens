@@ -16,6 +16,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { StyleSpecification } from 'maplibre-gl';
 import { applyBasemapConfigToMap, registerBasemapStyleGeneration } from '@/components/builder/map-sync';
 import { DEFAULT_BASEMAP_CONFIG } from '@/lib/basemap-utils';
+import { applySublayerOverrides } from '@/lib/builder/basemap-style-mutation';
 import type { MapBasemapConfig } from '@/types/api';
 
 /** A map mock whose setPaintProperty MUTATES the style it hands back, which is
@@ -265,5 +266,60 @@ describe('registerBasemapStyleGeneration', () => {
 
     applyBasemapConfigToMap(map as never, { ...DEFAULT_BASEMAP_CONFIG });
     expect(map.paintOf('water')['fill-color']).toBe(DARK_WATER);
+  });
+});
+
+describe('applyBasemapConfigToMap opacity', () => {
+  const layers = [
+    { id: 'landcover-wood', type: 'fill', source: 'v', 'source-layer': 'landcover', paint: { 'fill-opacity': 0.1 } },
+    { id: 'road-primary', type: 'line', source: 'v', 'source-layer': 'transportation', paint: { 'line-opacity': 0.9 } },
+    { id: 'place_label', type: 'symbol', source: 'v', 'source-layer': 'place', layout: { 'text-field': 'x' }, paint: { 'icon-opacity': 0.7 } },
+    { id: 'osm', type: 'raster', source: 'osm' },
+  ] as unknown as StyleSpecification['layers'];
+  const opacities = (map: ReturnType<typeof createLiveStyleMap>) => [
+    map.paintOf('landcover-wood')['fill-opacity'],
+    map.paintOf('road-primary')['line-opacity'],
+    map.paintOf('place_label')['text-opacity'],
+    map.paintOf('place_label')['icon-opacity'],
+    map.paintOf('osm')['raster-opacity'],
+  ].map((value) => Number((value as number).toFixed(5)));
+  const PUBLISHED = [0.1, 0.9, 1, 0.7, 1];
+
+  it('keeps the published opacity of a map without saved settings', () => {
+    const map = createLiveStyleMap(layers);
+    applyBasemapConfigToMap(map as never, null);
+    expect(opacities(map)).toEqual(PUBLISHED);
+  });
+
+  it('gives the same result however often it is drawn, and the published one at full opacity', () => {
+    const map = createLiveStyleMap(layers);
+    const dimmed = { ...DEFAULT_BASEMAP_CONFIG, opacity: 0.5, road_visibility: 'subtle', label_mode: 'subtle' } as MapBasemapConfig;
+    for (let pass = 0; pass < 3; pass += 1) {
+      applyBasemapConfigToMap(map as never, dimmed);
+      expect(opacities(map)).toEqual([0.05, 0.175, 0.275, 0.225, 0.5]);
+    }
+    applyBasemapConfigToMap(map as never, { ...DEFAULT_BASEMAP_CONFIG });
+    expect(opacities(map)).toEqual(PUBLISHED);
+  });
+
+  it('returns to the published opacity after a sublayer override is removed', () => {
+    const map = createLiveStyleMap(layers);
+    const config = { ...DEFAULT_BASEMAP_CONFIG, opacity: 0.5 };
+    for (let pass = 0; pass < 3; pass += 1) {
+      applyBasemapConfigToMap(map as never, config);
+      applySublayerOverrides(map as never, { road: { opacity: 0.4 } }, undefined, config.opacity);
+      expect(opacities(map)[1]).toBe(0.2);
+    }
+    applyBasemapConfigToMap(map as never, { ...DEFAULT_BASEMAP_CONFIG });
+    expect(opacities(map)).toEqual(PUBLISHED);
+  });
+
+  it('takes the opacity of a new style that shares layer ids', () => {
+    const map = createLiveStyleMap(layers);
+    registerBasemapStyleGeneration(map as never);
+    applyBasemapConfigToMap(map as never, { ...DEFAULT_BASEMAP_CONFIG, opacity: 0.5 });
+    map.loadStyle([{ ...layers[0], paint: { 'fill-opacity': 0.6 } }] as unknown as StyleSpecification['layers']);
+    applyBasemapConfigToMap(map as never, { ...DEFAULT_BASEMAP_CONFIG });
+    expect(map.paintOf('landcover-wood')['fill-opacity']).toBe(0.6);
   });
 });
