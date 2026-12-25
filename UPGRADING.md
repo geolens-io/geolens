@@ -980,11 +980,17 @@ If you publish the same version 2 manifest on a schedule, the first run after
 the upgrade undoes sharing changes made in GeoLens on datasets whose entries
 name `visibility` or `groups`. That can remove people's access or give it back.
 It never gives access back on a dataset whose data was changed in GeoLens since
-its last publish: such an entry only takes access away, and warning `A053` says
-that narrower sharing was kept. Run the manifest with `dry_run` first. Affected
-datasets answer `update`, and warning `A057` marks the ones more people could
-open. To manage sharing in GeoLens, leave both fields out of the entry.
-`visibility: private` without `groups` also ends a group share made in GeoLens.
+its last publish: such an entry only takes access away. Run the manifest with
+`dry_run` first. Affected datasets answer `update`, and warning `A057` marks the
+ones more people could open. To manage sharing in GeoLens, leave both fields out
+of the entry. `visibility: private` without `groups` also ends a group share
+made in GeoLens.
+
+An unchanged entry whose dataset's data was changed in GeoLens since its last
+publish now carries warning `A053` on every run, whether or not it names
+`visibility` or `groups`. GeoLens keeps its data, and any narrower sharing. A
+script that stops at warnings needs to accept it. A publish that changes a map's
+name carries the new warning `A078`.
 
 Sharing that can't be put back stays as it is. The entry answers `skip` with a
 warning: `A056` when one of the owner's shared maps needs the access or a publish

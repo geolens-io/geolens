@@ -36,6 +36,7 @@ from app.platform.jobs.models import (
 from app.platform.record_audience import VISIBILITY_ORDER, PublicationRefused
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import ACTIVE_RUN_STATUSES, DatasetBusyError
+from app.platform.request_credential import is_publish_key
 from app.processing.embeddings.helpers import defer_embedding
 from app.processing.ingest.manifest_dataset_fields import (
     COLLECTION_METADATA_KEY,
@@ -61,15 +62,23 @@ from app.processing.ingest.manifest_dataset_fields import (
     resolve_entry_groups,
 )
 from app.processing.ingest.manifest_links import level_with_groups
-from app.processing.ingest.manifest_publication import STATUS_KEPT, decide_publication
+from app.processing.ingest.manifest_publication import (
+    STATUS_KEPT,
+    changes_only_sharing,
+    decide_publication,
+)
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
     ManifestApplyRequest,
     ManifestDataset,
     ManifestMessage,
 )
-from app.processing.ingest.manifest_sources import ManifestPreparedSource
+from app.processing.ingest.manifest_sources import (
+    ManifestPreparedSource,
+    parse_manifest_crs,
+)
 from app.processing.ingest.publication import require_submitter_can_write
+from app.processing.raster.models import RasterAsset
 
 SHARING_WOULD_CHANGE = (
     "Manifest dataset sharing would be updated. Its data is unchanged and "
@@ -77,6 +86,14 @@ SHARING_WOULD_CHANGE = (
 )
 SHARING_CHANGED = (
     "Manifest dataset sharing was updated. Its data is unchanged and was not "
+    "imported again."
+)
+DETAILS_WOULD_CHANGE = (
+    "Manifest dataset details would be updated. Its data is unchanged and "
+    "would not be imported again."
+)
+DETAILS_CHANGED = (
+    "Manifest dataset details were updated. Its data is unchanged and was not "
     "imported again."
 )
 SHARING_WOULD_BE_RESTORED = (
@@ -101,6 +118,17 @@ SHARING_NARROWED = (
 )
 
 _MANIFEST_KEY = "manifest_key"
+
+# Named as the dataset's PATCH names them, which the history lists.
+_RECORDED_FIELDS = (
+    "title",
+    "summary",
+    "record_status",
+    "license",
+    "attribution",
+    "source_organization",
+    "visibility",
+)
 
 # All a repeated entry's job may carry. The rest of what an apply stores, such
 # as the title, status or attribute text, would be written over edits made in
@@ -134,14 +162,42 @@ class DataChangedDuringPublish(DatasetBusyError):
     def __init__(self) -> None:
         super().__init__(
             "The dataset's data changed while its sharing was being published. "
-            "Apply the manifest again."
+            "Publish again."
         )
+
+
+async def same_raster_for_publish_key(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    prepared: ManifestPreparedSource,
+    completed_job: IngestJob,
+    existing: Any,
+) -> bool:
+    """Whether a publish key sent the very raster ``existing`` was made from,
+    in the CRS ``completed_job``, the last publish of the key, read it in.
+
+    Such a key may not replace a raster, so an entry that changes only the
+    dataset's details is published without its data. Whether GeoLens changed
+    the data since is ``needs_import``'s to say."""
+    if not (
+        is_publish_key(db)
+        and prepared.file_type == "raster"
+        and existing.record.record_type == "raster_dataset"
+    ):
+        return False
+    crs = parse_manifest_crs(dataset.metadata.crs if dataset.metadata else None)
+    if crs != (completed_job.user_metadata or {}).get("srid_override"):
+        return False
+    applied = await db.scalar(
+        select(RasterAsset.source_sha256).where(RasterAsset.dataset_id == existing.id)
+    )
+    return applied is not None and prepared.source.checksum == f"sha256:{applied}"
 
 
 async def needs_import(
     db: AsyncSession, key: str, completed_job: IngestJob, existing: Any
 ) -> bool:
-    """Whether an entry that changes only sharing must import its data too,
+    """Whether an entry sent with unchanged data must import that data too,
     because the dataset isn't known to hold what ``completed_job``, the last
     publish of ``key``, left, or a run of the key is held for review.
 
@@ -218,9 +274,9 @@ async def update_sharing(
     job_metadata: Callable[[ManifestDataset], dict],
     lock_rows: Callable[[], Awaitable[None]],
 ) -> ManifestApplyEntryResult:
-    """Publish the visibility and groups of an entry whose data matches
-    ``completed_job``, the last publish of its key, without importing it
-    again.
+    """Publish the visibility, groups and other details of an entry whose
+    data matches ``completed_job``, the last publish of its key, without
+    importing it again.
 
     The caller has admitted the key's owner and found that the entry needs no
     import (``needs_import``). Raises ``DatasetBusyError`` when the dataset's
@@ -233,6 +289,7 @@ async def update_sharing(
     transaction that publishes the sharing, so a refusal or failure leaves
     neither. A dry run writes nothing. Commits.
     """
+    details = not changes_only_sharing(dataset, completed_job.user_metadata or {})
     await check_job_capabilities(db, user, job_metadata(dataset))
     await decide_publication(db, fields, dataset, existing)
     await resolve_entry_collection(db, dataset, user, fields, dry_run=request.dry_run)
@@ -245,7 +302,7 @@ async def update_sharing(
             dataset_key=dataset.key,
             action="update",
             dataset_id=existing.id,
-            message=SHARING_WOULD_CHANGE,
+            message=DETAILS_WOULD_CHANGE if details else SHARING_WOULD_CHANGE,
         )
         await db.commit()
         return result
@@ -257,7 +314,14 @@ async def update_sharing(
     # rows and could deadlock with a job that holds the slot and waits for them.
     await _refuse_while_data_is_replaced(db, completed_job, existing)
     result = await _publish_sharing(
-        db, user, dataset, fields, prepared, existing, metadata, SHARING_CHANGED
+        db,
+        user,
+        dataset,
+        fields,
+        prepared,
+        existing,
+        metadata,
+        DETAILS_CHANGED if details else SHARING_CHANGED,
     )
     # The publish wrote the entry's title and summary, which the embedding is
     # built from; its task skips text that did not change.
@@ -318,13 +382,16 @@ def _names_more(
 
 
 def _narrower_kept_message(
-    dataset: ManifestDataset, changed: bool | None
+    dataset: ManifestDataset, changed: bool | None, *, by_publish_key: bool
 ) -> ManifestMessage:
     """Warning A053 for a repeated entry that names wider sharing than its
     dataset has, whose data ``changed`` in GeoLens, None when that can't be
     told: the audience it names was chosen for the data it published."""
+    # A publish key widens no sharing, whatever data it sends.
+    or_publish = "" if by_publish_key else ", or publish changed data"
     cause = (
-        f"The data in {dataset.title!r} was changed in GeoLens since the last publish"
+        f"{dataset.title!r} was changed in GeoLens since the last publish, while "
+        "your data is the same as then. Your data isn't sent again"
         if changed
         else f"GeoLens can't tell whether the data in {dataset.title!r} was "
         "changed since the last publish"
@@ -333,13 +400,48 @@ def _narrower_kept_message(
         code=EDITED_SINCE_PUBLISH,
         severity="warning",
         message=(
-            f"{cause}, so the narrower sharing it has in GeoLens was kept. This "
-            "publish gives nobody new access to it."
+            f"{cause}{' and' if changed else ', so'} the narrower sharing it "
+            "has in GeoLens was kept. This publish gives nobody new access to it."
         ),
         fix=(
-            "To share it with more people, change its sharing in GeoLens, or "
-            "publish changed data."
+            f"To share it with more people, change its sharing in GeoLens{or_publish}."
         ),
+    )
+
+
+async def note_data_not_sent(
+    db: AsyncSession,
+    dataset: ManifestDataset,
+    fields: ManifestEntryFields,
+    completed_job: IngestJob,
+    existing: Any,
+) -> None:
+    """Add warning A053 to a repeated entry whose dataset changed in GeoLens
+    since ``completed_job``, the last publish of its key: "unchanged" is said
+    of the entry, and the two no longer match. Nothing is added when an A053
+    is there already, or when the job recorded no data version to compare."""
+    if any(m.code == EDITED_SINCE_PUBLISH for m in fields.messages):
+        return
+    if not await changed_since_publish(db, completed_job, existing):
+        return
+    replace = "publish it as new"
+    # A publish key may not replace a raster, so it isn't told to try.
+    if not (is_publish_key(db) and existing.record.record_type == "raster_dataset"):
+        replace = f"change the data in your project and publish again, or {replace}"
+    fields.messages.append(
+        ManifestMessage(
+            code=EDITED_SINCE_PUBLISH,
+            severity="warning",
+            message=(
+                f"Your data for {dataset.title!r} is the same as at the last "
+                "publish, but the dataset was changed in GeoLens since then. "
+                "Your data isn't sent again, and GeoLens keeps its version."
+            ),
+            fix=(
+                "To keep the version in GeoLens, do nothing. To use your data "
+                f"instead, {replace}."
+            ),
+        )
     )
 
 
@@ -408,7 +510,7 @@ async def restore_sharing(
     sharing, and importing would overwrite changes made in GeoLens, which a
     repeated entry leaves alone. Data that isn't known to be what the job
     left can hold more than the entry shares, so it then only takes access
-    away, and warning A053 says what it kept back. An apply compares and
+    away, and warning A053 says so. An apply compares and
     decides holding the catalog rows, which every writer of the dataset's
     sharing or data version takes. Commits only what it publishes, or a dry
     run.
@@ -433,7 +535,12 @@ async def restore_sharing(
         entry = _narrowed(dataset, visibility, granted)
         left_off = await note_groups_left_off(db, dataset, user, fields, existing)
         if _names_more(dataset, visibility, granted, left_off):
-            fields.messages.append(_narrower_kept_message(dataset, changed))
+            fields.messages.append(
+                _narrower_kept_message(
+                    dataset, changed, by_publish_key=is_publish_key(db)
+                )
+            )
+        await note_data_not_sent(db, dataset, fields, completed_job, existing)
     # A level the dataset has already needs no permission to keep. The status
     # may have been changed in GeoLens too, and stays.
     entry = entry.model_copy(
@@ -487,6 +594,16 @@ async def restore_sharing(
     )
 
 
+async def _described(db: AsyncSession, record: Any) -> dict[str, Any]:
+    """What a publish may write on ``record`` besides its groups, as the
+    dataset's history names it."""
+    await db.refresh(record, attribute_names=[*_RECORDED_FIELDS, "keywords"])
+    return {
+        **{name: getattr(record, name) for name in _RECORDED_FIELDS},
+        "keywords": sorted(row.keyword for row in record.keywords),
+    }
+
+
 async def _publish_sharing(
     db: AsyncSession,
     user: Identity,
@@ -503,7 +620,7 @@ async def _publish_sharing(
     rows, with the job that records it. ``repeats`` says the entry repeats
     its key's last publish. Commits."""
     record = existing.record
-    await db.refresh(record, attribute_names=["visibility", "record_status"])
+    described = await _described(db, record)
     before = (record.visibility, record.record_status)
     granted = await granted_now(db, existing.id)
     # For a changed entry this is the record of its publish, which the next
@@ -539,7 +656,11 @@ async def _publish_sharing(
         group_names=(fields.settled or fields).group_names,
         published=True,
     )
-    details: dict[str, object] = {"visibility": record.visibility}
+    details: dict[str, object] = {
+        name: value
+        for name, value in (await _described(db, record)).items()
+        if value != described[name]
+    }
     if fields.groups is not None:
         details["group_ids"] = sorted(map(str, left_with))
     await audit_emit(

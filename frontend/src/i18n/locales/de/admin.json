@@ -442,7 +442,7 @@
     "scopeFull": "Voller Zugriff",
     "scopeReadOnly": "Nur Lesen",
     "scopePublish": "Veröffentlichen",
-    "scopePublishDescription": "Fügt eigene Daten und Karten hinzu, bearbeitet die Angaben eigener Datensätze und ersetzt hochgeladene Datensätze; frühere Versionen bleiben erhalten. Kann nichts öffentlich machen oder die Sichtbarkeit eines Datensatzes erweitern, keine bestehende Karte aktualisieren, keine Raster-Datensätze oder an einen Dienst, ein STAC-Element oder eine Tabelle gebundene Datensätze ersetzen, keine Features schreiben und nichts löschen.",
+    "scopePublishDescription": "Fügt eigene Daten und Karten hinzu, aktualisiert Karten, die Sie aus einem Desktop-Programm oder per Manifest veröffentlicht haben, bearbeitet die Angaben eigener Datensätze und ersetzt hochgeladene Datensätze; frühere Versionen bleiben erhalten. Kann nichts öffentlich machen oder die Sichtbarkeit eines Datensatzes erweitern, keine andere Karte ändern, keine Raster-Datensätze oder an einen Dienst, ein STAC-Element oder eine Tabelle gebundene Datensätze ersetzen, keine Features schreiben und nichts löschen.",
     "scopeMapAuthor": "Kartenautor",
     "scopeMapAuthorDescription": "Liest, was Sie ohne Administratorrechte lesen könnten, erstellt private Karten aus diesen Datensätzen und legt Kamera, Grundkarte, Layer-Stile und Popups der Karten fest, die er erstellt hat. Kann keine andere Karte ändern, nichts löschen, nichts freigeben oder die Sichtbarkeit ändern, keine Datensätze bearbeiten und keine Administrationsseiten öffnen.",
     "scopeDatasetWrite": "Ein Datensatz",

@@ -122,7 +122,7 @@ def group_messages(entry: Any, share: SharePlan | None) -> list[dict[str, Any]]:
                 f"The map {short(entry.name)!r} isn't shared with "
                 f"{listed([str(group_id) for group_id in share.left_off])}: no "
                 "such group exists, or you aren't a member.",
-                fix="Choose another group from the capabilities list.",
+                fix="Choose a group you are a member of.",
             )
         )
     if share.unchanged and share.granted - set(entry.groups):
@@ -150,7 +150,7 @@ def group_messages(entry: Any, share: SharePlan | None) -> list[dict[str, Any]]:
                 f"more people, so {audience_phrase('restricted', names)} won't "
                 "see it unless they already can, and its groups stay as they "
                 "are.",
-                fix="Share the map in GeoLens, or sign in.",
+                fix="To share it with them, change its sharing in GeoLens.",
             )
         )
     return messages
@@ -175,7 +175,7 @@ def more_visible(
         "warning",
         f"The map {short(entry.name)!r} will be visible to {audience}, more "
         "people than now, because its Sharing level changed in this publish.",
-        fix="Continue, or keep the current level.",
+        fix="Publish anyway, or choose the sharing it has now.",
     )
 
 

@@ -463,7 +463,7 @@
     "scopeFull": "Full access",
     "scopeReadOnly": "Read only",
     "scopePublish": "Publish",
-    "scopePublishDescription": "Adds your own data and maps, edits your datasets' details and replaces uploaded datasets, keeping their previous versions. It can't make anything public or widen a dataset's visibility, update an existing map, replace raster datasets or ones bound to a service, STAC item or table, write features, or delete anything.",
+    "scopePublishDescription": "Adds your own data and maps, updates maps you published from a desktop program or a manifest, edits your datasets' details and replaces uploaded datasets, keeping their previous versions. It can't make anything public or widen a dataset's visibility, change any other map, replace raster datasets or ones bound to a service, STAC item or table, write features, or delete anything.",
     "scopeMapAuthor": "Map author",
     "scopeMapAuthorDescription": "Reads what you could read without admin rights, creates private maps from those datasets, and sets the camera, basemap, layer styles and popups on the maps it created. It can't change any other map, delete anything, share or change visibility, edit datasets, or reach admin pages.",
     "scopeDatasetWrite": "One dataset",

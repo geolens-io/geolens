@@ -442,7 +442,7 @@
     "scopeFull": "Acceso completo",
     "scopeReadOnly": "Solo lectura",
     "scopePublish": "Publicar",
-    "scopePublishDescription": "Añade tus propios datos y mapas, edita los detalles de tus conjuntos de datos y reemplaza conjuntos de datos subidos, conservando sus versiones anteriores. No puede hacer nada público ni ampliar la visibilidad de un conjunto de datos, actualizar un mapa existente, reemplazar conjuntos de datos ráster ni vinculados a un servicio, elemento STAC o tabla, escribir entidades ni eliminar nada.",
+    "scopePublishDescription": "Añade tus propios datos y mapas, actualiza los mapas que publicaste desde un programa de escritorio o un manifiesto, edita los detalles de tus conjuntos de datos y reemplaza conjuntos de datos subidos, conservando sus versiones anteriores. No puede hacer nada público ni ampliar la visibilidad de un conjunto de datos, cambiar ningún otro mapa, reemplazar conjuntos de datos ráster ni vinculados a un servicio, elemento STAC o tabla, escribir entidades ni eliminar nada.",
     "scopeMapAuthor": "Autor de mapas",
     "scopeMapAuthorDescription": "Lee lo que podrías leer sin derechos de administrador, crea mapas privados a partir de esos conjuntos de datos y define la cámara, el mapa base, los estilos de capa y las ventanas emergentes en los mapas que creó. No puede cambiar ningún otro mapa, eliminar nada, compartir ni cambiar la visibilidad, editar conjuntos de datos ni acceder a las páginas de administración.",
     "scopeDatasetWrite": "Un conjunto de datos",
