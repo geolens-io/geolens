@@ -69,6 +69,7 @@ from app.modules.catalog.maps.manifest_messages import (
     KEY_NOT_WRITABLE,
     DATASET_NOT_READY,
     LAYER_REMOVED,
+    MAP_RENAMED,
     STYLE_KEY_DROPPED,
     COLUMN_MISSING,
     OTHER_REFUSAL,
@@ -913,8 +914,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     )
     failed = any(message["severity"] == "error" for message in messages)
     if failed:
-        # A map in error writes nothing, so it keeps no part over another.
-        messages[:] = [m for m in messages if m["code"] != PART_KEPT]
+        # A map in error writes nothing, so it keeps no part and no new name.
+        messages[:] = [m for m in messages if m["code"] not in (PART_KEPT, MAP_RENAMED)]
     elif styling_applied and "view" not in kept_parts and entry.view is not None:
         plan.camera = planned_view(entry.view, messages)
     plan.result = {

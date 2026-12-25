@@ -471,7 +471,11 @@ async def test_a_builder_save_counts_only_when_it_moves_the_view_or_basemap(
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
     assert (result.styling, _parts_kept(result)) == ("applied", kept)
-    assert [code for code, _, _ in _codes(result)] == ["A075"] * len(kept)
+    renames = ["A078"] if "name" in changes else []
+    assert [code for code, _, _ in _codes(result)] == renames + ["A075"] * len(kept)
+    if renames:
+        assert "'Renamed in GeoLens'" in result.messages[0].message
+        assert "'Springfield parks'" in result.messages[0].message
 
 
 _FITTED = {"center_lng": -89.654321, "center_lat": 39.781235, "zoom": 11.234568}
