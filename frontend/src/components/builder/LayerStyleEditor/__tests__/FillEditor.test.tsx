@@ -271,19 +271,13 @@ describe('FillEditor', () => {
     expect(screen.getByText('1–1,247 in a sample of 2 values')).toBeInTheDocument();
   });
 
-  it('offers fill opacity only for the flat shape and keeps its value', () => {
-    const onPaintProp = vi.fn();
-    const props = makeProps(makeFillLayer(), {
-      paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.4 },
-      numericColumns: [{ name: 'height', type: 'integer' }],
-      onPaintProp,
+  it('counts a sample of one', () => {
+    const layer = makeFillLayer({
+      dataset_column_info: [{ name: 'height', type: 'integer' }],
+      dataset_sample_values: { height: [10] },
     });
-    const { rerender } = render(<FillEditor {...props} currentHeightCol="height" />);
-    expect(screen.queryByRole('slider', { name: 'Fill opacity' })).not.toBeInTheDocument();
-
-    rerender(<FillEditor {...props} currentHeightCol="" />);
-    expect(screen.getByRole('slider', { name: 'Fill opacity' })).toHaveAttribute('aria-valuenow', '0.4');
-    expect(onPaintProp).not.toHaveBeenCalled();
+    render(<FillEditor {...makeProps(layer, { numericColumns: [{ name: 'height', type: 'integer' }], currentHeightCol: 'height' })} />);
+    expect(screen.getByText('10–10 in a sample of 1 value')).toBeInTheDocument();
   });
 
   it('hides range hint when currentHeightCol is empty string', () => {

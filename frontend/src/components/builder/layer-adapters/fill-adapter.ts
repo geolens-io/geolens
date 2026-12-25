@@ -128,14 +128,13 @@ export function resolveExtrusion(builder: BuilderStyleConfig, layerOpacity: numb
 }
 
 /**
- * The layer at a new opacity. A 3D opacity below 1 that equals the layer's old
- * opacity was saved as its copy, and would hold the 3D shapes at the old value,
- * so it goes with the change.
+ * The layer at a new opacity. A stored 3D opacity that would keep the 3D shapes
+ * fainter than the new opacity goes with the change, since no control edits it.
  */
 export function withLayerOpacity<T extends { opacity: number; style_config?: StyleConfig | null }>(layer: T, opacity: number): T {
   const stored = getBuilderStyleConfig(layer).extrusionOpacity;
-  if (stored === undefined || stored !== layer.opacity || stored >= 1) return { ...layer, opacity };
-  const { extrusionOpacity: _copy, ...builder } = getBuilderStyleConfig(layer);
+  if (stored === undefined || stored >= Math.min(opacity, DEFAULT_EXTRUSION_OPACITY_CAP)) return { ...layer, opacity };
+  const { extrusionOpacity: _stored, ...builder } = getBuilderStyleConfig(layer);
   return { ...layer, opacity, style_config: { ...layer.style_config, builder } };
 }
 

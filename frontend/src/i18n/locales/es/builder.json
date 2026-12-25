@@ -180,6 +180,7 @@
     "line": "Línea",
     "point": "Punto",
     "fillOpacity": "Opacidad del relleno",
+    "fillOpacityFlatHelp": "Para la forma plana por debajo del zoom {{zoom}}. Las formas 3D solo usan la opacidad de la capa.",
     "lineOpacity": "Opacidad de la línea",
     "pointOpacity": "Opacidad del punto",
     "layerOpacity": "Opacidad de la capa",
@@ -253,7 +254,8 @@
       "grid": "Cuadrícula"
     },
     "pattern": "Patrón",
-    "extrusionRange": "{{min}}–{{max}} en una muestra de {{count}} valores",
+    "extrusionRange_one": "{{min}}–{{max}} en una muestra de {{count}} valor",
+    "extrusionRange_other": "{{min}}–{{max}} en una muestra de {{count}} valores",
     "heightColumn": "Columna de altura",
     "heightColumnRemoved": "La columna de altura «{{column}}» se eliminó durante la recarga. Seleccione una nueva columna o borre este ajuste.",
     "lineEnds": "Extremos de línea",

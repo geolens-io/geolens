@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -6,6 +7,8 @@ import { SliderRow } from '../HeatmapStyleControls';
 import { StrokeControls } from './StrokeControls';
 import { FillPatternPicker, EXPRESSION_PATTERN } from '../FillPatternPicker';
 import { getPaintValue, FILL_DEFAULTS } from './utils';
+import { resolveExtrusion } from '../layer-adapters/fill-adapter';
+import { getBuilderStyleConfig } from '../layer-adapters/shared';
 import type { BaseStyleEditorProps } from './types';
 import { formatNumber } from '@/lib/format';
 
@@ -43,6 +46,8 @@ export function FillEditor({
   currentHeightCol,
   t,
 }: BaseStyleEditorProps) {
+  const flatOpacityHelpId = useId();
+  const is3D = isPolygon && !!currentHeightCol;
   // fill-color and fill-pattern are mutually exclusive, so exactly one of the
   // two controls is reachable at a time. The pattern picker is also out in
   // 3D-extrusion mode, where the extrusion companion reads fill-color and a
@@ -98,14 +103,17 @@ export function FillEditor({
               onChange={(hex) => onPaintProp('fill-color', hex)}
             />
           )}
-          {/* The 3D shapes don't use fill-opacity, which stays saved for the flat shape. */}
-          {!(isPolygon && currentHeightCol) && (
-            <SliderRow
-              label={t('style.fillOpacity')}
-              value={getPaintValue(paint, 'fill-opacity', FILL_DEFAULTS['fill-opacity'])}
-              min={0} max={1} step={0.01} format="percent"
-              onChange={(val) => onPaintProp('fill-opacity', val)}
-            />
+          <SliderRow
+            label={t('style.fillOpacity')}
+            value={getPaintValue(paint, 'fill-opacity', FILL_DEFAULTS['fill-opacity'])}
+            min={0} max={1} step={0.01} format="percent"
+            describedBy={is3D ? flatOpacityHelpId : undefined}
+            onChange={(val) => onPaintProp('fill-opacity', val)}
+          />
+          {is3D && (
+            <p id={flatOpacityHelpId} className="text-xs text-muted-foreground">
+              {t('style.fillOpacityFlatHelp', { zoom: formatNumber(resolveExtrusion(getBuilderStyleConfig(layer), 1).extrusionMinZoom) })}
+            </p>
           )}
           {showPatternPicker ? (
             <FillPatternPicker
@@ -158,7 +166,7 @@ export function FillEditor({
             {t('style.extrusionRange', {
               min: range.min,
               max: range.max,
-              count: formatNumber(range.count),
+              count: range.count,
             })}
           </div>
         );

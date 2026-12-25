@@ -180,6 +180,7 @@
     "line": "Line",
     "point": "Point",
     "fillOpacity": "Fill opacity",
+    "fillOpacityFlatHelp": "For the flat shape below zoom {{zoom}}. 3D shapes use only Layer opacity.",
     "lineOpacity": "Line opacity",
     "pointOpacity": "Point opacity",
     "layerOpacity": "Layer opacity",
@@ -253,7 +254,8 @@
       "grid": "Grid"
     },
     "pattern": "Pattern",
-    "extrusionRange": "{{min}}–{{max}} in a sample of {{count}} values",
+    "extrusionRange_one": "{{min}}–{{max}} in a sample of {{count}} value",
+    "extrusionRange_other": "{{min}}–{{max}} in a sample of {{count}} values",
     "heightColumn": "Height column",
     "heightColumnRemoved": "Height column “{{column}}” was removed during re-upload. Select a new column or clear this setting.",
     "lineEnds": "Line ends",

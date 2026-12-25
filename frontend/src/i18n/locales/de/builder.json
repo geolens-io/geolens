@@ -180,6 +180,7 @@
     "line": "Linie",
     "point": "Punkt",
     "fillOpacity": "Deckkraft der Fläche",
+    "fillOpacityFlatHelp": "Für die flache Form unterhalb von Zoom {{zoom}}. 3D-Formen verwenden nur die Deckkraft des Layers.",
     "lineOpacity": "Deckkraft der Linie",
     "pointOpacity": "Deckkraft des Punkts",
     "layerOpacity": "Deckkraft des Layers",
@@ -253,7 +254,8 @@
       "grid": "Raster"
     },
     "pattern": "Muster",
-    "extrusionRange": "{{min}}–{{max}} in einer Stichprobe von {{count}} Werten",
+    "extrusionRange_one": "{{min}}–{{max}} in einer Stichprobe von {{count}} Wert",
+    "extrusionRange_other": "{{min}}–{{max}} in einer Stichprobe von {{count}} Werten",
     "heightColumn": "Höhenspalte",
     "heightColumnRemoved": "Die Höhenspalte „{{column}}“ wurde beim erneuten Hochladen entfernt. Wählen Sie eine neue Spalte aus oder setzen Sie diese Einstellung zurück.",
     "lineEnds": "Linienenden",

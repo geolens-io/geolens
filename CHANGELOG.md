@@ -879,11 +879,12 @@ restart and what to do when an upgrade fails partway.
   the exported PNG, not a blue dot. With icons by value, the legend lists each
   value with its icon, and the style editor shows the value beside its field.
 - Layer opacity works on every 3D building layer, on the map, in the legend and
-  in `style.json`. A layer whose 3D opacity was saved used to ignore it. The
-  style editor no longer offers Fill opacity for a 3D layer, which only the flat
-  shape uses. A layer made 3D in the builder with Layer opacity below 85% was drawn
-  at 85%, so it can look more transparent after the upgrade. Raise Layer opacity
-  to get the old look back.
+  in `style.json`. A 3D layer whose saved 3D opacity is above its Layer opacity
+  used to ignore it and now looks more transparent. In the builder, 3D mode saved
+  85%, so this affects layers with Layer opacity below 85%, and 85% gives the old
+  3D look back. An API client, a manifest or an imported style may have saved
+  another value. If a manifest publishes the map, change the opacity there. The
+  style editor says that Fill opacity is for the flat shape at lower zooms.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.
@@ -891,8 +892,9 @@ restart and what to do when an upgrade fails partway.
   and opening it no longer pushes the layer panel sideways.
 - In the layer list, the badge on layers with the same name reads **1 of 2**
   and is no longer cut off, and the delete confirmation names the layer. The
-  style editor rounds class breaks as the legend does, and it says that a height
-  column's range comes from a sample. Pale line colors have a thin outline in
+  style editor rounds class breaks as the legend does, and both add decimals or
+  write large numbers out where rounded breaks would read the same. It also says
+  that a height column's range comes from a sample. Pale line colors have a thin outline in
   the legend, and the label settings' Column and Anchor lists have names for
   screen readers.
 - **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
@@ -902,7 +904,8 @@ restart and what to do when an upgrade fails partway.
   it. The icon addresses now answer `Cache-Control: no-cache` with an `ETag`,
   and new icons go at the end of the picture, so existing ones keep their place.
   For up to an hour after the upgrade, another program that still holds the old
-  picture can show the wrong uploaded icon.
+  picture can show the wrong uploaded icon. So can GeoLens itself when 1.37 and
+  1.38 servers run side by side during the upgrade.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

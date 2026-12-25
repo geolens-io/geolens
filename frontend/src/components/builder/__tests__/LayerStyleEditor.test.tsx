@@ -55,7 +55,7 @@ describe('LayerStyleEditor opacity help', () => {
     expect(screen.getByRole('slider', { name: 'Layer opacity' })).toHaveAttribute('aria-describedby', help.id);
   });
 
-  it('leaves the help out in 3D, where Fill opacity is hidden too', () => {
+  it('says in 3D that Fill opacity is for the flat shape and Layer opacity stands alone', () => {
     render(
       <LayerStyleEditor
         layer={makeLayer({
@@ -70,7 +70,8 @@ describe('LayerStyleEditor opacity help', () => {
         onLayoutChange={vi.fn()}
       />,
     );
-    expect(screen.queryByRole('slider', { name: 'Fill opacity' })).not.toBeInTheDocument();
+    const help = screen.getByText('For the flat shape below zoom 14. 3D shapes use only Layer opacity.');
+    expect(screen.getByRole('slider', { name: 'Fill opacity' })).toHaveAttribute('aria-describedby', help.id);
     expect(screen.queryByText('Combined with the opacity settings above.')).not.toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Layer opacity' })).not.toHaveAttribute('aria-describedby');
   });
