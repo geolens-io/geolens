@@ -621,6 +621,20 @@ describe('AccessTab', () => {
       });
     });
 
+    it('claims no success when the server answers with another visibility', () => {
+      render(<AccessTab dataset={makeDataset({ visibility: 'internal' })} canEdit />);
+      selectVisibility('Private');
+      const { onSuccess } = mutate.mock.calls[0][1];
+      vi.mocked(toast.success).mockClear();
+
+      onSuccess(makeDataset({ visibility: 'restricted' }));
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('the visibility is now Restricted.'));
+      expect(toast.success).not.toHaveBeenCalled();
+
+      onSuccess(makeDataset({ visibility: 'private' }));
+      expect(toast.success).toHaveBeenCalledWith('Visibility updated');
+    });
+
     it('does not offer restricted as a move', () => {
       render(<AccessTab dataset={makeDataset({ visibility: 'private' })} canEdit />);
 

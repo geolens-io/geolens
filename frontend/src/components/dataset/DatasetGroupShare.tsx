@@ -6,7 +6,7 @@ import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
-import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { audienceDiffers, groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
 import { formatMutationError } from '@/lib/error-map';
 import { getVisibilityLabel } from '@/i18n/labels';
 import type { GroupRef } from '@/types/api';
@@ -32,7 +32,9 @@ export function DatasetGroupShare({ datasetId, visibility, groups: current, onUn
       {
         onSuccess: (result) => {
           reset();
-          announce(t('groupShare.saved', { visibility: getVisibilityLabel(t, result.visibility) }));
+          const now = getVisibilityLabel(t, result.visibility);
+          if (audienceDiffers(visibility, result.visibility)) toast.warning(t('groupShare.audienceDiffers', { visibility: now }));
+          else announce(t('groupShare.saved', { visibility: now }));
           if (result.metadata_warnings?.length) toast.warning(result.metadata_warnings[0]);
           pickerRef.current?.focus();
         },

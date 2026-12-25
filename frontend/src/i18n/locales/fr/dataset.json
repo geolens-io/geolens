@@ -204,6 +204,7 @@
     "removed": "{{name}} retiré. Enregistrez pour appliquer.",
     "save": "Enregistrer les groupes",
     "saved": "Groupes enregistrés. Ce jeu de données est maintenant {{visibility}}.",
+    "audienceDiffers": "Enregistré, mais la visibilité est maintenant : {{visibility}}. Elle a peut-être été modifiée ailleurs entre-temps. Vérifiez qui a accès.",
     "failed": "Impossible d'enregistrer les groupes",
     "loadFailed": "Impossible de charger vos groupes",
     "effectPrivateEmpty": "Ce jeu de données est Privé. Ajoutez un groupe et enregistrez pour le passer en Restreint.",

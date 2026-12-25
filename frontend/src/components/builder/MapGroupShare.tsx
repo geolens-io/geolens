@@ -9,7 +9,8 @@ import { MapShareConfirmDialog } from '@/components/builder/MapShareConfirmDialo
 import { layersHiddenFromGroups } from '@/api/maps';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
-import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { audienceDiffers, groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { getVisibilityLabel } from '@/i18n/labels';
 import { formatMutationError } from '@/lib/error-map';
 import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import type { GroupRef, MapGroupsConfirm, MapGroupsResponse, MapLayerAccessGap } from '@/types/api';
@@ -53,6 +54,10 @@ export function MapGroupShare({
   const [gap, setGap] = useState<MapLayerAccessGap[] | null>(null);
 
   function announceSaved(result: MapGroupsResponse) {
+    if (audienceDiffers(visibility, result.visibility)) {
+      toast.warning(t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, result.visibility) }));
+      return;
+    }
     const shared = result.shared_dataset_ids?.length ?? 0;
     const hidden = result.hidden_layers?.length ?? 0;
     if (shared === 0 && hidden === 0) {

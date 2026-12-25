@@ -8,6 +8,17 @@ export function groupEffectKey(visibility: string, hadGroups: boolean, hasGroups
   return 'effectKept';
 }
 
+const closed = (visibility: string) => visibility === 'private' || visibility === 'restricted';
+
+/**
+ * Whether the server answered a save with another audience than the one shown,
+ * because someone changed it meanwhile. Private and restricted count as one:
+ * the groups decide between them.
+ */
+export function audienceDiffers(shown: string, answered: string) {
+  return closed(shown) ? !closed(answered) : answered !== shown;
+}
+
 type GroupEdits = { added: GroupRef[]; removed: string[] };
 
 /**

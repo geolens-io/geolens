@@ -204,6 +204,7 @@
     "removed": "{{name}} entfernt. Zum Übernehmen speichern.",
     "save": "Gruppen speichern",
     "saved": "Gruppen gespeichert. Dieser Datensatz ist jetzt „{{visibility}}“.",
+    "audienceDiffers": "Gespeichert, aber die Sichtbarkeit ist jetzt: {{visibility}}. Sie wurde möglicherweise inzwischen an anderer Stelle geändert. Prüfen Sie, wer Zugriff hat.",
     "failed": "Gruppen konnten nicht gespeichert werden",
     "loadFailed": "Ihre Gruppen konnten nicht geladen werden",
     "effectPrivateEmpty": "Dieser Datensatz ist „Privat“. Fügen Sie eine Gruppe hinzu und speichern Sie, damit er „Eingeschränkt“ wird.",

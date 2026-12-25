@@ -27,7 +27,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AssetImage } from '@/components/widgets/image/AssetImage';
 import { useGroupCloseGuard } from '@/hooks/use-group-close-guard';
-import { useGroupDraft } from '@/hooks/use-group-draft';
+import { audienceDiffers, useGroupDraft } from '@/hooks/use-group-draft';
 import { getVisibilityLabel } from '@/i18n/labels';
 import { formatMutationError } from '@/lib/error-map';
 import type {
@@ -131,6 +131,9 @@ function StoryDetailsForm({
   const [title, setTitle] = useState(story.title);
   const [summary, setSummary] = useState(story.summary ?? '');
   const [visibility, setVisibility] = useState<string>(story.visibility);
+  // A picked visibility is sent even when the page's copy already has it: the
+  // story may have been changed somewhere else since.
+  const [picked, setPicked] = useState(false);
   const [cover, setCover] = useState<string | null>(story.cover_asset_id ?? null);
   // Saving mid-upload would keep the old cover and close the dialog, cancelling the upload.
   const [coverUploading, setCoverUploading] = useState(false);
@@ -147,11 +150,7 @@ function StoryDetailsForm({
 
   const currentGroups = story.groups ?? [];
   const groups = useGroupDraft(currentGroups);
-  // Both name a story closed to all but its owner, admins and groups, so the
-  // group list decides between them and there is no visibility to send.
-  const visibilityChanged =
-    visibility !== story.visibility && !(groups.dirty && reach(visibility) === 0 && reach(story.visibility) === 0);
-  useTableDraft(groups.dirty || visibilityChanged, onSharingUnsavedChange);
+  useTableDraft(groups.dirty || visibility !== story.visibility, onSharingUnsavedChange);
 
   /** Takes over the server's groups, and returns them. */
   async function readGroups(): Promise<GroupRef[] | null> {
@@ -179,21 +178,23 @@ function StoryDetailsForm({
     const body: StoryUpdate = {};
     if (title.trim() !== story.title) body.title = title.trim();
     if ((summary.trim() || null) !== story.summary) body.summary = summary.trim() || null;
-    if (visibilityChanged) body.visibility = visibility as StoryVisibility;
+    if (picked) body.visibility = visibility as StoryVisibility;
     if (cover !== (story.cover_asset_id ?? null)) body.cover_asset_id = cover;
 
     const pending: SavedPart[] = [];
     if (Object.keys(body).length > 0) pending.push('details');
     if (groups.dirty) pending.push('groups');
     // Narrowing goes first, so a refusal halfway never leaves a wider audience
-    // than either state. New groups wait for a wider visibility too: under it
+    // than either state, and Private narrows whatever the story is now. New groups wait for a wider visibility too: under it
     // they add no readers, so no map has to be shared with them.
     const addsGroups = groups.selected.some((group) => !currentGroups.some((g) => g.id === group.id));
-    const detailsFirst = visibilityChanged && (reach(visibility) < reach(story.visibility) || addsGroups);
+    const detailsFirst =
+      picked && (visibility === 'private' || reach(visibility) < reach(story.visibility) || addsGroups);
     if (!detailsFirst) pending.reverse();
 
     const same = captureAccount();
     let saved: SavedPart | null = null;
+    let answered: string = visibility;
     let groupsNote: string | null = null;
     let hiddenDatasets: HiddenDatasets = [];
     setFailure(null);
@@ -204,7 +205,9 @@ function StoryDetailsForm({
           const result = await updateStory(story.id, body);
           if (!same()) return;
           onSaved(result);
-          setVisibility(result.visibility);
+          answered = result.visibility;
+          setVisibility(answered);
+          setPicked(false);
           // Someone else shared the story after this dialog read its groups.
           if (visibility === 'private' && result.visibility === 'restricted' && !groups.dirty) {
             const read = await readGroups().catch(() => null);
@@ -224,8 +227,9 @@ function StoryDetailsForm({
           if (!same()) return;
           groups.reset();
           onGroupsSaved(result);
+          answered = result.visibility;
           // A visibility still to be saved stays picked.
-          if (!visibilityChanged) setVisibility(result.visibility);
+          if (detailsFirst || !picked) setVisibility(answered);
           setGroupMaps(null);
           hiddenDatasets = result.hidden_datasets ?? [];
           const shared = result.shared_map_ids?.length ?? 0;
@@ -235,6 +239,13 @@ function StoryDetailsForm({
               : t(GROUPS_SAVED_KEYS[result.visibility] ?? 'groups.saved');
         }
         saved = part;
+      }
+      if (audienceDiffers(visibility, answered)) {
+        setFailure({
+          saved: null,
+          reason: t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, answered) }),
+        });
+        return;
       }
     } catch (err) {
       if (!same()) return;
@@ -280,6 +291,7 @@ function StoryDetailsForm({
           disabled={!groupsRead}
           onValueChange={(value) => {
             setVisibility(value);
+            setPicked(true);
             setFailure(null);
             // The groups are what keeps a restricted story open to anyone, so
             // picking Private takes them off, in sight, before the save.

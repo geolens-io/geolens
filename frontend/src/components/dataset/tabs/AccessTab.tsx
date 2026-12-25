@@ -282,7 +282,11 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit, o
       { datasetId: dataset.id, data: { visibility } },
       {
         onSuccess: (result) => {
-          toast.success(t('metadataEdit.visibilityUpdated'));
+          if (result?.visibility && result.visibility !== visibility) {
+            toast.warning(t('groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, result.visibility) }));
+          } else {
+            toast.success(t('metadataEdit.visibilityUpdated'));
+          }
           // When the preflight probe failed, the PATCH response is the only
           // warning surface left; reading it makes "a failed probe never
           // blocks" a fallback instead of a hole.

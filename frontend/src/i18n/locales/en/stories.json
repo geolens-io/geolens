@@ -339,8 +339,8 @@
     "shareMaps": "Share my maps and save",
     "sharingRevokesLinks": "A private map you share this way stops working through its share link and embed codes, and layers the groups can't read stay hidden from them.",
     "hiddenTitle": "Some data is hidden from these groups",
-    "hiddenDescription": "The groups are saved, but some people in them can't open the datasets below, so those layers are missing from the story's maps for them. Share each dataset with the groups on its Access tab.",
-    "hiddenFrom": "Not readable by: {{groups}}"
+    "hiddenDescription": "The groups are saved, but some people in them can't open the datasets below, so those layers are missing from the story's maps for them. A dataset has to be published and shared with the groups on its Access tab. Only its owner or an admin can do that.",
+    "hiddenFrom": "Can't be opened by: {{groups}}"
   },
   "readerSettings": {
     "heading": "Reader settings",

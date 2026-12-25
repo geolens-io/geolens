@@ -204,6 +204,7 @@
     "removed": "{{name}} removed. Save to apply.",
     "save": "Save groups",
     "saved": "Groups saved. This dataset is now {{visibility}}.",
+    "audienceDiffers": "Saved, but the visibility is now {{visibility}}. It may have been changed somewhere else in the meantime. Check who has access.",
     "failed": "Could not save groups",
     "loadFailed": "Could not load your groups",
     "effectPrivateEmpty": "This dataset is Private. Add a group and save to make it Restricted.",

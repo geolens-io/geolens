@@ -13,7 +13,7 @@ vi.mock('@/api/maps', async (importOriginal) => ({
   setMapGroups: vi.fn(),
   publishMap: vi.fn(),
 }));
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@/api/groups', () => ({ listMyGroups: vi.fn() }));
 
 const mockSet = vi.mocked(setMapGroups);
@@ -58,6 +58,18 @@ describe('MapGroupShare', () => {
     const input = await screen.findByRole('combobox', { name: 'Add a group' });
     await waitFor(() => expect(input).toHaveFocus());
     expect(await screen.findByText('Pick groups, then save.')).toBeInTheDocument();
+  });
+
+  it('warns when the map was made public meanwhile', async () => {
+    mockSet.mockResolvedValue({ visibility: 'public', groups: [], shared_dataset_ids: [], hidden_layers: [] } as never);
+    const { user } = setup({ visibility: 'restricted', groups: [SURVEYORS] });
+    await user.click(await screen.findByRole('button', { name: 'Remove Surveyors' }));
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('the visibility is now Public.')),
+    );
+    expect(screen.queryByText('Groups saved.')).not.toBeInTheDocument();
   });
 
   it('reports a group change until it is saved', async () => {

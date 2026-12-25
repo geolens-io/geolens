@@ -339,8 +339,8 @@
     "shareMaps": "Partager mes cartes et enregistrer",
     "sharingRevokesLinks": "Une carte privée partagée ainsi ne fonctionne plus via son lien de partage ni ses codes d'intégration, et les couches que les groupes ne peuvent pas lire leur restent masquées.",
     "hiddenTitle": "Certaines données sont masquées pour ces groupes",
-    "hiddenDescription": "Les groupes sont enregistrés, mais certaines personnes de ces groupes ne peuvent pas ouvrir les jeux de données ci-dessous : ces couches leur manquent donc sur les cartes du récit. Partagez chaque jeu de données avec les groupes dans son onglet Accès.",
-    "hiddenFrom": "Illisible pour : {{groups}}"
+    "hiddenDescription": "Les groupes sont enregistrés, mais certaines personnes de ces groupes ne peuvent pas ouvrir les jeux de données ci-dessous : ces couches leur manquent donc sur les cartes du récit. Un jeu de données doit être publié et partagé avec les groupes dans son onglet Accès. Seul son propriétaire ou un administrateur peut le faire.",
+    "hiddenFrom": "Inaccessible à : {{groups}}"
   },
   "readerSettings": {
     "heading": "Réglages du lecteur",

@@ -339,8 +339,8 @@
     "shareMaps": "Compartir mis mapas y guardar",
     "sharingRevokesLinks": "Un mapa privado que compartas así deja de funcionar con su enlace para compartir y sus códigos de inserción, y las capas que los grupos no pueden leer siguen ocultas para ellos.",
     "hiddenTitle": "Estos grupos no ven algunos datos",
-    "hiddenDescription": "Los grupos se guardaron, pero algunas personas de ellos no pueden abrir los conjuntos de datos siguientes, así que esas capas les faltan en los mapas de la historia. Comparte cada conjunto de datos con los grupos en su pestaña Acceso.",
-    "hiddenFrom": "No pueden leerlo: {{groups}}"
+    "hiddenDescription": "Los grupos se guardaron, pero algunas personas de ellos no pueden abrir los conjuntos de datos siguientes, así que esas capas les faltan en los mapas de la historia. Cada conjunto de datos debe estar publicado y compartido con los grupos en su pestaña Acceso. Solo su propietario o un administrador puede hacerlo.",
+    "hiddenFrom": "No pueden abrirlo: {{groups}}"
   },
   "readerSettings": {
     "heading": "Ajustes del lector",

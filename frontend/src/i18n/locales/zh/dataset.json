@@ -204,6 +204,7 @@
     "removed": "已移除 {{name}}。保存后生效。",
     "save": "保存用户组",
     "saved": "用户组已保存。此数据集现在为{{visibility}}。",
+    "audienceDiffers": "已保存，但可见性现在为：{{visibility}}。它可能在此期间从其他位置被更改。请检查谁有访问权限。",
     "failed": "无法保存用户组",
     "loadFailed": "无法加载您的用户组",
     "effectPrivateEmpty": "此数据集为私有。添加用户组并保存后，它将变为受限。",

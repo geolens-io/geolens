@@ -149,7 +149,7 @@ describe('sharing in the story details dialog', () => {
       'href',
       '/datasets/d-1#access',
     );
-    expect(within(notice).getByText('Not readable by: Surveyors')).toBeInTheDocument();
+    expect(within(notice).getByText("Can't be opened by: Surveyors")).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
 
     await user.click(within(notice).getByRole('button', { name: 'Close' }));
@@ -193,8 +193,45 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(calls).toEqual(['groups ']);
+    expect(calls).toEqual(['details {"visibility":"private"}', 'groups ']);
     expect(server.visibility).toBe('private');
+  });
+
+  it('closes a restricted story that was made public meanwhile when Private is picked', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await pickVisibility(user, 'Private');
+    server = { ...server, visibility: 'public' };
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(server.visibility).toBe('private');
+  });
+
+  it('sends a picked visibility the page already has', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    await pickVisibility(user, 'Internal');
+    await pickVisibility(user, 'Private');
+    server = { ...server, visibility: 'public' };
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(calls).toEqual(['details {"visibility":"private"}']);
+    expect(server.visibility).toBe('private');
+  });
+
+  it.each([
+    ['its last group is removed', (user: User) => removeGroup(user, 'Surveyors')],
+    ['its title is changed', (user: User) => user.type(screen.getByLabelText('Title'), '!')],
+  ])('says that a restricted story was made public meanwhile when %s', async (_label, change) => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await change(user);
+    server = { ...server, visibility: 'public' };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Public.');
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it('narrows the visibility before it touches the groups', async () => {
@@ -381,7 +418,7 @@ describe('sharing in the story details dialog', () => {
     answer(RESTRICTED);
     await pickVisibility(user, 'Private');
     await saveDetails(user);
-    await waitFor(() => expect(calls).toEqual(['groups ']));
+    await waitFor(() => expect(calls).toEqual(['details {"visibility":"private"}', 'groups ']));
     expect(server.visibility).toBe('private');
   });
 

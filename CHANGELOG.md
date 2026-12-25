@@ -375,7 +375,9 @@ restart and what to do when an upgrade fails partway.
   button is gone, and the dialog stays open and says what isn't saved when the
   server refuses a part. Picking Private on a story that only its groups can read
   now takes the groups off. If someone else added a group in the meantime, the
-  dialog stays open and names the groups that can still read the story. Closing
+  dialog stays open and names the groups that can still read the story. Saving
+  the groups of a story, map or dataset also says so when its visibility was
+  changed somewhere else in the meantime. Closing
   the story or map sharing dialog with Escape, X or a click outside asks first
   when a sharing change isn't saved, and a dataset's Access tab keeps an unsaved
   group change when you switch tabs.
