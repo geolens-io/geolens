@@ -85,8 +85,8 @@ from app.platform.request_credential import is_publish_key
 MAX_DRY_RUNS = 5
 
 MAP_CHANGED = (
-    "This map was changed during the publish, so its sharing was left as it "
-    "is. Publish again."
+    "This map or one of its datasets was changed during the publish, so the "
+    "map's sharing was left as it is. Publish again."
 )
 
 log = structlog.get_logger()
