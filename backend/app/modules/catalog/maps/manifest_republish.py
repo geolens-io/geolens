@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from typing import Any
 
 import structlog
 from fastapi import HTTPException
@@ -252,6 +253,30 @@ def styling_kept_message(edit: StylingEdit | None) -> str:
         "The map's styling was edited in GeoLens since the last publish "
         "that replaced it, so its styling was kept." + _latest(edit)
     )
+
+
+def note_kept_order(
+    entry: Any,
+    layers: Sequence[Any],
+    keys: Sequence[str | None],
+    messages: list[dict],
+) -> None:
+    """Add to the A070 in ``messages`` that a map keeping its styling also
+    keeps its layers' order, when ``layers``, as the map will have them, stand
+    in another order than ``entry`` lists them."""
+    by_place = sorted(
+        zip(layers, keys, strict=True), key=lambda placed: placed[0].sort_order
+    )
+    listed_order = [layer.key for layer in entry.layers]
+    planned_order = [key for _, key in by_place if key in listed_order]
+    if planned_order == [key for key in listed_order if key in planned_order]:
+        return
+    for kept in messages:
+        if kept["code"] == STYLING_KEPT:
+            kept["message"] += (
+                " The layers in the map also kept their places, so a new layer "
+                "can be lower than you put it."
+            )
 
 
 def part_kept_message(part: str, edit: StylingEdit | None) -> str:

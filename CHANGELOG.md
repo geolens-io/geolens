@@ -451,6 +451,14 @@ restart and what to do when an upgrade fails partway.
   the file's checksum with the file the raster was made from, updates the details
   if they match and leaves the data alone. A different file, another `crs`, or
   data changed in GeoLens since the last publish is still refused.
+- A publish key's publish that adds, removes or moves a layer no longer leaves
+  the map's card without a picture. Such a change withholds or clears the stored
+  picture, and the key was refused with `A072` when it sent a new one. A publish
+  key may now replace a thumbnail or preview image that GeoLens no longer shows
+  because the map's datasets changed; one still in use stays refused.
+- When a publish keeps the map's styling (`A070`) and the layers end in another
+  order than the one sent, the message now says that a new layer can be lower
+  than you put it.
 - The warnings of a version 2 publish use plain words that fit any desktop
   program. They no longer name an "Organization" level, a `styling` value, an API
   route or a sign-in that a program with an API key doesn't have. The codes are

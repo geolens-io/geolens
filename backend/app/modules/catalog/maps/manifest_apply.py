@@ -51,6 +51,7 @@ from app.modules.catalog.maps.manifest_republish import (
     ManagedNotes,
     loss_lines,
     managed_notes,
+    note_kept_order,
     planned_view,
     publish_line,
     store_manifest_thumbnail,
@@ -145,10 +146,6 @@ MAP_APPLY_FAILED = "This map could not be published. Try again."
 MAP_BUSY = "Another change to this map is in progress. Try again shortly."
 
 log = structlog.get_logger()
-
-KEY_THUMBNAIL_REFUSED = (
-    "The thumbnail wasn't stored: A publish key can't replace a map's thumbnail"
-)
 
 # Shape-checks a layer whose dataset didn't resolve; never stored.
 _NO_DATASET = uuid.UUID(int=0)
@@ -864,6 +861,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 remove_missing=entry.styling != "keep",
                 moved=moves.layers,
             )
+            note_kept_order(entry, plan.layers, plan.layer_keys, messages)
             plan.moves_dataset = _moves_a_dataset(stored, plan.layers)
         except ValidationError:
             messages.append(
@@ -1145,10 +1143,8 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
         async with links_retired_last(session):
             result = await _write_map(session, entry, request, plan)
             cleared: list[str] = []
-            had_thumbnail = False
             if plan.moves_dataset:
                 locked = await lock_map_for_asset_write(session, result["map_id"])
-                had_thumbnail = locked.thumbnail_uri is not None
                 cleared = await clear_map_images(session, result["map_id"], locked)
         await session.commit()
     except (HTTPException, CatalogLockConflict) as exc:
@@ -1164,23 +1160,18 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
         await session.rollback()
         log.exception("manifest_map_image_cleanup_failed", map_key=entry.key)
     # A thumbnail shows the manifest's styling, view and basemap, so it goes
-    # with them. A publish key may not replace a thumbnail, judged on the one
-    # the move cleared.
+    # with them.
     if (
         entry.thumbnail is not None
         and plan.styling_applied
         and not plan.kept_parts & {"view", "basemap"}
     ):
-        refused = (
-            KEY_THUMBNAIL_REFUSED
-            if request.is_key and had_thumbnail
-            else await store_manifest_thumbnail(
-                session,
-                result["map_id"],
-                entry.thumbnail,
-                request.user,
-                plan.published_at,
-            )
+        refused = await store_manifest_thumbnail(
+            session,
+            result["map_id"],
+            entry.thumbnail,
+            request.user,
+            plan.published_at,
         )
         if refused is not None:
             warning = _message(THUMBNAIL_NOT_STORED, "warning", refused)

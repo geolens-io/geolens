@@ -2364,11 +2364,11 @@ async def test_a_widening_move_refuses_a_map_whose_dashboard_it_cant_rewrite(
     assert _SECRET_CATEGORY not in anonymous.text
 
 
-async def test_a_publish_key_cant_replace_the_thumbnail_a_move_cleared(
+async def test_a_publish_key_replaces_the_thumbnail_a_move_cleared(
     client, test_db_session, admin_auth_header, clean_tables
 ):
-    """The move clears the old images, which may show the dataset it left;
-    a key that couldn't have replaced the thumbnail doesn't store one."""
+    """The move clears the old images, which may show the dataset it left,
+    so the key's own picture replaces nothing."""
     admin = await _admin(test_db_session)
     first = await _dataset(test_db_session, admin.id)
     second = await _dataset_of(test_db_session, admin.id)
@@ -2389,9 +2389,8 @@ async def test_a_publish_key_cant_replace_the_thumbnail_a_move_cleared(
         )
     ).maps
 
-    assert (result.action, _codes(result)) == ("update", [("A072", "warning", None)])
-    assert "publish key" in result.messages[0].message
-    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri is None
+    assert (result.action, _codes(result)) == ("update", [])
+    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri
 
 
 async def test_a_layer_hidden_in_geolens_stays_hidden_when_its_move_doesnt_fit(
@@ -3745,6 +3744,30 @@ async def test_notes_are_one_line_per_item_whatever_the_client_sends(
     assert notes.split("\n")[1] == "---"
 
 
+async def test_a_kept_map_says_when_a_new_layer_lands_below_its_place(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    await _edit_paint_in_the_builder(
+        client, admin_auth_header, test_db_session, created.map_id
+    )
+    layers = _publish(dataset_id)["layers"]
+    ring = _layer("ring", dataset_id=str(dataset_id))
+    moved = "The layers in the map also kept their places"
+
+    unchanged = await _dry_run_then_apply(test_db_session, admin, _publish(dataset_id))
+    on_top = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, layers=[ring, *layers])
+    )
+
+    assert [m.code for m in unchanged.messages] == ["A070"]
+    assert moved not in unchanged.messages[0].message
+    assert [m.code for m in on_top.messages] == ["A070"]
+    assert moved in on_top.messages[0].message
+
+
 # ---------------------------------------------------------------------------
 # Thumbnail
 # ---------------------------------------------------------------------------
@@ -3794,6 +3817,36 @@ async def test_a_publish_key_adds_a_thumbnail_but_never_replaces_one(
     assert _codes(second) == [("A072", "warning", None)]
     assert "publish key" in second.messages[0].message
     assert (await _map_row(test_db_session, first.map_id)).thumbnail_uri is not None
+
+
+async def test_a_publish_key_gives_a_map_whose_datasets_changed_a_new_thumbnail(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id)
+    second = await _dataset(test_db_session, admin.id)
+    await _as_publish_key(test_db_session, admin)
+
+    def publish(*datasets):
+        return _entry(
+            "qgis-map-parks",
+            *(
+                _layer(f"layer-{n}", dataset_id=str(dataset_id))
+                for n, dataset_id in enumerate(datasets)
+            ),
+            thumbnail=_PNG,
+        )
+
+    [created] = (await _apply(test_db_session, admin, publish(first))).maps
+    before = (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+    [added] = (await _apply(test_db_session, admin, publish(first, second))).maps
+    after = (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+    [again] = (await _apply(test_db_session, admin, publish(first, second))).maps
+
+    assert (before is not None, added.messages) == (True, [])
+    assert after not in (None, before)
+    assert _codes(again) == [("A072", "warning", None)]
+    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri == after
 
 
 async def test_a_republish_that_removes_a_layer_stores_its_thumbnail(
