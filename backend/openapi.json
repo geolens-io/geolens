@@ -12898,7 +12898,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/ProviderHealth"
             },
-            "description": "Health probe results keyed by provider name (db, storage, cache, llm, embedding).",
+            "description": "Health probe results keyed by service name (database, storage, cache, worker).",
             "title": "Health",
             "type": "object"
           },

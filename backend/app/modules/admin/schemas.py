@@ -612,7 +612,7 @@ class InfrastructureResponse(BaseModel):
         description="Snapshot of active infrastructure configuration."
     )
     health: dict[str, ProviderHealth] = Field(
-        description="Health probe results keyed by provider name (db, storage, cache, llm, embedding)."
+        description="Health probe results keyed by service name (database, storage, cache, worker)."
     )
     oidc_providers: dict[str, ProviderHealth] = Field(
         default={},

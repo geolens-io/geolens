@@ -916,7 +916,9 @@
     "autoRefresh": "Se actualiza automáticamente cada 30s",
     "noCdn": "Sin CDN",
     "oidc": "OIDC",
-    "refresh": "Actualizar estado de infraestructura"
+    "refresh": "Actualizar estado de infraestructura",
+    "worker": "Proceso en segundo plano",
+    "workerStopped": "Detenido: las importaciones y otros trabajos esperan hasta que se inicie"
   },
   "saml": {
     "title": "SSO SAML",

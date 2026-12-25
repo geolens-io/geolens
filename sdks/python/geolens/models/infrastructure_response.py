@@ -25,8 +25,8 @@ class InfrastructureResponse:
     """
     Attributes:
         config (InfrastructureConfig):
-        health (InfrastructureResponseHealth): Health probe results keyed by provider name (db, storage, cache, llm,
-            embedding).
+        health (InfrastructureResponseHealth): Health probe results keyed by service name (database, storage, cache,
+            worker).
         oidc_providers (InfrastructureResponseOidcProviders | Unset): Health probe results for configured OAuth/OIDC
             providers, keyed by slug.
     """

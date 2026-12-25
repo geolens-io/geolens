@@ -340,7 +340,9 @@
     "autoRefresh": "Auto-refreshes every 30s",
     "noCdn": "No CDN",
     "oidc": "OIDC",
-    "refresh": "Refresh infrastructure status"
+    "refresh": "Refresh infrastructure status",
+    "worker": "Background worker",
+    "workerStopped": "Not running: imports and other jobs wait until it starts"
   },
   "ai": {
     "title": "AI",

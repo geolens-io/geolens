@@ -12742,7 +12742,7 @@ export interface components {
             config: components["schemas"]["InfrastructureConfig"];
             /**
              * Health
-             * @description Health probe results keyed by provider name (db, storage, cache, llm, embedding).
+             * @description Health probe results keyed by service name (database, storage, cache, worker).
              */
             health: {
                 [key: string]: components["schemas"]["ProviderHealth"];

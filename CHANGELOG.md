@@ -694,6 +694,8 @@ restart and what to do when an upgrade fails partway.
   already uses it, and shows a custom basemap by its name.
 - Admin > Config Operations says that the exported file contains the API keys of
   custom basemaps.
+- The admin overview reports whether a background worker runs, and no longer
+  says "All Systems Operational" while imports wait for one.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

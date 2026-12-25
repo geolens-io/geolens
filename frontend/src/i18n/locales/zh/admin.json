@@ -340,7 +340,9 @@
     "autoRefresh": "每 30 秒自动刷新",
     "noCdn": "无 CDN",
     "oidc": "OIDC",
-    "refresh": "刷新基础设施状态"
+    "refresh": "刷新基础设施状态",
+    "worker": "后台工作进程",
+    "workerStopped": "未运行：导入和其他任务将等待其启动"
   },
   "ai": {
     "title": "AI",

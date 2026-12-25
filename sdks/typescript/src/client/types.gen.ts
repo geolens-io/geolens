@@ -7571,7 +7571,7 @@ export type InfrastructureResponse = {
     /**
      * Health
      *
-     * Health probe results keyed by provider name (db, storage, cache, llm, embedding).
+     * Health probe results keyed by service name (database, storage, cache, worker).
      */
     health: {
         [key: string]: ProviderHealth;
