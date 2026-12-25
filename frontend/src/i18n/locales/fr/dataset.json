@@ -403,7 +403,7 @@
   },
   "deleteDialog": {
     "title": "Supprimer le jeu de données",
-    "description": "Cela supprimera définitivement le jeu de données \"{{name}}\" y compris toutes les données spatiales. Cette action est irréversible.",
+    "description": "Cela supprimera définitivement le jeu de données « {{name}} » y compris toutes les données spatiales. Cette action est irréversible.",
     "descriptionRegistered": "L'entrée du catalogue pour « {{name}} » sera définitivement supprimée. GeoLens ne supprimera pas la table PostgreSQL à partir de laquelle il a été enregistré et n'y touchera pas, et toute personne autorisée à importer des données peut l'enregistrer à nouveau. Pour supprimer les données, supprimez la table vous-même. Cette action est irréversible.",
     "descriptionRegisteredMissing": "L'entrée du catalogue pour « {{name}} » sera définitivement supprimée. Lors de la dernière vérification, GeoLens n'a pas trouvé sa table source : il ne reste peut-être rien à supprimer. Cette action est irréversible.",
     "confirmPrompt": "Saisissez le nom du jeu de données pour confirmer :",
@@ -447,7 +447,7 @@
       "connecting": "Connexion au service...",
       "layerStep": "Sélectionnez une couche",
       "emptyState": "Aucune couche trouvée pour ce service.",
-      "unsupportedLayerType": "{{type}} ne contient aucune entité et ne peut pas servir à un nouvel envoi.",
+      "unsupportedLayerType": "{{type}} ne contient aucune entité et ne peut pas servir à une réimportation.",
       "previewLayer": "Prévisualiser la couche",
       "previewing": "Préparation de la prévisualisation de la réimportation...",
       "layerLabel": "Couche :",
@@ -470,7 +470,7 @@
     "raster": {
       "sourceSelectHelpText": "Sélectionnez un fichier raster de remplacement.",
       "previewDescription": "Confirmez pour remplacer le raster.",
-      "previewNote": "Les re-téléversements raster n'affichent pas de comparaison de schéma. Confirmer démarre une conversion en GeoTIFF optimisé pour le cloud, ce qui peut prendre plusieurs minutes.",
+      "previewNote": "La réimportation d'un raster n'affiche pas de comparaison de schéma. Confirmer démarre une conversion en GeoTIFF optimisé pour le cloud, ce qui peut prendre plusieurs minutes.",
       "trackingDescription": "Conversion en GeoTIFF optimisé pour le cloud. Cela peut prendre plusieurs minutes.",
       "processingMessage": "Conversion en GeoTIFF optimisé pour le cloud...",
       "trackingBackground": "Cela peut prendre quelques minutes. Gardez cette boîte de dialogue ouverte jusqu'à la fin de la conversion."
@@ -500,7 +500,7 @@
     "commitFailed": "Échec de la validation. Veuillez réessayer.",
     "originRefreshFailed": "Impossible d'actualiser les informations du jeu de données après ce conflit. Rechargez la page et réessayez.",
     "jobFailed": "La tâche de réimportation a échoué.",
-    "jobCancelled": "Le renvoi a été annulé."
+    "jobCancelled": "La réimportation a été annulée."
   },
   "quality": {
     "title": "Score de qualité",
@@ -956,7 +956,7 @@
       "postgis": "Référencé directement depuis une table existante de cette base GeoLens. Aucune copie n’a été créée.",
       "service": "Importé depuis un service distant. GeoLens conserve sa propre copie pour les requêtes et les tuiles locales.",
       "stac": "Référencé à distance depuis un catalogue STAC. La ressource source doit rester disponible.",
-      "created": "Créé dans GeoLens et stocké comme un jeu de données modifiable appartenant à GeoLens.",
+      "created": "Créé et stocké dans GeoLens, comme jeu de données modifiable.",
       "vrt": "Composé d’autres jeux de données raster gérés par GeoLens.",
       "unknown": "Aucune origine lisible par machine n’est enregistrée pour ce jeu de données.",
       "database": "Importé depuis une base de données connectée. GeoLens garde sa propre copie ; une actualisation recopie la table."

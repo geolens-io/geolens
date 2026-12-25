@@ -358,10 +358,11 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
-- German, French, Spanish and Chinese screens no longer cut the German
-  Unpublish button or overlap long field labels, translate the refused
-  private-network URL error, extents and a few names left in English, and
-  correct wording, plurals, quotation marks and admin help texts.
+- The German Unpublish button is no longer cut, and long field labels on the
+  dataset Overview no longer overlap their values. In German, French, Spanish
+  and Chinese, the refused private-network URL error, extents and several names
+  are now translated. Wording, plurals, quotation marks and admin help texts
+  are corrected.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
