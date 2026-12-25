@@ -69,7 +69,7 @@ class AppConfig:
         if not path.is_file():
             return cls()
         try:
-            data = tomllib.loads(path.read_text())
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
         except OSError as exc:
             raise ConfigFileCorrupt(
                 path, exc.strerror or type(exc).__name__, unreadable=True

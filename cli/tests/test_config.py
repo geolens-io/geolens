@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,18 @@ from geolens_cli.config import (
     normalize_instance_url,
     write_default_instance,
 )
+
+
+def _run_in_c_locale(script: str, *args: str) -> str:
+    # In UTF-8 mode, or with the C locale coerced, any read would be UTF-8.
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", script, *args],
+        env={**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
 
 
 class TestXdgPaths:
@@ -39,6 +53,27 @@ class TestConfigRoundTrip:
         cfg = load_config()
         assert cfg.instance == "https://x.example.com"
         assert cfg.username == "alice"
+
+    def test_load_reads_utf8_whatever_the_locale(self, tmp_xdg_home) -> None:
+        write_default_instance("https://geolens.example.org/api", "Zo\u00eb")
+        script = (
+            "from geolens_cli.config import AppConfig;"
+            "print(ascii(AppConfig.load().username))"
+        )
+        assert _run_in_c_locale(script) == ascii("Zo\u00eb")
+
+    def test_an_auth_file_reads_as_utf8_whatever_the_locale(self, tmp_path) -> None:
+        path = tmp_path / "auth.json"
+        path.write_text(
+            '{"method": "basic", "username": "Zo\u00eb", "password": "example"}',
+            encoding="utf-8",
+        )
+        script = (
+            "import sys; from pathlib import Path;"
+            "from geolens_cli.refresh import load_refresh_auth;"
+            "print(ascii(load_refresh_auth(Path(sys.argv[1])).to_dict()['username']))"
+        )
+        assert _run_in_c_locale(script, str(path)) == ascii("Zo\u00eb")
 
     def test_write_omits_username_when_none(self, tmp_xdg_home) -> None:
         write_default_instance("https://x.example.com", username=None)
