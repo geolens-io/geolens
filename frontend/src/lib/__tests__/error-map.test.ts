@@ -929,13 +929,21 @@ describe('API error localization boundary', () => {
   });
 
   it.each([
-    ['the coded problem body', { status: 503, detail: 'Reworded', code: 'query_timeout' }],
+    ['the coded problem body', { status: 503, detail: 'Reworded', code: 'query_timeout' }, 503, 'errors.queryTimeout'],
     [
       'the detail alone, as a download reads it',
       'The query took too long. Ask for less data, or ask an administrator to raise the limit.',
+      503,
+      'errors.queryTimeout',
     ],
-  ])('names a timed-out query from %s', (_label, detail) => {
-    expect(classifyApiError(detail, 503)).toEqual({ key: 'errors.queryTimeout' });
+    [
+      'a 422, whose limit no administrator can raise',
+      { code: 'query_timeout', message: 'Query timed out' },
+      422,
+      'errors.validationFailed',
+    ],
+  ])('classifies a timed-out query from %s', (_label, detail, status, key) => {
+    expect(classifyApiError(detail, status)).toEqual({ key });
   });
 
   it.each(supportedLngs)('has a query timeout message in %s', async (locale) => {
