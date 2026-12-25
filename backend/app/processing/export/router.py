@@ -33,7 +33,7 @@ from app.platform.http.ranges import (
 from app.platform.storage import get_storage
 from app.processing.export import artifact_cache, artifact_response, selection
 from app.processing.export.artifact_cache import ExportArtifact
-from app.processing.export.ogr import ExportError
+from app.processing.export.ogr import KML_FORMATS, ExportError
 from app.processing.export.reader import export_reader
 from app.processing.export.schemas import ExportFormat
 from app.processing.export.service import (
@@ -661,7 +661,12 @@ async def export_dataset_endpoint(
         # answer 200 for a request the GET refuses.
         try:
             async with export_reader(
-                db, dataset.table_name, schema=data_schema
+                db,
+                dataset.table_name,
+                schema=data_schema,
+                # A KML repair reads through one, and whether a row needs it is
+                # known only after the count.
+                temporary_views=format in KML_FORMATS,
             ) as as_reader:
                 parquet_plan, live_columns = await selection.check_selection(
                     db,

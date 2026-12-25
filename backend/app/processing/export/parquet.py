@@ -44,6 +44,7 @@ from app.processing.export.ogr import (
     bbox_where_sql,
     export_subprocess_timeout_seconds,
 )
+from app.processing.export.reader import export_reader
 from app.processing.export.service import (
     export_descriptor,
     read_filter_strings_as_rendered,
@@ -769,6 +770,7 @@ async def export_parquet(
     plan: ParquetExportPlan,
     deadline: float | None = None,
     ordered: bool = False,
+    as_reader: bool = False,
 ) -> tuple[str, str, str]:
     """Write the planned selection to a GeoParquet file.
 
@@ -790,6 +792,8 @@ async def export_parquet(
         ``export_subprocess_timeout_seconds`` since an unindexed table can
         stream past the edge-proxy window with nothing else to stop it. None
         outside a request.
+    as_reader: read as ``geolens_reader``, as ``export_reader`` answered for
+        this request.
     """
     attr_names, where_sql, params, json_columns = plan[:4]
 
@@ -868,16 +872,17 @@ async def export_parquet(
 
     row_stream_timeout = export_subprocess_timeout_seconds(deadline)
     try:
-        try:
-            await asyncio.wait_for(
-                _declare_and_write(),
-                timeout=row_stream_timeout,
-            )
-        except asyncio.TimeoutError:
-            raise ExportError(
-                f"GeoParquet export timed out after {int(row_stream_timeout)}s "
-                "— the row source or the write is too slow"
-            )
+        async with export_reader(db, table_name, schema=schema, as_reader=as_reader):
+            try:
+                await asyncio.wait_for(
+                    _declare_and_write(),
+                    timeout=row_stream_timeout,
+                )
+            except asyncio.TimeoutError:
+                raise ExportError(
+                    f"GeoParquet export timed out after {int(row_stream_timeout)}s "
+                    "— the row source or the write is too slow"
+                )
     except BaseException:
         sink.abort()
         shutil.rmtree(temp_dir, ignore_errors=True)
