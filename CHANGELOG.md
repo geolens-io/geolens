@@ -73,11 +73,11 @@ restart and what to do when an upgrade fails partway.
   additive change to the shared-map response and to a map's layers in the
   builder response).
 - An admin can choose whether feature popups load images from other sites at
-  once or only after a click (Admin > Settings > General, "Popup Images"). By default it asks first, with a button that names the
-  host, on public share links and embeds even for signed-in viewers, and
-  whenever the viewer is signed out; signed-in people in the app see images
-  at once as before. `GET /api/settings/feature-flags/`
-  gains `popup_media_loading`.
+  once or only after a click (Admin > Settings > General, "Popup Images"). By
+  default it asks first, with a button that names the host, on public share
+  links and embeds even for signed-in viewers, and whenever the viewer is
+  signed out; signed-in people in the app see images at once as before.
+  `GET /api/settings/feature-flags/` gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
   or replace it. Start-up stops if the factory raises or returns something that
