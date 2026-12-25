@@ -634,7 +634,7 @@ def test_build_maplibre_style_canonicalizes_legacy_builder_aliases():
 
 
 @pytest.mark.parametrize(
-    ("layer_opacity", "imported_opacity"), [(0.5, 0.85), (0, None)]
+    ("layer_opacity", "imported_opacity"), [(1, 0.85), (0.5, 0.85), (0, None)]
 )
 def test_import_takes_the_layer_opacity_back_out_of_the_3d_opacity(
     layer_opacity, imported_opacity

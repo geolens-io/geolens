@@ -76,7 +76,6 @@ function makeProps(layer: MapLayerResponse, overrides: Partial<BaseStyleEditorPr
         'style.toggleStroke': 'Toggle stroke visibility',
         'style.width': 'Width',
         'style.heightColumn': 'Height column',
-        'style.extrusionOpacity': '3D opacity',
         'style.none': 'None',
         'style.styledBy': 'Styled by',
       };
@@ -272,22 +271,19 @@ describe('FillEditor', () => {
     expect(screen.getByText('1–1,247 in a sample of 2 values')).toBeInTheDocument();
   });
 
-  it('sets the opacity of the 3D shapes once a height column is chosen', () => {
-    const onBuilderChange = vi.fn();
+  it('offers fill opacity only for the flat shape and keeps its value', () => {
+    const onPaintProp = vi.fn();
     const props = makeProps(makeFillLayer(), {
+      paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.4 },
       numericColumns: [{ name: 'height', type: 'integer' }],
-      builderConfig: { heightColumn: 'height', extrusionOpacity: 0.5 },
-      onBuilderChange,
+      onPaintProp,
     });
-    const { rerender } = render(<FillEditor {...props} />);
-    expect(screen.queryByRole('slider', { name: '3D opacity' })).not.toBeInTheDocument();
+    const { rerender } = render(<FillEditor {...props} currentHeightCol="height" />);
+    expect(screen.queryByRole('slider', { name: 'Fill opacity' })).not.toBeInTheDocument();
 
-    rerender(<FillEditor {...props} currentHeightCol="height" />);
-    const slider = screen.getByRole('slider', { name: '3D opacity' });
-    expect(slider).toHaveAttribute('aria-valuenow', '0.5');
-    expect(screen.getByText('style.extrusionOpacityHint')).toBeInTheDocument();
-    fireEvent.keyDown(slider, { key: 'ArrowRight' });
-    expect(onBuilderChange).toHaveBeenCalledWith({ extrusionOpacity: 0.51 });
+    rerender(<FillEditor {...props} currentHeightCol="" />);
+    expect(screen.getByRole('slider', { name: 'Fill opacity' })).toHaveAttribute('aria-valuenow', '0.4');
+    expect(onPaintProp).not.toHaveBeenCalled();
   });
 
   it('hides range hint when currentHeightCol is empty string', () => {

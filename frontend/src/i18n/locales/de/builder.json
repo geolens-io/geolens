@@ -254,8 +254,6 @@
     },
     "pattern": "Muster",
     "extrusionRange": "{{min}}–{{max}} in einer Stichprobe von {{count}} Werten",
-    "extrusionOpacity": "3D-Deckkraft",
-    "extrusionOpacityHint": "Die 3D-Formen erscheinen ab Zoom {{zoom}}. Die Deckkraft der Fläche gilt nur für die flache Form.",
     "heightColumn": "Höhenspalte",
     "heightColumnRemoved": "Die Höhenspalte „{{column}}“ wurde beim erneuten Hochladen entfernt. Wählen Sie eine neue Spalte aus oder setzen Sie diese Einstellung zurück.",
     "lineEnds": "Linienenden",

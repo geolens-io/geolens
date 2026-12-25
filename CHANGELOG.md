@@ -880,9 +880,8 @@ restart and what to do when an upgrade fails partway.
   value with its icon, and the style editor shows the value beside its field.
 - Layer opacity works on 3D buildings. The 3D shapes multiply it with their own
   opacity, on the map, in the legend and in `style.json`, so a saved map with
-  see-through 3D layers can look lighter than before. A **3D opacity** slider
-  sets their own opacity, and the style editor says that Fill opacity applies
-  only to the flat shape.
+  see-through 3D layers can look lighter than before. The style editor no longer
+  offers Fill opacity for a 3D layer, which only the flat shape uses.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.
