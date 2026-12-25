@@ -77,8 +77,9 @@ vi.mock('terra-draw-maplibre-gl-adapter', () => ({
   TerraDrawMapLibreGLAdapter: vi.fn(),
 }));
 
-function fakeMap(): MaplibreMap {
+function fakeMap(container = document.createElement('div')): MaplibreMap {
   return {
+    getCanvasContainer: () => container,
     getStyle: () => ({ layers: [], sources: {} }),
     removeLayer: vi.fn(),
     removeSource: vi.fn(),
@@ -106,6 +107,27 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
     act(() => result.current.undo());
     expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
     expect(result.current.canUndo).toBe(false);
+  });
+
+  it('keeps a drag released outside the map apart from the next one', () => {
+    const container = document.createElement('div');
+    const map = fakeMap(container);
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+
+    const press = () => container.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
+    press();
+    td.getSnapshot.mockReturnValue(pointAt(1));
+    act(() => td.emit('change'));
+    press();
+    act(() => td.edit(2, { moves: 3 }));
+
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
   });
 
   it('can undo while a drag is still under way', () => {

@@ -448,6 +448,18 @@ export function useTerraDraw(
     };
   }, [draw]);
 
+  // Terra Draw hears a pointerup only on the canvas, so a drag released outside
+  // it never finishes. The next press starts another edit all the same.
+  useEffect(() => {
+    if (!map) return;
+    const container = map.getCanvasContainer();
+    const closeEdit = (event: PointerEvent) => {
+      if (event.isPrimary) isEditOpenRef.current = false;
+    };
+    container.addEventListener('pointerdown', closeEdit, { capture: true });
+    return () => container.removeEventListener('pointerdown', closeEdit, { capture: true });
+  }, [map]);
+
   const setMode = useCallback(
     (mode: string) => {
       if (!draw?.enabled) return;
