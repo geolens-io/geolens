@@ -920,6 +920,9 @@ restart and what to do when an upgrade fails partway.
   now says so too.
 - Deleting a layer, a folder or several layers in the map builder says how
   many dashboard widgets go with them. They were removed without a word.
+- When another session changed a map first, the map builder now says that
+  reloading discards the edits made here, and offers Reload in place of a
+  Retry that could only fail again.
 
 ### Security
 

@@ -925,8 +925,8 @@
   "toasts": {
     "mapSaved": "地图已保存",
     "mapSavedAfterRemoteChange": "已保存。部分图层已在其他会话中更改，因此这些编辑被跳过。",
-    "saveConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后再次保存。",
-    "layerChangeConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后重试。",
+    "saveConflictReload": "此地图已在其他会话中更改，因此您在此处的编辑未保存。重新加载会获取最新版本，并丢弃这些编辑。请先复制需要保留的内容。",
+    "layerChangeConflictReload": "此地图已在其他会话中更改，因此未进行此更改。重新加载会获取最新版本，并丢弃此处未保存的编辑。",
     "saveFailed": "保存地图失败",
     "saveFailedWithDetail": "保存地图失败：{{detail}}",
     "layerRemoved": "图层已移除",

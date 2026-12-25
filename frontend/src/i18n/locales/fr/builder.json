@@ -925,8 +925,8 @@
   "toasts": {
     "mapSaved": "Carte enregistrée",
     "mapSavedAfterRemoteChange": "Enregistré. Certaines couches avaient déjà changé dans une autre session, ces modifications ont donc été ignorées.",
-    "saveConflictReload": "Cette carte a changé dans une autre session. Rechargez la carte pour obtenir la dernière version, puis enregistrez à nouveau.",
-    "layerChangeConflictReload": "Cette carte a changé dans une autre session. Rechargez la carte pour obtenir la dernière version, puis réessayez.",
+    "saveConflictReload": "Cette carte a changé dans une autre session, vos modifications n'ont donc pas été enregistrées. Recharger la page affiche la dernière version et les supprime. Copiez d'abord ce que vous voulez garder.",
+    "layerChangeConflictReload": "Cette carte a changé dans une autre session, cette modification n'a donc pas été faite. Recharger la page affiche la dernière version et supprime vos modifications non enregistrées.",
     "saveFailed": "Échec de l'enregistrement de la carte",
     "saveFailedWithDetail": "Échec de l'enregistrement de la carte : {{detail}}",
     "layerRemoved": "Couche supprimée",

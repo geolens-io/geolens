@@ -590,6 +590,7 @@ export function useBuilderSave(state: SaveState) {
   const patchMapLayers = usePatchMapLayers();
   const duplicateMutation = useDuplicateMap();
   const [lastSaveFailed, setLastSaveFailed] = useState(false);
+  const [lastSaveConflicted, setLastSaveConflicted] = useState(false);
   const { isEnterprise } = useEdition();
   const enabledPluginsQuery = useEnabledPlugins();
   const enabledPluginIds = useMemo(
@@ -709,6 +710,7 @@ export function useBuilderSave(state: SaveState) {
     if (!id || saveFence.inFlight(id)) return;
     if (state.hydratedRouteId !== undefined && state.hydratedRouteId !== id) return;
     setLastSaveFailed(false);
+    setLastSaveConflicted(false);
     // The plugin set the payload below serializes, so the post-await
     // comparison can detect a mid-save toggle.
     const sentPluginSet = usePluginStore.getState().activePlugins;
@@ -993,6 +995,7 @@ export function useBuilderSave(state: SaveState) {
         // replace this tab's unsaved notes and plugins; Reload is how the user
         // takes it.
         conflicted = true;
+        setLastSaveConflicted(true);
         void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
         if (activeVisit.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
           toastMapWriteConflict(t('toasts.saveConflictReload'), id);
@@ -1374,7 +1377,8 @@ export function useBuilderSave(state: SaveState) {
     maybeAutoCaptureThumbnail,
     isSaving,
     saveStatus,
-    isSaveRetryable: saveStatus === 'failed',
+    // After a conflict every save is refused until the map is reloaded.
+    isSaveRetryable: saveStatus === 'failed' && !lastSaveConflicted,
     isForkPending: duplicateMutation.isPending,
     blocker,
   };

@@ -925,8 +925,8 @@
   "toasts": {
     "mapSaved": "Map saved",
     "mapSavedAfterRemoteChange": "Saved. Some layers had already changed in another session, so those edits were skipped.",
-    "saveConflictReload": "This map changed in another session. Reload the map to get the latest version, then save again.",
-    "layerChangeConflictReload": "This map changed in another session. Reload the map to get the latest version, then try again.",
+    "saveConflictReload": "This map changed in another session, so your edits here weren't saved. Reloading gets the latest version and discards them. Copy anything you want to keep first.",
+    "layerChangeConflictReload": "This map changed in another session, so this change wasn't made. Reloading gets the latest version and discards any unsaved edits here.",
     "saveFailed": "Failed to save map",
     "saveFailedWithDetail": "Failed to save map: {{detail}}",
     "layerRemoved": "Layer removed",

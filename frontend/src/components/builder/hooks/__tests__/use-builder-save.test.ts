@@ -1418,6 +1418,8 @@ describe('useBuilderSave', () => {
     await inFlight;
 
     expect(queryClient.getQueryData(queryKeys.maps.detail('map-1'))).toMatchObject({ notes: 'draft base' });
+    expect(result.current.saveStatus).toBe('failed');
+    expect(result.current.isSaveRetryable).toBe(false);
   });
 
   it('lets the group visibility check finish when a save is refused', async () => {
