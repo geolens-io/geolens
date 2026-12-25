@@ -218,10 +218,16 @@ describe('toMaplibreStyle pmtiles archives', () => {
 });
 
 describe('sanitizeMaplibreStyle', () => {
-  it('identifies only known missing remote style images', () => {
-    expect(isKnownMissingRemoteStyleImage('road_')).toBe(true);
-    expect(isKnownMissingRemoteStyleImage('us-state_')).toBe(true);
-    expect(isKnownMissingRemoteStyleImage('custom-marker')).toBe(false);
+  it.each([
+    ['circle-11', true],
+    ['road_', true],
+    ['road_7', true],
+    ['us-highway_4', true],
+    ['us-state_', true],
+    ['custom-marker', false],
+    ['road_closed', false],
+  ])('knows whether %s can be missing from a preset sprite', (id, known) => {
+    expect(isKnownMissingRemoteStyleImage(id)).toBe(known);
   });
 
   it('removes unsupported fill-pattern references from remote styles', () => {
@@ -293,72 +299,16 @@ describe('sanitizeMaplibreStyle', () => {
     });
   });
 
-  it('removes Positron road shield icon expressions before MapLibre loads the style', () => {
+  it.each([
+    ['road', ['concat', 'road_', ['get', 'ref_length']]],
+    ['network', ['concat', ['get', 'network'], '_', ['get', 'ref_length']]],
+  ])('keeps the %s shields the sprite ships', (_kind, iconImage) => {
     const style = {
       version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'road_shield',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'transportation_name',
-          layout: {
-            'icon-image': ['concat', 'road_', ['get', 'network']],
-            'text-field': ['get', 'ref'],
-          },
-        },
-      ],
-    } as StyleSpecification;
-
-    const result = sanitizeMaplibreStyle(style);
-
-    expect(result.layers[0]).toMatchObject({
-      id: 'road_shield',
-      layout: {
-        'icon-image': '',
-        'text-field': ['get', 'ref'],
-      },
-    });
-  });
-
-  it('removes Positron network-derived highway shield expressions', () => {
-    const style = {
-      version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'road_shield_us',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'transportation_name',
-          layout: {
-            'icon-image': ['concat', ['get', 'network'], '_', ['get', 'ref_length']],
-            'text-field': ['get', 'ref'],
-          },
-        },
-      ],
-    } as StyleSpecification;
-
-    const result = sanitizeMaplibreStyle(style);
-
-    expect(result.layers[0]).toMatchObject({
-      id: 'road_shield_us',
-      layout: {
-        'icon-image': '',
-        'text-field': ['get', 'ref'],
-      },
-    });
+      sources: {},
+      layers: [{ id: 'shield', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', layout: { 'icon-image': iconImage } }],
+    } as unknown as StyleSpecification;
+    expect(sanitizeMaplibreStyle(style).layers[0]).toMatchObject({ layout: { 'icon-image': iconImage } });
   });
 
   // The numeric filter forms of the OpenFreeMap presets.

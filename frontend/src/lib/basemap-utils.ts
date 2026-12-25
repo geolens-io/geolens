@@ -13,7 +13,6 @@ import positronThumb from '@/assets/basemaps/positron.png';
 import darkThumb from '@/assets/basemaps/dark.png';
 import osmThumb from '@/assets/basemaps/osm.png';
 import brightThumb from '@/assets/basemaps/bright.png';
-import { expressionReadsColumn } from '@/lib/maplibre-expressions';
 
 export const LIGHT_PRESET_ID = 'openfreemap-positron';
 export const DARK_PRESET_ID = 'openfreemap-dark';
@@ -138,10 +137,13 @@ const FALLBACK_THUMBNAIL = `data:image/svg+xml,${encodeURIComponent(
   '</svg>'
 )}`;
 
-const MISSING_REMOTE_STYLE_IMAGES = new Set(['circle-11', 'wood-pattern', 'road_', 'us-state_']);
+const MISSING_REMOTE_STYLE_IMAGES = new Set(['circle-11', 'wood-pattern']);
+// The preset sprites have a road shield per network and length of the road
+// number, but not for every length. Such a number is drawn without its shield.
+const ROAD_SHIELD_IMAGE_RE = /^(?:road|us-(?:highway|interstate|state))_\d*$/;
 
 export function isKnownMissingRemoteStyleImage(id: string): boolean {
-  return MISSING_REMOTE_STYLE_IMAGES.has(id);
+  return MISSING_REMOTE_STYLE_IMAGES.has(id) || ROAD_SHIELD_IMAGE_RE.test(id);
 }
 
 /** Structural subset of the MapLibre Map image API used by the handler below. */
@@ -591,16 +593,8 @@ export function applyBasemapConfigToStyle(
 }
 
 function hasMissingStyleImageReference(value: unknown): boolean {
-  if (typeof value === 'string') {
-    return isKnownMissingRemoteStyleImage(value);
-  }
-  if (Array.isArray(value)) {
-    if (value.some((entry) => hasMissingStyleImageReference(entry))) return true;
-    return value[0] === 'concat'
-      && value.includes('_')
-      && expressionReadsColumn(value, 'network');
-  }
-  return false;
+  if (Array.isArray(value)) return value.some(hasMissingStyleImageReference);
+  return typeof value === 'string' && MISSING_REMOTE_STYLE_IMAGES.has(value);
 }
 
 function stripMissingStyleImage(value: unknown): unknown {

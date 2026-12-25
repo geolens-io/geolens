@@ -364,6 +364,7 @@ restart and what to do when an upgrade fails partway.
   and dashboards, until something else redrew the map.
 - The OpenFreeMap basemaps show everything their style draws. Since 1.28.0 the sea
   and most main roads were missing from Bright, and town names from Positron.
+  Road numbers in both have their shields again.
 - The basemap opacity dims each basemap layer from its own opacity. Before, any
   change to the basemap settings drew faint layers at full strength, such as the
   woods in Bright.
