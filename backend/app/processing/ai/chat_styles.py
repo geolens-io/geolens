@@ -13,6 +13,7 @@ from app.processing.ai.chat_style_guards import (
     record_polygon_mode,
 )
 from app.processing.ai.schemas import ChatMapLayer
+from app.processing.tiles.service import is_tile_column_name
 
 if TYPE_CHECKING:
     from app.core.processing_port import ProcessingPort
@@ -94,6 +95,13 @@ async def _build_data_driven_style(
             return {
                 "error": f"Column '{column}' not found in layer. Available columns: {', '.join(sorted(col_names)[:10])}"
             }
+
+    if not is_tile_column_name(column):
+        return {
+            "error": f"The map can't be coloured by column '{column}': map tiles leave "
+            "it out because its name has characters other than A-Z, a-z, 0-9 and "
+            "underscores, or starts with a digit. Choose another column."
+        }
 
     # Defense in depth: queries stay within the validated layer set.
     allowed_tables = {layer.dataset_table_name for layer in layers}

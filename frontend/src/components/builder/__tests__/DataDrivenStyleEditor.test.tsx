@@ -127,6 +127,37 @@ function noData() {
 // --- Tests ---
 
 describe('DataDrivenStyleEditor', () => {
+  describe('with columns tiles leave out', () => {
+    const dataset_column_info = [
+      { name: 'Straßen Name', type: 'text' },
+      { name: '_notes', type: 'text' },
+      { name: 'größe %', type: 'integer' },
+      { name: 'Zone', type: 'integer' },
+    ];
+
+    it.each([
+      ['categorical', 'color', ['_notes', 'Zone']],
+      ['graduated', 'color', ['Zone']],
+      ['graduated', 'radius', ['Zone']],
+    ] as const)('offers only the others for a %s %s', async (mode, target, offered) => {
+      const user = userEvent.setup();
+      const style_config = { mode, target } as unknown as StyleConfig;
+      const layer = makeLayer({ dataset_geometry_type: 'Point', dataset_column_info, style_config });
+      render(<DataDrivenStyleEditor layer={layer} onStyleConfigChange={vi.fn()} />);
+      await user.click(screen.getByRole('combobox', { name: 'Column' }));
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(offered);
+    });
+
+    it('writes nothing for a saved style on one, and says it is unavailable', () => {
+      mockUseColumnValues.mockImplementation((_id, column) => column ? hookData({ values: ['a', 'b'] }) as never : noData());
+      const onStyleConfigChange = vi.fn();
+      const style_config = { mode: 'categorical', column: 'Straßen Name', ramp: 'Set2' } as StyleConfig;
+      render(<DataDrivenStyleEditor layer={makeLayer({ dataset_column_info, style_config })} onStyleConfigChange={onStyleConfigChange} />);
+      expect(screen.getByText(/no longer available/)).toBeInTheDocument();
+      expect(onStyleConfigChange).not.toHaveBeenCalled();
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseColumnValues.mockReturnValue(noData());

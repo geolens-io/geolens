@@ -36,6 +36,12 @@ _CLUSTER_RESERVED_COLUMNS = {
 # against a future allowlist that accepts admin-provided values directly.
 _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+
+def is_tile_column_name(name: str) -> bool:
+    """Whether tiles carry a column by this name."""
+    return bool(_COLUMN_NAME_RE.match(name))
+
+
 # Per-zoom column-projection budget. Below this zoom no attribute columns are
 # projected by default, bounding MVT tile size for wide-table datasets (a
 # 137-column populated-places table produced 824 KB tiles). An explicit

@@ -27,6 +27,7 @@ import {
   suggestRampForMode,
 } from '@/lib/color-ramps';
 import { getLayerType } from '@/components/builder/map-sync';
+import { TILE_COLUMN_NAME } from '@/components/builder/layer-description';
 import {
   equalIntervalBreaks,
   quantileBreaks,
@@ -358,7 +359,8 @@ export function DataDrivenStyleEditor({
         ? ['color', 'width']
         : ['color'];
 
-  const columns = layer.dataset_column_info ?? [];
+  // Styling by a column tiles leave out would paint every feature the fallback colour.
+  const columns = (layer.dataset_column_info ?? []).filter((c) => TILE_COLUMN_NAME.test(c.name));
   // Booleans classify as the strings "true"/"false" (a match label can't be a boolean).
   // Integer columns classify by their numeric codes. A float column stays listed only
   // while the saved style is categorical on it (an imported coded-value field).
@@ -376,8 +378,8 @@ export function DataDrivenStyleEditor({
   const numericColumnsHiddenHere = numericColumns.filter((c) => !textColumns.includes(c));
   const filteredColumns = mode === 'categorical' ? textColumns : numericColumns;
 
-  const columnForCategorical = mode === 'categorical' && column ? column : undefined;
-  const columnForGraduated = mode === 'graduated' && column ? column : undefined;
+  const columnForCategorical = mode === 'categorical' && TILE_COLUMN_NAME.test(column) ? column : undefined;
+  const columnForGraduated = mode === 'graduated' && TILE_COLUMN_NAME.test(column) ? column : undefined;
 
   const { data: valuesData } = useColumnValues(
     columnForCategorical ? layer.dataset_id : undefined,

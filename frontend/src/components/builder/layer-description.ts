@@ -83,7 +83,7 @@ export interface Description {
 }
 
 // Mirrors _COLUMN_NAME_RE in backend/app/processing/tiles/service.py: a tile carries no other column.
-const TILE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const TILE_COLUMN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** A DEM in terrain mode shapes the terrain mesh and draws no layer of its own. */
 export function isDemTerrainVisualSuppressed(layer: {
