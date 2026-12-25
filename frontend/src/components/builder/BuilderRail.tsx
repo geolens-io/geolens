@@ -506,6 +506,7 @@ export function BuilderRail({
                     mapId={mapId}
                     layers={layers}
                     layerActions={layerActions}
+                    dashboardWidgets={dashboard?.widgets ?? []}
                     onQueryResult={onQueryResult}
                     onClearPreview={onClearPreview}
                     viewport={viewport}

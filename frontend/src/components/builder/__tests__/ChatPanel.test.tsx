@@ -5,6 +5,7 @@ import { sendChatMessage, streamChatMessage } from '@/api/maps';
 import { ApiError } from '@/api/client';
 import { ChatPanel, type LayerActions } from '../ChatPanel';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
+import type { WidgetInstance } from '@/components/widgets/contract';
 import { buildRenderAsPatch } from '../renderAs';
 import { DEFAULT_HEATMAP_PAINT } from '../layer-adapters/builder-defaults';
 
@@ -82,6 +83,7 @@ function renderPanel(
     mapId: 'map-1',
     layers: [makeLayer()],
     layerActions,
+    dashboardWidgets: [],
     onQueryResult: vi.fn(),
     onClearPreview: vi.fn(),
     ...rest,
@@ -1384,7 +1386,7 @@ describe('ChatPanel', () => {
     const c = makeLayer({ id: 'c', dataset_id: 'ds-c', sort_order: 1 });
     const d = makeLayer({ id: 'd', dataset_id: 'ds-d', sort_order: 2, opacity: 1 });
     const user = userEvent.setup();
-    const { rerender } = render(<ChatPanel mapId="map-1" layers={[a, c, d]} layerActions={actions} />);
+    const { rerender } = render(<ChatPanel mapId="map-1" layers={[a, c, d]} layerActions={actions} dashboardWidgets={[]} />);
 
     await typeAndSend(user, 'make a red');
     await waitFor(() => expect(actions.onPaintChange).toHaveBeenCalled());
@@ -1400,6 +1402,7 @@ describe('ChatPanel', () => {
           { ...a, sort_order: 2, paint: { 'fill-color': '#ff0000' } },
         ]}
         layerActions={actions}
+        dashboardWidgets={[]}
       />,
     );
     await user.click(await screen.findByRole('button', { name: /undo/i }));
@@ -1443,14 +1446,14 @@ describe('ChatPanel', () => {
       parent_group_id: 'g',
     } as MapLayerResponse;
     const user = userEvent.setup();
-    const { rerender } = render(<ChatPanel mapId="map-1" layers={[folder, inFolder]} layerActions={actions} />);
+    const { rerender } = render(<ChatPanel mapId="map-1" layers={[folder, inFolder]} layerActions={actions} dashboardWidgets={[]} />);
 
     await typeAndSend(user, 'make a red');
     await waitFor(() => expect(actions.onPaintChange).toHaveBeenCalled());
 
     // Moving the folder's only child out prunes the folder.
     const movedOut = makeLayer({ id: 'a', dataset_id: 'ds-a', sort_order: 0, paint: { 'fill-color': '#ff0000' } });
-    rerender(<ChatPanel mapId="map-1" layers={[movedOut]} layerActions={actions} />);
+    rerender(<ChatPanel mapId="map-1" layers={[movedOut]} layerActions={actions} dashboardWidgets={[]} />);
     await user.click(await screen.findByRole('button', { name: /undo/i }));
 
     const [restored] = onRestoreLayers.mock.calls[0][0] as (MapLayerResponse & { parent_group_id?: string })[];
@@ -1996,6 +1999,22 @@ describe('ChatPanel — staged layer names', () => {
 
     const label = await screen.findByText(`Remove "${name}"`);
     expect(label.closest('.truncate')).toBeNull();
+  });
+
+  it('says how many dashboard widgets a layer to remove takes along', async () => {
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'actions', data: { actions: [{ type: 'remove_layer', layer_id: 'layer-1' }] } };
+      yield { event: 'done', data: { explanation: 'Staged' } };
+    });
+    const user = userEvent.setup();
+    const widget = (id: string, layer_id: string) => ({ id, layer_id }) as unknown as WidgetInstance;
+    renderPanel({
+      layers: [makeLayer({ id: 'layer-1' })],
+      dashboardWidgets: [widget('a', 'layer-1'), widget('b', 'layer-1'), widget('c', 'layer-2')],
+    });
+    await typeAndSend(user, 'remove it');
+
+    expect(await screen.findByText('This also deletes 2 dashboard widgets.')).toBeInTheDocument();
   });
 });
 

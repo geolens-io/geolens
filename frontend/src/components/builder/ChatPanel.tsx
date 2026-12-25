@@ -19,6 +19,7 @@ import type { FilterSpecification } from 'maplibre-gl';
 import type { MapLayerResponse, ChatAction, ChatHistoryMessage, LabelConfig, StyleConfig } from '@/types/api';
 import type { EphemeralAnalysisHandoff } from '@/components/builder/hooks/use-ephemeral-layers';
 import type { RenderAsId } from '@/components/builder/renderAs';
+import type { WidgetInstance } from '@/components/widgets/contract';
 import { ChatInput } from './ChatInput';
 import { withPlacementOf } from './folder-groups';
 import { getSmartSuggestions, type ChatSuggestion, type ViewportContext } from './chat-suggestions';
@@ -322,6 +323,8 @@ interface ChatPanelProps {
   mapId: string;
   layers: MapLayerResponse[];
   layerActions: LayerActions;
+  /** The dashboard draft's widgets, so removing a layer can say how many go with it. */
+  dashboardWidgets: readonly WidgetInstance[];
   onQueryResult?: (
     geojson: GeoJSON.FeatureCollection,
     bbox: [number, number, number, number],
@@ -349,6 +352,7 @@ export function ChatPanel({
   mapId,
   layers,
   layerActions,
+  dashboardWidgets,
   onQueryResult,
   onClearPreview,
   horizontal,
@@ -1340,6 +1344,11 @@ export function ChatPanel({
               {staging.pendingActions.map((action, idx) => {
                 const text = buildChipText(action, layersRef.current, t);
                 const VerbIcon = action.type === 'add_layer' ? Plus : Trash2;
+                const widgetCount =
+                  action.type === 'remove_layer'
+                    ? dashboardWidgets.filter((w) => w.layer_id === action.layer_id).length
+                    : 0;
+                const widgetNoteId = widgetCount > 0 ? `staged-widgets-${idx}` : undefined;
                 return (
                   <li key={idx} className="flex flex-wrap items-center justify-end gap-2 rounded-md bg-background px-2 py-1">
                     {/* The whole name on its own line: two layers must not look alike. */}
@@ -1347,12 +1356,18 @@ export function ChatPanel({
                       <VerbIcon className="mt-0.5 h-3.5 w-3.5 text-muted-foreground shrink-0" />
                       <span className="min-w-0 break-words">{text}</span>
                     </span>
+                    {widgetCount > 0 && (
+                      <span id={widgetNoteId} className="basis-full ps-5.5 text-xs text-muted-foreground">
+                        {t('layerEditor.confirmDelete.widgets', { count: widgetCount })}
+                      </span>
+                    )}
                     <Button
                       size="sm"
                       variant="default"
                       className="h-7 text-xs"
                       onClick={() => void staging.acceptOne(idx)}
                       aria-label={t('chat.staging.acceptAction', { action: text })}
+                      aria-describedby={widgetNoteId}
                     >
                       {t('chat.staging.accept')}
                     </Button>
