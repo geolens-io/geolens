@@ -743,8 +743,9 @@ restart and what to do when an upgrade fails partway.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
 - Importing a file geodatabase now says when its attachment tables were left
-  out, on the import page and as `attachments_omitted` in the file preview:
-  true, false, or null when GeoLens couldn't check. The re-upload preview
+  out, on the import page, in the dataset's re-upload dialog and as
+  `attachments_omitted` in the file preview: true, false, or null when GeoLens
+  couldn't check. The re-upload preview
   returns the same field. `geolens arcgis migrate --cutover` checks a migrated
   geodatabase again and asks for `--accept-attachment-loss` unless the answer
   is false, so a plan that passed before can now be refused.

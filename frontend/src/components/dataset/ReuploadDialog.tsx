@@ -1141,6 +1141,9 @@ export function ReuploadDialog({
                 <span className="font-medium">{previewSourceValue}</span>
               </p>
             )}
+            {preview?.attachments_omitted && (
+              <p className="text-sm text-muted-foreground">{t('import:preview.attachmentsOmitted')}</p>
+            )}
             {isRaster ? (
               <p
                 className="rounded-md border border-muted-foreground/20 bg-muted/40 p-3 text-sm text-muted-foreground"
