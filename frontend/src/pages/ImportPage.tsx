@@ -16,24 +16,21 @@ import { DatabaseImportForm } from '@/components/import/DatabaseImportForm';
 import { useDatabaseConnections } from '@/components/import/hooks/use-ingest';
 import { WorkflowRail } from '@/components/import/WorkflowRail';
 import { useDocumentTitle } from '@/hooks/use-document-title';
-import { usePermissions } from '@/hooks/use-permissions';
 import { useSettingsAdmin } from '@/hooks/use-settings-admin';
-import type { Capability } from '@/lib/capabilities';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { BatchPhase, DataKind } from '@/types/api';
 
 type Tab = 'upload' | 'url' | 'register' | 'service' | 'stac' | 'database';
 
-// `needs` lists the rights the server asks for along the whole import.
-const MODE_TABS: { value: Tab; icon: typeof Upload; labelKey: string; needs: Capability[] }[] = [
-  { value: 'upload', icon: Upload, labelKey: 'tabs.upload', needs: ['upload'] },
+const MODE_TABS: { value: Tab; icon: typeof Upload; labelKey: string }[] = [
+  { value: 'upload', icon: Upload, labelKey: 'tabs.upload' },
   // URL variant of upload — server-side fetch into staging.
-  { value: 'url', icon: Link, labelKey: 'tabs.url', needs: ['upload'] },
-  { value: 'register', icon: Database, labelKey: 'tabs.register', needs: [] },
-  { value: 'service', icon: Globe, labelKey: 'tabs.service', needs: ['create_layers', 'upload'] },
-  { value: 'stac', icon: Satellite, labelKey: 'tabs.stac', needs: ['create_layers'] },
-  { value: 'database', icon: DatabaseZap, labelKey: 'tabs.database', needs: ['create_layers'] },
+  { value: 'url', icon: Link, labelKey: 'tabs.url' },
+  { value: 'register', icon: Database, labelKey: 'tabs.register' },
+  { value: 'service', icon: Globe, labelKey: 'tabs.service' },
+  { value: 'stac', icon: Satellite, labelKey: 'tabs.stac' },
+  { value: 'database', icon: DatabaseZap, labelKey: 'tabs.database' },
 ];
 
 export function ImportPage() {
@@ -58,7 +55,7 @@ export function ImportPage() {
     // Decided once per arrival; later URL edits in the address bar don't redo it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [chosenTab, setActiveTab] = useState<Tab>(
+  const [activeTab, setActiveTab] = useState<Tab>(
     tabParam === 'url' || tabParam === 'service' ? tabParam : 'upload',
   );
   const [uploadPhase, setUploadPhase] = useState<BatchPhase>('idle');
@@ -76,14 +73,11 @@ export function ImportPage() {
   const { data: databaseConnections, isError: connectionsFailed, refetch: refetchConnections } =
     useDatabaseConnections();
   const hasDatabaseConnections = (databaseConnections?.length ?? 0) > 0;
-  const { can } = usePermissions();
   const modeTabs = MODE_TABS.filter(
     (tab) =>
-      tab.needs.every(can) &&
       (tab.value !== 'register' || canRegisterTables) &&
       (tab.value !== 'database' || hasDatabaseConnections),
   );
-  const activeTab = modeTabs.some((tab) => tab.value === chosenTab) ? chosenTab : modeTabs[0]?.value;
 
   return (
     <PageShell>

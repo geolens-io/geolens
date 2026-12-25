@@ -26,15 +26,6 @@ from __future__ import annotations
 BCRYPT_MAX_PASSWORD_BYTES = 72
 
 
-class PasswordPolicyError(ValueError):
-    """A refused password: ``code`` names the rule, ``limits`` its numbers."""
-
-    def __init__(self, message: str, code: str, limits: dict[str, int]) -> None:
-        super().__init__(message)
-        self.code = code
-        self.limits = limits
-
-
 def validate_password_complexity(
     password: str,
     *,
@@ -43,9 +34,9 @@ def validate_password_complexity(
 ) -> None:
     """Validate password length and character-class diversity.
 
-    Raises PasswordPolicyError if too short, too long once UTF-8 encoded (bcrypt's
-    72-byte limit), or lacking sufficient class diversity. The message is
-    user-facing.
+    Raises ValueError if too short, too long once UTF-8 encoded (bcrypt's
+    72-byte limit), or lacking sufficient class diversity — the message is
+    user-facing (Pydantic re-raises it as-is in the 422 body).
 
     The "symbol" class is anything that is not a letter or digit, whitespace
     and Unicode punctuation included, so ``Aaaaaaaaaaa1 `` (trailing space)
@@ -55,22 +46,16 @@ def validate_password_complexity(
     ``PASSWORD_REQUIRE_CLASSES`` to 4.
     """
     if len(password) < min_length:
-        raise PasswordPolicyError(
-            f"Password must be at least {min_length} characters",
-            "string_too_short",
-            {"min_length": min_length},
-        )
+        raise ValueError(f"Password must be at least {min_length} characters")
 
     # Checked before class diversity so a long multibyte password is told the
     # real reason rather than a class-diversity message it may also trip.
     encoded_length = len(password.encode("utf-8"))
     if encoded_length > BCRYPT_MAX_PASSWORD_BYTES:
-        raise PasswordPolicyError(
+        raise ValueError(
             f"Password must be at most {BCRYPT_MAX_PASSWORD_BYTES} bytes when "
             f"encoded as UTF-8 (this one is {encoded_length}); accented, "
-            "non-Latin and emoji characters each count as more than one byte",
-            "password_too_many_bytes",
-            {"max_length": BCRYPT_MAX_PASSWORD_BYTES},
+            "non-Latin and emoji characters each count as more than one byte"
         )
 
     has_lower = any(c.islower() for c in password)
@@ -80,35 +65,20 @@ def validate_password_complexity(
 
     classes_present = sum([has_lower, has_upper, has_digit, has_symbol])
     if classes_present < require_classes:
-        raise PasswordPolicyError(
+        raise ValueError(
             f"Password must include at least {require_classes} of: "
-            "lowercase, uppercase, digit, symbol",
-            "password_too_few_classes",
-            {"min_classes": require_classes},
+            "lowercase, uppercase, digit, symbol"
         )
 
 
-def validate_password_from_settings(password: object) -> None:
+def validate_password_from_settings(password: str) -> None:
     """Validate *password* against ``PASSWORD_MIN_LENGTH`` and
-    ``PASSWORD_REQUIRE_CLASSES`` from the application settings.
-
-    For a ``mode="before"`` field validator, so the refusal states the
-    configured length and not the schema's floor. A value that isn't a string
-    is left to the field's own type check. The error carries the rule and its
-    limit into the 422's field errors.
-    """
-    if not isinstance(password, str):
-        return
+    ``PASSWORD_REQUIRE_CLASSES`` from the application settings."""
     # Lazy import to avoid circular: config -> password_policy -> config.
-    from pydantic_core import PydanticCustomError  # noqa: PLC0415
-
     from app.core.config import settings  # noqa: PLC0415
 
-    try:
-        validate_password_complexity(
-            password,
-            min_length=settings.password_min_length,
-            require_classes=settings.password_require_classes,
-        )
-    except PasswordPolicyError as exc:
-        raise PydanticCustomError(exc.code, str(exc), dict(exc.limits)) from None
+    validate_password_complexity(
+        password,
+        min_length=settings.password_min_length,
+        require_classes=settings.password_require_classes,
+    )

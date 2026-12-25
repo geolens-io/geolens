@@ -141,7 +141,7 @@ describe('SearchPage — Import CTA capability gate (GLUX-006)', () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each(['upload', 'create_layers'])('editor with %s: Import CTA present and links to /import', (held) => {
+  it('editor (upload capability true) — Import CTA present and links to /import', () => {
     act(() => {
       useAuthStore.setState(
         { ...initialAuthState, token: 'editor-token', user: makeUser({ roles: ['editor'] }) },
@@ -149,9 +149,9 @@ describe('SearchPage — Import CTA capability gate (GLUX-006)', () => {
       );
     });
     mockUsePermissions.mockReturnValue({
-      can: (cap: string) => cap === held,
+      can: (cap: string) => cap === 'upload',
       isLoading: false,
-      permissions: { [held]: true },
+      permissions: { upload: true },
     });
 
     render(<SearchPage />, { route: '/' });

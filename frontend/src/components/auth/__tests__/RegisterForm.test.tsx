@@ -69,7 +69,6 @@ describe('RegisterForm', () => {
 
     const privacyLink = screen.getByRole('link', { name: /privacy policy/i });
     expect(privacyLink).toHaveAttribute('href', 'https://operator.example.com/privacy');
-    expect(privacyLink.parentElement).toHaveTextContent(/^By creating an account you agree/);
   });
 
   it('hides the privacy policy link when no privacy URL is configured', () => {

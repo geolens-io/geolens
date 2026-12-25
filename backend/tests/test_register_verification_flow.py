@@ -1266,33 +1266,3 @@ async def test_verify_notify_not_called(
     assert len(captured_send_email) == 1, (
         "send_email should have been called exactly once for verification"
     )
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("required", "detail"),
-    [
-        (True, "Confirm your email address before you sign in"),
-        (False, "Your account is awaiting approval"),
-    ],
-)
-async def test_sign_in_says_what_a_pending_account_waits_for(
-    client: AsyncClient,
-    captured_send_email: list,
-    set_persistent_config,
-    required: bool,
-    detail: str,
-) -> None:
-    from app.core.persistent_config import (
-        EMAIL_VERIFICATION_REQUIRED,
-        REGISTRATION_ENABLED,
-    )
-
-    await set_persistent_config(REGISTRATION_ENABLED, True)
-    await set_persistent_config(EMAIL_VERIFICATION_REQUIRED, required)
-    username, _ = await _pending_signup(client)
-    login = await client.post(
-        "/auth/login", data={"username": username, "password": _STRONG_PASSWORD}
-    )
-    assert login.status_code == 403, login.text
-    assert login.json()["detail"] == detail

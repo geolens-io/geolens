@@ -7,7 +7,7 @@ import type { Capability } from '@/lib/capabilities';
 export function usePermissions() {
   const token = useAuthStore((s) => s.token);
 
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: queryKeys.auth.permissions,
     queryFn: getMyPermissions,
     enabled: !!token,
@@ -22,5 +22,5 @@ export function usePermissions() {
     return permissions[capability] === true;
   }
 
-  return { permissions, can, isLoading, isError, refetch };
+  return { permissions, can, isLoading };
 }

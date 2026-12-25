@@ -26,7 +26,6 @@ vi.mock('@/hooks/use-document-title', () => ({
 }));
 
 const mockUseSettingsAdmin = vi.fn(() => true);
-vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }));
 vi.mock('@/hooks/use-settings-admin', () => ({
   useSettingsAdmin: () => mockUseSettingsAdmin(),
 }));

@@ -462,29 +462,3 @@ async def test_generic_oauth_error_rolls_back_partial_jit_user(
         f"Partial JIT user should have been rolled back; "
         f"before={before_user_count}, after={after_user_count}"
     )
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("provider_error", "code"),
-    [("access_denied", "access_denied"), ("server_error", "oauth_failed")],
-)
-async def test_a_declined_consent_is_told_apart_from_a_failure(
-    client, client_session, _ensure_public_app_url, provider_error, code
-):
-    """Declining at the provider redirects with access_denied; other provider errors stay generic."""
-    from authlib.integrations.starlette_client import OAuthError
-
-    provider = await _create_test_provider(client_session)
-    mock_client = MagicMock()
-    mock_client.authorize_access_token = AsyncMock(
-        side_effect=OAuthError(error=provider_error, description="declined")
-    )
-    with patch(
-        "app.modules.auth.oauth.router.build_oauth_client",
-        AsyncMock(return_value=(mock_client, provider)),
-    ):
-        resp = await client.get(
-            f"/auth/oauth/{provider.slug}/callback", follow_redirects=False
-        )
-    assert f"#error={code}&" in resp.headers["location"]

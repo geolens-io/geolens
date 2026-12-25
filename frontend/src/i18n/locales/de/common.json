@@ -417,6 +417,9 @@
     "remotePreviewError": "Layer-Vorschau fehlgeschlagen. Der Dienst ist möglicherweise nicht verfügbar oder das Layer-Format wird nicht unterstützt.",
     "datasetMembershipNotFound": "Datensatz-Zugehörigkeit nicht gefunden",
     "sharedMapExpired": "Dieser geteilte Kartenlink ist abgelaufen oder wurde widerrufen",
+    "forbidden": "403",
+    "forbiddenAdmin": "Verboten — Administratorzugang erforderlich",
+    "forbiddenEditor": "Verboten — Editor- oder Administratorzugang erforderlich",
     "loadFailed": "Laden fehlgeschlagen",
     "mapMessage": "Kartenfehler — einige Ebenen werden möglicherweise nicht korrekt angezeigt.",
     "networkUnavailable": "Netzwerk nicht verfügbar. Prüfen Sie Ihre Verbindung.",
@@ -466,20 +469,7 @@
     "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet.",
     "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der Rolle „zeitlich“.",
     "timePeriodReversed": "Der Zeitraum kann nicht enden, bevor er beginnt. Ändern Sie zuerst das andere Datum.",
-    "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen.",
-    "uploadForbiddenTitle": "Sie können keine Daten importieren",
-    "uploadForbidden": "Ihre Rolle erlaubt das Hochladen von Datensätzen nicht. Ein Administrator kann das ändern.",
-    "permissionsLoadFailed": "GeoLens konnte Ihre Berechtigungen nicht prüfen.",
-    "passwordTooFewClasses": "{{field}} muss mindestens {{limit}} dieser Arten enthalten: Kleinbuchstaben, Großbuchstaben, Ziffern, Sonderzeichen.",
-    "passwordTooManyBytes": "{{field}} darf höchstens {{limit}} Byte lang sein. Buchstaben mit Akzent, andere Schriften und Emojis belegen jeweils mehr als ein Byte.",
-    "usernameTaken": "Dieser Benutzername wird bereits verwendet",
-    "emailTaken": "Diese E-Mail-Adresse wird bereits verwendet",
-    "awaitingEmailConfirmation": "Bestätigen Sie zuerst Ihre E-Mail-Adresse: Öffnen Sie den Link in unserer Nachricht und melden Sie sich dann an.",
-    "configurationLocked": "Die Konfiguration wird durch Umgebungsvariablen festgelegt und kann hier nicht geändert werden.",
-    "passwordLoginNeedsProvider": "Die Anmeldung mit Passwort kann nicht ausgeschaltet werden, solange kein Anmeldeanbieter aktiviert ist, weil sich sonst niemand anmelden könnte. Aktivieren Sie zuerst einen Anbieter.",
-    "lastSignInProvider": "Dies ist der letzte aktivierte Anmeldeanbieter und die Anmeldung mit Passwort ist ausgeschaltet, sodass sich niemand mehr anmelden könnte. Aktivieren Sie zuerst einen anderen Anbieter oder die Anmeldung mit Passwort.",
-    "configSettingInvalid": "Die Datei enthält einen ungültigen Wert für die Einstellung „{{setting}}“.",
-    "configProviderInvalid": "Der Anmeldeanbieter Nummer {{position}} in der Datei ist ungültig."
+    "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen."
   },
   "settings": {
     "apiKeys": {

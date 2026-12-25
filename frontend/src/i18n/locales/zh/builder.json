@@ -996,9 +996,7 @@
       "notPoint": "只有点数据集可以聚合。",
       "notVector": "只有矢量数据集可以聚合。",
       "unsupportedRecordType": "数据集类型不支持聚合。"
-    },
-    "basemapSwitchedOffTitle": "底图已停用",
-    "basemapSwitchedOffDescription": "管理员已停用此地图的底图。您的数据图层仍可编辑。请选择其他底图作为背景。"
+    }
   },
   "layerMutations": {
     "layerFallback": "图层",
@@ -1452,8 +1450,7 @@
     "sublayersSectionLabel": "子图层",
     "swapBasemap": "更换底图",
     "toggleExpand": "展开或收起底图分组",
-    "presetSectionAria": "底图预设",
-    "switchedOff": "已被管理员停用"
+    "presetSectionAria": "底图预设"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "返回底图分组",

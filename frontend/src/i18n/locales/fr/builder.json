@@ -996,9 +996,7 @@
       "notPoint": "Seuls les jeux de données ponctuels peuvent être regroupés.",
       "notVector": "Seuls les jeux de données vectoriels peuvent être regroupés.",
       "unsupportedRecordType": "Ce type de jeu de données ne prend pas en charge le regroupement."
-    },
-    "basemapSwitchedOffTitle": "Fond de carte désactivé",
-    "basemapSwitchedOffDescription": "Un administrateur a désactivé le fond de carte de cette carte. Vos couches de données restent modifiables. Choisissez un autre fond de carte."
+    }
   },
   "layerMutations": {
     "layerFallback": "Couche",
@@ -1445,8 +1443,7 @@
     "sublayersSectionLabel": "SOUS-COUCHES",
     "swapBasemap": "Remplacer le fond de carte",
     "toggleExpand": "Réduire/développer le groupe de fond de carte",
-    "presetSectionAria": "Fond de carte prédéfini",
-    "switchedOff": "Désactivé par un administrateur"
+    "presetSectionAria": "Fond de carte prédéfini"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "Retour au groupe de fond de carte",

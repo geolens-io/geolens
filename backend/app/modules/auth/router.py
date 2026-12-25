@@ -15,7 +15,7 @@ from fastapi import (
 )
 from fastapi.security import OAuth2PasswordRequestForm
 from slowapi.util import get_remote_address
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.auth.cookies import (
@@ -222,11 +222,7 @@ async def login(
             await _audit_login_failure("pending_approval", user_id=user.id)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Confirm your email address before you sign in"
-                    if await _awaits_email_link(db, user)
-                    else "Your account is awaiting approval"
-                ),
+                detail="Your account is awaiting approval",
             )
         if user.status != "active" or not user.is_active:
             await _audit_login_failure("account_not_active", user_id=user.id)
@@ -750,24 +746,6 @@ async def _email_link_activates(db: AsyncSession) -> bool:
     return bool(
         await EMAIL_VERIFICATION_REQUIRED.get_uncached(db)
         and await REGISTRATION_ENABLED.get_uncached(db)
-    )
-
-
-async def _awaits_email_link(db: AsyncSession, user: User) -> bool:
-    """Whether a pending account was mailed a link and still has to follow it.
-
-    An account that signed up for admin approval was never mailed one.
-    """
-    from app.modules.auth.models import EmailVerificationToken
-
-    return (
-        not user.email_verified
-        and await _email_link_activates(db)
-        and bool(
-            await db.scalar(
-                select(exists().where(EmailVerificationToken.user_id == user.id))
-            )
-        )
     )
 
 

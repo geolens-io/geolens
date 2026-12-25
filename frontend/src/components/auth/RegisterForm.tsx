@@ -1,10 +1,8 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { registerUser } from '@/api/auth';
-import { ApiError } from '@/api/client';
-import { describeFieldErrors } from '@/lib/error-map';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -30,7 +28,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<Error | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const { t } = useTranslation('auth');
   const { data: branding } = useBranding();
@@ -45,40 +43,10 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
       const result = await registerUser({ username, email, password });
       onSuccess(email, result.next_step ?? undefined);
     } catch (err) {
-      setError(err instanceof Error ? err : new Error(t('registrationFailed')));
+      setError(err instanceof Error ? err.message : t('registrationFailed'));
     } finally {
       setLoading(false);
     }
-  }
-
-  const labels: Record<string, string> = {
-    username: t('username'),
-    email: t('email'),
-    password: t('password'),
-  };
-  const { fields: refused, unmatched } = describeFieldErrors(
-    error instanceof ApiError ? error.fieldErrors : undefined,
-    labels,
-  );
-  const fieldsNamed = Object.keys(refused).length > 0;
-  const firstRefused = Object.keys(labels).find((field) => refused[field]);
-  useEffect(() => {
-    if (firstRefused) document.getElementById(firstRefused)?.focus();
-  }, [error, firstRefused]);
-
-  // An error that names no field, such as a refused sign-up, belongs to all.
-  function fieldProps(field: string, helpId?: string) {
-    const invalid = Boolean(fieldsNamed ? refused[field] : error);
-    const errorId = fieldsNamed ? `${field}-error` : 'register-error';
-    return {
-      'aria-invalid': invalid || undefined,
-      'aria-describedby': [invalid && errorId, helpId].filter(Boolean).join(' ') || undefined,
-    };
-  }
-  function fieldMessage(field: string) {
-    return refused[field] ? (
-      <p id={`${field}-error`} className="text-sm text-destructive">{refused[field]}</p>
-    ) : null;
   }
 
   return (
@@ -91,6 +59,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {/* On a server error mark the credential fields invalid + describe by the error */}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="username" className="text-xs">{t('username')}</Label>
             <Input
@@ -103,9 +72,9 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
               minLength={3}
               autoComplete="username"
               className="h-10"
-              {...fieldProps('username')}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'register-error' : undefined}
             />
-            {fieldMessage('username')}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="email" className="text-xs">{t('email')}</Label>
@@ -118,9 +87,9 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
               required
               autoComplete="email"
               className="h-10"
-              {...fieldProps('email')}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'register-error' : undefined}
             />
-            {fieldMessage('email')}
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="password" className="text-xs">{t('password')}</Label>
@@ -130,15 +99,16 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t('choosePassword')}
               required
+              minLength={8}
               autoComplete="new-password"
               className="h-10"
-              {...fieldProps('password', 'password-hint')}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'register-error' : undefined}
             />
-            {fieldMessage('password')}
-            <p id="password-hint" className="text-xs text-muted-foreground">{t('passwordRequirement')}</p>
+            <p className="text-xs text-muted-foreground">{t('passwordRequirement')}</p>
           </div>
-          {error && (unmatched || !fieldsNamed) && (
-            <p id="register-error" className="text-destructive text-sm" role="alert">{error.message}</p>
+          {error && (
+            <p id="register-error" className="text-destructive text-sm" role="alert">{error}</p>
           )}
           <Button type="submit" disabled={loading || !username.trim() || !email.trim() || !password} className="h-[42px] w-full font-semibold">
             {loading && <Loader2 className="size-4 animate-spin" />}
@@ -152,7 +122,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
           </p>
           {isSafeHttpUrl(privacyUrl) && (
             <p className="text-center text-xs text-muted-foreground">
-              {t('registerConsentNote')}{' '}
+              {t('consentNote')}{' '}
               <a
                 href={privacyUrl}
                 target="_blank"

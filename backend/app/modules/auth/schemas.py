@@ -61,8 +61,10 @@ class UserCreate(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is the published floor. validate_password runs first and
-        # enforces the full policy (default 12 chars + 3-of-4 classes).
+        # min_length=8 is a fast-fail floor: Field constraints run before
+        # @field_validator(mode="after"), and validate_password below enforces
+        # the full policy (default 12 chars + 3-of-4 classes). Both errors are
+        # 422; the field-level one fires first under 8 chars.
         description=(
             "Plaintext password (policy: min 12 chars, 3+ character classes, "
             "at most 72 bytes UTF-8)"
@@ -78,9 +80,9 @@ class UserCreate(BaseModel):
         json_schema_extra={"example": "jdoe@example.com"},
     )
 
-    @field_validator("password", mode="before")
+    @field_validator("password", mode="after")
     @classmethod
-    def validate_password(cls, v: object) -> object:
+    def validate_password(cls, v: str) -> str:
         """Enforce the application password policy."""
         from app.modules.auth.password_policy import validate_password_from_settings  # noqa: PLC0415
 
@@ -387,9 +389,9 @@ class ChangePasswordRequest(BaseModel):
         "the full policy.",
     )
 
-    @field_validator("new_password", mode="before")
+    @field_validator("new_password", mode="after")
     @classmethod
-    def validate_new_password(cls, v: object) -> object:
+    def validate_new_password(cls, v: str) -> str:
         """Enforce the application password policy on the new password."""
         from app.modules.auth.password_policy import validate_password_from_settings  # noqa: PLC0415
 

@@ -1,29 +1,30 @@
-/** The import route follows the capabilities the server reports, not the role name. */
-import { MemoryRouter, Routes, Route } from 'react-router';
-import userEvent from '@testing-library/user-event';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter, Routes, Route } from 'react-router';
+import { useAuthStore } from '@/stores/auth-store';
 import { EditorRoute } from '../EditorRoute';
+import type { UserResponse } from '@/types/api';
 
-const hoisted = vi.hoisted(() => ({
-  permissions: null as Record<string, boolean> | null,
-  isError: false,
-  refetch: vi.fn(),
-}));
-vi.mock('@/hooks/use-permissions', () => ({
-  usePermissions: () => ({
-    permissions: hoisted.permissions,
-    can: (capability: string) => hoisted.permissions?.[capability] === true,
-    isError: hoisted.isError,
-    refetch: hoisted.refetch,
-  }),
-}));
+function mockUser(roles: string[] = ['viewer']): UserResponse {
+  return {
+    id: '1',
+    username: 'testuser',
+    email: 'test@example.com',
+    is_active: true,
+    status: 'active',
+    last_login_at: null,
+    can_reset_password: true,
+    must_change_password: false,
+    created_at: '2025-01-01T00:00:00Z',
+    roles,
+  };
+}
 
-function renderRoute() {
+function renderWithRoutes(initialRoute = '/') {
   return render(
-    <MemoryRouter initialEntries={['/import']}>
+    <MemoryRouter initialEntries={[initialRoute]}>
       <Routes>
         <Route element={<EditorRoute />}>
-          <Route path="import" element={<div>Import page</div>} />
+          <Route index element={<div>Editor Content</div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -32,39 +33,27 @@ function renderRoute() {
 
 describe('EditorRoute', () => {
   beforeEach(() => {
-    hoisted.permissions = null;
-    hoisted.isError = false;
-    hoisted.refetch.mockClear();
+    useAuthStore.setState({ token: null, user: null });
   });
 
-  it.each(['upload', 'create_layers'])('admits anyone whose role has %s', (capability) => {
-    hoisted.permissions = { [capability]: true };
-    renderRoute();
+  it('shows 403 when user is viewer only', () => {
+    useAuthStore.setState({ token: 'abc', user: mockUser(['viewer']) });
+    renderWithRoutes('/');
 
-    expect(screen.getByText('Import page')).toBeInTheDocument();
+    expect(screen.getByText('403')).toBeInTheDocument();
   });
 
-  it('says what is missing and offers a way out without a right to import', () => {
-    hoisted.permissions = { upload: false, create_layers: false, edit_metadata: true };
-    renderRoute();
+  it('renders child content for editor user', () => {
+    useAuthStore.setState({ token: 'abc', user: mockUser(['editor']) });
+    renderWithRoutes('/');
 
-    expect(screen.queryByText('Import page')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: "You can't import data" })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Go to home' })).toHaveAttribute('href', '/');
+    expect(screen.getByText('Editor Content')).toBeInTheDocument();
   });
 
-  it('refuses nobody while the permissions load', () => {
-    renderRoute();
+  it('renders child content for admin user', () => {
+    useAuthStore.setState({ token: 'abc', user: mockUser(['admin']) });
+    renderWithRoutes('/');
 
-    expect(screen.queryByText('Import page')).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: "You can't import data" })).not.toBeInTheDocument();
-  });
-
-  it('offers a retry when the permissions cannot be read', async () => {
-    hoisted.isError = true;
-    renderRoute();
-
-    await userEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
-    expect(hoisted.refetch).toHaveBeenCalledOnce();
+    expect(screen.getByText('Editor Content')).toBeInTheDocument();
   });
 });

@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 import structlog
 from authlib.integrations.httpx_client import AsyncOAuth2Client
-from authlib.integrations.starlette_client import OAuth, OAuthError
+from authlib.integrations.starlette_client import OAuth
 from authlib.integrations.starlette_client.apps import StarletteOAuth2App
 from fastapi import (
     APIRouter,
@@ -629,9 +629,6 @@ async def oauth_callback(
                 status_code=302,
                 headers={"Referrer-Policy": "no-referrer"},
             )
-        # The person declined at the provider, or the provider refused them.
-        denied = isinstance(exc, OAuthError) and exc.error == "access_denied"
-        failure = "access_denied" if denied else "oauth_failed"
         logger.exception(
             "OAuth callback failed",
             provider=provider_slug,
@@ -657,7 +654,7 @@ async def oauth_callback(
                 details={
                     "provider_slug": provider_slug,
                     "correlation_id": correlation_id,
-                    "outcome": failure,
+                    "outcome": "oauth_failed",
                 },
                 ip_address=get_client_ip(request),
             ),
@@ -670,7 +667,7 @@ async def oauth_callback(
                 provider=provider_slug,
                 correlation_id=correlation_id,
             )
-        error_url = f"{frontend_url}/oauth/callback#error={failure}&correlation_id={correlation_id}"
+        error_url = f"{frontend_url}/oauth/callback#error=oauth_failed&correlation_id={correlation_id}"
         # Same Referrer-Policy override as success path
         return RedirectResponse(
             url=error_url,

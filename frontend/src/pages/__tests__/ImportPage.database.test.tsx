@@ -1,4 +1,4 @@
-import { render, screen, within } from '@/test/test-utils';
+import { render, screen } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { ImportPage } from '../ImportPage';
 
@@ -14,10 +14,6 @@ vi.mock('@/components/import/hooks/use-ingest', () => ({
 }));
 
 vi.mock('@/hooks/use-document-title', () => ({ useDocumentTitle: vi.fn() }));
-const rights = vi.hoisted(() => ({ held: ['upload', 'create_layers'] }));
-vi.mock('@/hooks/use-permissions', () => ({
-  usePermissions: () => ({ can: (capability: string) => rights.held.includes(capability) }),
-}));
 vi.mock('@/hooks/use-settings-admin', () => ({ useSettingsAdmin: () => false }));
 vi.mock('@/components/import/UploadForm', () => ({ UploadForm: () => <div>Upload workflow</div> }));
 vi.mock('@/components/import/DatabaseImportForm', () => ({
@@ -62,20 +58,5 @@ describe('ImportPage database source', () => {
     render(<ImportPage />);
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it.each([
-    [['upload', 'create_layers'], ['Upload File', 'File URL', 'Service URL', 'STAC Catalog', 'Database']],
-    [['create_layers'], ['STAC Catalog', 'Database']],
-    [['upload'], ['Upload File', 'File URL']],
-  ])('offers the sources that %j allows', (held, sources) => {
-    rights.held = held;
-    mockConnections.mockReturnValue([{ name: 'warehouse', database: 'Warehouse' }]);
-    render(<ImportPage />, { route: '/import?tab=service' });
-
-    const tabs = within(screen.getByRole('navigation', { name: 'Import sources' })).getAllByRole('button');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(sources);
-    expect(tabs.filter((tab) => tab.getAttribute('aria-current') === 'page')).toHaveLength(1);
-    rights.held = ['upload', 'create_layers'];
   });
 });

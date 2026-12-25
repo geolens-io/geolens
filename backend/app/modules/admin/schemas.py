@@ -53,7 +53,7 @@ SortDirection = Literal["asc", "desc"]
 
 # Password-policy wiring for every admin schema that accepts a password; the
 # rules live in auth/password_policy.py.
-def _enforce_password_policy(value: object) -> object:
+def _enforce_password_policy(value: str) -> str:
     """Enforce the application password policy."""
     from app.modules.auth.password_policy import validate_password_from_settings  # noqa: PLC0415
 
@@ -70,8 +70,8 @@ class AdminUserCreate(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is the published floor; validate_password below runs first
-        # and enforces PASSWORD_MIN_LENGTH and PASSWORD_REQUIRE_CLASSES.
+        # min_length=8 is a fast-fail floor; the real policy (PASSWORD_MIN_LENGTH /
+        # PASSWORD_REQUIRE_CLASSES) is enforced by validate_password below.
         description=(
             "Initial password (policy: min 12 chars, 3+ character classes, "
             "at most 72 bytes UTF-8). "
@@ -88,7 +88,7 @@ class AdminUserCreate(BaseModel):
         description="User role: 'admin', 'editor', or 'viewer'. Defaults to 'viewer'.",
     )
 
-    validate_password = field_validator("password", mode="before")(
+    validate_password = field_validator("password", mode="after")(
         _enforce_password_policy
     )
 
@@ -179,8 +179,8 @@ class SamlToLocalConversion(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is the published floor; validate_password below runs
-        # first and enforces the real policy.
+        # min_length=8 is a fast-fail floor; validate_password below enforces
+        # the real policy.
         description=(
             "Local-password for the converted account "
             "(policy: min 12 chars, 3+ character classes, at most 72 bytes "
@@ -188,7 +188,7 @@ class SamlToLocalConversion(BaseModel):
         ),
     )
 
-    validate_password = field_validator("password", mode="before")(
+    validate_password = field_validator("password", mode="after")(
         _enforce_password_policy
     )
 
@@ -205,8 +205,8 @@ class AdminPasswordReset(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is the published floor; validate_password below runs
-        # first and enforces the real policy.
+        # min_length=8 is a fast-fail floor; validate_password below enforces
+        # the real policy.
         description=(
             "Replacement password for the account "
             "(policy: min 12 chars, 3+ character classes, at most 72 bytes "
@@ -214,7 +214,7 @@ class AdminPasswordReset(BaseModel):
         ),
     )
 
-    validate_password = field_validator("password", mode="before")(
+    validate_password = field_validator("password", mode="after")(
         _enforce_password_policy
     )
 

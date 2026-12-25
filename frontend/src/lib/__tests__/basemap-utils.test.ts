@@ -5,7 +5,6 @@ import {
   sanitizeMaplibreStyle,
   resolveBasemapId,
   getThemeBasemap,
-  basemapChoices,
   findBasemapById,
   basemapThumbnail,
   hasVisibleBasemapStyle,
@@ -491,21 +490,6 @@ describe('getThemeBasemap', () => {
 
   it('returns undefined for empty array', () => {
     expect(getThemeBasemap([], 'light')).toBeUndefined();
-  });
-});
-
-describe('basemapChoices', () => {
-  const entry = (id: string, enabled: boolean): BasemapEntry => ({ id, label: id, url: '', enabled, is_preset: true });
-  const list = [entry('openfreemap-positron', true), entry('openfreemap-dark', false), entry(BLANK_BASEMAP_ID, true)];
-
-  it('leaves out a basemap the administrator switched off', () => {
-    expect(basemapChoices(list, 'openfreemap-positron').map((b) => b.id)).toEqual(['openfreemap-positron']);
-  });
-
-  it('keeps the one the map already uses, also under its legacy key', () => {
-    for (const current of ['openfreemap-dark', 'dark-matter']) {
-      expect(basemapChoices(list, current).map((b) => b.id)).toEqual(['openfreemap-positron', 'openfreemap-dark']);
-    }
   });
 });
 

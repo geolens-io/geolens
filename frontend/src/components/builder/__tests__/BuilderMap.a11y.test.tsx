@@ -26,7 +26,6 @@ vi.mock('@/hooks/use-settings', () => ({
         url: 'https://tiles.example.com/style.json',
         enabled: true,
       },
-      { id: 'switched-off', label: 'Off', url: 'https://tiles.example.com/off.json', enabled: false },
     ],
   }),
   useMapDefaults: () => ({ data: { center_lng: 0, center_lat: 0, zoom: 2 } }),
@@ -193,14 +192,6 @@ describe('BuilderMap accessibility recovery copy', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Basemap connection issue');
     });
     expect(screen.getByRole('status')).toHaveTextContent('Your data layers are still editable');
-  });
-
-  it('says that an administrator switched the basemap off, with nothing to retry', async () => {
-    render(<BuilderMap layers={[]} basemapStyle="switched-off" />);
-
-    expect(await screen.findByText('Basemap switched off')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('An administrator switched off');
-    expect(screen.queryByRole('button', { name: /retry|try again/i })).not.toBeInTheDocument();
   });
 });
 

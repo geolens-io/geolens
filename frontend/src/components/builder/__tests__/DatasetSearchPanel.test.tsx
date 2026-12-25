@@ -43,16 +43,18 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-// The import links need a session with either import right. A signed-in
-// session with both is the default; the describe block below changes it.
+// The panel now gates its Import/Upload CTAs on
+// `!!token && can('upload')`. Default to an upload-capable, signed-in session so
+// the existing suites (which assert on the CTAs) keep passing; the dedicated
+// describe block flips these to cover the gated-off path.
 let mockToken: string | null = 'test-token';
-let mockRights = ['upload', 'create_layers'];
+let mockCanUpload = true;
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector: (s: { token: string | null }) => unknown) =>
     selector({ token: mockToken }),
 }));
 vi.mock('@/hooks/use-permissions', () => ({
-  usePermissions: () => ({ can: (capability: string) => mockRights.includes(capability), isLoading: false }),
+  usePermissions: () => ({ can: () => mockCanUpload, permissions: { upload: mockCanUpload }, isLoading: false }),
 }));
 
 const mockSearchDatasets = vi.mocked(searchDatasets);
@@ -417,27 +419,22 @@ describe('DatasetSearchPanel', () => {
     expect(uploadLink).toHaveAttribute('href', '/import');
   });
 
-  describe('import links follow the import rights', () => {
+  // Import/Upload CTAs are gated on `!!token && can('upload')`.
+  describe('SEARCH-01: Import/Upload CTAs gated on upload capability', () => {
     afterEach(() => {
-      mockRights = ['upload', 'create_layers'];
+      mockCanUpload = true;
       mockToken = 'test-token';
     });
 
-    it('offers the footer Import CTA to a role that can only create layers', async () => {
-      mockRights = ['create_layers'];
-      render(<DatasetSearchPanel {...defaultProps()} />);
-      expect(await screen.findByRole('link', { name: /import data/i })).toHaveAttribute('href', '/import');
-    });
-
-    it('hides the footer Import CTA when the session has no import right', async () => {
-      mockRights = [];
+    it('hides the footer Import CTA when the session cannot upload', async () => {
+      mockCanUpload = false;
       render(<DatasetSearchPanel {...defaultProps()} />);
       expect(await screen.findByText('Roads')).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: /import data/i })).not.toBeInTheDocument();
     });
 
     it('hides the empty-state Upload CTA when the session cannot upload', async () => {
-      mockRights = [];
+      mockCanUpload = false;
       mockSearchDatasets.mockResolvedValue({
         type: 'FeatureCollection' as const,
         numberMatched: 0,

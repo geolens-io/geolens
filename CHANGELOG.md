@@ -689,13 +689,6 @@ restart and what to do when an upgrade fails partway.
   open row names the place where the job records the upload.
 - When the server refuses a change on the General, Authentication, Storage or
   Network settings, or a sign-in provider, the form names and marks the field.
-- Every form that takes a new password says what makes a strong one, and a
-  refusal says what is missing. The browser no longer names 8 characters as the
-  minimum.
-- A new map opens at the default view set in Settings > Map. The builder no
-  longer offers a basemap an administrator switched off, except on a map that
-  already uses it, where it is marked as switched off. A custom basemap appears
-  by its name.
 - Admin > Config Operations says that the exported file contains the API keys of
   custom basemaps.
 - The admin overview reports whether a background worker runs, and no longer
@@ -710,9 +703,6 @@ restart and what to do when an upgrade fails partway.
   loosens a sign-up, publishing or sharing rule. For simple values it names the
   present value and the default.
 - Published Maps also lists a map that only an embed token opens.
-- Sign-in says when an account waits for its email address to be confirmed, or
-  when you declined at the sign-in provider. A refused configuration import
-  names the setting or provider.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a
