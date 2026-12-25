@@ -837,6 +837,8 @@ restart and what to do when an upgrade fails partway.
 - Screen readers announce the names of the Keywords and date popovers in search,
   a tab panel shows when it has keyboard focus, and the resource link in an
   opened audit log row has enough contrast.
+- The message shown when a session ends says that unsaved changes are lost. It
+  used to say you could pick up where you left off.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
