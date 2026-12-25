@@ -1,4 +1,4 @@
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
 
@@ -69,6 +69,30 @@ describe('InlineEdit (BUG-040)', () => {
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue(typed);
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('announces the same reason again after a second failed save', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
+    render(<InlineEdit value="original" onSave={onSave} initialEditing />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    const first = await screen.findByRole('alert');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    expect(screen.getByRole('alert')).toHaveTextContent('dataset:inline.saveFailed');
+  });
+
+  it('no longer counts a held text as unsaved once the user may not edit', async () => {
+    const onUnsavedChange = vi.fn();
+    const props = { value: 'original', onSave: vi.fn().mockRejectedValue(new Error('x')), onUnsavedChange, initialEditing: true };
+    const { rerender } = render(<InlineEdit {...props} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+    rerender(<InlineEdit {...props} canEdit={false} />);
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(false);
   });
 
   it('does NOT call toast when onSave succeeds', async () => {

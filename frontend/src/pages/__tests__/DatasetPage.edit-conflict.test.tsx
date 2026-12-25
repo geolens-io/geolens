@@ -187,4 +187,24 @@ describe('someone else changes the field while its editor is open', () => {
     await user.click(screen.getByRole('link', { name: 'Elsewhere' }));
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
   });
+
+  it.each([
+    ['a refused save', new ApiError('Service unavailable', 503), /Service unavailable/],
+    ['an open question', null, /Someone else changed this/],
+  ])('keeps the typed date over a tab switch after %s', async (_name, refusal, message) => {
+    const user = renderPage('#metadata');
+    await user.click(await screen.findByRole('button', { name: /2020|2019/ }, { timeout: 10_000 }));
+    const input = document.activeElement as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '2022-02-02' } });
+    if (refusal) vi.mocked(updateDataset).mockRejectedValue(refusal);
+    else change({ data_vintage_start: '2021-06-15' });
+    act(() => input.blur());
+    await screen.findByText(message);
+
+    await user.click(screen.getByRole('tab', { name: 'Access' }));
+    expect(input).not.toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Metadata' }));
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.getByDisplayValue('2022-02-02')).toBeVisible();
+  });
 });

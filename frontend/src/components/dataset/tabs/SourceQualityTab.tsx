@@ -233,6 +233,8 @@ export function SourceQualityTab({
         }
         toast.success(t('iso.themeCategoryUpdated'));
       } catch (err) {
+        // Someone else's list replaced the one stored here, and the page shows theirs now.
+        if (err instanceof StaleEditError) edit.stored = null;
         // Back to what the server holds, so the boxes match it and a retry starts from it.
         edit.ticked = edit.stored;
         edit.show(edit.stored);

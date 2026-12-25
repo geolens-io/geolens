@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatasetResponse } from '@/types/api';
 import type { DatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
@@ -97,6 +97,12 @@ export function DetailPanel(props: DetailPanelProps) {
   const [structureDirty, setStructureDirty] = useState(false);
   useTableDraft(dataDirty || structureDirty, props.onTableDirtyChange);
 
+  const [heldDates, setHeldDates] = useState(0);
+  const trackHeldDate = useCallback((unsaved: boolean) => {
+    setHeldDates((n) => n + (unsaved ? 1 : -1));
+    onUnsavedChange?.(unsaved);
+  }, [onUnsavedChange]);
+
   const showData = isVector;
   const showStructure = isVector;
 
@@ -152,7 +158,12 @@ export function DetailPanel(props: DetailPanelProps) {
         />
       </TabsContent>
 
-      <TabsContent value="metadata" className="space-y-6">
+      <TabsContent
+        value="metadata"
+        forceMount={heldDates > 0 || undefined}
+        hidden={effectiveTab !== 'metadata'}
+        className="space-y-6"
+      >
         <MetadataTab
           dataset={dataset}
           canEdit={canEdit}
@@ -161,7 +172,7 @@ export function DetailPanel(props: DetailPanelProps) {
           onDraftSave={stagePendingDraft}
           onDraftDirtyChange={handleDraftDirtyChange}
           onDraftStart={handleDraftStart}
-          onUnsavedChange={onUnsavedChange}
+          onUnsavedChange={trackHeldDate}
           onNavigateToValidationField={onNavigateToValidationField}
           refreshWatch={refreshWatch}
         />

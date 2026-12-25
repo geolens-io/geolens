@@ -59,6 +59,8 @@ export function InlineEdit({
   // Blocks saving from the refusal on, before the question is on screen: Enter
   // or leaving the field must not answer it.
   const unansweredRef = useRef(false);
+  // Remounts the alert, so that the same reason a second time is announced again.
+  const [attempt, setAttempt] = useState(0);
   const refusalId = useId();
   const openedValueRef = useRef(value);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -131,7 +133,10 @@ export function InlineEdit({
         setTheirs(String(err.conflicts[0].theirs ?? ''));
       }
       // A text typed since then isn't the one that was refused.
-      else if (input.value === draft) setRefusal(reason);
+      else if (input.value === draft) {
+        setRefusal(reason);
+        setAttempt((n) => n + 1);
+      }
       return;
     }
     unansweredRef.current = false;
@@ -165,20 +170,12 @@ export function InlineEdit({
     cancel();
   };
 
-  const hasConflict = theirs !== null;
-  const isHeld = hasConflict || refusal !== null;
+  const isHeld = canEdit && (theirs !== null || refusal !== null);
   useEffect(() => {
     if (!isHeld || !onUnsavedChange) return undefined;
     onUnsavedChange(true);
     return () => onUnsavedChange(false);
   }, [isHeld, onUnsavedChange]);
-
-  // On a tab switch only; leaving the page has asked already.
-  const [pathname] = useState(() => window.location.pathname);
-  const reportDroppedEdit = useEffectEvent(() => {
-    if (hasConflict && window.location.pathname === pathname) toast.error(t('dataset:editConflict.refused'));
-  });
-  useEffect(() => () => reportDroppedEdit(), []);
 
   const handleDraftChange = useCallback(
     (nextDraft: string) => {
@@ -313,7 +310,7 @@ export function InlineEdit({
           aria-describedby={refusal ? refusalId : undefined}
         />
         {refusal && (
-          <span id={refusalId} role="alert" className="mt-1 block text-xs font-normal tracking-normal text-destructive">{refusal}</span>
+          <span key={attempt} id={refusalId} role="alert" className="mt-1 block text-xs font-normal tracking-normal text-destructive">{refusal}</span>
         )}
         {theirs !== null && (
           <EditConflict

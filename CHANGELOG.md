@@ -364,7 +364,8 @@ restart and what to do when an upgrade fails partway.
   dates. A visibility or theme category change is refused with a message instead.
   Leaving the page with the question open asks first.
 - A dataset's title or data date that couldn't be saved stays in the open editor with
-  the reason under it. The editor used to close and the typed text was lost.
+  the reason under it, also when you switch tabs. The editor used to close and the
+  typed text was lost.
 - The report button no longer covers Save in a dataset's pending edits bar.
 - A raster's Access tab names its COG download, and Provenance on a dataset's
   Overview says "1 feature" for a version with one.
