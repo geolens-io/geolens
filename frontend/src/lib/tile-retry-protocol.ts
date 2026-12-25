@@ -2,41 +2,49 @@ import { AJAXError, type AddProtocolAction } from 'maplibre-gl';
 import { abortableDelay } from './abort';
 import { recordTileSampling, TILE_SAMPLED_HEADER } from './tile-sampling';
 
-// Keep one browser below the default ten-render server budget.
-const MAX_CONCURRENT_TILES = 6;
 const MAX_PENDING_TILES = 512;
 const MAX_QUEUE_WAIT_MS = 120_000;
 // Match the API proxy's read timeout; the pool's per-command timeout is not a render deadline.
 const MAX_REQUEST_TIME_MS = 600_000;
 const MAX_RETRIES = 2;
-let activeTiles = 0;
-const pendingTiles = new Set<() => void>();
 const MAX_RETRY_DELAY_MS = 10_000;
 
-function releaseTileSlot(): void {
-  const next = pendingTiles.values().next().value;
-  if (next) next();
-  else activeTiles--;
+interface TileLane {
+  active: number;
+  readonly pending: Set<() => void>;
 }
+
+// Per lane. The server renders and queues each kind on its own budget, by default
+// four running and eight waiting per process, so six rarely meet a refusal.
+const MAX_CONCURRENT_TILES = 6;
+// Separate lanes keep slow remote rasters from holding up vector layers.
+const vectorLane: TileLane = { active: 0, pending: new Set() };
+const rasterLane: TileLane = { active: 0, pending: new Set() };
 
 function acquireTileSlot(url: string, signal: AbortSignal): Promise<() => void> {
   signal.throwIfAborted();
-  if (activeTiles < MAX_CONCURRENT_TILES) {
-    activeTiles++;
-    return Promise.resolve(releaseTileSlot);
+  const lane = new URL(url).pathname.startsWith('/raster-tiles/') ? rasterLane : vectorLane;
+  const release = () => {
+    const next = lane.pending.values().next().value;
+    if (next) next();
+    else lane.active--;
+  };
+  if (lane.active < MAX_CONCURRENT_TILES) {
+    lane.active++;
+    return Promise.resolve(release);
   }
-  if (pendingTiles.size >= MAX_PENDING_TILES) {
+  if (lane.pending.size >= MAX_PENDING_TILES) {
     return Promise.reject(new AJAXError(429, 'Tile request queue is full', url, new Blob()));
   }
   return new Promise((resolve, reject) => {
     const cleanup = () => {
-      pendingTiles.delete(start);
+      lane.pending.delete(start);
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
     };
     const start = () => {
       cleanup();
-      resolve(releaseTileSlot);
+      resolve(release);
     };
     const abort = () => {
       cleanup();
@@ -46,7 +54,7 @@ function acquireTileSlot(url: string, signal: AbortSignal): Promise<() => void> 
       cleanup();
       reject(new AJAXError(504, 'Tile request queue timed out', url, new Blob()));
     }, MAX_QUEUE_WAIT_MS);
-    pendingTiles.add(start);
+    lane.pending.add(start);
     signal.addEventListener('abort', abort, { once: true });
   });
 }

@@ -60,7 +60,7 @@
   },
   "deleteDialog": {
     "title": "Supprimer la collection",
-    "description": "Cela supprimera définitivement la collection \"{{name}}\" et retirera toutes les associations de jeux de données. Les jeux de données eux-mêmes ne seront pas supprimés. Cette action est irréversible.",
+    "description": "Cela supprimera définitivement la collection « {{name}} » et retirera toutes les associations de jeux de données. Les jeux de données eux-mêmes ne seront pas supprimés. Cette action est irréversible.",
     "confirmPrompt": "Saisissez le nom de la collection pour confirmer :",
     "deleting": "Suppression...",
     "deleteButton": "Supprimer la collection",
@@ -72,7 +72,7 @@
     "emptyTitle": "Aucun jeu de données dans cette collection",
     "emptyDescription": "Les jeux de données ajoutés à cette collection apparaîtront ici.",
     "filterPlaceholder": "Filtrer les jeux de données par nom...",
-    "noMatch": "Aucun jeu de données ne correspond à \"{{filter}}\"",
+    "noMatch": "Aucun jeu de données ne correspond à « {{filter}} »",
     "featureCount_one": "{{count, number}} entité",
     "featureCount_other": "{{count, number}} entités",
     "featureCount_many": "{{count, number}} d'entités",

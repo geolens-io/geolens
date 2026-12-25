@@ -103,15 +103,14 @@ it.each(['', 'clusters/'])('transforms first-party %s tiles with embed credentia
   });
 });
 
-it('retries a busy raster preview with its session header and preserves empty tiles', async () => {
+it('retries a busy raster tile with its session header and preserves empty tiles', async () => {
   const path = '/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/1.png?v=1';
   const tile = window.location.origin + path;
   const token = useAuthStore.getState().token;
   useAuthStore.setState({ token: 'preview' });
   try {
-    const preview = buildTileTransformRequest({ retryRasterPreview: true })(path);
+    const preview = buildTileTransformRequest()(path);
     expect(preview.url).toBe('geolens-tile://' + tile);
-    expect(buildTileTransformRequest()(path).url).toBe(tile);
     const fetcher = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '2' } }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -134,6 +133,9 @@ it('retries a busy raster preview with its session header and preserves empty ti
 it('leaves third-party tiles and unrelated resources alone', () => {
   const transform = buildTileTransformRequest();
   expect(transform(url)).toEqual({ url });
+  for (const raster of ['https://basemap.example/3/2/1.png', 'https://basemap.example/raster-tiles/706a0cf4/tiles/3/2/1.png']) {
+    expect(transform(raster)).toEqual({ url: raster });
+  }
   expect(transform('/api/tiles/token/id/').url).toBe(`${window.location.origin}/api/tiles/token/id/`);
   expect(transform('pmtiles://https://example.test/map.pmtiles').url).toBe('pmtiles://https://example.test/map.pmtiles');
 });
@@ -209,6 +211,48 @@ it('removes a canceled queued tile and admits the next live tile when capacity f
 
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('next tile')));
   await expect(tileRetryProtocol(request, new AbortController())).resolves.toHaveProperty('data');
+});
+
+it('keeps slow raster tiles from holding up vector tiles and frees a canceled one\'s place', async () => {
+  const fetcher = holdTileFetches();
+  const raster = `geolens-tile://${window.location.origin}/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/`;
+  const controllers = Array.from({ length: 9 }, () => new AbortController());
+  const results = controllers.map((controller, index) => tileRetryProtocol(
+    index === 8 ? request : { url: `${raster}${index}.png` }, controller,
+  ).catch((error: unknown) => error));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(7);
+  expect(fetcher).toHaveBeenLastCalledWith(url, expect.anything());
+
+  controllers[0].abort();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(8);
+  expect(fetcher.mock.lastCall![0]).toContain('/tiles/3/2/6.png');
+  controllers.forEach((controller) => controller.abort());
+  await Promise.all(results);
+});
+
+it('asks for a raster tile three times at most, holding its place, and gives the place back on cancel or failure', async () => {
+  const fetcher = vi.fn((_url: string, _init: RequestInit) => Promise.resolve(new Response(null, { status: 429, headers: { 'Retry-After': '2' } })));
+  vi.stubGlobal('fetch', fetcher);
+  const tile = (index: number) => `${window.location.origin}/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/${index}.png`;
+  const controllers = Array.from({ length: 8 }, () => new AbortController());
+  const results = controllers.map((controller, index) =>
+    tileRetryProtocol({ url: `geolens-tile://${tile(index)}` }, controller).catch((error: unknown) => error));
+  const asked = (index: number) => fetcher.mock.calls.filter(([called]) => called === tile(index)).length;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fetcher).toHaveBeenCalledTimes(6);
+
+  controllers[0].abort();
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(results[0]).resolves.toMatchObject({ name: 'AbortError' });
+  expect([asked(0), asked(6), asked(7)]).toEqual([1, 1, 0]);
+
+  await vi.runAllTimersAsync();
+  for (const index of [1, 6, 7]) {
+    await expect(results[index]).resolves.toMatchObject({ status: 429, url: tile(index) });
+    expect(asked(index)).toBe(3);
+  }
 });
 
 it('bounds queue size and returns canceled queue capacity immediately', async () => {

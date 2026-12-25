@@ -235,7 +235,7 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
           )}
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-foreground">
+            <label className="block text-sm font-medium text-foreground">
               {t('filters.keywords', { defaultValue: 'Keywords' })}
             </label>
             <KeywordFacetPicker facets={facets?.keywords} isLoading={!facets} />

@@ -45,6 +45,7 @@ interface SortableStackRowProps {
    * moving it out dissolves the group, so the row's confirms must say so.
    */
   dissolvesGroupName?: string | null;
+  widgetCount?: number;
   // True when this layer's dataset would be filtered out for the
   // map's audience (private/unpublished dataset on a public/shared map).
   audienceHidden?: boolean;
@@ -84,6 +85,7 @@ export const SortableStackRow = memo(function SortableStackRow({
   isFresh,
   disambiguationLabel,
   dissolvesGroupName,
+  widgetCount,
   audienceHidden,
   drawsNothing,
   dragDisabled = false,
@@ -152,6 +154,7 @@ export const SortableStackRow = memo(function SortableStackRow({
         isFresh={isFresh}
         disambiguationLabel={disambiguationLabel}
         dissolvesGroupName={dissolvesGroupName}
+        widgetCount={widgetCount}
         audienceHidden={audienceHidden}
         drawsNothing={drawsNothing}
       />

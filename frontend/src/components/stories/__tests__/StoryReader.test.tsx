@@ -99,6 +99,15 @@ describe('narrow stepper', () => {
     expect(pane.resolved?.scene.map_id).toBe('map-a');
   });
 
+  it('keeps a minimum height for the text and lets the map shrink', () => {
+    renderReader();
+    const stepper = screen.getByRole('region', { name: 'The tracks' }).parentElement;
+    expect(stepper).toHaveClass('min-h-[min(13rem,65%)]');
+    const mapArea = screen.getByTestId('story-map').parentElement;
+    expect(mapArea).toHaveClass('story-map-area', 'basis-[45vh]');
+    expect(mapArea).not.toHaveClass('shrink-0');
+  });
+
   it('leaves the arrow keys to a code block that scrolls sideways', async () => {
     const spies = [
       vi.spyOn(HTMLPreElement.prototype, 'scrollWidth', 'get').mockReturnValue(800),
@@ -862,6 +871,19 @@ describe('camera padding in the floating layout', () => {
     stubRects({ left: 56, right: 456 });
     renderWith({ layout: 'floating', panel_position: 'left' });
     expect(pane.padding).toEqual({ top: 0, bottom: 0, left: 472, right: 0 });
+  });
+
+  it.each([
+    ['left', { left: 56, right: 456 }, '472px', ''],
+    ['right', { left: 744, right: 1144 }, '', '472px'],
+    ['center', { left: 400, right: 800 }, '', 'calc(50% + 16rem)'],
+  ] as const)('tells the map which side a %s panel covers', (position, rect, start, end) => {
+    layout.narrow = false;
+    stubRects(rect);
+    const { container } = renderWith({ layout: 'floating', panel_position: position });
+    const area = container.querySelector<HTMLElement>('[style*="--map-free"]')!;
+    expect(area.style.getPropertyValue('--map-free-start')).toBe(start);
+    expect(area.style.getPropertyValue('--map-free-end')).toBe(end);
   });
 
   it('keeps scenes clear of a right panel', () => {

@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth-store';
 import { clearReportEntries } from '@/lib/report';
 import { useDrawingStore } from '@/stores/drawing-store';
@@ -38,6 +38,31 @@ function clearChatSessionStorage(): void {
 }
 
 /**
+ * Drops every cached answer and starts the queries of the mounted pages again.
+ * `clear()` alone also drops a query that a page is waiting for, and that page
+ * asks again only when something else makes it render.
+ */
+function restartQueries(queryClient: QueryClient): void {
+  const cache = queryClient.getQueryCache();
+  const queries = cache.getAll();
+  // Reset the unused ones too before removing them: a page can still hold the
+  // last one it showed as the placeholder for its next answer.
+  for (const query of queries) query.reset();
+  for (const query of queries) {
+    if (query.getObserversCount() === 0) cache.remove(query);
+    // An observer that shows a placeholder keeps its own copy of the data.
+    for (const observer of query.observers) {
+      observer.setOptions({ ...observer.options, placeholderData: undefined });
+    }
+  }
+  queryClient.getMutationCache().clear();
+
+  // The pages render first, so one that needs a sign-in is gone and sends nothing.
+  const waiting = (query: Query) => query.state.status === 'pending' && query.state.fetchStatus === 'idle';
+  setTimeout(() => void queryClient.refetchQueries({ type: 'active', predicate: waiting }), 0);
+}
+
+/**
  * Clear identity-scoped state when the account changes. Before the profile
  * loads, the session ID distinguishes a new sign-in from a token refresh.
  * Loading the profile for that session keeps the data it already owns.
@@ -59,9 +84,9 @@ export function wireAuthCacheReset(queryClient: QueryClient): () => void {
       return;
     }
 
-    // A full clear() is refetch-bursty but kept whole: scoping which keys to drop
+    // This is refetch-bursty but covers every key: scoping which keys to drop
     // per identity is error-prone, and a missed key leaks the prior user's data.
-    queryClient.clear();
+    restartQueries(queryClient);
     // The problem reporter's in-memory capture buffer is identity-scoped residue
     // too: it is visible to anonymous visitors, so a populated buffer after logout
     // would show (and attach to a report) the previous user's entries.

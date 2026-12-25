@@ -2286,7 +2286,13 @@ describe('AnalysisPanel — audit remediation (v1.6.0)', () => {
   it('Escape during a clip draw cancels the draw, not the panel', async () => {
     const user = userEvent.setup();
     renderPanel([datasetLayer], {
-      mapInstanceRef: { current: { on: vi.fn(), off: vi.fn() } as never },
+      mapInstanceRef: {
+        current: {
+          on: vi.fn(),
+          off: vi.fn(),
+          doubleClickZoom: { enable: vi.fn(), disable: vi.fn() },
+        } as never,
+      },
     });
     await user.click(screen.getAllByRole('combobox')[1]);
     await user.click(await screen.findByRole('option', { name: 'Clip' }));

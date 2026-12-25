@@ -112,6 +112,8 @@ interface StackRowProps {
    * "Move out of group" gains a confirm.
    */
   dissolvesGroupName?: string | null;
+  /** Dashboard widgets that read this layer and go with it. */
+  widgetCount?: number;
   // True when this layer's dataset would be silently filtered out for some of
   // the map's audience. UnifiedStackPanel computes it from
   // isLayerHiddenFromMapAudience and, on a restricted map, the server's answer.
@@ -160,6 +162,7 @@ export const StackRow = memo(function StackRow({
   isFresh = false,
   disambiguationLabel = null,
   dissolvesGroupName = null,
+  widgetCount = 0,
   audienceHidden = false,
   drawsNothing = false,
 }: StackRowProps) {
@@ -779,6 +782,7 @@ export const StackRow = memo(function StackRow({
               })
             : t('layerEditor.confirmDelete.message', { defaultValue: 'Are you sure? This cannot be undone.' })
         }
+        widgetCount={widgetCount}
         confirmLabel={t('layerEditor.confirmDelete.delete', { defaultValue: 'Delete' })}
         cancelLabel={t('layerEditor.confirmDelete.keep', { defaultValue: 'Keep layer' })}
         onConfirm={() => {

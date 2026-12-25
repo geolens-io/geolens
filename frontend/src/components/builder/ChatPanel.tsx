@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button';
 import { sendChatMessage, streamChatMessage } from '@/api/maps';
 import { ApiError } from '@/api/client';
 import { cn } from '@/lib/utils';
+import { chatErrorKey } from '@/lib/chat-error';
 import { readSessionStorage } from '@/lib/storage';
-import { truncateGraphemes } from '@/lib/text';
 import { chatOverlayCompleteness, overlayFeatureCount } from '@/lib/chat-result-completeness';
 import { assertNever, normalizeLayerOpacity } from '@/components/builder/builder-action-contract';
 import { validateRawFilter, FilterValidationError } from '@/lib/maplibre-filter-utils';
@@ -19,6 +19,7 @@ import type { FilterSpecification } from 'maplibre-gl';
 import type { MapLayerResponse, ChatAction, ChatHistoryMessage, LabelConfig, StyleConfig } from '@/types/api';
 import type { EphemeralAnalysisHandoff } from '@/components/builder/hooks/use-ephemeral-layers';
 import type { RenderAsId } from '@/components/builder/renderAs';
+import type { WidgetInstance } from '@/components/widgets/contract';
 import { ChatInput } from './ChatInput';
 import { withPlacementOf } from './folder-groups';
 import { getSmartSuggestions, type ChatSuggestion, type ViewportContext } from './chat-suggestions';
@@ -44,6 +45,22 @@ class StreamModelError extends Error {
   }
 }
 
+const BANNER_TEXT = {
+  forbidden: { title: 'chat.bannerForbiddenTitle', body: 'chat.bannerForbiddenBody' },
+  disabled: { title: 'rail.aiDisabledTitle', body: 'rail.aiDisabledBody' },
+  unavailable: { title: 'chat.bannerUnavailableTitle', body: 'chat.bannerUnavailableBody' },
+} as const;
+
+type BannerKind = keyof typeof BANNER_TEXT;
+
+/** The sticky banner a refused chat request gets, or null for the other failures. */
+function bannerKindOf(err: unknown): BannerKind | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 503) return 'unavailable';
+  if (err.status !== 403) return null;
+  return chatErrorKey(err) === 'common:errors.aiDisabled' ? 'disabled' : 'forbidden';
+}
+
 /**
  * Discriminated classification of a chat-send failure, lifted out of
  * handleSend's catch block so the branch order (aborted → partial → service
@@ -55,7 +72,7 @@ class StreamModelError extends Error {
 type ChatErrorOutcome =
   | { kind: 'aborted' }
   | { kind: 'partial' }
-  | { kind: 'banner'; bannerKind: 'forbidden' | 'unavailable' }
+  | { kind: 'banner'; bannerKind: BannerKind }
   | { kind: 'inline' }
   | { kind: 'retry' };
 
@@ -65,9 +82,8 @@ function classifyChatError(
 ): ChatErrorOutcome {
   if (opts.aborted) return { kind: 'aborted' };
   if (opts.hasPendingActions) return { kind: 'partial' };
-  if (err instanceof ApiError && (err.status === 403 || err.status === 503)) {
-    return { kind: 'banner', bannerKind: err.status === 403 ? 'forbidden' : 'unavailable' };
-  }
+  const bannerKind = bannerKindOf(err);
+  if (bannerKind) return { kind: 'banner', bannerKind };
   // 429 = daily AI token budget / rate limit: retrying is a guaranteed second
   // 429, so show the real message inline.
   if (err instanceof ApiError && (err.status === 401 || err.status === 429 || err.status === 500 || err.status === 502)) {
@@ -322,6 +338,8 @@ interface ChatPanelProps {
   mapId: string;
   layers: MapLayerResponse[];
   layerActions: LayerActions;
+  /** The dashboard draft's widgets, so removing a layer can say how many go with it. */
+  dashboardWidgets: readonly WidgetInstance[];
   onQueryResult?: (
     geojson: GeoJSON.FeatureCollection,
     bbox: [number, number, number, number],
@@ -349,6 +367,7 @@ export function ChatPanel({
   mapId,
   layers,
   layerActions,
+  dashboardWidgets,
   onQueryResult,
   onClearPreview,
   horizontal,
@@ -381,7 +400,7 @@ export function ChatPanel({
   const [timeoutMessage, setTimeoutMessage] = useState<string | null>(null);
   // Service-level error banner for 403 (permission revoked) and 503 (AI down),
   // distinct from the inline per-message bubble for 401 and network errors.
-  const [errorBanner, setErrorBanner] = useState<{ kind: 'forbidden' | 'unavailable'; retryMessage: string } | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{ kind: BannerKind; retryMessage: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   // Synchronous inflight lock: setIsLoading is batched, so two same-tick
   // handleSend calls would both see isLoading=false and both fetch.
@@ -439,18 +458,12 @@ export function ChatPanel({
     return () => timers.forEach(clearTimeout);
   }, [isLoading, t]);
 
-  /**
-   * Build the chip text for a staging action. Returns `{ text, fullText }`:
-   * `text` truncated to 60 chars, `fullText` the complete string for the
-   * `title` attribute.
-   */
   function buildChipText(
     action: ChatAction,
     layers: MapLayerResponse[],
     // The narrowed `t` from useTranslation('builder').
     translator: typeof t,
-  ): { text: string; fullText: string } {
-    let fullText = '';
+  ): string {
     if (action.type === 'add_layer') {
       // dataset_name from the action if the backend supplies it, else dataset_id
       const name = action.dataset_name ?? action.dataset_id ?? '';
@@ -459,33 +472,24 @@ export function ChatPanel({
       const sorted = layers.slice().sort((a, b) => a.sort_order - b.sort_order);
       const topLayer = sorted[0];
       const ref = topLayer ? (topLayer.display_name ?? topLayer.dataset_name) : null;
-      if (ref) {
-        fullText = translator('chat.staging.chipAddBelow', { name, ref });
-      } else {
-        fullText = translator('chat.staging.chipAdd', { name });
-      }
-    } else if (action.type === 'remove_layer') {
+      return ref
+        ? translator('chat.staging.chipAddBelow', { name, ref })
+        : translator('chat.staging.chipAdd', { name });
+    }
+    if (action.type === 'remove_layer') {
       const matched = layers.find((l) => l.id === action.layer_id);
       const name = matched ? (matched.display_name ?? matched.dataset_name) : (action.layer_id ?? '');
       const count = matched?.dataset_feature_count ?? null;
-      if (count !== null) {
-        fullText = translator('chat.staging.chipRemoveFeatures', { name, count });
-      } else {
-        fullText = translator('chat.staging.chipRemove', { name });
-      }
+      return count !== null
+        ? translator('chat.staging.chipRemoveFeatures', { name, count })
+        : translator('chat.staging.chipRemove', { name });
     }
-    const text = truncateGraphemes(fullText, 60, '…');
-    return { text, fullText };
+    return '';
   }
 
   function mapApiErrorToMessage(err: unknown): string {
-    if (err instanceof ApiError) {
-      if (err.status === 401) return t('chat.errorSessionExpired');
-      if (err.status === 403) return t('chat.errorForbidden');
-      // Surface the over-budget/rate-limit reason, not the generic fallback.
-      if (err.status === 429) return t('chat.errorRateLimited');
-      if (err.status === 502 || err.status === 503) return t('chat.errorAiUnavailable');
-    }
+    const refusal = chatErrorKey(err);
+    if (refusal) return t(refusal);
     if (err instanceof StreamModelError && err.code === 'model_requires_responses_api') {
       return t('chat.errorModelUnsupported');
     }
@@ -899,7 +903,7 @@ export function ChatPanel({
           // retry). A model-emitted error mid-stream has no status →
           // StreamModelError, shown inline without re-calling the LLM.
           if (typeof data.status === 'number') {
-            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status);
+            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status, data.message);
           }
           throw new StreamModelError(
             typeof data.message === 'string' ? data.message : '',
@@ -950,11 +954,9 @@ export function ChatPanel({
         return;
       }
       // Mirror streaming error classification: 403/503 → sticky banner.
-      if (fallbackErr instanceof ApiError && (fallbackErr.status === 403 || fallbackErr.status === 503)) {
-        setErrorBanner({
-          kind: fallbackErr.status === 403 ? 'forbidden' : 'unavailable',
-          retryMessage: opts.userMsg,
-        });
+      const bannerKind = bannerKindOf(fallbackErr);
+      if (bannerKind) {
+        setErrorBanner({ kind: bannerKind, retryMessage: opts.userMsg });
       } else {
         setMessages((prev) => [
           ...prev,
@@ -974,6 +976,8 @@ export function ChatPanel({
     // Auto-reject any unflushed staging when the user sends a new message.
     if (staging.pendingActions.length > 0) staging.rejectAll();
     inflightRef.current = true;
+    // The Send button goes away while the answer runs; the box keeps the focus.
+    containerRef.current?.querySelector('textarea')?.focus();
     const userMsg = input.trim();
     setInput('');
     const history = buildHistory();
@@ -1071,21 +1075,15 @@ export function ChatPanel({
           <div
             role="alert"
             aria-live="assertive"
-            className="flex items-start gap-2 rounded-md border border-destructive/20 bg-destructive/8 px-3 py-2 mb-2 sticky top-0 z-10"
+            className="flex items-start gap-2 rounded-md border border-destructive/20 bg-[color-mix(in_oklab,var(--destructive)_8%,var(--background))] px-3 py-2 mb-2 sticky top-0 z-10"
           >
             <AlertCircle className="h-4 w-4 text-destructive shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-foreground">
-                {t(errorBanner.kind === 'forbidden' ? 'chat.bannerForbiddenTitle' : 'chat.bannerUnavailableTitle', {
-                  defaultValue: errorBanner.kind === 'forbidden' ? 'AI access lost' : 'AI is unavailable',
-                })}
+                {t(BANNER_TEXT[errorBanner.kind].title)}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {t(errorBanner.kind === 'forbidden' ? 'chat.bannerForbiddenBody' : 'chat.bannerUnavailableBody', {
-                  defaultValue: errorBanner.kind === 'forbidden'
-                    ? 'You no longer have permission to use AI chat. Contact your administrator to restore access.'
-                    : 'The AI service is temporarily unavailable. Try again in a moment.',
-                })}
+                {t(BANNER_TEXT[errorBanner.kind].body)}
               </p>
             </div>
             {errorBanner.kind === 'unavailable' ? (
@@ -1351,18 +1349,32 @@ export function ChatPanel({
               className={cn('space-y-1', staging.pendingActions.length > 4 && 'max-h-40 overflow-y-auto')}
             >
               {staging.pendingActions.map((action, idx) => {
-                const { text, fullText } = buildChipText(action, layersRef.current, t);
+                const text = buildChipText(action, layersRef.current, t);
                 const VerbIcon = action.type === 'add_layer' ? Plus : Trash2;
+                const widgetCount =
+                  action.type === 'remove_layer'
+                    ? dashboardWidgets.filter((w) => w.layer_id === action.layer_id).length
+                    : 0;
+                const widgetNoteId = widgetCount > 0 ? `staged-widgets-${idx}` : undefined;
                 return (
-                  <li key={idx} className="flex items-center gap-2 rounded-md bg-background px-2 py-1">
-                    <VerbIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="text-sm text-foreground truncate flex-1" title={fullText}>{text}</span>
+                  <li key={idx} className="flex flex-wrap items-center justify-end gap-2 rounded-md bg-background px-2 py-1">
+                    {/* The whole name on its own line: two layers must not look alike. */}
+                    <span className="flex basis-full items-start gap-2 text-sm text-foreground">
+                      <VerbIcon className="mt-0.5 h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span className="min-w-0 break-words">{text}</span>
+                    </span>
+                    {widgetCount > 0 && (
+                      <span id={widgetNoteId} className="basis-full ps-5.5 text-xs text-muted-foreground">
+                        {t('layerEditor.confirmDelete.widgets', { count: widgetCount })}
+                      </span>
+                    )}
                     <Button
                       size="sm"
                       variant="default"
                       className="h-7 text-xs"
                       onClick={() => void staging.acceptOne(idx)}
-                      aria-label={t('chat.staging.acceptAction', { action: fullText })}
+                      aria-label={t('chat.staging.acceptAction', { action: text })}
+                      aria-describedby={widgetNoteId}
                     >
                       {t('chat.staging.accept')}
                     </Button>
@@ -1371,7 +1383,7 @@ export function ChatPanel({
                       variant="outline"
                       className="h-7 text-xs border-destructive/50 text-destructive hover:bg-destructive/10"
                       onClick={() => staging.rejectOne(idx)}
-                      aria-label={t('chat.staging.rejectAction', { action: fullText })}
+                      aria-label={t('chat.staging.rejectAction', { action: text })}
                     >
                       {t('chat.staging.reject')}
                     </Button>

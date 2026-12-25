@@ -109,7 +109,7 @@ function SideKV({ label, value, mono, title, wrap, children }: {
     <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 py-2 text-xs items-baseline">
       {/* Quiet sans field label — tier 2 of the label system, deliberately
           distinct from the mono-caps SectionEyebrow marker above it. */}
-      <span className="text-xs text-muted-foreground pt-px">
+      <span className="min-w-0 break-words hyphens-auto text-xs text-muted-foreground pt-px">
         {label}
       </span>
       {children ?? (

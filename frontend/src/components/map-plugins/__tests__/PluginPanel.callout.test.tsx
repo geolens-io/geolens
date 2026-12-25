@@ -10,7 +10,7 @@ import { MeasurementPlugin } from '../builtin/MeasurementPlugin';
 import type { PluginDefinition } from '../types';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string, options?: { name?: string }) => (options?.name ? `${key} ${options.name}` : key) }),
 }));
 
 const measurement: PluginDefinition = {
@@ -255,7 +255,7 @@ describe('Panel close button', () => {
     }
     render(<Harness />);
 
-    await user.click(screen.getByRole('button', { name: 'plugins.closePlugin' }));
+    await user.click(screen.getByRole('button', { name: /^plugins\.closePlugin plugins\.\w+/ }));
 
     expect(screen.queryByText('legend')).toBeNull();
     expect(screen.getByRole('button', { name: 'Legend' })).toHaveFocus();

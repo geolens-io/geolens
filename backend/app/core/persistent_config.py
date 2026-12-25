@@ -618,7 +618,7 @@ RESTRICT_PUBLIC_VISIBILITY = PersistentConfig[bool](
     fenced=True,
 )
 
-# How feature popups load images and videos from other sites: "auto" asks first
+# How feature popups load images from other sites: "auto" asks first
 # on public share links, embeds and for signed-out viewers, "ask" always asks,
 # "always" loads at once. Read by anonymous viewers through /settings/feature-flags/.
 POPUP_MEDIA_LOADING = PersistentConfig[str](

@@ -1,5 +1,6 @@
 import { render, screen } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@/api/client';
 import { streamDatasetChatMessage } from '@/api/maps';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { DatasetChatPanel } from '@/components/dataset/DatasetChatPanel';
@@ -406,6 +407,38 @@ describe('DatasetChatPanel', () => {
     expect(mockMutateAsync).toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [429, '10 per 1 minute', 'Too many questions in a short time. Wait a minute, then try again.'],
+    [503, 'Selected LLM provider API key not configured', 'AI service is temporarily unavailable.'],
+  ])('names the reason of a refusal (%s)', async (status, detail, message) => {
+    setAvailable(true);
+    // eslint-disable-next-line require-yield
+    mockStream.mockImplementation(async function* () {
+      throw new ApiError('refused', status, detail);
+    });
+
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await userEvent.type(screen.getByPlaceholderText('Ask about this data...'), 'hi');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText(message);
+  });
+
+  it('says that an administrator switched AI off', async () => {
+    setAvailable(true);
+    mockStream.mockImplementation(async function* () {
+      yield { event: 'error', data: { message: 'AI features are disabled by administrator', status: 403 } };
+    });
+
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await userEvent.type(screen.getByPlaceholderText('Ask about this data...'), 'hi');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText('AI features are currently disabled');
   });
 
   it('shows a retry-able error bubble when the stream fails', async () => {

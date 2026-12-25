@@ -9,6 +9,7 @@ import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useEphemeralLayers } from '@/components/builder/hooks/use-ephemeral-layers';
 import { EphemeralBadge } from '@/components/builder/EphemeralBadge';
 import { cn } from '@/lib/utils';
+import { chatErrorKey } from '@/lib/chat-error';
 import { chatOverlayCompleteness, overlayFeatureCount } from '@/lib/chat-result-completeness';
 import type { ChatAction, ChatHistoryMessage, MapLayerResponse } from '@/types/api';
 import { randomId } from '@/lib/random-id';
@@ -252,13 +253,13 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
           // A pre-flight HTTP status (403/503) rides the SSE error event; surface it
           // as ApiError so it classifies honestly rather than as a generic failure.
           if (typeof data.status === 'number') {
-            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status);
+            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status, data.message);
           }
           if (data.code === 'model_requires_responses_api') modelUnsupported = true;
           throw new Error(typeof data.message === 'string' ? data.message : '');
         }
       }
-    } catch {
+    } catch (err) {
       if (controller.signal.aborted) {
         setMessages((prev) => [
           ...prev,
@@ -270,7 +271,7 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
           {
             id: randomId(),
             role: 'error',
-            content: t(modelUnsupported ? 'viewer.ai.errorModelUnsupported' : 'viewer.ai.error'),
+            content: t(modelUnsupported ? 'common:viewer.ai.errorModelUnsupported' : (chatErrorKey(err) ?? 'common:viewer.ai.error')),
             retryMessage: userMsg,
           },
         ]);
@@ -313,7 +314,7 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
         bottom-10 right-4, size-10) appears in the bottom-right corner once
         errors are captured and would overlap the FAB (as on the dataset
         page). */}
-    <div ref={dockRef} className="absolute bottom-8 end-16 z-10 flex flex-col items-end gap-2">
+    <div ref={dockRef} className="absolute bottom-8 end-16 z-20 flex flex-col items-end gap-2">
       {open && (
         <section
           role="dialog"

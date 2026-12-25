@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { StyleColorPicker } from './StyleColorPicker';
 import { ZoomExpressionEditor } from './ZoomExpressionEditor';
+import { MissingColumnNotice } from './MissingColumnNotice';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { cn } from '@/lib/utils';
 import type { LabelConfig } from '@/types/api';
@@ -146,6 +147,7 @@ export function LabelEditor({ columns, labelConfig, onLabelChange, geometryType 
               </SelectContent>
             </Select>
           </div>
+          <MissingColumnNotice column={labelConfig.column} columns={columns} help={t('labels.missingColumnHelp')} />
 
           <ZoomExpressionEditor
             label={t('labels.fontSize')}

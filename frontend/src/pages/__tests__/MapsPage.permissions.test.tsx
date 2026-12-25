@@ -40,7 +40,7 @@ it.each(['list', 'grid'])('hides deletion of another owner’s map even with the
   const user = userEvent.setup();
   render(<MapsPage />);
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
-  expect(screen.queryByRole('button', { name: 'Delete map' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete My map' })).not.toBeInTheDocument();
 });
 
 it.each(['list', 'grid'])('allows an authorized admin to delete another owner’s map in %s view', async (view) => {
@@ -52,7 +52,7 @@ it.each(['list', 'grid'])('allows an authorized admin to delete another owner’
   const user = userEvent.setup();
   render(<MapsPage />);
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
-  await user.click(screen.getByRole('button', { name: 'Delete map' }));
+  await user.click(screen.getByRole('button', { name: 'Delete My map' }));
   expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 });
 
@@ -60,7 +60,7 @@ it('keeps deletion available to an owner whose username changed', async () => {
   state.canEdit = true;
   state.username = 'renamed-owner';
   render(<MapsPage />);
-  expect(screen.getByRole('button', { name: 'Delete map' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Delete My map' })).toBeInTheDocument();
 });
 
 it.each(['list', 'grid'])('allows a custom permission holder to confirm deletion in %s view', async (view) => {
@@ -70,7 +70,7 @@ it.each(['list', 'grid'])('allows a custom permission holder to confirm deletion
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
   expect(screen.getByRole('button', { name: 'New map' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Visibility' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Delete map' }));
+  await user.click(screen.getByRole('button', { name: 'Delete My map' }));
   const dialog = screen.getByRole('alertdialog');
   expect(within(dialog).getByText('My map')).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
@@ -84,5 +84,5 @@ it.each(['list', 'grid'])('hides mutations when an editor lacks the capability i
   render(<MapsPage />);
   if (view === 'grid') await user.click(screen.getByRole('radio', { name: 'Grid view' }));
   expect(screen.queryByRole('button', { name: 'New map' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Delete map' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete My map' })).not.toBeInTheDocument();
 });

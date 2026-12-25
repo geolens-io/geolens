@@ -759,7 +759,6 @@ export const DatasetMap = memo(function DatasetMap({
       // each map wires it here in onLoad.
       map.setTransformRequest(buildTileTransformRequest({
         getTileConfig: () => tileConfigRef.current,
-        retryRasterPreview: tileKind === 'raster',
       }));
 
       // Suppress missing-image warnings from basemap sprites (e.g. circle-11)

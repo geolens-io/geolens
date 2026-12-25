@@ -10,7 +10,7 @@
     "database": "Base de datos"
   },
   "vrt": {
-    "pageTitle": "Crear Ráster Virtual",
+    "pageTitle": "Crear ráster virtual",
     "dialogDescription": "Combine múltiples conjuntos de datos ráster en una sola capa virtual.",
     "modeMosaic": "Mosaico Espacial",
     "modeBandStack": "Apilado de Bandas",
@@ -33,7 +33,7 @@
     "titlePlaceholder": "Ingrese título del conjunto VRT",
     "summaryLabel": "Resumen",
     "summaryPlaceholder": "Descripción opcional",
-    "submit": "Crear Ráster Virtual",
+    "submit": "Crear ráster virtual",
     "submitting": "Creando...",
     "submitFailed": "Error al crear VRT",
     "crsMismatch": "Discrepancia de CRS: {{src}} vs {{first}}",
@@ -287,7 +287,7 @@
     "probe": "Comprobar →",
     "supported": "Compatible:",
     "unknownDataset": "Conjunto de datos desconocido",
-    "alreadyRegistered": "Ya registrado: \"{{title}}\"",
+    "alreadyRegistered": "Ya registrado: «{{title}}»",
     "viewExisting": "Ver existente",
     "authMethodLabel": "Autenticación",
     "authMethodNone": "Sin autenticación",
@@ -748,7 +748,7 @@
     "reviewing": "Importando {{table}} desde {{connection}}",
     "importFailed": "No se pudo iniciar la importación.",
     "crsHint": "Esta tabla no tiene SRID. Introduzca el código EPSG que usan sus coordenadas.",
-    "alreadyImported": "Ya importado: \"{{title}}\"",
+    "alreadyImported": "Ya importado: «{{title}}»",
     "notImportable": "Este nombre tiene caracteres que GeoLens no puede importar."
   },
   "capabilitiesFailed": "No se pudo comprobar qué conexiones de base de datos hay disponibles, por lo que puede faltar el origen Base de datos.",

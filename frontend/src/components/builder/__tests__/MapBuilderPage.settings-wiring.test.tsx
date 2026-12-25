@@ -47,6 +47,13 @@ vi.mock('@/components/builder/BuilderMap', () => ({
   BuilderMap: () => <div data-testid="builder-map" />,
 }));
 
+vi.mock('@/components/builder/UnifiedStackPanel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/builder/UnifiedStackPanel')>()),
+  UnifiedStackPanel: ({ dashboardWidgets }: { dashboardWidgets?: { id: string }[] }) => (
+    <div data-testid="stack-widgets">{dashboardWidgets?.map((w) => w.id).join()}</div>
+  ),
+}));
+
 vi.mock('@/components/builder/SharePanel', () => ({
   ShareDialog: () => <div data-testid="share-dialog" />,
 }));
@@ -129,7 +136,7 @@ vi.mock('@/components/builder/hooks/use-builder-dialogs', () => ({
 // SettingsEditorScene without driving the sidebar cog.
 vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
   useBuilderLayers: () => ({
-    dashboard: { panel: 'right', widgets: [] },
+    dashboard: { panel: 'right', widgets: [{ id: 'widget-1', type: 'text', title: '', text: '' }] },
     localLayers: [],
     savedLayerBaseline: [],
     localName: 'Operations Map',
@@ -239,6 +246,12 @@ describe('MapBuilderPage settings wiring (plugin dirty + projection persistence)
     mockMarkOpaqueDirty.mockClear();
     usePluginStore.getState().replace([]);
     localStorage.clear();
+  });
+
+  it('hands the layer list the dashboard widgets its delete questions count', async () => {
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+
+    expect(await screen.findByTestId('stack-widgets')).toHaveTextContent('widget-1');
   });
 
   it('F2: toggling a plugin marks the map dirty', async () => {
