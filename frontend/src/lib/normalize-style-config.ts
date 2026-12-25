@@ -143,11 +143,15 @@ function normalizeBuilderStyleConfig(
     resolved[spec.builderKey] = resolvePaintFallback(spec, paint, normalizedRawBuilder);
   }
 
+  // The builder's ramp is the one drawn and edited; a top-level `ramp` can be
+  // left over from before the last pick.
   const heatmapRamp = typeof paint?.['_heatmap-ramp'] === 'string'
     ? paint['_heatmap-ramp'] as string
-    : typeof raw?.ramp === 'string' && raw.render_mode === 'heatmap'
-      ? raw.ramp as string
-      : normalizedRawBuilder.heatmapRamp as string | undefined;
+    : typeof normalizedRawBuilder.heatmapRamp === 'string'
+      ? normalizedRawBuilder.heatmapRamp
+      : typeof raw?.ramp === 'string' && raw.render_mode === 'heatmap'
+        ? raw.ramp
+        : undefined;
   const heatmapWeightColumn = typeof paint?.['_heatmap-weight-column'] === 'string'
     ? paint['_heatmap-weight-column'] as string
     : typeof raw?.weight_column === 'string'
@@ -252,6 +256,19 @@ export function normalizeStyleConfig(
   paint: Record<string, unknown> | null | undefined,
   geometryType: string | null,
 ): StyleConfig | null {
+  const normalized = normalizeByShape(raw, paint, geometryType);
+  // A legend rename applies to every shape, including a config that holds
+  // nothing else, so no branch below can drop it.
+  return typeof raw?.legendLabel === 'string'
+    ? { ...normalized, legendLabel: raw.legendLabel }
+    : normalized;
+}
+
+function normalizeByShape(
+  raw: Record<string, unknown> | null | undefined,
+  paint: Record<string, unknown> | null | undefined,
+  geometryType: string | null,
+): StyleConfig | null {
   const builder = normalizeBuilderStyleConfig(raw, paint);
   const renderMode = normalizeRenderMode(raw);
   if (!raw) return builder ? ({ builder } as StyleConfig) : null;
@@ -262,9 +279,11 @@ export function normalizeStyleConfig(
     return {
       mode: 'graduated',
       column: '',
-      ramp: (raw.ramp ?? builder?.heatmapRamp ?? 'YlOrRd') as string,
+      ramp: (builder?.heatmapRamp ?? raw.ramp ?? 'YlOrRd') as string,
       render_mode: 'heatmap',
       ...(builder ? { builder } : {}),
+      // The circle style a switch back to Point restores.
+      ...(raw.savedCirclePaint ? { savedCirclePaint: raw.savedCirclePaint } : {}),
     } as StyleConfig;
   }
 

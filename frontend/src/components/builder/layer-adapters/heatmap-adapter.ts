@@ -5,7 +5,7 @@ import { addDescribedLayer, writeDescribedLayer, writeDescribedVisibility } from
 // Defaults come from the shared builder-defaults source of truth (radius 30 /
 // weight 1).
 import { DEFAULT_HEATMAP_PAINT as HEATMAP_PAINT_DEFAULTS } from './builder-defaults';
-import { getRampColors } from '@/lib/color-ramps';
+import { DIVERGING_RAMPS, SEQUENTIAL_RAMPS, getRampColors } from '@/lib/color-ramps';
 import { MAP_COLORS } from '@/lib/map-colors';
 
 /** Typed coercion so an out-of-range / string / expression
@@ -40,11 +40,16 @@ export const HEATMAP_OWNED_PAINT_PROPERTIES = [
   'heatmap-opacity',
 ] as const;
 
+interface HeatmapRamp {
+  name: string;
+  reversed: boolean;
+}
+
 interface HeatmapColor {
   /** The heatmap-color expression the layer draws. */
   expression: unknown;
   /** The named ramp the expression is built from; null for a stored expression. */
-  ramp: { name: string; reversed: boolean } | null;
+  ramp: HeatmapRamp | null;
 }
 
 /**
@@ -59,6 +64,49 @@ export function resolveHeatmapColor(
   if (stored != null) return { expression: stored, ramp: null };
   const ramp = { name: builder.heatmapRamp ?? DEFAULT_RAMP, reversed: builder.heatmapReversed ?? false };
   return { expression: buildHeatmapColorExpression(ramp.name, ramp.reversed), ramp };
+}
+
+const RAMP_NAMES: readonly string[] = [...SEQUENTIAL_RAMPS, ...DIVERGING_RAMPS].map((r) => r.name);
+
+// Heatmaps saved under these names may hold the default ramp's colors, which
+// is how both used to draw.
+const ONCE_DRAWN_AS_DEFAULT = new Set(['Inferno', 'Plasma']);
+
+function sameExpression(a: unknown, b: unknown): boolean {
+  const flat = (value: unknown) => JSON.stringify(value).replace(/\s/g, '').toLowerCase();
+  return flat(a) === flat(b);
+}
+
+/**
+ * The picker ramp and direction behind the colors a heatmap draws, or null when
+ * they are no ramp's. A stored expression decides over the stored name, so that
+ * rebuilding from the result never replaces colors the name doesn't describe.
+ * The exception is a heatmap named Inferno or Plasma that holds the default
+ * ramp's colors: it resolves to its name, and a rebuild draws that ramp.
+ */
+export function resolveHeatmapRamp(
+  paint: Record<string, unknown>,
+  builder: NonNullable<StyleConfig['builder']>,
+): HeatmapRamp | null {
+  const storedName = builder.heatmapRamp ?? DEFAULT_RAMP;
+  const named = RAMP_NAMES.find((name) => name.toLowerCase() === storedName.toLowerCase());
+  const reversed = builder.heatmapReversed ?? false;
+  const stored = paint['heatmap-color'];
+  if (stored == null) return named ? { name: named, reversed } : null;
+
+  const drawnBy = (ramp: string) =>
+    [reversed, !reversed].find((direction) =>
+      sameExpression(stored, buildHeatmapColorExpression(ramp, direction)),
+    );
+  if (named) {
+    const direction = drawnBy(named) ?? (ONCE_DRAWN_AS_DEFAULT.has(named) ? drawnBy(DEFAULT_RAMP) : undefined);
+    if (direction !== undefined) return { name: named, reversed: direction };
+  }
+  for (const name of RAMP_NAMES) {
+    const direction = drawnBy(name);
+    if (direction !== undefined) return { name, reversed: direction };
+  }
+  return null;
 }
 
 /**

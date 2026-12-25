@@ -827,6 +827,20 @@ restart and what to do when an upgrade fails partway.
   Saved elevation tints that use either ramp change color. Saved heatmaps and
   graduated layers keep the colors stored with them. To update a heatmap, pick
   the ramp again; for a graduated layer, pick another ramp first.
+- A saved heatmap reopens with its own color ramp selected, not
+  Yellow-Orange-Red, and ticking Reverse keeps that ramp. A heatmap with colors
+  of its own, for example one published through the API, shows them as custom
+  colors with Reverse turned off. A heatmap made from a graduated layer and
+  saved without picking a ramp draws the ramp the builder showed, not the
+  graduated layer's ramp.
+- Switching a heatmap back to Point after reloading the map restores the
+  layer's circle style instead of the default circles.
+- A name typed for a layer in the legend survives a reload on heatmaps and on
+  layers with no other styling.
+- The elevation tint in an exported `style.json` draws the same colors as the
+  map builder for every ramp the picker offers. Fourteen ramps used to export as Yellow-Orange-Red
+  and five others with different stops, and the export now leaves masked pixels
+  transparent.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.

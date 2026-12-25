@@ -691,117 +691,67 @@ def _line_arrow_companion_layer(
     return arrow_layer
 
 
-# Color-relief (hypsometric tint) 7-stop ramps. Only Inferno and Plasma have
-# the frontend's stops. Names match in any case and unknown ones fall back to
-# YlOrRd, as in frontend `getRampColors`.
-_COLOR_RELIEF_RAMPS: dict[str, list[str]] = {
-    "Viridis": [
-        "#440154",
-        "#443983",
-        "#31688e",
-        "#21918c",
-        "#35b779",
-        "#90d743",
-        "#fde725",
-    ],
-    "Inferno": [
-        "#000004",
-        "#320a5e",
-        "#781c6d",
-        "#bb3754",
-        "#ed6925",
-        "#fcb519",
-        "#fcffa4",
-    ],
-    "Plasma": [
-        "#0d0887",
-        "#5302a3",
-        "#8b0aa5",
-        "#b83289",
-        "#db5c68",
-        "#f48849",
-        "#f0f921",
-    ],
-    "Magma": [
-        "#000004",
-        "#2c115f",
-        "#721f81",
-        "#b5367a",
-        "#f1605d",
-        "#feae77",
-        "#fcfdbf",
-    ],
-    "Cividis": [
-        "#00204d",
-        "#00336f",
-        "#39486b",
-        "#575d6d",
-        "#707173",
-        "#a99d59",
-        "#ffea46",
-    ],
-    "YlOrRd": [
-        "#ffffcc",
-        "#ffeda0",
-        "#fed976",
-        "#feb24c",
-        "#fd8d3c",
-        "#f03b20",
-        "#bd0026",
-    ],
-    "Blues": [
-        "#f7fbff",
-        "#deebf7",
-        "#c6dbef",
-        "#9ecae1",
-        "#6baed6",
-        "#3182bd",
-        "#08519c",
-    ],
-    "Greens": [
-        "#f7fcf5",
-        "#e5f5e0",
-        "#c7e9c0",
-        "#a1d99b",
-        "#74c476",
-        "#31a354",
-        "#006d2c",
-    ],
-    "Spectral": [
-        "#9e0142",
-        "#f46d43",
-        "#fdae61",
-        "#ffffbf",
-        "#abdda4",
-        "#66c2a5",
-        "#3288bd",
-    ],
-    "Turbo": [
-        "#30123b",
-        "#4145ab",
-        "#4675ed",
-        "#39a2fc",
-        "#1bcfd4",
-        "#62fc6b",
-        "#d2e935",
-    ],
+# The seven colors the builder tints elevation with, per ramp: frontend
+# `getRampColors(name, 7)`, plus the three marked below. Names match in any case
+# and unknown ones use YlOrRd.
+_COLOR_RELIEF_RAMPS: dict[str, str] = {
+    "YlOrRd": "#ffffcc #ffe692 #febf5a #fd8d3c #f43d25 #ca0923 #800026",
+    "YlGnBu": "#ffffd9 #e0f3b2 #97d6b9 #41b6c4 #1f80b8 #24429b #081d58",
+    "Viridis": "#440154 #45337d #365d8d #26838f #39ad7a #9dd93b #fee825",
+    "Inferno": "#000004 #320a5e #781c6d #bb3754 #ed6925 #fcb519 #fcffa4",
+    "Plasma": "#0d0887 #5302a3 #8b0aa5 #b83289 #db5c68 #f48849 #f0f921",
+    "Blues": "#f7fbff #d6e6f4 #abd0e6 #6baed6 #3787c0 #105ca4 #08306b",
+    "Greens": "#f7fcf5 #dbf1d5 #aedea7 #74c476 #37a055 #0c7734 #00441b",
+    "Oranges": "#fff5eb #fedfbf #fdb97d #fd8d3c #e95e0d #b73c02 #7f2704",
+    "Reds": "#fff5f0 #fdd4c2 #fca082 #fb6a4a #e32f27 #b21218 #67000d",
+    "Purples": "#fcfbfd #e8e7f2 #c6c7e1 #9e9ac8 #796eb2 #5b3596 #3f007d",
+    "BuGn": "#f7fcfd #ddf2f3 #aadfd3 #66c2a4 #37a266 #0c7734 #00441b",
+    "BuPu": "#f7fcfd #d5e4ef #a9c4de #8c96c6 #8b5daa #832087 #4d004b",
+    "OrRd": "#fff7ec #fee1ba #fdc38d #fc8d59 #e7533a #bf100a #7f0000",
+    "YlGn": "#ffffe5 #edf8b2 #bce395 #78c679 #379e54 #0c713b #004529",
+    "RdYlBu": "#a50026 #ea593a #fdbf71 #ffffbf #bde2ee #649ac7 #313695",
+    "RdYlGn": "#a50026 #ea593a #fdbf6f #ffffbf #b7e075 #4db15d #006837",
+    "RdBu": "#67001f #ca4842 #f7b799 #f7f7f7 #a7d0e4 #3884bb #053061",
+    "BrBG": "#543005 #ae7121 #e7cf94 #f5f5f5 #98d7cd #24877f #003c30",
+    "PiYG": "#8e0152 #d6589e #f5c4e1 #f7f7f7 #c7e89f #6eae36 #276419",
+    "PRGn": "#40004b #8d599e #ceb5d7 #f7f7f7 #b7e2b1 #459c53 #00441b",
+    "Spectral": "#9e0142 #ea5d47 #fdbf6f #ffffbf #bfe5a0 #55afad #5e4fa2",
+    "Set1": "#e41a1c #377eb8 #4daf4a #984ea3 #ff7f00 #ffff33 #a65628",
+    "Set2": "#66c2a5 #fc8d62 #8da0cb #e78ac3 #a6d854 #ffd92f #e5c494",
+    "Set3": "#8dd3c7 #ffffb3 #bebada #fb8072 #80b1d3 #fdb462 #b3de69",
+    "Paired": "#a6cee3 #1f78b4 #b2df8a #33a02c #fb9a99 #e31a1c #fdbf6f",
+    "Dark2": "#1b9e77 #d95f02 #7570b3 #e7298a #66a61e #e6ab02 #a6761d",
+    "Accent": "#7fc97f #beaed4 #fdc086 #ffff99 #386cb0 #f0027f #bf5b17",
+    "Pastel1": "#fbb4ae #b3cde3 #ccebc5 #decbe4 #fed9a6 #ffffcc #e5d8bd",
+    "Pastel2": "#b3e2cd #fdcdac #cbd5e8 #f4cae4 #e6f5c9 #fff2ae #f1e2cc",
+    # The builder doesn't offer these three, so the export is the only place
+    # that draws them.
+    "Magma": "#000004 #2c115f #721f81 #b5367a #f1605d #feae77 #fcfdbf",
+    "Cividis": "#00204d #00336f #39486b #575d6d #707173 #a99d59 #ffea46",
+    "Turbo": "#30123b #4145ab #4675ed #39a2fc #1bcfd4 #62fc6b #d2e935",
 }
 _COLOR_RELIEF_RAMPS_BY_LOWER = {
-    name.lower(): stops for name, stops in _COLOR_RELIEF_RAMPS.items()
+    name.lower(): colors.split() for name, colors in _COLOR_RELIEF_RAMPS.items()
 }
 
 
 def _color_relief_color_expression(
     ramp_name: str, reversed_: bool = False
 ) -> list[Any]:
-    """Build a MapLibre ``color-relief-color`` interpolate-over-elevation expression."""
+    """Build a MapLibre ``color-relief-color`` interpolate-over-elevation expression.
+
+    The same expression as frontend ``buildElevationExpression``. Masked DEM
+    pixels read as the encoding floor, so everything up to the lowest land is
+    transparent.
+    """
     colors = _COLOR_RELIEF_RAMPS_BY_LOWER.get(
-        ramp_name.lower(), _COLOR_RELIEF_RAMPS["YlOrRd"]
+        ramp_name.lower(), _COLOR_RELIEF_RAMPS_BY_LOWER["ylorrd"]
     )
     if reversed_:
         colors = list(reversed(colors))
     step = (COLOR_RELIEF_ELEV_MAX - COLOR_RELIEF_ELEV_MIN) / (len(colors) - 1)
     expr: list[Any] = ["interpolate", ["linear"], ["elevation"]]
+    expr += [-10000, "rgba(0,0,0,0)", -500, "rgba(0,0,0,0)", -499, colors[0]]
     for index, color in enumerate(colors):
         expr.append(COLOR_RELIEF_ELEV_MIN + index * step)
         expr.append(color)

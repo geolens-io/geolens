@@ -44,6 +44,7 @@ export function ColorRampPicker({ rampName, onChange, mode, customColors, count,
         <label className="flex items-center gap-1.5 cursor-pointer select-none">
           <Checkbox
             checked={reversed}
+            disabled={!onReversedChange}
             onCheckedChange={(checked) => onReversedChange?.(checked === true)}
             className="size-3.5 rounded-sm [&_svg]:size-2.5"
             aria-label={t('dataDriven.reverseRamp')}

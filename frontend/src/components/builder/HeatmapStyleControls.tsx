@@ -3,13 +3,27 @@ import { useTranslation } from 'react-i18next';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ColorRampPicker } from './ColorRampPicker';
-import { buildHeatmapColorExpression } from './layer-adapters/heatmap-adapter';
+import {
+  buildHeatmapColorExpression,
+  resolveHeatmapColor,
+  resolveHeatmapRamp,
+} from './layer-adapters/heatmap-adapter';
+import { getBuilderStyleConfig } from './layer-adapters/shared';
 import { isNumericColumn } from '@/lib/column-utils';
 import { formatNumber } from '@/lib/format';
 import type { MapLayerResponse } from '@/types/api';
 
 /** Radix Select disallows empty string values; use sentinel for "no weight". */
 const NONE_VALUE = '__none__';
+
+/** The colors of an interpolated heatmap-color, without its transparent end. */
+function expressionColors(expression: unknown): string[] {
+  if (!Array.isArray(expression) || expression[0] !== 'interpolate') return [];
+  return expression
+    .slice(3)
+    .filter((value, i): value is string => i % 2 === 1 && typeof value === 'string')
+    .filter((color) => !/^(transparent$|rgba\(.*,\s*0\)$)/.test(color));
+}
 
 interface HeatmapStyleControlsProps {
   layer: MapLayerResponse;
@@ -29,8 +43,9 @@ export const HeatmapStyleControls = memo(function HeatmapStyleControls({
   );
 
   const weightColumn = (paint['_heatmap-weight-column'] as string) ?? NONE_VALUE;
-  const rampName = (paint['_heatmap-ramp'] as string) ?? 'YlOrRd';
-  const reversed = paint['_heatmap-reversed'] === true;
+  const builder = getBuilderStyleConfig(layer);
+  const ramp = resolveHeatmapRamp(paint, builder);
+  const customColors = ramp ? undefined : expressionColors(resolveHeatmapColor(paint, builder).expression);
   const radius = typeof paint['heatmap-radius'] === 'number' ? (paint['heatmap-radius'] as number) : 30;
   const intensity = typeof paint['heatmap-intensity'] === 'number' ? (paint['heatmap-intensity'] as number) : 1;
 
@@ -47,23 +62,14 @@ export const HeatmapStyleControls = memo(function HeatmapStyleControls({
     onPaintChange(layer.id, newPaint);
   }, [paint, layer.id, onPaintChange]);
 
-  const handleRampChange = useCallback((name: string) => {
+  const applyRamp = useCallback((name: string, reversed: boolean) => {
     onPaintChange(layer.id, {
       ...paint,
       '_heatmap-ramp': name,
+      '_heatmap-reversed': reversed,
       'heatmap-color': buildHeatmapColorExpression(name, reversed),
     });
-  }, [paint, layer.id, reversed, onPaintChange]);
-
-  // Reverse toggle: rebuild heatmap-color so the rendered ramp actually flips,
-  // and store the flag so the checkbox round-trips.
-  const handleReversedChange = useCallback((next: boolean) => {
-    onPaintChange(layer.id, {
-      ...paint,
-      '_heatmap-reversed': next,
-      'heatmap-color': buildHeatmapColorExpression(rampName, next),
-    });
-  }, [paint, layer.id, rampName, onPaintChange]);
+  }, [paint, layer.id, onPaintChange]);
 
   const handleRadiusChange = useCallback((val: number) => {
     onPaintChange(layer.id, { ...paint, 'heatmap-radius': val });
@@ -97,11 +103,12 @@ export const HeatmapStyleControls = memo(function HeatmapStyleControls({
       <div className="space-y-1">
         <div className="text-xs font-medium">{t('style.heatmap.colorRamp')}</div>
         <ColorRampPicker
-          rampName={rampName}
-          onChange={handleRampChange}
+          rampName={ramp?.name ?? 'custom'}
+          onChange={(name) => applyRamp(name, ramp?.reversed ?? false)}
           mode="graduated"
-          reversed={reversed}
-          onReversedChange={handleReversedChange}
+          customColors={customColors}
+          reversed={ramp?.reversed ?? false}
+          onReversedChange={ramp ? (next) => applyRamp(ramp.name, next) : undefined}
         />
       </div>
 

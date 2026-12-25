@@ -75,6 +75,40 @@ describe('normalizeLayerStyleState', () => {
     });
   });
 
+  it('prefers the builder heatmap ramp over a leftover top-level one', () => {
+    const normalized = normalizeLayerStyleState(
+      { render_mode: 'heatmap', ramp: 'YlOrRd', builder: { heatmap_ramp: 'Viridis' } },
+      {},
+      'Point',
+    );
+
+    expect(normalized.style_config).toMatchObject({ ramp: 'Viridis', builder: { heatmapRamp: 'Viridis' } });
+  });
+
+  it('keeps the circle style a heatmap switches back to', () => {
+    const savedCirclePaint = { 'circle-color': '#d62728', 'circle-radius': 11 };
+
+    const normalized = normalizeLayerStyleState({ render_mode: 'heatmap', savedCirclePaint }, {}, 'Point');
+
+    expect(normalized.style_config?.savedCirclePaint).toEqual(savedCirclePaint);
+  });
+
+  it.each([
+    ['a heatmap', { render_mode: 'heatmap' }],
+    ['a layer with no other styling', {}],
+    ['a field-name legacy config', { type: 'choropleth', column_name: 'pop' }],
+    ['a render mode', { render_mode: 'cluster' }],
+    ['builder settings', { builder: { outlineWidth: 2 } }],
+  ])('keeps the legend name of %s across saves and loads', (_shape, styling) => {
+    const load = (config: unknown) =>
+      normalizeLayerStyleState(config as Record<string, unknown>, {}, 'Point').style_config;
+
+    const loaded = load({ ...styling, legendLabel: 'Big towns' });
+
+    expect(loaded?.legendLabel).toBe('Big towns');
+    expect(load(loaded)?.legendLabel).toBe('Big towns');
+  });
+
   it('preserves render-mode-only style configs for DEM/raster adapters', () => {
     const normalized = normalizeLayerStyleState(
       { render_mode: 'hillshade' },

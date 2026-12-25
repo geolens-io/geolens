@@ -124,8 +124,8 @@ export function cvdSafeRamps<T extends { cvdSafe: boolean }>(ramps: T[] | readon
 
 // Keep production independent of chroma-js while preserving its
 // ColorBrewer output bit-for-bit; the parity test retains chroma as test data.
-// Inferno and Plasma are not ColorBrewer: their stops are the ones the exported
-// elevation tint uses (`_COLOR_RELIEF_RAMPS` in style_json.py).
+// Inferno and Plasma are not ColorBrewer palettes. The exported elevation tint
+// holds its own seven colors per ramp (`_COLOR_RELIEF_RAMPS` in style_json.py).
 const BREWER_STOPS: Record<string, readonly string[]> = {
   YlOrRd: ['#ffffcc', '#ffeda0', '#fed976', '#feb24c', '#fd8d3c', '#fc4e2a', '#e31a1c', '#bd0026', '#800026'],
   YlGnBu: ['#ffffd9', '#edf8b1', '#c7e9b4', '#7fcdbb', '#41b6c4', '#1d91c0', '#225ea8', '#253494', '#081d58'],

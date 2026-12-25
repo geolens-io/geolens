@@ -17,8 +17,10 @@ vi.mock('../ColorRampPicker', () => ({
     onChange,
     reversed,
     onReversedChange,
+    customColors,
   }: {
     rampName: string;
+    customColors?: string[];
     onChange: (name: string) => void;
     reversed?: boolean;
     onReversedChange?: (v: boolean) => void;
@@ -30,16 +32,14 @@ vi.mock('../ColorRampPicker', () => ({
       <button
         data-testid="ramp-reverse-toggle"
         data-reversed={String(reversed ?? false)}
+        data-custom={customColors?.join(' ')}
+        disabled={!onReversedChange}
         onClick={() => onReversedChange?.(!reversed)}
       >
         reverse
       </button>
     </div>
   ),
-}));
-
-vi.mock('../layer-adapters/heatmap-adapter', () => ({
-  buildHeatmapColorExpression: vi.fn(() => ['interpolate', ['linear'], ['heatmap-density'], 0, 'transparent', 1, 'red']),
 }));
 
 import { buildHeatmapColorExpression } from '../layer-adapters/heatmap-adapter';
@@ -87,87 +87,79 @@ describe('HeatmapStyleControls', () => {
     }));
   });
 
-  it('displays current color ramp name', () => {
-    const layerWithRamp = {
+  const withRamp = (builder: Record<string, unknown>, paint: Record<string, unknown> = {}) =>
+    ({
       ...baseLayer,
-      paint: { ...baseLayer.paint, '_heatmap-ramp': 'Blues' },
-    } as unknown as MapLayerResponse;
+      paint: { ...baseLayer.paint, ...paint },
+      style_config: { render_mode: 'heatmap', builder },
+    }) as unknown as MapLayerResponse;
 
-    render(<HeatmapStyleControls layer={layerWithRamp} onPaintChange={vi.fn()} />);
+  const own = ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(0,0,0,0)', 0.5, '#7c3aed', 1, '#f0abfc'];
 
-    expect(screen.getByTestId('color-ramp-picker')).toHaveTextContent('Blues');
+  const show = (layer: MapLayerResponse) => {
+    const onPaintChange = vi.fn();
+    render(<HeatmapStyleControls layer={layer} onPaintChange={onPaintChange} />);
+    return {
+      onPaintChange,
+      picker: screen.getByTestId('color-ramp-picker'),
+      reverse: screen.getByTestId('ramp-reverse-toggle'),
+    };
+  };
+
+  it.each([
+    ['the stored name', withRamp({ heatmapRamp: 'Viridis' }, { 'heatmap-color': buildHeatmapColorExpression('Viridis') }), 'Viridis', 'false'],
+    ['the name in another letter case', withRamp({ heatmapRamp: 'viridis' }), 'Viridis', 'false'],
+    ['the default when nothing is stored', baseLayer, 'YlOrRd', 'false'],
+    ['the ramp of the colors when no name is stored', withRamp({}, { 'heatmap-color': buildHeatmapColorExpression('Blues', true) }), 'Blues', 'true'],
+    ['the ramp of the colors over a stale name', withRamp({ heatmapRamp: 'Viridis' }, { 'heatmap-color': buildHeatmapColorExpression('Greens') }), 'Greens', 'false'],
+    ['Inferno when it still holds the default colors', withRamp({ heatmapRamp: 'Inferno' }, { 'heatmap-color': buildHeatmapColorExpression('YlOrRd') }), 'Inferno', 'false'],
+    ['no ramp for colors of their own', withRamp({}, { 'heatmap-color': own }), 'custom', 'false'],
+    ['no ramp for colors the stored name does not draw', withRamp({ heatmapRamp: 'Viridis' }, { 'heatmap-color': own }), 'custom', 'false'],
+  ])('highlights %s', (_label, layer, name, reversed) => {
+    const { picker, reverse } = show(layer);
+
+    expect(picker).toHaveTextContent(name);
+    expect(reverse).toHaveAttribute('data-reversed', reversed);
   });
 
-  // Pin the write side of the reverse toggle: toggling must persist
-  // _heatmap-reversed AND rebuild heatmap-color with the flag.
-  describe('ramp reversal write side (#828)', () => {
-    beforeEach(() => {
-      vi.mocked(buildHeatmapColorExpression).mockClear();
-    });
+  it('keeps the ramp when Reverse is ticked', async () => {
+    const { onPaintChange, reverse } = show(
+      withRamp({ heatmapRamp: 'Viridis' }, { 'heatmap-color': buildHeatmapColorExpression('Viridis') }),
+    );
 
-    it('toggling reverse on writes _heatmap-reversed=true and rebuilds heatmap-color', async () => {
-      const user = userEvent.setup();
-      const onPaintChange = vi.fn();
-      render(<HeatmapStyleControls layer={baseLayer} onPaintChange={onPaintChange} />);
+    await userEvent.setup().click(reverse);
 
-      await user.click(screen.getByTestId('ramp-reverse-toggle'));
+    expect(onPaintChange).toHaveBeenCalledWith('layer-1', expect.objectContaining({
+      '_heatmap-ramp': 'Viridis',
+      '_heatmap-reversed': true,
+      'heatmap-color': buildHeatmapColorExpression('Viridis', true),
+    }));
+  });
 
-      expect(onPaintChange).toHaveBeenCalledWith('layer-1', expect.objectContaining({
-        '_heatmap-reversed': true,
-        'heatmap-color': expect.any(Array),
-      }));
-      // The rebuilt expression must be flagged reversed for the default ramp.
-      expect(buildHeatmapColorExpression).toHaveBeenLastCalledWith('YlOrRd', true);
-    });
+  it('keeps the direction when the ramp changes', async () => {
+    const { onPaintChange, picker } = show(withRamp({ heatmapRamp: 'Blues', heatmapReversed: true }));
 
-    it('toggling reverse off on a reversed layer writes _heatmap-reversed=false', async () => {
-      const user = userEvent.setup();
-      const onPaintChange = vi.fn();
-      const reversedLayer = {
-        ...baseLayer,
-        paint: { ...baseLayer.paint, '_heatmap-ramp': 'Blues', '_heatmap-reversed': true },
-      } as unknown as MapLayerResponse;
-      render(<HeatmapStyleControls layer={reversedLayer} onPaintChange={onPaintChange} />);
+    await userEvent.setup().click(picker);
 
-      await user.click(screen.getByTestId('ramp-reverse-toggle'));
+    expect(onPaintChange).toHaveBeenCalledWith('layer-1', expect.objectContaining({
+      'heatmap-color': buildHeatmapColorExpression('Viridis', true),
+    }));
+  });
 
-      expect(onPaintChange).toHaveBeenCalledWith('layer-1', expect.objectContaining({
-        '_heatmap-reversed': false,
-      }));
-      expect(buildHeatmapColorExpression).toHaveBeenLastCalledWith('Blues', false);
-    });
+  it('shows custom colors and offers no Reverse that would replace them', () => {
+    const { reverse } = show(withRamp({}, { 'heatmap-color': own }));
 
-    it('defaults the reverse toggle to false when paint has no _heatmap-reversed', () => {
-      render(<HeatmapStyleControls layer={baseLayer} onPaintChange={vi.fn()} />);
-      expect(screen.getByTestId('ramp-reverse-toggle')).toHaveAttribute('data-reversed', 'false');
-    });
+    expect(reverse).toBeDisabled();
+    expect(reverse).toHaveAttribute('data-custom', '#7c3aed #f0abfc');
+  });
 
-    it('reflects _heatmap-reversed=true from paint in the reverse toggle', () => {
-      const reversedLayer = {
-        ...baseLayer,
-        paint: { ...baseLayer.paint, '_heatmap-reversed': true },
-      } as unknown as MapLayerResponse;
-      render(<HeatmapStyleControls layer={reversedLayer} onPaintChange={vi.fn()} />);
-      expect(screen.getByTestId('ramp-reverse-toggle')).toHaveAttribute('data-reversed', 'true');
-    });
+  it('leaves custom colors alone when another control changes', async () => {
+    const { onPaintChange } = show(withRamp({}, { 'heatmap-color': own }));
 
-    it('changing the ramp preserves the reversed flag in the rebuilt expression', async () => {
-      const user = userEvent.setup();
-      const onPaintChange = vi.fn();
-      const reversedLayer = {
-        ...baseLayer,
-        paint: { ...baseLayer.paint, '_heatmap-reversed': true },
-      } as unknown as MapLayerResponse;
-      render(<HeatmapStyleControls layer={reversedLayer} onPaintChange={onPaintChange} />);
+    screen.getAllByRole('slider')[0].focus();
+    await userEvent.setup().keyboard('{ArrowRight}');
 
-      await user.click(screen.getByTestId('color-ramp-picker'));
-
-      expect(onPaintChange).toHaveBeenCalledWith('layer-1', expect.objectContaining({
-        '_heatmap-ramp': 'Viridis',
-        '_heatmap-reversed': true,
-      }));
-      expect(buildHeatmapColorExpression).toHaveBeenLastCalledWith('Viridis', true);
-    });
+    expect(onPaintChange).toHaveBeenLastCalledWith('layer-1', expect.objectContaining({ 'heatmap-color': own }));
   });
 
   // SliderRow omitted aria-valuetext, so AT read the raw
