@@ -283,7 +283,7 @@
     "unknownSridOverride": "EPSG:{{srid}} n'est pas un système de coordonnées connu de cette instance. Saisissez un code EPSG attribué ou laissez le remplacement de SCR vide pour conserver le système de coordonnées de la source.",
     "uploadContentTypeMismatch": "Le contenu du fichier téléversé ne correspond pas à son extension {{extension}} (détecté : {{detected}}). Téléversez-le avec la bonne extension.",
     "uploadCorruptArchiveMember": "L'entrée d'archive « {{entry}} » n'a pas pu être lue. Elle est peut-être corrompue, tronquée ou chiffrée.",
-    "uploadArchiveMixedContent": "GeoLens ne peut pas lire ce ZIP comme un seul jeu de données. Données trouvées : {{formats}}. Téléversez chaque fichier de données séparément, ou créez un ZIP par jeu de données, sans autres fichiers.",
+    "uploadArchiveMixedContent": "GeoLens ne peut pas lire ce ZIP comme un seul jeu de données. Données trouvées : {{formats}}. Téléversez chaque fichier de données séparément, ou créez un ZIP par jeu de données, sans autres fichiers. Si un fichier échoue aussi seul, il est peut-être endommagé.",
     "uploadArchiveHoldsRasters": "Ce ZIP contient des fichiers GeoTIFF. GeoLens les importe sans ZIP : décompressez-le et téléversez directement les fichiers .tif.",
     "uploadArchiveHoldsTileset": "Ce ZIP contient un tileset 3D Tiles. Téléversez-le à nouveau comme tileset 3D Tiles et non comme fichiers géospatiaux.",
     "uploadArchiveNoData": "Ce ZIP ne contient aucun fichier de données que GeoLens peut importer. Ajoutez un Shapefile, un GeoPackage, un GeoJSON ou un autre fichier pris en charge, puis téléversez-le à nouveau.",

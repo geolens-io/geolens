@@ -73,12 +73,14 @@ async def _add_review_facts(
     info["coordinates_outside_lonlat"] = _outside_lonlat(path, info)
     layers = info.get("all_layers")
     # A named layer read without the list of its neighbours says nothing about
-    # how many there are.
-    layer_count = len(layers) if layers else (None if layer_name else 1)
+    # them.
+    names = (
+        [layer["name"] for layer in layers]
+        if layers
+        else (None if layer_name else [info.get("layer_name") or ""])
+    )
     info["left_out_formats"] = await run_in_thread_draining(
-        lambda: left_out_formats(
-            path, driver=info.get("driver"), layer_count=layer_count
-        )
+        lambda: left_out_formats(path, driver=info.get("driver"), layers=names)
     )
 
 

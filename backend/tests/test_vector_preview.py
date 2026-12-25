@@ -153,14 +153,16 @@ async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
 @pytest.mark.parametrize(
     ("names", "driver", "layers", "layer_name", "left_out"),
     [
-        ((*_SHP, "a.geojson", "b.tif"), "ESRI Shapefile", 1, None, ["GeoJSON", "GeoTIFF"]),
-        ((*_SHP, "sub/other.shp"), "ESRI Shapefile", 1, None, ["Shapefile"]),
-        ((*_SHP, "other.shp"), "ESRI Shapefile", 2, None, []),
-        ((*_SHP, "other.shp"), "ESRI Shapefile", 1, "other", []),
-        ((*_SHP, "readme.txt"), "ESRI Shapefile", 1, None, []),
-        (("a.gdb/a.gdbtable", "b.csv"), "OpenFileGDB", 1, None, ["CSV"]),
-        (("a.csv", "b.csv"), "CSV", 2, None, []),
-        ((*_SHP, "a.geojson"), None, 1, None, []),
+        ((*_SHP, "a.geojson", "b.tif"), "ESRI Shapefile", ["secret-zones"], None, ["GeoJSON", "GeoTIFF"]),
+        ((*_SHP, "sub/other.shp"), "ESRI Shapefile", ["secret-zones"], None, ["Shapefile"]),
+        ((*_SHP, "lookup.dbf", "sub/other.shp"), "ESRI Shapefile", ["secret-zones", "lookup"], None, ["Shapefile"]),
+        ((*_SHP, "other.shp"), "ESRI Shapefile", ["secret-zones", "other"], None, []),
+        (("caf\u00e9.shp",), "ESRI Shapefile", ["caf\u251c\u00ae"], None, []),
+        ((*_SHP, "other.shp"), "ESRI Shapefile", ["other"], "other", []),
+        ((*_SHP, "readme.txt"), "ESRI Shapefile", ["secret-zones"], None, []),
+        (("a.gdb/a.gdbtable", "b.csv"), "OpenFileGDB", ["zones"], None, ["CSV"]),
+        (("a.csv", "b.csv"), "CSV", ["a", "b"], None, []),
+        ((*_SHP, "a.geojson"), None, ["a"], None, []),
     ],
 )  # fmt: skip
 async def test_a_partly_read_zip_reports_the_formats_left_out(
@@ -169,7 +171,8 @@ async def test_a_partly_read_zip_reports_the_formats_left_out(
     """A ZIP that GDAL reads in part lists the data formats the import leaves out."""
     info = {
         "driver": driver,
-        "all_layers": [{"name": str(i)} for i in range(layers)] if layers > 1 else None,
+        "layer_name": layers[0],
+        "all_layers": [{"name": n} for n in layers] if len(layers) > 1 else None,
     }
     result = await preview_vector_file(
         mock.AsyncMock(return_value=info),
