@@ -1559,7 +1559,7 @@
       "columns": "Columnas"
     },
     "emptyResult": {
-      "missingColumn": "El filtro usa una columna que ya no está disponible, así que no coincide con nada. Cambie la condición o borre el filtro.",
+      "missingColumn": "El filtro usa una columna que ya no está disponible. Cambie la condición o borre el filtro.",
       "title": "0 entidades a la vista: revisa tu filtro",
       "help": "El filtro actual no coincide con nada en el área visible del mapa. Puede haber coincidencias fuera de pantalla: desplázate o aleja el zoom, ajusta una condición o borra el filtro.",
       "clear": "Limpiar filtro"

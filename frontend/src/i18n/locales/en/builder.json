@@ -1570,7 +1570,7 @@
       "columns": "Columns"
     },
     "emptyResult": {
-      "missingColumn": "The filter uses a column that is no longer available, so it matches nothing. Change the condition or clear the filter.",
+      "missingColumn": "The filter uses a column that is no longer available. Change the condition or clear the filter.",
       "title": "0 features in view — check your filter",
       "help": "The current filter matches nothing in the visible map area. Matches may exist off-screen — pan or zoom out, adjust a condition, or clear the filter.",
       "clear": "Clear filter"

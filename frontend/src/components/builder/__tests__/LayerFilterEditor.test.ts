@@ -752,10 +752,10 @@ describe('separator-only in_list and boolean != (B-054/F-05, F-06)', () => {
 });
 
 describe('a condition on a column the dataset no longer has', () => {
-  const renderFilter = (field: string) =>
+  const renderFilter = (field: unknown, columnInfo = columns) =>
     render(
       createElement(LayerFilterEditor, {
-        columnInfo: columns,
+        columnInfo,
         filter: ['==', ['get', field], 5] as FilterSpecification,
         onFilterChange: vi.fn(),
         featureCount: 0,
@@ -768,8 +768,12 @@ describe('a condition on a column the dataset no longer has', () => {
     expect(screen.queryByText(/off-screen/)).not.toBeInTheDocument();
   });
 
-  it('says nothing about gid, which every tile carries', () => {
-    renderFilter('gid');
+  it.each([
+    ['gid, which every tile carries', 'gid', columns],
+    ['a dataset whose columns are unknown', 'score', []],
+    ['a computed name', ['concat', 'a', 'b'], columns],
+  ])('says nothing about %s', (_case, field, columnInfo) => {
+    renderFilter(field, columnInfo);
     expect(screen.queryByText(/no longer available/)).not.toBeInTheDocument();
     expect(screen.getByText(/off-screen/)).toBeInTheDocument();
   });

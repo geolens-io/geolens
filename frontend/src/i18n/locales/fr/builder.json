@@ -1559,7 +1559,7 @@
       "columns": "Colonnes"
     },
     "emptyResult": {
-      "missingColumn": "Le filtre utilise une colonne qui n'est plus disponible et ne correspond donc à rien. Modifiez la condition ou effacez le filtre.",
+      "missingColumn": "Le filtre utilise une colonne qui n'est plus disponible. Modifiez la condition ou effacez le filtre.",
       "title": "0 entités visibles — vérifiez votre filtre",
       "help": "Le filtre actuel ne correspond à rien dans la zone visible de la carte. Des correspondances peuvent exister hors écran — déplacez la carte ou dézoomez, ajustez une condition ou effacez le filtre.",
       "clear": "Effacer le filtre"

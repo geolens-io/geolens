@@ -8,9 +8,14 @@ interface MissingColumnNoticeProps {
   help: string;
 }
 
-// Every tile carries gid, though the column list leaves it out.
-export function isMissingColumn(column: string | null | undefined, columns: { name: string }[]) {
-  return Boolean(column) && column !== 'gid' && !columns.some((c) => c.name === column);
+/**
+ * Whether the dataset lacks this column. An empty list means its columns aren't
+ * known, every tile carries gid though the list leaves it out, and a computed
+ * name in a hand-written filter arrives as an array.
+ */
+export function isMissingColumn(column: unknown, columns: { name: string }[]) {
+  if (typeof column !== 'string' || !column || column === 'gid' || columns.length === 0) return false;
+  return !columns.some((c) => c.name === column);
 }
 
 /** Says that a setting reads a column the dataset no longer has. */

@@ -1559,7 +1559,7 @@
       "columns": "Spalten"
     },
     "emptyResult": {
-      "missingColumn": "Der Filter verwendet eine Spalte, die nicht mehr verfügbar ist, und findet daher nichts. Ändern Sie die Bedingung oder löschen Sie den Filter.",
+      "missingColumn": "Der Filter verwendet eine Spalte, die nicht mehr verfügbar ist. Ändern Sie die Bedingung oder löschen Sie den Filter.",
       "title": "0 Features im Sichtbereich – Filter prüfen",
       "help": "Der aktuelle Filter trifft im sichtbaren Kartenbereich auf nichts zu. Treffer können außerhalb des Bildschirms liegen – verschieben oder herauszoomen, eine Bedingung anpassen oder den Filter löschen.",
       "clear": "Filter löschen"
