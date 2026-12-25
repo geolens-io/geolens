@@ -422,6 +422,12 @@ export type AdminJobResponse = {
         [key: string]: unknown;
     } | null;
     /**
+     * Archive Upload Path
+     *
+     * Where the job records its staged original, for a published job whose archive is held for review: a file path or a storage key. Null for every other job.
+     */
+    archive_upload_path?: string | null;
+    /**
      * Created By
      *
      * ID of the user who initiated the job.
@@ -12118,7 +12124,7 @@ export type ProviderHealth = {
     /**
      * Status
      *
-     * Provider health status: 'ok' or 'error'.
+     * Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately.
      */
     status: string;
     /**
@@ -13786,7 +13792,7 @@ export type SettingItem = {
     /**
      * Default Value
      *
-     * Runtime default the setting resets to. Reported only for embedding_dims, so the UI can tell whether a reset changes the live width.
+     * Runtime default the setting resets to. Reported for overridden settings and for embedding_dims.
      */
     default_value?: unknown;
 };

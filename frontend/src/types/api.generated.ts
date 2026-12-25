@@ -7241,6 +7241,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Archive Upload Path
+             * @description Where the job records its staged original, for a published job whose archive is held for review: a file path or a storage key. Null for every other job.
+             */
+            archive_upload_path?: string | null;
+            /**
              * Created By
              * @description ID of the user who initiated the job.
              */
@@ -16173,7 +16178,7 @@ export interface components {
         ProviderHealth: {
             /**
              * Status
-             * @description Provider health status: 'ok' or 'error'.
+             * @description Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately.
              */
             status: string;
             /**
@@ -17413,7 +17418,7 @@ export interface components {
             label: string;
             /**
              * Default Value
-             * @description Runtime default the setting resets to. Reported only for embedding_dims, so the UI can tell whether a reset changes the live width.
+             * @description Runtime default the setting resets to. Reported for overridden settings and for embedding_dims.
              */
             default_value?: unknown;
         };

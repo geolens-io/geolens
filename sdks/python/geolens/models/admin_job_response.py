@@ -66,6 +66,8 @@ class AdminJobResponse:
             query values redacted. Null for every other job.
         restart_source (AdminJobResponseRestartSourceType0 | None | Unset): Import tab a failed job whose retry is
             refused can be started again from: 'url' for a file URL import, 'service' for a service import. Null otherwise.
+        archive_upload_path (None | str | Unset): Where the job records its staged original, for a published job whose
+            archive is held for review: a file path or a storage key. Null for every other job.
     """
 
     id: UUID
@@ -85,6 +87,7 @@ class AdminJobResponse:
     review_state: AdminJobResponseReviewStateType0 | None | Unset = UNSET
     source_url: None | str | Unset = UNSET
     restart_source: AdminJobResponseRestartSourceType0 | None | Unset = UNSET
+    archive_upload_path: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -170,6 +173,12 @@ class AdminJobResponse:
         else:
             restart_source = self.restart_source
 
+        archive_upload_path: None | str | Unset
+        if isinstance(self.archive_upload_path, Unset):
+            archive_upload_path = UNSET
+        else:
+            archive_upload_path = self.archive_upload_path
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -197,6 +206,8 @@ class AdminJobResponse:
             field_dict["source_url"] = source_url
         if restart_source is not UNSET:
             field_dict["restart_source"] = restart_source
+        if archive_upload_path is not UNSET:
+            field_dict["archive_upload_path"] = archive_upload_path
 
         return field_dict
 
@@ -378,6 +389,17 @@ class AdminJobResponse:
 
         restart_source = _parse_restart_source(d.pop("restart_source", UNSET))
 
+        def _parse_archive_upload_path(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        archive_upload_path = _parse_archive_upload_path(
+            d.pop("archive_upload_path", UNSET)
+        )
+
         admin_job_response = cls(
             id=id,
             status=status,
@@ -396,6 +418,7 @@ class AdminJobResponse:
             review_state=review_state,
             source_url=source_url,
             restart_source=restart_source,
+            archive_upload_path=archive_upload_path,
         )
 
         admin_job_response.additional_properties = d

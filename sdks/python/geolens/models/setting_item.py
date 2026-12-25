@@ -22,8 +22,8 @@ class SettingItem:
         source (str): Where the value came from: 'default' (built-in default), 'overridden' (admin set via UI), or
             'env_only' (configured via environment variable, read-only).
         label (str): Human-readable label for display in the admin UI.
-        default_value (Any | Unset): Runtime default the setting resets to. Reported only for embedding_dims, so the UI
-            can tell whether a reset changes the live width.
+        default_value (Any | Unset): Runtime default the setting resets to. Reported for overridden settings and for
+            embedding_dims.
     """
 
     key: str

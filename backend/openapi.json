@@ -664,6 +664,18 @@
             "description": "Metadata captured with the job: the fields supplied at upload and commit (title, summary, tags, visibility, file_type, vrt_type, etc.) and outcomes such as warnings. Heterogeneous shape across ingest paths. Worker bookkeeping, such as staging keys and unpublished artifacts, is left out; null when nothing else is recorded.",
             "title": "User Metadata"
           },
+          "archive_upload_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the job records its staged original, for a published job whose archive is held for review: a file path or a storage key. Null for every other job.",
+            "title": "Archive Upload Path"
+          },
           "created_by": {
             "anyOf": [
               {
@@ -21130,7 +21142,7 @@
       "ProviderHealth": {
         "properties": {
           "status": {
-            "description": "Provider health status: 'ok' or 'error'.",
+            "description": "Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately.",
             "title": "Status",
             "type": "string"
           },
@@ -23986,7 +23998,7 @@
             "type": "string"
           },
           "default_value": {
-            "description": "Runtime default the setting resets to. Reported only for embedding_dims, so the UI can tell whether a reset changes the live width.",
+            "description": "Runtime default the setting resets to. Reported for overridden settings and for embedding_dims.",
             "title": "Default Value"
           }
         },
