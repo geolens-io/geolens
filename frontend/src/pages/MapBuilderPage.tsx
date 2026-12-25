@@ -1613,6 +1613,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
         id: b.id,
         name: b.label,
         provider: '',
+        switchedOff: !b.enabled,
         thumbnailUrl: basemapThumbnail(b.id),
       }));
     sceneContent = (

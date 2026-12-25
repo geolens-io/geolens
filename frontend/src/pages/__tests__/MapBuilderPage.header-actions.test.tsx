@@ -42,7 +42,8 @@ let mockIsRail = false;
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: { name?: string }) =>
+      key === 'basemapGroup.rowName' ? `${key} ${options?.name}` : key,
   }),
 }));
 
@@ -202,7 +203,7 @@ vi.mock('@/hooks/use-document-title', () => ({
   useDocumentTitle: vi.fn(),
 }));
 
-const mockBasemaps = vi.hoisted(() => ({ data: [] as BasemapEntry[] }));
+const mockBasemaps = vi.hoisted(() => ({ data: [] as BasemapEntry[], current: 'openfreemap-positron' }));
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: null }),
   useBasemaps: () => mockBasemaps,
@@ -248,7 +249,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     setLocalName: vi.fn(),
     localDescription: 'Map description',
     setLocalDescription: vi.fn(),
-    localBasemap: 'openfreemap-positron',
+    localBasemap: mockBasemaps.current,
     showBasemapLabels: true,
     basemapConfig: null,
     localTerrainConfig: null,
@@ -1625,6 +1626,7 @@ describe('MapBuilderPage Add data from a folder menu', () => {
 describe('MapBuilderPage basemap choices', () => {
   afterEach(() => {
     mockBasemaps.data = [];
+    mockBasemaps.current = 'openfreemap-positron';
     mockExpandedLayerId = null;
   });
 
@@ -1640,5 +1642,27 @@ describe('MapBuilderPage basemap choices', () => {
 
     expect(await screen.findByRole('radio', { name: /City aerial/ })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /Dark streets/ })).not.toBeInTheDocument();
+  });
+
+  it('names a custom basemap in the layer list by its label', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockBasemaps.current = 'custom-1';
+    mockBasemaps.data = [{ id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false }];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByText('basemapGroup.rowName City aerial')).toBeInTheDocument();
+  });
+
+  it("marks the map's own basemap when an administrator switched it off", async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /Pale streets.*basemapGroup\.switchedOff/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /City aerial/ })).not.toHaveTextContent('basemapGroup.switchedOff');
   });
 });

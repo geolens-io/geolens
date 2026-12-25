@@ -996,7 +996,9 @@
       "notPoint": "Only point datasets can be clustered.",
       "notVector": "Only vector datasets can be clustered.",
       "unsupportedRecordType": "Dataset type does not support clustering."
-    }
+    },
+    "basemapSwitchedOffTitle": "Basemap switched off",
+    "basemapSwitchedOffDescription": "An administrator switched off this map's basemap. Your data layers are still editable. Choose another basemap to get a background."
   },
   "layerMutations": {
     "layerFallback": "Layer",
@@ -1450,7 +1452,8 @@
     "sublayersSectionLabel": "SUBLAYERS",
     "swapBasemap": "Swap basemap",
     "toggleExpand": "Toggle basemap group",
-    "presetSectionAria": "Basemap preset"
+    "presetSectionAria": "Basemap preset",
+    "switchedOff": "Switched off by an administrator"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "Back to basemap group",

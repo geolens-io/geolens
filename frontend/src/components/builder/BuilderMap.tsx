@@ -8,6 +8,7 @@ import { Map as MapGL, NavigationControl, ScaleControl } from '@vis.gl/react-map
 import { LoadingState } from '@/components/layout/LoadingState';
 import { useBasemaps, useEnabledPlugins, useMapDefaults, useTileConfig } from '@/hooks/use-settings';
 import {
+  basemapChoices,
   findBasemapById,
   makeStyleImageMissingResolver,
   BLANK_BASEMAP_ID,
@@ -267,6 +268,8 @@ export const BuilderMap = memo(function BuilderMap({
   );
   const entry = findBasemapById(basemaps ?? [], basemapStyle);
   const unavailable = basemapStyle !== BLANK_BASEMAP_ID && (basemapsFailed || (basemaps && !entry));
+  // Only the map's own basemap is ever offered while it's disabled.
+  const switchedOff = basemapChoices(basemaps ?? [], basemapStyle).some((b) => !b.enabled);
   const { mapStyle, failed, retry } = useRemoteBasemapStyle({
     entry,
     beforeSwap: () => {
@@ -1380,14 +1383,12 @@ export const BuilderMap = memo(function BuilderMap({
           className="absolute end-3 top-3 z-20 max-w-sm rounded-md border bg-background/95 p-3 text-sm shadow-md backdrop-blur"
         >
           <p className="font-medium text-foreground">
-            {t('builderMap.basemapIssueTitle', { defaultValue: 'Basemap connection issue' })}
+            {t(switchedOff ? 'builderMap.basemapSwitchedOffTitle' : 'builderMap.basemapIssueTitle')}
           </p>
           <p className="mt-1 text-muted-foreground">
-            {t('builderMap.basemapIssueDescription', {
-              defaultValue: 'Your data layers are still editable. Check the basemap service or choose another basemap if the background stays blank.',
-            })}
+            {t(switchedOff ? 'builderMap.basemapSwitchedOffDescription' : 'builderMap.basemapIssueDescription')}
           </p>
-          {(failed || unavailable) && (
+          {(failed || (unavailable && !switchedOff)) && (
             <Button type="button" variant="outline" size="sm" className="mt-2" onClick={failed ? retry : () => void reloadBasemaps()}>
               {t('common:actions.retry')}
             </Button>
