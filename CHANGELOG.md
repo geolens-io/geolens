@@ -910,6 +910,8 @@ restart and what to do when an upgrade fails partway.
   dataset's `paused_retention`. The dataset page shows owners and admins a
   notice for as long as the rule is paused, whatever paused it. Renaming the
   rule's column while it is paused updates the name in `paused_retention`.
+- Leave now leaves after browser Back in the map builder and the admin
+  settings. The question about unsaved changes came back each time.
 
 ### Security
 
