@@ -69,6 +69,7 @@ from app.processing.ingest.arcgis_errors import (
     fetch_arcgis_error_detail,
 )
 from app.processing.ingest.gdal_drivers import (
+    GEODATABASE_DRIVER,
     attachments_omitted_unread,
     local_input_driver_args,
     offered_layers,
@@ -493,6 +494,8 @@ class OgrinfoResult(TypedDict, total=False):
     sample_rows: list[dict]
     all_layers: list[dict] | None
     attachments_omitted: bool | None
+    # The file holds a layer that all_layers doesn't offer.
+    layers_omitted: bool
     driver: str | None
     crs_id: str | None
     crs_unresolved: bool
@@ -796,7 +799,7 @@ def _extract_common_layer_metadata(
     Returns ``(target_layer, metadata_dict)`` where metadata_dict carries
     the fields common to both ``run_ogrinfo`` and ``run_ogrinfo_preview``:
     srid, geometry_type, layer_name, feature_count, columns, all_layers,
-    attachments_omitted, driver, and crs_id (the ``authority:code`` GDAL
+    layers_omitted, attachments_omitted, driver, and crs_id (the ``authority:code`` GDAL
     gives the layer's CRS, None when it gives none).
 
     ``columns`` is a list of ``{"name": str, "type": str}`` mirroring the
@@ -865,7 +868,9 @@ def _extract_common_layer_metadata(
         "feature_count": target_layer.get("featureCount"),
         "columns": columns,
         "all_layers": all_layers,
-        "attachments_omitted": len(layers) < len(all_found),
+        "layers_omitted": len(layers) < len(all_found),
+        "attachments_omitted": len(layers) < len(all_found)
+        and data.get("driverShortName") == GEODATABASE_DRIVER,
         "driver": data.get("driverShortName"),
         "crs_id": (
             f"{crs_ident['authority']}:{crs_ident['code']}"

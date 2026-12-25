@@ -200,8 +200,9 @@ restart and what to do when an upgrade fails partway.
   `layer_required` and the layer names, and the job can still be committed.
   A job that reaches the worker without a choice, such as a publish manifest
   source or a re-upload that names no layer, fails with the same code and
-  changes nothing. Attribute tables count as layers. The web app already sends
-  the layer you pick. To import every layer, use
+  changes nothing. Attribute tables count as layers; the `layer_styles` table
+  that QGIS saves in a GeoPackage no longer does, and isn't offered for import.
+  The web app already sends the layer you pick. To import every layer, use
   `POST /api/ingest/commit-fan-out/{job_id}`.
   See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
 - The CLI refuses an instance URL that contains a username or password, names

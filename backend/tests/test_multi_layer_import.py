@@ -220,6 +220,91 @@ async def test_the_text_report_lists_the_layers_too(
     assert names == ([] if single else ["places", "stops"])
 
 
+def _add_table(target: Path, name: str, header: str) -> None:
+    source = target.with_name(f"{name}-{uuid.uuid4().hex[:6]}.csv")
+    source.write_text(f"{header}\n{','.join('x' for _ in header.split(','))}\n")
+    subprocess.run(
+        ["ogr2ogr", "-update", target, source, "-nln", name],
+        check=True,
+        capture_output=True,
+    )
+
+
+_QGIS_STYLES = "f_table_name,styleName,styleQML,styleSLD"
+
+
+async def test_the_qgis_style_table_is_no_second_layer(
+    harness: _Harness,  # noqa: F811
+):
+    """One real layer imports and is replaced without a name, and is what gets loaded."""
+    path = _gpkg(harness.tmp_path, single=True)
+    _add_table(path, "layer_styles", _QGIS_STYLES)
+    job_id = await _pending_job(harness, path)
+    preview = await harness.client.post(
+        f"/ingest/preview/{job_id}", headers=harness.headers
+    )
+    assert preview.json()["layers"] is None
+    assert preview.json()["attachments_omitted"] is False
+    with patch("app.processing.ingest.router.queue_ingest_job", new_callable=AsyncMock):
+        accepted = await harness.client.post(
+            f"/ingest/commit/{job_id}", json={"title": "One"}, headers=harness.headers
+        )
+    assert accepted.status_code == 202, accepted.text
+
+    replacement = path.with_name("again.gpkg")
+    shutil.copy(path, replacement)
+    dataset = await harness.first_import(path)
+    assert dataset.feature_count == 3
+    await harness.replace(dataset, replacement)
+    assert (await harness.reload(dataset.id)).feature_count == 3
+
+
+async def test_the_refusal_does_not_list_the_qgis_style_table(
+    harness: _Harness,  # noqa: F811
+):
+    path = _gpkg(harness.tmp_path)
+    _add_table(path, "layer_styles", _QGIS_STYLES)
+    job_id = await _pending_job(harness, path)
+    await harness.client.post(f"/ingest/preview/{job_id}", headers=harness.headers)
+
+    refused = await harness.client.post(
+        f"/ingest/commit/{job_id}", json={"title": "Two"}, headers=harness.headers
+    )
+
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["available_layers"] == ["places", "stops"]
+    assert "layer_styles" not in refused.text
+
+
+@pytest.mark.parametrize(
+    ("name", "header"),
+    [("layer_styles", "layer,color"), ("Layer_styles2", _QGIS_STYLES)],
+    ids=["own-columns", "own-name"],
+)
+async def test_a_table_of_the_users_own_stays_offered(tmp_path, name, header):
+    path = _gpkg(tmp_path, single=True)
+    _add_table(path, name, header)
+
+    info = await ogr.run_ogrinfo(str(path))
+
+    assert [layer["name"] for layer in info["all_layers"]] == ["places", name]
+
+
+async def test_a_file_with_only_the_style_table_stays_offered(tmp_path):
+    source = tmp_path / "s.csv"
+    source.write_text(f"{_QGIS_STYLES}\na,b,c,d\n")
+    path = tmp_path / "styles.gpkg"
+    subprocess.run(
+        ["ogr2ogr", "-f", "GPKG", path, source, "-nln", "layer_styles"],
+        check=True,
+        capture_output=True,
+    )
+
+    info = await ogr.run_ogrinfo(str(path))
+
+    assert (info["layer_name"], info["layers_omitted"]) == ("layer_styles", False)
+
+
 @pytest.mark.parametrize("single", [False, True], ids=["two layers", "one layer"])
 async def test_a_manifest_source_without_a_layer(
     harness: _Harness,  # noqa: F811

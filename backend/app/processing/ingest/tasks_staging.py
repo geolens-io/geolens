@@ -362,11 +362,10 @@ def require_layer_choice(info: dict, layer_name: str | None) -> None:
 def layer_to_load(info: dict, layer_name: str | None) -> str | None:
     """The layer to load from a source ``run_ogrinfo`` described.
 
-    A geodatabase whose attachment tables were left out of the preview names
-    the layer that remains, since ogr2ogr reads every layer unless one is
-    named. Several layers with none chosen raise ``LayerRequiredError``."""
+    A file with a table left out of the preview names the layer that remains,
+    since ogr2ogr reads every layer unless one is named. Several layers with none chosen raise ``LayerRequiredError``."""
     require_layer_choice(info, layer_name)
-    if not layer_name and info.get("attachments_omitted"):
+    if not layer_name and info.get("layers_omitted"):
         return info["layer_name"]
     return layer_name
 

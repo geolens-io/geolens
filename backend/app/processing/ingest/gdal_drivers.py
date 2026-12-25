@@ -113,21 +113,36 @@ GEODATABASE_DRIVER = "OpenFileGDB"
 # A file geodatabase keeps a feature class's attachments in `<name>__ATTACH`
 # and the link back to it in `<name>__ATTACHREL`; neither is a dataset.
 _GDB_ATTACHMENT_SUFFIXES = ("__ATTACH", "__ATTACHREL")
+_SQLITE_DRIVERS = ("GPKG", "SQLite")
 
 
 def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
-    """The layers to offer: a geodatabase's without its attachment tables.
+    """The layers to offer: no geodatabase attachment tables, no QGIS style table.
 
-    The suffixes mean attachment only in a geodatabase. One that holds nothing
-    else keeps them so it still previews.
+    The suffixes mean attachment only in a geodatabase. A file that holds
+    nothing else keeps them all so it still previews.
     """
-    if driver != GEODATABASE_DRIVER:
+    if driver == GEODATABASE_DRIVER:
+        kept = [
+            lyr
+            for lyr in layers
+            if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
+        ]
+    elif driver in _SQLITE_DRIVERS:
+        kept = [lyr for lyr in layers if not _is_qgis_style_table(lyr)]
+    else:
         return layers
-    return [
-        lyr
-        for lyr in layers
-        if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
-    ] or layers
+    return kept or layers
+
+
+def _is_qgis_style_table(layer: dict) -> bool:
+    """Whether a layer is the table QGIS saves styles in, not a user's own of that name."""
+    fields = {field.get("name") for field in layer.get("fields", [])}
+    return (
+        layer.get("name") == "layer_styles"
+        and not layer.get("geometryFields")
+        and {"styleQML", "styleSLD"} <= fields
+    )
 
 
 def attachments_omitted_unread(driver: str | None, file_path: str) -> bool | None:

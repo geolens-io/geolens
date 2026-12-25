@@ -1356,8 +1356,8 @@ committed a multi-layer GeoPackage, workbook or zip without naming a layer got
 only the last one. From 1.38 that import is refused. Pass `layer_name` to
 `POST /api/ingest/commit/{job_id}`, `--layer` to `geolens publish`, or `layer`
 on a publish manifest source. Attribute tables count as layers, including the
-`layer_styles` and `qgis_projects` tables that QGIS can save in a GeoPackage. A
-script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
+`qgis_projects` table that QGIS can save in a GeoPackage. Its `layer_styles`
+table doesn't, so one layer saved with its style needs no name. A script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
 Import jobs queued before the upgrade follow the new rule.
 
 Check datasets imported this way before the upgrade: one can hold another

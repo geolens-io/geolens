@@ -158,9 +158,7 @@ async def test_dataset_response_carries_source_names(
 def test_the_layer_left_after_omitting_attachment_tables_is_named_for_the_loader():
     from app.processing.ingest.tasks_staging import layer_to_load
 
-    omitted = {"attachments_omitted": True, "layer_name": "sites"}
+    omitted = {"layers_omitted": True, "layer_name": "sites"}
     assert layer_to_load(omitted, None) == "sites"
     assert layer_to_load(omitted, "chosen") == "chosen"
-    assert (
-        layer_to_load({"attachments_omitted": False, "layer_name": "x"}, None) is None
-    )
+    assert layer_to_load({"layers_omitted": False, "layer_name": "x"}, None) is None
