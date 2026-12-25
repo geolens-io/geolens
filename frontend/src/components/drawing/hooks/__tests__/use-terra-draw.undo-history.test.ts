@@ -130,6 +130,25 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
     expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
   });
 
+  it('starts a new step for a change after an undo in mid-drag', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    act(() => td.edit(1));
+    td.getSnapshot.mockReturnValue(pointAt(2));
+    act(() => td.emit('change'));
+    act(() => result.current.undo());
+    // Undo ignores the events of its own restore until the next microtask.
+    return Promise.resolve().then(() => {
+      td.getSnapshot.mockReturnValue(pointAt(3));
+      act(() => td.emit('change'));
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    });
+  });
+
   it('can undo while a drag is still under way', () => {
     const map = fakeMap();
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
