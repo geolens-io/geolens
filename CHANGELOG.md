@@ -932,7 +932,8 @@ restart and what to do when an upgrade fails partway.
   back on its GeoLens map after a layer was removed there. The map's picture
   could then show that layer's data to people who can't open its dataset. Reruns
   no longer do this. After upgrading the CLI, open and save each migrated map
-  that had a layer removed between runs, so it gets a new picture.
+  that had a layer removed between runs, so it gets a new picture. Then check
+  the picture on the map's card, and save again if it still shows the old one.
 - Rotating an embed token, or regenerating a share link that has one, no longer
   gives the new embed token the access of the person who rotated it. Unless its
   creator rotates it, the new token keeps the old one's creator and covers no
