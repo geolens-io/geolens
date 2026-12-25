@@ -10,7 +10,7 @@
     "database": "Base de datos"
   },
   "vrt": {
-    "pageTitle": "Crear Ráster Virtual",
+    "pageTitle": "Crear ráster virtual",
     "dialogDescription": "Combine múltiples conjuntos de datos ráster en una sola capa virtual.",
     "modeMosaic": "Mosaico Espacial",
     "modeBandStack": "Apilado de Bandas",
@@ -33,7 +33,7 @@
     "titlePlaceholder": "Ingrese título del conjunto VRT",
     "summaryLabel": "Resumen",
     "summaryPlaceholder": "Descripción opcional",
-    "submit": "Crear Ráster Virtual",
+    "submit": "Crear ráster virtual",
     "submitting": "Creando...",
     "submitFailed": "Error al crear VRT",
     "crsMismatch": "Discrepancia de CRS: {{src}} vs {{first}}",

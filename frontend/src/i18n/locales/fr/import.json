@@ -10,7 +10,7 @@
     "database": "Base de données"
   },
   "vrt": {
-    "pageTitle": "Créer un Raster Virtuel",
+    "pageTitle": "Créer un raster virtuel",
     "dialogDescription": "Combinez plusieurs jeux de données raster en une seule couche virtuelle.",
     "modeMosaic": "Mosaïque Spatiale",
     "modeBandStack": "Empilement de Bandes",
@@ -33,7 +33,7 @@
     "titlePlaceholder": "Entrez le titre du jeu VRT",
     "summaryLabel": "Résumé",
     "summaryPlaceholder": "Description facultative",
-    "submit": "Créer un Raster Virtuel",
+    "submit": "Créer un raster virtuel",
     "submitting": "Création en cours...",
     "submitFailed": "Échec de la création du VRT",
     "crsMismatch": "Incohérence CRS : {{src}} vs {{first}}",

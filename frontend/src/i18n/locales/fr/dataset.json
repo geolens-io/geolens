@@ -232,6 +232,7 @@
     "showing_many": "Affichage {{start}}-{{end}} sur ~{{total}} de lignes",
     "showing_other": "Affichage {{start}}-{{end}} sur ~{{total}} lignes",
     "previous": "Précédent",
+    "next": "Suivant",
     "editSaved": "Cellule mise à jour",
     "editFailed": "Échec de la mise à jour de la cellule",
     "editInvalidValue": "Valeur {{type}} non valide",

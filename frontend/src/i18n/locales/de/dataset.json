@@ -232,6 +232,7 @@
     "showing_many": "{{start}}-{{end}} von ~{{total}} Zeilen",
     "showing_other": "{{start}}-{{end}} von ~{{total}} Zeilen",
     "previous": "Zurück",
+    "next": "Weiter",
     "editSaved": "Zelle aktualisiert",
     "editFailed": "Zelle konnte nicht aktualisiert werden",
     "editInvalidValue": "Kein gültiger {{type}}-Wert",

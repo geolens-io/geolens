@@ -10,7 +10,7 @@
     "database": "Datenbank"
   },
   "vrt": {
-    "pageTitle": "Virtuellen Raster erstellen",
+    "pageTitle": "Virtuelles Raster erstellen",
     "dialogDescription": "Mehrere Rasterdatensätze zu einer einzigen virtuellen Ebene kombinieren.",
     "modeMosaic": "Räumliches Mosaik",
     "modeBandStack": "Bandstapel",
@@ -33,7 +33,7 @@
     "titlePlaceholder": "VRT-Datensatztitel eingeben",
     "summaryLabel": "Zusammenfassung",
     "summaryPlaceholder": "Optionale Beschreibung",
-    "submit": "Virtuellen Raster erstellen",
+    "submit": "Virtuelles Raster erstellen",
     "submitting": "Wird erstellt...",
     "submitFailed": "VRT konnte nicht erstellt werden",
     "crsMismatch": "CRS-Abweichung: {{src}} vs. {{first}}",

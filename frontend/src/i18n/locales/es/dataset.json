@@ -232,6 +232,7 @@
     "showing_many": "Mostrando {{start}}-{{end}} de ~{{total}} de filas",
     "showing_other": "Mostrando {{start}}-{{end}} de ~{{total}} filas",
     "previous": "Anterior",
+    "next": "Siguiente",
     "editSaved": "Celda actualizada",
     "editFailed": "Error al actualizar celda",
     "editInvalidValue": "No es un valor {{type}} válido",
