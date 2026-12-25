@@ -504,19 +504,23 @@ function routesToApi(pathname: string): boolean {
   return kept[0]?.toLowerCase() === 'api' && kept.length > 1;
 }
 
-/** Whether media at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
-function useMediaNeedsClick(srcUrl: string): boolean {
-  const { data, isError } = useFeatureFlags();
-  const signedIn = useAuthStore((s) => Boolean(s.token));
+/** Whether `srcUrl` is this site's own file. */
+function isOwnMedia(srcUrl: string): boolean {
   try {
     const url = new URL(srcUrl, window.location.href);
     // An /api/ path can answer with a redirect to a host the dataset's
     // publisher chose, so it counts as another site.
-    const apiPath = routesToApi(url.pathname);
-    if (url.origin === window.location.origin && !apiPath) return false;
+    return url.origin === window.location.origin && !routesToApi(url.pathname);
   } catch {
-    return true;
+    return false;
   }
+}
+
+/** Whether an image at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
+function useImageNeedsClick(srcUrl: string): boolean {
+  const { data, isError } = useFeatureFlags();
+  const signedIn = useAuthStore((s) => Boolean(s.token));
+  if (isOwnMedia(srcUrl)) return false;
   // A failed refresh keeps the last value cached, so an error counts as unread.
   const mode = isError ? undefined : data?.popup_media_loading;
   if (mode === 'always') return false;
@@ -525,9 +529,9 @@ function useMediaNeedsClick(srcUrl: string): boolean {
   return !signedIn || isFrameableRoute(window.location.pathname);
 }
 
-function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string }) {
+function PopupImage({ srcUrl }: { srcUrl: string }) {
   const { t } = useTranslation('builder');
-  const needsClick = useMediaNeedsClick(srcUrl);
+  const needsClick = useImageNeedsClick(srcUrl);
   // The popup keeps this component when Next shows another feature with the
   // same field, so a click allows only the URL it was made for.
   const [allowedUrl, setAllowedUrl] = useState<string | null>(null);
@@ -557,31 +561,24 @@ function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string 
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
       >
-        {t(kind === 'image' ? 'popup.loadImageFrom' : 'popup.loadVideoFrom', { host })}
+        {t('popup.loadImageFrom', { host })}
       </Button>
     );
   }
 
   return (
     <span ref={mediaRef} className="contents">
-      {kind === 'image' ? (
-    // A plain image avoids requiring CORS from hosts whose pixels are never
-    // read through a canvas. The thumbnail has no derivable caption, so
-    // an empty alt keeps screen readers from announcing its raw URL.
-    <img
-      src={srcUrl}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      className="max-h-32 max-w-full rounded-sm object-contain"
-    />
-  ) : (
-    // The page policy has no media-src, so a video on another host stays
-    // empty; the link below is how the reader still reaches it.
-    // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
-    <video src={srcUrl} controls preload="metadata" className="max-h-32 max-w-full rounded-sm" />
-      )}
+      {/* A plain image avoids requiring CORS from hosts whose pixels are never
+          read through a canvas. The thumbnail has no derivable caption, so
+          an empty alt keeps screen readers from announcing its raw URL. */}
+      <img
+        src={srcUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        className="max-h-32 max-w-full rounded-sm object-contain"
+      />
     </span>
   );
 }
@@ -617,7 +614,13 @@ function ValueDisplay({
     if (kind === 'image' || kind === 'video') {
       return (
         <span className="block space-y-1">
-          <PopupMedia kind={kind} srcUrl={srcUrl} />
+          {kind === 'image' && <PopupImage srcUrl={srcUrl} />}
+          {/* The page policy has no media-src, so only this site's own videos can play;
+              any other gets just the link. */}
+          {kind === 'video' && isOwnMedia(srcUrl) && (
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
+            <video src={srcUrl} controls preload="metadata" className="max-h-32 max-w-full rounded-sm" />
+          )}
           <a
             href={srcUrl}
             target="_blank"

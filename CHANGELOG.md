@@ -72,9 +72,8 @@ restart and what to do when an upgrade fails partway.
   layer's `column_info` gains a `units` key, only for these two values (an
   additive change to the shared-map response and to a map's layers in the
   builder response).
-- An admin can choose whether feature popups load images and videos from other
-  sites at once or only after a click (Admin > Settings > General, "Popup
-  Images and Videos"). By default it asks first, with a button that names the
+- An admin can choose whether feature popups load images from other sites at
+  once or only after a click (Admin > Settings > General, "Popup Images"). By default it asks first, with a button that names the
   host, on public share links and embeds even for signed-in viewers, and
   whenever the viewer is signed out; signed-in people in the app see images
   at once as before. `GET /api/settings/feature-flags/`
@@ -844,6 +843,8 @@ restart and what to do when an upgrade fails partway.
 - A feature popup opens in the free part of the map. Near the top edge its title
   and close button could be out of sight, and on a phone the map buttons could
   cover the close button.
+- A feature popup shows a video on another site as a link only. It used to add a
+  player that the page policy kept empty.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

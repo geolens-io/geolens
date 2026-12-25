@@ -487,8 +487,7 @@
     "noColumns": "Dieser Layer hat keine prüfbaren Spalten.",
     "mediaHint": "URLs und Bilder in Feldwerten werden automatisch als Links und Vorschauen angezeigt.",
     "showFullValue": "Vollständigen Wert anzeigen",
-    "loadImageFrom": "Bild von {{host}} laden",
-    "loadVideoFrom": "Video von {{host}} laden"
+    "loadImageFrom": "Bild von {{host}} laden"
   },
   "dataDriven": {
     "title": "Datengesteuerter Stil",
