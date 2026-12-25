@@ -23,8 +23,8 @@ stops the API and the worker, as before. `EXTENSION_API_VERSION` stays at 31.
 Publish manifest version 2 is still a preview and may change in any release;
 version 1 is stable.
 
-REST contract changes, each described below: callers with no session or API
-key get null for the account fields on datasets, records, collections, maps and
+REST contract changes, each described below: callers with no session or API key
+get null for the account fields on datasets, records, collections, maps and
 stories; saving a rate limit, page size or upload limit refuses booleans and
 fractions; export requests answer 429 with `Retry-After` when every export slot
 is busy, and so do tile requests past the render limit; a filter on a column
@@ -35,10 +35,11 @@ busy; `GET /api/maps/{id}` can answer a retryable 409, `catalog_lock_conflict`;
 a map write that resends a layer whose dataset the caller can no longer read
 answers 403, and one that could remove a layer its draft never showed answers
 409; renaming a collection to a name in use answers 409, and
-`"description": null` in a collection PATCH now clears the description; an edit the database
-refuses, such as one through a read-only view, answers 400; a record
-distribution with an unsupported type answers 422; and the settings 422 no
-longer repeats the refused value.
+`"description": null` in a collection PATCH now clears the description; an edit
+the database refuses, such as one through a read-only view, answers 400;
+renaming a dataset column also updates the saved maps that use it and answers
+409 while one of them is being saved; a record distribution with an unsupported
+type answers 422; and the settings 422 no longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. The CLI's exit
