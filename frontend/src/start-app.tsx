@@ -15,6 +15,7 @@ import { initializeI18n } from '@/i18n';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
 import { initReportCapture, pushReportEntry, redact, reportNetworkError } from '@/lib/report';
+import { retryUpTo } from '@/lib/query-retry';
 import { installStaleAssetReload } from '@/lib/stale-asset-reload';
 import { wireAuthCacheReset } from '@/lib/auth-cache-reset';
 import { restoreSessionBeforeRender, wireSessionSync } from '@/lib/session-sync';
@@ -52,7 +53,7 @@ function captureQueryError(error: unknown, key: unknown): void {
 export function createAppQueryClient(): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+      queries: { staleTime: 30_000, retry: retryUpTo(1), refetchOnWindowFocus: false },
     },
     // Errors can arrive after an account switch cleared the cache. The new
     // account can already be using the same key for a different request.

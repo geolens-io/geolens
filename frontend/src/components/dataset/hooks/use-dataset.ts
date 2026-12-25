@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { ROWS_STALE_MS } from '@/lib/constants';
 import { refreshTileToken } from '@/hooks/use-tile-token';
 import { ApiError } from '@/api/client';
@@ -73,8 +74,7 @@ export function useDataset(
       refetchOnWindowFocus: options.refetchOnWindowFocus,
     }),
     // A missing dataset stays missing; retrying only delays the not-found page.
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && error.status === 404) && failureCount < 1,
+    retry: retryUpTo(1, [404]),
   });
 }
 

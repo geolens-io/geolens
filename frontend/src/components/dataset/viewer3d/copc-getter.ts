@@ -5,6 +5,7 @@ import {
   MAX_RANGE_BYTES,
   MAX_RETRIES,
 } from './copc-limits';
+import { isQueryTimeout } from '@/lib/query-retry';
 import { createSlotPool } from '@/lib/slot-pool';
 
 type DatasetFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -25,8 +26,8 @@ function retryDelay(response: Response, attempt: number): number {
  * MAX_RANGE_BYTES, inside the file's recorded size, and within a per-load
  * read and byte budget, so a header that declares absurd VLR or page sizes
  * cannot drive a long or huge fetch. At most MAX_CONCURRENT_READS run at once,
- * a 429 or 503 backs off (honouring Retry-After) and retries, and the
- * answer must be a 206 of exactly the requested length.
+ * a 429 or 503 backs off (honouring Retry-After) and retries unless its query
+ * timed out, and the answer must be a 206 of exactly the requested length.
  */
 export function makeRangeGetter(
   datasetFetch: DatasetFetch,
@@ -57,7 +58,9 @@ export function makeRangeGetter(
       for (let attempt = 0; ; attempt++) {
         if (signal?.aborted) throw new Error('COPC read aborted');
         const response = await datasetFetch(url, { headers: { Range: `bytes=${begin}-${readEnd - 1}` }, signal });
-        if ((response.status === 429 || response.status === 503) && attempt < MAX_RETRIES) {
+        const refused = response.status === 429
+          || (response.status === 503 && !isQueryTimeout(await response.json().catch(() => null)));
+        if (refused && attempt < MAX_RETRIES) {
           await new Promise((resolve) => setTimeout(resolve, retryDelay(response, attempt)));
           continue;
         }

@@ -352,6 +352,7 @@
     "validationFailed": "提交的值无效。",
     "rateLimited": "请求过于频繁。请稍候再试。",
     "serviceUnavailable": "服务暂时不可用。请稍后重试。",
+    "queryTimeout": "查询耗时过长。请减少请求的数据量，或请管理员提高限制。",
     "authenticationRequired": "请登录后继续。",
     "notAuthorizedResource": "您无权修改此资源。",
     "recordTranslationNotFound": "未找到记录翻译",

@@ -352,6 +352,7 @@
     "validationFailed": "The submitted values are invalid.",
     "rateLimited": "Too many requests. Wait a moment and try again.",
     "serviceUnavailable": "The service is temporarily unavailable. Try again later.",
+    "queryTimeout": "The query took too long. Ask for less data, or ask an administrator to raise the limit.",
     "authenticationRequired": "Sign in to continue.",
     "notAuthorizedResource": "You are not authorized to modify this resource.",
     "recordTranslationNotFound": "Record translation not found",

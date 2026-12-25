@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '@/api/client';
 import { searchDatasets } from '@/api/search';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useCreateVrt } from '@/components/import/hooks/use-ingest';
 import { JobProgress } from '@/components/import/JobProgress';
@@ -311,7 +312,7 @@ export function VrtCreatorForm({ initialSourceId, initialSourceIds, onCancel }: 
     enabled: debouncedQuery.length >= 2,
     // Retrying a rate-limited search would keep the dropdown on its empty
     // state until the retry also fails.
-    retry: (count, err) => !(err instanceof ApiError && err.status === 429) && count < 1,
+    retry: retryUpTo(1, [429]),
   });
 
   const filteredResults = useMemo(() => {

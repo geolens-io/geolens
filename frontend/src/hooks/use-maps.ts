@@ -1,5 +1,6 @@
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient, useIsMutating, keepPreviousData, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { formatMutationError } from '@/lib/error-map';
 import {
   listMaps,
@@ -38,7 +39,6 @@ import { toast } from 'sonner';
 import i18n from '@/i18n/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAnalysisAddedStore } from '@/stores/analysis-job-store';
-import { ApiError } from '@/api/client';
 import { isStaleWriteError, toastMapWriteConflict, type MapWriteBasis } from '@/lib/builder/map-write-version';
 
 
@@ -104,8 +104,7 @@ export function useMap(id: string | undefined, opts?: { refetchOnWindowFocus?: b
     staleTime: 60_000,
     refetchOnWindowFocus: opts?.refetchOnWindowFocus,
     // A missing or forbidden map stays that way; retrying only delays the not-found state.
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) && failureCount < 1,
+    retry: retryUpTo(1, [403, 404]),
   });
 }
 

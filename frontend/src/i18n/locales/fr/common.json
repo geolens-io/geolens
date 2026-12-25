@@ -188,6 +188,7 @@
     "validationFailed": "Les valeurs envoyées ne sont pas valides.",
     "rateLimited": "Trop de requêtes. Patientez un instant et réessayez.",
     "serviceUnavailable": "Le service est temporairement indisponible. Réessayez plus tard.",
+    "queryTimeout": "La requête a pris trop de temps. Demandez moins de données ou demandez à un administrateur d'augmenter la limite.",
     "authenticationRequired": "Connectez-vous pour continuer.",
     "notAuthorizedResource": "Vous n'êtes pas autorisé à modifier cette ressource.",
     "recordTranslationNotFound": "Traduction de l'enregistrement introuvable",
