@@ -106,7 +106,7 @@
       "label": "Tabla",
       "summary": "Estadísticas por {{column}}",
       "truncated_one": "Se muestra solo el primer valor. No se listan más valores.",
-      "truncated_many": "Se muestran los primeros {{count}} valores. No se listan más valores.",
+      "truncated_many": "Se muestran los primeros {{count}} de valores. No se listan más valores.",
       "truncated_other": "Se muestran los primeros {{count}} valores. No se listan más valores."
     },
     "feature_list": {
@@ -148,7 +148,7 @@
     "title": "Panel",
     "open": "Abrir panel",
     "openWithFilters_one": "Abrir panel, {{count}} filtro aplicado",
-    "openWithFilters_many": "Abrir panel, {{count}} filtros aplicados",
+    "openWithFilters_many": "Abrir panel, {{count}} de filtros aplicados",
     "openWithFilters_other": "Abrir panel, {{count}} filtros aplicados",
     "hide": "Ocultar panel",
     "followsView": "Las cifras siguen la vista del mapa",

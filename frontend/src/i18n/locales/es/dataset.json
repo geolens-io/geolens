@@ -194,7 +194,7 @@
     "placeholder": "Buscar grupos",
     "noMatches": "Ningún grupo coincide",
     "results_one": "{{count}} grupo disponible",
-    "results_many": "{{count}} grupos disponibles",
+    "results_many": "{{count}} de grupos disponibles",
     "results_other": "{{count}} grupos disponibles",
     "noGroupsAvailable": "No pertenece a ningún grupo. Un administrador puede añadirle a uno.",
     "noGroupsAdmin": "Aún no hay grupos. <1>Cree uno en Admin > Grupos.</1>",
@@ -289,7 +289,7 @@
     "noValue": "(sin valor)",
     "valuesOmitted_one": "{{count}} propiedad modificada más no se registró",
     "valuesOmitted_other": "{{count}} propiedades modificadas más no se registraron",
-    "valuesOmitted_many": "{{count}} propiedades modificadas más no se registraron",
+    "valuesOmitted_many": "{{count}} de propiedades modificadas más no se registraron",
     "actions": {
       "metadataEdit": "Metadatos actualizados",
       "datasetDelete": "Conjunto de datos eliminado",
@@ -411,7 +411,7 @@
     "failed": "Error al eliminar el conjunto de datos",
     "dependentVrtMessage": "Este conjunto de datos se utiliza como fuente en los siguientes VRTs. Elimínelo de estos VRTs antes de borrarlo.",
     "hiddenVrts_one": "{{count}} VRT que no puede ver",
-    "hiddenVrts_many": "{{count}} VRTs que no puede ver",
+    "hiddenVrts_many": "{{count}} de VRTs que no puede ver",
     "hiddenVrts_other": "{{count}} VRTs que no puede ver"
   },
   "reupload": {
@@ -1426,7 +1426,7 @@
     "description": "Elimina las filas cuando superan un número de días. Se conservan las filas sin valor en la columna de fecha. Las filas antiguas se eliminan en lotes cada hora.",
     "statusOn_one": "Se conserva el último {{count}} día de filas, según {{column}}.",
     "statusOn_other": "Se conservan los últimos {{count}} días de filas, según {{column}}.",
-    "statusOn_many": "Se conservan los últimos {{count}} días de filas, según {{column}}.",
+    "statusOn_many": "Se conservan los últimos {{count}} de días de filas, según {{column}}.",
     "statusPaused": "En pausa. Se conservan todas las filas. Revisa la columna de fecha (antes {{column}}) y guarda para reanudar.",
     "pausedTitle": "La retención de filas se puso en pausa",
     "pausedNotice": "La regla sobre {{column}} no está eliminando filas. Para volver a activar la retención, revísala en Estructura → Retención y guárdala.",

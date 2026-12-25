@@ -744,10 +744,10 @@
         "shareDatasets": "Compartir mapa y conjuntos de datos",
         "mapShared": "Mapa compartido.",
         "sharedDatasets_one": "Mapa compartido, junto con {{count}} conjunto de datos.",
-        "sharedDatasets_many": "Mapa compartido, junto con {{count}} conjuntos de datos.",
+        "sharedDatasets_many": "Mapa compartido, junto con {{count}} de conjuntos de datos.",
         "sharedDatasets_other": "Mapa compartido, junto con {{count}} conjuntos de datos.",
         "hiddenLayers_one": "{{count}} capa sigue oculta para algunos grupos.",
-        "hiddenLayers_many": "{{count}} capas siguen ocultas para algunos grupos.",
+        "hiddenLayers_many": "{{count}} de capas siguen ocultas para algunos grupos.",
         "hiddenLayers_other": "{{count}} capas siguen ocultas para algunos grupos."
       }
     }
@@ -1143,10 +1143,10 @@
     "dismiss": "Descartar resultado",
     "featureCountTruncated_one": "{{count, number}} de {{total, number}} entidades",
     "featureCountTruncated_other": "{{count, number}} de {{total, number}} entidades",
-    "featureCountTruncated_many": "{{count, number}} de {{total, number}} entidades",
+    "featureCountTruncated_many": "{{count, number}} de {{total, number}} de entidades",
     "featureCountTruncatedScoped_one": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
     "featureCountTruncatedScoped_other": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
-    "featureCountTruncatedScoped_many": "{{count, number}} de {{total, number}} entidades en la extensión previsualizada",
+    "featureCountTruncatedScoped_many": "{{count, number}} de {{total, number}} de entidades en la extensión previsualizada",
     "featureCountCapped_one": "primera {{count, number}} entidad",
     "featureCountCapped_other": "primeras {{count, number}} entidades",
     "saveAsDataset": "Guardar como conjunto de datos…",
