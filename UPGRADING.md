@@ -1028,10 +1028,10 @@ them to run.
 **Foreign tables.** A registered foreign table, a table with a foreign partition
 or inheritance child, or a `security_invoker` view over either needs a user
 mapping on the foreign table's server that `geolens_reader` can use: its own, or
-else the one for `PUBLIC`. With `postgres_fdw`, that mapping needs a password.
-Any other view uses its owner's mapping and needs nothing. This lists the foreign
-tables whose server has no mapping for the role and no `PUBLIC` mapping with a
-password:
+else the one for `PUBLIC`. With `postgres_fdw`, that mapping normally needs a
+password. Any other view uses its owner's mapping and needs nothing. This lists
+the foreign tables whose server has no mapping for the role and no `PUBLIC`
+mapping with a password:
 
 ```sql
 SELECT f.ftrelid::regclass AS foreign_table, s.srvname AS server
@@ -1049,9 +1049,10 @@ WHERE NOT EXISTS (
 ```
 
 A listed server that uses another wrapper may work as it is. The query doesn't
-check the role's own mapping for a password, because only a superuser can see it.
-If that mapping has none on a `postgres_fdw` server, drop it and create it again
-as below.
+check the role's own mapping for a password, because PostgreSQL can hide that
+mapping's options from you. If a table that isn't listed fails the read under
+"To check a dataset" below because a password is required, drop the role's
+mapping on its server and create it again as below.
 
 Before you create a mapping, check that the role carries GeoLens's mark, which
 installs older than 1.11 can lack:
@@ -1072,7 +1073,7 @@ unmarked role that has a mapping makes `scripts/restore.sh` fail.
    ```
 
 2. Step 3 refuses an unmarked role that already has a mapping. List any mappings,
-   note their options, which only a superuser can see, and drop them:
+   note their options, which you may need a superuser to see, and drop them:
 
    ```sql
    SELECT srvname, umoptions FROM pg_user_mappings WHERE usename = 'geolens_reader';
@@ -1136,7 +1137,9 @@ the role's access to the tables in `data`. User mappings come back with the dump
 but without their options if the login that takes the backup isn't a superuser.
 Drop those and create them again.
 
-**To check a dataset,** read a row the way an export does:
+**To check a dataset,** read a row the way an export does. If you aren't a
+superuser, connect as the application's login, which is the user in
+`DATABASE_URL_OVERRIDE`, or `POSTGRES_USER` if that is empty:
 
 ```sql
 BEGIN;
@@ -1151,9 +1154,7 @@ back to the login, as described below.
 
 No error doesn't mean that the file holds the same rows as before, because a
 view's rows can depend on `current_user`. So if there was none, compare the number
-of rows as the role with the number as the login. `<login>` is the user in
-`DATABASE_URL_OVERRIDE`, or `POSTGRES_USER` if that is empty. If you aren't a
-superuser, connect as that login:
+of rows as the role with the number as the login, which is `<login>` here:
 
 ```sql
 BEGIN;
