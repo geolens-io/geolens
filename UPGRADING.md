@@ -1347,7 +1347,12 @@ from localhost to yours after the upgrade:
 
 Register the new callback with each OAuth provider before you upgrade. If the
 API isn't at your app address plus `/api`, set `PUBLIC_API_URL`. Nothing changes
-if you set both, or neither.
+if you set `PUBLIC_API_URL`, or none of these.
+
+Check `.env` for an old `PUBLIC_BASE_URL` too. The Compose files' value for
+`PUBLIC_API_URL` used to hide it. If `PUBLIC_API_URL` is unset, the old value now
+becomes the public API address, ahead of `PUBLIC_APP_URL`. Remove it if it's out
+of date.
 
 ## Name the layer when importing multi-layer files
 
