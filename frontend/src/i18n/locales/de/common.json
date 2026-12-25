@@ -473,7 +473,13 @@
     "passwordTooFewClasses": "{{field}} muss mindestens {{limit}} dieser Arten enthalten: Kleinbuchstaben, Großbuchstaben, Ziffern, Sonderzeichen.",
     "passwordTooManyBytes": "{{field}} darf höchstens {{limit}} Byte lang sein. Buchstaben mit Akzent, andere Schriften und Emojis belegen jeweils mehr als ein Byte.",
     "usernameTaken": "Dieser Benutzername wird bereits verwendet",
-    "emailTaken": "Diese E-Mail-Adresse wird bereits verwendet"
+    "emailTaken": "Diese E-Mail-Adresse wird bereits verwendet",
+    "awaitingEmailConfirmation": "Bestätigen Sie zuerst Ihre E-Mail-Adresse: Öffnen Sie den Link in unserer Nachricht und melden Sie sich dann an.",
+    "configurationLocked": "Die Konfiguration wird durch Umgebungsvariablen festgelegt und kann hier nicht geändert werden.",
+    "passwordLoginNeedsProvider": "Die Anmeldung mit Passwort kann nicht ausgeschaltet werden, solange kein Anmeldeanbieter aktiviert ist, weil sich sonst niemand anmelden könnte. Aktivieren Sie zuerst einen Anbieter.",
+    "lastSignInProvider": "Dies ist der letzte aktivierte Anmeldeanbieter und die Anmeldung mit Passwort ist ausgeschaltet, sodass sich niemand mehr anmelden könnte. Aktivieren Sie zuerst einen anderen Anbieter oder die Anmeldung mit Passwort.",
+    "configSettingInvalid": "Die Datei enthält einen ungültigen Wert für die Einstellung „{{setting}}“.",
+    "configProviderInvalid": "Der Anmeldeanbieter Nummer {{position}} in der Datei ist ungültig."
   },
   "settings": {
     "apiKeys": {

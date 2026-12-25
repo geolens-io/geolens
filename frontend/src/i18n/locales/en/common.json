@@ -637,7 +637,13 @@
     "passwordTooFewClasses": "{{field}} must include at least {{limit}} of these: lowercase letters, uppercase letters, digits, symbols.",
     "passwordTooManyBytes": "{{field}} must be at most {{limit}} bytes. Accented letters, other scripts and emoji take more than one byte each.",
     "usernameTaken": "That username is already in use",
-    "emailTaken": "That email address is already in use"
+    "emailTaken": "That email address is already in use",
+    "awaitingEmailConfirmation": "Confirm your email address first: open the link in the message we sent you, then sign in.",
+    "configurationLocked": "The configuration is set by environment variables and can't be changed here.",
+    "passwordLoginNeedsProvider": "Password sign-in can't be turned off while no sign-in provider is enabled, because nobody could sign in. Enable a provider first.",
+    "lastSignInProvider": "This is the last enabled sign-in provider and password sign-in is off, so nobody could sign in. Enable another provider or password sign-in first.",
+    "configSettingInvalid": "The file has an invalid value for the setting \"{{setting}}\".",
+    "configProviderInvalid": "Sign-in provider number {{position}} in the file isn't valid."
   },
   "settings": {
     "apiKeys": {

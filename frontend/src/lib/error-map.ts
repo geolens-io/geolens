@@ -29,6 +29,18 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Email already registered': 'errors.emailTaken',
   'Choose a new password that differs from the current one': 'errors.passwordUnchanged',
   'Your account is awaiting approval': 'errors.awaitingApproval',
+  'Confirm your email address before you sign in': 'errors.awaitingEmailConfirmation',
+  'Configuration locked to environment variables': 'errors.configurationLocked',
+  'Cannot disable password login while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot reset password login to disabled while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Configuration import would disable every login method; enable password login or at least one SSO provider.':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot disable the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
+  'Cannot delete the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
   'Account not active': 'errors.accountNotActive',
   'Insufficient permissions': 'errors.insufficientPermissions',
   'Not authorized to modify this map': 'errors.notAuthorized',
@@ -364,6 +376,14 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
   }
   if (message.includes('url must not include credential query parameters; use a non-secret URL')) {
     return { key: 'errors.validationUrlCredentialStac' };
+  }
+
+  // A configuration import names what it refuses in the sentence only.
+  const importedSetting = message.match(/^Validation failed for setting '([^']+)'/);
+  if (importedSetting) return { key: 'errors.configSettingInvalid', values: { setting: importedSetting[1] } };
+  const importedProvider = message.match(/^OAuth provider at index (\d+) /);
+  if (importedProvider) {
+    return { key: 'errors.configProviderInvalid', values: { position: formatInteger(String(Number(importedProvider[1]) + 1)) } };
   }
 
   const groupName = message.match(/^A group named '(.*)' already exists$/s);

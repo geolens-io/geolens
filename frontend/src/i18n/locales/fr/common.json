@@ -473,7 +473,13 @@
     "passwordTooFewClasses": "{{field}} doit contenir au moins {{limit}} de ces types : minuscules, majuscules, chiffres, symboles.",
     "passwordTooManyBytes": "{{field}} doit faire au plus {{limit}} octets. Les lettres accentuées, les autres écritures et les émojis prennent chacun plus d'un octet.",
     "usernameTaken": "Ce nom d'utilisateur est déjà utilisé",
-    "emailTaken": "Cette adresse e-mail est déjà utilisée"
+    "emailTaken": "Cette adresse e-mail est déjà utilisée",
+    "awaitingEmailConfirmation": "Confirmez d'abord votre adresse e-mail : ouvrez le lien du message que nous vous avons envoyé, puis connectez-vous.",
+    "configurationLocked": "La configuration est définie par des variables d'environnement et ne peut pas être modifiée ici.",
+    "passwordLoginNeedsProvider": "La connexion par mot de passe ne peut pas être désactivée tant qu'aucun fournisseur de connexion n'est activé, car plus personne ne pourrait se connecter. Activez d'abord un fournisseur.",
+    "lastSignInProvider": "C'est le dernier fournisseur de connexion activé et la connexion par mot de passe est désactivée : plus personne ne pourrait se connecter. Activez d'abord un autre fournisseur ou la connexion par mot de passe.",
+    "configSettingInvalid": "Le fichier contient une valeur non valide pour le paramètre « {{setting}} ».",
+    "configProviderInvalid": "Le fournisseur de connexion numéro {{position}} du fichier n'est pas valide."
   },
   "settings": {
     "apiKeys": {

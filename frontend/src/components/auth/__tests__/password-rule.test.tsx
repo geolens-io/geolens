@@ -35,7 +35,7 @@ function refusal(field: string): ApiError {
   return error;
 }
 
-const RULE = 'Use at least 12 characters and 3 of these 4: lowercase letters, uppercase letters, digits, symbols.';
+const RULE = 'Use a long password that mixes lowercase letters, uppercase letters, digits and symbols.';
 const MISSING = /must include at least 3 of these: lowercase letters, uppercase letters, digits, symbols/;
 
 const forms: [string, string, ReactElement][] = [
@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 afterEach(() => useAuthStore.setState({ token: null }));
 
-it.each(forms)('%s states the rule and leaves the length to the server', (_name, label, form) => {
+it.each(forms)('%s describes a good password and leaves the exact rule to the server', (_name, label, form) => {
   render(form);
   const input = screen.getByLabelText(label, { selector: 'input' });
   expect(input).toHaveAccessibleDescription(RULE);
