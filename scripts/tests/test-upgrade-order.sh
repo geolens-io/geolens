@@ -99,7 +99,7 @@ if [ "$1" = "compose" ]; then
       echo "pull" >> "$LOG"
       [ "$MIGRATE_MODE" != failed-pull ] || exit 1
       if [ "$MIGRATE_MODE" = interrupted-pull ]; then
-        kill "-${DOCKER_SIGNAL:-TERM}" "$PPID"
+        kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$DOCKER_UPGRADE_PID")"
       fi
       exit 0 ;;
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
@@ -259,12 +259,17 @@ if [ "$1" = "wait" ]; then
     empty) exit 0 ;;
     partial) echo 0; exit 1 ;;
     invalid) echo unknown; exit 0 ;;
-    interrupted) kill "-${DOCKER_SIGNAL:-TERM}" "$PPID"; exit 1 ;;
+    interrupted)
+      # The wait itself succeeds, so only the signal can stop the upgrade.
+      kill "-${DOCKER_SIGNAL:-TERM}" "$(cat "$DOCKER_UPGRADE_PID")"
+      echo 0
+      exit 0 ;;
     reader-gone)
       # Fail the migration once nobody reads the upgrade's output any more.
       _tries=0
       while [ ! -e "$DOCKER_READER_GONE" ] && [ "$_tries" -lt 100 ]; do
         _tries=$((_tries + 1))
+        # test-wait: the reader closes the pipe in another process
         /bin/sleep 0.1
       done
       echo 3
@@ -485,6 +490,8 @@ seed_db_dockerfile() {
 DOCKERFILE_TARGET_FOR_TESTS='FROM --platform=linux/amd64 postgis/postgis:17-3.6
 '
 
+# The stub signals the recorded PID: its own parent can be the subshell of a
+# command substitution instead of upgrade.sh.
 run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
   _mode="$1"; shift
   make_stubs "$_mode"
@@ -529,6 +536,8 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_MIGRATE_CID_MISSING="${MIGRATE_CID_MISSING:-0}" \
       DOCKER_UNREADY="${UNREADY:-}" DOCKER_LEFT_WRITER="${LEFT_WRITER:-}" DOCKER_LEFT_STATE="${LEFT_STATE:-}" \
       DOCKER_SIGNAL="${SIGNAL:-TERM}" DOCKER_READER_GONE="${READER_GONE:-}" \
+      DOCKER_UPGRADE_PID="$WORK/upgrade.pid" \
+      sh -c 'echo $$ > "$DOCKER_UPGRADE_PID"; exec "$@"' sh \
       "${RUN_SHELL:-sh}" "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "${OUT:-$WORK/out.txt}" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
@@ -944,7 +953,8 @@ seed_prod_env
 run_upgrade stack-error 1.2.4
 if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -qx 'GEOLENS_VERSION=1.2.4' "$FAKE/.env" \
    && [ -d "$FAKE/backups/pre-upgrade/in-progress" ] && [ -z "$(pos_of restore_app)" ] \
-   && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -Fq 'docker ps -a --format' "$WORK/out.txt"; then
+   && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -Fq 'docker ps -a --format' "$WORK/out.txt" \
+   && grep -q 'Compose project: example$' "$WORK/out.txt"; then
   ok "an interrupted stack start may have relaunched migrate and retains the lock"
 else
   bad "an interrupted stack start allowed rollback over an unresolved launch"
@@ -2664,6 +2674,7 @@ for result in launch-error ambiguous ps-error disconnected empty partial invalid
      && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] && [ ! -s "$CALLLOG.readiness" ] \
      && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env" \
      && grep -Fq 'docker ps -a --format' "$WORK/out.txt" \
+     && grep -q 'Compose project: example$' "$WORK/out.txt" \
      && ! grep -q 'rm -sf migrate\|scripts/restore.sh' "$WORK/out.txt"; then
     ok "$result leaves both releases stopped and prints only read-only migration checks"
   else

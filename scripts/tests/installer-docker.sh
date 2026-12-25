@@ -44,6 +44,7 @@ case "$*" in
     _tries=0
     while [ -n "${READER_GONE:-}" ] && [ ! -e "$READER_GONE" ] && [ "$_tries" -lt 100 ]; do
       _tries=$((_tries + 1))
+      # test-wait: the reader closes the pipe in another process
       /bin/sleep 0.1
     done
     case "$*" in
