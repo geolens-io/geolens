@@ -452,9 +452,9 @@ async function apiFetchResponse(
     if (body?.detail !== undefined) {
       detailRaw = body.detail;
     }
-    // A refusal whose code sits beside detail on the problem body (such as
-    // dataset_in_shared_maps) is read from the body itself, not the sentence.
-    if (body?.code === 'dataset_in_shared_maps') {
+    // A refusal whose code sits beside detail on the problem body is read from
+    // the body itself, not the sentence.
+    if (body?.code === 'dataset_in_shared_maps' || body?.code === 'query_timeout') {
       detailRaw = body;
     }
 

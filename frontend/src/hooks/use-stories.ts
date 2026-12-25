@@ -8,8 +8,8 @@ import {
   getStoryDraft,
   listStories,
 } from '@/api/stories';
-import { ApiError } from '@/api/client';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { formatMutationError } from '@/lib/error-map';
 import type { StoryCreate } from '@/types/api';
 
@@ -29,8 +29,7 @@ export function useStory(id: string | undefined, opts?: { enabled?: boolean }) {
     enabled: !!id && (opts?.enabled ?? true),
     staleTime: 60_000,
     // A missing or hidden story stays that way; retrying only delays the not-found state.
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && error.status === 404) && failureCount < 1,
+    retry: retryUpTo(1, [404]),
   });
 }
 
@@ -44,9 +43,7 @@ export function useStoryDraft(id: string | undefined) {
     staleTime: Infinity,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) =>
-      !(error instanceof ApiError && (error.status === 404 || error.status === 403)) &&
-      failureCount < 1,
+    retry: retryUpTo(1, [403, 404]),
   });
 }
 

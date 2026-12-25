@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { useAuthStore } from '@/stores/auth-store';
 import { formatMutationError } from '@/lib/error-map';
 import { toast } from 'sonner';
@@ -118,7 +119,7 @@ export function useEnterpriseOnlyTabs(options?: { enabled?: boolean }) {
     queryFn: getEnterpriseOnlyTabs,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
-    retry: 1,
+    retry: retryUpTo(1),
     enabled: options?.enabled,
   });
 }

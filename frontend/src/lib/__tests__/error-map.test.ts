@@ -3,6 +3,8 @@ import {
   describeUploadRefusal,
   translateApiErrorDetail,
 } from '@/lib/error-map';
+import { supportedLngs } from '@/i18n/config';
+import { changeTestLanguage } from '@/test/i18n';
 
 describe('API error localization boundary', () => {
   it.each([
@@ -924,6 +926,35 @@ describe('API error localization boundary', () => {
       values: { maps: 'Flood Risk, Parcels 2026' },
     });
     expect(translateApiErrorDetail(body, 422)).toContain(text);
+  });
+
+  it.each([
+    ['the coded problem body', { status: 503, detail: 'Reworded', code: 'query_timeout' }, 503, 'errors.queryTimeout'],
+    [
+      'the detail alone, as a download reads it',
+      'The query took too long. Ask for less data, or ask an administrator to raise the limit.',
+      503,
+      'errors.queryTimeout',
+    ],
+    [
+      'a 422, whose limit no administrator can raise',
+      { code: 'query_timeout', message: 'Query timed out' },
+      422,
+      'errors.validationFailed',
+    ],
+  ])('classifies a timed-out query from %s', (_label, detail, status, key) => {
+    expect(classifyApiError(detail, status)).toEqual({ key });
+  });
+
+  it.each(supportedLngs)('has a query timeout message in %s', async (locale) => {
+    await changeTestLanguage(locale);
+    try {
+      const message = translateApiErrorDetail({ code: 'query_timeout' }, 503);
+      expect(message).not.toContain('queryTimeout');
+      if (locale !== 'en') expect(message).not.toContain('The query took too long');
+    } finally {
+      await changeTestLanguage('en');
+    }
   });
 
   // `MapCreate.name` is length-bounded and NFC-normalized,

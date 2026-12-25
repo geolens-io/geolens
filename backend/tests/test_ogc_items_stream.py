@@ -1,6 +1,7 @@
 """An OGC items page is streamed in byte-bounded batches from one snapshot and holds `limit` features."""
 
 import json
+import time
 import tracemalloc
 import zlib
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +18,7 @@ import app.standards.ogc.router as ogc_router
 from app.modules.catalog.features.service import read_features_json as features_read
 from tests.factories import get_user_id
 from tests.test_ogc_features import _cleanup_table, _create_test_table_and_dataset
+from tests.test_read_statement_timeout import one_second_reads  # noqa: F401 - fixture
 
 pytestmark = pytest.mark.anyio
 
@@ -381,6 +383,61 @@ async def test_the_stream_ends_at_the_request_deadline(
         "ogc_items_stream_deadline"
     ]
     assert await _open_streams(test_db_session) == 0
+
+
+async def _signed_in_page(dataset, auth_header, *, send_delay: float = 0):
+    async def on_body(chunks: int, body: bytes) -> bool:
+        return False
+
+    return await _run_asgi(
+        f"/collections/{dataset.id}/items",
+        "limit=1000",
+        on_body=on_body,
+        send_delay=send_delay,
+        headers=[(b"authorization", auth_header["Authorization"].encode())],
+    )
+
+
+async def test_a_streamed_page_outlasts_the_read_limit(
+    client: AsyncClient,
+    admin_auth_header,
+    some_polygons,
+    one_second_reads,  # noqa: F811
+) -> None:
+    started = time.monotonic()
+    sent = await _signed_in_page(some_polygons, admin_auth_header, send_delay=0.03)
+
+    assert time.monotonic() - started > 1.5
+    assert json.loads(_body(sent))["numberReturned"] == 1000
+
+
+async def test_a_batch_past_the_read_limit_ends_the_page(
+    client: AsyncClient,
+    admin_auth_header,
+    some_polygons,
+    monkeypatch,
+    one_second_reads,  # noqa: F811
+) -> None:
+    monkeypatch.setattr(ogc_router, "STREAM_BATCH_BYTES", 500_000)
+    calls = 0
+
+    async def slow_second_read(db, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await db.execute(text("SELECT pg_sleep(1.5)"))
+        return await features_read(db, *args, **kwargs)
+
+    monkeypatch.setattr(ogc_router, "read_features_json", slow_second_read)
+
+    with structlog.testing.capture_logs() as logs:
+        sent = await _signed_in_page(some_polygons, admin_auth_header)
+
+    errors = [e["event"] for e in logs if e["log_level"] in ("error", "critical")]
+    assert errors == ["ogc_items_stream_failed"]
+    assert calls == 2
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(_body(sent))
 
 
 def _fail_on_read(monkeypatch, failing_call: int) -> None:

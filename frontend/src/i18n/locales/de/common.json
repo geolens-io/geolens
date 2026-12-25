@@ -188,6 +188,7 @@
     "validationFailed": "Die übermittelten Werte sind ungültig.",
     "rateLimited": "Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.",
     "serviceUnavailable": "Der Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+    "queryTimeout": "Die Abfrage hat zu lange gedauert. Fordern Sie weniger Daten an oder bitten Sie einen Administrator, das Limit zu erhöhen.",
     "authenticationRequired": "Melden Sie sich an, um fortzufahren.",
     "notAuthorizedResource": "Sie sind nicht berechtigt, diese Ressource zu ändern.",
     "recordTranslationNotFound": "Datensatzübersetzung nicht gefunden",

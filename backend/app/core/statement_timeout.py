@@ -30,11 +30,16 @@ from contextvars import ContextVar
 import structlog
 from fastapi import Request
 from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.read_snapshot import is_snapshot_connection, is_snapshot_session
+from app.core.db.sqlstate import is_query_canceled
 
 logger = structlog.get_logger(__name__)
 
 _INSTALLED_ATTR = "_geolens_api_statement_timeout_installed"
+_TIMED_OUT_READ_ATTR = "_geolens_timed_out_read"
 
 # Read by the engine `begin` listener, so every transaction the request opens,
 # on any session and after any commit, starts under the anonymous deadline.
@@ -48,37 +53,45 @@ def statement_timeout_ms() -> int:
     return max(0, int(settings.db_statement_timeout_seconds)) * 1000
 
 
-def anonymous_read_timeout_ms() -> int:
-    """The anonymous read deadline in milliseconds, capped at the API-wide one;
-    0 means none shorter applies."""
+def current_deadline_ms(*, snapshot: bool = False) -> int:
+    """The deadline a transaction begun now would get, in milliseconds: the
+    shortest of the limits that apply to it. 0 means none.
+
+    The read limit applies only to a transaction on a read request's
+    ``snapshot`` session.
+    """
     from app.core.config import settings
 
-    anonymous_ms = max(0, int(settings.db_anonymous_read_timeout_seconds)) * 1000
-    api_ms = statement_timeout_ms()
-    return min(anonymous_ms, api_ms) if anonymous_ms and api_ms else anonymous_ms
-
-
-def current_deadline_ms() -> int:
-    """The deadline a transaction begun now would get, in milliseconds; 0 means none."""
-    if _anonymous_read.get() and (anonymous_ms := anonymous_read_timeout_ms()) > 0:
-        return anonymous_ms
-    return statement_timeout_ms()
-
-
-def _anonymous_statement():
-    timeout_ms = int(anonymous_read_timeout_ms())
-    if timeout_ms <= 0:
-        return None
-    return text(f"SET LOCAL statement_timeout = {timeout_ms}")
+    limits = [settings.db_statement_timeout_seconds]
+    if snapshot:
+        limits.append(settings.db_read_timeout_seconds)
+    if _anonymous_read.get():
+        limits.append(settings.db_anonymous_read_timeout_seconds)
+    return min((int(limit) for limit in limits if limit > 0), default=0) * 1000
 
 
 async def hold_to_anonymous_read_deadline(db: AsyncSession) -> None:
     """Hold the rest of the current request to the anonymous read deadline:
     *db*'s open transaction now, and every transaction begun after it."""
     _anonymous_read.set(True)
-    statement = _anonymous_statement()
-    if statement is not None and db.in_transaction():
-        await db.execute(statement)
+    if not db.in_transaction():
+        return
+    timeout_ms = current_deadline_ms(snapshot=is_snapshot_session(db))
+    if timeout_ms:
+        await db.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
+
+
+async def lift_read_deadline(db: AsyncSession) -> None:
+    """Give the rest of *db*'s open snapshot transaction the API-wide deadline.
+    Only for work an owner or admin asked for, after the access check."""
+    timeout_ms = statement_timeout_ms()
+    if current_deadline_ms(snapshot=True) != timeout_ms:
+        await db.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
+
+
+def is_timed_out_read(exc: DBAPIError) -> bool:
+    """Whether *exc* is a statement timeout on a read request's snapshot session."""
+    return getattr(exc, _TIMED_OUT_READ_ATTR, False)
 
 
 def release_anonymous_read_deadline() -> None:
@@ -120,13 +133,9 @@ def install_api_statement_timeout(engine) -> None:
     """Give every transaction *engine* opens the API's statement deadline.
 
     Idempotent via a sentinel on the sync engine, so repeated calls don't
-    stack listeners. Call only from the API process; a no-op when both
-    ``DB_STATEMENT_TIMEOUT_SECONDS`` and ``DB_ANONYMOUS_READ_TIMEOUT_SECONDS`` are 0.
+    stack listeners. Call only from the API process. A transaction no limit
+    applies to gets no statement.
     """
-    timeout_ms = statement_timeout_ms()
-    if timeout_ms <= 0 and anonymous_read_timeout_ms() <= 0:
-        return
-
     sync_engine = engine.sync_engine
     # `is True`, not truthiness: the sentinel is one this function sets, and an
     # object that answers every attribute would otherwise report itself already
@@ -134,28 +143,28 @@ def install_api_statement_timeout(engine) -> None:
     if getattr(sync_engine, _INSTALLED_ATTR, False) is True:
         return
 
-    # Plain `SET LOCAL`, not `SELECT set_config(...)` (see the module docstring).
-    # `SET` takes no bind parameter, so the value is interpolated; `timeout_ms` is
-    # a validated ge=0 int Settings field, and the int() round-trip below is the
-    # injection guard.
-    literal_ms = int(timeout_ms)
-    if literal_ms < 0:
-        raise ValueError(f"statement timeout must be non-negative, got {literal_ms}")
-    statement = (
-        text(f"SET LOCAL statement_timeout = {literal_ms}") if literal_ms else None
-    )
-
     @event.listens_for(sync_engine, "begin")
     def _apply_statement_timeout(conn) -> None:
         # `begin` also fires on AUTOCOMMIT connections (startup DDL and role
         # checks), where SET LOCAL has no transaction to live in and only warns.
         if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
             return
-        chosen = _anonymous_statement() if _anonymous_read.get() else None
-        if chosen is None:
-            chosen = statement
-        if chosen is not None:
-            conn.execute(chosen)
+        # Plain `SET LOCAL`, not `SELECT set_config(...)` (see the module docstring).
+        # `SET` takes no bind parameter, so the int is interpolated.
+        timeout_ms = current_deadline_ms(snapshot=is_snapshot_connection(conn))
+        if timeout_ms:
+            conn.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
+
+    @event.listens_for(sync_engine, "handle_error")
+    def _mark_timed_out_read(context) -> None:
+        # The error handler sees only the exception, not the session it came from.
+        exc = context.sqlalchemy_exception
+        if (
+            context.connection is not None
+            and is_snapshot_connection(context.connection)
+            and is_query_canceled(exc)
+        ):
+            setattr(exc, _TIMED_OUT_READ_ATTR, True)
 
     setattr(sync_engine, _INSTALLED_ATTR, True)
-    logger.debug("api_statement_timeout_installed", timeout_ms=timeout_ms)
+    logger.debug("api_statement_timeout_installed", timeout_ms=statement_timeout_ms())

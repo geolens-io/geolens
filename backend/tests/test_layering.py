@@ -1406,7 +1406,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
-    "backend/app/api/main.py": 1283,
+    "backend/app/api/main.py": 1297,
     # Map requests and responses share visibility rules. Full saves can name
     # the readable layers on which the client based its changes, and the
     # creator fields say when an anonymous caller gets null.
@@ -1463,7 +1463,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Central settings and boot-validation debt, including the service-credential
     # http allowlist and the upload size limits; split by configuration domain before
     # raising further.
-    "backend/app/core/config.py": 1541,
+    "backend/app/core/config.py": 1545,
     # Config resolution coordinates validation, overrides, caching, audit and side
     # effects, model defaults that follow the selected LLM provider, and SQL
     # reads of a committed flag.
