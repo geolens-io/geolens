@@ -44,7 +44,9 @@ class ManifestApplyRequest:
             can read, created or updated by key after the request's datasets. A dry run answers for the whole publish, so a
             layer may name a dataset the same request publishes. An apply writes a layer only once its dataset's job is
             complete: a layer, by dataset key or id, on a dataset the request creates, replaces or holds, or on one with a
-            job still running, answers A052, and the map is sent again once the jobs finish.
+            job still running, answers A052, and the map is sent again once the jobs finish. When a map and a dataset it
+            shows both lose readers, the map loses them before the datasets are changed. If the map isn't written after
+            that, info A077 says who can still see it.
     """
 
     manifest_version: ManifestApplyRequestManifestVersion

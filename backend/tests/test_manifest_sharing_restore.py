@@ -392,7 +392,7 @@ async def _published_with_map(session, user, entry: dict) -> tuple[uuid.UUID, di
     return dataset_id, entry_map
 
 
-async def test_a_map_and_dataset_shared_in_geolens_are_both_private_within_two_applies(
+async def test_a_map_and_dataset_shared_in_geolens_are_both_private_after_one_apply(
     client, admin_auth_header, test_db_session, clean_tables
 ):
     from tests.test_manifest_groups import _map_grants, _map_row
@@ -412,22 +412,18 @@ async def test_a_map_and_dataset_shared_in_geolens_are_both_private_within_two_a
     assert response.status_code == 200, response.text
     assert await _dataset_grants(test_db_session, dataset_id) == {group.id}
 
-    for dry_run in (True, False):
-        kept, again = await _apply_with_map(
-            test_db_session, user, entry, entry_map, dry_run=dry_run
-        )
-        assert (kept.action, kept.errors, again.action) == ("skip", [], "update"), (
-            kept,
-            again,
-        )
-        assert [(m.code, m.severity) for m in kept.messages] == [("A056", "warning")]
-        assert (kept.visibility, kept.groups) == ("restricted", [group.name])
-        assert await _dataset_grants(test_db_session, dataset_id) == {group.id}
-    assert await _map_grants(test_db_session, shown.map_id) == set()
+    checked, again = await _apply_with_map(
+        test_db_session, user, entry, entry_map, dry_run=True
+    )
+    assert (checked.action, _codes(checked), again.action) == ("update", [], "update")
+    assert (checked.visibility, checked.groups) == ("private", [])
+    assert await _dataset_grants(test_db_session, dataset_id) == {group.id}
+    assert await _map_grants(test_db_session, shown.map_id) == {group.id}
 
     narrowed, _ = await _apply_with_map(test_db_session, user, entry, entry_map)
 
     assert (narrowed.message, _codes(narrowed)) == (SHARING_RESTORED, []), narrowed
+    assert await _map_grants(test_db_session, shown.map_id) == set()
     assert await _dataset_grants(test_db_session, dataset_id) == set()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
     assert (await _map_row(test_db_session, shown.map_id)).visibility == "private"

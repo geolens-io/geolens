@@ -67,7 +67,12 @@ from app.processing.ingest.manifest_dataset_fields import (
     resolve_entry_collection,
 )
 from app.processing.ingest.manifest_links import describe_results
-from app.processing.ingest.manifest_maps import OTHER_REFUSAL, run_manifest_maps
+from app.processing.ingest.manifest_maps import (
+    OTHER_REFUSAL,
+    maps_narrowed_first,
+    note_maps_narrowed_first,
+    run_manifest_maps,
+)
 from app.processing.ingest.manifest_publication import (
     decide_publication,
     is_version_2,
@@ -1549,17 +1554,13 @@ async def _run_entry(
     return report_entry(fields, outcome)
 
 
-async def apply_manifest(
+async def _run_entries(
     db: AsyncSession,
     request: ManifestApplyRequest,
-    user: Identity,
+    caller: Identity,
     http_request: Request,
-) -> ManifestApplyResponse:
-    """Apply a manifest payload through existing ingest/reupload queues."""
-    # AsyncSession.rollback() expires ORM instances; a snapshot outside that
-    # lifecycle keeps a rejected entry from triggering a synchronous lazy load
-    # (MissingGreenlet) in the next entry's auth check.
-    caller = IdentitySnapshot.of(user, session=True)
+) -> list[ManifestApplyEntryResult]:
+    """One result per dataset entry; an entry's failure is its own."""
     results: list[ManifestApplyEntryResult] = []
     quota = _ManifestQuotaReservation()
     for dataset in request.datasets:
@@ -1590,12 +1591,28 @@ async def apply_manifest(
                 log.warning("Manifest entry hit a lock conflict", key=dataset.key)
                 answer = _dataset_busy_result
             results.append(answer(dataset, exc))
+    return results
 
+
+async def apply_manifest(
+    db: AsyncSession,
+    request: ManifestApplyRequest,
+    user: Identity,
+    http_request: Request,
+) -> ManifestApplyResponse:
+    """Apply a manifest payload through existing ingest/reupload queues."""
+    # AsyncSession.rollback() expires ORM instances; a snapshot outside that
+    # lifecycle keeps a rejected entry from triggering a synchronous lazy load
+    # (MissingGreenlet) in the next entry's auth check.
+    caller = IdentitySnapshot.of(user, session=True)
+    async with maps_narrowed_first(db, request, caller, http_request) as narrowed:
+        results = await _run_entries(db, request, caller, http_request)
     for result in results:
         result.messages = (
             (result.messages or []) if request.manifest_version == "2" else None
         )
     maps = await run_manifest_maps(db, request, caller, results, http_request)
+    note_maps_narrowed_first(maps, narrowed)
     if request.manifest_version == "2":
         await describe_results(db, request, caller, http_request, results, maps)
     return ManifestApplyResponse(

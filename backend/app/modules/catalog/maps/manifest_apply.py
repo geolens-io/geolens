@@ -25,7 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
 from app.core.permissions import EDIT_METADATA
-from app.core.processing_port import MINTED_SHARE_KEY, PendingManifestDataset
+from app.core.processing_port import (
+    DATASET_UNAVAILABLE,
+    MINTED_SHARE_KEY,
+    PendingManifestDataset,
+)
 from app.core.record_types import capabilities
 from app.modules.auth import permissions as auth_permissions
 from app.modules.auth.schemas import GroupRef
@@ -141,12 +145,6 @@ MAP_APPLY_FAILED = "This map could not be published. Try again."
 MAP_BUSY = "Another change to this map is in progress. Try again shortly."
 
 log = structlog.get_logger()
-# One answer for a dataset that doesn't exist, isn't ready and can't be read,
-# so the answer tells a caller nothing about datasets they can't see.
-DATASET_UNAVAILABLE = (
-    "{layer}: its dataset doesn't exist, hasn't finished publishing, "
-    "or you can't read it."
-)
 
 KEY_THUMBNAIL_REFUSED = (
     "The thumbnail wasn't stored: A publish key can't replace a map's thumbnail"
@@ -438,7 +436,10 @@ def _check_layer(
             _message(
                 DATASET_NOT_READY,
                 "error",
-                DATASET_UNAVAILABLE.format(layer=label),
+                # One answer for a dataset that doesn't exist, isn't ready and
+                # can't be read, so it tells a caller nothing about datasets
+                # they can't see.
+                f"{label}{DATASET_UNAVAILABLE}",
                 fix="Wait for its job.",
                 layer=layer.key,
             )

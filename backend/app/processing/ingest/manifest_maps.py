@@ -7,7 +7,9 @@ this module resolves the layers' dataset keys and reports one result per map.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
+from typing import Any
 
 import structlog
 from fastapi import Request
@@ -17,7 +19,10 @@ from sqlalchemy.orm import aliased
 
 from app.core.identity import Identity
 from app.core.processing_port import (
+    DATASET_UNAVAILABLE,
     MINTED_SHARE_KEY,
+    EntrySharing,
+    NarrowsManifestMaps,
     PendingManifestDataset,
     withholding_share_links,
 )
@@ -28,6 +33,7 @@ from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
     ManifestApplyRequest,
     ManifestDataset,
+    ManifestMap,
     ManifestMapResult,
     ManifestMessage,
 )
@@ -41,6 +47,7 @@ from app.processing.ingest.manifest_share_links import (
     share_base_url,
 )
 
+DATASET_NOT_READY = "A052"
 OTHER_REFUSAL = "A099"
 
 MAPS_CHECK_FAILED = "The maps could not be checked. Try again."
@@ -136,6 +143,96 @@ def _map_result(result: dict, app_url: str | None) -> ManifestMapResult:
             app_url, map_result.map_id, minted["token"], minted["title"]
         )
     return map_result
+
+
+def _ip_address(http_request: Request | None) -> str | None:
+    if http_request is None or http_request.client is None:
+        return None
+    return http_request.client.host
+
+
+@asynccontextmanager
+async def maps_narrowed_first(
+    db: AsyncSession,
+    request: ManifestApplyRequest,
+    user: Identity,
+    http_request: Request,
+) -> AsyncIterator[dict[str, dict[str, Any]]]:
+    """Run the dataset entries inside the block, once the maps the publish
+    takes readers away from have lost them: a dataset can't be narrowed while
+    a shared map still shows it to the readers it would lose. A dry run judges
+    the entries as if they had. Yields, by map key, what to tell a map whose
+    own publish then writes nothing (``note_maps_narrowed_first``).
+
+    An entry whose key has a job in flight changes nothing yet, so it moves
+    no map."""
+    port = get_processing_port()
+    named = {
+        dataset.key: dataset
+        for dataset in request.datasets
+        if dataset.visibility is not None or dataset.groups is not None
+    }
+    if (
+        request.manifest_version != "2"
+        or not request.maps
+        or not named
+        or not isinstance(port, NarrowsManifestMaps)
+    ):
+        yield {}
+        return
+    ready = await ready_manifest_dataset_ids(db, named)
+    entries = {
+        dataset_id: EntrySharing(
+            named[key].visibility,
+            None if named[key].groups is None else tuple(named[key].groups),
+        )
+        for key, dataset_id in ready.items()
+    }
+    if not entries:
+        yield {}
+        return
+    async with port.maps_narrowed_first(
+        db,
+        request.maps,
+        user,
+        entries,
+        dry_run=request.dry_run,
+        ip_address=_ip_address(http_request),
+    ) as notes:
+        yield notes
+
+
+def note_maps_narrowed_first(
+    maps: Iterable[ManifestMapResult] | None, notes: dict[str, dict[str, Any]]
+) -> None:
+    """Tell a map in error that its sharing changed all the same."""
+    for result in maps or ():
+        if result.action == "error" and result.map_key in notes:
+            result.messages.append(
+                ManifestMessage.model_validate(notes[result.map_key])
+            )
+
+
+def _name_failed_datasets(
+    maps: Sequence[ManifestMap],
+    results: Sequence[ManifestMapResult],
+    failed_keys: set[str],
+) -> None:
+    """Reword A052 on a layer that names the dataset of an entry that failed
+    in this request: waiting for a job won't help it. A layer that names a
+    dataset by id keeps the general answer, which says nothing about what a
+    key belongs to."""
+    for entry, result in zip(maps, results, strict=True):
+        named = {layer.key: layer.dataset_key for layer in entry.layers}
+        for message in result.messages:
+            if (
+                message.code == DATASET_NOT_READY
+                and named.get(message.layer) in failed_keys
+                and message.message.endswith(DATASET_UNAVAILABLE)
+            ):
+                label = message.message.removesuffix(DATASET_UNAVAILABLE)
+                message.message = f"{label}: its dataset couldn't be published."
+                message.fix = "See the dataset's own message, then publish again."
 
 
 async def run_manifest_maps(
@@ -242,13 +339,11 @@ async def run_manifest_maps(
                 unsettled_dataset_ids=frozenset(unsettled),
                 public_fallback=request.public_fallback,
                 client=request.client,
-                ip_address=(
-                    http_request.client.host
-                    if http_request is not None and http_request.client
-                    else None
-                ),
+                ip_address=_ip_address(http_request),
             )
-        return [_map_result(result, app_url) for result in results]
+        answered = [_map_result(result, app_url) for result in results]
+        _name_failed_datasets(maps, answered, {r.dataset_key for r in failed})
+        return answered
     except Exception:  # broad: the dataset results above must still reach the caller
         log.exception("manifest_maps_check_failed")
         return [_failed(entry.key, MAPS_CHECK_FAILED) for entry in maps]

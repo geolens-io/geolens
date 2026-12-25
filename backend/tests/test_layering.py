@@ -1243,9 +1243,10 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Shared-map audience decisions stay behind the permission extension seam,
         # restricted maps' group members and embed tokens included, beside the
         # share-link lifecycle they gate; a planned group change is judged as
-        # stated grants, without writing them. A public map's layer changes meet
-        # the same public-dataset check as publishing it.
-        "backend/app/modules/catalog/maps/service_public.py": 1213,
+        # stated grants, without writing them, and a publish's dry run judges its
+        # own maps as planned. A public map's layer changes meet the same
+        # public-dataset check as publishing it.
+        "backend/app/modules/catalog/maps/service_public.py": 1230,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 654,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1288,7 +1289,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/platform/extensions/defaults_ai_anthropic.py": 372,
         "backend/app/platform/extensions/defaults_catalog_port.py": 579,
         # ProcessingPort signatures remain explicit across the catalog boundary.
-        "backend/app/platform/extensions/defaults_processing_port.py": 802,
+        "backend/app/platform/extensions/defaults_processing_port.py": 805,
         "backend/app/platform/extensions/defaults_extensions.py": 443,
         "backend/app/modules/catalog/search/service_filters.py": 415,
     }
@@ -1361,7 +1362,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes the sharing a changed or
     # repeated entry names.
-    "backend/app/processing/ingest/manifest_service.py": 1606,
+    "backend/app/processing/ingest/manifest_service.py": 1623,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
@@ -1371,10 +1372,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1259,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1260,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1132,
+    "backend/app/processing/ingest/manifest_schemas.py": 1135,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,

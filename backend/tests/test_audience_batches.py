@@ -276,6 +276,8 @@ async def test_lost_readers_keeps_each_predicates_fixed_bind():
 class _Broken(_Recording):
     """A session for which the map query finds a map and somebody is stranded."""
 
+    info: dict = {}
+
     async def execute(self, statement):
         self._record(statement)
         return self
