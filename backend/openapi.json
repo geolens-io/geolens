@@ -72283,6 +72283,82 @@
             }
           },
           {
+            "description": "Filter created_at >=",
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter created_at >=",
+              "title": "Date From"
+            }
+          },
+          {
+            "description": "Filter created_at <=",
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter created_at <=",
+              "title": "Date To"
+            }
+          },
+          {
+            "description": "Filter data_vintage_start >=",
+            "in": "query",
+            "name": "vintage_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter data_vintage_start >=",
+              "title": "Vintage Start"
+            }
+          },
+          {
+            "description": "Filter data_vintage_end <=",
+            "in": "query",
+            "name": "vintage_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter data_vintage_end <=",
+              "title": "Vintage End"
+            }
+          },
+          {
             "description": "As in /search/datasets/",
             "in": "query",
             "name": "needs_attention",

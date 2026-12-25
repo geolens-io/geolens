@@ -47756,6 +47756,14 @@ export interface operations {
                 geometry?: string | null;
                 /** @description Filter by collection membership */
                 collection_id?: string | null;
+                /** @description Filter created_at >= */
+                date_from?: string | null;
+                /** @description Filter created_at <= */
+                date_to?: string | null;
+                /** @description Filter data_vintage_start >= */
+                vintage_start?: string | null;
+                /** @description Filter data_vintage_end <= */
+                vintage_end?: string | null;
                 /** @description As in /search/datasets/ */
                 needs_attention?: boolean;
             };

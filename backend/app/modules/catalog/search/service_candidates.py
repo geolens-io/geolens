@@ -39,9 +39,8 @@ def _apply_search_only_filters(
 ) -> Select:
     """Apply filters that belong to /search but NOT to /facets.
 
-    Handles record_type, record_ids, external_ids, date_from, date_to,
-    vintage_start, vintage_end and cql2_filter. Spatial / keyword / org / srid
-    filters are already applied via _apply_common_filters and stay shared.
+    Handles record_type, record_ids, external_ids and cql2_filter. Everything
+    else is shared, in ``vetting_filters``.
     """
     if filters.record_type:
         stmt = stmt.where(Record.record_type == filters.record_type)
@@ -60,14 +59,6 @@ def _apply_search_only_filters(
                 Dataset.source_filename.in_(filters.external_ids),
             )
         )
-    if filters.date_from:
-        stmt = stmt.where(Record.created_at >= utc_midnight(filters.date_from))
-    if filters.date_to:
-        stmt = stmt.where(Record.created_at < utc_midnight(filters.date_to, 1))
-    if filters.vintage_start:
-        stmt = stmt.where(Record.temporal_start >= filters.vintage_start)
-    if filters.vintage_end:
-        stmt = stmt.where(Record.temporal_end <= filters.vintage_end)
 
     # CQL2 structured filter (applied AFTER visibility + facets)
     if filters.cql2_filter:
@@ -111,7 +102,7 @@ def vetting_filters(
     """Apply what every candidate must satisfy, however it matched the query.
 
     Visibility (Rule 1) and the shared filters always; the result-only filters
-    (record type, dates, CQL2) when ``search_only`` is set. Facets leave those
+    (record type, ids, CQL2) when ``search_only`` is set. Facets leave those
     off so the type counts cover every type.
     """
     stmt = apply_visibility_filter(stmt, user, user_roles, Record, DatasetGrant)
@@ -120,6 +111,14 @@ def vetting_filters(
     )
     if filters.needs_attention:
         stmt = stmt.where(needs_attention_clause(user, user_roles))
+    if filters.date_from:
+        stmt = stmt.where(Record.created_at >= utc_midnight(filters.date_from))
+    if filters.date_to:
+        stmt = stmt.where(Record.created_at < utc_midnight(filters.date_to, 1))
+    if filters.vintage_start:
+        stmt = stmt.where(Record.temporal_start >= filters.vintage_start)
+    if filters.vintage_end:
+        stmt = stmt.where(Record.temporal_end <= filters.vintage_end)
     if search_only:
         stmt = _apply_search_only_filters(stmt, filters, user, user_roles)
     return stmt

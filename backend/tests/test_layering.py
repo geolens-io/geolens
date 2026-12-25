@@ -1540,8 +1540,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/features/router.py": 1864,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate, and the
-    # facet counts take the search's needs_attention.
-    "backend/app/modules/catalog/search/router.py": 1509,
+    # facet counts take the search's dates and needs_attention.
+    "backend/app/modules/catalog/search/router.py": 1519,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,

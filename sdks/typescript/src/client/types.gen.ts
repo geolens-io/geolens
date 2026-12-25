@@ -34919,6 +34919,30 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
          */
         collection_id?: string | null;
         /**
+         * Date From
+         *
+         * Filter created_at >=
+         */
+        date_from?: string | null;
+        /**
+         * Date To
+         *
+         * Filter created_at <=
+         */
+        date_to?: string | null;
+        /**
+         * Vintage Start
+         *
+         * Filter data_vintage_start >=
+         */
+        vintage_start?: string | null;
+        /**
+         * Vintage End
+         *
+         * Filter data_vintage_end <=
+         */
+        vintage_end?: string | null;
+        /**
          * Needs Attention
          *
          * As in /search/datasets/
