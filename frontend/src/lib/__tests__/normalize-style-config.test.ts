@@ -75,6 +75,16 @@ describe('normalizeLayerStyleState', () => {
     });
   });
 
+  it('prefers the builder heatmap ramp over a leftover top-level one', () => {
+    const normalized = normalizeLayerStyleState(
+      { render_mode: 'heatmap', ramp: 'YlOrRd', builder: { heatmap_ramp: 'Viridis' } },
+      {},
+      'Point',
+    );
+
+    expect(normalized.style_config).toMatchObject({ ramp: 'Viridis', builder: { heatmapRamp: 'Viridis' } });
+  });
+
   it('preserves render-mode-only style configs for DEM/raster adapters', () => {
     const normalized = normalizeLayerStyleState(
       { render_mode: 'hillshade' },

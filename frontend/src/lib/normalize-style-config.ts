@@ -143,11 +143,15 @@ function normalizeBuilderStyleConfig(
     resolved[spec.builderKey] = resolvePaintFallback(spec, paint, normalizedRawBuilder);
   }
 
+  // The builder's ramp is the one drawn and edited; a top-level `ramp` can be
+  // left over from before the last pick.
   const heatmapRamp = typeof paint?.['_heatmap-ramp'] === 'string'
     ? paint['_heatmap-ramp'] as string
-    : typeof raw?.ramp === 'string' && raw.render_mode === 'heatmap'
-      ? raw.ramp as string
-      : normalizedRawBuilder.heatmapRamp as string | undefined;
+    : typeof normalizedRawBuilder.heatmapRamp === 'string'
+      ? normalizedRawBuilder.heatmapRamp
+      : typeof raw?.ramp === 'string' && raw.render_mode === 'heatmap'
+        ? raw.ramp
+        : undefined;
   const heatmapWeightColumn = typeof paint?.['_heatmap-weight-column'] === 'string'
     ? paint['_heatmap-weight-column'] as string
     : typeof raw?.weight_column === 'string'
@@ -262,7 +266,7 @@ export function normalizeStyleConfig(
     return {
       mode: 'graduated',
       column: '',
-      ramp: (raw.ramp ?? builder?.heatmapRamp ?? 'YlOrRd') as string,
+      ramp: (builder?.heatmapRamp ?? raw.ramp ?? 'YlOrRd') as string,
       render_mode: 'heatmap',
       ...(builder ? { builder } : {}),
     } as StyleConfig;
