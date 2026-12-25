@@ -521,7 +521,7 @@ function runCaptureNow(
 const THUMBNAIL_DEBOUNCE_MS = 500;
 const pendingCaptures = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** Per-map auto-capture initiation guard, module-level so it survives
+/** Auto-capture initiation guard per stored map version, module-level so it survives
  *  Vite-dev StrictMode unmount/remount cycles (which reset a per-hook ref and
  *  would allow a second PUT). `pendingCaptures` alone isn't enough: it is
  *  cleared when the trailing-edge timeout fires, so a later remount would
@@ -531,11 +531,14 @@ const pendingCaptures = new Map<string, ReturnType<typeof setTimeout>>();
  *  It is a bounded LRU: the just-captured key stays resident (so remounts are
  *  deduped) while old maps age out, so a server-side thumbnail deletion can
  *  re-trigger auto-capture after enough other maps are visited, without a
- *  hard reload. Keys are `userId:mapId` so a different user in the same
- *  browser does not inherit the previous user's entry.
+ *  hard reload. Keys name the user, so a different user in the same browser
+ *  does not inherit the previous user's entry, and the map's `updated_at`, so
+ *  a map changed since its last capture gets another. Uploading an image
+ *  leaves `updated_at` alone, so a capture never asks for the next one. The
+ *  value is the map id.
  *  `__resetThumbnailDebounceForTests` clears it in vitest setup. */
 const AUTO_CAPTURE_LRU_LIMIT = 64;
-const autoCapturedKeys = new Map<string, true>();
+const autoCapturedKeys = new Map<string, string>();
 // Only the newest capture for a map may run; an older one can still be waiting
 // on sources a later save removed.
 const captureGenerations = new Map<string, number>();
@@ -570,22 +573,22 @@ export function captureThumbnail(
   pendingCaptures.set(mapId, timer);
 }
 
-/** Whether an auto-capture should be initiated for this mapId in this
- *  session: true on the first call (marking the id taken), false afterwards
- *  until the guard is cleared. Callers run this before `captureThumbnail()`
+/** Whether an auto-capture should be initiated for this version of the map in
+ *  this session: true on the first call (marking the version taken), false
+ *  afterwards until the guard is cleared. Callers run this before `captureThumbnail()`
  *  so a StrictMode remount cannot bypass it. */
-export function shouldAutoCapture(mapId: string, userId: string | null): boolean {
+export function shouldAutoCapture(mapId: string, userId: string | null, updatedAt?: string): boolean {
   // Anonymous users (no resolvable user) share a stable 'anon' bucket so they
   // still get StrictMode dedupe within a tab.
-  const key = `${userId ?? 'anon'}:${mapId}`;
+  const key = `${userId ?? 'anon'}:${mapId}:${updatedAt ?? ''}`;
   if (autoCapturedKeys.has(key)) {
     // Refresh recency (re-insert at the tail) so an actively-edited map stays
     // resident through StrictMode unmount/remount churn rather than aging out.
     autoCapturedKeys.delete(key);
-    autoCapturedKeys.set(key, true);
+    autoCapturedKeys.set(key, mapId);
     return false;
   }
-  autoCapturedKeys.set(key, true);
+  autoCapturedKeys.set(key, mapId);
   // Map preserves insertion order; evict the oldest entries beyond the cap.
   while (autoCapturedKeys.size > AUTO_CAPTURE_LRU_LIMIT) {
     const oldest = autoCapturedKeys.keys().next().value;
@@ -597,11 +600,10 @@ export function shouldAutoCapture(mapId: string, userId: string | null): boolean
 
 /** Re-arms the guard when doCapture rejects a blank frame, so the retry on
  *  next open survives within an SPA session (the LRU outlives remounts).
- *  Keys are `userId:mapId` and doCapture doesn't know the user, so every
- *  entry for the map is dropped. */
+ *  doCapture doesn't know the user, so every entry for the map is dropped. */
 export function rearmAutoCapture(mapId: string): void {
-  for (const key of autoCapturedKeys.keys()) {
-    if (key.endsWith(`:${mapId}`)) autoCapturedKeys.delete(key);
+  for (const [key, capturedMapId] of autoCapturedKeys) {
+    if (capturedMapId === mapId) autoCapturedKeys.delete(key);
   }
 }
 

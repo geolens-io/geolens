@@ -1293,10 +1293,12 @@ export function useBuilderSave(state: SaveState) {
     // The per-instance `thumbCaptured` ref doesn't survive a Vite-dev
     // StrictMode unmount/remount, so a second hook instance for the same mapId
     // can re-enter with a fresh ref. The module-level `shouldAutoCapture`
-    // guard owns the "already initiated for this mapId this session" invariant,
-    // keyed per user so an auth switch doesn't inherit the previous entry.
+    // guard owns the "already initiated for this version of the map this
+    // session" invariant, keyed per user so an auth switch doesn't inherit the
+    // previous entry.
     const userId = useAuthStore.getState().user?.id ?? null;
-    if (!shouldAutoCapture(state.mapId, userId)) {
+    const updatedAt = queryClient.getQueryData<MapResponse>(queryKeys.maps.detail(state.mapId))?.updated_at;
+    if (!shouldAutoCapture(state.mapId, userId, updatedAt)) {
       thumbCaptured.current = state.mapId; // keep the instance ref consistent
       return;
     }

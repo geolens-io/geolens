@@ -3094,7 +3094,7 @@ describe('useBuilderSave', () => {
       // The cache never catches up, so the capture gives up and re-arms.
       act(() => { vi.advanceTimersByTime(5100); });
       expect(mockMap.once).not.toHaveBeenCalledWith('render', expect.any(Function));
-      expect(shouldAutoCapture('map-1', null)).toBe(true);
+      expect(shouldAutoCapture('map-1', null, '2026-11-25T08:05:00Z')).toBe(true);
       vi.useRealTimers();
     });
 
@@ -3791,6 +3791,39 @@ describe('useBuilderSave', () => {
         expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
       });
 
+      it('captures again after a remount only when the stored map changed, and never over unsaved edits', async () => {
+        vi.useFakeTimers();
+        const queryClient = new QueryClient();
+        const storeVersion = (updated_at: string) =>
+          queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', layers: [], updated_at });
+        const openAndCapture = async (hasUnsavedChanges = false) => {
+          const mockMap = createMockMap({ loaded: true });
+          const { result, unmount } = renderHookWithQueryClient(makeSaveState({
+            hasThumbnail: false,
+            localLayers: [],
+            hasUnsavedChanges,
+            mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+          }), queryClient);
+          act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+          act(() => { vi.advanceTimersByTime(500); });
+          if (mockMap.once.mock.calls.some((c: unknown[]) => c[0] === 'render')) {
+            await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+          }
+          unmount();
+          return mockUploadThumbnail.mock.calls.length;
+        };
+
+        storeVersion('2026-11-25T08:00:00Z');
+        expect(await openAndCapture()).toBe(1);
+        expect(await openAndCapture()).toBe(1);
+
+        storeVersion('2026-11-25T08:05:00Z');
+        expect(await openAndCapture(true)).toBe(1);
+        expect(await openAndCapture()).toBe(2);
+        expect(await openAndCapture()).toBe(2);
+        vi.useRealTimers();
+      });
+
       it('reset helper clears the module-level guard so a fresh test (or page) can auto-capture again', async () => {
         vi.useFakeTimers();
         const mockMap = createMockMap({ loaded: true });
@@ -4108,7 +4141,7 @@ describe('useBuilderSave', () => {
         act(() => { hook1.result.current.maybeAutoCaptureThumbnail(mockMap1 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap1); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
 
         // 2. OG 409 stale_write also re-arms auto-capture
         __resetThumbnailDebounceForTests();
@@ -4121,7 +4154,7 @@ describe('useBuilderSave', () => {
         act(() => { hook2.result.current.maybeAutoCaptureThumbnail(mockMap2 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap2); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
 
         // 3. Non-stale_write 500 error does not re-arm auto-capture
         __resetThumbnailDebounceForTests();
@@ -4136,7 +4169,7 @@ describe('useBuilderSave', () => {
         act(() => { hook3.result.current.maybeAutoCaptureThumbnail(mockMap3 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap3); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(false);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(false);
 
         vi.useRealTimers();
       });
@@ -4273,7 +4306,7 @@ describe('useBuilderSave', () => {
 
         expect(mockUploadThumbnail).not.toHaveBeenCalled();
         expect(mockUploadOgImage).not.toHaveBeenCalled();
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
       });
 
       it('never pairs a save\'s updated_at with an auto capture of the pre-save layers', async () => {
