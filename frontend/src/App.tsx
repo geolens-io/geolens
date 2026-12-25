@@ -150,10 +150,9 @@ function RootLayout() {
       {/* Analysis-job notifier, global so a materialize job that outlives the
           builder still reports when it lands. Needs router context for its
           "View dataset" action. A job still RUNNING at reload survives it
-          (the persisted store carries it); the completion toast is
-          `duration: Infinity` and NOT persisted, so a reload while it sits
-          unacknowledged drops the notification. The dataset is already in the
-          catalog, so that is accepted. */}
+          (the persisted store carries it); the completion toast is not
+          persisted, so a reload while it is open drops the notification. The
+          dataset is already in the catalog, so that is accepted. */}
       <AnalysisJobWatcher />
       <Suspense fallback={<LoadingState />}>
         {refuseInFrame ? (

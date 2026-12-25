@@ -373,6 +373,18 @@ describe('UnifiedStackPanel — basemap group rendering', () => {
 });
 
 describe('UnifiedStackPanel — folder group rendering', () => {
+  it('leaves folders out of the layer count', () => {
+    const group = makeLayer({ id: 'g1', dataset_name: 'My Group', layer_type: 'group:folder' });
+    const { rerender } = render(
+      <UnifiedStackPanel {...defaultProps({ layers: [group, makeLayer({ id: 'l1' })], groupMeta: {} })} />,
+    );
+    const header = () => screen.getByText('Layers').parentElement;
+    expect(header()).toHaveTextContent('Layers1');
+
+    rerender(<UnifiedStackPanel {...defaultProps({ layers: [group], groupMeta: {} })} />);
+    expect(header()).toHaveTextContent(/^Layers$/);
+  });
+
   it('renders FolderGroupRow for layers with layer_type starting with "group:"', () => {
     const groupLayer = makeLayer({
       id: 'g1',

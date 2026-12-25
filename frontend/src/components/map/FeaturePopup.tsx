@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n/i18n';
-import { Popup } from '@vis.gl/react-maplibre';
+import { Popup, useMap } from '@vis.gl/react-maplibre';
+import type { Popup as MaplibrePopup } from 'maplibre-gl';
 import { toast } from 'sonner';
 import { ChevronLeft, ChevronRight, Copy, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { truncateGraphemes } from '@/lib/text';
 import { splitTextWithUrls, classifyUrl } from '@/lib/popup-rich-text';
 import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
 import { substitutePopupTemplate } from '@/lib/popup-template';
+import { fitPopup } from '@/components/map/popup-fit';
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
@@ -91,6 +93,8 @@ export function FeaturePopup({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<MaplibrePopup>(null);
+  const { current: map } = useMap();
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -102,7 +106,8 @@ export function FeaturePopup({
     const previouslyFocused = document.activeElement as HTMLElement | null;
     // The popup sits inside its own map; a page can hold several maps.
     const ownMap = closeButtonRef.current?.closest<HTMLElement>('.maplibregl-map') ?? null;
-    closeButtonRef.current?.focus();
+    // Without scrolling: the popup can open past the map's edge, before it is fitted.
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => {
       // A control the reader moved to meanwhile keeps focus. Otherwise the map
       // takes it (canvas carries tabindex=0): this popup's map, or when that
@@ -120,6 +125,25 @@ export function FeaturePopup({
       restoreTarget?.focus?.();
     };
   }, []);
+
+  // Fitted again as rows load, another feature shows, or the map moves or changes size.
+  // A click on another feature moves the open popup without a map event.
+  useEffect(() => {
+    const popup = popupRef.current;
+    const root = popup?.getElement();
+    const container = root?.parentElement;
+    if (!map || !popup || !root || !container) return;
+    const fit = () => fitPopup(popup, map);
+    fit();
+    map.on('move', fit);
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    observer.observe(container);
+    return () => {
+      map.off('move', fit);
+      observer.disconnect();
+    };
+  }, [map, longitude, latitude, features, activeIndex]);
 
   // Escape closes the popup (focus is restored by the unmount effect above).
   // Document-level listener so it fires wherever focus is inside the popup,
@@ -301,6 +325,7 @@ export function FeaturePopup({
 
   return (
     <Popup
+      ref={popupRef}
       longitude={longitude}
       latitude={latitude}
       onClose={onClose}
@@ -377,7 +402,7 @@ export function FeaturePopup({
         )}
 
         {/* Properties */}
-        <div className="max-h-48 overflow-y-auto">
+        <div data-popup-rows className="max-h-48 overflow-y-auto">
           {featureRow.status === 'loading' && (
             <p role="status" className="text-xs text-muted-foreground py-1">
               {t('featurePopup.loadingFields')}
@@ -480,19 +505,23 @@ function routesToApi(pathname: string): boolean {
   return kept[0]?.toLowerCase() === 'api' && kept.length > 1;
 }
 
-/** Whether media at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
-function useMediaNeedsClick(srcUrl: string): boolean {
-  const { data, isError } = useFeatureFlags();
-  const signedIn = useAuthStore((s) => Boolean(s.token));
+/** Whether `srcUrl` is this site's own file. */
+function isOwnMedia(srcUrl: string): boolean {
   try {
     const url = new URL(srcUrl, window.location.href);
     // An /api/ path can answer with a redirect to a host the dataset's
     // publisher chose, so it counts as another site.
-    const apiPath = routesToApi(url.pathname);
-    if (url.origin === window.location.origin && !apiPath) return false;
+    return url.origin === window.location.origin && !routesToApi(url.pathname);
   } catch {
-    return true;
+    return false;
   }
+}
+
+/** Whether an image at `srcUrl` waits for a click, per the site's popup_media_loading setting. */
+function useImageNeedsClick(srcUrl: string): boolean {
+  const { data, isError } = useFeatureFlags();
+  const signedIn = useAuthStore((s) => Boolean(s.token));
+  if (isOwnMedia(srcUrl)) return false;
   // A failed refresh keeps the last value cached, so an error counts as unread.
   const mode = isError ? undefined : data?.popup_media_loading;
   if (mode === 'always') return false;
@@ -501,9 +530,9 @@ function useMediaNeedsClick(srcUrl: string): boolean {
   return !signedIn || isFrameableRoute(window.location.pathname);
 }
 
-function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string }) {
+function PopupImage({ srcUrl }: { srcUrl: string }) {
   const { t } = useTranslation('builder');
-  const needsClick = useMediaNeedsClick(srcUrl);
+  const needsClick = useImageNeedsClick(srcUrl);
   // The popup keeps this component when Next shows another feature with the
   // same field, so a click allows only the URL it was made for.
   const [allowedUrl, setAllowedUrl] = useState<string | null>(null);
@@ -533,31 +562,24 @@ function PopupMedia({ kind, srcUrl }: { kind: 'image' | 'video'; srcUrl: string 
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
       >
-        {t(kind === 'image' ? 'popup.loadImageFrom' : 'popup.loadVideoFrom', { host })}
+        {t('popup.loadImageFrom', { host })}
       </Button>
     );
   }
 
   return (
     <span ref={mediaRef} className="contents">
-      {kind === 'image' ? (
-    // A plain image avoids requiring CORS from hosts whose pixels are never
-    // read through a canvas. The thumbnail has no derivable caption, so
-    // an empty alt keeps screen readers from announcing its raw URL.
-    <img
-      src={srcUrl}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      referrerPolicy="no-referrer"
-      className="max-h-32 max-w-full rounded-sm object-contain"
-    />
-  ) : (
-    // The page policy has no media-src, so a video on another host stays
-    // empty; the link below is how the reader still reaches it.
-    // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
-    <video src={srcUrl} controls preload="metadata" className="max-h-32 max-w-full rounded-sm" />
-      )}
+      {/* A plain image avoids requiring CORS from hosts whose pixels are never
+          read through a canvas. The thumbnail has no derivable caption, so
+          an empty alt keeps screen readers from announcing its raw URL. */}
+      <img
+        src={srcUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        className="max-h-32 max-w-full rounded-sm object-contain"
+      />
     </span>
   );
 }
@@ -593,7 +615,13 @@ function ValueDisplay({
     if (kind === 'image' || kind === 'video') {
       return (
         <span className="block space-y-1">
-          <PopupMedia kind={kind} srcUrl={srcUrl} />
+          {kind === 'image' && <PopupImage srcUrl={srcUrl} />}
+          {/* The page policy has no media-src, so only this site's own videos can play;
+              any other gets just the link. */}
+          {kind === 'video' && isOwnMedia(srcUrl) && (
+            // eslint-disable-next-line jsx-a11y/media-has-caption -- user-supplied popup media has no caption track
+            <video src={srcUrl} controls preload="metadata" className="max-h-32 max-w-full rounded-sm" />
+          )}
           <a
             href={srcUrl}
             target="_blank"

@@ -15,6 +15,7 @@ import {
   utcTimestampText,
 } from '@/lib/maplibre-filter-utils';
 import { randomId } from '@/lib/random-id';
+import { isMissingColumn, MissingColumnNotice } from './MissingColumnNotice';
 
 interface FilterCondition {
   id: string;
@@ -448,10 +449,12 @@ export function LayerFilterEditor({
             {t('layerEditor.emptyResult.title', { defaultValue: '0 features in view — check your filter' })}
           </p>
           <p className="mt-1 text-mini text-muted-foreground">
-            {t('layerEditor.emptyResult.help', {
-              defaultValue:
-                'The current filter matches nothing in the visible map area. Matches may exist off-screen — pan or zoom out, adjust a condition, or clear the filter.',
-            })}
+            {conditions.some((c) => isMissingColumn(c.field, columnInfo))
+              ? t('layerEditor.emptyResult.missingColumn')
+              : t('layerEditor.emptyResult.help', {
+                  defaultValue:
+                    'The current filter matches nothing in the visible map area. Matches may exist off-screen — pan or zoom out, adjust a condition, or clear the filter.',
+                })}
           </p>
           <Button
             type="button"
@@ -569,6 +572,7 @@ export function LayerFilterEditor({
                     </SelectContent>
                   </Select>
                 </div>
+                <MissingColumnNotice column={cond.field} columns={columnInfo} help={t('filters.missingColumnHelp')} />
 
                 <div data-testid="filter-value-row" className="grid grid-cols-[minmax(5rem,6.5rem)_minmax(0,1fr)_1.75rem] items-center gap-1.5">
                   {/* Operator select */}

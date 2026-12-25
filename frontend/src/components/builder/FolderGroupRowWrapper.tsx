@@ -17,6 +17,7 @@ interface FolderGroupRowWrapperProps {
   onAddLayer: (id: string) => void;
   onUngroup: (id: string) => void;
   onDeleteGroup: (id: string) => void;
+  widgetCount?: number;
   // Multi-selection
   isMultiSelected?: boolean;
   isMultiSelectionActive?: boolean;
@@ -38,6 +39,7 @@ export const FolderGroupRowWrapper = memo(function FolderGroupRowWrapper({
   onAddLayer,
   onUngroup,
   onDeleteGroup,
+  widgetCount,
   isMultiSelected,
   isMultiSelectionActive,
   onCmdClick,
@@ -108,6 +110,7 @@ export const FolderGroupRowWrapper = memo(function FolderGroupRowWrapper({
         onAddLayer={onAddLayer}
         onUngroup={onUngroup}
         onDeleteGroup={onDeleteGroup}
+        widgetCount={widgetCount}
         isMultiSelected={isMultiSelected}
         isMultiSelectionActive={isMultiSelectionActive}
         onCmdClick={onCmdClick}

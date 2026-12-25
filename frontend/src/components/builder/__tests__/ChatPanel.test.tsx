@@ -5,6 +5,7 @@ import { sendChatMessage, streamChatMessage } from '@/api/maps';
 import { ApiError } from '@/api/client';
 import { ChatPanel, type LayerActions } from '../ChatPanel';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
+import type { WidgetInstance } from '@/components/widgets/contract';
 import { buildRenderAsPatch } from '../renderAs';
 import { DEFAULT_HEATMAP_PAINT } from '../layer-adapters/builder-defaults';
 
@@ -82,6 +83,7 @@ function renderPanel(
     mapId: 'map-1',
     layers: [makeLayer()],
     layerActions,
+    dashboardWidgets: [],
     onQueryResult: vi.fn(),
     onClearPreview: vi.fn(),
     ...rest,
@@ -1381,7 +1383,7 @@ describe('ChatPanel', () => {
     const c = makeLayer({ id: 'c', dataset_id: 'ds-c', sort_order: 1 });
     const d = makeLayer({ id: 'd', dataset_id: 'ds-d', sort_order: 2, opacity: 1 });
     const user = userEvent.setup();
-    const { rerender } = render(<ChatPanel mapId="map-1" layers={[a, c, d]} layerActions={actions} />);
+    const { rerender } = render(<ChatPanel mapId="map-1" layers={[a, c, d]} layerActions={actions} dashboardWidgets={[]} />);
 
     await typeAndSend(user, 'make a red');
     await waitFor(() => expect(actions.onPaintChange).toHaveBeenCalled());
@@ -1397,6 +1399,7 @@ describe('ChatPanel', () => {
           { ...a, sort_order: 2, paint: { 'fill-color': '#ff0000' } },
         ]}
         layerActions={actions}
+        dashboardWidgets={[]}
       />,
     );
     await user.click(await screen.findByRole('button', { name: /undo/i }));
@@ -1440,14 +1443,14 @@ describe('ChatPanel', () => {
       parent_group_id: 'g',
     } as MapLayerResponse;
     const user = userEvent.setup();
-    const { rerender } = render(<ChatPanel mapId="map-1" layers={[folder, inFolder]} layerActions={actions} />);
+    const { rerender } = render(<ChatPanel mapId="map-1" layers={[folder, inFolder]} layerActions={actions} dashboardWidgets={[]} />);
 
     await typeAndSend(user, 'make a red');
     await waitFor(() => expect(actions.onPaintChange).toHaveBeenCalled());
 
     // Moving the folder's only child out prunes the folder.
     const movedOut = makeLayer({ id: 'a', dataset_id: 'ds-a', sort_order: 0, paint: { 'fill-color': '#ff0000' } });
-    rerender(<ChatPanel mapId="map-1" layers={[movedOut]} layerActions={actions} />);
+    rerender(<ChatPanel mapId="map-1" layers={[movedOut]} layerActions={actions} dashboardWidgets={[]} />);
     await user.click(await screen.findByRole('button', { name: /undo/i }));
 
     const [restored] = onRestoreLayers.mock.calls[0][0] as (MapLayerResponse & { parent_group_id?: string })[];
@@ -1957,6 +1960,61 @@ describe('ChatPanel — confirm-before-apply staging (Phase 1135 AI-01 / AI-09)'
   });
 });
 
+describe('ChatPanel — message box', () => {
+  it('keeps the focus after an answer', async () => {
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'done', data: { explanation: 'All set' } };
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    const box = screen.getByRole('combobox');
+    await user.type(box, 'hello');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText('All set');
+    expect(box).toHaveFocus();
+  });
+
+  it('lists whole command names', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.type(screen.getByRole('combobox'), '/');
+    expect(screen.getByText('/filter')).not.toHaveClass('truncate');
+  });
+});
+
+describe('ChatPanel — staged layer names', () => {
+  it('shows the whole name of a layer to remove', async () => {
+    const name = 'Parcels touching the one percent floodplain, 2027 assessment, north half';
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'actions', data: { actions: [{ type: 'remove_layer', layer_id: 'layer-1' }] } };
+      yield { event: 'done', data: { explanation: 'Staged' } };
+    });
+    const user = userEvent.setup();
+    renderPanel({ layers: [makeLayer({ id: 'layer-1', display_name: name, dataset_feature_count: null })] });
+    await typeAndSend(user, 'remove it');
+
+    const label = await screen.findByText(`Remove "${name}"`);
+    expect(label.closest('.truncate')).toBeNull();
+  });
+
+  it('says how many dashboard widgets a layer to remove takes along', async () => {
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'actions', data: { actions: [{ type: 'remove_layer', layer_id: 'layer-1' }] } };
+      yield { event: 'done', data: { explanation: 'Staged' } };
+    });
+    const user = userEvent.setup();
+    const widget = (id: string, layer_id: string) => ({ id, layer_id }) as unknown as WidgetInstance;
+    renderPanel({
+      layers: [makeLayer({ id: 'layer-1' })],
+      dashboardWidgets: [widget('a', 'layer-1'), widget('b', 'layer-1'), widget('c', 'layer-2')],
+    });
+    await typeAndSend(user, 'remove it');
+
+    expect(await screen.findByText('This also deletes 2 dashboard widgets.')).toBeInTheDocument();
+  });
+});
+
 describe('ChatPanel — inline data-analysis card (Phase 1135 AI-08)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -2115,6 +2173,8 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     const banner = await screen.findByRole('alert');
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent(/AI is unavailable/i);
+    // It sticks over the messages, so its background can't be see-through.
+    expect(banner.className).not.toMatch(/\bbg-[\w-]+\/\d/);
     const retryBtn = within(banner).getByRole('button', { name: /retry/i });
     expect(retryBtn).toBeInTheDocument();
     // Inline error bubble suppressed — no Retry button OUTSIDE the alert region
@@ -2150,6 +2210,39 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['10 per 1 minute', 'Too many questions in a short time. Wait a minute, then try again.'],
+    [
+      'Too many AI requests in progress. Try again when one finishes.',
+      'Your earlier AI requests are still running. Try again when one finishes.',
+    ],
+    [
+      'Daily AI token budget exceeded. Try again later.',
+      'Daily AI usage limit reached. Try again tomorrow or ask an admin to raise the budget.',
+    ],
+  ])('names the limit behind a 429 (%s)', async (detail, message) => {
+    // eslint-disable-next-line require-yield
+    mockStreamChat.mockImplementationOnce(async function* () {
+      throw new ApiError('Too many requests', 429, detail);
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await typeAndSend(user, 'one more');
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it('names an administrator switching AI off, not a lost permission', async () => {
+    mockStreamChat.mockImplementationOnce(async function* () {
+      yield { event: 'error', data: { message: 'AI features are disabled by administrator', status: 403 } };
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await typeAndSend(user, 'one more');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('An administrator has disabled AI for this instance.');
+  });
+
   it('401 falls through to existing inline error bubble — banner NOT rendered', async () => {
     // eslint-disable-next-line require-yield
     mockStreamChat.mockImplementationOnce(async function* () {
@@ -2165,7 +2258,6 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
-    // Existing inline error bubble path renders the session-expired text (t('chat.errorSessionExpired'))
     expect(await screen.findByText(/please log in again|session expired\. please/i)).toBeInTheDocument();
   });
 

@@ -88,7 +88,7 @@ export function buildColormapTileUrl(
   if (typeof colormap === 'string' && colormap && colormap !== 'gray') {
     params.set('colormap_name', colormap);
   }
-  // minmax is the default (dtype) rescale; percentile/stddev compute a stats-based
+  // minmax is the server's default rescale; percentile/stddev compute a stats-based
   // rescale server-side that applies regardless of colormap — forward independently.
   if (typeof stretch === 'string' && stretch !== 'minmax') {
     params.set('stretch', stretch);

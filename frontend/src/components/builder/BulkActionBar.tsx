@@ -44,6 +44,8 @@ interface BulkActionBarProps {
    * layers…".
    */
   deletingCount?: number;
+  /** Dashboard widgets by the id of the layer they read. */
+  widgetCounts?: ReadonlyMap<string, number>;
 }
 
 export const BulkActionBar = memo(function BulkActionBar({
@@ -57,6 +59,7 @@ export const BulkActionBar = memo(function BulkActionBar({
   onBulkApplyStyle,
   isDeleting = false,
   deletingCount,
+  widgetCounts,
 }: BulkActionBarProps) {
   const { t } = useTranslation('builder');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -127,6 +130,8 @@ export const BulkActionBar = memo(function BulkActionBar({
     [selectedLayers],
   );
 
+  const widgetCount = selectedLayers.reduce((sum, l) => sum + (widgetCounts?.get(l.id) ?? 0), 0);
+
   const avgOpacity =
     N > 0
       ? selectedLayers.reduce((sum, l) => sum + (l.opacity ?? 1), 0) / N
@@ -193,7 +198,7 @@ export const BulkActionBar = memo(function BulkActionBar({
       data-bulk-action-bar="true"
       className={cn(
         'sticky bottom-0 flex items-center gap-2 px-3',
-        'h-12 bg-[var(--surface-2)] border-t border-[var(--border)]',
+        'min-h-12 bg-[var(--surface-2)] border-t border-[var(--border)]',
         'rounded-bl-[var(--radius-md)] rounded-br-[var(--radius-md)]',
         'transition-[transform,opacity] duration-[--motion-fast]',
         mounted ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
@@ -248,17 +253,18 @@ export const BulkActionBar = memo(function BulkActionBar({
           // restoration on every exit path.
           aria-modal="true"
           aria-labelledby={confirmId}
-          className="flex items-center gap-2 w-full"
+          className="flex flex-wrap items-center justify-end gap-2 w-full py-2"
           onClick={(e) => e.stopPropagation()}
           onKeyDown={handleConfirmKeyDown}
         >
           <p
             id={confirmId}
-            className="flex-1 text-sm text-destructive text-center"
+            className="basis-full text-sm text-destructive"
           >
             {/* The confirm promises only what the handler will
                 actually delete — group rows are filtered out of the batch. */}
             {t('bulkActions.deleteConfirmLabel', { count: deletableCount })}
+            {widgetCount > 0 && ` ${t('layerEditor.confirmDelete.widgets', { count: widgetCount })}`}
           </p>
           <Button
             type="button"

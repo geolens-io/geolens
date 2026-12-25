@@ -62,44 +62,25 @@ describe('formatRfValue', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// metersPerPixel — classic Web Mercator formula
-// ---------------------------------------------------------------------------
-
 describe('metersPerPixel', () => {
-  it('returns ≈ 156543.034 at equator zoom 0', () => {
-    expect(metersPerPixel(0, 0)).toBeCloseTo(156543.034, 0);
-  });
-
-  it('returns ≈ 38.218 at equator zoom 12', () => {
-    expect(metersPerPixel(0, 12)).toBeCloseTo(38.218, 2);
-  });
-
-  it('returns ≈ 19.109 at lat 60° zoom 12 (cos(60°) = 0.5)', () => {
-    expect(metersPerPixel(60, 12)).toBeCloseTo(19.109, 2);
-  });
-
-  it('returns ≈ 19.109 at lat -60° zoom 12 (cos symmetric)', () => {
-    expect(metersPerPixel(-60, 12)).toBeCloseTo(19.109, 2);
+  // MapLibre draws the world 512 px wide at zoom 0.
+  it.each([
+    [0, 0, 78271.517],
+    [0, 12, 19.109],
+    [60, 12, 9.555],
+    [-60, 12, 9.555],
+  ])('at latitude %d and zoom %d is %d', (lat, zoom, expected) => {
+    expect(metersPerPixel(lat, zoom)).toBeCloseTo(expected, 2);
   });
 });
 
-// ---------------------------------------------------------------------------
-// formatRepresentativeFraction — composed helper
-// ---------------------------------------------------------------------------
-
 describe('formatRepresentativeFraction', () => {
-  it('returns a 1:1XXk value at lat=0, zoom=12 (sanity check)', () => {
-    // At equator z=12: M_PER_PX ≈ 38.22, denominator ≈ 144 478 → ~"1:144k"
-    // Accept any value in the 100k–199k range (allows for rounding variation).
-    const result = formatRepresentativeFraction(0, 12);
-    expect(result).toMatch(/^1:1\d\d(\.\d)?k$/);
+  it('gives the scale at 96 pixels per inch', () => {
+    expect(formatRepresentativeFraction(0, 12)).toBe('1:72.2k');
   });
 
   it('returns a plain-integer denominator at very high zoom mid-latitude', () => {
-    // At lat=45, zoom=21 the denominator is ~750 — in plain-int range.
-    const result = formatRepresentativeFraction(45, 21);
-    expect(result).toMatch(/^1:\d+$/);
+    expect(formatRepresentativeFraction(45, 21)).toBe('1:100');
   });
 
   it('returns "1:1" at lat=90 (cos(90°)=0 → denominator collapses → clamped)', () => {

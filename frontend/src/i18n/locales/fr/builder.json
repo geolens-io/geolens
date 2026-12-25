@@ -257,7 +257,7 @@
     "extrusionRange_one": "{{min}}–{{max}} dans un échantillon de {{count}} valeur",
     "extrusionRange_other": "{{min}}–{{max}} dans un échantillon de {{count}} valeurs",
     "heightColumn": "Colonne de hauteur",
-    "heightColumnRemoved": "La colonne de hauteur « {{column}} » a été supprimée lors du rechargement. Sélectionnez une nouvelle colonne ou effacez ce paramètre.",
+    "heightColumnRemoved": "La colonne de hauteur « {{column}} » a été supprimée lors de la réimportation. Sélectionnez une nouvelle colonne ou effacez ce paramètre.",
     "lineEnds": "Extrémités de ligne",
     "lineCap": "Extrémité",
     "lineCapButt": "Plat",
@@ -394,6 +394,7 @@
     "resetConfirmCancel": "Conserver le style"
   },
   "filters": {
+    "missingColumnHelp": "Choisissez une autre colonne ou supprimez la condition.",
     "title": "Filtres",
     "layerTitle": "Filtre de couche",
     "clearAll": "Tout effacer",
@@ -426,7 +427,9 @@
     "clearLayer": "Effacer le filtre de {{layer}}",
     "combinator": "Condition de correspondance"
   },
+  "missingColumn": "La colonne « {{column}} » n'est plus disponible.",
   "labels": {
+    "missingColumnHelp": "Choisissez une autre colonne ou désactivez les étiquettes.",
     "title": "Étiquettes",
     "scopeHelp": "Les paramètres d'étiquettes s'appliquent uniquement à cette couche.",
     "column": "Colonne",
@@ -475,8 +478,7 @@
     "noColumns": "Cette couche n'a pas de colonnes inspectables.",
     "mediaHint": "Les URL et images dans les valeurs de champ s'affichent automatiquement sous forme de liens et aperçus.",
     "showFullValue": "Afficher la valeur complète",
-    "loadImageFrom": "Charger l'image depuis {{host}}",
-    "loadVideoFrom": "Charger la vidéo depuis {{host}}"
+    "loadImageFrom": "Charger l'image depuis {{host}}"
   },
   "dataDriven": {
     "title": "Style piloté par les données",
@@ -493,7 +495,7 @@
     "numericColumnsAvailable_one": "{{count}} colonne numérique disponible en mode gradué.",
     "numericColumnsAvailable_other": "{{count}} colonnes numériques disponibles en mode gradué.",
     "switchToGraduated": "Passer en mode gradué",
-    "missingColumnHelp": "La colonne \"{{column}}\" n'est plus disponible. Choisissez une autre colonne ou effacez le style piloté par les données.",
+    "missingColumnHelp": "Choisissez une autre colonne ou effacez le style piloté par les données.",
     "statsUnavailableHelp": "Les statistiques ne sont pas encore disponibles pour cette colonne. Choisissez une autre colonne numérique ou réessayez après le traitement du jeu de données.",
     "colorRamp": "Palette de couleurs",
     "method": "Méthode",
@@ -694,6 +696,10 @@
     "revokeConfirmDescription": "Le lien cessera de fonctionner immédiatement et les jetons d’intégration de cette carte seront invalidés. Cette action est irréversible.",
     "revokeConfirmCancel": "Annuler",
     "revokeConfirmAction": "Révoquer le lien",
+    "regenerateLinkConfirmTitle": "Régénérer le lien de partage ?",
+    "regenerateLinkConfirmDescription": "Le lien actuel cessera de fonctionner immédiatement, tout comme les pages qui intègrent cette carte avec lui. Partagez le nouveau lien et le nouveau code d'intégration à la place. Cette action est irréversible.",
+    "regenerateEmbedConfirmTitle": "Régénérer le jeton d'intégration ?",
+    "regenerateEmbedConfirmDescription": "Les pages qui intègrent cette carte avec le jeton actuel cesseront immédiatement de l'afficher. Collez-y le nouveau code d'intégration. Cette action est irréversible.",
     "makePublicConfirmTitle": "Rendre cette carte publique ?",
     "makePublicBlockedTitle": "Cette carte ne peut pas encore être publique",
     "makePublicConfirmDescription": "Tout le monde pourra voir cette carte et la trouver dans le catalogue Cartes, sans lien de partage.",
@@ -768,9 +774,6 @@
     "cancelled": "Annulé.",
     "streamInterrupted": "Réponse interrompue — certaines modifications ont été appliquées.",
     "errorFriendly": "Quelque chose s'est mal passé. Veuillez réessayer.",
-    "errorSessionExpired": "Session expirée. Veuillez vous reconnecter.",
-    "errorForbidden": "Vous n'avez pas la permission d'utiliser le chat IA.",
-    "errorAiUnavailable": "Le service IA est temporairement indisponible.",
     "errorModelUnsupported": "Le modèle d'IA de ce site nécessite l'API Responses d'OpenAI. Demandez à un administrateur de l'activer ou de choisir un autre modèle.",
     "retry": "Réessayer",
     "undo": "Annuler",
@@ -807,12 +810,12 @@
       "reject": "Rejeter",
       "acceptAction": "Accepter {{action}}",
       "rejectAction": "Rejeter {{action}}",
-      "chipAdd": "Ajouter \"{{name}}\"",
-      "chipAddBelow": "Ajouter \"{{name}}\" sous \"{{ref}}\"",
-      "chipRemove": "Supprimer \"{{name}}\"",
-      "chipRemoveFeatures_one": "Supprimer \"{{name}}\" ({{count}} entité)",
-      "chipRemoveFeatures_other": "Supprimer \"{{name}}\" ({{count}} entités)",
-      "chipRemoveFeatures_many": "Supprimer \"{{name}}\" ({{count}} d'entités)",
+      "chipAdd": "Ajouter « {{name}} »",
+      "chipAddBelow": "Ajouter « {{name}} » sous « {{ref}} »",
+      "chipRemove": "Supprimer « {{name}} »",
+      "chipRemoveFeatures_one": "Supprimer « {{name}} » ({{count}} entité)",
+      "chipRemoveFeatures_other": "Supprimer « {{name}} » ({{count}} entités)",
+      "chipRemoveFeatures_many": "Supprimer « {{name}} » ({{count}} d'entités)",
       "regionLabel": "Actions IA en attente"
     },
     "queryResult": {
@@ -829,8 +832,7 @@
     "bannerUnavailableTitle": "L'IA est indisponible",
     "bannerUnavailableBody": "Le service d'IA est temporairement indisponible. Réessayez dans un instant.",
     "bannerRetry": "Réessayer",
-    "bannerDismiss": "Ignorer",
-    "errorRateLimited": "Limite quotidienne d'utilisation de l'IA atteinte. Réessayez demain ou demandez à un administrateur d'augmenter le budget."
+    "bannerDismiss": "Ignorer"
   },
   "basemap": {
     "title": "Fond de carte",
@@ -913,8 +915,8 @@
   "toasts": {
     "mapSaved": "Carte enregistrée",
     "mapSavedAfterRemoteChange": "Enregistré. Certaines couches avaient déjà changé dans une autre session, ces modifications ont donc été ignorées.",
-    "saveConflictReload": "Cette carte a changé dans une autre session. Rechargez la carte pour obtenir la dernière version, puis enregistrez à nouveau.",
-    "layerChangeConflictReload": "Cette carte a changé dans une autre session. Rechargez la carte pour obtenir la dernière version, puis réessayez.",
+    "saveConflictReload": "Cette carte a changé dans une autre session, vos modifications n'ont donc pas été enregistrées. Recharger la page affiche la dernière version et les supprime. Copiez d'abord ce que vous voulez garder.",
+    "layerChangeConflictReload": "Cette carte a changé dans une autre session, cette modification n'a donc pas été faite. Recharger la page affiche la dernière version et supprime vos modifications non enregistrées.",
     "saveFailed": "Échec de l'enregistrement de la carte",
     "saveFailedWithDetail": "Échec de l'enregistrement de la carte : {{detail}}",
     "layerRemoved": "Couche supprimée",
@@ -945,7 +947,7 @@
     "mapDuplicated": "Carte dupliquée avec succès",
     "mapDuplicateFailed": "Échec de la duplication de la carte",
     "mapForkedExcluded": "Carte dérivée ! {{count}} couche(s) exclue(s) -- vous n'avez pas accès à ces jeux de données",
-    "popupConfigInvalidNamed": "Impossible d'enregistrer : la couche \"{{layerName}}\" a une expression de popup invalide.",
+    "popupConfigInvalidNamed": "Impossible d'enregistrer : le titre du popup de la couche « {{layerName}} » utilise une colonne qui n'est pas disponible ({{columns}}). Modifiez le modèle du titre dans l'onglet Popup de la couche.",
     "popupConfigBackendRejected": "Le serveur a rejeté la configuration du popup ({{field}}). Ajustez le modèle de popup de la couche et enregistrez à nouveau.",
     "layerFallbackName": "Couche sans titre",
     "terrainDisabledSourceRemoved": "Relief 3D désactivé — sa couche source a été supprimée.",
@@ -1149,7 +1151,7 @@
     "failed": "Impossible d'enregistrer l'aperçu comme jeu de données."
   },
   "previewRow": {
-    "ephemeralTag": "Éphémère — non enregistré"
+    "ephemeralTag": "Non enregistré"
   },
   "plugins": {
     "measurement": {
@@ -1174,7 +1176,7 @@
       "editLegend": "Modifier la légende",
       "entryLabelPlaceholder": "Libellé pour {{name}}"
     },
-    "closePlugin": "Fermer le plugin",
+    "closePlugin": "Fermer {{name}}",
     "pluginError": "Ce plugin a rencontré une erreur"
   },
   "drawing": {
@@ -1277,7 +1279,7 @@
       "export": "Exporter",
       "import": "Importer"
     },
-    "exportHint": "Télécharger `{{filename}}` avec les sources, couches, filtres, étiquettes, sprites, glyphes et métadonnées de viewport.",
+    "exportHint": "Télécharger {{filename}} avec les sources, couches, filtres, étiquettes, sprites, glyphes et métadonnées de viewport.",
     "exportButton": "Exporter JSON",
     "importButton": "Importer JSON",
     "importHint": "L'importation crée une nouvelle carte — votre carte actuelle ne sera pas modifiée.",
@@ -1520,6 +1522,8 @@
     "confirmDelete": {
       "message": "Supprimer « {{name}} » ? Cette action est irréversible.",
       "messageDissolvesGroup": "Supprimer « {{name}} » ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
+      "widgets_one": "{{count}} widget du tableau de bord sera aussi supprimé.",
+      "widgets_other": "{{count}} widgets du tableau de bord seront aussi supprimés.",
       "delete": "Supprimer",
       "keep": "Conserver la couche"
     },
@@ -1542,6 +1546,7 @@
       "columns": "Colonnes"
     },
     "emptyResult": {
+      "missingColumn": "Le filtre utilise une colonne qui n'est plus disponible. Modifiez la condition ou effacez le filtre.",
       "title": "0 entités visibles — vérifiez votre filtre",
       "help": "Le filtre actuel ne correspond à rien dans la zone visible de la carte. Des correspondances peuvent exister hors écran — déplacez la carte ou dézoomez, ajustez une condition ou effacez le filtre.",
       "clear": "Effacer le filtre"
