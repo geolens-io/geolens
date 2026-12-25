@@ -104,7 +104,9 @@ if [ "$1" = "compose" ]; then
   done
   case "$1" in
     version) exit 0 ;;
-    stop)    echo "stop_app" >> "$LOG"; await_reader_exit stop; [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
+    stop)    echo "stop_app" >> "$LOG"; await_reader_exit stop
+      [ "$MIGRATE_MODE" != interrupted-stop ] || kill -TERM "$(cat "$SCRIPT_PID")"
+      [ "$STOP_MODE" = "fail" ] && exit 1; exit 0 ;;
     pull)
       echo "pull" >> "$LOG"
       [ "$MIGRATE_MODE" != failed-pull ] || exit 1
@@ -777,6 +779,19 @@ for shell in bash dash; do
     ok "TERM during the dump brings the old writers back ($shell)"
   else
     bad "TERM during the dump left the writers stopped ($shell)"
+  fi
+
+  # The stop has its output redirected, which must not swallow the messages.
+  seed_prod_env
+  printf 'DATABASE_URL_OVERRIDE=postgresql://managed.example.com/geolens\n' >> "$FAKE/.env"
+  (RUN_SHELL="$shell" run_upgrade interrupted-stop --external-db-backup-taken 1.2.4)
+  if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of restore_app)" ] && [ -z "$(pos_of migrate_up)" ] \
+     && grep -q '^Restarting GeoLens 1.2.3' "$WORK/out.txt" \
+     && grep -q 'api + worker are running again' "$WORK/out.txt" \
+     && grep -q 'Your backup may now lack recent edits' "$WORK/out.txt"; then
+    ok "TERM during the stop brings the old writers back and says so ($shell)"
+  else
+    bad "TERM during the stop left the writers stopped or said nothing ($shell)"
   fi
 
   seed_prod_env

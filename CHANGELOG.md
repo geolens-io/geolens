@@ -612,8 +612,9 @@ restart and what to do when an upgrade fails partway.
   In that case the next run says how to check and how to clear the lock.
 - `scripts/upgrade.sh` restarts the previous release on a first attempt if it is
   interrupted, or its output pipe closes, after it stopped the API and worker
-  and before the migration. Once the migration has succeeded, a closed output
-  pipe no longer stops the upgrade.
+  and before it saves the rollback record for the migration. Once the migration
+  has succeeded, an output pipe that closed before the new release starts no
+  longer stops the upgrade.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

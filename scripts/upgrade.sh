@@ -1068,10 +1068,10 @@ writers_ready() {
 
 WRITERS_HANDLED=false
 report_restore() {
-  WRITERS_HANDLED=true
   # A signal or a message that nobody can read must not stop the restart.
   set +e
   trap '' HUP INT PIPE TERM
+  WRITERS_HANDLED=true
   if [ "$RETRY" = 1 ]; then
     warn "A previous attempt may have committed migrations. Leaving writers stopped. See $RECORD."
     return 0
@@ -1094,6 +1094,8 @@ report_restore() {
 # brings the previous writers back.
 outage_trap() {
   rc=$?
+  # Bash can run this while a call to compose() still has its output redirected.
+  exec >&8 2>&9
   set +e
   trap '' HUP INT PIPE TERM
   if [ "$rc" -ne 0 ] && [ "$WRITERS_HANDLED" = false ]; then
@@ -1104,6 +1106,7 @@ outage_trap() {
 }
 
 say "Step 2/5: stopping api + worker — the upgrade outage starts here"
+exec 8>&1 9>&2
 trap outage_trap EXIT
 # A failed stop cannot guarantee a consistent snapshot.
 if ! compose stop api worker >/dev/null 2>&1; then
@@ -1255,6 +1258,7 @@ rollback_trap() {
   cleanup_upgrade
 }
 trap rollback_trap EXIT
+exec 8>&- 9>&-
 
 # Single-file bind mounts keep the original inode after Git replaces a
 # file. Recreate once for stale mounts or images after verifying the dump
