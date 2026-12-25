@@ -41,13 +41,16 @@ class ManifestApplyEntryResult:
         errors (list[str] | Unset):
         messages (list[ManifestMessage] | None | Unset): Coded messages for the entry. Left out in manifest version 1.
         visibility (None | str | Unset): Who can see the dataset once the entry's job finishes: the level the entry
-            writes, or the stored one when it writes none. Null when the entry failed or the dataset can't be read. Left out
-            in manifest version 1.
+            writes, or the stored one when it writes none. While a job that another account accepted from a held run is
+            pending, the job's groups aren't counted, so this can read private for a dataset that ends restricted, or the
+            reverse. Null when the entry failed or the dataset can't be read. Left out in manifest version 1.
         links (ManifestDatasetLinks | None | Unset): Links to the dataset. Null when there is no dataset yet or the
             caller can't read it. Left out in manifest version 1.
         groups (list[str] | None | Unset): Names of the groups the dataset is shared with once the entry's job finishes.
-            Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry
-            failed or the caller can't see the dataset's groups. Left out in manifest version 1.
+            Empty for a private dataset, whose earlier grants admit nobody until it is shared again. While a job that
+            another account accepted from a held run is pending, these are the dataset's groups now, which the job may still
+            change, and the list is empty when `visibility` reads private. Null when the entry failed or the caller can't
+            see the dataset's groups. Left out in manifest version 1.
         job_pending (bool | None | Unset): True when the entry matched an earlier apply's job that is still queued or
             running, so `job_id` is not finished. False otherwise: a `create` or `update` queues a new job, which a client
             polls by `job_id` all the same, and a `blocked` entry's job has ended, so accept its `run_id` instead. Left out
