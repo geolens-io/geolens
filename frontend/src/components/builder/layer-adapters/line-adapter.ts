@@ -7,6 +7,7 @@ import {
   getFeatureOpacity,
   sourceLayerSpec,
 } from './shared';
+import { colorAlpha } from '@/lib/color-alpha';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { addDescribedLayer, writeDescribedLayer, writeDescribedVisibility } from '../layer-writer';
 import { labelLayerId, withLabelCompanion } from '../label-layer-utils';
@@ -86,7 +87,7 @@ const ARROW_IMAGE: ImageSpec = {
 
 function arrowConfig(input: AdapterLayerInput) {
   const builder = getBuilderStyleConfig(input);
-  const stored = input.paint['line-color'];
+  const stored = withoutLineGradient(input.paint)['line-color'];
   const lineColor = typeof stored === 'string' || Array.isArray(stored) ? stored : MAP_COLORS.default.fill;
   return {
     color: typeof builder.arrowColor === 'string' ? builder.arrowColor : lineColor,
@@ -128,9 +129,31 @@ function arrowSpec(input: AdapterLayerInput): LayerSpec {
   };
 }
 
+/** The first of a gradient's most opaque stop colours, so a gradient that fades in still shows; undefined when it lists none. */
+function gradientStopColor(gradient: unknown): string | undefined {
+  if (!Array.isArray(gradient) || !/^(step|interpolate)/.test(String(gradient[0]))) return undefined;
+  const colors = gradient.slice(1).filter((value): value is string => typeof value === 'string');
+  return colors.reduce<string | undefined>(
+    (best, color) => (best === undefined || colorAlpha(color) > colorAlpha(best) ? color : best),
+    undefined,
+  );
+}
+
+/**
+ * The paint with a stored `line-gradient` swapped for one of its colours.
+ * MapLibre draws a gradient only from a GeoJSON source and paints the line black
+ * from vector tiles, which every saved line layer draws from. The stored paint
+ * keeps the gradient.
+ */
+export function withoutLineGradient(paint: Record<string, unknown>): Record<string, unknown> {
+  const { 'line-gradient': gradient, ...rest } = paint;
+  if (gradient == null) return paint;
+  return { ...rest, 'line-color': gradientStopColor(gradient) ?? rest['line-color'] ?? MAP_COLORS.default.fill };
+}
+
 /** The line paint the adapter adds: the stored line keys, or the default line paint when none are stored. */
 export function resolveLinePaint(paint: Record<string, unknown>): Record<string, unknown> {
-  const linePaint = filterPaintForLayerType(paint, 'line');
+  const linePaint = filterPaintForLayerType(withoutLineGradient(paint), 'line');
   return Object.keys(linePaint).length > 0 ? linePaint : { ...DEFAULT_LINE_PAINT };
 }
 
@@ -139,22 +162,13 @@ export function resolveLinePaint(paint: Record<string, unknown>): Record<string,
  * fallbacks, or the default line paint when none survive, then each stored
  * expression. Master opacity rides on `line-layer-opacity`, its own tier in
  * maplibre-gl v6, leaving the per-feature `line-opacity` unmultiplied.
- *
- * line-gradient REQUIRES an expression that consumes ['line-progress']; there is
- * no valid scalar fallback, so it is excluded from the "is paint empty" check.
- * The writer's EXPRESSION_ONLY_PAINT keeps a real gradient expression out of the
- * initial addLayer call; reconcilePaint installs it.
  */
 function linePaint(input: AdapterLayerInput): Record<string, unknown> {
-  const rawPaint = input.paint;
+  const rawPaint = withoutLineGradient(input.paint);
   const hasExpressions = Object.entries(rawPaint).some(
     ([key, value]) => key !== 'line-dasharray' && Array.isArray(value),
   );
-  const basePaint = hasExpressions ? simplifyPaint(rawPaint) : rawPaint;
-  const { 'line-gradient': _gradientFallback, ...basePaintWithoutGradient } = basePaint;
-  const resolved = resolveLinePaint(
-    hasExpressions && Array.isArray(rawPaint['line-gradient']) ? basePaintWithoutGradient : basePaint,
-  );
+  const resolved = resolveLinePaint(hasExpressions ? simplifyPaint(rawPaint) : rawPaint);
   // Legacy maps may still carry line-dasharray in layout; MapLibre expects it in paint.
   const legacyDasharray = (input.layout as Record<string, unknown> | undefined)?.['line-dasharray'];
   if (legacyDasharray != null && resolved['line-dasharray'] == null) {

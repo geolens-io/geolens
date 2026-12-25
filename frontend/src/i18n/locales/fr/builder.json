@@ -383,22 +383,8 @@
       "accent": "Accentuation"
     },
     "lineGradient": {
-      "label": "Couleur de la ligne",
-      "solid": "Couleur unie",
-      "gradient": "Dégradé",
-      "addStop": "Ajouter un arrêt",
-      "removeStop": "Supprimer l'arrêt",
-      "position": "Position",
-      "color": "Couleur",
-      "invalidPosition": "La position doit être comprise entre 0 et 1",
-      "duplicatePosition": "Les positions des arrêts doivent être croissantes",
-      "customExpression": "Expression personnalisée — passez à l'éditeur avancé",
-      "advanced": "Expression avancée",
-      "advancedHint": "Collez une expression line-gradient MapLibre. Les expressions canoniques reconnues rempliront à nouveau le panneau des arrêts.",
-      "applyExpression": "Appliquer",
-      "cancelExpression": "Annuler",
-      "parseError": "JSON invalide",
-      "structureError": "L'expression doit être un tableau commençant par un opérateur connu"
+      "color": "Couleur de la ligne",
+      "notDrawn": "Cette ligne a un dégradé enregistré qui ne peut pas encore être affiché. La carte utilise l'une de ses couleurs. Choisir une couleur supprime le dégradé."
     },
     "validatorUnavailable": "Ce JSON n'a pas pu être validé — simplifiez la valeur et réessayez.",
     "resetConfirmMessage": "Réinitialiser le style de cette couche ? Le mode de rendu et le style basé sur les données seront perdus.",

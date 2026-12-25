@@ -388,7 +388,7 @@ const sizedByMagnitude = (circleColor: unknown) => savedLayer({
   paint: { 'circle-radius': magnitudeRadius, 'circle-color': circleColor },
   style_config: { mode: 'graduated', column: 'mag', target: 'radius', sizes: [4, 8, 14], breaks: [6, 7], sizeLabel: 'Magnitude', colorLabel: 'Depth (km)' },
 });
-/** A line gradient along each line, which MapLibre draws instead of its line colour. */
+/** A line gradient along each line, which the map draws as its first colour, instead of the line colour. */
 const LINE_GRADIENT = ['interpolate', ['linear'], ['line-progress'], 0, '#0000ff', 1, '#ff0000'];
 /** Points the style builder classes by a `code` column of the given type, under a saved filter. */
 const codedPoints = (arms: [number, string][], filter: unknown, type = 'integer') => savedLayer({
@@ -899,6 +899,14 @@ describe('legendFacts', () => {
       expect(legendFacts(toSharedLayer(layer))).toEqual(expected);
     },
   );
+});
+
+it('lists a line with a stored gradient in the plain colour the map draws', () => {
+  const layer = savedLayer({
+    dataset_geometry_type: 'MULTILINESTRING',
+    paint: { 'line-color': '#111111', 'line-gradient': LINE_GRADIENT },
+  });
+  expect(legendFacts(layer)?.swatch?.fill).toBe('#0000ff');
 });
 
 describe('legendFacts line dash', () => {

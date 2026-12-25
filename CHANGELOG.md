@@ -871,6 +871,10 @@ restart and what to do when an upgrade fails partway.
   layer's circle style instead of the default circles.
 - A name typed for a layer in the legend survives a reload on heatmaps and on
   layers with no other styling.
+- A line with a gradient no longer draws solid black. Map tiles can't carry a
+  gradient, so the map, the legend and the arrows use one plain color from it,
+  and the builder no longer offers gradients for lines. The saved gradient stays
+  until you pick a color.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

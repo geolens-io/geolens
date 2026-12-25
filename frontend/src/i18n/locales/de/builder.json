@@ -383,22 +383,8 @@
       "accent": "Akzent"
     },
     "lineGradient": {
-      "label": "Linienfarbe",
-      "solid": "Volltonfarbe",
-      "gradient": "Verlauf",
-      "addStop": "Stopp hinzufügen",
-      "removeStop": "Stopp entfernen",
-      "position": "Position",
-      "color": "Farbe",
-      "invalidPosition": "Position muss zwischen 0 und 1 liegen",
-      "duplicatePosition": "Stopp-Positionen sollten ansteigen",
-      "customExpression": "Benutzerdefinierter Ausdruck — wechsle zum erweiterten Editor",
-      "advanced": "Erweiterter Ausdruck",
-      "advancedHint": "Füge einen MapLibre line-gradient-Ausdruck ein. Erkannte kanonische Ausdrücke füllen das Stopp-Panel erneut.",
-      "applyExpression": "Anwenden",
-      "cancelExpression": "Abbrechen",
-      "parseError": "Ungültiges JSON",
-      "structureError": "Ausdruck muss ein Array sein, das mit einem bekannten Operator beginnt"
+      "color": "Linienfarbe",
+      "notDrawn": "Für diese Linie ist ein Farbverlauf gespeichert, der noch nicht dargestellt werden kann. Die Karte zeigt eine seiner Farben. Wenn Sie eine Farbe wählen, wird der Verlauf entfernt."
     },
     "validatorUnavailable": "Dieses JSON konnte nicht validiert werden – vereinfachen Sie den Wert und versuchen Sie es erneut.",
     "resetConfirmMessage": "Stil dieses Layers zurücksetzen? Rendermodus und datengesteuerter Stil gehen verloren.",

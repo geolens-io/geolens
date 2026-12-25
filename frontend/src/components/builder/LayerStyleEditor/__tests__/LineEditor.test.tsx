@@ -78,10 +78,7 @@ function makeProps(layer: MapLayerResponse, overrides: Partial<BaseStyleEditorPr
         'style.dash.custom': 'Custom',
         'style.styledBy': 'Styled by',
         'style.widthByColumn': 'Width by',
-        // LineGradientControls i18n keys
-        'style.lineGradient.solid': 'Solid color',
-        'style.lineGradient.gradient': 'Gradient',
-        'style.lineGradient.advanced': 'Advanced',
+        'style.lineGradient.color': 'Line color',
       };
       return labels[key] ?? key;
     },
@@ -117,8 +114,7 @@ describe('LineEditor', () => {
   it('renders line-color, line-width, line-opacity, gap width, blur, offset controls', () => {
     render(<LineEditor {...makeProps(makeLineLayer())} />);
 
-    // Line color is accessible via the Solid/Gradient toggle (LineGradientControls)
-    expect(screen.getByRole('button', { name: 'Solid color' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Line color' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Line opacity' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Width' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Gap' })).toBeInTheDocument();
@@ -162,13 +158,6 @@ describe('LineEditor', () => {
     expect(onLayoutChange).toHaveBeenCalledWith('layer-line', {});
   });
 
-  it('shows line-gradient toggle controls (Solid/Gradient mode toggle)', () => {
-    render(<LineEditor {...makeProps(makeLineLayer())} />);
-
-    expect(screen.getByRole('button', { name: 'Solid color' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Gradient' })).toBeInTheDocument();
-  });
-
   it('shows data-driven width message instead of width slider when isDataDriven and target=width', () => {
     const layer = makeLineLayer({
       paint: { 'line-color': '#ff0000', 'line-width': ['step', ['get', 'traffic'], 1, 10, 4] },
@@ -206,8 +195,7 @@ describe('LineEditor', () => {
     });
     render(<LineEditor {...makeProps(layer, { isDataDriven: true, styleConfig: layer.style_config ?? null })} />);
 
-    // LineGradientControls (color) must still render for a width-driven line.
-    expect(screen.getByText('Solid color')).toBeInTheDocument();
+    expect(screen.getByText('Line color')).toBeInTheDocument();
     expect(screen.getByText('Width by')).toBeInTheDocument();
     expect(screen.queryByText('Styled by')).not.toBeInTheDocument();
   });
@@ -219,7 +207,7 @@ describe('LineEditor', () => {
     render(<LineEditor {...makeProps(layer, { isDataDriven: true, styleConfig: layer.style_config ?? null })} />);
 
     expect(screen.getByText('Styled by')).toBeInTheDocument();
-    expect(screen.queryByText('Solid color')).not.toBeInTheDocument();
+    expect(screen.queryByText('Line color')).not.toBeInTheDocument();
   });
 
 
@@ -267,8 +255,7 @@ describe('LineEditor', () => {
           'style.offset': 'Offset', 'style.pattern': 'Pattern',
           'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
           'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-          'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-          'style.lineGradient.advanced': 'Advanced',
+          'style.lineGradient.color': 'Line color',
           'style.lineEnds': 'Line ends',
           'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
           'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',
@@ -288,8 +275,7 @@ describe('LineEditor', () => {
           'style.offset': 'Offset', 'style.pattern': 'Pattern',
           'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
           'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-          'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-          'style.lineGradient.advanced': 'Advanced',
+          'style.lineGradient.color': 'Line color',
           'style.lineEnds': 'Line ends',
           'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
           'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',
@@ -314,8 +300,7 @@ describe('LineEditor', () => {
           'style.offset': 'Offset', 'style.pattern': 'Pattern',
           'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
           'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-          'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-          'style.lineGradient.advanced': 'Advanced',
+          'style.lineGradient.color': 'Line color',
           'style.lineEnds': 'Line ends',
           'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
           'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',
@@ -340,8 +325,7 @@ describe('LineEditor', () => {
         'style.offset': 'Offset', 'style.pattern': 'Pattern',
         'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
         'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-        'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-        'style.lineGradient.advanced': 'Advanced',
+        'style.lineGradient.color': 'Line color',
         'style.lineEnds': 'Line ends',
         'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
         'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',
@@ -363,8 +347,7 @@ describe('LineEditor', () => {
         'style.offset': 'Offset', 'style.pattern': 'Pattern',
         'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
         'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-        'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-        'style.lineGradient.advanced': 'Advanced',
+        'style.lineGradient.color': 'Line color',
         'style.lineEnds': 'Line ends',
         'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
         'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',
@@ -385,8 +368,7 @@ describe('LineEditor', () => {
         'style.offset': 'Offset', 'style.pattern': 'Pattern',
         'style.dash.solid': 'Solid', 'style.dash.dashed': 'Dashed',
         'style.dash.dotted': 'Dotted', 'style.dash.dashDot': 'Dash-dot',
-        'style.lineGradient.solid': 'Solid color', 'style.lineGradient.gradient': 'Gradient',
-        'style.lineGradient.advanced': 'Advanced',
+        'style.lineGradient.color': 'Line color',
         'style.lineEnds': 'Line ends',
         'style.lineCap': 'Cap', 'style.lineCapButt': 'Butt', 'style.lineCapRound': 'Round', 'style.lineCapSquare': 'Square',
         'style.lineJoin': 'Join', 'style.lineJoinBevel': 'Bevel', 'style.lineJoinRound': 'Round', 'style.lineJoinMiter': 'Miter',

@@ -383,22 +383,8 @@
       "accent": "强调色"
     },
     "lineGradient": {
-      "label": "线条颜色",
-      "solid": "纯色",
-      "gradient": "渐变",
-      "addStop": "添加停靠点",
-      "removeStop": "移除停靠点",
-      "position": "位置",
-      "color": "颜色",
-      "invalidPosition": "位置必须在 0 到 1 之间",
-      "duplicatePosition": "停靠点位置应递增",
-      "customExpression": "自定义表达式——请切换到高级编辑器",
-      "advanced": "高级表达式",
-      "advancedHint": "粘贴 MapLibre line-gradient 表达式。识别到的规范表达式会自动重新填充停靠点面板。",
-      "applyExpression": "应用",
-      "cancelExpression": "取消",
-      "parseError": "无效的 JSON",
-      "structureError": "表达式必须是以已知运算符开头的数组"
+      "color": "线条颜色",
+      "notDrawn": "此线条保存了渐变，但目前无法绘制。地图显示其中一种颜色。选择颜色会移除该渐变。"
     },
     "validatorUnavailable": "无法校验此 JSON——请简化该值后重试。",
     "resetConfirmMessage": "要重置此图层的样式吗？渲染模式和数据驱动样式将丢失。",

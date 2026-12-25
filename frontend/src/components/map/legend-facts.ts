@@ -3,7 +3,7 @@ import { CLUSTER_STROKE_WIDTH, clusterColorSteps } from '@/components/builder/la
 import { resolveCirclePaint, resolvePointStroke } from '@/components/builder/layer-adapters/circle-adapter';
 import { resolveFillPaint, resolvePolygonStroke } from '@/components/builder/layer-adapters/fill-adapter';
 import { resolveHeatmapColor } from '@/components/builder/layer-adapters/heatmap-adapter';
-import { resolveLinePaint } from '@/components/builder/layer-adapters/line-adapter';
+import { resolveLinePaint, withoutLineGradient } from '@/components/builder/layer-adapters/line-adapter';
 import { resolveMixedFillPaint, resolveMixedOutline } from '@/components/builder/layer-adapters/mixed-adapter';
 import {
   classifyGeometry,
@@ -14,6 +14,7 @@ import {
 import type { LayerAdapter } from '@/components/builder/layer-adapters/types';
 import { nullGuardField } from '@/lib/maplibre-filter-utils';
 import { isDemTerrainVisualSuppressed } from '@/components/builder/map-sync';
+import { colorAlpha, isTransparentColor } from '@/lib/color-alpha';
 import { getColorProperty } from '@/lib/color-ramps';
 import { isNumericColumn } from '@/lib/column-utils';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
@@ -761,10 +762,9 @@ function fillColor(fillPaint: Record<string, unknown>): unknown {
   return fillPaint['fill-pattern'] != null ? undefined : fillPaint['fill-color'];
 }
 
-/** The colour a line draws with: an active line pattern draws instead of any colour, and a gradient instead of its line colour. */
+/** The colour a line draws with: an active line pattern draws instead of any colour. */
 function lineColor(linePaint: Record<string, unknown>): unknown {
-  if (linePaint['line-pattern'] != null) return undefined;
-  return linePaint['line-gradient'] ?? linePaint['line-color'];
+  return linePaint['line-pattern'] != null ? undefined : withoutLineGradient(linePaint)['line-color'];
 }
 
 /**
@@ -872,27 +872,6 @@ function classesFor(
 /** Whether a value is the argument-free expression `[name]`, such as `['linear']`. */
 function isExpression(value: unknown, name: string): boolean {
   return Array.isArray(value) && value.length === 1 && value[0] === name;
-}
-
-/**
- * A CSS colour's alpha: 0 for `transparent`, the last digits of a 4- or 8-digit hex,
- * the fourth part of an rgb(a) or hsl(a), and 1 for any other colour.
- */
-function colorAlpha(color: string): number {
-  const value = color.trim().toLowerCase();
-  if (value === 'transparent') return 0;
-  const hex = /^#(?:[0-9a-f]{3}([0-9a-f])|[0-9a-f]{6}([0-9a-f]{2}))$/.exec(value);
-  if (hex) return hex[1] !== undefined ? parseInt(hex[1], 16) / 15 : parseInt(hex[2], 16) / 255;
-  const fn = /^(?:rgb|hsl)a?\((.*)\)$/.exec(value);
-  const parts = fn ? fn[1].split(/[\s,/]+/).filter(Boolean) : [];
-  if (parts.length !== 4) return 1;
-  const alpha = parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
-  return Number.isNaN(alpha) ? 1 : Math.min(1, Math.max(0, alpha));
-}
-
-/** Whether a CSS colour has zero alpha. */
-function isTransparentColor(color: unknown): boolean {
-  return typeof color === 'string' && colorAlpha(color) === 0;
 }
 
 /** The colours, stops and mode a heatmap-color expression draws; null when they can't be read. */

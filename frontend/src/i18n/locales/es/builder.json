@@ -383,22 +383,8 @@
       "accent": "Acento"
     },
     "lineGradient": {
-      "label": "Color de línea",
-      "solid": "Color sólido",
-      "gradient": "Degradado",
-      "addStop": "Agregar parada",
-      "removeStop": "Eliminar parada",
-      "position": "Posición",
-      "color": "Color",
-      "invalidPosition": "La posición debe estar entre 0 y 1",
-      "duplicatePosition": "Las posiciones de las paradas deben aumentar",
-      "customExpression": "Expresión personalizada — cambia al editor avanzado",
-      "advanced": "Expresión avanzada",
-      "advancedHint": "Pega una expresión line-gradient de MapLibre. Las expresiones canónicas reconocidas volverán a llenar el panel de paradas.",
-      "applyExpression": "Aplicar",
-      "cancelExpression": "Cancelar",
-      "parseError": "JSON no válido",
-      "structureError": "La expresión debe ser un arreglo que comience con un operador conocido"
+      "color": "Color de línea",
+      "notDrawn": "Esta línea tiene un degradado guardado que aún no se puede dibujar. El mapa muestra uno de sus colores. Al elegir un color se elimina el degradado."
     },
     "validatorUnavailable": "No se pudo validar este JSON: simplifica el valor e inténtalo de nuevo.",
     "resetConfirmMessage": "¿Restablecer el estilo de esta capa? Se perderán el modo de renderizado y el estilo basado en datos.",
