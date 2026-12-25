@@ -553,6 +553,7 @@ class TestNonSpatialBboxIsDropped:
             pmtiles_maxzoom=None,
             column_info=None,
             deadline=None,
+            as_reader=False,
         ):
             seen["bbox"] = bbox
             path = tmp_path / f"{uuid.uuid4().hex}.out"
