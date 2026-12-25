@@ -596,8 +596,9 @@ restart and what to do when an upgrade fails partway.
   read access to the release files they mount. See
   [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
 - API key descriptions now list the read-only POST routes and explain how
-  a publish key can update a map through a version 2 manifest. Permissions
-  are unchanged.
+  a publish key can update a map through a version 2 manifest. Settings no
+  longer says that a publish key can't update an existing map. Permissions are
+  unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
