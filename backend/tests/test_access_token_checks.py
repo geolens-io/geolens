@@ -24,7 +24,6 @@ from tests.factories import create_user
 pytestmark = pytest.mark.anyio
 
 USER_ID = uuid.uuid4()
-NOW = datetime.now(UTC)
 HOUR = timedelta(hours=1)
 
 REFUSED = ("Could not validate credentials", "Bearer")
@@ -45,6 +44,15 @@ class _Session:
         return SimpleNamespace(scalar_one_or_none=lambda: self._user if found else None)
 
 
+def _at_call_time(values: dict) -> dict:
+    """Turn each timedelta into that offset from the current time."""
+    now = datetime.now(UTC)
+    return {
+        name: now + value if isinstance(value, timedelta) else value
+        for name, value in values.items()
+    }
+
+
 def _user(**changes) -> SimpleNamespace:
     fields = {
         "id": USER_ID,
@@ -53,19 +61,26 @@ def _user(**changes) -> SimpleNamespace:
         "token_version": 2,
         "sessions_revoked_at": None,
     }
-    return SimpleNamespace(**fields | changes)
+    return SimpleNamespace(**_at_call_time(fields | changes))
 
 
 def _token(*, secret_suffix: str = "", **changes) -> str:
-    """Sign an access token; a claim changed to None is left out."""
+    """Sign an access token.
+
+    A claim changed to None is left out; a timedelta is an offset from now.
+    """
     claims = {
         "sub": str(USER_ID),
         "token_version": 2,
-        "iat": NOW,
-        "exp": NOW + HOUR,
+        "iat": timedelta(),
+        "exp": HOUR,
     } | changes
     return jwt.encode(
-        {name: value for name, value in claims.items() if value is not None},
+        {
+            name: value
+            for name, value in _at_call_time(claims).items()
+            if value is not None
+        },
         settings.jwt_secret_key.get_secret_value() + secret_suffix,
         algorithm=settings.jwt_algorithm,
     )
@@ -84,42 +99,37 @@ def _request() -> Request:
 
 
 async def test_a_valid_token_resolves_to_its_user():
-    user = _user(sessions_revoked_at=NOW - HOUR)
+    user = _user(sessions_revoked_at=-HOUR)
     session = _Session(user)
     assert await _resolve_optional_identity(_request(), _token(), session) is user
     assert await _resolve_required_identity(_request(), _token(), session) is user
 
 
 @pytest.mark.parametrize(
-    ("token", "user", "refusal"),
+    ("claims", "account", "refusal"),
     [
-        pytest.param(_token(exp=NOW - HOUR), _user(), EXPIRED, id="expired"),
+        pytest.param({"exp": -HOUR}, {}, EXPIRED, id="expired"),
+        pytest.param({"exp": -HOUR, "sub": None}, {}, EXPIRED, id="expired-no-sub"),
+        pytest.param({"secret_suffix": "-other"}, {}, REFUSED, id="wrong-signature"),
+        pytest.param(None, {}, REFUSED, id="malformed"),
+        pytest.param({"sub": None}, {}, REFUSED, id="no-sub"),
+        pytest.param({"sub": "admin"}, {}, REFUSED, id="sub-not-a-uuid"),
+        pytest.param({"sub": str(uuid.uuid4())}, {}, REFUSED, id="unknown-user"),
+        pytest.param({}, {"is_active": False}, REFUSED, id="inactive"),
+        pytest.param({}, {"status": "pending"}, REFUSED, id="status-pending"),
+        pytest.param({"token_version": 1}, {}, REFUSED, id="stale-version"),
+        pytest.param({"token_version": None}, {}, REFUSED, id="no-version"),
         pytest.param(
-            _token(exp=NOW - HOUR, sub=None), _user(), EXPIRED, id="expired-no-sub"
-        ),
-        pytest.param(
-            _token(secret_suffix="-other"), _user(), REFUSED, id="wrong-signature"
-        ),
-        pytest.param("not-a-jwt", _user(), REFUSED, id="malformed"),
-        pytest.param(_token(sub=None), _user(), REFUSED, id="no-sub"),
-        pytest.param(_token(sub="admin"), _user(), REFUSED, id="sub-not-a-uuid"),
-        pytest.param(
-            _token(sub=str(uuid.uuid4())), _user(), REFUSED, id="unknown-user"
-        ),
-        pytest.param(_token(), _user(is_active=False), REFUSED, id="inactive"),
-        pytest.param(_token(), _user(status="pending"), REFUSED, id="status-pending"),
-        pytest.param(_token(token_version=1), _user(), REFUSED, id="stale-version"),
-        pytest.param(_token(token_version=None), _user(), REFUSED, id="no-version"),
-        pytest.param(
-            _token(iat=NOW - HOUR),
-            _user(sessions_revoked_at=NOW),
+            {"iat": -HOUR},
+            {"sessions_revoked_at": timedelta()},
             REFUSED,
             id="before-revocation-horizon",
         ),
     ],
 )
-async def test_a_rejected_token_is_anonymous_or_a_401(token, user, refusal):
-    session = _Session(user)
+async def test_a_rejected_token_is_anonymous_or_a_401(claims, account, refusal):
+    token = "not-a-jwt" if claims is None else _token(**claims)
+    session = _Session(_user(**account))
     assert await _resolve_optional_identity(_request(), token, session) is None
 
     with pytest.raises(HTTPException) as excinfo:
@@ -152,7 +162,7 @@ async def _bearer_headers(
         settings.jwt_secret_key.get_secret_value(),
         algorithms=[settings.jwt_algorithm],
     )
-    return {"Authorization": f"Bearer {_token(**claims | {'exp': NOW - HOUR})}"}
+    return {"Authorization": f"Bearer {_token(**claims | {'exp': -HOUR})}"}
 
 
 @pytest.mark.parametrize(
