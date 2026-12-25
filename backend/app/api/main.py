@@ -806,6 +806,7 @@ from app.core.db.sqlstate import (  # noqa: E402
     is_operational,
     sqlstate,
 )
+from app.core.statement_timeout import is_timed_out_read  # noqa: E402
 from app.platform.catalog_locks import (  # noqa: E402
     CATALOG_LOCK_CONFLICT_CODE,
     CatalogLockConflict,
@@ -951,7 +952,9 @@ async def _database_error_handler(request: Request, exc: DBAPIError) -> JSONResp
     A lock conflict raised post-acquisition, while this request's
     catalog lock timeout is installed, is answered 409 like one at acquisition.
 
-    Detail is deliberately generic; SQLSTATE and statement go to the log.
+    A timed-out read carries the code ``query_timeout``, since sending it again
+    unchanged would time out again. Every other detail is deliberately generic;
+    SQLSTATE and statement go to the log.
     """
     if is_lock_conflict(exc) and catalog_timeout_installed.get():
         return _catalog_lock_conflict_response(
@@ -967,13 +970,24 @@ async def _database_error_handler(request: Request, exc: DBAPIError) -> JSONResp
         path=safe_access_log_path(request.url.path),
         sqlstate=sqlstate(exc),
     )
+    problem = ProblemDetail(
+        title="Database unavailable",
+        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="The database could not serve this request. Please retry.",
+    )
+    if is_timed_out_read(exc):
+        problem = ProblemDetail(
+            title="Query timed out",
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The query took too long. Ask for less data, or ask an administrator "
+                "to raise the limit."
+            ),
+            code="query_timeout",
+        )
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content=ProblemDetail(
-            title="Database unavailable",
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The database could not serve this request. Please retry.",
-        ).model_dump(),
+        content=problem.model_dump(),
         media_type="application/problem+json",
     )
 

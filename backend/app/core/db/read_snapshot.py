@@ -34,7 +34,7 @@ from typing import Any
 import anyio
 import structlog
 from fastapi import Request
-from sqlalchemy import event
+from sqlalchemy import Connection, event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
@@ -114,7 +114,9 @@ def _snapshot_bind(bind: AsyncEngine) -> AsyncEngine:
     snapshot = getattr(engine, _BIND_ATTR, None)
     if snapshot is None:
         snapshot = bind.execution_options(
-            isolation_level="REPEATABLE READ", postgresql_readonly=True
+            isolation_level="REPEATABLE READ",
+            postgresql_readonly=True,
+            **{_SNAPSHOT: True},
         )
         event.listen(snapshot.sync_engine, "commit", _refuse_connection_commit)
         event.listen(snapshot.sync_engine, "rollback", _mark_snapshot_ended)
@@ -222,6 +224,11 @@ def request_session(
 def is_snapshot_session(session: AsyncSession | Session) -> bool:
     """Whether ``session`` reads on a request's read-only snapshot."""
     return session.info.get(_SNAPSHOT) is True
+
+
+def is_snapshot_connection(conn: Connection) -> bool:
+    """Whether ``conn`` was checked out by a snapshot session."""
+    return conn.get_execution_options().get(_SNAPSHOT) is True
 
 
 async def release_for_wait(session: AsyncSession) -> None:

@@ -254,8 +254,8 @@ async def test_a_query_past_the_deadline_is_cancelled(test_db_session):
 
 
 @pytest.mark.anyio
-async def test_a_zero_setting_installs_nothing(test_db_session, monkeypatch):
-    """0 is the documented off switch, and off means no listener at all."""
+async def test_a_zero_setting_sets_no_deadline(test_db_session, monkeypatch):
+    """0 is the documented off switch."""
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "db_statement_timeout_seconds", 0)

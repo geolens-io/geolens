@@ -595,8 +595,12 @@ class Settings(
     # would trip it has already lost its client.
     db_statement_timeout_seconds: int = Field(default=300, ge=0)
 
+    # Deadline for a read request: every transaction on its snapshot session.
+    # 0 leaves reads on the one above. The shortest that applies wins.
+    db_read_timeout_seconds: int = Field(default=60, ge=0)
+
     # Deadline for anonymous OGC, STAC and search reads, embed and share links
-    # included; capped by the one above, and 0 leaves those reads on it.
+    # included; 0 leaves those reads on the one above.
     db_anonymous_read_timeout_seconds: int = Field(default=30, ge=0)
 
     # How old a staged upload (a `staging/` object, or a local staging file
