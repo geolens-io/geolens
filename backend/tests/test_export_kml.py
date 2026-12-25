@@ -303,7 +303,7 @@ def ogr_spawns(monkeypatch):
 
 
 def _reads_a_copy(argv: tuple[str, ...]) -> bool:
-    return any(a.startswith("PRELUDE_STATEMENTS=") for a in argv)
+    return any("CREATE TEMP VIEW kml_rows_" in a for a in argv)
 
 
 _BOWTIE = "MULTIPOLYGON (((0 0, 1 1, 1 0, 0 1, 0 0)))"

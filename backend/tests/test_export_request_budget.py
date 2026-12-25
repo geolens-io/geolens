@@ -183,6 +183,7 @@ class TestExportSubprocessBudget:
         seen: dict = {}
 
         async def _capture(*args, env=None, **kwargs):
+            seen["argv"] = args
             seen["env"] = env or {}
 
             class _Proc:
@@ -208,12 +209,18 @@ class TestExportSubprocessBudget:
         reserve = export_ogr.export_post_work_reserve_seconds()
         expected = EDGE_PROXY_READ_TIMEOUT_SECONDS - 100 - reserve
         assert seen["timeout"] == pytest.approx(expected, abs=1)
-        # libpq wants an integer number of milliseconds. The string settings
-        # are fixed at connect so a KML prelude's filter reads as validated.
-        assert seen["env"]["PGOPTIONS"] == (
-            f"-c statement_timeout={int(seen['timeout'] * 1000)} "
-            "-c standard_conforming_strings=on"
+        # PostgreSQL wants an integer number of milliseconds, set in the
+        # transaction because a pooler refuses it as a connection option.
+        assert seen["argv"][-4:] == (
+            "-oo",
+            "PRELUDE_STATEMENTS=BEGIN; "
+            f"SET LOCAL statement_timeout = {int(seen['timeout'] * 1000)}",
+            "-oo",
+            "CLOSING_STATEMENTS=ROLLBACK",
         )
+        # The string settings are fixed at connect so a KML prelude's filter
+        # reads as validated.
+        assert seen["env"]["PGOPTIONS"] == "-c standard_conforming_strings=on"
         assert seen["env"]["PGCLIENTENCODING"] == "UTF8"
 
     @pytest.mark.anyio

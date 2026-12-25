@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -621,6 +622,19 @@ def route_status(monkeypatch, processes):
     monkeypatch.setattr(router, "_publish_conversion", _answer((None, None)))
     monkeypatch.setattr(router, "_emit_export_audit", _answer(None))
 
+    # The fake sessions have no roles to switch between, so ``as_reader`` is the
+    # answer the check gives, and ``switches`` the one each block was given.
+    @asynccontextmanager
+    async def _export_reader(db, table_name, *, schema, as_reader=None):
+        _status.switches.append(as_reader)
+        yield _status.as_reader if as_reader is None else as_reader
+
+    for module in (router, selection):
+        monkeypatch.setattr(module, "export_reader", _export_reader, raising=False)
+    monkeypatch.setattr(
+        selection, "reader_can_create_views", _answer(True), raising=False
+    )
+
     async def _status(
         db, dataset, *, format, where, xy=False, method="GET", hit=False
     ) -> int:
@@ -656,6 +670,8 @@ def route_status(monkeypatch, processes):
         return response.status_code
 
     _status.lookups = []
+    _status.as_reader = False
+    _status.switches = []
     return _status
 
 
@@ -753,6 +769,72 @@ async def test_a_request_renders_its_filter_once(
     runs = {ExportFormat.parquet: 0, ExportFormat.fgb: 2}.get(format, 1)
     assert len(processes) == (runs if method == "GET" else 0)
     assert renders == [("pop>1", ["pop"]), ('("pop" > 1)', None)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("as_reader", [True, False])
+@pytest.mark.parametrize(
+    ("format", "repaired"),
+    [
+        *((format, False) for format in ExportFormat),
+        (ExportFormat.kml, True),
+        (ExportFormat.kmz, True),
+    ],
+)
+async def test_one_answer_decides_the_role_of_every_read(
+    route_status, processes, monkeypatch, tmp_path, format, repaired, as_reader
+):
+    """The reader is checked once. ogr2ogr sets it and the timeout in one transaction."""
+    from app.processing.export import ogr, parquet
+
+    async def _communicate(proc, *args, **kwargs):
+        if format == ExportFormat.fgb and "SPATIAL_INDEX=NO" not in processes[-1]:
+            proc.returncode = 1
+            return b"", ogr._FGB_NULL_GEOMETRY_REFUSAL.encode()
+        return b"", b""
+
+    async def _fid_column(*args, **kwargs):
+        return "gid"
+
+    async def _export_parquet(*args, **kwargs):
+        path = tmp_path / "export.parquet"
+        path.write_text("")
+        return str(path), "Points.parquet", "application/vnd.apache.parquet"
+
+    async def _plan(*args, **kwargs):
+        return parquet.ParquetExportPlan([], "TRUE", {})
+
+    monkeypatch.setattr(ogr, "_communicate_with_timeout", _communicate)
+    monkeypatch.setattr(selection, "_gdal_fid_column", _fid_column)
+    monkeypatch.setattr(parquet, "export_parquet", _export_parquet)
+    monkeypatch.setattr(parquet, "plan_parquet_export", _plan)
+    route_status.as_reader = as_reader
+    db = _TableDb("pop")
+    db.count = repaired
+    assert (
+        await route_status(db, _route_dataset("pop"), format=format, where=None) == 200
+    )
+
+    runs = {ExportFormat.parquet: 0, ExportFormat.fgb: 2}.get(format, 1)
+    assert len(processes) == runs
+    for argv in processes:
+        preludes = [a for a in argv if a.startswith("PRELUDE_STATEMENTS=")]
+        assert len(preludes) == 1
+        statements = preludes[0].removeprefix("PRELUDE_STATEMENTS=").split("; ")
+        assert statements[0] == "BEGIN"
+        assert statements[1].startswith("SET LOCAL statement_timeout = ")
+        assert statements.count("BEGIN") == 1
+        role = [i for i, s in enumerate(statements) if s.startswith("SET LOCAL ROLE")]
+        assert [statements[i] for i in role] == (
+            ["SET LOCAL ROLE geolens_reader"] if as_reader else []
+        )
+        assert ("SET LOCAL row_security = off" in statements) is as_reader
+        views = [i for i, s in enumerate(statements) if "CREATE TEMP VIEW" in s]
+        assert bool(views) is repaired
+        assert not role or not views or role[0] < views[0]
+        assert argv.count("CLOSING_STATEMENTS=ROLLBACK") == 1
+    second_read = format in (ExportFormat.kml, ExportFormat.kmz, ExportFormat.parquet)
+    assert route_status.switches == [None] + [as_reader] * second_read
 
 
 @pytest.mark.anyio
