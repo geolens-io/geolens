@@ -1092,10 +1092,7 @@ async def test_a_part_edited_in_geolens_stays_while_the_rest_applies(
     assert (result.styling, _parts_kept(result)) == ("applied", [part])
     assert result.messages[0].model_dump(mode="json")["part"] == part
     assert result.messages[0].message.startswith(f"The map's {part} w")
-    assert (
-        result.messages[0].fix
-        == f'Send styling "replace" to replace the map\'s {part}.'
-    )
+    assert result.messages[0].fix.endswith(f", or change the {part} in GeoLens.")
     assert "The layers' styling was applied." in result.messages[0].message
     assert f"by {admin.username}," in result.messages[0].message
     assert _parts(await _map_row(test_db_session, created.map_id)) == {

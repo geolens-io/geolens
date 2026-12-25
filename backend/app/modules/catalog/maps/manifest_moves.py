@@ -450,10 +450,9 @@ def unsettled_sources(
         message(
             DATASET_NOT_READY,
             "error",
-            f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset the "
-            "manifest names yet: the dataset it is on hasn't finished "
-            "publishing.",
-            fix="Send the maps again once its job finishes.",
+            f"{layer_label(layer.manifest_key, layer.display_name)} can't move to its new dataset "
+            "yet: the dataset it is on hasn't finished publishing.",
+            fix="Publish again once that dataset is ready.",
             layer=layer.manifest_key,
         )
         for layer, _, _ in _moving(stored, targets)
@@ -488,10 +487,10 @@ def _judged_once_published(
         return message(
             DATASET_NOT_READY,
             "warning",
-            f"{key} moves to the dataset the manifest names once that "
-            "dataset is published, and its styling is judged then: where it "
-            "doesn't fit, the layer takes the manifest's styling.",
-            fix="Send the maps again once the dataset's job finishes.",
+            f"{key} moves to its new dataset once that dataset is published, "
+            "and its styling is judged then: where it doesn't fit, the layer "
+            "takes the styling you publish.",
+            fix="Publish again once the dataset is ready.",
             layer=layer.manifest_key,
         )
     removed = (
@@ -502,8 +501,8 @@ def _judged_once_published(
     return message(
         MOVED_LAYER_RESTYLED,
         "warning",
-        f"{key} moves to the dataset the manifest names once that "
-        "dataset is published, and takes the manifest's styling, because "
+        f"{key} moves to its new dataset once that dataset is published, "
+        "and takes the styling you publish, because "
         "some who can read it can't read the dataset the layer left, so the "
         f"layer's earlier styling isn't carried over.{removed}",
         fix="Check the layer's styling in GeoLens.",
@@ -590,9 +589,9 @@ def move_kept_layers(
             message(
                 MOVED_LAYER_RESTYLED,
                 "warning",
-                f"{layer_label(layer.manifest_key, restyled.display_name)} moved to the dataset the "
-                "manifest names and took the manifest's styling, because its "
-                f"styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
+                f"{layer_label(layer.manifest_key, restyled.display_name)} moved to its new "
+                "dataset and took the styling you published, because its "
+                f"earlier styling doesn't fit that dataset: {'; '.join(misfits)}.{removed}",
                 fix="Check the layer's styling in GeoLens.",
                 layer=layer.manifest_key,
             )

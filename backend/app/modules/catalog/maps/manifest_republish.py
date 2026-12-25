@@ -309,7 +309,8 @@ async def styling_decision(
                     STYLING_KEPT,
                     "info",
                     styling_kept_message(await as_seen(edits.layers)),
-                    fix='Send styling "replace" to replace it.',
+                    fix="Publish again and choose to replace the map's styling, or "
+                    "change the styling in GeoLens.",
                 )
             )
         return False, frozenset()
@@ -320,7 +321,8 @@ async def styling_decision(
                 PART_KEPT,
                 "info",
                 part_kept_message(part, await as_seen(edit)),
-                fix=f'Send styling "replace" to replace the map\'s {part}.',
+                fix="Publish again and choose to replace the map's styling, or "
+                f"change the {part} in GeoLens.",
                 part=part,
             )
         )
@@ -350,7 +352,7 @@ def planned_view(view, messages: list[dict]) -> dict[str, float]:
                 VIEW_CLAMPED,
                 "warning",
                 f"The map uses {' and '.join(changes)}.",
-                fix=f"Set {' and '.join(limits)} in the manifest's view.",
+                fix=f"Publish a view with {' and '.join(limits)}.",
             )
         )
     return camera

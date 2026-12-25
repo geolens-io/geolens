@@ -690,7 +690,7 @@ async def test_an_unknown_basemap_is_refused(test_db_session, clean_tables):
     assert _codes(result) == [("A099", "error", None)]
     [message] = result.messages
     assert "no-such-basemap" in message.message
-    assert "GET /capabilities" in message.fix
+    assert "basemaps this server offers" in message.fix
 
 
 async def test_a_dry_run_writes_nothing_the_check_touched(

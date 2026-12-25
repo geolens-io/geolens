@@ -863,6 +863,7 @@ async def test_a_publish_key_never_makes_a_map_public_or_wider(
     assert (widened.action, widened.visibility) == ("update", "private")
     assert _codes(widened) == [("A056", "warning", None)]
     assert "can't share the map" in widened.messages[0].message
+    assert widened.messages[0].message.endswith("Nobody new can see it.")
     assert (await _map_row(test_db_session, private.map_id)).visibility == "private"
 
 

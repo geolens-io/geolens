@@ -15,6 +15,14 @@ PUBLIC_VISIBILITY_DENIED = (
     "Choose a narrower visibility or ask an admin to make this content public."
 )
 
+# What a publish refused public can do instead, for a dataset or a map. The
+# level has another name in each desktop program, so none is named.
+PUBLIC_REFUSED_KEY_FIX = (
+    "Choose a narrower sharing level and make it public in GeoLens afterwards, "
+    "or use a key with full access."
+)
+PUBLIC_REFUSED_RESTRICTION_FIX = "Choose a narrower sharing level, or ask an admin."
+
 
 def audience_phrase(visibility: str, group_names: list[str] | tuple = ()) -> str:
     """Who besides its owner and admins reads an item at ``visibility``, in

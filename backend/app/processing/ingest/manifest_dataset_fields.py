@@ -29,6 +29,8 @@ from app.platform.request_credential import (
     acting_with,
 )
 from app.platform.record_audience import (
+    PUBLIC_REFUSED_KEY_FIX,
+    PUBLIC_REFUSED_RESTRICTION_FIX,
     audience_phrase,
     readable_level,
     settled_visibility,
@@ -97,17 +99,17 @@ def public_refused_message(
     """A020; ``outcome`` says what became of the dataset when it was neither
     refused nor shared with the organization."""
     reason, fix = (
-        ("A publish key can't make anything public", "Use Organization, or sign in.")
+        ("A publish key can't make anything public", PUBLIC_REFUSED_KEY_FIX)
         if publish_key
         else (
             "Public visibility is restricted on this server",
-            "Use Organization, or ask the admin.",
+            PUBLIC_REFUSED_RESTRICTION_FIX,
         )
     )
     outcome = outcome or (
         "was not published"
         if severity == "error"
-        else "is shared with the organization instead"
+        else f"is shared with {audience_phrase('internal')} instead"
     )
     return ManifestMessage(
         code=PUBLIC_RESTRICTED,
@@ -126,21 +128,20 @@ def raster_not_replaced_message(dataset: ManifestDataset) -> ManifestMessage:
             f"A publish key can't replace raster data, so {dataset.title!r} "
             "was not updated: a replaced raster can't be restored."
         ),
-        fix="Publish as new, or use a full key or sign in.",
+        fix="Publish it as new, or use a key with full access.",
     )
 
 
-def widening_kept_message(dataset: ManifestDataset, level: str) -> ManifestMessage:
-    """A056 for an entry whose wider ``level`` a publish key may not set."""
+def widening_kept_message(dataset: ManifestDataset) -> ManifestMessage:
+    """A056 for an entry whose wider level a publish key may not set."""
     return ManifestMessage(
         code=SHARING_KEPT,
         severity="warning",
         message=(
             f"A publish key can't share {dataset.title!r} with more people, so "
-            f"it keeps its current Sharing level: {audience_phrase(level)} "
-            "won't see it unless they already can."
+            "it keeps the sharing it has in GeoLens. Nobody new can see it."
         ),
-        fix="Share the dataset in GeoLens, or lower the Sharing level.",
+        fix="To share it with more people, change its sharing in GeoLens.",
     )
 
 
@@ -231,6 +232,9 @@ class ManifestEntryFields:
         ]
 
 
+_KEEP_OR_REPLACE = "To keep that data, publish as new. To replace it, publish anyway."
+
+
 def _edits_warning(
     dataset: ManifestDataset, existing: Any, stage: Literal["dry_run", "queued", "held"]
 ) -> ManifestMessage:
@@ -243,14 +247,14 @@ def _edits_warning(
             "publish. Replacing discards it, and a replaced raster can't be "
             "restored."
         )
-        fix = "Publish as new, or Continue."
+        fix = _KEEP_OR_REPLACE
     elif stage == "dry_run":
         message = (
             f"Features in {title!r} were edited in GeoLens since the last "
             "publish. Replacing discards those edits; the previous version "
             "stays restorable once."
         )
-        fix = "Publish as new, or Continue."
+        fix = _KEEP_OR_REPLACE
     elif stage == "queued" and is_raster:
         message = (
             f"The data in {title!r} was changed in GeoLens since the last "
@@ -258,7 +262,7 @@ def _edits_warning(
             "raster can't be restored, so the changed data can't be recovered "
             "once the replacement runs."
         )
-        fix = "Next time, publish as new, or run a dry run first."
+        fix = "Next time, publish as new, or check the publish before you send it."
     elif stage == "queued":
         message = (
             f"{title!r} was changed in GeoLens since the last publish, and the "
@@ -351,7 +355,7 @@ def _left_off_message(dataset: ManifestDataset, group_ids: list[uuid.UUID]):
             f"{dataset.title!r} isn't shared with {listed}: no such group "
             "exists, or you aren't a member."
         ),
-        fix="Choose another group from the capabilities list.",
+        fix="Choose a group you are a member of.",
     )
 
 
@@ -377,7 +381,7 @@ def _raced_message(
             dataset, "warning", publish_key=details["reason"] == "key"
         )
     if kind == WIDENING_KEPT_KIND:
-        return widening_kept_message(dataset, details["visibility"])
+        return widening_kept_message(dataset)
     if kind == COLLECTION_REFUSED_KIND:
         busy = details.get("reason") == "busy"
         return _collection_message(COLLECTION_BUSY_CODE if busy else COLLECTION_REFUSED)
@@ -496,7 +500,7 @@ def _held_back_message(
         message=(
             f"{cause}, so {audience} won't see it unless they already can{kept_groups}."
         ),
-        fix="Share the dataset in GeoLens, or lower the Sharing level.",
+        fix="To share it with them, change its sharing in GeoLens.",
     )
 
 
@@ -801,13 +805,13 @@ def more_visible_messages(
         return []
     if widens_audience(before[0], level):
         cause = "its Sharing level changed in this publish"
-        fix = "Continue, or keep the current level."
+        fix = "Publish anyway, or choose the sharing it has now."
     elif before[1] != "published":
         cause = "this publish marks it published"
-        fix = "Continue, or keep its current status."
+        fix = "Publish anyway, or choose the status it has now."
     else:
         cause = "this publish adds groups to it"
-        fix = "Continue, or keep its current groups."
+        fix = "Publish anyway, or choose the groups it has now."
     audience = audience_phrase(level, group_names or [])
     if level == "restricted" and not group_names:
         audience = "the groups and roles it is shared with"

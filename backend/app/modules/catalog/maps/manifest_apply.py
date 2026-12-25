@@ -440,7 +440,7 @@ def _check_layer(
                 # can't be read, so it tells a caller nothing about datasets
                 # they can't see.
                 f"{label}{DATASET_UNAVAILABLE}",
-                fix="Wait for its job.",
+                fix="Publish again once the dataset is ready.",
                 layer=layer.key,
             )
         )
@@ -718,7 +718,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 OTHER_REFUSAL,
                 "error",
                 f"{entry.basemap_style!r} isn't a basemap on this server.",
-                fix="Choose a basemap from GET /capabilities.",
+                fix="Choose one of the basemaps this server offers.",
             )
         )
     layers: list[MapLayerInput] = []

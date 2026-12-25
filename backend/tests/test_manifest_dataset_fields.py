@@ -1272,7 +1272,7 @@ async def test_a_publish_keys_widening_keeps_the_level_with_a056(
         )
     assert result.action == "update", result
     assert [(m.code, m.severity) for m in result.messages] == [("A056", "warning")]
-    assert "everyone in your organization" in result.messages[0].message
+    assert result.messages[0].message.endswith("Nobody new can see it.")
     job = await _run_update(test_db_session, result, task)
 
     assert (job.status, job.error_message) == ("complete", None)

@@ -1368,7 +1368,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held. An entry
     # that shares with fewer groups than it names still reports the ones left off.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1429,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1433,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.

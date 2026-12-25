@@ -451,6 +451,10 @@ restart and what to do when an upgrade fails partway.
   the file's checksum with the file the raster was made from, updates the details
   if they match and leaves the data alone. A different file, another `crs`, or
   data changed in GeoLens since the last publish is still refused.
+- The warnings of a version 2 publish use plain words that fit any desktop
+  program. They no longer name an "Organization" level, a `styling` value, an API
+  route or a sign-in that a program with an API key doesn't have. The codes are
+  the same.
 - Publishing an elevation raster with a color ramp now answers warning `A062` on
   its layer, in a dry run too: GeoLens draws elevation as shaded relief and
   doesn't show the ramp. Before, the map turned gray and no message said why.
