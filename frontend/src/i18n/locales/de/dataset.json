@@ -503,6 +503,15 @@
     "jobFailed": "Auftrag zum erneuten Hochladen fehlgeschlagen.",
     "jobCancelled": "Der erneute Upload wurde abgebrochen."
   },
+  "editConflict": {
+    "changed": "Jemand anderes hat dies während Ihrer Bearbeitung geändert. Neuer Wert:",
+    "changedField": "Jemand anderes hat „{{field}}“ während Ihrer Bearbeitung geändert. Neuer Wert:",
+    "empty": "(leer)",
+    "keepMine": "Meine Version behalten",
+    "takeTheirs": "Andere Version übernehmen",
+    "refused": "Jemand anderes hat dies inzwischen geändert, daher wurde Ihre Änderung nicht gespeichert. Die Seite zeigt jetzt den anderen Wert.",
+    "keptChanging": "Der Datensatz hat sich während des Speicherns erneut geändert, daher wurde nichts gespeichert. Versuchen Sie es erneut."
+  },
   "quality": {
     "title": "Qualitätsbewertung",
     "recompute": "Neu berechnen",

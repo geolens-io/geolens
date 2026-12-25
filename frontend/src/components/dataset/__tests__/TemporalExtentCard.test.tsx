@@ -33,10 +33,10 @@ describe('TemporalExtentCard editing', () => {
     fireEvent.change(input, { target: { value: '1950-01-02' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
-      expect(mutateAsync).toHaveBeenCalledWith({
+      expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
         datasetId: 'ds-1',
         data: { data_vintage_start: '1950-01-02' },
-      }),
+      })),
     );
   });
 
@@ -47,10 +47,10 @@ describe('TemporalExtentCard editing', () => {
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() =>
-      expect(mutateAsync).toHaveBeenCalledWith({
+      expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
         datasetId: 'ds-1',
         data: { data_vintage_start: null },
-      }),
+      })),
     );
   });
 

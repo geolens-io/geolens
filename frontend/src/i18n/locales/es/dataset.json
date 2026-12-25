@@ -503,6 +503,15 @@
     "jobFailed": "Error en el trabajo de nueva subida.",
     "jobCancelled": "La resubida se canceló."
   },
+  "editConflict": {
+    "changed": "Otra persona cambió esto mientras lo editabas. Ahora dice:",
+    "changedField": "Otra persona cambió «{{field}}» mientras editabas. Ahora dice:",
+    "empty": "(vacío)",
+    "keepMine": "Conservar lo mío",
+    "takeTheirs": "Usar lo suyo",
+    "refused": "Otra persona cambió esto mientras tanto, así que tu cambio no se guardó. La página muestra ahora su valor.",
+    "keptChanging": "El conjunto de datos volvió a cambiar mientras se guardaba, así que no se guardó nada. Inténtalo de nuevo."
+  },
   "quality": {
     "title": "Puntuación de calidad",
     "recompute": "Recalcular",

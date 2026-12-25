@@ -358,6 +358,10 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Saving a dataset's metadata no longer replaces what someone else saved in the same
+  field meanwhile. The page names the field, shows the other value and asks which one
+  to keep. This covers the pending edits, the title and the data's start and end
+  dates. A visibility or theme category change is refused with a message instead.
 - The report button no longer covers Save in a dataset's pending edits bar.
 - A raster's Access tab names its COG download, and Provenance on a dataset's
   Overview says "1 feature" for a version with one.

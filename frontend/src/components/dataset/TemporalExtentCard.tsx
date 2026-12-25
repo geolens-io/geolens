@@ -1,6 +1,5 @@
-import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
+import { useDatasetFieldEdit } from '@/components/dataset/hooks/use-dataset-field-edit';
 import type { DatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
@@ -22,27 +21,8 @@ export function TemporalExtentCard({
   capabilities,
 }: TemporalExtentCardProps) {
   const { t } = useTranslation('dataset');
-  const updateDataset = useUpdateDataset();
-
-  const handleSaveVintageStart = useCallback(
-    async (value: string) => {
-      await updateDataset.mutateAsync({
-        datasetId,
-        data: { data_vintage_start: value || null },
-      });
-    },
-    [datasetId, updateDataset],
-  );
-
-  const handleSaveVintageEnd = useCallback(
-    async (value: string) => {
-      await updateDataset.mutateAsync({
-        datasetId,
-        data: { data_vintage_end: value || null },
-      });
-    },
-    [datasetId, updateDataset],
-  );
+  const vintageStart = useDatasetFieldEdit(datasetId, 'data_vintage_start');
+  const vintageEnd = useDatasetFieldEdit(datasetId, 'data_vintage_end');
 
   return (
     <Card data-field-anchor="temporal_extent">
@@ -63,7 +43,8 @@ export function TemporalExtentCard({
                 inputType="date"
                 allowClear
                 keepRefusedDraft
-                onSave={handleSaveVintageStart}
+                onEditStart={vintageStart.onEditStart}
+                onSave={vintageStart.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_start.editable}
                 placeholder={t('metadata.noTemporalExtent')}
@@ -82,7 +63,8 @@ export function TemporalExtentCard({
                 inputType="date"
                 allowClear
                 keepRefusedDraft
-                onSave={handleSaveVintageEnd}
+                onEditStart={vintageEnd.onEditStart}
+                onSave={vintageEnd.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_end.editable}
                 placeholder={t('metadata.noTemporalExtent')}

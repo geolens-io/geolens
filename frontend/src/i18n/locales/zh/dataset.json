@@ -465,6 +465,15 @@
     "jobFailed": "重新上传任务失败。",
     "jobCancelled": "重新上传已取消。"
   },
+  "editConflict": {
+    "changed": "您编辑时，其他人更改了此内容。现在的值为：",
+    "changedField": "您编辑时，其他人更改了“{{field}}”。现在的值为：",
+    "empty": "（空）",
+    "keepMine": "保留我的",
+    "takeTheirs": "使用对方的",
+    "refused": "其他人在此期间更改了此内容，因此您的更改未保存。页面现在显示对方的值。",
+    "keptChanging": "保存期间数据集再次发生变化，因此未保存任何内容。请重试。"
+  },
   "quality": {
     "title": "质量评分",
     "recompute": "重新计算",

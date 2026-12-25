@@ -171,6 +171,9 @@ describe('SourceQualityTab theme category saves', () => {
     await requests[1].succeed();
 
     expect(requests.map((request) => request.list)).toEqual([['society', 'oceans'], []]);
+    for (const [request] of save.mutateAsync.mock.calls) {
+      expect(request.starts).toMatchObject({ theme_category: { theme_category: ['society'] } });
+    }
     expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0);
   });
 

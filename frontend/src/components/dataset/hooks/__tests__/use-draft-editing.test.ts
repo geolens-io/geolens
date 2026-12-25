@@ -154,10 +154,10 @@ describe('useDraftEditing', () => {
     });
 
     expect(success).toBe(true);
-    expect(mockMutateAsync).toHaveBeenCalledWith({
+    expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'ds-1',
       data: { summary: 'updated' },
-    });
+    }));
 
     await waitFor(() => {
       expect(result.current.pendingCount).toBe(0);
@@ -186,10 +186,10 @@ describe('useDraftEditing', () => {
       await save();
     });
 
-    expect(mockMutateAsync).toHaveBeenCalledWith({
+    expect(mockMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'ds-1',
       data: { summary: 'late value' },
-    });
+    }));
   });
 
   it('save after discard sends nothing (ref is reset)', async () => {
@@ -448,10 +448,10 @@ describe('draft save races', () => {
       expect(result.current.resolveDraftValue('summary')).toBe('user B draft');
       expect(result.current.pendingCount).toBe(1);
       await act(async () => expect(await result.current.savePendingDrafts()).toBe(true));
-      expect(mockMutateAsync).toHaveBeenLastCalledWith({
+      expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
         datasetId: 'A',
         data: { summary: 'user B draft' },
-      });
+      }));
     },
   );
 
@@ -502,10 +502,10 @@ describe('draft save races', () => {
       await act(async () => {
         await result.current.savePendingDrafts();
       });
-      expect(mockMutateAsync).toHaveBeenLastCalledWith({
+      expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
         datasetId: 'A',
         data: { summary: laterValue },
-      });
+      }));
     },
   );
 
@@ -531,10 +531,10 @@ describe('draft save races', () => {
     await act(async () => {
       await result.current.savePendingDrafts();
     });
-    expect(mockMutateAsync).toHaveBeenLastCalledWith({
+    expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       datasetId: 'A',
       data: { summary: 'submitted' },
-    });
+    }));
   });
 
   it('keeps a newer dataset save active when the old request finishes', async () => {
@@ -591,10 +591,10 @@ describe('draft save races', () => {
     await act(async () => {
       await result.current.savePendingDrafts();
     });
-    expect(mockMutateAsync).toHaveBeenLastCalledWith({
+    expect(mockMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       datasetId: 'A',
       data: { summary: 'latest input' },
-    });
+    }));
   });
 
   it('does not clear drafts after the authentication identity changes', async () => {

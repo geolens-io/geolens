@@ -49,6 +49,7 @@ interface DatasetDetailHeaderBreadcrumb {
 interface DatasetDetailHeaderProps {
   title: string;
   onTitleSave?: (newTitle: string) => Promise<void>;
+  onTitleEditStart?: () => void;
   canEditTitle?: boolean;
   actions?: DatasetDetailHeaderAction[];
   breadcrumbs?: DatasetDetailHeaderBreadcrumb[];
@@ -91,6 +92,7 @@ export function partitionActions(actions: DatasetDetailHeaderAction[], isMobile:
 export function DatasetDetailHeader({
   title,
   onTitleSave,
+  onTitleEditStart,
   canEditTitle = false,
   actions = [],
   breadcrumbs,
@@ -134,6 +136,7 @@ export function DatasetDetailHeader({
               <InlineEdit
                 value={title}
                 onSave={onTitleSave!}
+                onEditStart={onTitleEditStart}
                 as="span"
                 canEdit
                 className="inline"

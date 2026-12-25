@@ -56,7 +56,7 @@ const geometry = { type: 'Point' as const, coordinates: [0, 0] };
 type SaveHook = () => { mutateAsync: (variables: never) => Promise<unknown> };
 /** A save of dataset `ds-1`: its name, its hook and what the hook is called with. */
 const SAVES: [string, SaveHook, unknown][] = [
-  ['metadata', useUpdateDataset, { datasetId, data: { license: 'CC0-1.0' } }],
+  ['metadata', () => useUpdateDataset(datasetId), { datasetId, data: { license: 'CC0-1.0' } }],
   ['groups', useSetDatasetGroups, { datasetId, groupIds: [] }],
   ['retention', useSetDatasetRetention, { datasetId, retention: null }],
   ['publication status', useSetTargetStatus, { datasetId, status: 'published' }],

@@ -214,6 +214,7 @@ interface OverviewTabProps {
   summaryValue: string;
   onSummaryDraftSave: (value: string) => void;
   onSummaryDirtyChange: (isDirty: boolean) => void;
+  onSummaryEditStart?: () => void;
   /** Switch the active detail tab (e.g. from "View all data →" / "Edit in Metadata →"). */
   onTabChange?: (tab: string) => void;
 }
@@ -225,6 +226,7 @@ export function OverviewTab({
   summaryValue,
   onSummaryDraftSave,
   onSummaryDirtyChange,
+  onSummaryEditStart,
   onTabChange,
 }: OverviewTabProps) {
   const { t, i18n } = useTranslation('dataset');
@@ -431,6 +433,7 @@ export function OverviewTab({
                     placeholder={t('inline.noDescription')}
                     className="text-sm leading-7"
                     onDirtyChange={onSummaryDirtyChange}
+                    onEditStart={onSummaryEditStart}
                     initialEditing={summaryExpanded && !summaryValue}
                   />
                 </EditableFieldShell>

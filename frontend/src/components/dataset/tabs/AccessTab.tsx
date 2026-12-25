@@ -251,7 +251,9 @@ function ApiSnippet({
 export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }: AccessTabProps) {
   const { t } = useTranslation('dataset');
   const { endpoints, publicApiBaseUrl } = useDatasetAccessEndpoints(dataset);
-  const updateDataset = useUpdateDataset();
+  const updateDataset = useUpdateDataset(dataset.id);
+  // The dataset as the visibility was picked; the confirmations below take time.
+  const visibilityStart = useRef(dataset);
   // The restrict_public_visibility instance setting caps non-admins at
   // non-public; the server enforces it with a 403, this only disables the
   // affordance.
@@ -279,7 +281,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
 
   function applyVisibility(visibility: DatasetVisibility) {
     updateDataset.mutate(
-      { datasetId: dataset.id, data: { visibility } },
+      { datasetId: dataset.id, data: { visibility }, starts: { visibility: visibilityStart.current } },
       {
         onSuccess: (result) => {
           toast.success(t('metadataEdit.visibilityUpdated'));
@@ -302,6 +304,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
 
   function handleVisibilityChange(value: string) {
     if (value === dataset.visibility) return;
+    visibilityStart.current = dataset;
     if (value === 'public') {
       // Discards any earlier selection's probe still in flight.
       probeSeq.current++;

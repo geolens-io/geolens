@@ -465,6 +465,15 @@
     "jobFailed": "Re-upload job failed.",
     "jobCancelled": "Re-upload was cancelled."
   },
+  "editConflict": {
+    "changed": "Someone else changed this while you were editing. It now says:",
+    "changedField": "Someone else changed \"{{field}}\" while you were editing. It now says:",
+    "empty": "(empty)",
+    "keepMine": "Keep mine",
+    "takeTheirs": "Use theirs",
+    "refused": "Someone else changed this in the meantime, so your change wasn't saved. The page now shows their value.",
+    "keptChanging": "The dataset changed again while it was being saved, so nothing was saved. Try again."
+  },
   "quality": {
     "title": "Quality Score",
     "recompute": "Recompute",

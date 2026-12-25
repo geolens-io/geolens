@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
+import { EditConflict } from '@/components/dataset/EditConflict';
 import { cn } from '@/lib/utils';
+import type { DraftConflict, PendingDraftField } from '@/components/dataset/hooks/use-draft-editing';
 import type { Translator } from '@/i18n/translator';
 
 interface PendingEditsBarProps {
@@ -9,6 +11,9 @@ interface PendingEditsBarProps {
   onSaveAll: () => void | Promise<void>;
   onCancelAll: () => void;
   isSaving?: boolean;
+  /** Edited fields that someone else changed meanwhile. */
+  conflicts?: DraftConflict[];
+  onResolveConflict?: (field: PendingDraftField, keep: 'mine' | 'theirs') => void;
   className?: string;
 }
 
@@ -51,6 +56,8 @@ export function PendingEditsBar({
   onSaveAll,
   onCancelAll,
   isSaving = false,
+  conflicts = [],
+  onResolveConflict,
   className,
 }: PendingEditsBarProps) {
   const { t } = useTranslation('dataset');
@@ -70,6 +77,19 @@ export function PendingEditsBar({
       )}
       data-testid="pending-edits-bar"
     >
+      {conflicts.length > 0 && (
+        <div className="mb-3 max-h-[40dvh] overflow-y-auto">
+          {conflicts.map(({ field, label, theirs }) => (
+            <EditConflict
+              key={field}
+              field={label}
+              theirs={theirs}
+              onKeepMine={() => onResolveConflict?.(field, 'mine')}
+              onTakeTheirs={() => onResolveConflict?.(field, 'theirs')}
+            />
+          ))}
+        </div>
+      )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm font-medium" data-testid="pending-edits-count">
           {getPendingLabel(t, pendingCount)}

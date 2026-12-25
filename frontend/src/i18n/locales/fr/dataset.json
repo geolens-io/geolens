@@ -503,6 +503,15 @@
     "jobFailed": "La tâche de rechargement a échoué.",
     "jobCancelled": "Le renvoi a été annulé."
   },
+  "editConflict": {
+    "changed": "Quelqu'un d'autre a modifié ceci pendant votre saisie. Nouvelle valeur :",
+    "changedField": "Quelqu'un d'autre a modifié « {{field}} » pendant votre saisie. Nouvelle valeur :",
+    "empty": "(vide)",
+    "keepMine": "Garder ma version",
+    "takeTheirs": "Utiliser la sienne",
+    "refused": "Quelqu'un d'autre a modifié ceci entre-temps, votre modification n'a donc pas été enregistrée. La page affiche maintenant sa valeur.",
+    "keptChanging": "Le jeu de données a encore changé pendant l'enregistrement, rien n'a donc été enregistré. Réessayez."
+  },
   "quality": {
     "title": "Score de qualité",
     "recompute": "Recalculer",

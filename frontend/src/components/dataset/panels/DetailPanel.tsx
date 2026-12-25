@@ -33,6 +33,7 @@ interface DetailPanelProps {
   resolveDraftValue: (field: PendingDraftField) => string;
   stagePendingDraft: (field: PendingDraftField, value: string) => void;
   handleDraftDirtyChange: (field: PendingDraftField, isDirty: boolean) => void;
+  handleDraftStart?: (field: PendingDraftField) => void;
   onNavigateToValidationField: (field: string) => void;
   isTableExpanded?: boolean;
   onToggleTableExpand?: () => void;
@@ -60,6 +61,7 @@ export function DetailPanel(props: DetailPanelProps) {
     resolveDraftValue,
     stagePendingDraft,
     handleDraftDirtyChange,
+    handleDraftStart,
     onNavigateToValidationField,
     isTableExpanded,
     onToggleTableExpand,
@@ -142,6 +144,7 @@ export function DetailPanel(props: DetailPanelProps) {
           summaryValue={resolveDraftValue('summary')}
           onSummaryDraftSave={(value) => stagePendingDraft('summary', value)}
           onSummaryDirtyChange={(isDirty) => handleDraftDirtyChange('summary', isDirty)}
+          onSummaryEditStart={() => handleDraftStart?.('summary')}
           onTabChange={onTabChange}
         />
       </TabsContent>
@@ -154,6 +157,7 @@ export function DetailPanel(props: DetailPanelProps) {
           draftValues={draftValues}
           onDraftSave={stagePendingDraft}
           onDraftDirtyChange={handleDraftDirtyChange}
+          onDraftStart={handleDraftStart}
           onNavigateToValidationField={onNavigateToValidationField}
           refreshWatch={refreshWatch}
         />

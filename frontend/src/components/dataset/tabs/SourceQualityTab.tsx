@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
+import { StaleEditError } from '@/components/dataset/hooks/save-dataset-fields';
 import { useLineageDraft, useQualityStatementDraft } from '@/hooks/use-ai-metadata';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +37,7 @@ interface SourceQualityTabProps {
   draftValues: SourceQualityDraftValues;
   onDraftSave: (field: SourceQualityDraftField, value: string) => void;
   onDraftDirtyChange: (field: SourceQualityDraftField, isDirty: boolean) => void;
+  onDraftStart?: (field: SourceQualityDraftField) => void;
 }
 
 export type SourceQualityDraftField =
@@ -79,6 +81,8 @@ interface ThemeEdit {
   /** The last list a save confirmed; null means the cached one. */
   stored: string[] | null;
   saving: boolean;
+  /** The dataset as the edit began. */
+  start: DatasetResponse;
   /** The cached list this edit was last checked against. */
   cached: string[];
   /** Updates the mounted tab, which may not be the one that started the save. */
@@ -120,6 +124,7 @@ export function SourceQualityTab({
   draftValues,
   onDraftSave,
   onDraftDirtyChange,
+  onDraftStart,
 }: SourceQualityTabProps) {
   const { t } = useTranslation('dataset');
   const { isAIAvailable } = useAIAvailability();
@@ -127,7 +132,7 @@ export function SourceQualityTab({
   const [lineageDraftText, setLineageDraftText] = useState<string | null>(null);
   const qualityStatementDraft = useQualityStatementDraft();
   const [qualityDraftText, setQualityDraftText] = useState<string | null>(null);
-  const updateDataset = useUpdateDataset();
+  const updateDataset = useUpdateDataset(datasetId);
   const [themeEditorOpen, setThemeEditorOpen] = useState(false);
   const [expandedFields, setExpandedFields] = useState<Set<string>>(() => new Set());
 
@@ -204,7 +209,7 @@ export function SourceQualityTab({
     async (category: string, checked: boolean) => {
       let edit = themeEditFor(datasetId, savedCategories);
       if (!edit) {
-        edit = { ticked: null, stored: null, saving: false, cached: savedCategories, show: setTickedCategories };
+        edit = { ticked: null, stored: null, saving: false, start: dataset, cached: savedCategories, show: setTickedCategories };
         themeEdits.set(datasetId, edit);
       }
       const next = (edit.ticked ?? savedCategories).filter((c) => c !== category);
@@ -220,21 +225,22 @@ export function SourceQualityTab({
           await updateDataset.mutateAsync({
             datasetId,
             data: { theme_category: sending },
+            starts: { theme_category: edit.start },
           });
           edit.stored = sending;
         }
         toast.success(t('iso.themeCategoryUpdated'));
-      } catch {
+      } catch (err) {
         // Back to what the server holds, so the boxes match it and a retry starts from it.
         edit.ticked = edit.stored;
         edit.show(edit.stored);
-        toast.error(t('iso.themeCategoryUpdateFailed'));
+        toast.error(err instanceof StaleEditError ? err.message : t('iso.themeCategoryUpdateFailed'));
       } finally {
         edit.saving = false;
         if (!edit.ticked) themeEdits.delete(datasetId);
       }
     },
-    [datasetId, savedCategories, t, updateDataset],
+    [dataset, datasetId, savedCategories, t, updateDataset],
   );
 
   return (
@@ -292,6 +298,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.lineagePlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('lineage_summary', isDirty)}
+                  onEditStart={() => onDraftStart?.('lineage_summary')}
                 />
               </EditableFieldShell>
             ), t('iso.lineage'))}
@@ -328,6 +335,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.sourceUrlPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('source_url', isDirty)}
+                  onEditStart={() => onDraftStart?.('source_url')}
                 />
               </EditableFieldShell>
             ), t('iso.sourceUrl'))}
@@ -349,6 +357,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.sourceOrganization')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('source_organization', isDirty)}
+                  onEditStart={() => onDraftStart?.('source_organization')}
                 />
               </EditableFieldShell>
             ), t('metadata.sourceOrganization'))}
@@ -427,6 +436,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.qualityStatementPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('quality_statement', isDirty)}
+                  onEditStart={() => onDraftStart?.('quality_statement')}
                 />
               </EditableFieldShell>
             ), t('iso.qualityStatement'))}
@@ -530,6 +540,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.licensePlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('license', isDirty)}
+                  onEditStart={() => onDraftStart?.('license')}
                 />
               </EditableFieldShell>
             ), t('metadata.license'))}
@@ -556,6 +567,7 @@ export function SourceQualityTab({
                   placeholder={t('metadata.attributionPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('attribution', isDirty)}
+                  onEditStart={() => onDraftStart?.('attribution')}
                 />
               </EditableFieldShell>
             ), t('metadata.attribution'))}
@@ -582,6 +594,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.usageConstraintsPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('usage_constraints', isDirty)}
+                  onEditStart={() => onDraftStart?.('usage_constraints')}
                 />
               </EditableFieldShell>
             ), t('iso.usageConstraints'))}
@@ -605,6 +618,7 @@ export function SourceQualityTab({
                   placeholder={t('iso.accessConstraintsPlaceholder')}
                   className="text-sm"
                   onDirtyChange={(isDirty) => onDraftDirtyChange('access_constraints', isDirty)}
+                  onEditStart={() => onDraftStart?.('access_constraints')}
                 />
               </EditableFieldShell>
             ), t('iso.accessConstraints'))}

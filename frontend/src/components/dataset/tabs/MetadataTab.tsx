@@ -28,6 +28,7 @@ interface MetadataTabProps {
   draftValues: SourceQualityDraftValues;
   onDraftSave: (field: SourceQualityDraftField, value: string) => void;
   onDraftDirtyChange: (field: SourceQualityDraftField, isDirty: boolean) => void;
+  onDraftStart?: (field: SourceQualityDraftField) => void;
   onNavigateToValidationField?: (field: string) => void;
   refreshWatch?: DatasetRefreshWatch;
 }
@@ -39,6 +40,7 @@ export function MetadataTab({
   draftValues,
   onDraftSave,
   onDraftDirtyChange,
+  onDraftStart,
   onNavigateToValidationField,
   refreshWatch,
 }: MetadataTabProps) {
@@ -209,6 +211,7 @@ export function MetadataTab({
         draftValues={draftValues}
         onDraftSave={onDraftSave}
         onDraftDirtyChange={onDraftDirtyChange}
+        onDraftStart={onDraftStart}
       />
 
       <Card data-field-anchor="validation">

@@ -1,7 +1,10 @@
-import { useState, useRef, useEffect, useId, useLayoutEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useId, useLayoutEffect, useCallback, useEffectEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
+import { EditConflict } from '@/components/dataset/EditConflict';
+import { StaleEditError } from '@/components/dataset/hooks/save-dataset-fields';
+import { formatDate } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -16,6 +19,8 @@ interface InlineEditProps {
   placeholder?: string;
   canEdit?: boolean;
   onDirtyChange?: (isDirty: boolean) => void;
+  /** The editor opened on the current value, or the user chose to replace someone else's. */
+  onEditStart?: () => void;
   /** Start in edit mode immediately (e.g. after clicking "Add" CTA). */
   initialEditing?: boolean;
   /** Emit an emptied value so the consumer can stage a clear.
@@ -40,6 +45,7 @@ export function InlineEdit({
   placeholder = '',
   canEdit = true,
   onDirtyChange,
+  onEditStart,
   initialEditing = false,
   allowClear = false,
   keepRefusedDraft = false,
@@ -50,7 +56,9 @@ export function InlineEdit({
   const [editing, setEditing] = useState(initialEditing);
   const [draft, setDraft] = useState(value);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [theirs, setTheirs] = useState<string | null>(null);
   const refusalId = useId();
+  const openedValueRef = useRef(value);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const multilineContainerRef = useRef<HTMLDivElement>(null);
   const isDirtyRef = useRef(false);
@@ -79,10 +87,16 @@ export function InlineEdit({
     }
   }, [value, editing, emitDirtyChange]);
 
+  const beginEdit = useEffectEvent(() => {
+    openedValueRef.current = value;
+    onEditStart?.();
+  });
+
   // Focus synchronously when the editor mounts: the trigger that had focus is
   // gone by then, so a deferred focus would send the next keystroke to <body>.
   useLayoutEffect(() => {
     if (editing) {
+      beginEdit();
       inputRef.current?.focus();
       inputRef.current?.select();
     }
@@ -93,7 +107,7 @@ export function InlineEdit({
     // A half-edited date input reports an empty value; that is not a clear.
     const incompleteInput = inputRef.current?.validity.badInput === true;
     try {
-      if (!incompleteInput && (trimmed || allowClear) && trimmed !== value) {
+      if (!incompleteInput && (trimmed || allowClear) && trimmed !== value && trimmed !== openedValueRef.current) {
         // Wrap onSave in try/catch so a rejected mutation never
         // strands the editor open or produces an unhandled rejection.
         await onSave(trimmed);
@@ -107,6 +121,12 @@ export function InlineEdit({
         else if (input.value === draft) setRefusal(err.message);
         return;
       }
+      if (err instanceof StaleEditError) {
+        if (!inputRef.current) toast.error(err.message);
+        else if (err.conflicts.length > 0) setTheirs(String(err.conflicts[0].theirs ?? ''));
+        else setRefusal(err.message);
+        return;
+      }
       toast.error(t('dataset:inline.saveFailed'));
     }
     setRefusal(null);
@@ -117,9 +137,16 @@ export function InlineEdit({
   const cancel = useCallback(() => {
     setDraft(value);
     setRefusal(null);
+    setTheirs(null);
     emitDirtyChange(false);
     setEditing(false);
   }, [value, emitDirtyChange]);
+
+  const keepMine = () => {
+    setTheirs(null);
+    onEditStart?.();
+    void save();
+  };
 
   const handleDraftChange = useCallback(
     (nextDraft: string) => {
@@ -138,7 +165,7 @@ export function InlineEdit({
       }
       if (e.key === 'Enter' && !multiline) {
         e.preventDefault();
-        save();
+        if (theirs === null) save();
       }
       // For multiline, Enter inserts a newline; Ctrl+Enter or Meta+Enter saves
       if (e.key === 'Enter' && multiline && (e.ctrlKey || e.metaKey)) {
@@ -146,7 +173,7 @@ export function InlineEdit({
         save();
       }
     },
-    [cancel, save, multiline],
+    [cancel, save, multiline, theirs],
   );
 
   // Clear the dirty flag on true unmount ONLY. Depending on [emitDirtyChange]
@@ -239,7 +266,8 @@ export function InlineEdit({
           type={inputType}
           value={draft}
           onChange={(e) => handleDraftChange(e.target.value)}
-          onBlur={save}
+          // Leaving the field must not answer the question below it.
+          onBlur={() => { if (theirs === null) void save(); }}
           onKeyDown={handleKeyDown}
           className={inputClasses}
           // The single-line editor has no other accessible-name mechanism
@@ -252,6 +280,13 @@ export function InlineEdit({
         />
         {refusal && (
           <p id={refusalId} role="alert" className="mt-1 text-xs text-destructive">{refusal}</p>
+        )}
+        {theirs !== null && (
+          <EditConflict
+            theirs={inputType === 'date' && theirs ? formatDate(theirs) : theirs}
+            onKeepMine={keepMine}
+            onTakeTheirs={cancel}
+          />
         )}
       </>
     );
