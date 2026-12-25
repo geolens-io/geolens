@@ -192,14 +192,23 @@ describe('AccessTab', () => {
     expect(screen.getByRole('region', { name: 'Python code example' })).toBeInTheDocument();
   });
 
-  it('reads every feature in the Python snippet and says how to read fewer', () => {
-    render(<AccessTab dataset={makeDataset()} />);
+  it.each([
+    ['public', 'headers = {}'],
+    ['private', 'headers = {"X-Api-Key": "YOUR_API_KEY"}'],
+  ])('copies a Python snippet for a %s dataset that follows every page', async (visibility, headers) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<AccessTab dataset={makeDataset({ visibility })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-    const snippet = screen.getByRole('region', { name: 'Python code example' });
-    expect(snippet).toHaveTextContent('"OAPIF:https://catalog.example.com/api", layer="ds-1", PAGE_SIZE=5000');
-    expect(snippet).toHaveTextContent('Loads every feature');
-    expect(snippet).toHaveTextContent('rows=1000');
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const code: string = writeText.mock.calls[0][0];
+    expect(code).toContain('url = "https://catalog.example.com/api/collections/ds-1/items?limit=5000"');
+    expect(code).toContain('while url:');
+    expect(code).toContain('link["rel"] == "next"');
+    expect(code).toContain(headers);
+    expect(screen.getByRole('region', { name: 'Python code example' }).textContent).toBe(code);
   });
 
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {

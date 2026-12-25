@@ -129,8 +129,40 @@ function buildCurlUrl(ogcFeaturesUrl: string): string {
   }
 }
 
-/** GDAL's OGC API reader follows the pages; read as plain GeoJSON, the items URL answers one page of 10. */
-const PYTHON_NOTE = '# Loads every feature, page by page. Add rows=1000 to load only the first 1,000.';
+/**
+ * Follows the `next` links, since one request answers one page. GDAL's own
+ * OGC API reader would do that too, but it sets column types from the first 20
+ * features and truncates the decimals that come later.
+ */
+function buildPythonSnippet(ogcFeaturesUrl: string, needsKey: boolean): string {
+  return `import json
+from urllib.request import Request, urlopen
+
+import geopandas as gpd
+
+# Loads every feature, 5,000 at a time
+url = "${ogcFeaturesUrl}?limit=5000"
+headers = {${needsKey ? '"X-Api-Key": "YOUR_API_KEY"' : ''}}
+features = []
+while url:
+    page = json.load(urlopen(Request(url, headers=headers)))
+    features += page["features"]
+    url = next((link["href"] for link in page["links"] if link["rel"] == "next"), None)
+
+gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+gdf.head()`;
+}
+
+const PYTHON_TOKENS = /(#.*|"[^"\n]*"|\b(?:import|from|as|while|for|in|if|None)\b)/;
+
+function highlightPython(code: string): React.ReactNode {
+  // A split on one capture group puts the matches at the odd positions.
+  return code.split(PYTHON_TOKENS).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const kind = part.startsWith('#') ? SYN.com : part.startsWith('"') ? SYN.str : SYN.kw;
+    return <span key={i} className={kind}>{part}</span>;
+  });
+}
 
 /** API access code snippet with copy button */
 function ApiSnippet({
@@ -138,11 +170,13 @@ function ApiSnippet({
   collectionId,
   ogcFeaturesUrl,
   srid,
+  needsKey,
 }: {
   apiBaseUrl: string;
   collectionId: string;
   ogcFeaturesUrl: string;
   srid: number;
+  needsKey: boolean;
 }) {
   const { t } = useTranslation('dataset');
   const [activeTab, setActiveTab] = useState<SnippetTab>('curl');
@@ -152,10 +186,11 @@ function ApiSnippet({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const curlUrl = buildCurlUrl(ogcFeaturesUrl);
+  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, needsKey);
 
   const plainText: Record<SnippetTab, string> = {
     curl: `# Fetch the first 10 features as GeoJSON\ncurl "${curlUrl}"`,
-    python: `import geopandas as gpd\n\n${PYTHON_NOTE}\ngdf = gpd.read_file(\n    "OAPIF:${apiBaseUrl}",\n    layer="${collectionId}",\n    PAGE_SIZE=5000,\n)\ngdf.head()`,
+    python: pythonSnippet,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
 
@@ -166,18 +201,7 @@ function ApiSnippet({
         curl <span className={SYN.str}>{`"${curlUrl}"`}</span>
       </>
     ),
-    python: (
-      <>
-        <span className={SYN.kw}>import</span> geopandas <span className={SYN.kw}>as</span> gpd{'\n\n'}
-        <span className={SYN.com}>{PYTHON_NOTE}</span>{'\n'}
-        gdf = gpd.<span className={SYN.fn}>read_file</span>({'\n'}
-        {'    '}<span className={SYN.str}>{`"OAPIF:${apiBaseUrl}"`}</span>,{'\n'}
-        {'    '}layer=<span className={SYN.str}>{`"${collectionId}"`}</span>,{'\n'}
-        {'    '}PAGE_SIZE=5000,{'\n'}
-        ){'\n'}
-        gdf.<span className={SYN.fn}>head</span>()
-      </>
-    ),
+    python: highlightPython(pythonSnippet),
     qgis: (
       <>
         <span className={SYN.com}>{'# In QGIS: Browser panel → WFS / OGC API → New Connection'}</span>{'\n\n'}
@@ -494,6 +518,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
           collectionId={dataset.id}
           ogcFeaturesUrl={endpoints.ogcFeaturesUrl}
           srid={dataset.srid ?? 4326}
+          needsKey={needsApiKey(dataset.visibility, dataset.record_status)}
         />
       )}
 
