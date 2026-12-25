@@ -672,6 +672,9 @@ restart and what to do when an upgrade fails partway.
 - A raster dataset's page is much less likely to leave gaps in its map preview
   when the server is busy. A tab loads at most six preview tiles at a time and
   retries a 429 answer up to twice.
+- Maps, stories, dashboards and embeds also retry a raster tile up to twice when
+  the server is busy. Before, that part of the map stayed blurred until the
+  reader moved it.
 - Signed-in readers start loading the map viewer during the access check.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your

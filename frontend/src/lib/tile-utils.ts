@@ -47,8 +47,6 @@ export function isThirdPartyTileUrl(
 }
 
 interface TileTransformRequestOptions {
-  /** Send same-origin raster dataset tiles through the vector tiles' queue, which honors Retry-After. */
-  retryRasterPreview?: boolean;
   /** Viewer embed surface: attach `X-Embed-Token` to first-party requests. */
   embedToken?: string;
   /** Read the CURRENT tile config at request time (pass a ref-reader so a
@@ -65,8 +63,8 @@ export function absoluteTileUrl(url: string): string {
  * Resolve site-relative URLs and attach credentials only to first-party requests.
  * Embed viewers never use the signed-in session, even without an embed token.
  * Other first-party raster requests use the session JWT.
- * First-party vector/cluster tiles, and dataset raster previews when
- * `retryRasterPreview` is set, use the registered protocol's bounded queue and 429 retry.
+ * First-party vector/cluster tiles and same-origin raster dataset tiles use the
+ * registered protocol's bounded queues and 429 retry.
  *
  * React MapLibre ignores changes to the transformRequest prop after mount, so
  * each map installs this callback with setTransformRequest in its load handler.
@@ -95,9 +93,9 @@ export function buildTileTransformRequest(
     if (!isThirdPartyTileUrl(url, tileConfig) && /^https?:/.test(absUrl)) {
       const { origin, pathname } = new URL(absUrl);
       const vector = /\/tiles\/(?:clusters\/)?data\.[^/]+\/\d+\/\d+\/\d+\.pbf$/.test(pathname);
-      const preview = options.retryRasterPreview && origin === window.location.origin &&
+      const raster = origin === window.location.origin &&
         /^\/raster-tiles\/[0-9a-f-]+\/tiles\/\d+\/\d+\/\d+\.png$/.test(pathname);
-      if (vector || preview) requestUrl = `geolens-tile://${absUrl}`;
+      if (vector || raster) requestUrl = `geolens-tile://${absUrl}`;
     }
     return Object.keys(headers).length > 0 ? { url: requestUrl, headers } : { url: requestUrl };
   };
