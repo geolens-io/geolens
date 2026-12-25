@@ -123,8 +123,8 @@ class QualityDetail(BaseModel):
     overall: float = Field(ge=0.0, le=100.0)
     metadata_completeness: float = Field(ge=0.0, le=100.0)
     geometry_validity: float | None = Field(default=None, ge=0.0, le=100.0)
-    # Null for a 3D Tiles dataset, which has no attributes. It stays required
-    # so the generated SDKs keep this field's position.
+    # Null for a 3D Tiles dataset, which has no attributes, and when its query
+    # timed out. It stays required so the generated SDKs keep this field's position.
     attribute_completeness: float | None = Field(ge=0.0, le=100.0)
     crs_defined: float | None = Field(default=None, ge=0.0, le=100.0)
     computed_at: datetime | None = None
