@@ -172,8 +172,12 @@ def sync_detailed(
     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-    ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is
-    extent-budgeted (ceiling 14).
+    ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+    renders zooms 0..N where N is extent-budgeted (ceiling 14).
+
+    Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+    column name at 10; an accented letter takes two and a Chinese character
+    three. Names that become the same get a number.
 
     Args:
         dataset_id (UUID):
@@ -228,8 +232,12 @@ def sync(
     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-    ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is
-    extent-budgeted (ceiling 14).
+    ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+    renders zooms 0..N where N is extent-budgeted (ceiling 14).
+
+    Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+    column name at 10; an accented letter takes two and a Chinese character
+    three. Names that become the same get a number.
 
     Args:
         dataset_id (UUID):
@@ -279,8 +287,12 @@ async def asyncio_detailed(
     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-    ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is
-    extent-budgeted (ceiling 14).
+    ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+    renders zooms 0..N where N is extent-budgeted (ceiling 14).
+
+    Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+    column name at 10; an accented letter takes two and a Chinese character
+    three. Names that become the same get a number.
 
     Args:
         dataset_id (UUID):
@@ -333,8 +345,12 @@ async def asyncio(
     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-    ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is
-    extent-budgeted (ceiling 14).
+    ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+    renders zooms 0..N where N is extent-budgeted (ceiling 14).
+
+    Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+    column name at 10; an accented letter takes two and a Chinese character
+    three. Names that become the same get a number.
 
     Args:
         dataset_id (UUID):

@@ -164,6 +164,11 @@ def _format_specific_args(format_key: str) -> list[str]:
         # when that schema exists, and warns when the runtime role has no
         # USAGE on it. These formats write none of it, so the lookup is off.
         args += ["--config", "OGR_PG_ENABLE_METADATA", "NO"]
+    if format_key == "shp":
+        # The driver's default is Latin-1, which writes other letters as "?" and
+        # refuses a column named with them. This also writes the .cpg that tells
+        # a reader the encoding.
+        args += ["-lco", "ENCODING=UTF-8"]
     if format_key not in KML_FORMATS:
         return args
     options = [f"LIBKML_{name}_FIELD" for name in _KML_CONTROL_OPTIONS]

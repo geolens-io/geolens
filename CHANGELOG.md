@@ -358,6 +358,13 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- A Shapefile export keeps text in every script. Letters outside Latin-1, such
+  as Greek or Chinese, used to become "?", and a column named with them failed
+  the export. The ZIP now holds UTF-8 text and a `.cpg` file that says so; a
+  program that ignores that file shows accented letters wrongly. The format
+  still cuts a text value at 254 bytes and a column name at 10, now between
+  characters, and names that become the same get a number. The app doesn't say
+  when it shortened something: export a GeoPackage to keep everything.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
