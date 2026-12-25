@@ -190,9 +190,9 @@ Remove it only when both checks show that nothing is still running.
   2. No migration in that Compose project, the first column of the list:
        docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
      Wait while a migrate container is "Up" or an api container is "health: starting".
-     An api that keeps restarting runs the migrations again on each start. That is no
-     reason to keep the lock only if migrate shows "Exited (0)" from this same run and
-     both use the same database.
+     An api that keeps restarting may run the migrations again on each start. In that
+     case remove the lock only if migrate shows "Exited (0)" from the interrupted run
+     and used the same database as the api. Otherwise keep the lock.
      No containers is normal if a first install stopped before it created any. In any
      other case a missing container is inconclusive: ask the database operator whether
      the migration has ended.
