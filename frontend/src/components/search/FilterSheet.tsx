@@ -189,7 +189,10 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
     <Suspense fallback={<MapPickerFallback />}>
       <LazyBboxMapPicker
         onBboxSelected={(bboxValue) => {
-          useSearchStore.getState().setFilter('bbox', bboxValue);
+          const store = useSearchStore.getState();
+          store.setFilter('bbox', bboxValue);
+          store.setFilter('geometry', '');
+          store.setFilter('spatial_predicate', 'intersects');
           setBboxOpen(false);
         }}
       />

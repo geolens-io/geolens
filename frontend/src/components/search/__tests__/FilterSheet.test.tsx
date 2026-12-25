@@ -14,7 +14,12 @@ vi.mock('../SavedSearches', () => ({
 }));
 
 vi.mock('../BboxMapPicker', () => ({
-  BboxMapPicker: () => <div>mock-map</div>,
+  BboxMapPicker: ({ onBboxSelected }: { onBboxSelected: (bbox: string) => void }) => (
+    <>
+      <div>mock-map</div>
+      <button onClick={() => onBboxSelected('1,2,3,4')}>pick box</button>
+    </>
+  ),
 }));
 
 // Same class as FilterPanel — the uncommitted
@@ -151,6 +156,29 @@ describe('FilterSheet 3D Tiles and point cloud filters', () => {
     fireEvent.click(screen.getByRole('button', { name: /Filters/i }));
 
     expect(Boolean(screen.queryByRole('combobox', { name: 'Geometry Type' }))).toBe(offered);
+  });
+});
+
+describe('FilterSheet area picker', () => {
+  afterEach(() => {
+    useSearchStore.getState().resetFilters();
+  });
+
+  it('replaces a drawn polygon with the picked box', async () => {
+    const { setFilter } = useSearchStore.getState();
+    setFilter('geometry', '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}');
+    setFilter('spatial_predicate', 'within');
+    render(<FilterSheet totalResults={10} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Location' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'pick box' }));
+
+    expect(useSearchStore.getState()).toMatchObject({
+      bbox: '1,2,3,4',
+      geometry: '',
+      spatial_predicate: 'intersects',
+    });
   });
 });
 
