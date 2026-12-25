@@ -853,6 +853,8 @@ restart and what to do when an upgrade fails partway.
 - When a session ends, the open page loads what a visitor may see. For an
   account that can only view, Collections used to stay on its loading
   placeholders.
+- In the light theme, the label of a blue button stays readable under the
+  pointer. The Resampling list of a raster layer has a name for screen readers.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
