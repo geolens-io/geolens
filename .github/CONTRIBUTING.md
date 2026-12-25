@@ -86,6 +86,12 @@ In a linked worktree without a local `.env`, `make env-test`, `make check-test-d
 
 If you edit `.env.test`, use shell assignments. The database check resolves `$NAME` and `${NAME}` from earlier assignments or the exported environment. Single quotes keep dollar signs literal. The check rejects commands and complex shell expansions.
 
+The export tests behind PgBouncer skip, in CI too, unless `GEOLENS_TEST_PGBOUNCER_PORT` names the port of a PgBouncer 1.20 or later in transaction mode in front of the test server. The tests replace only the port, so PgBouncer must answer on `POSTGRES_HOST` and accept the same login and password. Each test session creates its own database, so forward any name with `* = host=<host> port=<port>` under `[databases]`. Set `default_pool_size = 1`, so that anything an export leaves on a connection shows. Run them on the host, which needs `ogr2ogr`, rather than in the API container, where `POSTGRES_HOST` is the `db` service:
+
+```bash
+(cd backend && set -a && source ../.env.test && set +a && GEOLENS_TEST_PGBOUNCER_PORT=6432 uv run pytest tests/test_export_reader_role.py -k PgBouncer)
+```
+
 Backend tests live under `backend/tests/` as a flat directory of `test_*.py` files (no `unit/` or `api/` subdirectories). Coverage thresholds are configured in `backend/pyproject.toml`.
 
 **Frontend:**
