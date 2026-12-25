@@ -1089,7 +1089,7 @@ unmarked role that has a mapping makes `scripts/restore.sh` fail.
    the upgrade.
 
 Then create a mapping for each server, the dropped ones included. `postgres_fdw`
-requires a password here, because `geolens_reader` isn't a superuser:
+normally needs a password here, because `geolens_reader` isn't a superuser:
 
 ```sql
 CREATE USER MAPPING FOR geolens_reader SERVER "<server>"
@@ -1152,9 +1152,9 @@ ROLLBACK;
 An error about a row-level security policy means that the dataset's exports fall
 back to the login, as described below.
 
-No error doesn't mean that the file holds the same rows as before, because a
-view's rows can depend on `current_user`. So if there was none, compare the number
-of rows as the role with the number as the login, which is `<login>` here:
+Even without an error, the role can read other rows than the login, for example
+when a view's rows depend on `current_user`. Compare the number of rows as the
+role with the number as the login, which is `<login>` here:
 
 ```sql
 BEGIN;
@@ -1165,8 +1165,9 @@ SELECT count(*) FROM data.<table>;
 ROLLBACK;
 ```
 
-Different numbers mean that the view needs its step above. Equal numbers can still
-be different rows, so read the view's condition too.
+If the numbers differ, a view whose rows depend on `current_user` needs its step
+above. For a foreign table, check what the role's remote account can read. Equal
+numbers can still be different rows, so read a view's condition too.
 
 GeoLens still exports as the login, and logs the warning
 `export_reader_unavailable`, when the role can't be used. Its `check` field says
