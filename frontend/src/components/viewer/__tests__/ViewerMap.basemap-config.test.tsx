@@ -140,9 +140,11 @@ vi.mock('@vis.gl/react-maplibre', async () => {
   };
 });
 
+const tileConfigState = vi.hoisted(() => ({ data: { cdn_base_url: null } as { cdn_base_url: null } | undefined }));
+
 vi.mock('@/hooks/use-settings', () => ({
   useBasemaps: () => ({ data: [] }),
-  useTileConfig: () => ({ data: { cdn_base_url: null } }),
+  useTileConfig: () => ({ data: tileConfigState.data }),
   useBranding: () => ({ data: undefined }),
 }));
 
@@ -316,6 +318,19 @@ describe('ViewerMap basemap config runtime', () => {
         'viewer-source-',
       );
     });
+  });
+
+  it('draws the settings on a new style while the tile config is missing', () => {
+    tileConfigState.data = undefined;
+    try {
+      renderViewer();
+      applyBasemapConfigToMapMock.mockClear();
+      mapState.fakeMap.emit('style.load');
+      expect(syncLayersToMapMock).not.toHaveBeenCalled();
+      expect(applyBasemapConfigToMapMock).toHaveBeenCalledWith(mapState.fakeMap, BASEMAP_CONFIG, true, 'viewer-source-');
+    } finally {
+      tileConfigState.data = { cdn_base_url: null };
+    }
   });
 
   it('applies sublayer_overrides after initial style load (Phase 1059 BSE-01)', async () => {

@@ -40,7 +40,7 @@ import {
   filterSpec,
   normalizeRasterBounds,
   setDynamicLayoutProperty,
-  setDynamicPaintProperty,
+  setBasemapPaintProperty,
 } from './layer-adapters/shared';
 // Re-export the single isTerrainCapableDemLayer predicate from map-stack so the
 // legend, the delete-time terrain-clear check and the 3D mesh resolver
@@ -284,7 +284,7 @@ export function toSyncInput(layer: MapLayerResponse): SyncLayerInput {
 }
 
 /** Move basemap symbol/label layers above data layers, or hide them. */
-export function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 'source-') {
+function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 'source-') {
   const style = map.getStyle();
   if (!style?.layers) return;
 
@@ -358,11 +358,10 @@ const generationListenerAttached = new WeakSet<MaplibreMap>();
  * is rewritten by the symbol adapter's `addSprite`; `layers` and `sources`
  * change on every data-layer add).
  *
- * MUST be called from the map-creation path (BuilderMap and ViewerMap
- * `onLoad`), never lazily from an appearance pass, so it is the
- * earliest-registered `style.load` listener and has bumped the counter by the
- * time BuilderMap's persistent handler triggers an appearance pass on the new
- * style.
+ * MUST be called when the map is created (useBasemapAppearance), never lazily
+ * from an appearance pass, so it is the earliest-registered `style.load`
+ * listener and has bumped the counter by the time another listener triggers an
+ * appearance pass on the new style.
  *
  * Idempotent: a second call for the same map is a no-op, so a remount that
  * reuses the instance cannot double-count.
@@ -557,7 +556,7 @@ export function applyBasemapConfigToMap(
         continue;
       }
       try {
-        setDynamicPaintProperty(map, current.id, key, target);
+        setBasemapPaintProperty(map, current.id, key, target);
         // Recorded only on success: a throw leaves the live value untouched, so
         // the expectation must stay whatever it already was.
         if (state) state.expected[key] = target;
@@ -1146,17 +1145,28 @@ export function syncLayersToMap(
     + (options?.basemapPosition !== undefined ? `|bp:${options.basemapPosition}` : '')
     + `|${map.getStyle()?.layers?.map(({ id }) => id).join(',') ?? ''}`;
   if (orderKey() !== lastOrderKeyRef.current) {
-    // Target z-order: data geometries → basemap labels → data labels
-    reorderDataGeometry(map, renderableLayers, prefix);
-    if (options?.showBasemapLabels !== undefined) {
-      reorderBasemapLabels(map, options.showBasemapLabels, sourcePrefix);
-    }
-    reorderDataLabels(map, renderableLayers, prefix);
-    // Basemap-above-data inversion runs LAST so it overrides the standard
-    // data-above-basemap ordering when position='top'.
-    reorderBasemapAboveData(map, options?.basemapPosition, sourcePrefix);
+    restackLayers(map, renderableLayers, options);
     lastOrderKeyRef.current = orderKey();
   }
+}
+
+/**
+ * Stack data geometries, then basemap labels, then data labels. Position 'top'
+ * runs last, so it lifts the basemap's roads, boundaries and labels over the data.
+ */
+export function restackLayers(
+  map: MaplibreMap,
+  layers: Pick<SyncLayerInput, 'id'>[],
+  options?: Pick<SyncOptions, 'idPrefix' | 'showBasemapLabels' | 'basemapPosition'>,
+) {
+  const prefix = options?.idPrefix;
+  const sourcePrefix = prefix ? `${prefix}source-` : 'source-';
+  reorderDataGeometry(map, layers, prefix);
+  if (options?.showBasemapLabels !== undefined) {
+    reorderBasemapLabels(map, options.showBasemapLabels, sourcePrefix);
+  }
+  reorderDataLabels(map, layers, prefix);
+  reorderBasemapAboveData(map, options?.basemapPosition, sourcePrefix);
 }
 
 /** Move data geometry layers (fill/line/circle + outlines) to the top of the stack.

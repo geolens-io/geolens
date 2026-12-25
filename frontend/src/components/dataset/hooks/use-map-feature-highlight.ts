@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ExpressionSpecification, Map as MaplibreMap, PaddingOptions } from 'maplibre-gl';
 import { geometryBounds, toFitBounds, type Bbox } from '@/lib/bbox';
 import { MAP_COLORS } from '@/lib/map-colors';
+import { isStyleParsed } from '@/lib/map-style';
 import { motionDuration } from '@/lib/reduced-motion';
 
 /**
@@ -62,12 +63,6 @@ export function fitFeatureBounds(map: MaplibreMap, bbox: Bbox, padding: number |
     maxZoom: fitMaxZoom(bbox),
     ...(motionDuration(1) === 0 ? { duration: 0 } : {}),
   });
-}
-
-// A parsed style accepts mutations even while its sources are still loading,
-// which isStyleLoaded() alone does not report.
-function styleReady(map: MaplibreMap): boolean {
-  return map.isStyleLoaded() || map.getStyle() !== undefined;
 }
 
 interface UseMapFeatureHighlightOptions {
@@ -202,7 +197,7 @@ export function useMapFeatureHighlight({
       if (feature) paintHighlight(feature);
     };
     map.on('style.load', repaint);
-    if (styleReady(map)) repaint();
+    if (isStyleParsed(map)) repaint();
     return () => {
       map.off('style.load', repaint);
     };
@@ -256,7 +251,7 @@ export function useMapFeatureHighlight({
           // Style changes or out-of-range coordinates leave the table usable.
         }
       };
-      if (styleReady(map)) paintAndFit();
+      if (isStyleParsed(map)) paintAndFit();
       else {
         pendingRowPaintCleanupRef.current = () => map.off('style.load', paintAndFit);
         map.once('style.load', paintAndFit);

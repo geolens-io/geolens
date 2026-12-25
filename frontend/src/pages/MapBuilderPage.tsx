@@ -580,8 +580,12 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
         // older maplibre / test env — swallow safely
       }
     };
-    if (mapInstance.isStyleLoaded?.()) apply();
-    else mapInstance.once?.('idle', apply);
+    if (mapInstance.isStyleLoaded?.()) {
+      apply();
+      return;
+    }
+    mapInstance.once?.('idle', apply);
+    return () => { mapInstance.off?.('idle', apply); };
   }, [mapInstance, localProjection]);
 
   // '?' opens the shortcut cheat-sheet, except while typing in a field or when

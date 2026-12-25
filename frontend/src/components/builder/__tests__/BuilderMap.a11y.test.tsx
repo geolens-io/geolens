@@ -66,7 +66,6 @@ vi.mock('@/components/builder/map-sync', async (importOriginal) => {
     ...actual,
     syncLayersToMap: vi.fn(),
     applyBasemapConfigToMap: vi.fn(),
-    reorderBasemapLabels: vi.fn(),
     reorderDataLayers: vi.fn(),
     ensureRasterDemTerrainSource: vi.fn(),
   };

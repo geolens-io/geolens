@@ -49,8 +49,9 @@ import { LAYER_FADE_MS, LayerFades } from '@/lib/layer-fade';
 import { motionDuration } from '@/lib/reduced-motion';
 import { clampMinZoomAfterFit, FIT_BOUNDS_OPTIONS, getVisibleLayerBounds } from '@/components/builder/builder-bounds';
 import { adapterInputFor, describeLayers, getSourceIdForLayer } from '@/components/builder/layer-description';
-import { clearTerrainForStyleSwap, prefixed, isDemTerrainVisualSuppressed, registerBasemapStyleGeneration, syncRenderContext } from '@/components/builder/map-sync';
-import { applyMapBasemapAppearance, syncMapComposition } from '@/components/builder/map-composition-sync';
+import { clearTerrainForStyleSwap, prefixed, isDemTerrainVisualSuppressed, syncRenderContext } from '@/components/builder/map-sync';
+import { useBasemapAppearance } from '@/components/builder/hooks/use-basemap-appearance';
+import { syncMapComposition } from '@/components/builder/map-composition-sync';
 import type { SyncLayerInput } from '@/components/builder/map-sync';
 import { asFeatureCollection, fetchBoundedGeoJson } from '@/api/geojson-z';
 import {
@@ -511,12 +512,6 @@ export const ViewerMap = memo(function ViewerMap({
     (e: MapLibreEvent) => {
       const map = e.target;
       mapRef.current = map;
-      // FIRST in the map-creation path, so it is the earliest-registered
-      // `style.load` listener and the basemap paint cache is invalidated before
-      // any appearance pass runs against a newly loaded style. Registering it
-      // lazily from the appearance helper would put it behind the persistent
-      // handler below.
-      registerBasemapStyleGeneration(map);
 
       // First-party vs third-party request classification (shared
       // `isThirdPartyTileUrl` in lib/tile-utils). Gates both the credential
@@ -942,14 +937,14 @@ export const ViewerMap = memo(function ViewerMap({
   const syncInputsRef = useRef({ layers, visibleLayers, tokenMap, tileConfig, tileConfigReady, showBasemapLabels, basemapConfig, colsOnly });
   syncInputsRef.current = { layers, visibleLayers, tokenMap, tileConfig, tileConfigReady, showBasemapLabels, basemapConfig, colsOnly };
 
-  const applyViewerBasemapConfig = useCallback((map: MaplibreMap) => {
-    applyMapBasemapAppearance({
-      map,
-      basemapConfig,
-      showBasemapLabels,
-      idPrefix: VIEWER_PREFIX,
-    });
-  }, [basemapConfig, showBasemapLabels]);
+  const { attachMap, drawBasemapAppearance } = useBasemapAppearance({
+    mapRef,
+    mapReady,
+    basemapConfig,
+    showBasemapLabels,
+    idPrefix: VIEWER_PREFIX,
+    getLayerIds: () => createViewerLayerEntries(layersRef.current).map(({ key }) => ({ id: key })),
+  });
 
   const [fades] = useState(() => new LayerFades());
 
@@ -1121,15 +1116,14 @@ export const ViewerMap = memo(function ViewerMap({
       appliedCompositionRef.current = null;
       managedSourcesRef.current = new Set();
       prevOrderKeyRef.current = '';
-      // Skip if layers haven't loaded; the sync effect runs when they arrive.
-      // Also match the main sync effect's token gate so private vector sources
-      // are never created with transient unsigned tile URLs.
+      // Match the main sync effect's gates, so no source is created without its
+      // tile config or with a transient unsigned tile URL.
       const hasLayers = syncInputsRef.current.layers.length > 0;
       const hasTokens = syncInputsRef.current.tokenMap.size > 0;
-      if (!hasLayers || embedToken || hasTokens) {
+      if (syncInputsRef.current.tileConfigReady && (!hasLayers || embedToken || hasTokens)) {
         runSync(map);
       } else {
-        applyViewerBasemapConfig(map);
+        drawBasemapAppearance(map);
       }
       // style.load wipes all custom sources; re-seed terrain source if a DEM is present.
       reseedTerrainOnStyleLoad();
@@ -1139,13 +1133,7 @@ export const ViewerMap = memo(function ViewerMap({
     return () => {
       map.off('style.load', onStyleLoad);
     };
-  }, [mapReady, embedToken, runSync, reseedTerrainOnStyleLoad, applyViewerBasemapConfig, markMapLoading]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) return;
-    applyViewerBasemapConfig(map);
-  }, [basemapConfig, showBasemapLabels, mapReady, applyViewerBasemapConfig]);
+  }, [mapReady, embedToken, runSync, reseedTerrainOnStyleLoad, drawBasemapAppearance, markMapLoading]);
 
   useEffect(() => {
     return () => {
@@ -1207,17 +1195,16 @@ export const ViewerMap = memo(function ViewerMap({
     >
       <div className="relative min-h-0 flex-1">
         <MapGL
+          ref={attachMap}
           initialViewState={defaultView}
           mapStyle={mapStyle}
           styleDiffing={false}
           locale={mapLocale}
           cooperativeGestures={cooperativeGestures}
-          // Covers the cold-mount window: react-maplibre applies it on the initial
-          // style.load, before our onLoad-captured appearance sync can run. Frozen
-          // at mount because a CHANGED projection prop goes through
+          // Frozen at mount because a CHANGED projection prop goes through
           // react-maplibre's unguarded _updateSettings setter, which throws
           // mid style-swap. Runtime changes and basemap switches go through
-          // applyMapBasemapAppearance instead.
+          // useBasemapAppearance instead.
           projection={initialProjection}
           style={{ width: '100%', height: '100%' }}
           attributionControl={false}

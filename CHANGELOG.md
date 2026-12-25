@@ -358,6 +358,10 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Saved basemap settings are drawn as soon as a map opens. The background color,
+  hidden roads, opacity and label order used to be skipped while the basemap
+  was still loading, in the map builder, the viewer, share links, embeds, stories
+  and dashboards, until something else redrew the map.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the

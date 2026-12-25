@@ -3,11 +3,10 @@ import type { Map as MaplibreMap, SkySpecification } from 'maplibre-gl';
 import type { TileToken } from '@/api/tiles';
 import type { MapBasemapConfig } from '@/types/api';
 import { applySublayerOverrides } from '@/lib/builder/basemap-style-mutation';
+import { isStyleParsed } from '@/lib/map-style';
 import {
   applyBasemapConfigToMap,
-  reorderBasemapAboveData,
-  reorderBasemapLabels,
-  reorderDataLayers,
+  restackLayers,
   syncLayersToMap,
   type SyncLayerInput,
   type SyncOptions,
@@ -15,10 +14,9 @@ import {
 
 type RefBox<T> = { current: T };
 
-// One pending root-style idle-retry per map instance, so a newer appearance
-// application can cancel a stale one. Covers projection and sky: both are root
-// style state needing a parsed style.
-const pendingRootStyleRetries = new WeakMap<MaplibreMap, () => void>();
+// The appearance waiting for each map's style to parse. A newer application
+// replaces it, so an old one can't undo a change made while the style loaded.
+const pendingAppearances = new WeakMap<MaplibreMap, () => void>();
 
 // Atmosphere for globe maps, so the sphere reads as a planet instead of a flat
 // disc. `atmosphere-blend` is the only sky property a globe shows: MapLibre
@@ -133,69 +131,45 @@ interface ApplyMapBasemapAppearanceOptions {
   reorderDataLayerIds?: Pick<SyncLayerInput, 'id'>[];
 }
 
-export function applyMapBasemapAppearance({
-  map,
-  basemapConfig,
-  showBasemapLabels = true,
-  idPrefix,
-  reorderDataLayerIds,
-}: ApplyMapBasemapAppearanceOptions) {
+/**
+ * Draw the saved basemap settings on the map's current style: projection, order,
+ * visibility, colors and opacity. All of them need only a parsed style, so they
+ * are applied while tiles still load. An unparsed style gets them on `style.load`.
+ */
+export function applyMapBasemapAppearance(options: ApplyMapBasemapAppearanceOptions) {
+  const { map, basemapConfig, showBasemapLabels = true, idPrefix, reorderDataLayerIds = [] } = options;
+
+  const superseded = pendingAppearances.get(map);
+  if (superseded) {
+    map.off('style.load', superseded);
+    pendingAppearances.delete(map);
+  }
+
+  const isGlobe = basemapConfig?.projection === 'globe';
+  // DOM state, so it doesn't wait for the style.
+  applySpaceBackdrop(map, isGlobe);
+
+  if (!isStyleParsed(map)) {
+    const apply = () => applyMapBasemapAppearance(options);
+    pendingAppearances.set(map, apply);
+    map.once('style.load', apply);
+    return;
+  }
+
+  map.setProjection?.({ type: isGlobe ? 'globe' : 'mercator' });
+  applySky(map, isGlobe);
+
   const sourcePrefix = sourcePrefixFor(idPrefix);
-  // Pass master opacity so per-sublayer opacity overrides COMPOSE with it
-  // (override * master) rather than clobbering the master-opacity paint
-  // applyBasemapConfigToMap just wrote.
-  const masterOpacity = basemapConfig?.opacity ?? 1;
+  // Before the config, which hides some of the labels this shows.
+  restackLayers(map, reorderDataLayerIds, {
+    idPrefix,
+    showBasemapLabels,
+    basemapPosition: basemapConfig?.basemap_position ?? undefined,
+  });
+  applyBasemapConfigToMap(map, basemapConfig, showBasemapLabels, sourcePrefix);
+  // Per-sublayer opacity composes with the master opacity the call above wrote.
+  applySublayerOverrides(map, basemapConfig?.sublayer_overrides ?? null, sourcePrefix, basemapConfig?.opacity ?? 1);
 
-  // Projection is root style state persisted on basemap_config.projection;
-  // apply it with the rest of the basemap appearance so viewer/shared surfaces
-  // honor the saved value. setProjection only needs the style PARSED
-  // (maplibre's Style._checkLoaded), which already holds inside a `style.load`
-  // callback, so attempt it immediately rather than gating on
-  // isStyleLoaded()/idle: a slow tile source would otherwise leave a saved
-  // globe map in mercator. If the style is not parsed yet the call throws;
-  // retry once on `style.load`, cancelling any stale retry first so a
-  // projection change during the load window can't be reverted by an old
-  // callback.
-  const staleRetry = pendingRootStyleRetries.get(map);
-  if (staleRetry) {
-    map.off?.('style.load', staleRetry);
-    pendingRootStyleRetries.delete(map);
-  }
-  const projection = basemapConfig?.projection ?? 'mercator';
-  // The backdrop is DOM state, not style state, so it doesn't share
-  // setProjection's parsed-style precondition and is applied outside the retry
-  // below. Inside it, a throw from either maplibre call would strand the
-  // backdrop out of step with the projection until `style.load`, permanently if
-  // the throw came from anything other than an unparsed style.
-  applySpaceBackdrop(map, projection === 'globe');
-  const applyRootStyle = () => {
-    pendingRootStyleRetries.delete(map);
-    try {
-      map.setProjection?.({ type: projection });
-      // Sky shares setProjection's parsed-style precondition, so it rides the
-      // same retry and survives style/basemap reloads.
-      applySky(map, projection === 'globe');
-    } catch {
-      // Style not parsed yet — re-attempt as soon as it is. Partial map
-      // mocks in tests lack `once`, hence the optional call.
-      pendingRootStyleRetries.set(map, applyRootStyle);
-      map.once?.('style.load', applyRootStyle);
-    }
-  };
-  applyRootStyle();
-
-  if (!map.isStyleLoaded()) {
-    applySublayerOverrides(map, basemapConfig?.sublayer_overrides ?? null, sourcePrefix, masterOpacity);
-  } else {
-    reorderBasemapLabels(map, showBasemapLabels, sourcePrefix);
-    applyBasemapConfigToMap(map, basemapConfig, showBasemapLabels, sourcePrefix);
-    applySublayerOverrides(map, basemapConfig?.sublayer_overrides ?? null, sourcePrefix, masterOpacity);
-
-    if (reorderDataLayerIds) {
-      reorderDataLayers(map, reorderDataLayerIds, idPrefix);
-    }
-    reorderBasemapAboveData(map, basemapConfig?.basemap_position ?? undefined, sourcePrefix);
-  }
   // Data composition can move layers above selection while sources are still pending.
   for (const id of ['attribute-table-highlight-line', 'attribute-table-highlight-point']) {
     if (map.getLayer(id)) map.moveLayer(id);

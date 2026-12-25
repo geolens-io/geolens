@@ -20,6 +20,8 @@ import type { MapBasemapConfig, MapLayerResponse, MapTerrainConfig } from '@/typ
 import type { RasterTileToken } from '@/api/tiles';
 import { BuilderMap } from '../BuilderMap';
 
+const tileConfigState = vi.hoisted(() => ({ prefix: 'data' as string | null }));
+
 vi.mock('@/hooks/use-settings', () => ({
   useBasemaps: () => ({
     data: [
@@ -33,7 +35,7 @@ vi.mock('@/hooks/use-settings', () => ({
   }),
   useMapDefaults: () => ({ data: { center_lng: 0, center_lat: 0, zoom: 2 } }),
   useTileConfig: () => ({
-    data: { cdn_base_url: null, mvt_source_layer_prefix: 'data' },
+    data: { cdn_base_url: null, mvt_source_layer_prefix: tileConfigState.prefix },
   }),
   useEnabledPlugins: () => ({ data: [], isLoading: false }),
 }));
@@ -75,7 +77,6 @@ vi.mock('@/components/builder/map-sync', async (importOriginal) => {
     ...actual,
     syncLayersToMap: vi.fn(),
     applyBasemapConfigToMap: vi.fn(),
-    reorderBasemapLabels: vi.fn(),
     reorderDataLayers: vi.fn(),
     ensureRasterDemTerrainSource: vi.fn(),
   };
@@ -475,6 +476,21 @@ describe('BuilderMap style.load token gate', () => {
     mapState.reset();
     vi.mocked(applyBasemapConfigToMap).mockClear();
     vi.mocked(syncLayersToMap).mockClear();
+    tileConfigState.prefix = 'data';
+  });
+
+  it('draws the basemap appearance on a new style while the tile config is missing', async () => {
+    tileConfigState.prefix = null;
+    const basemapConfig = { background_color: '#ff00aa' } as MapBasemapConfig;
+    await act(async () => {
+      render(<BuilderMap layers={[]} basemapStyle="openfreemap-positron" terrainConfig={null} basemapConfig={basemapConfig} />);
+    });
+    vi.mocked(applyBasemapConfigToMap).mockClear();
+
+    await act(async () => { mapState.fakeMap.emit('style.load'); });
+
+    expect(syncLayersToMap).not.toHaveBeenCalled();
+    expect(applyBasemapConfigToMap).toHaveBeenCalledWith(expect.anything(), basemapConfig, true, 'source-');
   });
 
   it('restores basemap appearance and projection when the token gate defers layer sync', async () => {

@@ -14,7 +14,7 @@
  *   7.  applies_min_max_zoom_via_setLayerZoomRange
  *   8.  applies_opacity_multiplicatively_over_layer_type_symbol
  *   9.  null_override_value_does_not_clear
- *  10.  idle_retry_when_style_not_loaded
+ *  10.  applies_while_tiles_load, does_not_ease_from_the_style_color
  *  11.  swallows_setPaintProperty_throws_per_layer
  *  12.  unknown_sublayer_id_silently_ignored
  *  13.  respects_sourcePrefix_for_viewer
@@ -216,27 +216,25 @@ describe('applySublayerOverrides', () => {
     expect(map.setPaintProperty).not.toHaveBeenCalled();
   });
 
-  it('idle_retry_when_style_not_loaded', () => {
-    // Style not yet loaded — helper should register an 'idle' listener and return
+  it('applies_while_tiles_load', () => {
     map.isStyleLoaded.mockReturnValue(false);
     map.getStyle.mockReturnValue({ layers: [makeRoadLineLayer('road-primary')] });
 
     applySublayerOverrides(map as never, { road: { stroke_color: '#ff0000' } });
 
-    // Should have registered the idle listener
-    expect(map.once).toHaveBeenCalledTimes(1);
-    expect(map.once.mock.calls[0][0]).toBe('idle');
-    // Should NOT have mutated anything yet
-    expect(map.setPaintProperty).not.toHaveBeenCalled();
-    expect(map.getStyle).not.toHaveBeenCalled();
-
-    // Now simulate style loaded and fire the idle callback
-    map.isStyleLoaded.mockReturnValue(true);
-    const idleCallback = map.once.mock.calls[0][1] as () => void;
-    idleCallback();
-
-    // After idle fires, mutations should happen
     expect(map.setPaintProperty).toHaveBeenCalledWith('road-primary', 'line-color', '#ff0000');
+    expect(map.once).not.toHaveBeenCalled();
+  });
+
+  it('does_not_ease_from_the_style_color', () => {
+    map.getStyle.mockReturnValue({ layers: [makeRoadLineLayer('road-primary')] });
+
+    applySublayerOverrides(map as never, { road: { stroke_color: '#ff0000' } });
+
+    expect(map.setPaintProperty.mock.calls).toEqual([
+      ['road-primary', 'line-color-transition', { duration: 0, delay: 0 }],
+      ['road-primary', 'line-color', '#ff0000'],
+    ]);
   });
 
   it('swallows_setPaintProperty_throws_per_layer', () => {
@@ -254,8 +252,7 @@ describe('applySublayerOverrides', () => {
     }).not.toThrow();
 
     // Both layers were attempted (helper continued after first throw)
-    expect(map.setPaintProperty).toHaveBeenCalledTimes(2);
-    expect(map.setPaintProperty).toHaveBeenCalledWith('road-first', 'line-color', '#ff0000');
+    expect(map.setPaintProperty).toHaveBeenCalledWith('road-first', expect.any(String), expect.anything());
     expect(map.setPaintProperty).toHaveBeenCalledWith('road-second', 'line-color', '#ff0000');
   });
 
@@ -289,9 +286,8 @@ describe('applySublayerOverrides', () => {
     applySublayerOverrides(map as never, { road: { stroke_color: '#00ff00' } }, 'viewer-source-');
 
     // Only the basemap road layer should be mutated
-    expect(map.setPaintProperty).toHaveBeenCalledTimes(1);
+    expect(new Set(map.setPaintProperty.mock.calls.map(([id]) => id))).toEqual(new Set(['road-primary']));
     expect(map.setPaintProperty).toHaveBeenCalledWith('road-primary', 'line-color', '#00ff00');
-    expect(map.setPaintProperty).not.toHaveBeenCalledWith('viewer-layer-road-data', 'line-color', '#00ff00');
   });
 
   it('applies_multiple_overrides_in_one_call', () => {

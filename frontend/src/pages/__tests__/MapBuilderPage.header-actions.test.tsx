@@ -373,6 +373,33 @@ describe('MapBuilderPage header actions', () => {
     await waitFor(() => expect(builderMapMounts.count).toBeGreaterThan(mountsOnOpen));
   });
 
+  it('drops a projection that was waiting for tiles once a newer one is drawn', () => {
+    const waiting = new Set<() => void>();
+    const map = Object.assign(makeFakeMap(), {
+      isStyleLoaded: vi.fn(() => false),
+      setProjection: vi.fn(),
+      once: vi.fn((event: string, handler: () => void) => { if (event === 'idle') waiting.add(handler); }),
+      off: vi.fn((_event: string, handler: () => void) => { waiting.delete(handler); }),
+    });
+    mockPageMap = map;
+    try {
+      const view = render(<MapBuilderPage />, { route: '/maps/map-1' });
+      expect(waiting.size).toBe(1);
+
+      map.isStyleLoaded.mockReturnValue(true);
+      mockMapQuery = {
+        ...loadedMapQuery,
+        data: { ...loadedMapQuery.data, basemap_config: { projection: 'globe' } },
+      };
+      view.rerender(<MapBuilderPage />);
+      act(() => { for (const handler of [...waiting]) handler(); });
+
+      expect(map.setProjection).toHaveBeenLastCalledWith({ type: 'globe' });
+    } finally {
+      mockPageMap = null;
+    }
+  });
+
   it('tells the save hook which of the thumbnail and preview image the map has', () => {
     mockMapQuery = {
       ...loadedMapQuery,
