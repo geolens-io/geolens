@@ -105,6 +105,6 @@ describe('JobList start again', () => {
 
     render(<JobList />);
 
-    expect(screen.getByText('Retry available')).toBeInTheDocument();
+    expect(screen.getByTestId('job-status-compact')).toHaveTextContent('Retry available');
   });
 });

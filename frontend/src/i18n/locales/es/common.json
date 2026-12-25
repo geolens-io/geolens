@@ -682,6 +682,7 @@
       "previewAlt": "Vista previa de {{name}}",
       "updated": "Actualizado {{date}}",
       "delete": "Eliminar mapa",
+      "deleteNamed": "Eliminar {{name}}",
       "dashboard": "Panel"
     }
   },

@@ -72,13 +72,12 @@ restart and what to do when an upgrade fails partway.
   layer's `column_info` gains a `units` key, only for these two values (an
   additive change to the shared-map response and to a map's layers in the
   builder response).
-- An admin can choose whether feature popups load images and videos from other
-  sites at once or only after a click (Admin > Settings > General, "Popup
-  Images and Videos"). By default it asks first, with a button that names the
-  host, on public share links and embeds even for signed-in viewers, and
-  whenever the viewer is signed out; signed-in people in the app see images
-  at once as before. `GET /api/settings/feature-flags/`
-  gains `popup_media_loading`.
+- An admin can choose whether feature popups load images from other sites at
+  once or only after a click (Admin > Settings > General, "Popup Images"). By
+  default it asks first, with a button that names the host, on public share
+  links and embeds even for signed-in viewers, and whenever the viewer is
+  signed out; signed-in people in the app see images at once as before.
+  `GET /api/settings/feature-flags/` gains `popup_media_loading`.
 - An extension can register a `storage_provider_factory` that receives the
   storage provider built from settings and returns the one to use, so it can wrap
   or replace it. Start-up stops if the factory raises or returns something that
@@ -832,6 +831,35 @@ restart and what to do when an upgrade fails partway.
   its action, and the resource ID and IP address in the row's details, to
   leave room on a portrait tablet. A column the list is sorted by stays
   visible.
+- On a shared map, the open basemap menu now sits above the legend. In windows
+  up to about 1366 px wide, a long legend could cover the first choices. The
+  "Basemap unavailable" message is no longer behind the legend or a story's
+  text panel; the legend moves down to make room for it.
+- Below 1280 px, the admin Jobs list shows a job's status under its filename,
+  and the Users list shows an account's status under its username. On tablets,
+  you had to scroll sideways to see whether a job had failed.
+- On a short screen, or at 200% zoom, a story's map gives up height to its text,
+  and its zoom and fullscreen buttons sit in one row.
+- Screen readers announce the names of the Keywords and date popovers in search,
+  a tab panel shows when it has keyboard focus, and the resource link in an
+  opened audit log row has enough contrast.
+- The message shown when a session ends says that unsaved changes are lost. It
+  used to say you could pick up where you left off.
+- A feature popup stays inside the map and opens in front of the legend and the
+  map buttons. Near the top edge its title and close button could be out of
+  sight, and on a phone the map buttons could cover the close button.
+- A feature popup shows a video on another site as a link only. It used to add a
+  player that the page policy kept empty.
+- Deleting the only map on the last page of the Maps list goes back a page. It
+  used to leave an empty page.
+- Each delete button on the Maps page names its map for screen readers. Cards no
+  longer leave an empty band above or below the picture, and a map with nothing
+  to list in its legend shows no legend panel.
+- When a session ends, the open page loads what a visitor may see. For an
+  account that can only view, Collections used to stay on its loading
+  placeholders.
+- In the light theme, the label of a blue button stays readable under the
+  pointer. The Resampling list of a raster layer has a name for screen readers.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

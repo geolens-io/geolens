@@ -115,14 +115,15 @@ it('links the editor only for stories the caller can edit, and only with edit_me
   expect(screen.queryByRole('link', { name: 'Edit Their story' })).not.toBeInTheDocument();
 });
 
-it('steps back a page after deleting the only story on the last page', async () => {
+it.each(['open', 'closed with Escape'])('steps back a page once the last one is empty, with the dialog %s', async (dialog) => {
   const twenty = Array.from({ length: 20 }, (_, i) => summary({ id: `s${i}`, title: `Story ${i}` }));
   vi.mocked(listStories).mockImplementation(async (params) =>
     params?.skip === 20
       ? { stories: [summary({ id: 'last', title: 'Last one', can_edit: true })], total: 21 }
       : { stories: twenty, total: 21 },
   );
-  vi.mocked(deleteStory).mockResolvedValue(undefined);
+  let finish = () => {};
+  vi.mocked(deleteStory).mockReturnValue(new Promise((resolve) => { finish = () => resolve(undefined); }));
   const user = userEvent.setup();
   renderList(true);
   await screen.findByRole('link', { name: 'Story 0' });
@@ -131,13 +132,28 @@ it('steps back a page after deleting the only story on the last page', async () 
   vi.mocked(listStories).mockImplementation(async (params) =>
     params?.skip === 20 ? { stories: [], total: 20 } : { stories: twenty, total: 20 },
   );
-  vi.mocked(listStories).mockClear();
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+  if (dialog !== 'open') await user.keyboard('{Escape}');
+  finish();
   expect(await screen.findByRole('link', { name: 'Story 0' })).toBeInTheDocument();
-  // The emptied page isn't fetched on the way back.
-  expect(vi.mocked(listStories).mock.calls.map(([params]) => params?.skip)).toEqual([0]);
 });
 
+it('stays on a page that still has stories after a delete', async () => {
+  const twenty = Array.from({ length: 20 }, (_, i) => summary({ id: `s${i}`, title: `Story ${i}` }));
+  vi.mocked(listStories).mockImplementation(async (params) =>
+    params?.skip === 20 ? { stories: [OWN, OTHER], total: 22 } : { stories: twenty, total: 22 },
+  );
+  vi.mocked(deleteStory).mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  renderList(true);
+  await screen.findByRole('link', { name: 'Story 0' });
+  await user.click(screen.getByRole('button', { name: /next/i }));
+  await user.click(await screen.findByRole('button', { name: 'Delete My draft' }));
+  vi.mocked(listStories).mockResolvedValue({ stories: [OTHER], total: 21 });
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'My draft' })).not.toBeInTheDocument());
+  expect(screen.getByRole('link', { name: 'Their story' })).toBeInTheDocument();
+});
 
 it('shows a story’s cover on its card, decoratively', async () => {
   const covered = summary({ id: 'covered', title: 'With cover', cover_asset_id: 'cover-1' });

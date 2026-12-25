@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { Tabs, TabsList, TabsTrigger } from '../tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../tabs';
 
 describe('TabsList', () => {
   it('applies wrapperClassName around the scroll strip, on a direct child of the Tabs root', () => {
@@ -45,4 +45,15 @@ describe('TabsList', () => {
       client.mockRestore();
     }
   });
+});
+
+it('shows keyboard focus on a tab panel', () => {
+  render(
+    <Tabs defaultValue="a">
+      <TabsContent value="a">Panel</TabsContent>
+    </Tabs>,
+  );
+  const panel = screen.getByRole('tabpanel');
+  expect(panel).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-ring');
+  expect(panel).not.toHaveClass('outline-none');
 });

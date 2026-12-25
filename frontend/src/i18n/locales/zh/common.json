@@ -699,6 +699,7 @@
       "previewAlt": "{{name}} 预览",
       "updated": "更新于 {{date}}",
       "delete": "删除地图",
+      "deleteNamed": "删除 {{name}}",
       "dashboard": "仪表板"
     }
   },

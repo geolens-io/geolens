@@ -30,6 +30,7 @@ import { StoriesList } from '@/components/stories/StoriesList';
 import { StoryCreateDialog } from '@/components/stories/StoryCreateDialog';
 import { Pagination } from '@/components/layout/Pagination';
 import { useMaps, useDeleteMap } from '@/hooks/use-maps';
+import { useLeaveEmptyPage } from '@/hooks/use-leave-empty-page';
 import { usePermissions } from '@/hooks/use-permissions';
 import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useDocumentTitle } from '@/hooks/use-document-title';
@@ -79,6 +80,7 @@ export function MapsPage() {
     visibility: visibility === 'all' ? undefined : visibility,
   }, { enabled: mode === 'maps' });
   const deleteMap = useDeleteMap();
+  useLeaveEmptyPage({ shown: data?.maps.length, total: data?.total, isFetching }, skip, PAGE_SIZE, setSkip);
 
   function handleSortChange(value: string) {
     setSortBy(value);

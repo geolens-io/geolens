@@ -79,11 +79,10 @@ export function useDuplicateStory() {
 export function useDeleteStory() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id }: { id: string; leavingPage?: boolean }) => deleteStory(id),
-    onSuccess: (_data, { id, leavingPage }) => {
+    mutationFn: (id: string) => deleteStory(id),
+    onSuccess: (_data, id) => {
       qc.removeQueries({ queryKey: queryKeys.stories.detail(id) });
-      // A list leaving an emptied page loads the page before it, so there's nothing to refetch now.
-      qc.invalidateQueries({ queryKey: queryKeys.stories.all, refetchType: leavingPage ? 'none' : 'active' });
+      qc.invalidateQueries({ queryKey: queryKeys.stories.all });
     },
     // The hook owns the error toast; callers must not raise a second one.
     onError: (err) => {

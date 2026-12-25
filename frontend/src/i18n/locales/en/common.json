@@ -699,6 +699,7 @@
       "previewAlt": "{{name}} preview",
       "updated": "Updated {{date}}",
       "delete": "Delete map",
+      "deleteNamed": "Delete {{name}}",
       "dashboard": "Dashboard"
     }
   },

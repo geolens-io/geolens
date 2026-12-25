@@ -313,7 +313,7 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
         bottom-10 right-4, size-10) appears in the bottom-right corner once
         errors are captured and would overlap the FAB (as on the dataset
         page). */}
-    <div ref={dockRef} className="absolute bottom-8 end-16 z-10 flex flex-col items-end gap-2">
+    <div ref={dockRef} className="absolute bottom-8 end-16 z-20 flex flex-col items-end gap-2">
       {open && (
         <section
           role="dialog"
