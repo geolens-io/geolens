@@ -192,6 +192,16 @@ describe('AccessTab', () => {
     expect(screen.getByRole('region', { name: 'Python code example' })).toBeInTheDocument();
   });
 
+  it('reads every feature in the Python snippet and says how to read fewer', () => {
+    render(<AccessTab dataset={makeDataset()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+
+    const snippet = screen.getByRole('region', { name: 'Python code example' });
+    expect(snippet).toHaveTextContent('"OAPIF:https://catalog.example.com/api", layer="ds-1", PAGE_SIZE=5000');
+    expect(snippet).toHaveTextContent('Loads every feature');
+    expect(snippet).toHaveTextContent('rows=1000');
+  });
+
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

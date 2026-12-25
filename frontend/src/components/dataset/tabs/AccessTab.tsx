@@ -129,6 +129,9 @@ function buildCurlUrl(ogcFeaturesUrl: string): string {
   }
 }
 
+/** GDAL's OGC API reader follows the pages; read as plain GeoJSON, the items URL answers one page of 10. */
+const PYTHON_NOTE = '# Loads every feature, page by page. Add rows=1000 to load only the first 1,000.';
+
 /** API access code snippet with copy button */
 function ApiSnippet({
   apiBaseUrl,
@@ -152,7 +155,7 @@ function ApiSnippet({
 
   const plainText: Record<SnippetTab, string> = {
     curl: `# Fetch the first 10 features as GeoJSON\ncurl "${curlUrl}"`,
-    python: `import geopandas as gpd\n\ngdf = gpd.read_file(\n    "${ogcFeaturesUrl}"\n)\ngdf.head()`,
+    python: `import geopandas as gpd\n\n${PYTHON_NOTE}\ngdf = gpd.read_file(\n    "OAPIF:${apiBaseUrl}",\n    layer="${collectionId}",\n    PAGE_SIZE=5000,\n)\ngdf.head()`,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
 
@@ -166,8 +169,11 @@ function ApiSnippet({
     python: (
       <>
         <span className={SYN.kw}>import</span> geopandas <span className={SYN.kw}>as</span> gpd{'\n\n'}
+        <span className={SYN.com}>{PYTHON_NOTE}</span>{'\n'}
         gdf = gpd.<span className={SYN.fn}>read_file</span>({'\n'}
-        {'    '}<span className={SYN.str}>{`"${ogcFeaturesUrl}"`}</span>{'\n'}
+        {'    '}<span className={SYN.str}>{`"OAPIF:${apiBaseUrl}"`}</span>,{'\n'}
+        {'    '}layer=<span className={SYN.str}>{`"${collectionId}"`}</span>,{'\n'}
+        {'    '}PAGE_SIZE=5000,{'\n'}
         ){'\n'}
         gdf.<span className={SYN.fn}>head</span>()
       </>
