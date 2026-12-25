@@ -576,7 +576,7 @@
     },
     "permissions": {
       "title": "Permissions par rôle",
-      "description": "Configurez les capacités disponibles pour chaque rôle. Les permissions manage_users et manage_settings de l'administrateur ne peuvent pas être désactivées.",
+      "description": "Choisissez ce que chaque rôle peut faire. La gestion des utilisateurs et des paramètres et l'export de l'espace de travail sont réservés aux administrateurs.",
       "capabilityHeader": "Capacité",
       "capabilityForRole": "{{capability}} pour {{role}}",
       "capabilities": {

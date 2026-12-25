@@ -417,9 +417,6 @@
     "remotePreviewError": "Layer-Vorschau fehlgeschlagen. Der Dienst ist möglicherweise nicht verfügbar oder das Layer-Format wird nicht unterstützt.",
     "datasetMembershipNotFound": "Datensatz-Zugehörigkeit nicht gefunden",
     "sharedMapExpired": "Dieser geteilte Kartenlink ist abgelaufen oder wurde widerrufen",
-    "forbidden": "403",
-    "forbiddenAdmin": "Verboten — Administratorzugang erforderlich",
-    "forbiddenEditor": "Verboten — Editor- oder Administratorzugang erforderlich",
     "loadFailed": "Laden fehlgeschlagen",
     "mapMessage": "Kartenfehler — einige Ebenen werden möglicherweise nicht korrekt angezeigt.",
     "networkUnavailable": "Netzwerk nicht verfügbar. Prüfen Sie Ihre Verbindung.",
@@ -469,7 +466,10 @@
     "passwordUnchanged": "Wählen Sie ein neues Passwort, das sich vom aktuellen unterscheidet.",
     "epochUnitsNeedTemporalInteger": "Zeitstempel-Einheiten gelten nur für Ganzzahlspalten mit der Rolle „zeitlich“.",
     "timePeriodReversed": "Der Zeitraum kann nicht enden, bevor er beginnt. Ändern Sie zuerst das andere Datum.",
-    "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen."
+    "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen.",
+    "uploadForbiddenTitle": "Sie können keine Daten importieren",
+    "uploadForbidden": "Ihre Rolle erlaubt das Hochladen von Datensätzen nicht. Ein Administrator kann das ändern.",
+    "permissionsLoadFailed": "GeoLens konnte Ihre Berechtigungen nicht prüfen."
   },
   "settings": {
     "apiKeys": {

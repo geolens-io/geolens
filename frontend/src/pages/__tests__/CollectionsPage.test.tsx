@@ -21,6 +21,11 @@ vi.mock('@/api/collections', () => ({
   listCollections: vi.fn(),
 }));
 
+const capabilities = vi.hoisted(() => ({ held: ['manage_collections'] }));
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: (capability: string) => capabilities.held.includes(capability) }),
+}));
+
 vi.mock('@/hooks/use-debounce', () => ({
   useDebouncedValue: (value: string) => value,
 }));
@@ -101,6 +106,17 @@ describe('CollectionsPage', () => {
     await user.click(screen.getByRole('button', { name: 'newCollection' }));
 
     expect(screen.getByTestId('collection-create-dialog')).toHaveTextContent('open');
+  });
+
+  it('offers no create action to an editor whose role lost Manage Collections', () => {
+    capabilities.held = ['edit_metadata', 'upload'];
+    try {
+      render(<CollectionsPage />, { route: '/collections' });
+      expect(screen.getByText('Transit')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'newCollection' })).not.toBeInTheDocument();
+    } finally {
+      capabilities.held = ['manage_collections'];
+    }
   });
 
   it('pages through the server total and resets the offset when searching', async () => {

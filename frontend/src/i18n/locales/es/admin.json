@@ -576,7 +576,7 @@
     },
     "permissions": {
       "title": "Permisos por rol",
-      "description": "Configure qué capacidades están disponibles para cada rol. Los permisos de administrador manage_users y manage_settings no se pueden deshabilitar.",
+      "description": "Elija qué puede hacer cada rol. Gestionar usuarios y ajustes y exportar el espacio de trabajo está reservado a los administradores.",
       "capabilityHeader": "Capacidad",
       "capabilityForRole": "{{capability}} para {{role}}",
       "capabilities": {

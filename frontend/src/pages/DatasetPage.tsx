@@ -238,14 +238,14 @@ export function DatasetPage() {
   // Pads the page clear of the fixed AI chat panel, which would otherwise
   // float over the sticky tabs and stat cells.
   const [isChatOpen, setIsChatOpen] = useState(false);
-  const isEditor = useAuthStore((s) => s.isEditor());
   // Mirrors the backend check_dataset_write_access: editor capability AND
   // ownership (or admin).
   const canMutate = useCanMutate(dataset);
-  const canEdit = isEditor && canMutate;
+  const canEditMetadata = can('edit_metadata');
+  const canEdit = canEditMetadata && canMutate;
   // Gives non-owner editors an ownership-specific denied hint instead of the
   // generic viewer copy.
-  const notOwnerEditor = isEditor && !canMutate;
+  const notOwnerEditor = canEditMetadata && !canMutate;
   const capabilityHelperOverrides = useMemo<Partial<Record<DatasetEditField, string>> | undefined>(() => {
     if (!notOwnerEditor) return undefined;
     const msg = t('affordances.notOwner', {
@@ -626,9 +626,9 @@ export function DatasetPage() {
       onSelect: () => setActiveDialog('vrt'),
       priority: 11,
       // Creates a NEW dataset without mutating the source, so it needs
-      // read + upload capability (isEditor), not source ownership. The backend
+      // read + upload capability, not source ownership. The backend
       // authorizes the source via check_dataset_access.
-      visible: isRaster && isEditor,
+      visible: isRaster && can('upload'),
     },
     {
       id: 'delete',
@@ -881,7 +881,7 @@ export function DatasetPage() {
         </Suspense>
       )}
 
-      {isRaster && isEditor && (
+      {isRaster && can('upload') && (
         <Suspense fallback={null}>
           <VrtCreateDialog
             open={activeDialog === 'vrt'}

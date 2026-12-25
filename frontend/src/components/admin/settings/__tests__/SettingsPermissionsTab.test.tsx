@@ -96,4 +96,29 @@ describe('workspace export permission', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });
+
+  it.each(['Manage Users', 'Manage Settings', 'Export workspace'])('offers %s to administrators only', (capability) => {
+    renderTab({ settings: permissionSettings({ admin: { manage_users: true, manage_settings: true }, editor: {}, viewer: {} }) });
+
+    for (const role of ['Viewer', 'Editor']) {
+      const box = screen.getByRole('checkbox', { name: `${capability} for ${role}` });
+      expect(box).toBeDisabled();
+      expect(box).not.toBeChecked();
+    }
+  });
+
+  it('leaves out a stored grant the server refuses, so another change can be saved', async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderTab({
+      settings: permissionSettings({
+        admin: { manage_users: true, manage_settings: true },
+        editor: { manage_users: true, upload: true },
+      }),
+    });
+
+    await user.click(screen.getByRole('checkbox', { name: 'Upload Datasets for Editor' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(onSave.mock.calls[0][0].role_permissions.editor).toEqual({ manage_users: false, upload: false });
+  });
 });

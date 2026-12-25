@@ -576,7 +576,7 @@
     },
     "permissions": {
       "title": "Rollenberechtigungen",
-      "description": "Konfigurieren Sie, welche Fähigkeiten für jede Rolle verfügbar sind. Die Berechtigungen manage_users und manage_settings des Administrators können nicht deaktiviert werden.",
+      "description": "Legen Sie fest, was jede Rolle darf. Benutzer und Einstellungen verwalten und den Arbeitsbereich exportieren können nur Administratoren.",
       "capabilityHeader": "Fähigkeit",
       "capabilityForRole": "{{capability}} für {{role}}",
       "capabilities": {

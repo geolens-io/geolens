@@ -583,9 +583,6 @@
     "remotePreviewError": "Failed to preview remote layer. The service may be unavailable or the layer format is unsupported.",
     "datasetMembershipNotFound": "Dataset membership not found",
     "sharedMapExpired": "This shared map link has expired or been revoked",
-    "forbidden": "403",
-    "forbiddenAdmin": "Forbidden — Admin access required",
-    "forbiddenEditor": "Forbidden — Editor or Admin access required",
     "networkUnavailable": "Network unavailable. Check your connection.",
     "requestTimeout": "The request took too long. Try again.",
     "unauthorized": "Your session has expired. Sign in again.",
@@ -633,7 +630,10 @@
     "passwordUnchanged": "Choose a new password that differs from the current one.",
     "epochUnitsNeedTemporalInteger": "Timestamp units apply only to integer columns with the temporal role.",
     "timePeriodReversed": "The time period can't end before it starts. Change the other date first.",
-    "columnNotFound": "This column no longer exists in the dataset. Reload the page to see its current columns."
+    "columnNotFound": "This column no longer exists in the dataset. Reload the page to see its current columns.",
+    "uploadForbiddenTitle": "You can't import data",
+    "uploadForbidden": "Your role doesn't include uploading datasets. An administrator can change that.",
+    "permissionsLoadFailed": "GeoLens couldn't check your permissions."
   },
   "settings": {
     "apiKeys": {

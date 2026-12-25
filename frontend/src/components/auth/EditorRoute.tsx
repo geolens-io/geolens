@@ -1,19 +1,34 @@
-import { Outlet } from 'react-router';
+import { Link, Outlet } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore } from '@/stores/auth-store';
+import { Lock } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ErrorState } from '@/components/layout/ErrorState';
+import { LoadingState } from '@/components/layout/LoadingState';
+import { UnavailableState } from '@/components/layout/UnavailableState';
+import { usePermissions } from '@/hooks/use-permissions';
 
+/** Admits people whose role may upload datasets, as the server reports it. */
 export function EditorRoute() {
   const { t } = useTranslation();
-  const isEditor = useAuthStore((s) => s.isEditor());
+  const { permissions, can, isError, refetch } = usePermissions();
 
-  if (!isEditor) {
+  if (!permissions) {
+    return isError
+      ? <ErrorState message={t('errors.permissionsLoadFailed')} onRetry={() => void refetch()} />
+      : <LoadingState />;
+  }
+  if (!can('upload')) {
     return (
-      <div className="flex flex-col items-center justify-center py-24">
-        <h1 className="text-4xl font-bold">{t('errors.forbidden')}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {t('errors.forbiddenEditor')}
-        </p>
-      </div>
+      <UnavailableState
+        icon={Lock}
+        title={t('errors.uploadForbiddenTitle')}
+        body={<p className="text-sm text-muted-foreground">{t('errors.uploadForbidden')}</p>}
+        actions={
+          <Button asChild>
+            <Link to="/">{t('notFound.goHome')}</Link>
+          </Button>
+        }
+      />
     );
   }
 

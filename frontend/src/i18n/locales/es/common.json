@@ -417,9 +417,6 @@
     "remotePreviewError": "No se pudo previsualizar la capa remota. El servicio puede no estar disponible o el formato de la capa no es compatible.",
     "datasetMembershipNotFound": "Membresía del conjunto de datos no encontrada",
     "sharedMapExpired": "Este enlace de mapa compartido ha caducado o ha sido revocado",
-    "forbidden": "403",
-    "forbiddenAdmin": "Prohibido — Se requiere acceso de administrador",
-    "forbiddenEditor": "Prohibido — Se requiere acceso de editor o administrador",
     "loadFailed": "Error al cargar",
     "mapMessage": "Error de mapa — algunas capas pueden no mostrarse correctamente.",
     "networkUnavailable": "Red no disponible. Comprueba tu conexión.",
@@ -469,7 +466,10 @@
     "passwordUnchanged": "Elija una contraseña nueva distinta de la actual.",
     "epochUnitsNeedTemporalInteger": "Las unidades de marca de tiempo solo se aplican a columnas enteras con el rol temporal.",
     "timePeriodReversed": "El periodo no puede terminar antes de empezar. Cambie primero la otra fecha.",
-    "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales."
+    "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales.",
+    "uploadForbiddenTitle": "No puede importar datos",
+    "uploadForbidden": "Su rol no permite subir conjuntos de datos. Un administrador puede cambiarlo.",
+    "permissionsLoadFailed": "GeoLens no pudo comprobar sus permisos."
   },
   "settings": {
     "apiKeys": {

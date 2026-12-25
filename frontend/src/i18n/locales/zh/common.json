@@ -583,9 +583,6 @@
     "remotePreviewError": "预览远程图层失败。服务可能不可用，或图层格式不受支持。",
     "datasetMembershipNotFound": "未找到数据集成员关系",
     "sharedMapExpired": "此共享地图链接已过期或已被撤销",
-    "forbidden": "403",
-    "forbiddenAdmin": "禁止访问——需要管理员权限",
-    "forbiddenEditor": "禁止访问——需要编辑者或管理员权限",
     "networkUnavailable": "网络不可用。请检查您的网络连接。",
     "requestTimeout": "请求耗时过长。请重试。",
     "unauthorized": "您的会话已过期。请重新登录。",
@@ -633,7 +630,10 @@
     "passwordUnchanged": "请设置一个与当前密码不同的新密码。",
     "epochUnitsNeedTemporalInteger": "时间戳单位仅适用于具有时间角色的整数列。",
     "timePeriodReversed": "时间段的结束日期不能早于开始日期。请先修改另一个日期。",
-    "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。"
+    "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。",
+    "uploadForbiddenTitle": "您无法导入数据",
+    "uploadForbidden": "您的角色没有上传数据集的权限。管理员可以更改此设置。",
+    "permissionsLoadFailed": "GeoLens 无法检查您的权限。"
   },
   "settings": {
     "apiKeys": {

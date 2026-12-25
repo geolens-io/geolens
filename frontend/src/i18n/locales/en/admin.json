@@ -611,7 +611,7 @@
     },
     "permissions": {
       "title": "Role Permissions",
-      "description": "Configure which capabilities are available to each role. Admin manage_users and manage_settings permissions cannot be disabled.",
+      "description": "Choose what each role can do. Managing users and settings and exporting the workspace are for administrators only.",
       "capabilityHeader": "Capability",
       "capabilityForRole": "{{capability}} for {{role}}",
       "capabilities": {

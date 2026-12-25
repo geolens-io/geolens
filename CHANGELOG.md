@@ -679,6 +679,10 @@ restart and what to do when an upgrade fails partway.
 - In Admin settings, "Reset to Defaults" for role permissions, "Regenerate All"
   for embeddings and resets that remove custom basemaps, allowed origins or
   story sites now ask before they act on the whole installation.
+- The Permissions tab offers managing users and settings to administrators
+  only, as the server does, so a save is no longer lost to a right that can't be
+  given. The import page, the Create menu, collections and the dataset page now
+  follow the rights an administrator set for a role instead of its name.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

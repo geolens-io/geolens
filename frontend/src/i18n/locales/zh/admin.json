@@ -611,7 +611,7 @@
     },
     "permissions": {
       "title": "角色权限",
-      "description": "配置每个角色可用的能力。管理员的 manage_users 和 manage_settings 权限无法禁用。",
+      "description": "选择每个角色可以执行的操作。只有管理员可以管理用户和设置以及导出工作区。",
       "capabilityHeader": "能力",
       "capabilityForRole": "{{capability}}（{{role}}）",
       "capabilities": {
