@@ -358,6 +358,7 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- The report button no longer covers Save in a dataset's pending edits bar.
 - A raster's Access tab names its COG download, and Provenance on a dataset's
   Overview says "1 feature" for a version with one.
 - "Create New Dataset" says at the column why its name was refused.

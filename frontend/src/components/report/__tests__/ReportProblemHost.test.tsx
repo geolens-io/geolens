@@ -129,6 +129,13 @@ describe('ReportProblemHost', () => {
     expect(button.parentElement).toHaveClass('[@media(min-height:32rem)]:right-[var(--report-button-right,1rem)]');
   });
 
+  it('stays above the pending edits bar', async () => {
+    render(<ReportProblemHost />);
+    pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
+    const button = await screen.findByRole('button', { name: /report a problem/i });
+    expect(button.parentElement).toHaveClass('bottom-[max(2.5rem,calc(var(--pending-edits-clearance,0px)+0.5rem))]');
+  });
+
   it('keeps its corner in a window too short for the builder rail to hold it', async () => {
     render(<ReportProblemHost />);
     pushReportEntry({ severity: 'error', source: 'console', message: 'boom' });
