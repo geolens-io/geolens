@@ -472,9 +472,11 @@ export function JobList() {
                           >
                             {job.source_filename ? getIngestSourceLabel(t, job.source_filename) : '-'}
                           </div>
-                          <div data-testid="job-status-compact" className="mt-1 xl:hidden">
-                            {jobStatus}
-                          </div>
+                          {sortField !== 'status' && (
+                            <div data-testid="job-status-compact" className="mt-1 xl:hidden">
+                              {jobStatus}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className={statusColumnClass}>{jobStatus}</TableCell>
                         <TableCell>

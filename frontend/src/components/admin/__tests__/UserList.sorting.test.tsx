@@ -322,5 +322,6 @@ describe('UserList status on narrow screens', () => {
     renderList('/admin/users?sort=status&order=asc');
 
     expect(screen.getByRole('columnheader', { name: /^Status/ })).not.toHaveClass('max-xl:hidden');
+    expect(screen.queryByTestId('user-status-compact')).not.toBeInTheDocument();
   });
 });

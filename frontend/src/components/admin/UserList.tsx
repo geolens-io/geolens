@@ -407,9 +407,11 @@ export function UserList() {
                   >
                     <TableCell className="font-medium">
                       {user.username}
-                      <div data-testid="user-status-compact" className="mt-1 xl:hidden">
-                        <UserStatusBadge status={user.status} />
-                      </div>
+                      {sortField !== 'status' && (
+                        <div data-testid="user-status-compact" className="mt-1 xl:hidden">
+                          <UserStatusBadge status={user.status} />
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>{user.email ?? '-'}</TableCell>
                     <TableCell>

@@ -98,5 +98,6 @@ describe('JobList status on narrow screens', () => {
     render(<JobList />, { route: '/admin/jobs?sort=status&order=asc' });
 
     expect(screen.getByRole('columnheader', { name: /^Status/ })).not.toHaveClass('max-xl:hidden');
+    expect(screen.queryByTestId('job-status-compact')).not.toBeInTheDocument();
   });
 });
