@@ -1,10 +1,11 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LayoutGrid, Plus, Settings, Table2 } from 'lucide-react';
+import { Layers, LayoutGrid, Plus, Settings, Table2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ColorizedGeometryIcon, extractStyleHints, getLayerColors, isDiscreteColorStyle } from '@/components/map/layer-icons';
 import { legendFacts } from '@/components/map/legend-facts';
-import { getLayerCapabilities } from '@/lib/layer-capabilities';
+import { getParentGroupId } from '@/components/builder/folder-groups';
+import { getLayerCapabilities, isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { cn } from '@/lib/utils';
 import type { MapLayerResponse } from '@/types/api';
 
@@ -14,6 +15,9 @@ interface SidebarRailProps {
   onSelectLayer: (id: string | null) => void;
   onAddDataClick: (initialQuery?: string) => void;
   onSettingsClick: () => void;
+  /** Opens the full layer stack, which holds every control these icons leave out. */
+  onOpenLayers: () => void;
+  isLayersOpen?: boolean;
   isSettingsOpen?: boolean;
   basemapGroup?: { id: string } | null;
 }
@@ -54,12 +58,21 @@ function RailLayerIcon({ layer }: { layer: MapLayerResponse }) {
   );
 }
 
+// A folder group's own flag goes stale when its children are toggled one by one.
+function isShown(layer: MapLayerResponse, layers: MapLayerResponse[]): boolean {
+  if (!isFolderGroupLayer(layer)) return layer.visible !== false;
+  const children = layers.filter((l) => getParentGroupId(l) === layer.id);
+  return children.length > 0 ? children.some((c) => c.visible !== false) : layer.visible !== false;
+}
+
 export const SidebarRail = memo(function SidebarRail({
   layers,
   selectedLayerId,
   onSelectLayer,
   onAddDataClick,
   onSettingsClick,
+  onOpenLayers,
+  isLayersOpen = false,
   isSettingsOpen = false,
   basemapGroup = null,
 }: SidebarRailProps) {
@@ -67,6 +80,33 @@ export const SidebarRail = memo(function SidebarRail({
 
   return (
     <div className="flex w-16 flex-col items-center border-e bg-background py-2 gap-1 overflow-y-auto">
+      {/* Layers */}
+      <Tooltip>
+        <TooltipTrigger
+          asChild
+          onFocus={(e) => {
+            // Focus comes back here when the sheet closes. After a tap that would
+            // leave the tooltip over the map's zoom buttons with no pointer to dismiss it.
+            if (!e.currentTarget.matches(':focus-visible')) e.preventDefault();
+          }}
+        >
+          <button
+            type="button"
+            aria-label={t('layers.title')}
+            aria-haspopup="dialog"
+            aria-expanded={isLayersOpen}
+            data-testid="rail-layers-btn"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={onOpenLayers}
+          >
+            <Layers className="h-[26px] w-[26px]" aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={8} className="text-xs">
+          {t('layers.title')}
+        </TooltipContent>
+      </Tooltip>
+
       {/* Settings */}
       <Tooltip>
         <TooltipTrigger asChild>
@@ -118,15 +158,16 @@ export const SidebarRail = memo(function SidebarRail({
       {layers.map((layer) => {
         const isSelected = layer.id === selectedLayerId;
         const displayName = layer.display_name ?? layer.dataset_name;
+        const isHidden = !isShown(layer, layers);
+        const label = isHidden ? t('rail.hiddenLayer', { name: displayName }) : displayName;
         return (
           <Tooltip key={layer.id}>
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label={displayName}
-                // At <1100px this rail is the ONLY layer list; mirror the
-                // Settings button's aria-pressed so AT users can tell which
-                // editor is open (data-selected is visual-only).
+                aria-label={label}
+                // Mirrors the Settings button's aria-pressed so AT users can
+                // tell which editor is open (data-selected is visual-only).
                 aria-pressed={isSelected}
                 data-selected={isSelected ? 'true' : undefined}
                 data-rail-layer-id={layer.id}
@@ -138,13 +179,13 @@ export const SidebarRail = memo(function SidebarRail({
                 )}
                 onClick={() => onSelectLayer(layer.id)}
               >
-                <span className="flex h-[26px] w-[26px] items-center justify-center">
+                <span className={cn('flex h-[26px] w-[26px] items-center justify-center', isHidden && 'opacity-40')}>
                   <RailLayerIcon layer={layer} />
                 </span>
               </button>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8} className="text-xs max-w-[160px] truncate">
-              {displayName}
+              {label}
             </TooltipContent>
           </Tooltip>
         );

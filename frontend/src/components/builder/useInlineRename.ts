@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
+import { useStackEscapeMode } from '@/components/builder/stack-escape-modes';
 
 // StackRow and FolderGroupRow share this inline-rename state machine,
 // including the subtle blur-double-fire / committingRef / Radix
@@ -84,6 +85,14 @@ export function useInlineRename({ value, onCommit, restoreFocus }: UseInlineRena
     });
   }, [nameValue, onCommit, restoreFocusAfterExit]);
 
+  const cancel = useCallback(() => {
+    escapeRef.current = true;
+    setEditing(false);
+    setNameValue(value);
+    restoreFocusAfterExit();
+  }, [value, restoreFocusAfterExit]);
+  useStackEscapeMode(editing, cancel);
+
   const inputHandlers = {
     onChange: (e: ChangeEvent<HTMLInputElement>) => setNameValue(e.target.value),
     onBlur: commit,
@@ -92,12 +101,7 @@ export function useInlineRename({ value, onCommit, restoreFocus }: UseInlineRena
         e.preventDefault();
         commit();
       }
-      if (e.key === 'Escape') {
-        escapeRef.current = true;
-        setEditing(false);
-        setNameValue(value);
-        restoreFocusAfterExit();
-      }
+      if (e.key === 'Escape') cancel();
     },
     onClick: (e: MouseEvent<HTMLInputElement>) => e.stopPropagation(),
   };

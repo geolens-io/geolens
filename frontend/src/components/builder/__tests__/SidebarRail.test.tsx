@@ -5,7 +5,7 @@ import type { MapLayerResponse } from '@/types/api';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: { defaultValue?: string } & Record<string, unknown>) =>
-      options?.defaultValue ?? key,
+      key === 'rail.hiddenLayer' ? `${options?.name} (hidden)` : options?.defaultValue ?? key,
   }),
 }));
 
@@ -67,6 +67,7 @@ function defaultProps(overrides: Partial<React.ComponentProps<typeof SidebarRail
     onSelectLayer: vi.fn(),
     onAddDataClick: vi.fn(),
     onSettingsClick: vi.fn(),
+    onOpenLayers: vi.fn(),
     ...overrides,
   };
 }
@@ -127,6 +128,46 @@ describe('SidebarRail', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Settings/i }));
     expect(onSettingsClick).toHaveBeenCalledOnce();
+  });
+});
+
+describe('SidebarRail layers button', () => {
+  it('comes first and says it opens a dialog', () => {
+    const onOpenLayers = vi.fn();
+    const { rerender } = render(<SidebarRail {...defaultProps({ onOpenLayers })} />);
+
+    const button = screen.getAllByRole('button')[0];
+    expect(button).toHaveAccessibleName('layers.title');
+    expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(onOpenLayers).toHaveBeenCalledOnce();
+
+    rerender(<SidebarRail {...defaultProps({ onOpenLayers, isLayersOpen: true })} />);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('SidebarRail hidden layers', () => {
+  it('names and dims a layer that is not visible', () => {
+    render(<SidebarRail {...defaultProps({ layers: [
+      makeLayer({ id: 'on', dataset_name: 'Shown' }),
+      makeLayer({ id: 'off', dataset_name: 'Unseen', visible: false }),
+    ] })} />);
+
+    expect(screen.getByRole('button', { name: 'Shown' }).firstElementChild).not.toHaveClass('opacity-40');
+    expect(screen.getByRole('button', { name: 'Unseen (hidden)' }).firstElementChild).toHaveClass('opacity-40');
+  });
+
+  it('counts a group as hidden only when all of its layers are', () => {
+    const group = makeLayer({ id: 'g', dataset_name: 'Group', layer_type: 'group:folder' as never, visible: false });
+    const child = (id: string, visible: boolean) =>
+      makeLayer({ id, dataset_name: id, visible, parent_group_id: 'g' } as Partial<MapLayerResponse>);
+    const { rerender } = render(<SidebarRail {...defaultProps({ layers: [group, child('a', false), child('b', true)] })} />);
+    expect(screen.getByRole('button', { name: 'Group' })).toBeInTheDocument();
+
+    rerender(<SidebarRail {...defaultProps({ layers: [group, child('a', false), child('b', false)] })} />);
+    expect(screen.getByRole('button', { name: 'Group (hidden)' })).toBeInTheDocument();
   });
 });
 

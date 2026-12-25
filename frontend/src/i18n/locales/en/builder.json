@@ -16,6 +16,7 @@
   "backToMaps": "Back to Maps",
   "layers": {
     "title": "Layers",
+    "sheetDescription": "Show, hide, reorder, rename and group the map's layers.",
     "unnamed": "Unnamed layer"
   },
   "mapStack": {
@@ -1381,6 +1382,7 @@
     "toggleSublayerVisibility": "Toggle visibility for {{name}}"
   },
   "rail": {
+    "hiddenLayer": "{{name}} (hidden)",
     "aiDisabled": "AI disabled by admin",
     "closePanel": "Close panel",
     "toolsLabel": "Builder tools",

@@ -20,6 +20,7 @@ import {
   type DragHandleProps,
 } from '@/components/builder/row-chrome';
 import { useInlineRename } from '@/components/builder/useInlineRename';
+import { useStackEscapeMode } from '@/components/builder/stack-escape-modes';
 
 interface FolderGroupRowProps {
   groupId: string;
@@ -97,6 +98,14 @@ export const FolderGroupRow = memo(function FolderGroupRow({
     setConfirmingDelete(false);
   }, [groupId, setEditing]);
 
+  function cancelConfirm() {
+    setConfirmingDelete(false);
+    // The confirm owned focus (autofocused Cancel), so dismissing it hands
+    // focus back to the row instead of <body>.
+    document.getElementById(`stack-row-${groupId}`)?.focus();
+  }
+  useStackEscapeMode(confirmingDelete, cancelConfirm);
+
   // Modifier-aware click handler
   function handleRowClick(e: React.MouseEvent) {
     if (e.metaKey || e.ctrlKey) {
@@ -143,7 +152,7 @@ export const FolderGroupRow = memo(function FolderGroupRow({
         if (e.key === 'Escape' && confirmingDelete) {
           e.preventDefault();
           e.stopPropagation();
-          setConfirmingDelete(false);
+          cancelConfirm();
         }
       }}
     >
@@ -332,12 +341,7 @@ export const FolderGroupRow = memo(function FolderGroupRow({
             onDeleteGroup(groupId);
             setConfirmingDelete(false);
           }}
-          onCancel={() => {
-            setConfirmingDelete(false);
-            // The confirm owned focus (autofocused Cancel), so dismissing it hands
-            // focus back to the row instead of <body>.
-            document.getElementById(`stack-row-${groupId}`)?.focus();
-          }}
+          onCancel={cancelConfirm}
         />
       )}
     </div>

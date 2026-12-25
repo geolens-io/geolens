@@ -128,11 +128,14 @@ export function DragGripButton({
       // same Space/Enter without checking defaultPrevented, so a keyboard drag
       // would also fire a conflicting row action.
       onKeyDown={(e) => {
+        // A sheet around the stack prevents Escape's default before it gets
+        // here, and the drag sensor on the document still has to hear it.
+        const preventedUpstream = e.defaultPrevented;
         onKeyDown?.(e);
         if (!e.defaultPrevented && !listenersSuppressed) {
           dragHandleProps.listeners?.onKeyDown?.(e);
         }
-        if (e.defaultPrevented) e.stopPropagation();
+        if (e.defaultPrevented && !preventedUpstream) e.stopPropagation();
       }}
       onBlur={onBlur}
     >

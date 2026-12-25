@@ -1,5 +1,6 @@
-import { test, expect, type Page, getAuthToken } from './helpers/session';
-import { isMapUpdateResponse } from './helpers/maps';
+import AxeBuilder from '@axe-core/playwright';
+import { test, expect, type Locator, type Page, getAuthToken } from './helpers/session';
+import { createMap, deleteMap, isMapUpdateResponse } from './helpers/maps';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -692,6 +693,101 @@ test.describe.serial('Map Builder', () => {
     await expect(page.locator(overlaySelector)).toHaveCount(layerItemsBefore);
   });
 
+  test.describe('tablet layers sheet', () => {
+    test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+
+    async function touchDrag(page: Page, from: Locator, to: Locator) {
+      const [start, end] = await Promise.all([from.boundingBox(), to.boundingBox()]);
+      if (!start || !end) throw new Error('drag handles are not on screen');
+      const x = start.x + start.width / 2;
+      const startY = start.y + start.height / 2;
+      const endY = end.y + end.height / 2 - 4;
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: startY }] });
+      for (let step = 1; step <= 10; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: startY + ((endY - startY) * step) / 10 }],
+        });
+      }
+      // The row under the finger has moved aside once the drag has a target.
+      await expect(page.locator('html')).toHaveClass(/dragging-active/);
+      await expect.poll(async () => (await to.boundingBox())?.y).toBeGreaterThan(end.y + 10);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    }
+
+    test('hides and reorders layers by touch and keyboard, and keeps both after a save', async ({ page, request }) => {
+      const token = getAuthToken();
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+      const [source] = await getMapLayers(mapId, headers);
+      const tabletMapId = await createMap(request, 'E2E Tablet Layers Map');
+      try {
+        for (let i = 0; i < 3; i++) {
+          const res = await fetch(`${BASE_URL}/api/maps/${tabletMapId}/layers/`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ dataset_id: source.dataset_id }),
+          });
+          expect(res.ok).toBe(true);
+        }
+
+        await page.goto(`/maps/${tabletMapId}`);
+        await waitForBuilder(page);
+        const layersButton = page.getByTestId('rail-layers-btn');
+        const sheet = page.getByRole('dialog', { name: 'Layers' });
+        const rows = sheet.locator('[data-row-id]:not([data-row-id="basemap-group"])');
+        const rowIds = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.rowId));
+        const eyeOf = (id: string) =>
+          sheet.locator(`[data-row-id="${id}"]`).getByRole('button', { name: /^Toggle visibility/ });
+        const gripOf = (id: string) =>
+          sheet.locator(`[data-row-id="${id}"]`).getByRole('button', { name: /^Drag to reorder/ });
+
+        await layersButton.tap();
+        await expect(rows).toHaveCount(3);
+        const [first, second, third] = (await rowIds()) as string[];
+
+        // The entry animation blends the text into the page behind it.
+        await sheet.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+        const axe = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+          .include('[data-slot="sheet-content"]')
+          .analyze();
+        expect(axe.violations.map((violation) => violation.id)).toEqual([]);
+
+        await eyeOf(first).tap();
+        await expect(eyeOf(first)).toHaveAttribute('aria-pressed', 'false');
+        await touchDrag(page, gripOf(third), gripOf(first));
+        await expect.poll(rowIds).toEqual([third, first, second]);
+
+        await gripOf(second).focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('ArrowUp');
+        await expect.poll(rowIds).toEqual([third, second, first]);
+        await page.keyboard.press('Escape');
+        await expect(gripOf(second)).toHaveAttribute('aria-pressed', 'false');
+        await expect(sheet).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(sheet).toBeHidden();
+        await expect(layersButton).toBeFocused();
+        await expect(page.locator(`[data-rail-layer-id="${first}"]`)).toHaveAccessibleName(/\(hidden\)$/);
+
+        const saved = page.waitForResponse((response) => isMapUpdateResponse(response, tabletMapId));
+        await page.getByRole('button', { name: /save/i }).first().tap();
+        expect((await saved).ok()).toBe(true);
+
+        await page.reload();
+        await waitForBuilder(page);
+        await layersButton.tap();
+        await expect.poll(rowIds).toEqual([third, second, first]);
+        await expect(eyeOf(first)).toHaveAttribute('aria-pressed', 'false');
+        await expect(eyeOf(second)).toHaveAttribute('aria-pressed', 'true');
+      } finally {
+        await deleteMap(request, tabletMapId);
+      }
+    });
+  });
+
   test('mobile drill-down opens layer editor sheet and returns via back button', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/maps/${mapId}`);
@@ -701,15 +797,10 @@ test.describe.serial('Map Builder', () => {
     // sit after the Settings + Add data controls and open the LayerEditorPanel
     // in a drill-down Sheet (<800px viewport). The Sheet itself doesn't carry
     // builder-layer-editor — the LayerEditorPanel renders inside the dialog.
-    // The SidebarRail has a basemap-group button at the bottom —
-    // avoid `button.last()` which now selects the basemap button. Target user layer
-    // buttons by excluding the fixed control buttons (Settings, Add data, Basemap group).
     const sidebar = page.getByTestId('builder-sidebar');
     await expect(sidebar).toBeVisible();
 
-    const layerButton = sidebar.locator(
-      'button:not([data-testid="settings-cog-btn"]):not([aria-label*="Add data"]):not([aria-label="Basemap group"])',
-    ).first();
+    const layerButton = sidebar.locator('[data-rail-layer-id]').first();
     await layerButton.click();
 
     const sheet = page.getByRole('dialog');

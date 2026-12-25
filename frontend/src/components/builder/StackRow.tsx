@@ -47,6 +47,7 @@ import {
   type DragHandleProps,
 } from '@/components/builder/row-chrome';
 import { useInlineRename } from '@/components/builder/useInlineRename';
+import { useStackEscapeMode } from '@/components/builder/stack-escape-modes';
 import type { MapLayerResponse } from '@/types/api';
 import { formatNumber } from '@/lib/format';
 
@@ -210,6 +211,29 @@ export const StackRow = memo(function StackRow({
       })
     : null;
 
+  function finishKeyboardReorder() {
+    // Arrows have already applied their moves, so "Drop cancelled" would
+    // falsely promise a revert; Escape only exits the mode, like Enter/Space.
+    onAnnounce?.(
+      t('a11y.reorderDropped', {
+        defaultValue: '{{name}} dropped.',
+        name: displayName,
+      }),
+    );
+    setKeyboardReorderActive(false);
+  }
+
+  function cancelConfirm() {
+    setConfirmingDelete(false);
+    setConfirmingMoveOut(false);
+    // The confirm owned focus (autofocused Cancel button), so dismissing it
+    // must hand focus back to the row instead of <body>.
+    document.getElementById(`stack-row-${layer.id}`)?.focus();
+  }
+
+  useStackEscapeMode(keyboardReorderActive, finishKeyboardReorder);
+  useStackEscapeMode(confirmingDelete || confirmingMoveOut, cancelConfirm);
+
   function handleDragHandleKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
     const isToggleKey = e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter';
     if (isToggleKey) {
@@ -238,15 +262,7 @@ export const StackRow = memo(function StackRow({
     if (e.key === 'Escape' && keyboardReorderActive) {
       e.preventDefault();
       e.stopPropagation();
-      // Arrows have already applied their moves, so "Drop cancelled" would
-      // falsely promise a revert; Escape only exits the mode, like Enter/Space.
-      onAnnounce?.(
-        t('a11y.reorderDropped', {
-          defaultValue: '{{name}} dropped.',
-          name: displayName,
-        }),
-      );
-      setKeyboardReorderActive(false);
+      finishKeyboardReorder();
       return;
     }
 
@@ -328,8 +344,7 @@ export const StackRow = memo(function StackRow({
         if (e.key === 'Escape' && (confirmingDelete || confirmingMoveOut)) {
           e.preventDefault();
           e.stopPropagation();
-          setConfirmingDelete(false);
-          setConfirmingMoveOut(false);
+          cancelConfirm();
         }
       }}
     >
@@ -770,12 +785,7 @@ export const StackRow = memo(function StackRow({
           onRemove(layer.id);
           setConfirmingDelete(false);
         }}
-        onCancel={() => {
-          setConfirmingDelete(false);
-          // The confirm owned focus (autofocused Cancel button), so
-          // dismissing it must hand focus back to the row instead of <body>.
-          document.getElementById(`stack-row-${layer.id}`)?.focus();
-        }}
+        onCancel={cancelConfirm}
       />
     )}
 
@@ -795,11 +805,7 @@ export const StackRow = memo(function StackRow({
           onMoveLayerOutOfGroup?.(layer.id);
           setConfirmingMoveOut(false);
         }}
-        onCancel={() => {
-          setConfirmingMoveOut(false);
-          // Hand focus back to the row instead of <body>.
-          document.getElementById(`stack-row-${layer.id}`)?.focus();
-        }}
+        onCancel={cancelConfirm}
       />
     )}
     </>

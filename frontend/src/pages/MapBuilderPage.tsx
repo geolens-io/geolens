@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo, type
 import { useParams, Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { FileText, History, Sparkles, Info, FlaskConical, Loader2, LayoutDashboard, Bookmark } from 'lucide-react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { ApiError } from '@/api/client';
 import {
@@ -54,6 +54,7 @@ import type { MapLayerResponse, MapSublayerOverride } from '@/types/api';
 import { canOpenAttributeTable, isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { clearPersistedFolderGroup, getParentGroupId, resolveDropGroupMembership } from '@/components/builder/folder-groups';
 import { SidebarRail } from '@/components/builder/SidebarRail';
+import { LayerStackSheet } from '@/components/builder/LayerStackSheet';
 import { LayerEditorPanel, type LayerEditorHandlers } from '@/components/builder/LayerEditorPanel';
 import { AttributeTableDrawer } from '@/components/builder/AttributeTableDrawer';
 import { EphemeralBadge } from '@/components/builder/EphemeralBadge';
@@ -124,6 +125,11 @@ import { registerAnalysisAddToMap, useAnalysisJobStore } from '@/stores/analysis
 import { takeChatResult } from '@/lib/chat-result-handoff';
 import { useBuilderEntryIntent } from '@/hooks/use-builder-entry-intent';
 
+function focusLayersButton() {
+  // The button is gone once the window outgrows the rail; the first row keeps focus out of <body>.
+  document.querySelector<HTMLElement>('[data-testid="rail-layers-btn"], [data-row-id]')?.focus();
+}
+
 export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
   const { id } = useParams<{ id: string }>();
   // The intent is read once at mount, so useBuilderSave can defer the first
@@ -179,6 +185,10 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
   const [localProjection, setLocalProjection] = useState<'mercator' | 'globe'>('mercator');
   const [showStyleJson, setShowStyleJson] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // Below 1100px the sidebar is an icon rail and the full stack opens in a sheet.
+  const [showLayerSheet, setShowLayerSheet] = useState(false);
+  // Past that width the column shows the stack, and narrowing again must not reopen the sheet.
+  if (showLayerSheet && !isRail) setShowLayerSheet(false);
   const [toolColumnEl, setToolColumnEl] = useState<HTMLDivElement | null>(null);
   const [slotHostEl, setSlotHostEl] = useState<HTMLDivElement | null>(null);
   // Session-local and deliberately not persisted to MapBasemapConfig (a new
@@ -1796,6 +1806,96 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     breadcrumbPresetName = undefined;
   }
 
+  // One stack, rendered as the sidebar column or in the sheet the rail opens.
+  // Only one is mounted at a time, so the `stack-row-*` ids stay unique.
+  const stackPanelProps = {
+    layers: layers.localLayers,
+    // Drives the per-layer "hidden from public viewers" badge.
+    mapVisibility: mapData?.visibility,
+    drawsNothingLayerIds,
+    groupHiddenLayerIds,
+    selectedLayerId: layers.expandedLayerId,
+    onSelectLayer: handleSelectLayer,
+    onToggleVisibility: handleRowToggleVisibility,
+    onReorder: handleRowReorder,
+    onOpacityChange: handleRowOpacityChange,
+    onRemove: handleRowRemove,
+    onRename: layers.handleDisplayNameChange,
+    onDuplicate: handleRowDuplicate,
+    onZoomToLayer: layers.handleZoomToLayer,
+    onAnalyzeLayer: handleAnalyzeLayer,
+    onOpenAttributeTable: handleOpenAttributeTable,
+    onCopyStyle: layers.handleCopyStyle,
+    onPasteStyle: layers.handlePasteStyle,
+    onBulkApplyStyle: handleBulkApplyStyle,
+    copiedStyleGeometryClass: layers.copiedStyleGeometryClass,
+    onKeyboardReorder: handleRowKeyboardReorder,
+    // Keyboard reorder shares the pointer path's aria-live region.
+    onAnnounce: announce,
+    onAddDataClick: handleAddDataClick,
+    onAddDataset: handlePanelAddDataset,
+    onSettingsClick: handlePanelSettingsClick,
+    isSettingsOpen: editorScene === 'settings',
+    activeDragId: dragActiveId,
+    groupMeta: layers.groupMeta,
+    onToggleGroupExpand: layers.handleToggleGroupExpand,
+    basemapGroup,
+    isBasemapExpanded,
+    onToggleSublayerVisibility: handleToggleSublayerVisibility,
+    onSublayerOpacityChange: handleSublayerOpacityChange,
+    onToggleBasemapVisibility: handleToggleBasemapVisibility,
+    onSwapBasemap: handleSwapBasemapClick,
+    onResetBasemapAppearance: handleResetBasemapAppearance,
+    onRenameGroup: layers.handleRenameGroup,
+    onAddLayerToGroup: handleAddLayerToFolderGroup,
+    onUngroup: layers.handleUngroup,
+    onDeleteGroup: layers.handleDeleteGroup,
+    onAddLayerToExistingGroup: layers.handleAddLayerToExistingGroup,
+    onCreateGroupWithLayer: layers.handleCreateGroupWithLayer,
+    onMoveLayerOutOfGroup: layers.handleMoveLayerOutOfGroup,
+    existingFolderGroups,
+    selectedIds,
+    isMultiSelectionActive,
+    selectableRowIds,
+    // Keeps selectableRowIds in step with what the panel renders.
+    layerSearch,
+    onLayerSearchChange: setLayerSearch,
+    onCmdClick: handleCmdClick,
+    onShiftClick: handleShiftClick,
+    onCheckboxClick: handleCheckboxClick,
+    onClearSelection: handleClearSelection,
+    onBulkVisibility: handleBulkVisibility,
+    onBulkOpacity: handleBulkOpacity,
+    onBulkGroup: handleBulkGroup,
+    onBulkUngroup: handleBulkUngroup,
+    onBulkDelete: handleBulkDelete,
+    isDeleting: layers.isDeleting,
+    deletingCount: layers.deletingCount,
+    freshLayerId: layers.freshLayerId,
+    basemapPosition: basemapState.config.basemap_position ?? 'bottom',
+  };
+
+  const closeLayerSheet = () => {
+    // Synchronous, so the sheet has let go of focus and whatever opens next
+    // can hand it back to the Layers button.
+    flushSync(() => setShowLayerSheet(false));
+    focusLayersButton();
+  };
+  const closingLayerSheet = <A extends unknown[]>(action: (...args: A) => void) => (...args: A) => {
+    closeLayerSheet();
+    action(...args);
+  };
+  const handleSheetSelectLayer = (layerId: string | null) => {
+    // A folder group has no editor, so there is nothing to make room for.
+    if (layerId && layers.isFolderGroupRow(layerId)) {
+      handleSelectLayer(layerId);
+      return;
+    }
+    closeLayerSheet();
+    // Selecting the open layer again would toggle its editor shut.
+    if (layerId !== layers.expandedLayerId) handleSelectLayer(layerId);
+  };
+
   if (isLoading) {
     return (
       <div className="flex flex-1 min-h-0 items-center justify-center">
@@ -1952,75 +2052,14 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                   layers.expandedLayerId === 'settings' ? '' : 'settings',
                 );
               }}
+              onOpenLayers={() => setShowLayerSheet(true)}
+              isLayersOpen={showLayerSheet}
               isSettingsOpen={editorScene === 'settings'}
               basemapGroup={basemapGroup ? { id: 'basemap-group' } : null}
             />
           ) : (
             <UnifiedStackPanel
-              layers={layers.localLayers}
-              // Drives the per-layer "hidden from public viewers" badge.
-              mapVisibility={mapData?.visibility}
-              drawsNothingLayerIds={drawsNothingLayerIds}
-              groupHiddenLayerIds={groupHiddenLayerIds}
-              selectedLayerId={layers.expandedLayerId}
-              onSelectLayer={handleSelectLayer}
-              onToggleVisibility={handleRowToggleVisibility}
-              onReorder={handleRowReorder}
-              onOpacityChange={handleRowOpacityChange}
-              onRemove={handleRowRemove}
-              onRename={layers.handleDisplayNameChange}
-              onDuplicate={handleRowDuplicate}
-              onZoomToLayer={layers.handleZoomToLayer}
-              onAnalyzeLayer={handleAnalyzeLayer}
-              onOpenAttributeTable={handleOpenAttributeTable}
-              onCopyStyle={layers.handleCopyStyle}
-              onPasteStyle={layers.handlePasteStyle}
-              onBulkApplyStyle={handleBulkApplyStyle}
-              copiedStyleGeometryClass={layers.copiedStyleGeometryClass}
-              onKeyboardReorder={handleRowKeyboardReorder}
-              // Keyboard reorder shares the pointer path's aria-live region.
-              onAnnounce={announce}
-              onAddDataClick={handleAddDataClick}
-              onAddDataset={handlePanelAddDataset}
-              onSettingsClick={handlePanelSettingsClick}
-              isSettingsOpen={editorScene === 'settings'}
-              activeDragId={dragActiveId}
-              groupMeta={layers.groupMeta}
-              onToggleGroupExpand={layers.handleToggleGroupExpand}
-              basemapGroup={basemapGroup}
-              isBasemapExpanded={isBasemapExpanded}
-              onToggleSublayerVisibility={handleToggleSublayerVisibility}
-              onSublayerOpacityChange={handleSublayerOpacityChange}
-              onToggleBasemapVisibility={handleToggleBasemapVisibility}
-              onSwapBasemap={handleSwapBasemapClick}
-              onResetBasemapAppearance={handleResetBasemapAppearance}
-              onRenameGroup={layers.handleRenameGroup}
-              onAddLayerToGroup={handleAddLayerToFolderGroup}
-              onUngroup={layers.handleUngroup}
-              onDeleteGroup={layers.handleDeleteGroup}
-              onAddLayerToExistingGroup={layers.handleAddLayerToExistingGroup}
-              onCreateGroupWithLayer={layers.handleCreateGroupWithLayer}
-              onMoveLayerOutOfGroup={layers.handleMoveLayerOutOfGroup}
-              existingFolderGroups={existingFolderGroups}
-              selectedIds={selectedIds}
-              isMultiSelectionActive={isMultiSelectionActive}
-              selectableRowIds={selectableRowIds}
-              // Keeps selectableRowIds in step with what the panel renders.
-              layerSearch={layerSearch}
-              onLayerSearchChange={setLayerSearch}
-              onCmdClick={handleCmdClick}
-              onShiftClick={handleShiftClick}
-              onCheckboxClick={handleCheckboxClick}
-              onClearSelection={handleClearSelection}
-              onBulkVisibility={handleBulkVisibility}
-              onBulkOpacity={handleBulkOpacity}
-              onBulkGroup={handleBulkGroup}
-              onBulkUngroup={handleBulkUngroup}
-              onBulkDelete={handleBulkDelete}
-              isDeleting={layers.isDeleting}
-              deletingCount={layers.deletingCount}
-              freshLayerId={layers.freshLayerId}
-              basemapPosition={basemapState.config.basemap_position ?? 'bottom'}
+              {...stackPanelProps}
               // A non-persisting row pinned above the sortable region; not in
               // `layers`, so it can't be reordered, styled, grouped or saved.
               preview={previewRowProps}
@@ -2032,6 +2071,33 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
           {!isRail && <PluginSidebar plugins={sidebarPlugins} ctx={pluginCtx} />}
           </PanelErrorBoundary>
         </aside>
+
+        {isRail && (
+          <LayerStackSheet
+            open={showLayerSheet}
+            onClose={() => setShowLayerSheet(false)}
+            returnFocus={focusLayersButton}
+            isDragging={dragActiveId !== null}
+          >
+            <PanelErrorBoundary panelId="builder-layer-sheet">
+              {/* No `preview`: below 1100px its one surface is the badge on the map. */}
+              <UnifiedStackPanel
+                {...stackPanelProps}
+                onClose={closeLayerSheet}
+                // These lead to something the sheet would cover, so it closes first.
+                onSelectLayer={handleSheetSelectLayer}
+                onSwapBasemap={() => handleSheetSelectLayer('basemap-group')}
+                onAddDataClick={closingLayerSheet(handleAddDataClick)}
+                onAddDataset={closingLayerSheet(handlePanelAddDataset)}
+                onAddLayerToGroup={closingLayerSheet(handleAddLayerToFolderGroup)}
+                onSettingsClick={closingLayerSheet(handlePanelSettingsClick)}
+                onZoomToLayer={closingLayerSheet(layers.handleZoomToLayer)}
+                onAnalyzeLayer={closingLayerSheet(handleAnalyzeLayer)}
+                onOpenAttributeTable={closingLayerSheet(handleOpenAttributeTable)}
+              />
+            </PanelErrorBoundary>
+          </LayerStackSheet>
+        )}
 
         {/* Column 2: LayerEditorPanel flyout (380px) — when layer selected or basemap/settings scene active; viewport >= 800px */}
         {isEditorOpen && !isEditorHidden && (
@@ -2152,12 +2218,10 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                 />
               </Suspense>
             </MapErrorBoundary>
-            {/* The preview's surface is the stack row above — but the
-              stack panel only exists at ≥1100px; below that the sidebar
-              collapses to SidebarRail, which has no rows. Keep the badge for
-              exactly that case, so the narrow layout doesn't lose the count,
-              the dismiss, and the #675 hand-off altogether. Still one surface
-              at a time, never both. */}
+            {/* The preview's surface is a row in the sidebar's stack. Below 1100px
+                the sidebar is an icon rail, and the sheet it opens leaves that row
+                out, so this badge carries the count, the dismiss and the save
+                there. One surface at a time, never both. */}
             {isRail && previewRowProps && (
               <EphemeralBadge
                 featureCount={previewRowProps.featureCount}

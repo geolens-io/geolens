@@ -16,6 +16,7 @@
   "backToMaps": "返回地图列表",
   "layers": {
     "title": "图层",
+    "sheetDescription": "显示、隐藏、重新排序、重命名和分组地图图层。",
     "unnamed": "未命名图层"
   },
   "mapStack": {
@@ -1381,6 +1382,7 @@
     "toggleSublayerVisibility": "切换 {{name}} 的可见性"
   },
   "rail": {
+    "hiddenLayer": "{{name}}（已隐藏）",
     "aiDisabled": "AI 已被管理员禁用",
     "closePanel": "关闭面板",
     "toolsLabel": "构建器工具",
