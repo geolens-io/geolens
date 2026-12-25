@@ -796,6 +796,8 @@ def wait_for_apply_jobs(
                 result["dataset_id"] = poll.dataset_id
             if poll.error_message:
                 result["error_message"] = poll.error_message
+            if result.get("message"):
+                result["message"] = _message_cell(result)
             if poll.status == "blocked":
                 result["review_reasons"] = _refresh.blocked_review_reasons(poll)
 

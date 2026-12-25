@@ -557,7 +557,10 @@ def is_duplicate_commit_response(resp: Any) -> bool:
 
 def handle_commit_already_processed(job_id: str, output: Any) -> None:
     """Commit is not idempotent. Print + exit cleanly."""
-    output.error(f"Job {job_id} was already committed. Publish the file again to import it anew.")
+    output.error(
+        f"Job {job_id} was already committed. See what became of it with: "
+        f"geolens status --job {job_id}. Publishing the file again would import it twice."
+    )
     raise typer.Exit(EXIT_GENERIC)
 
 

@@ -1478,7 +1478,8 @@ def status(
         Optional[str],
         typer.Option(
             "--job",
-            help="Show an import job instead, by the job id that a command printed",
+            help="Show an import job instead, by the job id that a command printed. "
+            "Exits 0 for a failed job too: read its status",
         ),
     ] = None,
 ) -> None:
@@ -2958,6 +2959,7 @@ def analysis_materialize(
         "url": url,
         "status": materialize_status,
         "stopped_because": materialize_stopped_because,
+        "error_message": materialize_failure,
     }
     if state.output.json_mode:
         state.output.json(payload)

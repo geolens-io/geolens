@@ -166,8 +166,8 @@ class TestHandleCommitAlreadyProcessed:
         # phrase so the user can grep their shell history.
         output.error.assert_called_once()
         msg = output.error.call_args[0][0]
-        assert "job-dupe" in msg
         assert "already committed" in msg
+        assert "geolens status --job job-dupe" in msg
 
 
 class TestIsDuplicateCommitResponse:
