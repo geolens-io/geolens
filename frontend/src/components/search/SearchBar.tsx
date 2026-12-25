@@ -126,6 +126,9 @@ export function SearchBar({ mode = 'hero', className }: SearchBarProps) {
           } else if (active && e.key === 'Enter') {
             e.preventDefault();
             selectResult(active.id);
+          } else if (e.key === 'Enter') {
+            // The search is asked for, so its suggestions must not open over the results.
+            closeTypeahead();
           }
         }}
         placeholder={t('placeholder')}

@@ -287,7 +287,9 @@ describe('FilterSheet filter controls and URL parameters', () => {
     // The first two From and To inputs are the date added, the last two the dates covered.
     const [addedFrom, coverageFrom] = sheet.getAllByLabelText('From');
     const [addedTo, coverageTo] = sheet.getAllByLabelText('To');
+    const [applyAdded, applyCoverage] = sheet.getAllByRole('button', { name: 'Apply' });
     fireEvent.change(addedFrom, { target: { value: '2024-01-01' } });
+    fireEvent.change(coverageFrom, { target: { value: '2024-01-01' } });
 
     const order = [
       sheet.getByRole('checkbox', { name: 'Needs attention' }),
@@ -300,9 +302,10 @@ describe('FilterSheet filter controls and URL parameters', () => {
       button('Location'),
       addedFrom,
       addedTo,
-      button('Apply'),
+      applyAdded,
       coverageFrom,
       coverageTo,
+      applyCoverage,
       select('Sort'),
       button('Close'),
     ];
@@ -459,7 +462,7 @@ describe('FilterSheet filter controls and URL parameters', () => {
     const user = await setup();
     const [from] = screen.getAllByLabelText('From');
     const [to] = screen.getAllByLabelText('To');
-    const apply = screen.getByRole('button', { name: 'Apply' });
+    const [apply] = screen.getAllByRole('button', { name: 'Apply' });
     expect(apply).toBeDisabled();
     fireEvent.change(from, { target: { value: '2024-01-01' } });
     fireEvent.change(to, { target: { value: '2024-12-31' } });
@@ -470,23 +473,30 @@ describe('FilterSheet filter controls and URL parameters', () => {
     fireEvent.change(from, { target: { value: '' } });
     await user.click(apply);
     expect(url()).toBe('?q=roads&date_to=2024-12-31');
-    fireEvent.change(to, { target: { value: '' } });
     expect(apply).toBeDisabled();
+    fireEvent.change(to, { target: { value: '' } });
     expect(url()).toBe('?q=roads&date_to=2024-12-31');
+    await user.click(apply);
+    expect(url()).toBe('?q=roads');
   });
 
-  it('writes the dates covered at once from either input', async () => {
-    await setup();
+  it('writes the dates covered on Apply', async () => {
+    const user = await setup();
+    const apply = screen.getAllByRole('button', { name: 'Apply' })[1];
     const from = screen.getAllByLabelText('From')[1];
     const to = screen.getAllByLabelText('To')[1];
     fireEvent.change(from, { target: { value: '2024-01-01' } });
-    expect(url()).toBe('?q=roads&datetime=2024-01-01/..');
+    expect(url()).toBe('?q=roads&offset=20');
     fireEvent.change(to, { target: { value: '2024-12-31' } });
+    await user.click(apply);
     expect(url()).toBe('?q=roads&datetime=2024-01-01/2024-12-31');
     fireEvent.change(from, { target: { value: '' } });
+    await user.click(apply);
     expect(url()).toBe('?q=roads&datetime=../2024-12-31');
     fireEvent.change(to, { target: { value: '' } });
+    await user.click(apply);
     expect(url()).toBe('?q=roads');
+    expect(apply).toBeDisabled();
   });
 
   it('writes the sort at once and leaves the default out', async () => {

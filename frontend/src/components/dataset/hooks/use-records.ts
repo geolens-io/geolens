@@ -34,7 +34,13 @@ export function useCreateContact(recordId: string | undefined) {
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
-    onError: () => { toast.error(i18n.t('dataset:contacts.addFailed')); },
+    onError: (err) => {
+      toast.error(formatMutationError('dataset:contacts.addFailed', err, {
+        name: i18n.t('dataset:contacts.name'),
+        email: i18n.t('dataset:contacts.email'),
+        organization: i18n.t('dataset:contacts.organization'),
+      }));
+    },
   });
 }
 
@@ -69,7 +75,11 @@ export function useCreateKeyword(recordId: string | undefined) {
       qc.invalidateQueries({ queryKey: queryKeys.records.validation });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.historyAll });
     },
-    onError: () => { toast.error(i18n.t('dataset:keywords.addFailed')); },
+    onError: (err) => {
+      toast.error(formatMutationError('dataset:keywords.addFailed', err, {
+        keyword: i18n.t('dataset:keywords.title'),
+      }));
+    },
   });
 }
 

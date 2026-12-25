@@ -483,7 +483,10 @@ describe('DatasetChatPanel', () => {
     it('raises the launcher above the pending-edits bar while edits are pending', () => {
       const dock = renderDock(true);
       expect(dock).not.toHaveClass('bottom-10');
-      expect(dock).toHaveClass('bottom-44', 'sm:bottom-32');
+      expect(dock).toHaveClass(
+        'bottom-[max(11rem,calc(var(--pending-edits-clearance,0px)+0.5rem))]',
+        'sm:bottom-[max(8rem,calc(var(--pending-edits-clearance,0px)+0.5rem))]',
+      );
     });
 
     it('keeps the open dialog above the bar and inside the viewport while edits are pending', async () => {
@@ -491,7 +494,7 @@ describe('DatasetChatPanel', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
 
       expect(dock).not.toHaveClass('bottom-10');
-      expect(dock).not.toHaveClass('bottom-44');
+      expect(dock).not.toHaveClass('bottom-[max(11rem,calc(var(--pending-edits-clearance,0px)+0.5rem))]');
       expect(dock).toHaveClass('bottom-(--ask-ai-bottom)');
       expect(screen.getByRole('dialog').className).toContain('max-h-[calc(100dvh-var(--ask-ai-bottom)');
     });

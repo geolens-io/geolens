@@ -696,13 +696,24 @@ describe.each(['toolbar', 'rail'] as const)('FilterPanel filter controls and URL
   it.each([
     ['From', '2024-01-01/..', '2024-01-01 - ..'],
     ['To', '../2024-01-01', '.. - 2024-01-01'],
-  ])('writes the dates covered at once from the %s input', async (label, interval, chip) => {
+    ['both', '2024-01-01/2024-12-31', '2024-01-01 - 2024-12-31'],
+  ])('writes the dates covered on Apply (%s)', async (label, interval, chip) => {
     const user = await setup();
     await user.click(screen.getByRole('button', { name: 'Dates covered by the data' }));
-    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '2024-01-01' } });
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    expect(apply).toBeDisabled();
+    if (label !== 'To') {
+      // What a date input reports while a year is being typed.
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: '0002-01-01' } });
+      expect(url()).toBe('?q=roads&record_type=vector_dataset&offset=20');
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: '2024-01-01' } });
+    }
+    if (label !== 'From') {
+      fireEvent.change(screen.getByLabelText('To'), { target: { value: label === 'To' ? '2024-01-01' : '2024-12-31' } });
+    }
+    await user.click(apply);
     expect(url()).toBe(`?q=roads&datetime=${interval}&record_type=vector_dataset`);
-    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
 
     await removeWithEachChip(
       user,

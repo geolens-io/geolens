@@ -10,7 +10,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { clearLocationFilter } from './filter-options';
-import { DataCoverageFields, DateAddedFields } from './FilterDateFields';
+import { DateRangeFields } from './FilterDateFields';
 import {
   CollectionSelect,
   CrsSelect,
@@ -95,23 +95,29 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
 
   const [bboxOpen, setBboxOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const dateDraft = useDateRangeDraft();
-  const { sync: syncDateDraft } = dateDraft;
+  const dateDraft = useDateRangeDraft('added');
+  const { sync: syncDateAdded } = dateDraft;
+  const coverageDraft = useDateRangeDraft('covered');
+  const { sync: syncCoverage } = coverageDraft;
+  const syncDateDrafts = useCallback(() => {
+    syncDateAdded();
+    syncCoverage();
+  }, [syncDateAdded, syncCoverage]);
 
   // As FilterPanel's resetDateDraft: an identity change bumps resetEpoch even
   // when the dates were already '', so a draft would survive to repopulate the
   // cleared store on Apply. Closes the whole sheet and its nested bbox popover,
   // since everything in it is this identity's in-progress edit.
   const resetSheetDraft = useCallback(() => {
-    syncDateDraft();
+    syncDateDrafts();
     setBboxOpen(false);
     setMobileFiltersOpen(false);
-  }, [syncDateDraft]);
+  }, [syncDateDrafts]);
   useResetOnEpoch(resetEpoch, resetSheetDraft);
 
   const clearFilters = () => {
     useSearchStore.getState().resetFilters();
-    syncDateDraft();
+    syncDateDrafts();
   };
 
   const totalResultsLabel =
@@ -151,7 +157,7 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
               size="sm"
               className="rounded-md border-border/60 shadow-sm"
               onClick={() => {
-                syncDateDraft();
+                syncDateDrafts();
                 setMobileFiltersOpen(true);
               }}
             >
@@ -178,7 +184,7 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
       <Sheet
         open={mobileFiltersOpen}
         onOpenChange={(open) => {
-          if (open) syncDateDraft();
+          if (open) syncDateDrafts();
           if (!open) setBboxOpen(false);
           setMobileFiltersOpen(open);
         }}
@@ -296,14 +302,14 @@ export function FilterSheet({ totalResults, allTypesTotal }: FilterSheetProps) {
             <label className="text-sm font-medium text-foreground">
               {t('filters.dateRange')}
             </label>
-            <DateAddedFields idPrefix="filter-sheet" draft={dateDraft} onApply={dateDraft.apply} />
+            <DateRangeFields idPrefix="filter-sheet" draft={dateDraft} onApply={dateDraft.apply} />
           </div>
 
           <div className="space-y-2">
             <label className="text-sm font-medium text-foreground">
               {t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
             </label>
-            <DataCoverageFields idPrefix="filter-sheet" />
+            <DateRangeFields idPrefix="filter-sheet" draft={coverageDraft} onApply={coverageDraft.apply} />
           </div>
 
           <div className="space-y-2">

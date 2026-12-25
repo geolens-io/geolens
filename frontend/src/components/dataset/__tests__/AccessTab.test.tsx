@@ -204,6 +204,25 @@ describe('AccessTab', () => {
     expect(screen.getByRole('region', { name: 'Python code example' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['public', 'headers = {}'],
+    ['private', 'headers = {"X-Api-Key": "YOUR_API_KEY"}'],
+  ] as const)('copies a Python snippet for a %s dataset that follows every page', async (visibility, headers) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<AccessTab dataset={makeDataset({ visibility })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const code: string = writeText.mock.calls[0][0];
+    expect(code).toContain('url = "https://catalog.example.com/api/collections/ds-1/items?limit=5000"');
+    expect(code).toContain('while url:');
+    expect(code).toContain('link["rel"] == "next"');
+    expect(code).toContain(headers);
+    expect(screen.getByRole('region', { name: 'Python code example' }).textContent).toBe(code);
+  });
+
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
     render(<AccessTab dataset={makeDataset()} />);
 
@@ -615,9 +634,10 @@ describe('AccessTab', () => {
       selectPublic();
 
       await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-      expect(mutate.mock.calls[0][0]).toEqual({
+      expect(mutate.mock.calls[0][0]).toMatchObject({
         datasetId: 'ds-1',
         data: { visibility: 'public' },
+        starts: { visibility: { id: 'ds-1', visibility: 'private' } },
       });
     });
 
@@ -690,7 +710,7 @@ describe('AccessTab', () => {
       fireEvent.click(screen.getByRole('option', { name: 'Internal' }));
 
       await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-      expect(mutate.mock.calls[0][0]).toEqual({
+      expect(mutate.mock.calls[0][0]).toMatchObject({
         datasetId: 'ds-1',
         data: { visibility: 'internal' },
       });
@@ -777,7 +797,7 @@ describe('AccessTab', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Change visibility' }));
         await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-        expect(mutate.mock.calls[0][0]).toEqual({
+        expect(mutate.mock.calls[0][0]).toMatchObject({
           datasetId: 'ds-1',
           data: { visibility: 'public' },
         });
@@ -882,7 +902,7 @@ describe('AccessTab', () => {
         // public. The stale probe resolves LAST claiming a gap: discarded.
         resolvers[1]({ keywords: [], total: 0, inherited_audience_gap: false });
         await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-        expect(mutate.mock.calls[0][0]).toEqual({
+        expect(mutate.mock.calls[0][0]).toMatchObject({
           datasetId: 'ds-1',
           data: { visibility: 'public' },
         });
@@ -921,7 +941,7 @@ describe('AccessTab', () => {
         // catch fell through to applyVisibility('internal').
         handlers[0].reject(new Error('boom'));
         await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-        expect(mutate.mock.calls[0][0]).toEqual({
+        expect(mutate.mock.calls[0][0]).toMatchObject({
           datasetId: 'ds-1',
           data: { visibility: 'public' },
         });
@@ -987,7 +1007,7 @@ describe('AccessTab', () => {
         selectPublic();
 
         await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-        expect(mutate.mock.calls[0][0]).toEqual({
+        expect(mutate.mock.calls[0][0]).toMatchObject({
           datasetId: 'ds-1',
           data: { visibility: 'public' },
         });
@@ -1070,7 +1090,7 @@ describe('AccessTab', () => {
           });
           confirmMakePublic();
           await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-          expect(mutate.mock.calls[0][0]).toEqual({
+          expect(mutate.mock.calls[0][0]).toMatchObject({
             datasetId: 'ds-1',
             data: { visibility: 'public' },
           });
@@ -1106,7 +1126,7 @@ describe('AccessTab', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Change visibility' }));
         await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-        expect(mutate.mock.calls[0][0]).toEqual({
+        expect(mutate.mock.calls[0][0]).toMatchObject({
           datasetId: 'ds-1',
           data: { visibility: 'public' },
         });

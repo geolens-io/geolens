@@ -2,6 +2,8 @@ import userEvent from '@testing-library/user-event';
 import { act, render, screen, waitFor, within } from '@/test/test-utils';
 import { SourceQualityTab, type SourceQualityDraftValues } from '../tabs/SourceQualityTab';
 import { buildDatasetEditCapabilities } from '../hooks/use-dataset-edit-capabilities';
+import { StaleEditError } from '@/lib/stale-edit-error';
+import type { DatasetResponse } from '@/types/api';
 
 vi.mock('@/hooks/use-ai-availability', () => ({
   useAIAvailability: () => ({ isAIAvailable: false }),
@@ -91,6 +93,28 @@ describe('SourceQualityTab always-editable controls', () => {
   });
 });
 
+it.each([
+  'lineage_summary', 'source_url', 'source_organization', 'quality_statement',
+  'license', 'attribution', 'usage_constraints', 'access_constraints',
+] as const)('reports when the %s editor opens', async (field) => {
+  const onDraftStart = vi.fn();
+  const { container } = render(
+    <SourceQualityTab
+      dataset={{ id: datasetId, theme_category: [] } as never}
+      canEdit
+      datasetId={datasetId}
+      capabilities={buildDatasetEditCapabilities({ isEditor: true })}
+      draftValues={{ ...emptyDraft, [field]: 'Stored text' }}
+      onDraftSave={onDraftSave}
+      onDraftDirtyChange={vi.fn()}
+      onDraftStart={onDraftStart}
+    />,
+  );
+  const editor = container.querySelector<HTMLElement>(`[data-field-anchor="${field}"]`)!;
+  await userEvent.click(within(editor).getByRole('button', { name: 'Stored text' }));
+  expect(onDraftStart).toHaveBeenCalledExactlyOnceWith(field);
+});
+
 describe('SourceQualityTab license', () => {
   beforeEach(() => onDraftSave.mockReset());
 
@@ -100,7 +124,7 @@ describe('SourceQualityTab license', () => {
     const field = container.querySelector<HTMLElement>('[data-field-anchor="license"]')!;
 
     await user.click(within(field).getByRole('button', { name: 'Click to add license' }));
-    await user.click(within(field).getByRole('button', { name: 'e.g. CC-BY-4.0' }));
+    expect(within(field).getByRole('textbox')).toHaveFocus();
     await user.keyboard('CC-BY-4.0{Enter}');
 
     expect(onDraftSave).toHaveBeenCalledWith('license', 'CC-BY-4.0');
@@ -171,6 +195,9 @@ describe('SourceQualityTab theme category saves', () => {
     await requests[1].succeed();
 
     expect(requests.map((request) => request.list)).toEqual([['society', 'oceans'], []]);
+    for (const [request] of save.mutateAsync.mock.calls) {
+      expect(request.starts).toMatchObject({ theme_category: { theme_category: ['society'] } });
+    }
     expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0);
   });
 
@@ -192,6 +219,24 @@ describe('SourceQualityTab theme category saves', () => {
 
     expect(requests[2].list).toEqual(['society', 'oceans', 'health']);
     expect(ticked()).toEqual(['theme-health', 'theme-oceans', 'theme-society']);
+  });
+
+  it("follows someone else's list after a refusal, so that the next tick can be saved", async () => {
+    const { user } = await openChecklist();
+
+    await user.click(category('Boundaries'));
+    await requests[0].succeed();
+    // The other person emptied the list again, so the page's own copy never changed.
+    save.mutateAsync.mockRejectedValueOnce(
+      new StaleEditError([{ field: 'theme_category', theirs: [] }], {} as DatasetResponse),
+    );
+    await user.click(category('Elevation'));
+    expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0);
+
+    await user.click(category('Farming'));
+    await requests[1].succeed();
+    expect(requests[1].list).toEqual(['farming']);
+    expect(ticked()).toEqual(['theme-farming']);
   });
 
   it('keeps a tick made during a save when the list from the save before it arrives', async () => {

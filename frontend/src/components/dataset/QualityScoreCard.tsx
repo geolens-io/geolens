@@ -1,13 +1,19 @@
 import { useTranslation } from 'react-i18next';
+import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { qualityScoreClasses, semanticBadgeColors } from '@/lib/status-colors';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { useRecomputeQuality } from '@/components/dataset/hooks/use-dataset';
+import { formatMutationError } from '@/lib/error-map';
 import { deriveQualityFreshness } from '@/lib/quality-freshness';
 
 type QualityScore = NonNullable<DatasetResponse['quality_detail']>;
 
 interface QualityScoreCardProps {
+  datasetId: string;
   qualityScore: QualityScore | null | undefined;
   updateFrequency?: DatasetResponse['update_frequency'];
   canEdit?: boolean;
@@ -32,7 +38,27 @@ function freshnessBadgeClass(state: 'fresh' | 'stale' | 'missing'): string {
   return 'bg-muted text-muted-foreground border-border';
 }
 
-export function QualityScoreCard({ qualityScore, updateFrequency, canEdit = false }: QualityScoreCardProps) {
+function RecomputeButton({ datasetId }: { datasetId: string }) {
+  const { t } = useTranslation('dataset');
+  const recompute = useRecomputeQuality(datasetId);
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={recompute.isPending}
+      onClick={() => recompute.mutate(undefined, {
+        onSuccess: () => toast.success(t('quality.recomputed')),
+        onError: (err) => toast.error(formatMutationError('dataset:quality.recomputeFailed', err)),
+      })}
+    >
+      {recompute.isPending && <Loader2 className="size-4 animate-spin" />}
+      {recompute.isPending ? t('quality.recomputing') : t('quality.recompute')}
+    </Button>
+  );
+}
+
+export function QualityScoreCard({ datasetId, qualityScore, updateFrequency, canEdit = false }: QualityScoreCardProps) {
   const { t, i18n } = useTranslation('dataset');
   if (!qualityScore) return null;
 
@@ -66,7 +92,8 @@ export function QualityScoreCard({ qualityScore, updateFrequency, canEdit = fals
             {t('quality.assessedAt', { date: absoluteTimestamp, age: relativeAge })}
           </p>
         </div>
-        <CardAction>
+        <CardAction className="flex items-center gap-2">
+          {canEdit && <RecomputeButton datasetId={datasetId} />}
           <Badge className={qualityScoreClasses(qualityScore.overall)}>
             {Math.round(qualityScore.overall)}
           </Badge>

@@ -536,6 +536,13 @@ export async function validateDataset(datasetId: string): Promise<ValidationResu
   return apiFetch<ValidationResultResponse>(`/datasets/${encodeURIComponent(datasetId)}/validate/`);
 }
 
+/** Scores the dataset again and stores the result. It scans the table, so it may run as long as the proxy allows. */
+export async function recomputeQuality(datasetId: string): Promise<ValidationResultResponse> {
+  return apiFetch<ValidationResultResponse>(`/datasets/${encodeURIComponent(datasetId)}/validate/?refresh=true`, {
+    timeoutMs: 600_000,
+  });
+}
+
 export async function requestPresignedReupload(
   datasetId: string,
   filename: string,

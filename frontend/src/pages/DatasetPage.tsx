@@ -8,12 +8,13 @@ import { PageShell } from '@/components/layout/PageShell';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { ApiError } from '@/api/client';
 import { SignInLink } from '@/components/auth/SignInLink';
-import { useDataset, useUpdateDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
+import { useDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
 import { useDatasetJobStatus } from '@/components/import/hooks/use-ingest';
 import { IngestWarningsBanner } from '@/components/import/IngestWarningsBanner';
 import { DatasetWarningBanner } from '@/components/dataset/DatasetWarningBanner';
 import { FeatureIdIssueBanner } from '@/components/dataset/FeatureIdIssueBanner';
 import { useDatasetEditCapabilities, EDITABLE_FIELDS, type DatasetEditField } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
+import { useDatasetFieldEdit } from '@/components/dataset/hooks/use-dataset-field-edit';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
 import { useFeatureGid } from '@/components/dataset/hooks/use-feature-gid';
 import { useTileToken } from '@/hooks/use-tile-token';
@@ -272,6 +273,9 @@ export function DatasetPage() {
   const {
     stagePendingDraft,
     handleDraftDirtyChange,
+    handleDraftStart,
+    conflicts: draftConflicts,
+    resolveConflict,
     resolveDraftValue,
     pendingCount: metadataPendingCount,
     isSaving: isSavingPendingEdits,
@@ -344,9 +348,12 @@ export function DatasetPage() {
     [navigate, location.search],
   );
 
-  const updateDataset = useUpdateDataset();
+  const titleEdit = useDatasetFieldEdit(id ?? '', 'title');
   const [hasTableDraft, setHasTableDraft] = useState(false);
-  const hasUnsavedChanges = metadataPendingCount > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
+  // The title and the dates keep their own drafts, unsaved after a refused save.
+  const [heldEdits, setHeldEdits] = useState(0);
+  const trackHeldEdit = useCallback((open: boolean) => setHeldEdits((n) => n + (open ? 1 : -1)), []);
+  const hasUnsavedChanges = metadataPendingCount > 0 || heldEdits > 0 || isGeometryEditDirty || hasUnsavedMapWork || hasTableDraft;
   const blocker = useUnsavedGuard(hasUnsavedChanges);
   // A save can finish, or a sign-out drop the draft, while the dialog is asking.
   const answered = useRef<typeof blocker>(null);
@@ -359,14 +366,6 @@ export function DatasetPage() {
   useEffect(() => {
     if (!hasUnsavedChanges) answer('proceed');
   }, [hasUnsavedChanges, answer]);
-
-  const handleSaveName = useCallback(
-    async (newName: string) => {
-      if (!id) return;
-      await updateDataset.mutateAsync({ datasetId: id, data: { title: newName } });
-    },
-    [id, updateDataset],
-  );
 
   const handleNavigateToValidationField = useCallback(
     (field: string) => {
@@ -662,7 +661,9 @@ export function DatasetPage() {
         // carry over to the next dataset and save or act there.
         key={dataset.id}
         title={dataset.title}
-        onTitleSave={handleSaveName}
+        onTitleSave={titleEdit.onSave}
+        onTitleEditStart={titleEdit.onEditStart}
+        onTitleUnsavedChange={trackHeldEdit}
         canEditTitle={canEdit}
         breadcrumbs={[{ label: t('breadcrumbs.datasets'), to: '/' }]}
         actions={headerActions}
@@ -848,6 +849,8 @@ export function DatasetPage() {
         onSaveAll={async () => { await savePendingDrafts(); }}
         onCancelAll={discardPendingDrafts}
         isSaving={isSavingPendingEdits}
+        conflicts={draftConflicts}
+        onResolveConflict={resolveConflict}
       />
 
       {/* Dataset-scoped AI chat: vector/table datasets only, like the backend
@@ -949,6 +952,8 @@ export function DatasetPage() {
             resolveDraftValue={resolveDraftValue}
             stagePendingDraft={stagePendingDraft}
             handleDraftDirtyChange={handleDraftDirtyChange}
+            handleDraftStart={handleDraftStart}
+            onUnsavedChange={trackHeldEdit}
             onNavigateToValidationField={handleNavigateToValidationField}
             isTableExpanded={isDataTabExpanded}
             onToggleTableExpand={toggleDataTabExpand}

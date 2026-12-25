@@ -49,6 +49,8 @@
     "pending": {
       "saved": "所有待处理的编辑已保存。",
       "saveFailed": "保存待处理的编辑失败。",
+      "sourceUrlCredential": "源 URL 包含密码或令牌。请将其移除，否则能查看此数据集的所有人都会看到它。",
+      "attributionMarkup": "署名不能包含 < 或 >。",
       "canceled": "待处理的编辑已丢弃。",
       "fieldStaged": "更改已加入待处理编辑。",
       "summaryStaged": "摘要已加入待处理编辑。",
@@ -471,8 +473,21 @@
     "jobFailed": "重新上传任务失败。",
     "jobCancelled": "重新上传已取消。"
   },
+  "editConflict": {
+    "changed": "您编辑时，其他人更改了此内容。现在的值为：",
+    "changedField": "您编辑时，其他人更改了“{{field}}”。现在的值为：",
+    "empty": "（空）",
+    "keepMine": "保留我的",
+    "takeTheirs": "使用对方的",
+    "refused": "其他人在此期间更改了此内容，因此您的更改未保存。页面现在显示对方的值。",
+    "keptChanging": "保存期间数据集再次发生变化，因此未保存任何内容。请重试。"
+  },
   "quality": {
     "title": "质量评分",
+    "recompute": "重新计算",
+    "recomputing": "正在重新计算…",
+    "recomputed": "已重新计算质量评分",
+    "recomputeFailed": "无法重新计算质量评分",
     "assessedAt": "质量评估时间：{{date}}（{{age}}）",
     "assessmentVsSource": "此日期仅表示质量评估时间。请在“来源”中查看数据更新时间和来源时效。",
     "scoreExplanation": "总分由可用的质量维度组成。百分比表示各维度的权重。",
@@ -861,7 +876,9 @@
     "unknown": "未知",
     "provenanceTitle": "数据来源",
     "provenanceUpload": "数据上传",
-    "provenanceFeatures": "要素",
+    "provenanceFeatures_one": "{{count, number}} 个要素",
+    "provenanceFeatures_other": "{{count, number}} 个要素",
+    "provenanceFeatures_many": "{{count, number}} 个要素",
     "aboutTitle": "关于此数据集",
     "appearsIn": "出现于",
     "bandColor": "颜色",

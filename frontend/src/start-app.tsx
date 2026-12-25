@@ -15,6 +15,7 @@ import { initializeI18n } from '@/i18n';
 import { AppErrorBoundary } from '@/components/error';
 import { ApiError } from '@/api/client';
 import { initReportCapture, pushReportEntry, redact, reportNetworkError } from '@/lib/report';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { installStaleAssetReload } from '@/lib/stale-asset-reload';
 import { wireAuthCacheReset } from '@/lib/auth-cache-reset';
 import { restoreSessionBeforeRender, wireSessionSync } from '@/lib/session-sync';
@@ -39,6 +40,8 @@ function reportQueryKey(key: unknown): string | undefined {
 }
 
 function captureQueryError(error: unknown, key: unknown): void {
+  // The page asks the user about it; nothing went wrong.
+  if (error instanceof StaleEditError) return;
   if (error instanceof ApiError) {
     // Skip the expected 401 the client throws while a session is being
     // refreshed/expired — it would just be noise in a bug report.

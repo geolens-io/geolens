@@ -3,9 +3,10 @@ import { OverviewTab } from '../tabs/OverviewTab';
 import type { DatasetResponse } from '@/types/api';
 import { buildDatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 
+const mockVersions = vi.hoisted(() => ({ versions: [] as object[] }));
 const mockUseDataset = vi.fn((id: string): { data?: { title: string } } => ({ data: { title: `Title of ${id}` } }));
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
-  useDatasetVersions: () => ({ data: { versions: [] }, isLoading: false }),
+  useDatasetVersions: () => ({ data: mockVersions, isLoading: false }),
   useDataset: (id: string) => mockUseDataset(id),
 }));
 vi.mock('@/components/dataset/hooks/use-records', () => ({
@@ -65,6 +66,17 @@ describe('OverviewTab reuse details', () => {
     renderOverview(makeDataset({ update_frequency: 'asNeeded' }));
     expect(screen.getByText('As needed')).toBeInTheDocument();
     expect(screen.queryByText('asNeeded')).not.toBeInTheDocument();
+  });
+
+  it('counts the features of each version', () => {
+    mockVersions.versions = [
+      { id: 'v2', version_number: 2, uploaded_at: '2026-01-02T00:00:00Z', source_filename: 'b.csv', feature_count: 1200 },
+      { id: 'v1', version_number: 1, uploaded_at: '2026-01-01T00:00:00Z', source_filename: 'a.csv', feature_count: 1 },
+    ];
+    renderOverview(makeDataset());
+    mockVersions.versions = [];
+    expect(screen.getByText('1 feature')).toBeInTheDocument();
+    expect(screen.getByText('1,200 features')).toBeInTheDocument();
   });
 
   it('shows full source and license values without truncation or hover-only titles', () => {

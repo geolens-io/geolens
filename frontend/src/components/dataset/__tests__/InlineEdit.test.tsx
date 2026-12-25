@@ -1,12 +1,4 @@
-/**
- * InlineEdit save() must wrap onSave in try/catch.
- * A thrown onSave must NOT strand the editor or produce an unhandled rejection.
- * It MUST call toast.error with a translated key.
- *
- * Tests are RED pre-fix (onSave throw → unhandled rejection, editing stays true
- * but no toast) and GREEN post-fix.
- */
-import { render, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
 
@@ -27,7 +19,7 @@ describe('InlineEdit (BUG-040)', () => {
     vi.clearAllMocks();
   });
 
-  it('calls toast.error and does not strand editor when onSave throws', async () => {
+  it('keeps the typed text with the reason when a save fails', async () => {
     const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
 
     const { container } = render(
@@ -39,21 +31,21 @@ describe('InlineEdit (BUG-040)', () => {
     fireEvent.click(displayEl);
 
     const input = container.querySelector('input') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'new value' } });
+    const typed = 'new value';
+    fireEvent.change(input, { target: { value: typed } });
 
     // Trigger save via Enter key (non-multiline)
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => {
-      // toast.error must have been called with a translated key string
-      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="alert"]')).toHaveTextContent('dataset:inline.saveFailed');
     });
-
-    // Editor must not be stranded — it should exit editing mode after the error
-    expect(container.querySelector('input')).toBeNull();
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue(typed);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it('calls toast.error and does not strand editor when onSave throws via blur', async () => {
+  it('keeps the typed text with the reason when a save on blur fails', async () => {
     const onSave = vi.fn().mockRejectedValue(new Error('network error'));
 
     const { container } = render(
@@ -65,17 +57,56 @@ describe('InlineEdit (BUG-040)', () => {
     fireEvent.click(displayEl);
 
     const input = container.querySelector('input') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'changed value' } });
+    const typed = 'changed value';
+    fireEvent.change(input, { target: { value: typed } });
 
     // Trigger save via blur
     fireEvent.blur(input);
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="alert"]')).toHaveTextContent('dataset:inline.saveFailed');
     });
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue(typed);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 
-    // Editor must exit editing mode
-    expect(container.querySelector('input')).toBeNull();
+  it('announces the same reason again after a second failed save', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
+    render(<InlineEdit value="original" onSave={onSave} initialEditing />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    const first = await screen.findByRole('alert');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    expect(screen.getByRole('alert')).toHaveTextContent('dataset:inline.saveFailed');
+  });
+
+  it('no longer counts a held text as unsaved once the user may not edit', async () => {
+    const onUnsavedChange = vi.fn();
+    const props = { value: 'original', onSave: vi.fn().mockRejectedValue(new Error('x')), onUnsavedChange, initialEditing: true };
+    const { rerender } = render(<InlineEdit {...props} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+    rerender(<InlineEdit {...props} canEdit={false} />);
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('says nothing about a refused text when the user leaves the page, which asked first', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
+    const { unmount } = render(<InlineEdit value="original" onSave={onSave} initialEditing />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByRole('alert');
+    const path = window.location.pathname;
+    window.history.pushState({}, '', '/elsewhere');
+    unmount();
+    window.history.replaceState({}, '', path);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('does NOT call toast when onSave succeeds', async () => {

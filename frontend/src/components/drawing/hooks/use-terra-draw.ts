@@ -8,6 +8,7 @@ import {
   TerraDrawCircleMode,
   TerraDrawFreehandMode,
   TerraDrawSelectMode,
+  TerraDrawModeUndoRedo,
 } from 'terra-draw';
 import type { GeoJSONStoreFeatures, GeoJSONStoreGeometries } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
@@ -16,8 +17,7 @@ import type { Feature, Geometry } from 'geojson';
 import { deepEqual } from '@/lib/deep-equal';
 import { MAP_COLORS } from '@/lib/map-colors';
 
-// Bounds the undo ring: a long drag or freehand trace adds one full store
-// snapshot per `change` event.
+// Bounds the undo ring, which holds one full store snapshot per finished edit.
 const MAX_UNDO_HISTORY = 50;
 
 /**
@@ -31,6 +31,15 @@ function filteredSnapshot(
   return draw.getSnapshot().filter(
     (f) => !['select', 'static'].includes(f.properties?.mode as string),
   );
+}
+
+/** Whether two snapshots hold the same shapes. Selecting a feature changes only its properties. */
+function sameShapes(
+  a: GeoJSONStoreFeatures<GeoJSONStoreGeometries>[],
+  b: GeoJSONStoreFeatures<GeoJSONStoreGeometries>[],
+): boolean {
+  return a.length === b.length
+    && a.every((f, i) => f.id === b[i].id && deepEqual(f.geometry, b[i].geometry));
 }
 
 /**
@@ -289,8 +298,11 @@ export function useTerraDraw(
   const drawRef = useRef<TerraDraw | null>(null);
 
   const historyRef = useRef<GeoJSONStoreFeatures<GeoJSONStoreGeometries>[][]>([]);
+  // True from an edit's first `change` until its `finish`: every change of one
+  // drag updates the same undo step.
+  const isEditOpenRef = useRef(false);
   // The TRUE pre-edit snapshot, held outside the bounded ring so it survives
-  // eviction past MAX_UNDO_HISTORY events. null means no baseline was captured
+  // eviction past MAX_UNDO_HISTORY edits. null means no baseline was captured
   // this session, and undo() must never report reaching baseline then.
   const baselineRef = useRef<GeoJSONStoreFeatures<GeoJSONStoreGeometries>[] | null>(null);
   // The feature most recently selected via selectFeature(). undo() restores a
@@ -306,6 +318,12 @@ export function useTerraDraw(
   const [canUndo, setCanUndo] = useState(false);
 
   const [draw, setDraw] = useState<TerraDraw | null>(null);
+
+  const emptyHistory = useCallback(() => {
+    historyRef.current = [];
+    isEditOpenRef.current = false;
+    setCanUndo(false);
+  }, []);
 
   // Strict mode runs create td1 → stop td1 → create td2, and td2 survives.
   useEffect(() => {
@@ -331,6 +349,10 @@ export function useTerraDraw(
     const td = new TerraDraw({
       adapter: new TerraDrawMapLibreGLAdapter({ map }),
       modes: createTerraDrawModes(),
+      // Undo in an unfinished line or polygon takes back its last vertex.
+      // Terra Draw's session history isn't used for edits: it counts loading a
+      // feature as a step, so undo would remove the feature being edited.
+      undoRedo: { modeLevel: new TerraDrawModeUndoRedo() },
     });
 
     td.start();
@@ -370,8 +392,7 @@ export function useTerraDraw(
         draw.removeFeatures([id]);
         // The feature was committed, so the session's history and baseline no
         // longer apply.
-        historyRef.current = [];
-        setCanUndo(false);
+        emptyHistory();
         baselineRef.current = null;
         selectedFeatureIdRef.current = null;
       } else if (
@@ -381,6 +402,7 @@ export function useTerraDraw(
         context.action === 'insertMidpoint' ||
         context.action === 'deleteCoordinate'
       ) {
+        isEditOpenRef.current = false;
         reportEdit(id, feature as Feature);
       }
     };
@@ -390,7 +412,7 @@ export function useTerraDraw(
     return () => {
       draw.off('finish', handler);
     };
-  }, [draw, reportEdit]);
+  }, [draw, emptyHistory, reportEdit]);
 
   useEffect(() => {
     if (!draw) return;
@@ -399,6 +421,18 @@ export function useTerraDraw(
       if (isRestoringRef.current || isSeedingSessionRef.current) return;
 
       const snapshot = filteredSnapshot(draw);
+      if (draw.getMode() !== 'select') {
+        // The canvas holds nothing but the sketch while a shape is drawn.
+        setCanUndo(snapshot.length > 0);
+        return;
+      }
+      if (isEditOpenRef.current) {
+        historyRef.current[historyRef.current.length - 1] = snapshot;
+        return;
+      }
+      const previous = historyRef.current.at(-1) ?? baselineRef.current;
+      if (previous && sameShapes(previous, snapshot)) return;
+      isEditOpenRef.current = true;
       historyRef.current.push(snapshot);
       // Evicting the oldest entry never loses the true pre-edit baseline,
       // which lives in baselineRef outside the ring.
@@ -414,18 +448,29 @@ export function useTerraDraw(
     };
   }, [draw]);
 
+  // Terra Draw hears a pointerup only on the canvas, so a drag released outside
+  // it never finishes. The next press starts another edit all the same.
+  useEffect(() => {
+    if (!map) return;
+    const container = map.getCanvasContainer();
+    const closeEdit = (event: PointerEvent) => {
+      if (event.isPrimary) isEditOpenRef.current = false;
+    };
+    container.addEventListener('pointerdown', closeEdit, { capture: true });
+    return () => container.removeEventListener('pointerdown', closeEdit, { capture: true });
+  }, [map]);
+
   const setMode = useCallback(
     (mode: string) => {
       if (!draw?.enabled) return;
       draw.setMode(mode);
       // A mode switch starts a fresh session: no cross-mode undo, a new
       // baseline (the canvas as setMode left it), and no selection.
-      historyRef.current = [];
-      setCanUndo(false);
+      emptyHistory();
       baselineRef.current = filteredSnapshot(draw);
       selectedFeatureIdRef.current = null;
     },
-    [draw],
+    [draw, emptyHistory],
   );
 
   const stop = useCallback(() => {
@@ -465,10 +510,9 @@ export function useTerraDraw(
       // The app calls addFeatures() before selectFeature(), and that also
       // emits `change` outside the guard above. Clearing the ring wipes those
       // seed snapshots so the session starts with Undo disabled.
-      historyRef.current = [];
-      setCanUndo(false);
+      emptyHistory();
     },
-    [draw],
+    [draw, emptyHistory],
   );
 
   const getSnapshotFeature = useCallback(
@@ -480,10 +524,18 @@ export function useTerraDraw(
 
   const undo = useCallback(() => {
     if (!draw?.enabled) return;
+    const mode = draw.getMode();
+    if (mode !== 'select') {
+      // Rectangles, circles and freehand shapes have no vertices to take back,
+      // so undo restarts the mode, which drops the sketch.
+      if (!draw.undo()) draw.setMode(mode);
+      return;
+    }
     const hasBaseline = baselineRef.current !== null;
     if (!canUndoFrom(historyRef.current.length, hasBaseline)) return;
 
     historyRef.current.pop();
+    isEditOpenRef.current = false;
 
     // With the ring empty, its oldest entry may already have been evicted by
     // the MAX_UNDO_HISTORY cap, so the step further back is the TRUE pre-edit
@@ -529,22 +581,20 @@ export function useTerraDraw(
   const clear = useCallback(() => {
     if (!draw?.enabled) return;
     draw.clear();
-    historyRef.current = [];
-    setCanUndo(false);
+    emptyHistory();
     baselineRef.current = null;
     selectedFeatureIdRef.current = null;
-  }, [draw]);
+  }, [draw, emptyHistory]);
 
   // Unlike clear(), leaves the canvas alone: save, cancel and deselection
   // remove features themselves via removeFeatures.
   const resetHistory = useCallback(() => {
-    historyRef.current = [];
-    setCanUndo(false);
+    emptyHistory();
     baselineRef.current = null;
     // Keeps our record in step with the caller's selection store so a stale id
     // never survives into a later session.
     selectedFeatureIdRef.current = null;
-  }, []);
+  }, [emptyHistory]);
 
   return {
     setMode,
