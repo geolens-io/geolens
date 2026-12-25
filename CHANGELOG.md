@@ -938,6 +938,8 @@ restart and what to do when an upgrade fails partway.
   map panel's close button names its panel.
 - The chat's "AI is unavailable" message is no longer see-through over older
   messages.
+- When the chat asks to add or remove layers, it shows each layer's whole
+  name.
 
 ### Security
 

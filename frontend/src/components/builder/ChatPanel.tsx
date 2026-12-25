@@ -7,7 +7,6 @@ import { sendChatMessage, streamChatMessage } from '@/api/maps';
 import { ApiError } from '@/api/client';
 import { cn } from '@/lib/utils';
 import { readSessionStorage } from '@/lib/storage';
-import { truncateGraphemes } from '@/lib/text';
 import { chatOverlayCompleteness, overlayFeatureCount } from '@/lib/chat-result-completeness';
 import { assertNever, normalizeLayerOpacity } from '@/components/builder/builder-action-contract';
 import { validateRawFilter, FilterValidationError } from '@/lib/maplibre-filter-utils';
@@ -439,18 +438,12 @@ export function ChatPanel({
     return () => timers.forEach(clearTimeout);
   }, [isLoading, t]);
 
-  /**
-   * Build the chip text for a staging action. Returns `{ text, fullText }`:
-   * `text` truncated to 60 chars, `fullText` the complete string for the
-   * `title` attribute.
-   */
   function buildChipText(
     action: ChatAction,
     layers: MapLayerResponse[],
     // The narrowed `t` from useTranslation('builder').
     translator: typeof t,
-  ): { text: string; fullText: string } {
-    let fullText = '';
+  ): string {
     if (action.type === 'add_layer') {
       // dataset_name from the action if the backend supplies it, else dataset_id
       const name = action.dataset_name ?? action.dataset_id ?? '';
@@ -459,23 +452,19 @@ export function ChatPanel({
       const sorted = layers.slice().sort((a, b) => a.sort_order - b.sort_order);
       const topLayer = sorted[0];
       const ref = topLayer ? (topLayer.display_name ?? topLayer.dataset_name) : null;
-      if (ref) {
-        fullText = translator('chat.staging.chipAddBelow', { name, ref });
-      } else {
-        fullText = translator('chat.staging.chipAdd', { name });
-      }
-    } else if (action.type === 'remove_layer') {
+      return ref
+        ? translator('chat.staging.chipAddBelow', { name, ref })
+        : translator('chat.staging.chipAdd', { name });
+    }
+    if (action.type === 'remove_layer') {
       const matched = layers.find((l) => l.id === action.layer_id);
       const name = matched ? (matched.display_name ?? matched.dataset_name) : (action.layer_id ?? '');
       const count = matched?.dataset_feature_count ?? null;
-      if (count !== null) {
-        fullText = translator('chat.staging.chipRemoveFeatures', { name, count });
-      } else {
-        fullText = translator('chat.staging.chipRemove', { name });
-      }
+      return count !== null
+        ? translator('chat.staging.chipRemoveFeatures', { name, count })
+        : translator('chat.staging.chipRemove', { name });
     }
-    const text = truncateGraphemes(fullText, 60, '…');
-    return { text, fullText };
+    return '';
   }
 
   function mapApiErrorToMessage(err: unknown): string {
@@ -1351,18 +1340,21 @@ export function ChatPanel({
               className={cn('space-y-1', staging.pendingActions.length > 4 && 'max-h-40 overflow-y-auto')}
             >
               {staging.pendingActions.map((action, idx) => {
-                const { text, fullText } = buildChipText(action, layersRef.current, t);
+                const text = buildChipText(action, layersRef.current, t);
                 const VerbIcon = action.type === 'add_layer' ? Plus : Trash2;
                 return (
-                  <li key={idx} className="flex items-center gap-2 rounded-md bg-background px-2 py-1">
-                    <VerbIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="text-sm text-foreground truncate flex-1" title={fullText}>{text}</span>
+                  <li key={idx} className="flex flex-wrap items-center justify-end gap-2 rounded-md bg-background px-2 py-1">
+                    {/* The whole name on its own line: two layers must not look alike. */}
+                    <span className="flex basis-full items-start gap-2 text-sm text-foreground">
+                      <VerbIcon className="mt-0.5 h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span className="min-w-0 break-words">{text}</span>
+                    </span>
                     <Button
                       size="sm"
                       variant="default"
                       className="h-7 text-xs"
                       onClick={() => void staging.acceptOne(idx)}
-                      aria-label={t('chat.staging.acceptAction', { action: fullText })}
+                      aria-label={t('chat.staging.acceptAction', { action: text })}
                     >
                       {t('chat.staging.accept')}
                     </Button>
@@ -1371,7 +1363,7 @@ export function ChatPanel({
                       variant="outline"
                       className="h-7 text-xs border-destructive/50 text-destructive hover:bg-destructive/10"
                       onClick={() => staging.rejectOne(idx)}
-                      aria-label={t('chat.staging.rejectAction', { action: fullText })}
+                      aria-label={t('chat.staging.rejectAction', { action: text })}
                     >
                       {t('chat.staging.reject')}
                     </Button>

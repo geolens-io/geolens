@@ -1960,6 +1960,22 @@ describe('ChatPanel — confirm-before-apply staging (Phase 1135 AI-01 / AI-09)'
   });
 });
 
+describe('ChatPanel — staged layer names', () => {
+  it('shows the whole name of a layer to remove', async () => {
+    const name = 'Parcels touching the one percent floodplain, 2027 assessment, north half';
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'actions', data: { actions: [{ type: 'remove_layer', layer_id: 'layer-1' }] } };
+      yield { event: 'done', data: { explanation: 'Staged' } };
+    });
+    const user = userEvent.setup();
+    renderPanel({ layers: [makeLayer({ id: 'layer-1', display_name: name, dataset_feature_count: null })] });
+    await typeAndSend(user, 'remove it');
+
+    const label = await screen.findByText(`Remove "${name}"`);
+    expect(label.closest('.truncate')).toBeNull();
+  });
+});
+
 describe('ChatPanel — inline data-analysis card (Phase 1135 AI-08)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
