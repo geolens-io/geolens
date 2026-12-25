@@ -496,6 +496,18 @@ restart and what to do when an upgrade fails partway.
   100, and says "Showing 500 of 612" when there are more.
 - Before you delete a column, the Structure tab now counts saved maps that
   use the column in a popup title, label or icon template.
+- Renaming a column now updates the saved map layers that use it, in styles,
+  filters, labels and popups, and whoever owns the map. The audit log and the
+  map's history record it. `PATCH /api/layers/{id}/columns/{name}/name` returns
+  how many maps changed (`maps_updated`). It also returns how many were left as
+  they were (`maps_not_updated`), because their dashboard reads the column or
+  because a layer that mentions the old name can't be rewritten. A rename answers
+  409 while one of the maps is being saved, and a map builder tab opened before
+  the rename gets a 409 when it saves. Restoring an older version of the dataset
+  brings back that version's column names, and the maps keep the new one, so they
+  no longer match. Renaming the column again is normally refused, because the new
+  name's metadata is kept. Restore the renamed version while it is kept, or pick
+  the column again in each map.
 - Changing a column's type also refreshes its sample values.
 - Asking for the values of a column that doesn't exist answers 404, not 503.
 - Adding or renaming a column to a name PostgreSQL keeps for itself, such as

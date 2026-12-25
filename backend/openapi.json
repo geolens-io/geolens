@@ -22264,6 +22264,36 @@
         "title": "RenameColumnRequest",
         "type": "object"
       },
+      "RenameColumnResponse": {
+        "description": "The columns after a rename, and what it did to the saved maps.",
+        "properties": {
+          "columns": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "maps_updated": {
+            "description": "Saved maps whose layers were rewritten to the new name",
+            "title": "Maps Updated",
+            "type": "integer"
+          },
+          "maps_not_updated": {
+            "description": "Saved maps left as they were because their dashboard reads the column, or because a layer that mentions the old name can't be rewritten. Check these by hand",
+            "title": "Maps Not Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "columns",
+          "maps_updated",
+          "maps_not_updated"
+        ],
+        "title": "RenameColumnResponse",
+        "type": "object"
+      },
       "ReportEntry": {
         "additionalProperties": true,
         "properties": {
@@ -62486,7 +62516,7 @@
     },
     "/layers/{dataset_id}/columns/{column_name}/name": {
       "patch": {
-        "description": "Rename a column on an existing layer.",
+        "description": "Rename a column on an existing layer.\n\nSaved maps with a layer on the dataset follow in the same transaction:\nstyles, filters, labels and popups that read the column get the new name,\nwhoever owns the map, and the map's version moves on. Nothing else in the\nmap changes. A map whose dashboard reads the column, or with a layer that\nmentions the old name and can't be rewritten, is left whole and counted in\n`maps_not_updated`. Answers 409 while one of the maps is being saved.\n\nRestoring an older version of the dataset brings back that version's column\nnames, and the maps keep the new one, so they no longer match. Renaming the\ncolumn again is refused when the new name still has kept metadata, as it\nnormally does. Restore the renamed version while it is kept, or pick the\ncolumn again in each map.",
         "operationId": "rename_column_endpoint_layers__dataset_id__columns__column_name__name_patch",
         "parameters": [
           {
@@ -62524,7 +62554,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ColumnListResponse"
+                  "$ref": "#/components/schemas/RenameColumnResponse"
                 }
               }
             },

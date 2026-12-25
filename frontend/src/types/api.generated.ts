@@ -4378,6 +4378,19 @@ export interface paths {
         /**
          * Rename a column
          * @description Rename a column on an existing layer.
+         *
+         *     Saved maps with a layer on the dataset follow in the same transaction:
+         *     styles, filters, labels and popups that read the column get the new name,
+         *     whoever owns the map, and the map's version moves on. Nothing else in the
+         *     map changes. A map whose dashboard reads the column, or with a layer that
+         *     mentions the old name and can't be rewritten, is left whole and counted in
+         *     `maps_not_updated`. Answers 409 while one of the maps is being saved.
+         *
+         *     Restoring an older version of the dataset brings back that version's column
+         *     names, and the maps keep the new one, so they no longer match. Renaming the
+         *     column again is refused when the new name still has kept metadata, as it
+         *     normally does. Restore the renamed version while it is kept, or pick the
+         *     column again in each map.
          */
         patch: operations["rename_column_endpoint_layers__dataset_id__columns__column_name__name_patch"];
         trace?: never;
@@ -16616,6 +16629,26 @@ export interface components {
              * @description New column name (lowercase identifier).
              */
             new_name: string;
+        };
+        /**
+         * RenameColumnResponse
+         * @description The columns after a rename, and what it did to the saved maps.
+         */
+        RenameColumnResponse: {
+            /** Columns */
+            columns: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Maps Updated
+             * @description Saved maps whose layers were rewritten to the new name
+             */
+            maps_updated: number;
+            /**
+             * Maps Not Updated
+             * @description Saved maps left as they were because their dashboard reads the column, or because a layer that mentions the old name can't be rewritten. Check these by hand
+             */
+            maps_not_updated: number;
         };
         /** ReportEntry */
         ReportEntry: {
@@ -41270,7 +41303,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ColumnListResponse"];
+                    "application/json": components["schemas"]["RenameColumnResponse"];
                 };
             };
             /** @description Bad request — invalid payload */

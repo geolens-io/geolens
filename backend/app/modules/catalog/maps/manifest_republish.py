@@ -68,6 +68,7 @@ OTHER_HISTORY_ACTIONS = frozenset(
         "layer.remove",
         "layer.bulk_remove",
         "layer.reorder",
+        "layer.column_rename",
         "map.create",
         "map.rename",
         "map.visibility_update",

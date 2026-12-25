@@ -964,6 +964,8 @@ from .register_response_next_step_type_0 import RegisterResponseNextStepType0
 from .related_dataset_item import RelatedDatasetItem
 from .related_datasets_response import RelatedDatasetsResponse
 from .rename_column_request import RenameColumnRequest
+from .rename_column_response import RenameColumnResponse
+from .rename_column_response_columns_item import RenameColumnResponseColumnsItem
 from .replace_single_feature_datasets_dataset_id_features_gid_put_geo_json_feature import (
     ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeature,
 )
@@ -1934,6 +1936,8 @@ __all__ = (
     "RelatedDatasetItem",
     "RelatedDatasetsResponse",
     "RenameColumnRequest",
+    "RenameColumnResponse",
+    "RenameColumnResponseColumnsItem",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeature",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometry",
     "ReplaceSingleFeatureDatasetsDatasetIdFeaturesGidPutGeoJSONFeatureGeoJSONGeometryCollection",
