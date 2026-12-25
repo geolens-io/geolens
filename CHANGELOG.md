@@ -932,6 +932,8 @@ restart and what to do when an upgrade fails partway.
 - The share dialog's hint to leave the date blank for a link that never
   expires now shows only beside the custom date.
 - The layer count in the map builder no longer counts folders.
+- The notice that an analysis is ready closes after a minute, so several no
+  longer pile up over the header.
 
 ### Security
 
