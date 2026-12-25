@@ -486,7 +486,7 @@
     "crsDetected": "CRS detectado: EPSG:{{crs}} (detección automática; sin necesidad de reemplazar)",
     "crsReplace": "Usar otro CRS",
     "crsReplaceHelp": "Introduzca el código EPSG que usan las coordenadas. Déjelo vacío para usar EPSG:{{crs}}.",
-    "crsOutsideLonLat": "Algunas coordenadas de este archivo están fuera del rango de longitud y latitud, así que probablemente no son EPSG:4326. Introduzca el código EPSG que usan. Sin él, la geometría fuera de ese rango se elimina durante la importación."
+    "crsOutsideLonLat": "Algunas coordenadas de este archivo están fuera del rango de longitud y latitud. Si el archivo no usa EPSG:4326, introduzca el código EPSG que usa. De lo contrario, la geometría fuera de ese rango se elimina durante la importación."
   },
   "jobProgress": {
     "loadingStatus": "Cargando estado del trabajo...",

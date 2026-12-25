@@ -1419,9 +1419,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # endpoints before raising further. Each upload door branches once per 3D upload
     # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot,
     # passes a raster's size refusal through with its code and says when a
-    # geodatabase's attachment tables were left out. A commit without a layer name
-    # is refused for a file whose preview listed several.
-    "backend/app/processing/ingest/router.py": 1710,
+    # geodatabase's attachment tables were left out, when the CRS needs the user and
+    # which formats of a ZIP are left out. A commit without a layer name is refused
+    # for a file whose preview listed several.
+    "backend/app/processing/ingest/router.py": 1713,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1491,7 +1492,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
     # each read path here says whether attachment tables were left out, and the text
     # fallback lists the layers too, so a loader knows when a choice is needed.
-    "backend/app/processing/ingest/ogr.py": 2030,
+    "backend/app/processing/ingest/ogr.py": 2032,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

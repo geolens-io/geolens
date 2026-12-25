@@ -40,6 +40,13 @@ class PreviewResponse:
         crs_unresolved (bool | Unset): True when the file declares a CRS that could not be resolved to an EPSG code,
             such as a link that was not followed or a name that is not known. crs is then null, and the import needs
             srid_override. Default: False.
+        crs_required (bool | Unset): True when the file has geometry but no CRS that GeoLens can use, so the import
+            fails unless srid_override gives one. Default: False.
+        coordinates_outside_lonlat (bool | Unset): True when the file is read as EPSG:4326 but holds coordinates outside
+            the range of longitude and latitude. Without srid_override, the import removes geometry outside that range.
+            Default: False.
+        left_out_formats (list[str] | Unset): For a ZIP that is imported only in part, the names of the data formats
+            left out, such as GeoJSON. Empty when nothing is left out.
         layers (list[LayerPreview] | None | Unset): List of all layers in multi-layer sources (e.g. GeoPackage). Null
             for single-layer files.
         detected_geometry_columns (None | PreviewResponseDetectedGeometryColumnsType0 | Unset): Auto-detected lat/lon or
@@ -57,6 +64,9 @@ class PreviewResponse:
     sample_rows: list[PreviewResponseSampleRowsItem]
     layer_name: str
     crs_unresolved: bool | Unset = False
+    crs_required: bool | Unset = False
+    coordinates_outside_lonlat: bool | Unset = False
+    left_out_formats: list[str] | Unset = UNSET
     layers: list[LayerPreview] | None | Unset = UNSET
     detected_geometry_columns: (
         None | PreviewResponseDetectedGeometryColumnsType0 | Unset
@@ -96,6 +106,14 @@ class PreviewResponse:
         layer_name = self.layer_name
 
         crs_unresolved = self.crs_unresolved
+
+        crs_required = self.crs_required
+
+        coordinates_outside_lonlat = self.coordinates_outside_lonlat
+
+        left_out_formats: list[str] | Unset = UNSET
+        if not isinstance(self.left_out_formats, Unset):
+            left_out_formats = self.left_out_formats
 
         layers: list[dict[str, Any]] | None | Unset
         if isinstance(self.layers, Unset):
@@ -141,6 +159,12 @@ class PreviewResponse:
         )
         if crs_unresolved is not UNSET:
             field_dict["crs_unresolved"] = crs_unresolved
+        if crs_required is not UNSET:
+            field_dict["crs_required"] = crs_required
+        if coordinates_outside_lonlat is not UNSET:
+            field_dict["coordinates_outside_lonlat"] = coordinates_outside_lonlat
+        if left_out_formats is not UNSET:
+            field_dict["left_out_formats"] = left_out_formats
         if layers is not UNSET:
             field_dict["layers"] = layers
         if detected_geometry_columns is not UNSET:
@@ -212,6 +236,12 @@ class PreviewResponse:
 
         crs_unresolved = d.pop("crs_unresolved", UNSET)
 
+        crs_required = d.pop("crs_required", UNSET)
+
+        coordinates_outside_lonlat = d.pop("coordinates_outside_lonlat", UNSET)
+
+        left_out_formats = cast(list[str], d.pop("left_out_formats", UNSET))
+
         def _parse_layers(data: object) -> list[LayerPreview] | None | Unset:
             if data is None:
                 return data
@@ -280,6 +310,9 @@ class PreviewResponse:
             sample_rows=sample_rows,
             layer_name=layer_name,
             crs_unresolved=crs_unresolved,
+            crs_required=crs_required,
+            coordinates_outside_lonlat=coordinates_outside_lonlat,
+            left_out_formats=left_out_formats,
             layers=layers,
             detected_geometry_columns=detected_geometry_columns,
             attachments_omitted=attachments_omitted,

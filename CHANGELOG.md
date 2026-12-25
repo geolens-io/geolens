@@ -877,6 +877,8 @@ restart and what to do when an upgrade fails partway.
   refused files share one message per reason.
 - On a phone, the **Fetch**, **Probe** and **Connect** buttons of the import page
   are no longer cut off.
+- `POST /api/ingest/preview/{job_id}` returns `crs_required`,
+  `coordinates_outside_lonlat` and `left_out_formats` for vector files.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

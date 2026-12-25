@@ -488,6 +488,7 @@ def _strip_ogr_driver_list(stderr_text: str) -> str:
 class OgrinfoResult(TypedDict, total=False):
     srid: int | None
     geometry_type: str | None
+    extent: list[float] | None
     layer_name: str
     feature_count: int | None
     columns: list[dict[str, str]]
@@ -864,6 +865,7 @@ def _extract_common_layer_metadata(
     return target_layer, {
         "srid": srid,
         "geometry_type": geometry_type,
+        "extent": geom_fields[0].get("extent") if geom_fields else None,
         "layer_name": target_layer.get("name", ""),
         "feature_count": target_layer.get("featureCount"),
         "columns": columns,

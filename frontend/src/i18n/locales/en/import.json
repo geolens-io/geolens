@@ -527,7 +527,7 @@
     "crsDetected": "Detected CRS: EPSG:{{crs}} (auto-detected; no override needed)",
     "crsReplace": "Use a different CRS",
     "crsReplaceHelp": "Enter the EPSG code the coordinates use. Leave empty to use EPSG:{{crs}}.",
-    "crsOutsideLonLat": "Some coordinates in this file are outside the range of longitude and latitude, so they are probably not EPSG:4326. Enter the EPSG code they use. Without it, geometry outside that range is removed during the import.",
+    "crsOutsideLonLat": "Some coordinates in this file are outside the range of longitude and latitude. If the file doesn't use EPSG:4326, enter the EPSG code it uses. Otherwise, geometry outside that range is removed during the import.",
     "nameLabel": "Name *",
     "descriptionLabel": "Description",
     "descriptionPlaceholder": "Optional description",

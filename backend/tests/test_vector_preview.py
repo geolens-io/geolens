@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 import uuid
 import zipfile
 from unittest import mock
@@ -88,6 +91,7 @@ def _zip(path, *names):
     return str(path)
 
 
+_INF = float("inf")
 _SHP = ("secret-zones.shp", "secret-zones.shx", "secret-zones.dbf")
 
 
@@ -189,6 +193,9 @@ async def test_a_partly_read_zip_reports_the_formats_left_out(
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [0, -90, 360, 90]}, False, False),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [-181, 0, 1, 1]}, False, True),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": None}, False, False),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [-_INF, -_INF, _INF, _INF]}, False, False),
+        ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [None] * 4}, False, False),
+        ("a.csv", {"driver": "CSV", "srid": None, "extent": [7, 46, 8, 47]}, False, False),
     ],
 )  # fmt: skip
 async def test_the_preview_says_when_the_crs_needs_the_user(
@@ -236,3 +243,72 @@ async def test_import_preview_passes_any_ceiling_refusal_through(
 
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "too_many_layers"
+
+
+@pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="ogr2ogr not available")
+@pytest.mark.parametrize(
+    ("name", "driver", "coordinates", "facts"),
+    [
+        ("lv95.geojson", "GeoJSON", [[2600000, 1200000]], (False, True, [])),
+        ("one-bad.geojson", "GeoJSON", [[7, 47], [8, 46], [700, 47]], (False, True, [])),
+        ("lonlat.geojson", "GeoJSON", [[7, 47]], (False, False, [])),
+        ("empty.geojson", "GeoJSON", [], (False, False, [])),
+        ("nullgeom.geojson", "GeoJSON", [None], (False, False, [])),
+        ("noprj.zip", "ESRI Shapefile", [[2600000, 1200000]], (True, False, ["GeoJSON"])),
+        ("lonlat.csv", None, None, (False, False, [])),
+        ("plain.csv", None, None, (False, False, [])),
+    ],
+)  # fmt: skip
+async def test_the_import_preview_answers_with_the_review_facts(
+    client, admin_auth_header, test_db_session, tmp_path, name, driver, coordinates, facts
+):  # fmt: skip
+    """The preview route reads the CRS and archive facts from a real file, and never refuses it for them."""
+    from app.platform.jobs.models import IngestJob
+    from tests.factories import get_user_id
+
+    path = tmp_path / name
+    if coordinates is None:
+        header = "name,longitude,latitude" if name == "lonlat.csv" else "name,a,b"
+        path.write_text(f"{header}\nx,7.1,47.1\n")
+    else:
+        features = [
+            {
+                "type": "Feature",
+                "properties": {"a": 1},
+                "geometry": c and {"type": "Point", "coordinates": c},
+            }
+            for c in coordinates
+        ]
+        source = tmp_path / "source.geojson"
+        source.write_text(
+            json.dumps({"type": "FeatureCollection", "features": features})
+        )
+        if driver == "GeoJSON":
+            source.rename(path)
+        else:
+            shp = tmp_path / "points.shp"
+            subprocess.run(["ogr2ogr", "-f", driver, shp, source], check=True)
+            with zipfile.ZipFile(path, "w") as archive:
+                for part in (".shp", ".shx", ".dbf"):
+                    archive.write(shp.with_suffix(part), f"points{part}")
+                archive.write(source, "source.geojson")
+
+    job = IngestJob(
+        source_filename=name,
+        file_path=str(path),
+        created_by=await get_user_id(test_db_session, "admin"),
+        status="pending",
+        user_metadata={"file_type": "vector"},
+    )
+    test_db_session.add(job)
+    await test_db_session.commit()
+
+    response = await client.post(f"/ingest/preview/{job.id}", headers=admin_auth_header)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (
+        body["crs_required"],
+        body["coordinates_outside_lonlat"],
+        body["left_out_formats"],
+    ) == facts

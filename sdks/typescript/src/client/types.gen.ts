@@ -11852,6 +11852,24 @@ export type PreviewResponse = {
      */
     crs_unresolved?: boolean;
     /**
+     * Crs Required
+     *
+     * True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.
+     */
+    crs_required?: boolean;
+    /**
+     * Coordinates Outside Lonlat
+     *
+     * True when the file is read as EPSG:4326 but holds coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range.
+     */
+    coordinates_outside_lonlat?: boolean;
+    /**
+     * Left Out Formats
+     *
+     * For a ZIP that is imported only in part, the names of the data formats left out, such as GeoJSON. Empty when nothing is left out.
+     */
+    left_out_formats?: Array<string>;
+    /**
      * Geometry Type
      *
      * Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data.

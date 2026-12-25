@@ -6,6 +6,7 @@ In ``platform/`` because the re-upload preview may not import
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -32,9 +33,14 @@ def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
     """Whether data read as EPSG:4326 has coordinates that can't be degrees.
 
     Longitudes up to 360 pass, since the import shifts them back to -180..180.
+    A layer without usable coordinates has no extent, or one that isn't finite.
     """
     extent = info.get("extent")
-    if not extent or info.get("geometry_type") is None:
+    if (
+        not extent
+        or info.get("geometry_type") is None
+        or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in extent)
+    ):
         return False
     if info.get("srid") != 4326 and not (
         info.get("srid") is None

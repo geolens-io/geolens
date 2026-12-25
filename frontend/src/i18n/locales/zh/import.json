@@ -527,7 +527,7 @@
     "crsDetected": "检测到的 CRS：EPSG:{{crs}}（自动检测；无需覆盖）",
     "crsReplace": "使用其他 CRS",
     "crsReplaceHelp": "请输入坐标所用的 EPSG 代码。留空则使用 EPSG:{{crs}}。",
-    "crsOutsideLonLat": "此文件中的部分坐标超出经纬度范围，因此可能不是 EPSG:4326。请输入其所用的 EPSG 代码，否则超出范围的几何将在导入时被移除。",
+    "crsOutsideLonLat": "此文件中的部分坐标超出经纬度范围。如果文件使用的不是 EPSG:4326，请输入其所用的 EPSG 代码；否则超出范围的几何将在导入时被移除。",
     "nameLabel": "名称 *",
     "descriptionLabel": "描述",
     "descriptionPlaceholder": "可选描述",
