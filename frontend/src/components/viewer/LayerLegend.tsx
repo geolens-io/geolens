@@ -193,6 +193,7 @@ export function LayerLegend({
         onScroll={updateMoreBelow}
         id={panelId}
         role="region"
+        data-map-legend
         aria-label={t('viewer.legend.title')}
         // Cap the height against the CONTAINER, not the viewport: the panel is
         // absolutely positioned inside the map, so a viewport cap would let a

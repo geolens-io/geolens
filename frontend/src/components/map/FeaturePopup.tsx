@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n/i18n';
-import { Popup } from '@vis.gl/react-maplibre';
+import { Popup, useMap } from '@vis.gl/react-maplibre';
+import type { Popup as MaplibrePopup } from 'maplibre-gl';
 import { toast } from 'sonner';
 import { ChevronLeft, ChevronRight, Copy, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { truncateGraphemes } from '@/lib/text';
 import { splitTextWithUrls, classifyUrl } from '@/lib/popup-rich-text';
 import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
 import { substitutePopupTemplate } from '@/lib/popup-template';
+import { fitPopup } from '@/components/map/popup-fit';
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
@@ -91,6 +93,8 @@ export function FeaturePopup({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<MaplibrePopup>(null);
+  const { current: map } = useMap();
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -102,7 +106,8 @@ export function FeaturePopup({
     const previouslyFocused = document.activeElement as HTMLElement | null;
     // The popup sits inside its own map; a page can hold several maps.
     const ownMap = closeButtonRef.current?.closest<HTMLElement>('.maplibregl-map') ?? null;
-    closeButtonRef.current?.focus();
+    // Without scrolling: the popup can open past the map's edge, before it is fitted.
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => {
       // A control the reader moved to meanwhile keeps focus. Otherwise the map
       // takes it (canvas carries tabindex=0): this popup's map, or when that
@@ -120,6 +125,24 @@ export function FeaturePopup({
       restoreTarget?.focus?.();
     };
   }, []);
+
+  // Fitted again as rows load, another feature shows, or the map moves or changes size.
+  useEffect(() => {
+    const popup = popupRef.current;
+    const root = popup?.getElement();
+    const container = root?.parentElement;
+    if (!map || !popup || !root || !container) return;
+    const fit = () => fitPopup(popup, map);
+    fit();
+    map.on('move', fit);
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    observer.observe(container);
+    return () => {
+      map.off('move', fit);
+      observer.disconnect();
+    };
+  }, [map]);
 
   // Escape closes the popup (focus is restored by the unmount effect above).
   // Document-level listener so it fires wherever focus is inside the popup,
@@ -301,6 +324,7 @@ export function FeaturePopup({
 
   return (
     <Popup
+      ref={popupRef}
       longitude={longitude}
       latitude={latitude}
       onClose={onClose}
@@ -377,7 +401,7 @@ export function FeaturePopup({
         )}
 
         {/* Properties */}
-        <div className="max-h-48 overflow-y-auto">
+        <div data-popup-rows className="max-h-48 overflow-y-auto">
           {featureRow.status === 'loading' && (
             <p role="status" className="text-xs text-muted-foreground py-1">
               {t('featurePopup.loadingFields')}

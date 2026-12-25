@@ -32,6 +32,7 @@ beforeEach(() => {
 // just need the children to render — replace it with a passthrough wrapper.
 vi.mock('@vis.gl/react-maplibre', () => ({
   Popup: ({ children }: { children: ReactNode }) => <div data-testid="popup">{children}</div>,
+  useMap: () => ({}),
 }));
 
 function makeFeature(overrides: Partial<FeatureInfo> = {}): FeatureInfo {

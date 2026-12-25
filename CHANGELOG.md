@@ -841,6 +841,9 @@ restart and what to do when an upgrade fails partway.
   opened audit log row has enough contrast.
 - The message shown when a session ends says that unsaved changes are lost. It
   used to say you could pick up where you left off.
+- A feature popup opens in the free part of the map. Near the top edge its title
+  and close button could be out of sight, and on a phone the map buttons could
+  cover the close button.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

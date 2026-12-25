@@ -6,6 +6,7 @@ import { FeaturePopup } from '../FeaturePopup';
 import { LayerLegend } from '@/components/viewer/LayerLegend';
 
 vi.mock('@vis.gl/react-maplibre', () => ({
+  useMap: () => ({}),
   Popup: ({ children }: { children: ReactNode }) => <div data-testid="popup">{children}</div>,
 }));
 

@@ -683,6 +683,10 @@ html [data-sonner-toaster][data-sonner-theme] {
 }
 
 /* ── MapLibre Popup Styling ─────────────────────────── */
+/* Above the map's own buttons and credits, for a map too small to hold them all. */
+.maplibregl-map .maplibregl-popup {
+  z-index: 3;
+}
 /* Scoped under .maplibregl-map so these rules outrank maplibre-gl.css, whose
    lazily loaded chunk is injected after index.css and would otherwise win with
    `background: #fff` (light popover text on a white card in dark mode). */
