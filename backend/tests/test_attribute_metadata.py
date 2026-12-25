@@ -157,6 +157,25 @@ class TestColumnMeaningsOnTheDataset:
         assert columns["name"]["value_labels"] is None
         assert columns["name"]["value_label_count"] is None
 
+    async def test_columns_carry_the_role_the_attributes_route_shows(
+        self, client: AsyncClient, test_db_session: AsyncSession
+    ):
+        admin_id = await get_user_id(test_db_session, "admin")
+        ds = await _create_dataset_with_attributes(test_db_session, created_by=admin_id)
+        await _set_attribute(
+            test_db_session, ds.id, "pop_2020", semantic_role="categorical"
+        )
+        await test_db_session.commit()
+
+        detail = (await client.get(f"/datasets/{ds.id}")).json()
+        listed = (await client.get(f"/datasets/{ds.id}/attributes/")).json()
+
+        roles = {a["field_name"]: a["semantic_role"] for a in listed["attributes"]}
+        shown = {c["name"]: c["semantic_role"] for c in detail["column_info"]}
+        assert shown["pop_2020"] == "categorical"
+        assert shown == {name: roles[name] for name in shown}
+        assert None not in shown.values()
+
     async def test_labels_too_large_to_inline_leave_their_count(
         self, client: AsyncClient, test_db_session: AsyncSession
     ):

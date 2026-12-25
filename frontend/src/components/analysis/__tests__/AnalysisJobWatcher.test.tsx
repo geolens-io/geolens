@@ -61,6 +61,7 @@ function lastSuccessOptions() {
     id?: string;
     position?: string;
     onDismiss?: () => void;
+    onAutoClose?: () => void;
     action?: { label: string; onClick: () => void };
   };
 }
@@ -225,7 +226,7 @@ describe('AnalysisJobWatcher', () => {
     expect(raw ? JSON.parse(raw).state.job : null).toBeNull();
   });
 
-  it('raises a non-expiring named toast on completion and stops tracking', async () => {
+  it('raises a named toast that stays a minute on completion and stops tracking', async () => {
     useAnalysisJobStore.setState({ job: { jobId: 'j1', title: 'Buffered', mapId: 'm1' } });
     mockJob({ status: 'complete', dataset_id: 'ds9' });
     renderWatcher();
@@ -233,8 +234,8 @@ describe('AnalysisJobWatcher', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     const [message, options] = vi.mocked(toast.success).mock.calls[0];
     expect(message).toBe('“Buffered” is ready');
-    // A long job lands after attention has moved on — the notification has to wait.
-    expect(options?.duration).toBe(Infinity);
+    // Long enough for attention that has moved on, without piling up for good.
+    expect(options?.duration).toBe(60_000);
     expect(useAnalysisJobStore.getState().job).toBeNull();
   });
 
@@ -692,13 +693,13 @@ describe('AnalysisJobWatcher', () => {
   });
 
   // Raising a closed toast's id again would show it again.
-  it('does not reopen a toast closed with its close button', async () => {
+  it.each(['onDismiss', 'onAutoClose'] as const)('does not reopen a closed toast (%s)', async (closed) => {
     useAnalysisJobStore.setState({ job: { jobId: 'j1', title: 'Buffered', mapId: 'm1' } });
     mockJob({ status: 'complete', dataset_id: 'ds9' });
     renderWatcher();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
 
-    act(() => lastSuccessOptions().onDismiss?.());
+    act(() => lastSuccessOptions()[closed]?.());
     act(() => registerAnalysisAddToMap(vi.fn(), 'm1'));
 
     expect(toast.success).toHaveBeenCalledTimes(1);

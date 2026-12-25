@@ -6,6 +6,7 @@ time. Matching Pydantic models live in ``app.jobs.schemas``, validated by
 the router before ``JobStatusResponse`` goes out.
 """
 
+from collections.abc import Sequence
 from typing import Literal, NotRequired, TypedDict
 
 
@@ -65,6 +66,12 @@ class ZmDroppedDetail(TypedDict):
 class ZmDroppedWarning(TypedDict):
     kind: Literal["zm_dropped"]
     details: ZmDroppedDetail
+
+
+class SourcePartsSkipped(TypedDict):
+    empty_layers: list[str]
+    ignored_files: list[str]
+    attributes_at_risk: bool
 
 
 IngestJobWarning = (
@@ -140,4 +147,25 @@ def make_zm_dropped_warning(features: int) -> ZmDroppedWarning | None:
         return None
     return ZmDroppedWarning(
         kind="zm_dropped", details=ZmDroppedDetail(features=features)
+    )
+
+
+def first_names(names: Sequence[str], limit: int = 20) -> list[str]:
+    """The first ``limit`` names, with an ellipsis for the rest."""
+    return [*names[:limit], "\u2026"] if len(names) > limit else [*names]
+
+
+def source_parts_skipped(
+    *,
+    empty_layers: Sequence[str] = (),
+    ignored_files: Sequence[str] = (),
+    attributes_at_risk: bool = False,
+) -> SourcePartsSkipped | None:
+    """The job's ``source_parts_skipped`` outcome, or None when nothing was left out."""
+    if not (empty_layers or ignored_files or attributes_at_risk):
+        return None
+    return SourcePartsSkipped(
+        empty_layers=first_names(empty_layers),
+        ignored_files=first_names(ignored_files),
+        attributes_at_risk=attributes_at_risk,
     )

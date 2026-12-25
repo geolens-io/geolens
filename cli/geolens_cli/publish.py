@@ -193,18 +193,40 @@ _EVERY_LAYER_HINT = (
 )
 
 
-def layer_refusal_message(preview: Any, layer: Optional[str]) -> Optional[str]:
-    """Why this preview can't be committed with ``--layer`` as given, or None.
+def only_layer_with_features(layers: list[dict[str, Any]]) -> Optional[str]:
+    """The one listed layer with features, as the server picks it, or None.
 
-    A commit makes one dataset, so a file with several layers needs a choice.
+    None when several have features or none has, when any count is unknown, and
+    when the name isn't unique.
     """
+    if not all(
+        isinstance(entry["feature_count"], int) and entry["feature_count"] >= 0
+        for entry in layers
+    ):
+        return None
+    filled = [entry["name"] for entry in layers if entry["feature_count"] > 0]
+    names = [entry["name"] for entry in layers]
+    return filled[0] if len(filled) == 1 and names.count(filled[0]) == 1 else None
+
+
+def previewed_layers(preview: Any) -> list[dict[str, Any]]:
+    """The layers a preview listed; empty unless the file has several."""
     listed = getattr(preview, "layers", None)
-    layers = [
+    return [
         {"name": item.name, "feature_count": getattr(item, "feature_count", None)}
         for item in (listed if isinstance(listed, list) else [])
     ]
+
+
+def layer_refusal_message(preview: Any, layer: Optional[str]) -> Optional[str]:
+    """Why this preview can't be committed with ``--layer`` as given, or None.
+
+    A commit makes one dataset, so a file with several layers needs a choice
+    unless only one of them has features.
+    """
+    layers = previewed_layers(preview)
     if layer is None:
-        if not layers:
+        if not layers or only_layer_with_features(layers):
             return None
         return f"{multi_layer_refusal_message(layers)}\n{_EVERY_LAYER_HINT}"
     # Rasters, tilesets and point clouds have no layers to choose from.
@@ -535,7 +557,10 @@ def is_duplicate_commit_response(resp: Any) -> bool:
 
 def handle_commit_already_processed(job_id: str, output: Any) -> None:
     """Commit is not idempotent. Print + exit cleanly."""
-    output.error(f"Job {job_id} was already committed. Publish the file again to import it anew.")
+    output.error(
+        f"Job {job_id} was already committed. See what became of it with: "
+        f"geolens status --job {job_id}. Publishing the file again would import it twice."
+    )
     raise typer.Exit(EXIT_GENERIC)
 
 

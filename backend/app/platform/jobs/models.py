@@ -194,10 +194,13 @@ ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 # original may be lost: the review reason it had, and whether storage could
 # still read the upload then.
 ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
-# Set on a manifest job that published only its dataset's sharing.
+# Set on a manifest job that published its dataset's sharing or details and
+# imported no data.
 SHARING_ONLY_METADATA_KEY = "sharing_only"
 # The retention rule this job's replacement paused: its ``column`` and ``days``.
 RETENTION_PAUSED_METADATA_KEY = "retention_paused"
+# What this job's import left out of its file without being asked to.
+SOURCE_PARTS_SKIPPED_METADATA_KEY = "source_parts_skipped"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -297,6 +300,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "collision_warning",
         "archive_failed",
         RETENTION_PAUSED_METADATA_KEY,
+        SOURCE_PARTS_SKIPPED_METADATA_KEY,
         ARCHIVE_REVIEW_METADATA_KEY,
         ARCHIVE_RELEASED_METADATA_KEY,
     }
@@ -455,7 +459,7 @@ def holds_unarchived_original():
 
 
 def published_more_than_sharing():
-    """Predicate: the row isn't a manifest job that changed only sharing.
+    """Predicate: the row isn't a manifest job that left the data alone.
 
     Such a job brought in no data, so it can't stand for the import behind the
     dataset: it has none of that import's warnings and may name another layer.

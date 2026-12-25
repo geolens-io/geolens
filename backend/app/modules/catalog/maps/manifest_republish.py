@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from typing import Any
 
 import structlog
 from fastapi import HTTPException
@@ -254,6 +255,31 @@ def styling_kept_message(edit: StylingEdit | None) -> str:
     )
 
 
+def note_kept_order(
+    entry: Any,
+    layers: Sequence[Any],
+    keys: Sequence[str | None],
+    stored_keys: Collection[str | None],
+    messages: list[dict],
+) -> None:
+    """Add to the A070 in ``messages`` that a map keeping its styling also
+    keeps its layers' order, when ``layers``, as the map will have them, stand
+    in another order than ``entry`` lists them. ``stored_keys`` are the keys
+    of the layers it had."""
+    by_place = sorted(
+        zip(layers, keys, strict=True), key=lambda placed: placed[0].sort_order
+    )
+    listed_order = [layer.key for layer in entry.layers]
+    planned_order = [key for _, key in by_place if key in listed_order]
+    if planned_order == [key for key in listed_order if key in planned_order]:
+        return
+    adds = any(key not in stored_keys for key in listed_order)
+    lower = ", so a new layer can be lower than you put it" if adds else ""
+    for kept in messages:
+        if kept["code"] == STYLING_KEPT:
+            kept["message"] += f" The layers in the map also kept their places{lower}."
+
+
 def part_kept_message(part: str, edit: StylingEdit | None) -> str:
     """The A075 text for one part of the map's styling kept while the
     layers' styling applies, with the latest edit when one is given, as for
@@ -309,7 +335,8 @@ async def styling_decision(
                     STYLING_KEPT,
                     "info",
                     styling_kept_message(await as_seen(edits.layers)),
-                    fix='Send styling "replace" to replace it.',
+                    fix="Publish again and choose to replace the map's styling, or "
+                    "change the styling in GeoLens.",
                 )
             )
         return False, frozenset()
@@ -320,7 +347,8 @@ async def styling_decision(
                 PART_KEPT,
                 "info",
                 part_kept_message(part, await as_seen(edit)),
-                fix=f'Send styling "replace" to replace the map\'s {part}.',
+                fix="Publish again and choose to replace the map's styling, or "
+                f"change the {part} in GeoLens.",
                 part=part,
             )
         )
@@ -350,7 +378,7 @@ def planned_view(view, messages: list[dict]) -> dict[str, float]:
                 VIEW_CLAMPED,
                 "warning",
                 f"The map uses {' and '.join(changes)}.",
-                fix=f"Set {' and '.join(limits)} in the manifest's view.",
+                fix=f"Publish a view with {' and '.join(limits)}.",
             )
         )
     return camera

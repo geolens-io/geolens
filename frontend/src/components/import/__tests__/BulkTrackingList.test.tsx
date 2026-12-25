@@ -92,6 +92,24 @@ describe('BulkTrackingList', () => {
     expect(screen.queryByText(/Ready to query, style, and map/)).not.toBeInTheDocument();
   });
 
+  it('marks a finished file with skipped parts instead of calling it ready', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'city.zip',
+          source_parts_skipped: { empty_layers: ['drafts'], ignored_files: [], attributes_at_risk: false },
+        },
+      },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'city.zip' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+    expect(screen.getByText(/drafts/)).toBeVisible();
+  });
+
   it('shows a finished file\'s warnings while another file is still importing', () => {
     mockUseQueries.mockReturnValue([
       {

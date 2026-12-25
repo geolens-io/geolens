@@ -113,6 +113,7 @@ vi.mock('@vis.gl/react-maplibre', async () => {
 });
 
 import { toast } from 'sonner';
+import { tileRetryProtocol } from '@/lib/tile-retry-protocol';
 import { ViewerMap } from '../ViewerMap';
 
 const LAYER = {
@@ -137,9 +138,10 @@ const LAYER = {
 
 const RASTER_URL = `${window.location.origin}/raster-tiles/dataset-dem/tiles/9/151/191.png`;
 
-async function renderViewer() {
+async function renderViewer(embedToken?: string) {
   render(
     <ViewerMap
+      embedToken={embedToken}
       layers={[LAYER]}
       basemapStyle="openfreemap-positron"
       basemapConfig={null}
@@ -175,6 +177,29 @@ describe('ViewerMap raster/DEM tile auth errors (fix #890)', () => {
       expect.any(String),
       expect.objectContaining({ id: 'viewer-map-error' }),
     );
+  });
+
+  it('asks again, with the embed token, for a raster tile the server refused as busy', async () => {
+    await renderViewer('embed-tok');
+    const transform = mapState.fakeMap.setTransformRequest.mock.lastCall![0];
+    const tile = `${window.location.origin}/raster-tiles/706a0cf4-b2a0-4bb5-8681-6c75c5862452/tiles/3/2/1.png`;
+    const request = transform(tile);
+    expect(request).toEqual({ url: `geolens-tile://${tile}`, headers: { 'X-Embed-Token': 'embed-tok' } });
+
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '0' } }))
+      .mockResolvedValueOnce(new Response('tile'));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      await expect(tileRetryProtocol(request, new AbortController())).resolves.toHaveProperty('data');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (const [url, init] of fetcher.mock.calls) {
+        expect(url).toBe(tile);
+        expect(init.headers).toEqual({ 'X-Embed-Token': 'embed-tok' });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('still re-mints for a first-party vector 403 and stays quiet (fix #621 intact)', async () => {

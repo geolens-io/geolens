@@ -204,6 +204,22 @@ def _upstream_503(content_type: str, body: bytes):
     )
 
 
+@pytest.mark.parametrize("query", ["", "?stretch=percentile"])
+async def test_a_busy_renderer_sheds_the_scan_as_429_without_remembering_it(
+    proxy, monkeypatch, query
+):
+    monkeypatch.setattr(tiles, "_defaults_to_data_range", lambda _meta: True)
+    titiler = _Titiler(
+        _upstream_503("text/plain; charset=utf-8", b"Service Unavailable")
+    )
+    response = await proxy(titiler, query)
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "2"
+    assert ["/statistics" in url for url in titiler.urls] == [True]
+    assert not tiles._band_stats_failures, "a busy renderer must not pin the fallback"
+
+
 async def test_a_concurrency_limit_503_sheds_as_429_without_retrying(proxy):
     """Uvicorn's plain-text 503 means the renderer is saturated; retrying piles on."""
     titiler = _Titiler(

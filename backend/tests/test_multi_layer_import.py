@@ -9,10 +9,15 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.platform.jobs.models import IngestJob
+from app.platform.jobs.router import get_retry_capability
 from app.processing.ingest import ogr
+from app.processing.ingest.gdal_drivers import only_layer_with_features
+from app.platform.extensions.defaults_catalog_port import DefaultCatalogPort
+from app.processing.ingest.tasks import reupload_file
 from app.processing.ingest.tasks_vector import ingest_file
 from tests.test_geodatabase_attachments_omitted import (  # noqa: F401 -- fixture
     _geodatabase,
@@ -61,6 +66,39 @@ def _gpkg(tmp: Path, *, attributes: bool = False, single: bool = False) -> Path:
             capture_output=True,
         )
     return target
+
+
+def _gpkg_with_empty(tmp: Path, *order: str) -> Path:
+    """The layers in ``order``: ``places`` holds 3 points, any other none."""
+    target = tmp / f"empty-{uuid.uuid4().hex[:6]}.gpkg"
+    for position, name in enumerate(order):
+        source = _geojson(tmp / f"{name}.geojson", 3 if name == "places" else 0)
+        update = ["-update"] if position else []
+        subprocess.run(
+            ["ogr2ogr", "-f", "GPKG", *update, target, source, "-nln", name],
+            check=True,
+            capture_output=True,
+        )
+    return target
+
+
+async def _left_out(harness: _Harness, dataset_id: uuid.UUID) -> dict | None:  # noqa: F811
+    """What the dataset's newest job says it left out, read as a client does."""
+    job_id = await harness.session.scalar(
+        select(IngestJob.id)
+        .where(IngestJob.dataset_id == dataset_id)
+        .order_by(IngestJob.created_at.desc())
+        .limit(1)
+    )
+    shown = await harness.client.get(f"/jobs/{job_id}", headers=harness.headers)
+    batch = await harness.client.post(
+        "/jobs/status/", json={"job_ids": [str(job_id)]}, headers=harness.headers
+    )
+    # Released clients refuse a kind they don't know.
+    assert shown.json()["warnings"] == []
+    [entry] = batch.json()["jobs"]
+    assert entry["source_parts_skipped"] == shown.json()["source_parts_skipped"]
+    return entry["source_parts_skipped"]
 
 
 def _shapefile_zip(tmp: Path, *names: str) -> Path:
@@ -142,6 +180,10 @@ async def test_the_worker_refuses_layers_no_preview_listed(
 
     assert job.error_code == "layer_required"
     assert "2 layers" in job.error_message
+    assert "Layers: places, stops." in job.error_message
+    can_retry, reason = await get_retry_capability(job)
+    assert can_retry is False
+    assert "choose one" in reason
     assert job.dataset_id is None
 
 
@@ -158,7 +200,7 @@ async def test_the_worker_refuses_geodatabase_layers_beside_attachment_tables(
 async def test_a_replacement_without_a_layer_leaves_the_dataset_alone(
     harness: _Harness,  # noqa: F811
 ):
-    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
     version = dataset.current_version
     job_id = await harness.upload_job(dataset, _gpkg(harness.tmp_path))
 
@@ -364,3 +406,325 @@ async def test_a_manifest_source_without_a_layer(
         assert body["status"] == "failed"
         assert "2 layers" in body["error_message"]
         assert "In a publish manifest, set the source's layer." in body["error_message"]
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ([("a", 0), ("b", 3)], "b"),
+        ([("a", 3), ("b", 0), ("c", 0)], "a"),
+        ([("a", 3), ("b", 2)], None),
+        ([("a", 0), ("b", 0)], None),
+        ([("a", None), ("b", None)], None),
+        ([("a", 3), ("b", None)], None),
+        ([("a", 3), ("b", -1)], None),
+        ([("a", 0), ("a", 3)], None),
+        ([], None),
+    ],
+)
+def test_only_one_layer_with_features_needs_no_choice(counts, expected):
+    layers = [{"name": name, "feature_count": count} for name, count in counts]
+    assert only_layer_with_features(layers) == expected
+
+
+@pytest.mark.parametrize(
+    "order", [("empty", "places"), ("places", "empty")], ids=["first", "last"]
+)
+async def test_the_one_layer_with_features_is_previewed_and_imported(
+    harness: _Harness,  # noqa: F811
+    order: tuple[str, ...],
+):
+    path = _gpkg_with_empty(harness.tmp_path, *order)
+    replacement = path.with_name("again.gpkg")
+    shutil.copy(path, replacement)
+    job_id = await _pending_job(harness, path)
+    preview = await harness.client.post(
+        f"/ingest/preview/{job_id}", headers=harness.headers
+    )
+    assert (preview.json()["layer_name"], preview.json()["feature_count"]) == (
+        "places",
+        3,
+    )
+    assert {layer["name"] for layer in preview.json()["layers"]} == {*order}
+    with patch("app.processing.ingest.router.queue_ingest_job", new_callable=AsyncMock):
+        accepted = await harness.client.post(
+            f"/ingest/commit/{job_id}", json={"title": "One"}, headers=harness.headers
+        )
+    assert accepted.status_code == 202, accepted.text
+
+    left_out = {
+        "empty_layers": ["empty"],
+        "ignored_files": [],
+        "attributes_at_risk": False,
+    }
+    dataset = await harness.first_import(path)
+    assert dataset.feature_count == 3
+    assert await _left_out(harness, dataset.id) == left_out
+    await harness.replace(dataset, replacement)
+    assert (await harness.reload(dataset.id)).feature_count == 3
+    assert await _left_out(harness, dataset.id) == left_out
+
+
+async def test_a_requested_layer_gives_no_warning_about_the_empty_one(
+    harness: _Harness,  # noqa: F811
+):
+    path = _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    dataset = await harness.first_import(path, layer_name="places")
+    assert await _left_out(harness, dataset.id) is None
+
+
+async def test_unknown_counts_are_refused(
+    harness: _Harness,  # noqa: F811
+    failing,  # noqa: F811
+):
+    """The text report names the layers without their counts."""
+    failing("-json")
+
+    job = await harness.failed_import(
+        _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    )
+
+    assert job.error_code == "layer_required"
+
+
+def _workbook(tmp: Path, **sheets: int) -> Path:
+    """A workbook of sheets with ``sheets`` rows, and their name in each row."""
+    target = tmp / f"book-{uuid.uuid4().hex[:6]}.xlsx"
+    for position, (name, count) in enumerate(sheets.items()):
+        source = tmp / f"{name}.csv"
+        rows = "".join(f"{name},{row}\n" for row in range(count))
+        source.write_text(f"sheet,number\n{rows}")
+        update = ["-update"] if position else []
+        # Typed columns, or a sheet without rows would read its header as one.
+        subprocess.run(
+            ["ogr2ogr", "-f", "XLSX", *update, target, source]
+            + ["-oo", "AUTODETECT_TYPE=YES", "-nln", name],
+            check=True,
+            capture_output=True,
+        )
+    return target
+
+
+async def _sheet(harness: _Harness, dataset) -> tuple[str, int]:  # noqa: F811
+    rows = await harness.session.execute(
+        text(f'SELECT sheet, count(*) FROM data."{dataset.table_name}" GROUP BY sheet')
+    )
+    [row] = rows
+    return tuple(row)
+
+
+async def test_a_replacement_stays_on_the_layer_the_data_came_from(
+    harness: _Harness,  # noqa: F811
+):
+    """Also when that layer isn't the only one with rows, or the first."""
+    dataset = await harness.first_import(
+        _workbook(harness.tmp_path, Archive=0, Current=2)
+    )
+    replacement = _workbook(harness.tmp_path, Archive=4, Current=3)
+    job_id = await harness.upload_job(dataset, replacement)
+    preview = (await harness.preview(dataset, job_id)).json()
+    assert (preview["layer_name"], preview["previous_source_layer"]) == (
+        "Current",
+        "Current",
+    )
+    await harness.commit_and_run(dataset, job_id, {})
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 3)
+    # The replacement recorded its layer in turn.
+    await harness.replace(dataset, _workbook(harness.tmp_path, Archive=4, Current=5))
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 5)
+
+
+@pytest.mark.parametrize(
+    "sheets", [{"Current": 0}, {"Other": 0}], ids=["empty", "gone"]
+)
+async def test_a_replacement_never_switches_layers_unasked(
+    harness: _Harness,  # noqa: F811
+    sheets: dict[str, int],
+):
+    dataset = await harness.first_import(
+        _workbook(harness.tmp_path, Current=2, Archive=0)
+    )
+    replacement = _workbook(harness.tmp_path, **sheets, Archive=4)
+    job_id = await harness.upload_job(dataset, replacement)
+
+    with pytest.raises(ogr.LayerRequiredError):
+        await harness.commit_and_run(dataset, job_id, {})
+
+    run = await harness.run_for(job_id)
+    assert run.error_code == "replacement_layer_missing"
+    shown = await harness.client.get(f"/jobs/{job_id}", headers=harness.headers)
+    message = shown.json()["error_message"]
+    assert "came from layer Current" in message and "Archive" in message
+    assert shown.json()["can_retry"] is False
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 2)
+
+    # Naming the other layer is the way on.
+    again = replacement.with_name("again.xlsx")
+    shutil.copy(replacement, again)
+    await harness.replace(dataset, again, {"layer_name": "Archive"})
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Archive", 4)
+
+
+async def test_a_replacement_without_a_recorded_layer_asks_for_one(
+    harness: _Harness,  # noqa: F811
+):
+    """Even when only one layer has features. A GeoJSON's layer is just its file's name."""
+    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
+    job_id = await harness.upload_job(
+        dataset, _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    )
+
+    with pytest.raises(ogr.LayerRequiredError):
+        await harness.commit_and_run(dataset, job_id, {})
+
+    assert (await harness.run_for(job_id)).error_code == "layer_required"
+
+
+async def test_a_layer_that_was_the_only_one_is_used_beside_a_new_empty_one(
+    harness: _Harness,  # noqa: F811
+):
+    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+
+    await harness.replace(
+        dataset, _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    )
+
+    assert (await harness.reload(dataset.id)).feature_count == 3
+
+
+async def test_the_only_layer_of_a_replacement_can_have_any_name(
+    harness: _Harness,  # noqa: F811
+):
+    """Yearly files often name their layer after the file."""
+    dataset = await harness.first_import(_workbook(harness.tmp_path, parcels_2024=2))
+
+    await harness.replace(dataset, _workbook(harness.tmp_path, parcels_2025=3))
+
+    replaced = await harness.reload(dataset.id)
+    assert await _sheet(harness, replaced) == ("parcels_2025", 3)
+
+
+async def test_a_layer_named_in_another_case_is_recorded_as_the_file_spells_it(
+    harness: _Harness,  # noqa: F811
+):
+    dataset = await harness.first_import(_gpkg(harness.tmp_path), layer_name="places")
+    job_id = await harness.upload_job(dataset, _gpkg(harness.tmp_path))
+    await harness.commit_and_run(dataset, job_id, {"layer_name": "PLACES"})
+    assert (await harness.run_for(job_id)).status == "succeeded"
+
+    await harness.replace(dataset, _gpkg(harness.tmp_path))
+
+    assert (await harness.reload(dataset.id)).feature_count == 3
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
+async def test_a_file_of_qgis_projects_is_refused(
+    harness: _Harness,  # noqa: F811
+    named: bool,
+):
+    """A saved project can hold the passwords of its data sources."""
+    path = _gpkg(harness.tmp_path, single=True)
+    _add_table(path, "qgis_projects", "name,metadata,content")
+    if not named:
+        source = harness.tmp_path / "p.csv"
+        source.write_text("name,metadata,content\na,b,c\n")
+        path = harness.tmp_path / "projects.gpkg"
+        subprocess.run(
+            ["ogr2ogr", "-f", "GPKG", path, source, "-nln", "qgis_projects"],
+            check=True,
+            capture_output=True,
+        )
+    job_id = await _pending_job(harness, path)
+    body = {"layer_name": "qgis_projects"} if named else {}
+    refused = await harness.client.post(
+        f"/ingest/preview/{job_id}", params=body, headers=harness.headers
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "qgis_project_table"
+
+    job = await harness.failed_import(path, **body)
+    assert job.error_code == "qgis_project_table"
+
+
+async def test_the_qgis_project_table_beside_an_empty_layer_is_never_picked(
+    harness: _Harness,  # noqa: F811
+):
+    path = _gpkg_with_empty(harness.tmp_path, "empty")
+    _add_table(path, "qgis_projects", "name,metadata,content")
+
+    info = await ogr.run_ogrinfo(str(path))
+
+    assert (info["layer_name"], info["all_layers"]) == ("empty", None)
+    dataset = await harness.first_import(path)
+    assert dataset.feature_count == 0
+
+
+async def test_a_manifest_update_never_switches_layers_unasked(
+    harness: _Harness,  # noqa: F811
+):
+    path = harness.tmp_path / "source.xlsx"
+    shutil.copy(_workbook(harness.tmp_path, Current=2, Archive=0), path)
+    key = f"switch-{uuid.uuid4().hex[:8]}"
+    entry = {
+        "key": key,
+        "title": key,
+        "sources": [{"type": "vector", "uri": path.name}],
+        "publication": {"intent": "draft"},
+    }
+    manifest = {
+        "manifest_version": "2",
+        "client": {"id": "geolens-qgis", "version": "0.2.0"},
+        "catalog": {"title": "Layers"},
+        "datasets": [entry],
+    }
+
+    async def apply() -> dict:
+        applied = await harness.client.post(
+            "/ingest/manifest/apply", json=manifest, headers=harness.headers
+        )
+        assert applied.is_success, applied.text
+        [result] = applied.json()["results"]
+        return result
+
+    with patch(
+        "app.processing.ingest.manifest_service.queue_ingest_job", new=AsyncMock()
+    ):
+        created = await apply()
+    assert created["action"] == "create", created
+    job = await harness.session.get(IngestJob, uuid.UUID(created["job_id"]))
+    with patch(
+        "app.processing.ingest.service.resolve_file_path",
+        AsyncMock(side_effect=lambda path, job_id: path),
+    ):
+        await ingest_file.func(
+            job_id=str(job.id),
+            file_path=job.file_path,
+            user_id=str(harness.admin_id),
+            attempt_id=str(job.attempt_id),
+        )
+    await harness.session.refresh(job)
+    assert job.status == "complete", job.error_message
+    dataset = await harness.reload(job.dataset_id)
+
+    shutil.copy(_workbook(harness.tmp_path, Current=0, Archive=4), path)
+    # Another title, so that the entry differs from the one applied.
+    entry["title"] = f"{key} again"
+    with patch.object(
+        DefaultCatalogPort, "manifest_v2_reupload_task", return_value=harness.task
+    ):
+        updated = await apply()
+    assert updated["action"] == "update", updated
+    with (
+        patch(
+            "app.processing.ingest.service.resolve_file_path",
+            AsyncMock(side_effect=lambda path, job_id: path),
+        ),
+        pytest.raises(ogr.LayerRequiredError),
+    ):
+        await reupload_file(**harness.task.defer_async.await_args.kwargs)
+
+    shown = await harness.client.get(
+        f"/jobs/{updated['job_id']}", headers=harness.headers
+    )
+    assert shown.json()["error_code"] == "replacement_layer_missing"
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 2)

@@ -6,9 +6,11 @@ import subprocess
 import zipfile
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from app.platform.jobs.models import IngestJob
 from app.processing.ingest.ogr import _resolve_source_path, run_ogrinfo_preview
+from app.processing.ingest.shapefile_source import kmz_parts
 from app.processing.ingest.validation import UnsafeUploadError
 from tests.test_gdal_local_read_egress import listener  # noqa: F401 -- fixture
 from tests.test_reupload_geometry_columns import (  # noqa: F401 -- fixture
@@ -54,7 +56,8 @@ def _kmz(path, **members: str):
     return path
 
 
-_LOTS = _document(_folder("Lots", _placemark("Kim")))
+_LOTS_FOLDER = _folder("Lots", _placemark("Kim"))
+_LOTS = _document(_LOTS_FOLDER)
 
 
 @pytest.mark.parametrize(
@@ -124,10 +127,102 @@ async def test_a_remote_network_link_is_never_requested(tmp_path, listener):  # 
     assert listener.hits == []
 
 
-@pytest.mark.parametrize("name", ["../doc.kml", "a/../../doc.kml", "..\\doc.kml"])
-def test_a_member_name_that_climbs_is_not_put_in_the_path(tmp_path, name):
+@pytest.mark.parametrize(
+    "name", ["../doc.kml", "a/../../doc.kml", "..\\doc.kml", "/doc.kml"]
+)
+def test_a_member_name_outside_the_archive_is_not_put_in_the_path(tmp_path, name):
     path = str(_kmz(tmp_path / "in.kmz", **{name: _LOTS}))
     assert _resolve_source_path(path) == path
+    assert kmz_parts(path).attributes_at_risk is True
+
+
+async def test_a_member_stored_with_a_leading_slash_is_read(tmp_path):
+    path = _kmz(tmp_path / "in.kmz", **{"/doc.kml": _LOTS, "extra.kml": _LOTS})
+    assert (await run_ogrinfo_preview(str(path)))["feature_count"] == 1
+
+
+_FLAT = _document(_placemark("Kim"))
+
+
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        ({"doc.kml": _document(_link("a.kml")), "a.kml": _FLAT}, (None, (), False)),
+        (
+            {"doc.kml": _document(_link("a.kml#x")), "a.kml": _FLAT, "b.kml": _FLAT},
+            (None, ("b.kml",), False),
+        ),
+        (
+            {
+                "doc.kml": _document(_placemark("Root"), _link("a.kml")),
+                "a.kml": _FLAT,
+            },
+            (None, (), True),
+        ),
+        ({"doc.kml": _document(_link("a.kml")), "a.kml": _LOTS}, (None, (), True)),
+        (
+            {"a.kml": _FLAT, "doc.kml": _document(_link("a.kml"))},
+            (None, ("doc.kml",), False),
+        ),
+        (
+            {"doc.kml": _document(_LOTS_FOLDER, _link("https://x/a.kml")), "a.kml": ""},
+            ("doc.kml", ("a.kml",), False),
+        ),
+        (
+            {"doc.kml": _document(_folder("G", _link("a.kml"))), "a.kml": _FLAT},
+            ("doc.kml", ("a.kml",), False),
+        ),
+        (
+            {"doc.kml": "<!DOCTYPE k [<!ENTITY a 'b'>]><kml>NetworkLink", "a.kml": ""},
+            ("doc.kml", ("a.kml",), False),
+        ),
+        ({"doc.kml": _LOTS, "b.kml": _LOTS}, ("doc.kml", ("b.kml",), False)),
+    ],
+    ids=[
+        "linked",
+        "fragment",
+        "placemark-beside-link",
+        "linked-folders",
+        "links-back",
+        "remote-link",
+        "link-in-folder",
+        "entity",
+        "unlinked",
+    ],
+)
+def test_only_links_that_gdal_follows_leave_the_kmz_to_gdal(
+    tmp_path, members, expected
+):
+    assert kmz_parts(str(_kmz(tmp_path / "in.kmz", **members))) == expected
+
+
+async def test_an_import_names_the_files_it_did_not_read(
+    harness: _Harness,  # noqa: F811
+):
+    path = _kmz(
+        harness.tmp_path / "in.kmz",
+        **{
+            "doc.kml": _document(_LOTS_FOLDER, _link("https://x/a.kml")),
+            "more.kml": _LOTS,
+        },
+    )
+    dataset = await harness.first_import(path, layer_name="Lots")
+    job = await harness.session.scalar(
+        select(IngestJob).where(IngestJob.dataset_id == dataset.id)
+    )
+    assert job.user_metadata["source_parts_skipped"] == {
+        "empty_layers": [],
+        "ignored_files": ["more.kml"],
+        "attributes_at_risk": False,
+    }
+
+
+async def test_an_empty_outer_folder_needs_no_choice(harness: _Harness):  # noqa: F811
+    document = _document(_folder("Outer", _LOTS_FOLDER))
+    dataset = await harness.first_import(
+        _kmz(harness.tmp_path / "in.kmz", **{"doc.kml": document})
+    )
+    assert dataset.feature_count == 1
 
 
 async def test_a_kmz_is_still_checked_like_a_zip(tmp_path):
@@ -159,3 +254,36 @@ async def test_import_and_replacement_keep_the_attributes(
         {"layer_name": "Lots"},
     )
     assert await owners() == ["Kim", "Lee"]
+
+
+@pytest.mark.parametrize("encoding", ["GBK", "x-unknown"])
+async def test_a_document_in_an_encoding_gdal_cannot_read_says_so(
+    harness: _Harness,  # noqa: F811
+    encoding: str,
+):
+    document = _document(_link("a.kml"), _LOTS).split("?>", 1)[-1]
+    path = _kmz(
+        harness.tmp_path / "in.kmz",
+        **{
+            "doc.kml": f'<?xml version="1.0" encoding="{encoding}"?>{document}',
+            "a.kml": _LOTS,
+        },
+    )
+    with pytest.raises(UnsafeUploadError) as refused:
+        await run_ogrinfo_preview(str(path))
+    assert refused.value.code == "text_not_utf8"
+
+    job = await harness.failed_import(path)
+    assert job.error_code == "text_not_utf8"
+
+
+def test_links_are_followed_in_a_utf_16_document(tmp_path):
+    path = tmp_path / "in.kmz"
+    document = _document(_link("a.kml")).split("?>", 1)[-1]
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "doc.kml",
+            f'<?xml version="1.0" encoding="UTF-16"?>{document}'.encode("utf-16"),
+        )
+        archive.writestr("a.kml", _LOTS)
+    assert kmz_parts(str(path)).root is None

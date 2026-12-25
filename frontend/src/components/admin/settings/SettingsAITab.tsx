@@ -40,6 +40,9 @@ import { probeAIStatus } from '@/api/admin';
 import { ApiError } from '@/api/client';
 import { describeFieldErrors } from '@/lib/error-map';
 import type { AIProbeCheck, AIProbeReport } from '@/types/api';
+import { formatNumber } from '@/lib/format';
+
+const PERCENT = { style: 'percent', maximumFractionDigits: 2 } as const;
 
 interface TabProps {
   settings: SettingItem[];
@@ -661,7 +664,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
               <div className="flex items-center justify-between text-sm">
                 <span className="font-medium">{t('ai.embeddingCoverage')}</span>
                 <span className="text-muted-foreground tabular-nums">
-                  {embeddingStats.embedded_records}/{embeddingStats.total_records} ({embeddingStats.coverage_percent}%)
+                  {embeddingStats.embedded_records}/{embeddingStats.total_records} ({formatNumber(embeddingStats.coverage_percent / 100, PERCENT)})
                 </span>
               </div>
               <div className="h-2 rounded-full bg-muted overflow-hidden">

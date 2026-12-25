@@ -1704,6 +1704,33 @@ class TestAnalysisMaterializeCli:
         assert payload["job_id"] == "job-1"
         assert payload["dataset_id"] == "ds-new"
         assert payload["stopped_because"] is None
+        assert payload["error_message"] is None
+
+    def test_json_mode_carries_the_reason_a_job_failed(
+        self, runner, tmp_xdg_home, mock_keyring, monkeypatch
+    ) -> None:
+        from geolens_cli import publish as _publish
+        from geolens_cli.main import app
+
+        _seed_login("https://x.example.com/api", mock_keyring)
+        monkeypatch.setattr(
+            "geolens_cli.analysis.run_materialize", lambda c, d, r: _FakeJob()
+        )
+        monkeypatch.setattr(
+            "geolens_cli.publish.resolve_dataset_id",
+            lambda c, j, **kw: _publish.PollOutcome(
+                status="failed", stopped_because="terminal", error_message="No rows."
+            ),
+        )
+
+        result = runner.invoke(
+            app,
+            ["--json", "analysis", "materialize", "ds-1"]
+            + ["--operation", "centroid", "--title", "Centroids"],
+        )
+
+        assert result.exit_code == 1, result.output
+        assert "No rows." in json.loads(result.output)["error_message"]
 
 
 @pytest.mark.parametrize("wait_flag", ["--wait", "--no-wait"])

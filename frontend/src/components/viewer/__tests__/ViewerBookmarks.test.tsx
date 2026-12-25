@@ -15,6 +15,11 @@ describe('ViewerBookmarksMenu', () => {
     expect(screen.queryByRole('button', { name: 'Bookmarks' })).not.toBeInTheDocument();
   });
 
+  it('starts out dark in the dark theme, which inverts map control buttons', () => {
+    render(<ViewerBookmarksMenu bookmarks={[{ name: 'Hills', extent: [5, 6, 7, 8] }]} getMap={() => map} />);
+    expect(screen.getByRole('button', { name: 'Bookmarks' })).toHaveClass('dark:text-background');
+  });
+
   it('lists the names and moves the map to the one picked', async () => {
     const user = userEvent.setup();
     render(

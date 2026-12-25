@@ -686,7 +686,7 @@ async def test_a_dry_run_names_added_groups_as_what_widens_a_restricted_dataset(
     assert (preview.action, _codes(preview)) == ("update", ["A057"])
     [warning] = preview.messages
     assert "because this publish adds groups to it" in warning.message
-    assert warning.fix == "Continue, or keep its current groups."
+    assert warning.fix == "Publish anyway, or choose the groups it has now."
     assert await _dataset_grants(test_db_session, dataset_id) == {kept.id}
 
 

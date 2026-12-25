@@ -10,7 +10,7 @@
     "database": "Base de datos"
   },
   "vrt": {
-    "pageTitle": "Crear Ráster Virtual",
+    "pageTitle": "Crear ráster virtual",
     "dialogDescription": "Combine múltiples conjuntos de datos ráster en una sola capa virtual.",
     "modeMosaic": "Mosaico Espacial",
     "modeBandStack": "Apilado de Bandas",
@@ -33,7 +33,7 @@
     "titlePlaceholder": "Ingrese título del conjunto VRT",
     "summaryLabel": "Resumen",
     "summaryPlaceholder": "Descripción opcional",
-    "submit": "Crear Ráster Virtual",
+    "submit": "Crear ráster virtual",
     "submitting": "Creando...",
     "submitFailed": "Error al crear VRT",
     "crsMismatch": "Discrepancia de CRS: {{src}} vs {{first}}",
@@ -122,6 +122,12 @@
       "features_one": "{{count}} entidad perdió sus valores Z o M",
       "features_many": "{{count}} de entidades perdieron sus valores Z o M",
       "features_other": "{{count}} entidades perdieron sus valores Z o M"
+    },
+    "sourcePartsSkipped": {
+      "title": "Se omitieron partes del archivo",
+      "emptyLayers": "Capas sin entidades: {{names}}",
+      "ignoredFiles": "Archivos KML que no se leyeron: {{names}}",
+      "attributesAtRisk": "El KMZ solo se puede leer como un conjunto, por lo que pueden faltar atributos de las marcas de posición en carpetas y marcas de posición del documento principal. Compare el conjunto de datos con el archivo. Si falta algo, descomprima el KMZ e importe cada archivo KML por separado."
     },
     "archiveFailed": {
       "title": "Error al archivar el archivo original",
@@ -293,7 +299,7 @@
     "probe": "Comprobar →",
     "supported": "Compatible:",
     "unknownDataset": "Conjunto de datos desconocido",
-    "alreadyRegistered": "Ya registrado: \"{{title}}\"",
+    "alreadyRegistered": "Ya registrado: «{{title}}»",
     "viewExisting": "Ver existente",
     "authMethodLabel": "Autenticación",
     "authMethodNone": "Sin autenticación",
@@ -766,7 +772,7 @@
     "reviewing": "Importando {{table}} desde {{connection}}",
     "importFailed": "No se pudo iniciar la importación.",
     "crsHint": "Esta tabla no tiene SRID. Introduzca el código EPSG que usan sus coordenadas.",
-    "alreadyImported": "Ya importado: \"{{title}}\"",
+    "alreadyImported": "Ya importado: «{{title}}»",
     "notImportable": "Este nombre tiene caracteres que GeoLens no puede importar."
   },
   "capabilitiesFailed": "No se pudo comprobar qué conexiones de base de datos hay disponibles, por lo que puede faltar el origen Base de datos.",

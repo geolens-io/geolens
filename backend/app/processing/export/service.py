@@ -62,6 +62,48 @@ def _normalize_dbf_date(path: str) -> None:
         handle.write(_DBF_FIXED_LAST_UPDATE)
 
 
+# dBASE header layout: its length at byte 8, then from byte 32 one 32-byte
+# descriptor per field, each starting with a zero-padded name.
+_DBF_HEADER_LENGTH = slice(8, 10)
+_DBF_DESCRIPTOR_BYTES = 32
+_DBF_NAME_BYTES = 10
+
+
+def _repair_dbf_field_names(path: str) -> None:
+    """Make every field name whole UTF-8 characters, and unique.
+
+    GDAL shortens a name to 10 bytes even in the middle of a character, and
+    tells two names apart by the broken bytes that dropping them removes.
+    """
+    size = _DBF_DESCRIPTOR_BYTES
+    with open(path, "r+b") as handle:
+        header = bytearray(handle.read(size))
+        header += handle.read(
+            int.from_bytes(header[_DBF_HEADER_LENGTH], "little") - size
+        )
+        fields = range(size, len(header) - size + 1, size)
+        raw = [bytes(header[at : at + 11]).split(b"\0")[0] for at in fields]
+        names = [name.decode(errors="ignore") for name in raw]
+        taken = {
+            name.casefold()
+            for name, stored in zip(names, raw, strict=True)
+            if name.encode() == stored
+        }
+        for at, name, stored in zip(fields, names, raw, strict=True):
+            if name.encode() == stored:
+                continue
+            unique, count = name, 0
+            while not unique or unique.casefold() in taken:
+                count += 1
+                suffix = f"_{count}"
+                stem = name.encode()[: _DBF_NAME_BYTES - len(suffix)]
+                unique = stem.decode(errors="ignore") + suffix
+            taken.add(unique.casefold())
+            header[at : at + 11] = unique.encode().ljust(11, b"\0")
+        handle.seek(0)
+        handle.write(header)
+
+
 def _zip_export_files(temp_dir: str, zip_path: str) -> None:
     """DEFLATE every ``export.*`` sidecar in *temp_dir* into *zip_path*.
 
@@ -73,6 +115,7 @@ def _zip_export_files(temp_dir: str, zip_path: str) -> None:
     for fname in members:
         if fname.endswith(".dbf"):
             _normalize_dbf_date(os.path.join(temp_dir, fname))
+            _repair_dbf_field_names(os.path.join(temp_dir, fname))
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for fname in members:

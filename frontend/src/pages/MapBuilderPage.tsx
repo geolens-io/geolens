@@ -1876,6 +1876,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     deletingCount: layers.deletingCount,
     freshLayerId: layers.freshLayerId,
     basemapPosition: basemapState.config.basemap_position ?? 'bottom',
+    dashboardWidgets: layers.dashboard.widgets,
   };
 
   // The narrow-screen editor sheet would cover what the table or a zoom fits the map to.

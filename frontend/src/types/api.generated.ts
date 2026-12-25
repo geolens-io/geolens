@@ -2648,7 +2648,12 @@ export interface paths {
          *     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
          *     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
          *     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-         *     ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).
+         *     ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+         *     renders zooms 0..N where N is extent-budgeted (ceiling 14).
+         *
+         *     Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+         *     column name at 10; an accented letter takes two and a Chinese character
+         *     three. Names that become the same get a number.
          */
         get: operations["export_dataset_endpoint_datasets__dataset_id__export_get"];
         put?: never;
@@ -3393,10 +3398,12 @@ export interface paths {
          * @description Preview the schema diff between old dataset and new upload.
          *
          *     When the uploaded file contains multiple layers, the response includes
-         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
-         *     (pre-selection hint from the most-recent completed IngestJob for this
-         *     dataset).  Pass ``layer_name`` in the request body to target a specific
-         *     layer; omit it to get the default first-layer metadata.
+         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+         *     the layer this dataset's data came from. Pass ``layer_name`` in the request
+         *     body to target a specific layer. Without it the preview describes that
+         *     previous layer if the file has it with features, else the only layer with
+         *     features, else the first. A commit without ``layer_name`` replaces the data
+         *     only from the previous layer, and its job fails otherwise.
          */
         post: operations["reupload_preview_datasets__dataset_id__reupload__job_id__preview_post"];
         delete?: never;
@@ -3775,8 +3782,9 @@ export interface paths {
          *     size and a point cloud's size are checked against the storage quota again
          *     here. The dataset-count cap is checked here, not at upload: an account at
          *     its cap gets a 422 and the job stays pending. So does a commit without
-         *     layer_name when the preview listed several layers (code layer_required);
-         *     commit-fan-out imports each layer as its own dataset.
+         *     layer_name when the preview listed several layers (code layer_required),
+         *     unless exactly one of them has features; commit-fan-out imports each layer
+         *     as its own dataset.
          */
         post: operations["commit_import_ingest_commit__job_id__post"];
         delete?: never;
@@ -6739,14 +6747,16 @@ export interface paths {
          *     ignores the parameter, because its terrain encoding cannot be recoloured.
          *
          *     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-         *     keeps the range the dataset already implies: the recorded per-band minimum
-         *     and maximum for a raster imported from a remote source that published
-         *     statistics, the data range read from band statistics for floating-point and
-         *     single-band signed integer data, a range derived from the data type for
-         *     other integer data, and no rescale parameter for 8-bit data, which needs
-         *     none. ``percentile`` and
-         *     ``stddev`` instead derive a range from band statistics read at request
-         *     time, for up to three bands. A digital elevation model ignores the
+         *     uses each band's minimum and maximum: the recorded ones for a raster
+         *     imported from a remote source that published statistics, otherwise those
+         *     read from band statistics. When a few extreme values would leave an
+         *     uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+         *     and 98th percentiles instead, except for a single signed band. An unsigned
+         *     8-bit raster is drawn unscaled when it has three or more bands or reaches
+         *     128, and so is a raster with a colour table. A raster whose range is not
+         *     known takes the range of its data type. ``percentile`` and ``stddev``
+         *     derive a range from band statistics read at request time, for up to three
+         *     bands. A digital elevation model ignores the
          *     parameter, and so does a request whose band statistics cannot be read,
          *     which falls back to ``minmax`` rather than failing.
          *
@@ -9591,7 +9601,7 @@ export interface components {
             nodata_override?: number | string | null;
             /**
              * Layer Name
-             * @description Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
+             * @description Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
              */
             layer_name?: string | null;
             /**
@@ -12820,6 +12830,27 @@ export interface components {
              */
             days: number;
         };
+        /**
+         * JobSourcePartsSkipped
+         * @description What an import left out of its file without being asked to.
+         */
+        JobSourcePartsSkipped: {
+            /**
+             * Empty Layers
+             * @description Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.
+             */
+            empty_layers: string[];
+            /**
+             * Ignored Files
+             * @description KML files in a KMZ that were not read. At most 20 names, then an ellipsis.
+             */
+            ignored_files: string[];
+            /**
+             * Attributes At Risk
+             * @description True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.
+             */
+            attributes_at_risk: boolean;
+        };
         /** JobStatusBatchEntry */
         JobStatusBatchEntry: {
             /**
@@ -12856,6 +12887,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12940,6 +12973,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** KeywordCreate */
         KeywordCreate: {
@@ -13415,7 +13450,10 @@ export interface components {
             publication?: components["schemas"]["ManifestPublication"] | null;
             /** Description */
             description?: string | null;
-            /** Sources */
+            /**
+             * Sources
+             * @description The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
+             */
             sources: components["schemas"]["ManifestSource"][];
             metadata?: components["schemas"]["ManifestMetadata"] | null;
             /**
@@ -13508,7 +13546,10 @@ export interface components {
              * @description Stable map identity key, unique across the server. A key on a map the caller can't edit answers A050.
              */
             key: string;
-            /** Name */
+            /**
+             * Name
+             * @description The map's name. Publishing another name renames the map the key already names, with warning A078.
+             */
             name: string;
             /** Description */
             description?: string | null;
@@ -13588,7 +13629,7 @@ export interface components {
             max_zoom?: number | null;
             /**
              * Style Config
-             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
              */
             style_config?: {
                 [key: string]: unknown;
@@ -16760,7 +16801,10 @@ export interface components {
              * @description Deprecated: use the auth object with method bearer.
              */
             token?: string | null;
-            /** Layer Name */
+            /**
+             * Layer Name
+             * @description The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.
+             */
             layer_name?: string | null;
             /** @description Structured credential for a protected service. Mutually exclusive with the token field. */
             auth?: components["schemas"]["ServiceAuthRequest"] | null;
@@ -16825,7 +16869,10 @@ export interface components {
             all_layers?: {
                 [key: string]: unknown;
             }[] | null;
-            /** Previous Source Layer */
+            /**
+             * Previous Source Layer
+             * @description The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.
+             */
             previous_source_layer?: string | null;
             /**
              * Review Reasons

@@ -760,7 +760,7 @@ async def test_nonspatial_arcgis_service_load_keeps_attribute_columns(
     test_db_session, tmp_path
 ):
     """A non-spatial ArcGIS table keeps its attribute columns, not only gid."""
-    from app.processing.ingest.metadata import get_column_info
+    from app.processing.ingest.metadata import get_column_info, rename_reserved_columns
     from app.processing.ingest.ogr import build_pg_conn_str, run_ogr2ogr_service
 
     fixture = tmp_path / "nonspatial.json"
@@ -778,6 +778,7 @@ async def test_nonspatial_arcgis_service_load_keeps_attribute_columns(
             schema="data",
         )
 
+        await rename_reserved_columns(test_db_session, table_name)
         columns = await get_column_info(test_db_session, table_name, schema="data")
         names = {c["name"] for c in columns}
         assert names == {"objectid", "name", "score"}

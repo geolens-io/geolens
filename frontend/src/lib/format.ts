@@ -79,7 +79,8 @@ export function formatNumber(n: number | null | undefined, options?: Intl.Number
 /** A `[west, south, east, north]` box as `(w, s) to (e, n)`, or `fallback` without one. */
 export function formatBbox(bbox: number[] | null | undefined, fallback: string): string {
   if (!bbox || bbox.length < 4) return fallback;
-  return `(${bbox[0].toFixed(4)}, ${bbox[1].toFixed(4)}) to (${bbox[2].toFixed(4)}, ${bbox[3].toFixed(4)})`;
+  const [west, south, east, north] = bbox.map((v) => v.toFixed(4));
+  return i18n.t('common:bboxRange', { west, south, east, north });
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

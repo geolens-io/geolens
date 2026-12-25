@@ -48,6 +48,7 @@ interface MapTitleBarProps {
   hasUnsavedChanges: boolean;
   isSaving: boolean;
   saveStatus?: 'saved' | 'unsaved' | 'saving' | 'failed';
+  /** False for a failed save that only a reload gets past; the button then reloads. */
   isSaveRetryable?: boolean;
   onSave: () => void;
   onShare?: () => void;
@@ -69,6 +70,7 @@ export function MapTitleBar({
   overflow,
 }: MapTitleBarProps) {
   const { t } = useTranslation('builder');
+  const mustReload = saveStatus === 'failed' && !isSaveRetryable;
   const saveStatusLabel = saveStatus === 'saving'
     ? t('titleBar.saveStatus.saving', { defaultValue: 'Saving...' })
     : saveStatus === 'failed'
@@ -76,28 +78,34 @@ export function MapTitleBar({
       : saveStatus === 'unsaved'
         ? t('titleBar.saveStatus.unsaved', { defaultValue: 'Unsaved changes' })
         : t('titleBar.saveStatus.saved', { defaultValue: 'Saved' });
-  const saveButtonLabel = saveStatus === 'failed'
-    ? t('titleBar.retrySave', { defaultValue: 'Retry save' })
-    : saveStatus === 'unsaved'
-      ? t('actions.save', { defaultValue: 'Save' })
-      : saveStatus === 'saving'
-        ? t('titleBar.saveStatus.saving', { defaultValue: 'Saving...' })
-        : t('titleBar.saved', { defaultValue: 'Saved' });
-  const saveTooltip = saveStatus === 'failed'
-    ? t('tooltips.retrySave', { defaultValue: 'Save failed. Retry saving changes.' })
-    : saveStatus === 'unsaved'
-      ? t('tooltips.save', { shortcut: SAVE_SHORTCUT, defaultValue: `Save (${SAVE_SHORTCUT})` })
-      : saveStatus === 'saving'
-        ? t('titleBar.saveStatus.saving', { defaultValue: 'Saving...' })
-        : t('tooltips.allSaved', { defaultValue: 'All changes saved' });
+  const saveButtonLabel: string = mustReload
+    ? t('common:reload')
+    : saveStatus === 'failed'
+      ? t('titleBar.retrySave', { defaultValue: 'Retry save' })
+      : saveStatus === 'unsaved'
+        ? t('actions.save', { defaultValue: 'Save' })
+        : saveStatus === 'saving'
+          ? t('titleBar.saveStatus.saving', { defaultValue: 'Saving...' })
+          : t('titleBar.saved', { defaultValue: 'Saved' });
+  const saveTooltip = mustReload
+    ? t('toasts.saveConflictReload')
+    : saveStatus === 'failed'
+      ? t('tooltips.retrySave', { defaultValue: 'Save failed. Retry saving changes.' })
+      : saveStatus === 'unsaved'
+        ? t('tooltips.save', { shortcut: SAVE_SHORTCUT, defaultValue: `Save (${SAVE_SHORTCUT})` })
+        : saveStatus === 'saving'
+          ? t('titleBar.saveStatus.saving', { defaultValue: 'Saving...' })
+          : t('tooltips.allSaved', { defaultValue: 'All changes saved' });
   // aria-label OVERRIDES element contents in the accessible-name
   // computation, so an sr-only status span inside the button was never
   // conveyed. Fold the status into the label itself; the role="status" region
   // below announces status CHANGES without the button needing focus.
   const saveButtonAriaLabel = t('titleBar.saveButtonAriaLabel', {
-    action: saveStatus === 'failed'
-      ? t('titleBar.retrySave', { defaultValue: 'Retry save' })
-      : t('tooltips.save', { shortcut: SAVE_SHORTCUT, defaultValue: `Save (${SAVE_SHORTCUT})` }),
+    action: mustReload
+      ? t('common:reload')
+      : saveStatus === 'failed'
+        ? t('titleBar.retrySave', { defaultValue: 'Retry save' })
+        : t('tooltips.save', { shortcut: SAVE_SHORTCUT, defaultValue: `Save (${SAVE_SHORTCUT})` }),
     status: saveStatusLabel,
     defaultValue: '{{action}}, {{status}}',
   });
@@ -175,7 +183,7 @@ export function MapTitleBar({
                 variant={saveStatus === 'failed' ? 'destructive' : hasUnsavedChanges ? 'default' : 'outline'}
                 size="sm"
                 className="h-7 text-xs gap-1 relative"
-                onClick={onSave}
+                onClick={mustReload ? () => window.location.reload() : onSave}
                 disabled={isSaving}
                 aria-label={saveButtonAriaLabel}
               >
@@ -199,7 +207,7 @@ export function MapTitleBar({
                 </span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <TooltipContent side="bottom" className="max-w-72">
               {saveTooltip}
             </TooltipContent>
           </Tooltip>

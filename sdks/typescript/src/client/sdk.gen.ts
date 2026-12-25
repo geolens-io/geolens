@@ -2790,7 +2790,12 @@ export const downloadCogDatasetsDatasetIdDownloadCogGet = <ThrowOnError extends 
  * FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
  * spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
  * always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
- * ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).
+ * ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+ * renders zooms 0..N where N is extent-budgeted (ceiling 14).
+ *
+ * Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+ * column name at 10; an accented letter takes two and a Chinese character
+ * three. Names that become the same get a number.
  */
 export const exportDatasetEndpointDatasetsDatasetIdExportGet = <ThrowOnError extends boolean = false>(options: Options<ExportDatasetEndpointDatasetsDatasetIdExportGetData, ThrowOnError>): RequestResult<ExportDatasetEndpointDatasetsDatasetIdExportGetResponses, ExportDatasetEndpointDatasetsDatasetIdExportGetErrors, ThrowOnError> => (options.client ?? client).get<ExportDatasetEndpointDatasetsDatasetIdExportGetResponses, ExportDatasetEndpointDatasetsDatasetIdExportGetErrors, ThrowOnError>({
     security: [
@@ -3644,10 +3649,12 @@ export const reuploadCommitDatasetsDatasetIdReuploadJobIdCommitPost = <ThrowOnEr
  * Preview the schema diff between old dataset and new upload.
  *
  * When the uploaded file contains multiple layers, the response includes
- * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
- * (pre-selection hint from the most-recent completed IngestJob for this
- * dataset).  Pass ``layer_name`` in the request body to target a specific
- * layer; omit it to get the default first-layer metadata.
+ * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+ * the layer this dataset's data came from. Pass ``layer_name`` in the request
+ * body to target a specific layer. Without it the preview describes that
+ * previous layer if the file has it with features, else the only layer with
+ * features, else the first. A commit without ``layer_name`` replaces the data
+ * only from the previous layer, and its job fails otherwise.
  */
 export const reuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPost = <ThrowOnError extends boolean = false>(options: Options<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostData, ThrowOnError>): RequestResult<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError> => (options.client ?? client).post<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError>({
     security: [
@@ -4015,8 +4022,9 @@ export const commitFanOutIngestCommitFanOutJobIdPost = <ThrowOnError extends boo
  * size and a point cloud's size are checked against the storage quota again
  * here. The dataset-count cap is checked here, not at upload: an account at
  * its cap gets a 422 and the job stays pending. So does a commit without
- * layer_name when the preview listed several layers (code layer_required);
- * commit-fan-out imports each layer as its own dataset.
+ * layer_name when the preview listed several layers (code layer_required),
+ * unless exactly one of them has features; commit-fan-out imports each layer
+ * as its own dataset.
  */
 export const commitImportIngestCommitJobIdPost = <ThrowOnError extends boolean = false>(options: Options<CommitImportIngestCommitJobIdPostData, ThrowOnError>): RequestResult<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError> => (options.client ?? client).post<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError>({
     security: [
@@ -7318,14 +7326,16 @@ export const clusterTileEndpointTilesClustersTablePathZXYPbfGet = <ThrowOnError 
  * ignores the parameter, because its terrain encoding cannot be recoloured.
  *
  * ``stretch`` chooses how pixel values map to the output range. ``minmax``
- * keeps the range the dataset already implies: the recorded per-band minimum
- * and maximum for a raster imported from a remote source that published
- * statistics, the data range read from band statistics for floating-point and
- * single-band signed integer data, a range derived from the data type for
- * other integer data, and no rescale parameter for 8-bit data, which needs
- * none. ``percentile`` and
- * ``stddev`` instead derive a range from band statistics read at request
- * time, for up to three bands. A digital elevation model ignores the
+ * uses each band's minimum and maximum: the recorded ones for a raster
+ * imported from a remote source that published statistics, otherwise those
+ * read from band statistics. When a few extreme values would leave an
+ * uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+ * and 98th percentiles instead, except for a single signed band. An unsigned
+ * 8-bit raster is drawn unscaled when it has three or more bands or reaches
+ * 128, and so is a raster with a colour table. A raster whose range is not
+ * known takes the range of its data type. ``percentile`` and ``stddev``
+ * derive a range from band statistics read at request time, for up to three
+ * bands. A digital elevation model ignores the
  * parameter, and so does a request whose band statistics cannot be read,
  * which falls back to ``minmax`` rather than failing.
  *

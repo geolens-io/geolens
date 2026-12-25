@@ -37,6 +37,8 @@ interface FolderGroupRowProps {
   onAddLayer: (id: string) => void;
   onUngroup: (id: string) => void;
   onDeleteGroup: (id: string) => void;
+  /** Dashboard widgets that read the group's layers and go with them. */
+  widgetCount?: number;
   // Multi-selection props
   isMultiSelected?: boolean;
   isMultiSelectionActive?: boolean;
@@ -60,6 +62,7 @@ export const FolderGroupRow = memo(function FolderGroupRow({
   onAddLayer,
   onUngroup,
   onDeleteGroup,
+  widgetCount = 0,
   isMultiSelected = false,
   isMultiSelectionActive = false,
   onCmdClick,
@@ -352,6 +355,7 @@ export const FolderGroupRow = memo(function FolderGroupRow({
         <InlineDeleteConfirm
           confirmId={`confirm-delete-${groupId}`}
           message={t('folderGroup.deleteConfirmMessage', { defaultValue: 'Delete this group and all its layers?' })}
+          widgetCount={widgetCount}
           confirmLabel={t('folderGroup.deleteConfirmAction', { defaultValue: 'Delete all' })}
           cancelLabel={t('folderGroup.deleteConfirmCancel', { defaultValue: 'Keep group' })}
           onConfirm={() => {

@@ -1,4 +1,4 @@
-"""A version 2 republish that changes only a dataset's sharing publishes it without importing the data again, unless the data changed since the last publish.
+"""A version 2 republish that changes only a dataset's sharing, or a raster's details under a publish key, imports no data, unless the data changed since the last publish.
 
 Requirements: the docker database must be running with migrations applied.
 """
@@ -24,6 +24,7 @@ from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetGroupGrant,
     Record,
+    RecordKeyword,
 )
 from app.platform.jobs.models import IngestJob
 from app.platform.refresh.models import DatasetRefreshRun
@@ -33,7 +34,11 @@ from app.processing.ingest.manifest_dataset_fields import (
     ManifestEntryFields,
 )
 from app.processing.ingest.manifest_publication import changes_only_sharing
-from app.processing.ingest.manifest_sharing_update import SHARING_CHANGED
+from app.processing.ingest.manifest_sharing_update import (
+    DETAILS_CHANGED,
+    DETAILS_WOULD_CHANGE,
+    SHARING_CHANGED,
+)
 from app.processing.ingest.publication import (
     PublicVisibilityRefused,
     WriteAccessRevoked,
@@ -43,6 +48,7 @@ from app.processing.ingest.manifest_sources import (
     manifest_dataset_fingerprint,
     manifest_job_metadata,
 )
+from app.processing.raster.models import RasterAsset
 from tests.factories import create_dataset, stored_api_key
 from tests.test_dataset_refresh_runs import (
     _stubbed_reupload_dispatch,
@@ -285,6 +291,32 @@ async def test_a_publish_key_cannot_widen_through_a_sharing_change(
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
+async def test_a_kept_level_doesnt_hide_that_the_publish_opens_a_draft(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    """The key may not widen a shared draft, but publishing it lets its groups in."""
+    user = await _admin(test_db_session)
+    sent = await _uploaded(
+        client, admin_auth_header, "share-key-draft", visibility="private"
+    )
+    dataset_id = await _published_v2(test_db_session, user, sent)
+    await _set_record(test_db_session, dataset_id, "restricted", "draft")
+
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+        result, _ = await _queue_update(
+            test_db_session, user, {**sent, "visibility": "internal"}
+        )
+
+    assert _codes(result) == ["A056", "A057"]
+    kept, opened = result.messages
+    assert "can't share" in kept.message and "Nobody" not in kept.message
+    assert "because this publish marks it published" in opened.message
+    assert await _audited(test_db_session, dataset_id) == [
+        (user.id, "metadata.edit", {"record_status": "published"})
+    ]
+    assert await _record(test_db_session, dataset_id) == ("restricted", "published")
+
+
 @pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "changed"])
 async def test_a_publish_key_changes_a_rasters_sharing_only_while_its_data_is_unchanged(
     test_db_session, raster_storage, changed
@@ -348,6 +380,109 @@ async def test_a_publish_key_changes_a_rasters_sharing_only_while_its_data_is_un
             assert record == ("private", "published")
     finally:
         await _delete_job(test_db_session, upload_id)
+        await _cleanup_raster(test_db_session, published)
+
+
+@pytest.mark.parametrize(
+    "case", ["same_file", "dry_run", "other_file", "other_crs", "changed_in_geolens"]
+)
+async def test_a_publish_key_updates_a_rasters_details_when_it_sends_the_same_file(
+    test_db_session, raster_storage, case
+):
+    user = await _admin(test_db_session)
+    published = await _published_raster(test_db_session, raster_storage, user)
+    checksum = _resurveyed(published)
+    await test_db_session.execute(
+        update(RasterAsset)
+        .where(RasterAsset.dataset_id == published.dataset_id)
+        .values(
+            source_sha256="b" * 64
+            if case == "other_file"
+            else checksum.removeprefix("sha256:")
+        )
+    )
+    await test_db_session.commit()
+    if case == "changed_in_geolens":
+        await _bump_tile_cache_version(test_db_session, published.dataset_id)
+    cog = select(RasterAsset.asset_uri).where(
+        RasterAsset.dataset_id == published.dataset_id
+    )
+    cog_before = await test_db_session.scalar(cog)
+    first = await _pending_upload(test_db_session, user.id, published.staged)
+    second = await _pending_upload(test_db_session, user.id, published.staged)
+    crs = "EPSG:3857" if case == "other_crs" else "EPSG:4326"
+
+    async def publish(upload_id):
+        entry = _raster_entry(
+            published.key,
+            f"upload:{upload_id}",
+            checksum,
+            title="Renamed terrain",
+            metadata={"crs": crs, "tags": ["survey"]},
+        )
+        return await _apply_raster(
+            test_db_session,
+            _raster_request(entry, version="2", dry_run=case == "dry_run"),
+            user,
+        )
+
+    async def title():
+        return await test_db_session.scalar(
+            select(Record.title)
+            .join(Dataset, Dataset.record_id == Record.id)
+            .where(Dataset.id == published.dataset_id)
+        )
+
+    title_before = await title()
+    try:
+        with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+            result, defer = await publish(first)
+            defer.assert_not_awaited()
+            if case == "same_file":
+                assert (result.action, result.message, result.errors) == (
+                    "update",
+                    f"{DETAILS_CHANGED} Cancel the unused upload.",
+                    [],
+                ), result
+                assert result.unused_upload_id == first
+                assert await title() == "Renamed terrain"
+                tags = await test_db_session.scalars(
+                    select(RecordKeyword.keyword).where(
+                        RecordKeyword.record_id == published.record_id
+                    )
+                )
+                assert "survey" in set(tags)
+                # The visibility and status didn't move, so they aren't named.
+                assert await _audited(test_db_session, published.dataset_id) == [
+                    (
+                        user.id,
+                        "metadata.edit",
+                        {"title": "Renamed terrain", "keywords": ["survey"]},
+                    )
+                ]
+                again, _defer = await publish(second)
+                assert (again.action, again.job_id) == ("skip", result.job_id), again
+                await _bump_tile_cache_version(test_db_session, published.dataset_id)
+                edited, _defer = await publish(second)
+                [warning] = edited.messages
+                assert (edited.action, warning.code) == ("skip", "A053"), edited
+                assert warning.fix == (
+                    "To keep the version in GeoLens, do nothing. To use your data "
+                    "instead, publish it as new."
+                )
+            elif case == "dry_run":
+                assert (result.action, result.message) == (
+                    "update",
+                    DETAILS_WOULD_CHANGE,
+                ), result
+            else:
+                assert (result.action, _codes(result)) == ("error", ["A054"]), result
+        if case != "same_file":
+            assert await title() == title_before
+        assert await test_db_session.scalar(cog) == cog_before
+    finally:
+        await _delete_job(test_db_session, first)
+        await _delete_job(test_db_session, second)
         await _cleanup_raster(test_db_session, published)
 
 
@@ -779,7 +914,7 @@ async def test_data_changed_while_a_sharing_change_waits_for_the_rows_refuses_it
     assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
     assert result.message == (
         "The dataset's data changed while its sharing was being published. "
-        "Apply the manifest again."
+        "Publish again."
     )
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
@@ -1395,7 +1530,7 @@ async def test_a_sharing_change_is_refused_as_busy_while_another_run_is_active(
         assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
         assert result.message == (
             "A refresh, replacement or restore is running for this dataset. "
-            "Wait for it to finish, then apply the manifest again."
+            "Wait for it to finish, then publish again."
         )
         task.defer_async.assert_not_awaited()
         assert await _tile_version(test_db_session, dataset.id) == version

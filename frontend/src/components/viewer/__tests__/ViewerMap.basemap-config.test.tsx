@@ -136,6 +136,7 @@ vi.mock('@vis.gl/react-maplibre', async () => {
     FullscreenControl: () => null,
     AttributionControl: () => null,
     TerrainControl: () => null,
+    useMap: () => ({}),
     Popup: ({ children }: { children?: ReactNode }) => <div data-testid="feature-popup">{children}</div>,
   };
 });

@@ -174,7 +174,8 @@ async def test_a_create_without_intent_is_refused_with_a021(
     result = response.results[0]
     assert (result.action, result.job_id, result.dataset_id) == ("error", None, None)
     assert _codes(result) == [("A021", "error")]
-    assert "publication.intent" in result.messages[0].message
+    assert "needs a status" in result.messages[0].message
+    assert "publication.intent" in result.messages[0].fix
     queue.assert_not_awaited()
     assert not response.accepted
 

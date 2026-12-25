@@ -962,6 +962,14 @@ shares, exFAT disks and NFS exports, backups keep running as root and the log
 says what to change. If your backups live in a host directory, read
 [Backups run without root](#backups-run-without-root).
 
+Shapefile exports hold UTF-8 text instead of Latin-1. Change a script that reads
+the `.dbf` as Latin-1. If your columns have names outside Latin-1, such as Greek
+or Chinese, export those datasets again: earlier files left the columns out
+without a message. An accented letter now takes two of the ten bytes in a column
+name, so names with accents can be cut that were whole before, or cut shorter:
+`propriété` becomes `propriét`, and `Départemen` becomes `Départeme`. Update
+scripts and joins that use such a name.
+
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
 take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
@@ -980,11 +988,17 @@ If you publish the same version 2 manifest on a schedule, the first run after
 the upgrade undoes sharing changes made in GeoLens on datasets whose entries
 name `visibility` or `groups`. That can remove people's access or give it back.
 It never gives access back on a dataset whose data was changed in GeoLens since
-its last publish: such an entry only takes access away, and warning `A053` says
-that narrower sharing was kept. Run the manifest with `dry_run` first. Affected
-datasets answer `update`, and warning `A057` marks the ones more people could
-open. To manage sharing in GeoLens, leave both fields out of the entry.
-`visibility: private` without `groups` also ends a group share made in GeoLens.
+its last publish: such an entry only takes access away. Run the manifest with
+`dry_run` first. Affected datasets answer `update`, and warning `A057` marks the
+ones more people could open. To manage sharing in GeoLens, leave both fields out
+of the entry. `visibility: private` without `groups` also ends a group share
+made in GeoLens.
+
+An unchanged entry whose dataset's data was changed in GeoLens since its last
+publish now carries warning `A053` on every run, whether or not it names
+`visibility` or `groups`. GeoLens keeps its data, and any narrower sharing. A
+script that stops at warnings needs to accept it. A publish that changes a map's
+name carries the new warning `A078`.
 
 Sharing that can't be put back stays as it is. The entry answers `skip` with a
 warning: `A056` when one of the owner's shared maps needs the access or a publish
@@ -1347,17 +1361,35 @@ from localhost to yours after the upgrade:
 
 Register the new callback with each OAuth provider before you upgrade. If the
 API isn't at your app address plus `/api`, set `PUBLIC_API_URL`. Nothing changes
-if you set both, or neither.
+if you set `PUBLIC_API_URL`, or none of these.
+
+Check `.env` for an old `PUBLIC_BASE_URL` too. The Compose files' value for
+`PUBLIC_API_URL` used to hide it. If `PUBLIC_API_URL` is unset, the old value now
+becomes the public API address, ahead of `PUBLIC_APP_URL`. Remove it if it's out
+of date.
 
 ## Name the layer when importing multi-layer files
 
 GeoLens used to load every layer of a file into one table, so a script that
 committed a multi-layer GeoPackage, workbook or zip without naming a layer got
-only the last one. From 1.38 that import is refused. Pass `layer_name` to
+only the last one. From 1.38 that import is refused when more than one layer has
+features, or when GDAL can't count them. When only one has features, that one is
+imported and the job warns about the empty ones. To choose a layer, pass `layer_name` to
 `POST /api/ingest/commit/{job_id}`, `--layer` to `geolens publish`, or `layer`
-on a publish manifest source. Attribute tables count as layers, including the
-`qgis_projects` table that QGIS can save in a GeoPackage. Its `layer_styles`
-table doesn't, so one layer saved with its style needs no name. A script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
+on a publish manifest source. Attribute tables count as layers. The
+`layer_styles` and `qgis_projects` tables that QGIS can save in a GeoPackage
+don't, so one layer saved with its style needs no name. A GPX file always lists
+five layers, and a recorded track has features in both `tracks` and
+`track_points`, so an API or CLI import of a track needs a layer name now. A
+script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
+
+When a file with several layers replaces a dataset's data and names none, GeoLens
+uses the layer the data came from. Name one if that layer is missing or empty, or
+if GeoLens has no layer on record: the dataset was imported before 1.38 without a
+layer name, was restored to its previous version, or came from a format without
+layer names, such as CSV. A file with only one layer replaces the data whatever
+that layer is called.
+
 Import jobs queued before the upgrade follow the new rule.
 
 Check datasets imported this way before the upgrade: one can hold another

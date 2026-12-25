@@ -6,7 +6,7 @@ import type { IngestJobWarning, JobStatusResponse } from '@/types/api';
 interface IngestWarningsBannerProps {
   job: Pick<
     JobStatusResponse,
-    'warnings' | 'archive_failed' | 'temporal_parse_errors'
+    'warnings' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
   >;
   className?: string;
   compact?: boolean;
@@ -120,12 +120,53 @@ function ZmDroppedBody({
   );
 }
 
+function SourcePartsSkippedBody({
+  skipped,
+}: {
+  skipped: NonNullable<JobStatusResponse['source_parts_skipped']>;
+}) {
+  const { t } = useTranslation('import');
+  const {
+    empty_layers: emptyLayers,
+    ignored_files: ignoredFiles,
+    attributes_at_risk: attributesAtRisk,
+  } = skipped;
+  return (
+    <div className="space-y-1">
+      <p className="font-medium">{t('warnings.sourcePartsSkipped.title')}</p>
+      {attributesAtRisk && (
+        <p className="text-xs text-muted-foreground">
+          {t('warnings.sourcePartsSkipped.attributesAtRisk')}
+        </p>
+      )}
+      <ul className="mt-1 list-disc ps-4 text-xs">
+        {emptyLayers.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.emptyLayers', {
+              names: emptyLayers.join(', '),
+            })}
+          </li>
+        )}
+        {ignoredFiles.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.ignoredFiles', {
+              names: ignoredFiles.join(', '),
+            })}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 /** What the banner lists for a job. A publish manifest's warnings are read by the publishing client. */
 function bannerContent(job: IngestWarningsBannerProps['job']) {
   const warnings = (job.warnings ?? []).filter((warning) => !warning.kind.startsWith('manifest_'));
   const temporalErrors = job.temporal_parse_errors ?? {};
-  const count = warnings.length + Number(!!job.archive_failed) + Number(Object.keys(temporalErrors).length > 0);
-  return { warnings, temporalErrors, count };
+  const skipped = job.source_parts_skipped;
+  const count = warnings.length + Number(!!skipped) + Number(!!job.archive_failed)
+    + Number(Object.keys(temporalErrors).length > 0);
+  return { warnings, temporalErrors, skipped, count };
 }
 
 /** Whether the banner shows anything for a job. */
@@ -141,13 +182,15 @@ export function IngestWarningsBanner({
   const { t } = useTranslation('import');
   const [expanded, setExpanded] = useState(!compact);
   const detailsId = useId();
-  const { warnings, temporalErrors, count } = bannerContent(job);
+  const { warnings, temporalErrors, skipped, count } = bannerContent(job);
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
     (warning.kind === 'mercator_clip' && warning.details.dropped_features > 0),
-  ) || hasTemporalErrors;
+  ) ||
+    !!(skipped?.attributes_at_risk || skipped?.ignored_files.length) ||
+    hasTemporalErrors;
 
   if (count === 0) {
     return null;
@@ -208,6 +251,7 @@ export function IngestWarningsBanner({
               }
               return null;
             })}
+            {skipped && <SourcePartsSkippedBody skipped={skipped} />}
             {job.archive_failed && (
               <div className="space-y-1">
                 <p className="font-medium">{t('warnings.archiveFailed.title')}</p>

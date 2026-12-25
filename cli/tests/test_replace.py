@@ -877,6 +877,73 @@ class TestReplaceMultiLayerRefusal:
         assert "roads (120 features)" in result.output
         assert "buildings (55 features)" in result.output
 
+    @pytest.mark.parametrize(
+        ("previous", "previewed", "roads", "message"),
+        [
+            ("roads", "roads", 120, None),
+            ("roads", "roads", 0, "came from layer 'roads'"),
+            ("roads", "buildings", 0, "came from layer 'roads'"),
+            ("rivers", "buildings", 0, "came from layer 'rivers'"),
+            (None, "buildings", 0, "more than one layer"),
+            # A 1.37 server previews the first layer, whichever is recorded.
+            ("roads", "buildings", 120, "Error: This file has more than one layer"),
+        ],
+        ids=["same", "empty", "empty-other-previewed", "gone", "unrecorded", "first"],
+    )
+    def test_only_the_layer_the_data_came_from_is_committed_unasked(
+        self,
+        runner,
+        tmp_xdg_home,
+        mock_keyring,
+        monkeypatch,
+        sample_geojson,
+        previous,
+        previewed,
+        roads,
+        message,
+    ) -> None:
+        from geolens_cli._sdk_helpers import EXIT_USAGE
+        from geolens_cli.main import app
+
+        items = _multi_layer_items()
+        items[0].additional_properties["feature_count"] = roads
+        _seed_login(mock_keyring)
+        _patch_dataset(monkeypatch, _ok_dataset())
+        _patch_upload(monkeypatch, _ok_upload())
+        preview = _ok_preview(layer_name=previewed, all_layers=items)
+        preview.parsed.previous_source_layer = previous
+        _patch_preview(monkeypatch, preview)
+        commits: list = []
+
+        def commit(**kw):
+            commits.append(kw["body"].layer_name)
+            return _ok_commit()
+
+        monkeypatch.setattr(
+            "geolens.api.datasets_reupload."
+            "reupload_commit_datasets_dataset_id_reupload_job_id_commit_post.sync_detailed",
+            commit,
+        )
+        result = runner.invoke(
+            app, ["replace", str(DATASET_ID), str(sample_geojson), "--yes"]
+        )
+
+        if message is None:
+            assert commits == ["roads"], result.output
+        else:
+            assert (commits, result.exit_code) == ([], EXIT_USAGE)
+            assert message in " ".join(result.output.split())
+            assert "buildings (55 features)" in result.output
+
+    def test_a_name_two_layers_share_is_not_committed_unasked(self) -> None:
+        from geolens_cli.replace import replacement_layer
+
+        preview = SimpleNamespace(layer_name="roads", previous_source_layer="roads")
+        layers = [{"name": "roads", "feature_count": count} for count in (3, 4)]
+
+        assert replacement_layer(preview, layers[:1]) == "roads"
+        assert replacement_layer(preview, layers) is None
+
     def test_layer_flag_commits_the_chosen_layer(
         self, runner, tmp_xdg_home, mock_keyring, monkeypatch, sample_geojson
     ) -> None:

@@ -1362,20 +1362,20 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes the sharing a changed or
     # repeated entry names.
-    "backend/app/processing/ingest/manifest_service.py": 1634,
+    "backend/app/processing/ingest/manifest_service.py": 1648,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held. An entry
     # that shares with fewer groups than it names still reports the ones left off.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1429,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1433,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1262,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1264,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1143,
+    "backend/app/processing/ingest/manifest_schemas.py": 1168,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1421,8 +1421,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # passes a raster's size refusal through with its code and says when a
     # geodatabase's attachment tables were left out, when the CRS needs the user and
     # which formats of a ZIP are left out. A commit without a layer name is refused
-    # for a file whose preview listed several.
-    "backend/app/processing/ingest/router.py": 1713,
+    # for a file with features in several.
+    "backend/app/processing/ingest/router.py": 1719,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1436,7 +1436,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1289,
+    "backend/app/processing/ingest/tasks_common.py": 1300,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's
@@ -1445,8 +1445,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the rebuild of geometry from the columns a dataset's was built from, the
     # task names that keep earlier workers off newer replacements, and the
     # refusal of a replacement over a registered table or from a multi-layer file
-    # with no layer chosen, and the source check that follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2129,
+    # with no layer chosen, the warning for what a file leaves out, and the source
+    # check that follows a failed fetch.
+    "backend/app/processing/ingest/tasks_reupload.py": 2154,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1476,7 +1477,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the file and service review, and staged commit share an endpoint
     # lifecycle and the capability its jobs record. The file preview also says
     # when a geodatabase's attachment tables were left out.
-    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1811,
+    "backend/app/modules/catalog/datasets/api/router_reupload.py": 1809,
     # VRT creation and regeneration share publication, member and submitter
     # re-authorization and its refusal, owed-object records and superseded-object
     # cleanup; regeneration's claim, build and store phases are functions here.
@@ -1486,13 +1487,14 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/processing/ingest/tasks_raster_replace.py": 629,
     # File and remote-source imports own publication fencing, heartbeat phases
     # and failure settlement, and the task name that keeps earlier workers off
-    # a manifest version 2 create.
-    "backend/app/processing/ingest/tasks_vector.py": 1242,
+    # a manifest version 2 create. The warning for what a file leaves out is here.
+    "backend/app/processing/ingest/tasks_vector.py": 1251,
     # GDAL environments, timeouts, reaping and error sanitization share one process
     # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
     # each read path here says whether attachment tables were left out, and the text
     # fallback lists the layers too, so a loader knows when a choice is needed.
-    "backend/app/processing/ingest/ogr.py": 2032,
+    # The default layer is the one an import without a choice would load.
+    "backend/app/processing/ingest/ogr.py": 2063,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
@@ -1514,7 +1516,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2098,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2112,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
@@ -1542,7 +1544,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3345,
+    "backend/app/processing/tiles/router.py": 3417,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection

@@ -45,7 +45,9 @@ class ReuploadPreviewResponse:
         layer_name (str):
         schema_diff (SchemaDiff):
         all_layers (list[ReuploadPreviewResponseAllLayersType0Item] | None | Unset):
-        previous_source_layer (None | str | Unset):
+        previous_source_layer (None | str | Unset): The layer the dataset's current data came from, when recorded. A
+            commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the
+            file lacks it or holds it without features.
         review_reasons (list[ReuploadPreviewResponseReviewReasonsItem] | Unset): Changes in this file replacement or
             service re-upload that hold it for review.
         review_fingerprint (None | str | Unset): Fingerprint of the reviewed changes. Send it as the commit's

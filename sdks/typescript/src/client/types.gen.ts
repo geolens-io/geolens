@@ -3503,7 +3503,7 @@ export type CommitRequest = {
     /**
      * Layer Name
      *
-     * Name of the layer to ingest. Required when the source has more than one layer: a commit without it answers 422 with code layer_required.
+     * Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
      */
     layer_name?: string | null;
     /**
@@ -7658,6 +7658,32 @@ export type JobRetentionPaused = {
 };
 
 /**
+ * JobSourcePartsSkipped
+ *
+ * What an import left out of its file without being asked to.
+ */
+export type JobSourcePartsSkipped = {
+    /**
+     * Empty Layers
+     *
+     * Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.
+     */
+    empty_layers: Array<string>;
+    /**
+     * Ignored Files
+     *
+     * KML files in a KMZ that were not read. At most 20 names, then an ellipsis.
+     */
+    ignored_files: Array<string>;
+    /**
+     * Attributes At Risk
+     *
+     * True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.
+     */
+    attributes_at_risk: boolean;
+};
+
+/**
  * JobStatusBatchEntry
  */
 export type JobStatusBatchEntry = {
@@ -7709,6 +7735,10 @@ export type JobStatusBatchEntry = {
      * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
      */
     retention_paused?: JobRetentionPaused | null;
+    /**
+     * Set when the import left out parts of its file without being asked to. Null otherwise.
+     */
+    source_parts_skipped?: JobSourcePartsSkipped | null;
 };
 
 /**
@@ -7833,6 +7863,10 @@ export type JobStatusResponse = {
      * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
      */
     retention_paused?: JobRetentionPaused | null;
+    /**
+     * Set when the import left out parts of its file without being asked to. Null otherwise.
+     */
+    source_parts_skipped?: JobSourcePartsSkipped | null;
 };
 
 /**
@@ -8481,6 +8515,8 @@ export type ManifestDataset = {
     description?: string | null;
     /**
      * Sources
+     *
+     * The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
      */
     sources: [
         ManifestSource
@@ -8613,6 +8649,8 @@ export type ManifestMap = {
     key: string;
     /**
      * Name
+     *
+     * The map's name. Publishing another name renames the map the key already names, with warning A078.
      */
     name: string;
     /**
@@ -8713,7 +8751,7 @@ export type ManifestMapLayer = {
     /**
      * Style Config
      *
-     * The builder's style description. Unknown top-level keys are dropped with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+     * The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
      */
     style_config?: {
         [key: string]: unknown;
@@ -12923,6 +12961,8 @@ export type ReuploadCommitRequest = {
     token?: string | null;
     /**
      * Layer Name
+     *
+     * The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.
      */
     layer_name?: string | null;
     /**
@@ -13024,6 +13064,8 @@ export type ReuploadPreviewResponse = {
     }> | null;
     /**
      * Previous Source Layer
+     *
+     * The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.
      */
     previous_source_layer?: string | null;
     /**
