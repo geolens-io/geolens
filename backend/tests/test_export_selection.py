@@ -630,10 +630,8 @@ def route_status(monkeypatch, processes):
         yield _status.as_reader if as_reader is None else as_reader
 
     for module in (router, selection):
-        monkeypatch.setattr(module, "export_reader", _export_reader, raising=False)
-    monkeypatch.setattr(
-        selection, "reader_can_create_views", _answer(True), raising=False
-    )
+        monkeypatch.setattr(module, "export_reader", _export_reader)
+    monkeypatch.setattr(selection, "reader_can_create_views", _answer(True))
 
     async def _status(
         db, dataset, *, format, where, xy=False, method="GET", hit=False
