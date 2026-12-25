@@ -719,6 +719,9 @@ async def run_ogr2ogr_export(
         # The source is the PG: connection string, which GDAL echoes when it
         # can't open it, masking only the first word of a quoted password.
         detail = scrub_pg_destination_echo(messages)
+        # The log keeps one line, and GDAL prints its warnings before the error.
+        errors = [x for x in detail.splitlines() if not x.startswith("Warning ")]
+        detail = "\n".join(errors) or detail
         raise ExportError(f"ogr2ogr export failed (exit {proc.returncode}): {detail}")
 
     # Only after a clean exit, off the event loop, under the request's clock;

@@ -9,6 +9,7 @@ import zipfile
 import pytest
 from sqlalchemy import text
 
+from app.core.failure_reason import redact_failure_reason
 from app.processing.export import service as export_service
 from app.processing.export.ogr import ExportError
 from app.processing.ingest import ogr
@@ -155,8 +156,10 @@ async def test_a_failed_export_with_a_cut_column_name_gives_the_reason(
     )
     await test_db_session.commit()
     try:
-        with pytest.raises(ExportError, match="ogr2ogr export failed"):
+        with pytest.raises(ExportError) as failure:
             await export_service.export_dataset(table, "Mixed", "shp", schema="data")
+        # What the log keeps: GDAL warns about the cut name before it fails.
+        assert "non-point" in redact_failure_reason(str(failure.value))
     finally:
         await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{table}"))
         await test_db_session.commit()
