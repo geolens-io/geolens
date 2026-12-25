@@ -7,6 +7,30 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Each database query of a read request now stops after 60 seconds instead of
+  300. Signed-in callers and API keys no longer keep 300 seconds for reads, as
+  the 1.32 entry said they would. This covers GET and HEAD requests,
+  `POST /stac/search` and the dataset lookups of AI chat. Set
+  `DB_READ_TIMEOUT_SECONDS` to change the limit, or to `0` to leave reads on
+  `DB_STATEMENT_TIMEOUT_SECONDS`, which also caps it. A caller with no sign-in
+  or API key still gets `DB_ANONYMOUS_READ_TIMEOUT_SECONDS` on the OGC API, STAC
+  and catalog search, when that is shorter. Writes, dataset exports, map tiles
+  and the score that `GET /api/datasets/{id}/validate/?refresh=true` computes
+  keep the limits they had. So does a streamed OGC API items page as a whole,
+  while each batch of features it reads gets the new one. See
+  [Upgrading](UPGRADING.md#read-requests-stop-after-60-seconds).
+- A read that runs past its limit still answers 503, now with
+  `code: "query_timeout"` and a message that says what to do. It has no
+  `Retry-After`, and the web app no longer sends such a request again on its own.
+
+### Fixed
+
+- A quality score query that times out no longer counts as 100. Its component is
+  stored as null and the other components share its weight, as for table
+  datasets. Refresh the score to compute it again under the longer limit.
+
 ## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
