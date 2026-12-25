@@ -467,9 +467,11 @@ describe('FilterSheet filter controls and URL parameters', () => {
     fireEvent.change(from, { target: { value: '' } });
     await user.click(apply);
     expect(url()).toBe('?q=roads&date_to=2024-12-31');
-    fireEvent.change(to, { target: { value: '' } });
     expect(apply).toBeDisabled();
+    fireEvent.change(to, { target: { value: '' } });
     expect(url()).toBe('?q=roads&date_to=2024-12-31');
+    await user.click(apply);
+    expect(url()).toBe('?q=roads');
   });
 
   it('writes the dates covered on Apply', async () => {
@@ -485,6 +487,10 @@ describe('FilterSheet filter controls and URL parameters', () => {
     fireEvent.change(from, { target: { value: '' } });
     await user.click(apply);
     expect(url()).toBe('?q=roads&datetime=../2024-12-31');
+    fireEvent.change(to, { target: { value: '' } });
+    await user.click(apply);
+    expect(url()).toBe('?q=roads');
+    expect(apply).toBeDisabled();
   });
 
   it('writes the sort at once and leaves the default out', async () => {

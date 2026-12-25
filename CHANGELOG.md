@@ -377,7 +377,8 @@ restart and what to do when an upgrade fails partway.
   the results.
 - The "Dates covered by the data" filter in search now takes a From and To range
   and applies it with Apply, as "Date Added" does. It used to apply the first
-  digit typed for the year and close.
+  digit typed for the year and close. In both filters, emptying the two dates and
+  choosing Apply removes the filter.
 - Messages no longer cover Save and Discard in the bar for unsaved metadata edits,
   and that bar no longer covers the text editor you are typing in.
 - Saving pending edits on a dataset now says which field the server refused and

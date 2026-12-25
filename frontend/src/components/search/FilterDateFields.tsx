@@ -70,7 +70,7 @@ export function DateRangeFields({
     <Button
       size="sm"
       onClick={onApply}
-      disabled={!draft.from && !draft.to}
+      disabled={draft.isApplied}
       className={compact ? 'mt-1' : undefined}
     >
       {t('filters.apply')}

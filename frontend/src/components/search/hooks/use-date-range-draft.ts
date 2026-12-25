@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { formatTemporalInterval, parseTemporalInterval } from '@/components/search/filter-options';
 import { useSearchStore } from '@/stores/search-store';
 
@@ -31,16 +32,18 @@ export type DateRangeDraft = ReturnType<typeof useDateRangeDraft>;
  */
 export function useDateRangeDraft(range: DateRange) {
   const { read, write } = RANGES[range];
+  const [appliedFrom, appliedTo] = useSearchStore(useShallow(read));
   const [from, setFrom] = useState(() => read()[0]);
   const [to, setTo] = useState(() => read()[1]);
 
   /** Replaces the draft with the applied dates. */
   const sync = useCallback(() => {
-    const [appliedFrom, appliedTo] = read();
-    setFrom(appliedFrom);
-    setTo(appliedTo);
+    const [storedFrom, storedTo] = read();
+    setFrom(storedFrom);
+    setTo(storedTo);
   }, [read]);
 
+  const isApplied = from === appliedFrom && to === appliedTo;
   const apply = () => write(from, to);
 
   /** Removes the applied dates and the draft. */
@@ -49,5 +52,5 @@ export function useDateRangeDraft(range: DateRange) {
     sync();
   };
 
-  return { range, from, to, setFrom, setTo, sync, apply, clear };
+  return { range, from, to, setFrom, setTo, sync, isApplied, apply, clear };
 }
