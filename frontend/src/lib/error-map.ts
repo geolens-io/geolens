@@ -137,6 +137,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Not a raster dataset': 'errors.notRasterDataset',
   'No raster asset': 'errors.noRasterAsset',
   'Database temporarily unavailable.': 'errors.serviceUnavailable',
+  'The query took too long. Ask for less data, or ask an administrator to raise the limit.':
+    'errors.queryTimeout',
   'Tile service unavailable': 'errors.serviceUnavailable',
   'Export temporarily unavailable': 'errors.serviceUnavailable',
   'Task queue unavailable, please retry': 'errors.serviceUnavailable',
@@ -729,6 +731,11 @@ export function classifyApiError(detail: unknown, status = 0): ApiErrorDescripto
             values: { ...values, allowed: allowed.join(', ') },
           }
         : { key: 'errors.workflowTransitionDeniedNoneAllowed', values };
+    }
+    // A widget or analysis query answers 422 with this code for a fixed limit
+    // of its own, which an administrator can't raise.
+    if (value.code === 'query_timeout' && status === 503) {
+      return { key: 'errors.queryTimeout' };
     }
     if (value.code === 'publication_status_changed') {
       return { key: 'errors.publicationStatusChanged' };

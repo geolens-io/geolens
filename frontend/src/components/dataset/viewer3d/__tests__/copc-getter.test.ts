@@ -83,6 +83,26 @@ describe('makeRangeGetter', () => {
     await expect(pending).resolves.toHaveLength(4);
   });
 
+  it('does not resend a read whose query timed out', async () => {
+    datasetFetch.mockImplementation(
+      async () => new Response(JSON.stringify({ status: 503, code: 'query_timeout' }), { status: 503 }),
+    );
+    const pending = makeRangeGetter(datasetFetch, URL_PATH, null)(0, 4);
+    const assertion = expect(pending).rejects.toThrow(/answered 503/);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await assertion;
+    expect(datasetFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a 503 without that code', async () => {
+    datasetFetch
+      .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+      .mockResolvedValueOnce(partial(4));
+    const pending = makeRangeGetter(datasetFetch, URL_PATH, null)(0, 4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(pending).resolves.toHaveLength(4);
+  });
+
   it('gives up after repeated 429s', async () => {
     datasetFetch.mockImplementation(async () => new Response('', { status: 429 }));
     const pending = makeRangeGetter(datasetFetch, URL_PATH, null)(0, 4);
