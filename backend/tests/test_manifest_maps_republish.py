@@ -1852,7 +1852,7 @@ async def test_a_ramp_sent_for_an_elevation_raster_is_reported(
 
     assert result.action == "create"
     assert [(m.code, m.severity, m.layer) for m in result.messages] == (
-        [("A062", "warning", "terrain")] if warned else []
+        [("A062", "info", "terrain")] if warned else []
     )
     if warned:
         assert "its color ramp isn't shown" in result.messages[0].message

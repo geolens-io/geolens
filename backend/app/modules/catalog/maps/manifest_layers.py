@@ -57,7 +57,7 @@ def lost_ramp(
     return [
         message(
             STYLE_KEY_DROPPED,
-            "warning" if is_dem else "info",
+            "info",
             f"{label}: {drawn}",
             fix="To color the relief by height, turn on Elevation tint in the "
             "layer's style in GeoLens.",

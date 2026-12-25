@@ -31,7 +31,9 @@ class ManifestDataset:
     Attributes:
         key (str): Stable dataset identity key used for idempotent apply operations.
         title (str):
-        sources (list[ManifestSource]):
+        sources (list[ManifestSource]): The dataset's one source. Publishing it unchanged doesn't import it again. In
+            version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and
+            GeoLens keeps that data.
         publication (ManifestPublication | None | Unset): The workflow status to set. Required in version 1 and on a
             version 2 create, which is refused with error A021 without it. Omitted on a version 2 update, the dataset keeps
             its current status, with info A022.

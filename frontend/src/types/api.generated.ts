@@ -13413,7 +13413,10 @@ export interface components {
             publication?: components["schemas"]["ManifestPublication"] | null;
             /** Description */
             description?: string | null;
-            /** Sources */
+            /**
+             * Sources
+             * @description The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
+             */
             sources: components["schemas"]["ManifestSource"][];
             metadata?: components["schemas"]["ManifestMetadata"] | null;
             /**
@@ -13506,7 +13509,10 @@ export interface components {
              * @description Stable map identity key, unique across the server. A key on a map the caller can't edit answers A050.
              */
             key: string;
-            /** Name */
+            /**
+             * Name
+             * @description The map's name. Publishing another name renames the map the key already names, with warning A078.
+             */
             name: string;
             /** Description */
             description?: string | null;
@@ -13586,7 +13592,7 @@ export interface components {
             max_zoom?: number | null;
             /**
              * Style Config
-             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, is warning A062, or info in a dry run that can't read the raster yet. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
              */
             style_config?: {
                 [key: string]: unknown;

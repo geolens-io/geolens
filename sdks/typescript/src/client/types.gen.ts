@@ -8481,6 +8481,8 @@ export type ManifestDataset = {
     description?: string | null;
     /**
      * Sources
+     *
+     * The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
      */
     sources: [
         ManifestSource
@@ -8613,6 +8615,8 @@ export type ManifestMap = {
     key: string;
     /**
      * Name
+     *
+     * The map's name. Publishing another name renames the map the key already names, with warning A078.
      */
     name: string;
     /**
@@ -8713,7 +8717,7 @@ export type ManifestMapLayer = {
     /**
      * Style Config
      *
-     * The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, is warning A062, or info in a dry run that can't read the raster yet. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+     * The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
      */
     style_config?: {
         [key: string]: unknown;

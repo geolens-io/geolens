@@ -466,11 +466,11 @@ restart and what to do when an upgrade fails partway.
   program. They no longer name an "Organization" level, a `styling` value, an API
   route or a sign-in that a program with an API key doesn't have. The codes are
   the same.
-- Publishing an elevation raster with a color ramp now answers warning `A062` on
-  its layer, in a dry run too: GeoLens draws elevation as shaded relief and
-  doesn't show the ramp. Before, the map turned gray and no message said why.
+- Publishing an elevation raster with a color ramp now answers info `A062` on its
+  layer, in a dry run too: GeoLens draws elevation as shaded relief and doesn't
+  show the ramp. Before, the map turned gray and no message said why.
   A dry run that also creates the dataset can't tell yet whether the raster holds
-  elevations, so it says this as an info.
+  elevations, and says so.
 - One version 2 publish can now lower the sharing of a dataset and of the maps in
   the same request that show it. It used to refuse the dataset with `A056`. A map
   loses readers first and keeps that sharing even if the dataset is then refused
