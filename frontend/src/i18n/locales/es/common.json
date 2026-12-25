@@ -373,6 +373,7 @@
     "insufficientPermissions": "Permisos insuficientes",
     "notAuthorized": "No autorizado para modificar este mapa",
     "registrationDisabled": "El registro está deshabilitado",
+    "privateNetworkUrl": "No se permiten las URL que apuntan a redes privadas o internas.",
     "exportFailed": "Exportación fallida",
     "jobNotFound": "Trabajo no encontrado",
     "featureNotFound": "Entidad no encontrada",

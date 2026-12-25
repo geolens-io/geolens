@@ -373,6 +373,7 @@
     "insufficientPermissions": "Permissions insuffisantes",
     "notAuthorized": "Non autorisé à modifier cette carte",
     "registrationDisabled": "L'inscription est désactivée",
+    "privateNetworkUrl": "Les URL pointant vers des réseaux privés ou internes ne sont pas autorisées.",
     "exportFailed": "L'exportation a échoué",
     "jobNotFound": "Tâche introuvable",
     "featureNotFound": "Entité introuvable",

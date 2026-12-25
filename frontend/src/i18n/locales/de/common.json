@@ -373,6 +373,7 @@
     "insufficientPermissions": "Unzureichende Berechtigungen",
     "notAuthorized": "Keine Berechtigung, diese Karte zu ändern",
     "registrationDisabled": "Registrierung ist deaktiviert",
+    "privateNetworkUrl": "URLs, die auf private oder interne Netzwerke zeigen, sind nicht zulässig.",
     "exportFailed": "Export fehlgeschlagen",
     "jobNotFound": "Auftrag nicht gefunden",
     "featureNotFound": "Feature nicht gefunden",

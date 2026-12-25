@@ -539,6 +539,7 @@
     "insufficientPermissions": "Insufficient permissions",
     "notAuthorized": "Not authorized to modify this map",
     "registrationDisabled": "Registration is disabled",
+    "privateNetworkUrl": "URLs that point to private or internal networks are not allowed.",
     "exportFailed": "Export failed",
     "jobNotFound": "Job not found",
     "featureNotFound": "Feature not found",

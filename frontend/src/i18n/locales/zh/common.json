@@ -539,6 +539,7 @@
     "insufficientPermissions": "权限不足",
     "notAuthorized": "无权修改此地图",
     "registrationDisabled": "注册已禁用",
+    "privateNetworkUrl": "不允许使用指向私有网络或内部网络的 URL。",
     "exportFailed": "导出失败",
     "jobNotFound": "未找到任务",
     "featureNotFound": "未找到要素",
