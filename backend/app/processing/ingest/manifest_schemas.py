@@ -1120,7 +1120,12 @@ class ManifestMapResult(BaseModel):
 
 
 class ManifestApplyResponse(BaseModel):
-    accepted: bool
+    accepted: bool = Field(
+        description=(
+            "True when at least one dataset or map entry isn't in error. A map "
+            "with info A077 lost readers even when this is false."
+        ),
+    )
     dry_run: bool
     results: list[ManifestApplyEntryResult]
     maps: list[ManifestMapResult] | None = Field(

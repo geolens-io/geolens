@@ -65,12 +65,13 @@ from app.modules.catalog.maps.manifest_visibility import judge_visibility
 from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.planned_sharing import PlannedSharing, judging_maps_as
 from app.modules.catalog.maps.schemas import MapUpdate
+from app.modules.catalog.maps.service_history import record_map_history_event
 from app.modules.catalog.maps.service_links import links_retired_last
 from app.modules.catalog.maps.service_update import apply_map_update
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.record_audience import (
     VISIBILITY_ORDER,
-    level_phrase,
+    audience_phrase,
     widens_audience,
 )
 from app.platform.request_credential import is_publish_key
@@ -200,8 +201,7 @@ async def _narrow(
 ) -> None:
     """Write the planned sharing through the paths a map's apply writes it
     with, so the links it closes are revoked and it is audited alike. The
-    map's history gets one change of level: a private map that ends shared
-    with groups has it recorded with the groups."""
+    map's history gets one change of level, from the first to the last."""
     before = plan.map_obj.visibility
     map_obj = plan.map_obj
     if plan.write_visibility not in (None, before):
@@ -211,7 +211,7 @@ async def _narrow(
                 map_obj,
                 MapUpdate(visibility=plan.write_visibility),
                 user,
-                record_history=plan.write_visibility == plan.sharing.visibility,
+                record_history=False,
                 ip_address=ip_address,
             )
         )[0]
@@ -224,7 +224,35 @@ async def _narrow(
             is_admin=plan.is_admin,
             ip_address=ip_address,
             audience_before=before,
+            record_level=False,
         )
+    if map_obj.visibility != before:
+        await record_map_history_event(
+            session,
+            map_id=map_obj.id,
+            actor=user,
+            target_type="map",
+            target_id=map_obj.id,
+            target_name=map_obj.name,
+            action="map.visibility_update",
+            summary=f"Changed visibility to {map_obj.visibility}",
+            details={
+                "field": "visibility",
+                "previous": before,
+                "current": map_obj.visibility,
+            },
+        )
+
+
+def _readers(sharing: PlannedSharing, group_names: list[str]) -> str:
+    """Who reads a map lowered to ``sharing``, in words. An admin may lower
+    somebody else's map, so nobody is addressed."""
+    if sharing.visibility not in ("private", RESTRICTED_MAP_VISIBILITY):
+        return audience_phrase(sharing.visibility)
+    if sharing.visibility == RESTRICTED_MAP_VISIBILITY and group_names:
+        groups = audience_phrase(sharing.visibility, group_names)
+        return f"only {groups}, its owner and administrators"
+    return "only its owner and administrators"
 
 
 async def _lowered_first(
@@ -236,16 +264,19 @@ async def _lowered_first(
 ) -> dict[str, Any]:
     """Info A077, for a map whose own publish then writes nothing. Read after
     the datasets were published, to name those that keep their old level."""
-    level = level_phrase(plan.sharing.visibility, plan.group_names)
     waiting = await _datasets_to_narrow(session, plan.map_id, user, entries)
     text = (
-        f"The map {short(entry.name)!r} is already {level}: this publish lowered "
-        "its Sharing level before the datasets'. Nothing else of the map changed."
+        f"Fewer people can see the map {short(entry.name)!r} now. It is "
+        f"{plan.sharing.visibility.capitalize()}: "
+        f"{_readers(plan.sharing, plan.group_names)}. The rest of the map was "
+        "not updated."
     )
+    fix = "Publish the map again."
     if waiting:
+        fix = "Publish again once the datasets are ready."
         names = listed([f"{title} ({now.capitalize()})" for title, now in waiting])
-        text += f" Still at the level they had: {names}."
-    return message(SHARING_LOWERED_FIRST, "info", text)
+        text += f" Datasets still shared as before: {names}."
+    return message(SHARING_LOWERED_FIRST, "info", text, fix=fix)
 
 
 async def _narrow_one(

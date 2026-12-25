@@ -394,12 +394,14 @@ async def share_map(
     is_admin: bool,
     ip_address: str | None,
     audience_before: str | None,
+    record_level: bool = True,
 ) -> None:
     """Share the map with the planned groups through the map sharing path,
     after its visibility was written. Layers the groups can't read stay
     hidden from them: the publish shares no dataset it doesn't publish.
     ``audience_before`` is the map's visibility before the apply, None for
-    a map this transaction created."""
+    a map this transaction created. The map's history tells of a level the
+    share leaves other than that one, unless ``record_level`` is False."""
     if share.unchanged:
         return
     result = await set_map_groups(
@@ -418,8 +420,11 @@ async def share_map(
             session,
             map_obj.id,
             map_obj.name,
-            # The first write already took a level the groups replace.
-            previous=audience_before or result.previous,
+            previous=(
+                (audience_before or result.previous)
+                if record_level
+                else map_obj.visibility
+            ),
             group_ids=result.group_ids,
             actor=user,
             visibility=map_obj.visibility,

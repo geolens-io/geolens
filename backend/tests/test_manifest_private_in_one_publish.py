@@ -277,11 +277,11 @@ async def test_replaced_data_becomes_private_when_its_job_publishes(
     assert waiting.action == "error"
     assert _coded(waiting) == [("A052", "error"), ("A077", "info")]
     assert waiting.messages[1].message == (
-        "The map 'Springfield parks' is already Private (visible to nobody "
-        "else): this publish lowered its Sharing level before the datasets'. "
-        "Nothing else of the map changed. Still at the level they had: "
-        "Road centerlines (Internal)."
+        "Fewer people can see the map 'Springfield parks' now. It is Private: "
+        "only its owner and administrators. The rest of the map was not "
+        "updated. Datasets still shared as before: Road centerlines (Internal)."
     )
+    assert waiting.messages[1].fix == "Publish again once the datasets are ready."
 
     if reshared:
         await _reshare(map_id, "internal")
@@ -321,8 +321,8 @@ async def test_a_held_dataset_is_named_with_the_level_it_still_has(
 
     assert (result.action, result.run_id) == ("blocked", held.run_id), result
     assert _coded(on_map) == [("A052", "error"), ("A077", "info")]
-    assert "is already Private" in on_map.messages[1].message
-    assert on_map.messages[1].message.endswith("they had: Roads (Internal).")
+    assert "It is Private: only its owner" in on_map.messages[1].message
+    assert on_map.messages[1].message.endswith("as before: Roads (Internal).")
     assert (await _record(test_db_session, held.dataset_id))[0] == "internal"
     assert await _level(test_db_session, map_id) == "private"
 
@@ -744,6 +744,77 @@ async def test_the_map_records_one_change_of_sharing_and_no_edit(
         assert await _audited(test_db_session, map_id, "visibility") == audited + 1
         assert await _audited(test_db_session, map_id, "groups") == int(to_group)
     assert await _level(test_db_session, map_id) == level
+
+
+@pytest.mark.parametrize("before", ["internal", "public", "restricted"])
+@pytest.mark.parametrize("to_group", [False, True], ids=["private", "group"])
+async def test_the_history_of_a_lowered_map_is_one_change_then_the_publish(
+    client, admin_auth_header, test_db_session, user, data, before, to_group
+):
+    _, member = await _editor(client, test_db_session, admin_auth_header)
+    kept = await _group(test_db_session, user.id)
+    left = await _group(test_db_session, user.id, member.id)
+    level = "internal" if before == "restricted" else before
+    dataset_id, map_id = await _both(test_db_session, user, data, level)
+    if before == "restricted":
+        await _restricted(test_db_session, dataset_id, map_id, kept, left)
+    known = {event.id for event in await _history(test_db_session, map_id)}
+    sharing = {"visibility": "private", "groups": [str(kept.id)] if to_group else []}
+
+    result, [on_map], _ = await _publish(
+        test_db_session, user, data(**sharing), _map_entry(**sharing)
+    )
+
+    after = "restricted" if to_group else "private"
+    assert (result.action, on_map.action) == ("update", "update"), result
+    assert await _level(test_db_session, map_id) == after
+    changed = [("map.visibility_update", before, after)] if before != after else []
+    assert [
+        (event.action, event.details.get("previous"), event.details.get("current"))
+        for event in await _history(test_db_session, map_id)
+        if event.id not in known
+    ] == [*changed, ("manifest.publish", None, None)]
+
+
+@pytest.mark.parametrize("theirs", [True, False], ids=["another_owner", "own"])
+async def test_only_the_callers_own_datasets_decide_that_a_map_is_lowered_first(
+    client, admin_auth_header, test_db_session, user, data, theirs
+):
+    """Lowering the map for a key of somebody else's would tell the caller
+    how that dataset is shared."""
+    _, map_id = await _both(test_db_session, user, data, "internal")
+    await _set_record(
+        test_db_session,
+        (await _layers(test_db_session, map_id))[0].dataset_id,
+        "private",
+        "published",
+    )
+    _, other = await _editor(client, test_db_session, admin_auth_header)
+    roads = {**data(visibility="internal"), "key": "roads-data"}
+    roads_id = await _published_v2(test_db_session, other if theirs else user, roads)
+    await _set_record(test_db_session, roads_id, "internal", "published")
+    # On the map, but in no layer the publish names.
+    test_db_session.add(manifest_narrowing.MapLayer(map_id=map_id, dataset_id=roads_id))
+    await test_db_session.commit()
+    levels = []
+    real = manifest_service._run_entries
+
+    async def look(*args):
+        if not args[1].dry_run:
+            levels.append(await _level(test_db_session, map_id))
+        return await real(*args)
+
+    with patch.object(manifest_service, "_run_entries", look):
+        _, [on_map], _ = await _publish(
+            test_db_session,
+            user,
+            data(visibility="private"),
+            _map_entry(visibility="private"),
+            also={**roads, "visibility": "private"},
+        )
+
+    assert levels == ["internal" if theirs else "private"]
+    assert "A077" not in [m.code for m in on_map.messages]
 
 
 async def test_the_map_sent_again_after_the_job_is_written_as_if_first(
