@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -230,9 +231,9 @@ async def test_a_builder_edit_keeps_every_styling_field_and_answers_a070(
 
     for result in (checked, kept):
         assert (result.action, result.styling) == ("update", "kept")
-        assert _codes(result) == [("A070", "info", None)]
-        assert "since the last publish that replaced it" in result.messages[0].message
-        assert f"Updated layer style by {admin.username}," in result.messages[0].message
+        assert _codes(result) == [("A078", "warning", None), ("A070", "info", None)]
+        assert "since the last publish that replaced it" in result.messages[1].message
+        assert f"Updated layer style by {admin.username}," in result.messages[1].message
     assert await _state(test_db_session, created.map_id) == before
     map_obj = await _map_row(test_db_session, created.map_id)
     assert (map_obj.name, map_obj.description) == ("New name", "New description")
@@ -966,6 +967,28 @@ async def _dry_run_then_apply(session, user, entry):
         applied.messages,
     )
     return applied
+
+
+async def test_a_publish_that_renames_the_map_names_both(test_db_session, clean_tables):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    first = _publish(dataset_id, name="Cafés 2025")
+    assert (await _dry_run_then_apply(test_db_session, admin, first)).messages == []
+    # The same name as a macOS file name spells it.
+    same = _publish(dataset_id, name=unicodedata.normalize("NFD", "Cafés 2025"))
+    assert (await _dry_run_then_apply(test_db_session, admin, same)).messages == []
+
+    renamed = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, name="Cafés 2026")
+    )
+
+    [warning] = renamed.messages
+    assert (warning.code, warning.severity) == ("A078", "warning")
+    assert warning.message == (
+        "This publish renames the map 'Cafés 2025' in GeoLens to 'Cafés 2026' "
+        "and updates its layers."
+    )
+    assert (await _map_row(test_db_session, renamed.map_id)).name == "Cafés 2026"
 
 
 async def _written(session, map_id) -> list[tuple[bool, bool, bool, bool]]:

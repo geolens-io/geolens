@@ -78,6 +78,7 @@ from app.modules.catalog.maps.manifest_messages import (
     error_result as _error_result,
     listed as _listed,
     message as _message,
+    renamed,
     problem as _problem,
     short as _short,
 )
@@ -679,7 +680,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     map_obj, writable = await _writable_map(
         session, entry.key, user, lock=not request.dry_run
     )
-    messages: list[dict[str, Any]] = []
+    messages = renamed(map_obj.name if map_obj else None, entry.name)
     if not request.may_edit_maps:
         messages.append(
             _message(

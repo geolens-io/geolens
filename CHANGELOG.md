@@ -459,6 +459,9 @@ restart and what to do when an upgrade fails partway.
 - When a publish keeps the map's styling (`A070`) and the layers end in another
   order than the one sent, the message now says that a new layer can be lower
   than you put it.
+- A version 2 publish that changes the name of an existing map now says so in new
+  warning `A078`, with both names, in a dry run too. It used to rename the map
+  and update its layers without a word.
 - The warnings of a version 2 publish use plain words that fit any desktop
   program. They no longer name an "Organization" level, a `styling` value, an API
   route or a sign-in that a program with an API key doesn't have. The codes are
