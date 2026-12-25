@@ -626,8 +626,8 @@ restart and what to do when an upgrade fails partway.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - French and Spanish counts of features and rows use their wording for a
-  million, such as "de lignes" and "de filas". So do the other counts that
-  have a form for a million, such as maps, layers and filters.
+  million, such as "de lignes" and "de filas". So do counts of other things,
+  such as maps, layers and filters.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
