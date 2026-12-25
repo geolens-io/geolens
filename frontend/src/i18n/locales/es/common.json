@@ -21,6 +21,7 @@
   "reload": "Recargar página",
   "noResults": "No se encontraron resultados",
   "notAvailable": "N/D",
+  "bboxRange": "({{west}}, {{south}}) a ({{east}}, {{north}})",
   "notificationsRegion": "Notificaciones",
   "none": "Ninguno",
   "yesterday": "Ayer, {{time}}",
