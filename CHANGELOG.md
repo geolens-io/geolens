@@ -848,10 +848,13 @@ restart and what to do when an upgrade fails partway.
   part of its data type, such as a 16-bit satellite scene or an 8-bit raster
   with a few class numbers. Without a stretch of its own, or with Min/Max, it is
   now drawn over its data range on dataset pages, in maps and through its tile
-  address. If a few extreme values fill most of that range, it is drawn from the
-  2nd to the 98th percentile. These look the same as before: layers set to
-  Percentile or Std Deviation, 8-bit color and grayscale pictures, rasters with
-  a color table, terrain, floating-point rasters and single-band signed rasters.
+  address. Mosaics and band stacks of 16-bit rasters get brighter too, and so
+  does any 8-bit raster with one or two bands whose values all stay below 128,
+  such as a dark scan or percent cover. If a few extreme values fill most of the
+  range, the raster is drawn from the 2nd to the 98th percentile. These look the
+  same as before: layers set to Percentile or Std Deviation, 8-bit color
+  pictures, 8-bit grayscale pictures that reach 128, rasters with a color table,
+  terrain, floating-point rasters and single-band signed rasters.
   Neighboring scenes uploaded as separate datasets each use their own range, so
   their brightness may no longer match. Stored map cards and share pictures stay
   dark until the map is saved again, and a mosaic of 8-bit class rasters stays
