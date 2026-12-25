@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+import zipfile
 from unittest import mock
 
 import pytest
@@ -78,6 +79,102 @@ async def test_removes_the_local_copy_after_success(tmp_path):
     downloaded.write_bytes(b"x")
     await _run(mock.AsyncMock(return_value={}), downloaded)
     assert not downloaded.exists()
+
+
+def _zip(path, *names):
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in names:
+            archive.writestr(name, "x")
+    return str(path)
+
+
+_SHP = ("secret-zones.shp", "secret-zones.shx", "secret-zones.dbf")
+
+
+@pytest.mark.parametrize(
+    ("names", "code", "formats"),
+    [
+        (("a.geojson", "b.gpkg"), "archive_mixed_content", "GeoJSON, GeoPackage"),
+        (("a.geojson", "b.geojson"), "archive_mixed_content", "GeoJSON"),
+        (("a.geojson", "readme.txt"), "archive_mixed_content", "GeoJSON"),
+        (
+            ("a.kml", "b.tif", "c.csv", "sub/x.gdb/a01.gdbtable", *_SHP),
+            "archive_mixed_content",
+            "CSV, File geodatabase, GeoTIFF, KML, Shapefile",
+        ),
+        (("in/secret.tif", "b.tiff"), "archive_holds_rasters", None),
+        (("notes.txt", "scan.pdf"), "archive_no_data", None),
+        ((), "archive_no_data", None),
+        (("city/tileset.json", "city/0.b3dm"), "archive_holds_tileset", None),
+        (("only.geojson",), "preview_failed", None),
+        (("__MACOSX/._a.geojson", ".DS_Store", "a.geojson"), "preview_failed", None),
+        ((*_SHP, "secret-zones.shp.xml"), "preview_failed", None),
+    ],
+)
+async def test_an_unreadable_zip_is_refused_by_what_it_holds(
+    tmp_path, names, code, formats
+):
+    """The refusal names the formats in the ZIP, never a member, folder or GDAL text."""
+    path = _zip(tmp_path / "up.zip", *names)
+    failure = RuntimeError("ogrinfo failed: /vsizip/staged/secret")
+    with pytest.raises(HTTPException) as caught:
+        await preview_vector_file(
+            mock.AsyncMock(side_effect=failure),
+            path,
+            None,
+            job_id=uuid.uuid4(),
+            downloaded=None,
+        )
+    detail = caught.value.detail
+    assert detail["code"] == code
+    assert detail.get("formats") == formats
+    assert "secret" not in detail["message"] and "/vsizip" not in detail["message"]
+
+
+async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
+    """A truncated archive has no readable contents to name."""
+    path = tmp_path / "cut.zip"
+    path.write_bytes(b"PK\x03\x04 cut")
+    with pytest.raises(HTTPException) as caught:
+        await preview_vector_file(
+            mock.AsyncMock(side_effect=RuntimeError("x")),
+            str(path),
+            None,
+            job_id=uuid.uuid4(),
+            downloaded=None,
+        )
+    assert caught.value.detail["code"] == "preview_failed"
+
+
+@pytest.mark.parametrize(
+    ("names", "driver", "layers", "layer_name", "left_out"),
+    [
+        ((*_SHP, "a.geojson", "b.tif"), "ESRI Shapefile", 1, None, ["GeoJSON", "GeoTIFF"]),
+        ((*_SHP, "sub/other.shp"), "ESRI Shapefile", 1, None, ["Shapefile"]),
+        ((*_SHP, "other.shp"), "ESRI Shapefile", 2, None, []),
+        ((*_SHP, "other.shp"), "ESRI Shapefile", 1, "other", []),
+        ((*_SHP, "readme.txt"), "ESRI Shapefile", 1, None, []),
+        (("a.gdb/a.gdbtable", "b.csv"), "OpenFileGDB", 1, None, ["CSV"]),
+        (("a.csv", "b.csv"), "CSV", 2, None, []),
+        ((*_SHP, "a.geojson"), None, 1, None, []),
+    ],
+)  # fmt: skip
+async def test_a_partly_read_zip_reports_the_formats_left_out(
+    tmp_path, names, driver, layers, layer_name, left_out
+):
+    """A ZIP that GDAL reads in part lists the data formats the import leaves out."""
+    info = {
+        "driver": driver,
+        "all_layers": [{"name": str(i)} for i in range(layers)] if layers > 1 else None,
+    }
+    result = await preview_vector_file(
+        mock.AsyncMock(return_value=info),
+        _zip(tmp_path / "up.zip", *names),
+        layer_name,
+        job_id=uuid.uuid4(),
+        downloaded=None,
+    )
+    assert result["left_out_formats"] == left_out
 
 
 @pytest.mark.parametrize(

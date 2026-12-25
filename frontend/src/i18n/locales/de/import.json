@@ -434,7 +434,8 @@
     "noSampleData": "Keine Beispieldaten verfügbar",
     "geometryDetected": "Geometriespalten erkannt",
     "nonSpatial": "Nicht-räumliche Tabelle",
-    "attachmentsOmitted": "Diese Geodatabase enthält Tabellen mit Anhängen. GeoLens importiert keine Anhänge. Bewahren Sie daher die Originaldatei auf."
+    "attachmentsOmitted": "Diese Geodatabase enthält Tabellen mit Anhängen. GeoLens importiert keine Anhänge. Bewahren Sie daher die Originaldatei auf.",
+    "archiveLeftOut": "Dieses ZIP enthält auch Daten, die dieser Import auslässt: {{formats}}. Laden Sie sie separat hoch, wenn Sie sie benötigen."
   },
   "metadata": {
     "title": "Importeinstellungen",

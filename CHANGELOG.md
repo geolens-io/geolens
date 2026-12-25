@@ -860,6 +860,11 @@ restart and what to do when an upgrade fails partway.
   raster has no CRS, the review says so and asks for its EPSG code before the
   import can start. When a file read as EPSG:4326 has coordinates outside
   longitude and latitude, the review warns that the import would remove them.
+- A ZIP that GeoLens can't read as one dataset is refused with the data formats
+  found in it and what to do. The codes are `archive_mixed_content`,
+  `archive_holds_rasters`, `archive_holds_tileset` and `archive_no_data`
+  instead of `preview_failed`. When only part of a ZIP is imported, the review
+  names the formats left out.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

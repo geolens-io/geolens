@@ -4,7 +4,9 @@ import { BulkReviewList } from '../BulkReviewList';
 
 const NOTICE = /has attachment tables/;
 
-function entry(omitted: { attachments_omitted?: boolean | null }): FileEntry {
+type Omitted = { attachments_omitted?: boolean | null; left_out_formats?: string[] };
+
+function entry(omitted: Omitted): FileEntry {
   return {
     id: 'entry-1',
     file: null,
@@ -30,7 +32,7 @@ function entry(omitted: { attachments_omitted?: boolean | null }): FileEntry {
   };
 }
 
-function renderList(omitted: { attachments_omitted?: boolean | null }) {
+function renderList(omitted: Omitted) {
   render(
     <BulkReviewList
       entries={[entry(omitted)]}
@@ -55,4 +57,16 @@ describe('BulkReviewList, geodatabase attachments', () => {
       expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     },
   );
+});
+
+describe('BulkReviewList, a ZIP read in part', () => {
+  it('names the formats the import leaves out', () => {
+    renderList({ left_out_formats: ['GeoJSON', 'GeoTIFF'] });
+    expect(screen.getByText(/leaves out: GeoJSON, GeoTIFF\./)).toBeVisible();
+  });
+
+  it('says nothing when the whole ZIP is imported', () => {
+    renderList({ left_out_formats: [] });
+    expect(screen.queryByText(/leaves out/)).not.toBeInTheDocument();
+  });
 });

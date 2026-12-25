@@ -14,12 +14,14 @@ from typing import Any
 import structlog
 from fastapi import HTTPException, status
 
+from app.core.async_io import run_in_thread_draining
 from app.core.missing_crs import assumes_4326, check_missing_crs
 from app.core.upload_errors import (
     IngestCeilingError,
     UnsafeUploadError,
     refusal_detail,
 )
+from app.platform.archive_contents import left_out_formats, unreadable_archive_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -47,7 +49,9 @@ def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
     return west < -180 or east > 360 or south < -90 or north > 90
 
 
-def _add_review_facts(path: str, info: dict[str, Any]) -> None:
+async def _add_review_facts(
+    path: str, info: dict[str, Any], layer_name: str | None
+) -> None:
     """Add what the review has to say before an import can go well."""
     info["crs_required"] = (
         check_missing_crs(
@@ -61,6 +65,15 @@ def _add_review_facts(path: str, info: dict[str, Any]) -> None:
         is not None
     )
     info["coordinates_outside_lonlat"] = _outside_lonlat(path, info)
+    layers = info.get("all_layers")
+    # A named layer read without the list of its neighbours says nothing about
+    # how many there are.
+    layer_count = len(layers) if layers else (None if layer_name else 1)
+    info["left_out_formats"] = await run_in_thread_draining(
+        lambda: left_out_formats(
+            path, driver=info.get("driver"), layer_count=layer_count
+        )
+    )
 
 
 async def preview_vector_file(
@@ -73,15 +86,16 @@ async def preview_vector_file(
 ) -> dict[str, Any]:
     """Run ``preview(path, layer_name=layer_name)`` and return what it reads.
 
-    The result also carries ``crs_required`` and
-    ``coordinates_outside_lonlat``. A ceiling or content refusal answers 422
-    with its coded detail; any other failure answers 422 ``preview_failed``. ``downloaded``, the
+    The result also carries ``crs_required``, ``coordinates_outside_lonlat``
+    and ``left_out_formats``. A ceiling or content refusal answers 422 with
+    its coded detail, and so does a ZIP whose contents explain the failure;
+    any other failure answers 422 ``preview_failed``. ``downloaded``, the
     local copy of a stored upload, is removed on every path.
     """
     try:
         info = await preview(path, layer_name=layer_name)
         if path is not None:
-            _add_review_facts(path, info)
+            await _add_review_facts(path, info, layer_name)
         return info
     except (IngestCeilingError, UnsafeUploadError) as exc:
         # Server-authored text that names the limit or the blocked content and
@@ -92,6 +106,16 @@ async def preview_vector_file(
         ) from exc
     except Exception as exc:  # broad: GDAL subprocess can raise various errors on unsupported/malformed files
         logger.exception("ogrinfo_preview failed", job_id=str(job_id), error=str(exc))
+        refusal = (
+            await run_in_thread_draining(unreadable_archive_refusal, path)
+            if path is not None
+            else None
+        )
+        if refusal is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=refusal_detail(refusal),
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={

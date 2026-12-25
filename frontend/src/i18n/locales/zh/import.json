@@ -513,7 +513,8 @@
     "noSampleData": "无可用示例数据",
     "geometryDetected": "检测到几何列",
     "nonSpatial": "非空间表",
-    "attachmentsOmitted": "此地理数据库包含附件表。GeoLens 不会导入附件，请保留原始文件。"
+    "attachmentsOmitted": "此地理数据库包含附件表。GeoLens 不会导入附件，请保留原始文件。",
+    "archiveLeftOut": "此 ZIP 还包含本次导入会忽略的数据：{{formats}}。如有需要，请单独上传。"
   },
   "metadata": {
     "title": "导入设置",

@@ -20,6 +20,7 @@ import type {
 import { allowedTilesetExtensions, crsFormProps, isFilePreview, isRasterPreview, isTilesetPreview } from './utils';
 import { ImportPreview } from './ImportPreview';
 import { ImportMetadataForm } from './ImportMetadataForm';
+import { OmittedDataNotes } from './OmittedDataNotes';
 import { UploadKindChoice } from './UploadKindChoice';
 import { JobProgress } from './JobProgress';
 import { Button } from '@/components/ui/button';
@@ -502,9 +503,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
             </Select>
           </div>
         )}
-        {fp?.attachments_omitted && (
-          <p className="text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
-        )}
+        {fp && <OmittedDataNotes preview={fp} />}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <ImportMetadataForm
           defaultName={previewData.source_filename ?? fp?.layer_name ?? ''}

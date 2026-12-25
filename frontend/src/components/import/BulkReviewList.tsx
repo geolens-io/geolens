@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { ImportMetadataForm, type GeometryDraft } from './ImportMetadataForm';
+import { OmittedDataNotes } from './OmittedDataNotes';
 import { TilesetFacts } from './TilesetFacts';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
@@ -552,9 +553,7 @@ export function BulkReviewList({
                       </div>
                     )}
 
-                  {isFilePreview(entry.previewData) && entry.previewData.attachments_omitted && (
-                    <p className="mb-3 text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
-                  )}
+                  {isFilePreview(entry.previewData) && <OmittedDataNotes preview={entry.previewData} />}
 
                   {/* "Ingest all layers" button for multi-layer files */}
                   {isFilePreview(entry.previewData) &&

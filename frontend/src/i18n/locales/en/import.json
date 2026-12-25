@@ -513,7 +513,8 @@
     "noSampleData": "No sample data available",
     "geometryDetected": "Geometry columns detected",
     "nonSpatial": "Non-spatial table",
-    "attachmentsOmitted": "This geodatabase has attachment tables. GeoLens doesn't import attachments, so keep the original file."
+    "attachmentsOmitted": "This geodatabase has attachment tables. GeoLens doesn't import attachments, so keep the original file.",
+    "archiveLeftOut": "This ZIP also holds data that this import leaves out: {{formats}}. Upload it separately if you need it."
   },
   "metadata": {
     "title": "Import Settings",

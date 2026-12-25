@@ -434,7 +434,8 @@
     "noSampleData": "No hay datos de muestra disponibles",
     "geometryDetected": "Columnas de geometría detectadas",
     "nonSpatial": "Tabla no espacial",
-    "attachmentsOmitted": "Esta geodatabase tiene tablas de archivos adjuntos. GeoLens no importa archivos adjuntos, así que conserve el archivo original."
+    "attachmentsOmitted": "Esta geodatabase tiene tablas de archivos adjuntos. GeoLens no importa archivos adjuntos, así que conserve el archivo original.",
+    "archiveLeftOut": "Este ZIP también contiene datos que esta importación omite: {{formats}}. Súbalos por separado si los necesita."
   },
   "metadata": {
     "title": "Configuración de importación",

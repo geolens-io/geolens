@@ -434,7 +434,8 @@
     "noSampleData": "Aucune donnée d'exemple disponible",
     "geometryDetected": "Colonnes de géométrie détectées",
     "nonSpatial": "Table non spatiale",
-    "attachmentsOmitted": "Cette géodatabase contient des tables de pièces jointes. GeoLens n'importe pas les pièces jointes ; conservez donc le fichier d'origine."
+    "attachmentsOmitted": "Cette géodatabase contient des tables de pièces jointes. GeoLens n'importe pas les pièces jointes ; conservez donc le fichier d'origine.",
+    "archiveLeftOut": "Ce ZIP contient aussi des données que cette importation laisse de côté : {{formats}}. Téléversez-les séparément si vous en avez besoin."
   },
   "metadata": {
     "title": "Paramètres d'importation",

@@ -193,6 +193,10 @@ const SOURCE_VALIDATION_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
  * `backend/tests/test_upload_refusal_codes.py`.
  */
 const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
+  archive_holds_rasters: 'errors.uploadArchiveHoldsRasters',
+  archive_holds_tileset: 'errors.uploadArchiveHoldsTileset',
+  archive_mixed_content: 'errors.uploadArchiveMixedContent',
+  archive_no_data: 'errors.uploadArchiveNoData',
   content_type_mismatch: 'errors.uploadContentTypeMismatch',
   corrupt_archive_member: 'errors.uploadCorruptArchiveMember',
   disallowed_extension: 'errors.uploadDisallowedExtension',
