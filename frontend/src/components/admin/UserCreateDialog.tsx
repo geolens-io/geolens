@@ -24,7 +24,7 @@ interface UserCreateDialogProps {
 }
 
 export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) {
-  const { t } = useTranslation(['admin', 'auth']);
+  const { t } = useTranslation('admin');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

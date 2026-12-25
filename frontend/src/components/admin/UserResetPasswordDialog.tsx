@@ -35,7 +35,7 @@ interface UserResetPasswordDialogProps {
  * one-time panel, a screenshot). The state is dropped on close and on success.
  */
 export function UserResetPasswordDialog({ user, open, onOpenChange }: UserResetPasswordDialogProps) {
-  const { t } = useTranslation(['admin', 'auth']);
+  const { t } = useTranslation('admin');
   const currentUserId = useAuthStore((state) => state.user?.id);
   const [password, setPassword] = useState('');
 
