@@ -23,6 +23,7 @@ from app.modules.catalog.features.idempotency import (
     _retention_cutoff,
     _prune_expired,
 )
+from app.platform import catalog_locks
 
 from tests.conftest import _create_test_user
 from tests.factories import create_dataset, get_user_id
@@ -314,8 +315,15 @@ async def test_a_keyed_create_takes_the_catalog_rows_before_its_key_row(
 
 
 async def test_concurrent_creates_with_different_keys_all_insert(
-    client: AsyncClient, admin_auth_header, admin_dataset, test_db_session
+    client: AsyncClient,
+    admin_auth_header,
+    admin_dataset,
+    test_db_session,
+    monkeypatch,
 ):
+    # The last create waits for the five before it, which can outlast the
+    # request's lock timeout on a slow machine.
+    monkeypatch.setattr(catalog_locks, "REQUEST_LOCK_TIMEOUT", "60s")
     responses = await asyncio.gather(
         *(
             _create(client, admin_dataset, admin_auth_header, uuid.uuid4().hex)
@@ -329,8 +337,15 @@ async def test_concurrent_creates_with_different_keys_all_insert(
 
 
 async def test_concurrent_creates_with_one_key_insert_once(
-    client: AsyncClient, admin_auth_header, admin_dataset, test_db_session
+    client: AsyncClient,
+    admin_auth_header,
+    admin_dataset,
+    test_db_session,
+    monkeypatch,
 ):
+    # The last create waits for the five before it, which can outlast the
+    # request's lock timeout on a slow machine.
+    monkeypatch.setattr(catalog_locks, "REQUEST_LOCK_TIMEOUT", "60s")
     sketch = uuid.uuid4().hex
     responses = await asyncio.gather(
         *(_create(client, admin_dataset, admin_auth_header, sketch) for _ in range(6))

@@ -23,8 +23,8 @@ stops the API and the worker, as before. `EXTENSION_API_VERSION` stays at 31.
 Publish manifest version 2 is still a preview and may change in any release;
 version 1 is stable.
 
-REST contract changes, each described below: callers with no session or API
-key get null for the account fields on datasets, records, collections, maps and
+REST contract changes, each described below: callers with no session or API key
+get null for the account fields on datasets, records, collections, maps and
 stories; saving a rate limit, page size or upload limit refuses booleans and
 fractions; export requests answer 429 with `Retry-After` when every export slot
 is busy, and so do tile requests past the render limit; a filter on a column
@@ -35,8 +35,10 @@ busy; `GET /api/maps/{id}` can answer a retryable 409, `catalog_lock_conflict`;
 a map write that resends a layer whose dataset the caller can no longer read
 answers 403, and one that could remove a layer its draft never showed answers
 409; renaming a collection to a name in use answers 409, and
-`"description": null` in a collection PATCH now clears the description; an edit the database
-refuses, such as one through a read-only view, answers 400; a record
+`"description": null` in a collection PATCH now clears the description; an edit
+the database refuses, such as one through a read-only view, answers 400;
+renaming a dataset column also updates the saved maps that use it and answers
+409 while a map with a layer on the dataset is being saved; a record
 distribution with an unsupported type answers 422; and the settings 422 no
 longer repeats the refused value.
 
@@ -666,9 +668,9 @@ restart and what to do when an upgrade fails partway.
   choice. If the app itself cannot load, a retry button appears.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
-- French and Spanish counts of features and rows use their wording for a
-  million, such as "de lignes" and "de filas". So do counts of other things,
-  such as maps, layers and filters.
+- Most French and Spanish counts of features and rows use their wording for a
+  million, such as "de lignes" and "de filas". So do some counts of other
+  things, such as matching maps on the search page.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
@@ -853,15 +855,16 @@ restart and what to do when an upgrade fails partway.
   of its own, for example one published through the API, shows them as custom
   colors with Reverse turned off. A heatmap made from a graduated layer and
   saved without picking a ramp draws the ramp the builder showed, not the
-  graduated layer's ramp.
+  graduated layer's ramp. The builder's ramp also wins over a top-level `ramp`
+  that an API client wrote.
 - Switching a heatmap back to Point after reloading the map restores the
   layer's circle style instead of the default circles.
 - A name typed for a layer in the legend survives a reload on heatmaps and on
   layers with no other styling.
 - The elevation tint in an exported `style.json` draws the same colors as the
-  map builder for every ramp the picker offers. Fourteen ramps used to export as Yellow-Orange-Red
-  and five others with different stops, and the export now leaves masked pixels
-  transparent.
+  map builder for every ramp the picker offers. Fourteen ramps used to export
+  as Yellow-Orange-Red and five others with different stops, and the export now
+  leaves masked pixels transparent.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.
@@ -928,6 +931,12 @@ restart and what to do when an upgrade fails partway.
   URLs can still be a path such as the default `/api`. See
   [Upgrading](UPGRADING.md#check-the-frontend-url-settings).
   (thanks @Nitjsefnie, #4643)
+- A rerun of `geolens arcgis migrate` could put a web map's ArcGIS thumbnail
+  back on its GeoLens map after a layer was removed there. The map's picture
+  could then show that layer's data to people who can't open its dataset. Reruns
+  no longer do this. After upgrading the CLI, open and save each migrated map
+  that had a layer removed between runs, so it gets a new picture. Then check
+  the picture on the map's card, and save again if it still shows the old one.
 - Rotating an embed token, or regenerating a share link that has one, no longer
   gives the new embed token the access of the person who rotated it. Unless its
   creator rotates it, the new token keeps the old one's creator and covers no
@@ -935,6 +944,9 @@ restart and what to do when an upgrade fails partway.
   the map's current layers with the creator's access, as a new token from them
   would. A rotation by someone else answers 409 when the creator's account is
   deleted or can't sign in: revoke the token and create a new one.
+- Crafted form data sent to the sign-in or upload routes could keep an API
+  process busy before GeoLens checked who sent it. python-multipart 0.0.36
+  fixes this (CVE-2026-149228).
 
 ## [1.37.0] - 2026-12-12
 
