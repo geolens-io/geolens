@@ -469,7 +469,9 @@
     "columnNotFound": "Diese Spalte gibt es im Datensatz nicht mehr. Laden Sie die Seite neu, um die aktuellen Spalten zu sehen.",
     "uploadForbiddenTitle": "Sie können keine Daten importieren",
     "uploadForbidden": "Ihre Rolle erlaubt das Hochladen von Datensätzen nicht. Ein Administrator kann das ändern.",
-    "permissionsLoadFailed": "GeoLens konnte Ihre Berechtigungen nicht prüfen."
+    "permissionsLoadFailed": "GeoLens konnte Ihre Berechtigungen nicht prüfen.",
+    "passwordTooFewClasses": "{{field}} muss mindestens {{limit}} dieser Arten enthalten: Kleinbuchstaben, Großbuchstaben, Ziffern, Sonderzeichen.",
+    "passwordTooManyBytes": "{{field}} darf höchstens {{limit}} Byte lang sein. Buchstaben mit Akzent, andere Schriften und Emojis belegen jeweils mehr als ein Byte."
   },
   "settings": {
     "apiKeys": {

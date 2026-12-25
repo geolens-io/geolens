@@ -687,6 +687,8 @@ restart and what to do when an upgrade fails partway.
   filter lists them, and the list marks them "Complete, archive on hold".
 - When the server refuses a change on the General, Authentication, Storage or
   Network settings, or a sign-in provider, the form names and marks the field.
+- Every form that takes a new password states the whole rule, and a refusal says
+  what is missing. The browser no longer names 8 characters as the minimum.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

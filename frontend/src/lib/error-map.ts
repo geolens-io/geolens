@@ -556,6 +556,14 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
       : { key: 'errors.validationMaxLength', values: { field, limit } };
   }
 
+  if (type === 'password_too_few_classes' || type === 'password_too_many_bytes') {
+    const [key, name] = type === 'password_too_few_classes'
+      ? ['errors.passwordTooFewClasses', 'min_classes'] as const
+      : ['errors.passwordTooManyBytes', 'max_length'] as const;
+    const limit = contextValue(value.ctx, name);
+    if (limit !== undefined) return { key, values: { field, limit } };
+  }
+
   const comparisonKeys: Record<string, [ApiErrorDescriptor['key'], string]> = {
     greater_than: ['errors.validationGreaterThan', 'gt'],
     greater_than_equal: ['errors.validationGreaterThanOrEqual', 'ge'],

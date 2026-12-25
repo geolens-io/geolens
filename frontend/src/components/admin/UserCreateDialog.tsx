@@ -24,7 +24,7 @@ interface UserCreateDialogProps {
 }
 
 export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) {
-  const { t } = useTranslation('admin');
+  const { t } = useTranslation(['admin', 'auth']);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,10 +51,12 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
   const showSummary =
     createUser.error && (fieldErrors.unmatched || Object.keys(fieldErrors.fields).length === 0);
 
-  function fieldProps(field: string) {
-    return fieldErrors.fields[field]
-      ? { 'aria-invalid': true, 'aria-describedby': `create-${field}-error` }
-      : {};
+  function fieldProps(field: string, helpId?: string) {
+    const refused = Boolean(fieldErrors.fields[field]);
+    return {
+      'aria-invalid': refused || undefined,
+      'aria-describedby': [refused && `create-${field}-error`, helpId].filter(Boolean).join(' ') || undefined,
+    };
   }
 
   function fieldMessage(field: string) {
@@ -133,10 +135,12 @@ export function UserCreateDialog({ open, onOpenChange }: UserCreateDialogProps) 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={8}
-              placeholder={t('userCreate.placeholders.password')}
-              {...fieldProps('password')}
+              autoComplete="new-password"
+              {...fieldProps('password', 'create-password-hint')}
             />
+            <p id="create-password-hint" className="text-xs text-muted-foreground">
+              {t('auth:passwordRequirement')}
+            </p>
             {fieldMessage('password')}
           </div>
           <div className="space-y-2">

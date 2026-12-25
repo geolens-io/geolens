@@ -469,7 +469,9 @@
     "columnNotFound": "Cette colonne n'existe plus dans le jeu de données. Rechargez la page pour voir les colonnes actuelles.",
     "uploadForbiddenTitle": "Vous ne pouvez pas importer de données",
     "uploadForbidden": "Votre rôle ne permet pas de téléverser des jeux de données. Un administrateur peut changer cela.",
-    "permissionsLoadFailed": "GeoLens n'a pas pu vérifier vos permissions."
+    "permissionsLoadFailed": "GeoLens n'a pas pu vérifier vos permissions.",
+    "passwordTooFewClasses": "{{field}} doit contenir au moins {{limit}} de ces types : minuscules, majuscules, chiffres, symboles.",
+    "passwordTooManyBytes": "{{field}} doit faire au plus {{limit}} octets. Les lettres accentuées, les autres écritures et les émojis prennent chacun plus d'un octet."
   },
   "settings": {
     "apiKeys": {

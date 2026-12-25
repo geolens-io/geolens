@@ -633,7 +633,9 @@
     "columnNotFound": "This column no longer exists in the dataset. Reload the page to see its current columns.",
     "uploadForbiddenTitle": "You can't import data",
     "uploadForbidden": "Your role doesn't include uploading datasets. An administrator can change that.",
-    "permissionsLoadFailed": "GeoLens couldn't check your permissions."
+    "permissionsLoadFailed": "GeoLens couldn't check your permissions.",
+    "passwordTooFewClasses": "{{field}} must include at least {{limit}} of these: lowercase letters, uppercase letters, digits, symbols.",
+    "passwordTooManyBytes": "{{field}} must be at most {{limit}} bytes. Accented letters, other scripts and emoji take more than one byte each."
   },
   "settings": {
     "apiKeys": {

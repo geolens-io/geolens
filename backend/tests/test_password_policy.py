@@ -266,6 +266,50 @@ class TestAdminCreateUserPasswordPolicy:
         )
 
 
+class TestPasswordRefusalNamesTheRule:
+    """A refused password's field error carries the rule and its configured limit."""
+
+    @pytest.mark.parametrize(
+        ("password", "expected"),
+        [
+            ("Ab1!", ("string_too_short", {"min_length": 14})),
+            ("abcdefghijklmnopqr", ("password_too_few_classes", {"min_classes": 3})),
+            ("Aa1" + "é" * 40, ("password_too_many_bytes", {"max_length": 72})),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("path", "field", "body"),
+        [
+            ("/auth/register/", "password", {"username": "someone"}),
+            ("/auth/change-password/", "new_password", {"current_password": "x"}),
+            ("/admin/users/", "password", {"username": "someone"}),
+            (f"/admin/users/{uuid.UUID(int=0)}/reset-password/", "password", {}),
+        ],
+    )
+    async def test_every_password_form(
+        self,
+        client: AsyncClient,
+        admin_auth_header: dict,
+        monkeypatch,
+        path,
+        field,
+        body,
+        password,
+        expected,
+    ):
+        monkeypatch.setattr(settings, "password_min_length", 14)
+        monkeypatch.setattr(
+            REGISTRATION_ENABLED, "get_uncached", AsyncMock(return_value=True)
+        )
+        resp = await client.post(
+            path, json={**body, field: password}, headers=admin_auth_header
+        )
+
+        assert resp.status_code == 422, resp.text
+        entry = next(e for e in resp.json()["errors"] if e["loc"] == ["body", field])
+        assert (entry["type"], entry["ctx"]) == expected
+
+
 class TestPasswordMinLengthEnvOverride:
     """PASSWORD_MIN_LENGTH env override must relax the policy."""
 

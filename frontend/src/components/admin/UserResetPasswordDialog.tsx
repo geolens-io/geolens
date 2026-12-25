@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
+import { ApiError } from '@/api/client';
+import { describeFieldErrors } from '@/lib/error-map';
 import { useResetUserPassword } from '@/hooks/use-admin';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAuth } from '@/hooks/use-auth';
@@ -33,13 +35,17 @@ interface UserResetPasswordDialogProps {
  * one-time panel, a screenshot). The state is dropped on close and on success.
  */
 export function UserResetPasswordDialog({ user, open, onOpenChange }: UserResetPasswordDialogProps) {
-  const { t } = useTranslation('admin');
+  const { t } = useTranslation(['admin', 'auth']);
   const currentUserId = useAuthStore((state) => state.user?.id);
   const [password, setPassword] = useState('');
 
   const resetPassword = useResetUserPassword();
   const { logout } = useAuth();
   const isSelf = user.id === currentUserId;
+  const refusal = describeFieldErrors(
+    resetPassword.error instanceof ApiError ? resetPassword.error.fieldErrors : undefined,
+    { password: t('users.resetPasswordDialog.passwordLabel') },
+  ).fields.password;
 
   useEffect(() => {
     if (open) setPassword('');
@@ -112,12 +118,10 @@ export function UserResetPasswordDialog({ user, open, onOpenChange }: UserResetP
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              // The client floor stays at the schema's fast-fail minimum, not
-              // the policy's 12: PASSWORD_MIN_LENGTH is configurable, and an
-              // instance that lowered it must not have valid values blocked
-              // here. The placeholder states the default the API describes.
-              minLength={8}
-              placeholder={t('users.resetPasswordDialog.passwordPlaceholder')}
+              // No minLength: PASSWORD_MIN_LENGTH is configurable, so only the
+              // server knows the rule. The hint states the default.
+              aria-invalid={refusal ? true : undefined}
+              aria-describedby={`${refusal ? 'reset-password-error ' : ''}reset-password-rule`}
               // autoComplete="off" alone does not stop Chrome from
               // offering a saved password on a password-type field. This value
               // belongs to someone else's account, so opt out of every password
@@ -128,6 +132,9 @@ export function UserResetPasswordDialog({ user, open, onOpenChange }: UserResetP
               data-bwignore
               disabled={resetPassword.isPending}
             />
+            <p id="reset-password-rule" className="text-xs text-muted-foreground">
+              {t('auth:passwordRequirement')}
+            </p>
             <p className="text-xs text-muted-foreground">{t('users.resetPasswordDialog.hint')}</p>
             {isSelf && (
               <p className="text-xs text-muted-foreground">
@@ -136,10 +143,10 @@ export function UserResetPasswordDialog({ user, open, onOpenChange }: UserResetP
             )}
           </div>
           {resetPassword.error && (
-            <p className="text-sm text-destructive">
-              {resetPassword.error instanceof Error
+            <p id="reset-password-error" className="text-sm text-destructive">
+              {refusal ?? (resetPassword.error instanceof Error
                 ? resetPassword.error.message
-                : t('users.resetPasswordDialog.error')}
+                : t('users.resetPasswordDialog.error'))}
             </p>
           )}
           <DialogFooter>

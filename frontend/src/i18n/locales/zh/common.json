@@ -633,7 +633,9 @@
     "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。",
     "uploadForbiddenTitle": "您无法导入数据",
     "uploadForbidden": "您的角色没有上传数据集的权限。管理员可以更改此设置。",
-    "permissionsLoadFailed": "GeoLens 无法检查您的权限。"
+    "permissionsLoadFailed": "GeoLens 无法检查您的权限。",
+    "passwordTooFewClasses": "{{field}} 必须至少包含以下类别中的 {{limit}} 类：小写字母、大写字母、数字、符号。",
+    "passwordTooManyBytes": "{{field}} 最多为 {{limit}} 字节。带重音的字母、其他文字和表情符号每个占用超过一个字节。"
   },
   "settings": {
     "apiKeys": {

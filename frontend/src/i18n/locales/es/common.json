@@ -469,7 +469,9 @@
     "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales.",
     "uploadForbiddenTitle": "No puede importar datos",
     "uploadForbidden": "Su rol no permite subir conjuntos de datos. Un administrador puede cambiarlo.",
-    "permissionsLoadFailed": "GeoLens no pudo comprobar sus permisos."
+    "permissionsLoadFailed": "GeoLens no pudo comprobar sus permisos.",
+    "passwordTooFewClasses": "{{field}} debe incluir al menos {{limit}} de estos tipos: minúsculas, mayúsculas, dígitos y símbolos.",
+    "passwordTooManyBytes": "{{field}} puede tener como máximo {{limit}} bytes. Las letras con acento, otros alfabetos y los emojis ocupan más de un byte cada uno."
   },
   "settings": {
     "apiKeys": {
