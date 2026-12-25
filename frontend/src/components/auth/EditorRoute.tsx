@@ -1,13 +1,10 @@
-import { Link, Outlet } from 'react-router';
+import { Outlet } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
-import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useAuthStore } from '@/stores/auth-store';
 
 export function EditorRoute() {
   const { t } = useTranslation();
   const isEditor = useAuthStore((s) => s.isEditor());
-  useDocumentTitle(isEditor ? null : t('errors.forbiddenEditor'));
 
   if (!isEditor) {
     return (
@@ -16,9 +13,6 @@ export function EditorRoute() {
         <p className="mt-2 text-muted-foreground">
           {t('errors.forbiddenEditor')}
         </p>
-        <Button variant="outline" className="mt-6" asChild>
-          <Link to="/">{t('viewer.browseCatalog')}</Link>
-        </Button>
       </div>
     );
   }
