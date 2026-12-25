@@ -850,6 +850,9 @@ restart and what to do when an upgrade fails partway.
 - Each delete button on the Maps page names its map for screen readers. Cards no
   longer leave an empty band above or below the picture, and a map with nothing
   to list in its legend shows no legend panel.
+- When a session ends, the open page loads what a visitor may see. For an
+  account that can only view, Collections used to stay on its loading
+  placeholders.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
