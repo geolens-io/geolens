@@ -1016,13 +1016,15 @@ role what the login already has. Do it before you upgrade, and no export fails.
 
 Run the SQL in the GeoLens database as a superuser. On a managed database, use
 the owner of the object instead: the foreign server for a user mapping, or the
-database, schema, table or function for a grant.
+database, schema, table or function for a grant. Map tiles and AI queries read as
+`geolens_reader` too, so map it to a remote account that can only read, and grant
+it only functions that are safe for them to run.
 
-**Foreign tables.** A registered foreign table, or a table with a foreign
-partition or inheritance child, needs a user mapping for `geolens_reader` on its
-server. An ordinary view over a foreign table uses its owner's mapping and needs
-nothing. This lists the foreign tables whose server has no mapping that covers
-the role:
+**Foreign tables.** A registered foreign table, a table with a foreign partition
+or inheritance child, or a `security_invoker` view over either needs a user
+mapping for `geolens_reader` on the foreign table's server. Any other view uses
+its owner's mapping and needs nothing. This lists the foreign tables whose server
+has no mapping that covers the role:
 
 ```sql
 SELECT f.ftrelid::regclass AS foreign_table, s.srvname AS server
@@ -1076,9 +1078,6 @@ CREATE USER MAPPING FOR geolens_reader SERVER "<server>"
     OPTIONS (user '<remote user>', password '<remote password>');
 ```
 
-Map tiles and AI queries read as `geolens_reader` too, so use a remote account
-that can only read.
-
 **Views that call restricted functions.** PostgreSQL checks `EXECUTE` against the
 role that reads a view, not against the view's owner. If you revoked it from
 `PUBLIC` for a function that a registered view calls, grant it to the role. With
@@ -1103,9 +1102,13 @@ Drop those and create them again.
 ```sql
 BEGIN;
 SET LOCAL ROLE geolens_reader;
+SET LOCAL row_security = off;
 SELECT * FROM data.<table> LIMIT 1;
 ROLLBACK;
 ```
+
+An error about a row-level security policy means that the dataset's exports fall
+back to the login, as follows.
 
 GeoLens still exports as the login, and logs the warning
 `export_reader_unavailable`, when the role can't be used. Its `check` field says
@@ -1116,8 +1119,8 @@ why:
   `security_invoker` view reads.
 - `row_security`: row-level security applies to the role there and could hide
   rows from the file.
-- `temporary`: a KML or KMZ export needed geometry repair, and the role can't
-  create temporary views in this database.
+- `temporary`: for a KML or KMZ export, the role can't create temporary views in
+  this database.
 
 An export fails if row-level security is enabled on its table while it runs. The
 next one falls back as above.

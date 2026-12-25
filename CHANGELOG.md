@@ -22,12 +22,11 @@ and releases use semantic versioning.
   stays the main control. When the login can't switch to the role, the role
   has no `SELECT` on the table or row-level security applies to it there,
   GeoLens logs the warning `export_reader_unavailable` and exports as the
-  login, as before. A KML or KMZ export whose geometry needs repair does the
-  same when the role can't create temporary views. Two kinds of registered
-  dataset need a step from you before they export again: a foreign table needs
-  a user mapping for `geolens_reader`, and a view that calls functions with
-  restricted access needs `EXECUTE` on them for it. See
-  [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
+  login, as before. A KML or KMZ export does the same when the role can't create
+  temporary views. Two kinds of registered dataset need a step from you before
+  they export again: a foreign table needs a user mapping for `geolens_reader`,
+  and a view that calls functions with restricted access needs `EXECUTE` on them
+  for it. See [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
   FlatGeobuf and GeoJSON exports of some datasets imported before 1.23 no
   longer carry GDAL's stored layer metadata. Exports in `multi_tenant` mode, and
   workspace exports, keep the roles they had.
