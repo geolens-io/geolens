@@ -1,5 +1,5 @@
 """Anonymous OGC, STAC and search reads run under the shorter anonymous
-statement deadline; authenticated reads keep the API-wide one."""
+statement deadline; authenticated reads aren't held to it."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from httpx import AsyncClient
 from sqlalchemy import func, literal_column, select, text
 
+from app.core import statement_timeout
 from app.core.statement_timeout import (
-    anonymous_read_timeout_ms,
+    current_deadline_ms,
     install_api_statement_timeout,
 )
 
@@ -111,7 +112,7 @@ async def test_an_anonymous_read_past_the_deadline_gets_an_uncached_503(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(_READ_ARGS, _READS)
-async def test_the_same_read_with_credentials_keeps_the_api_deadline(
+async def test_the_same_read_with_credentials_outlasts_the_anonymous_deadline(
     client: AsyncClient,
     admin_auth_header,
     slow_read,
@@ -299,7 +300,7 @@ async def test_a_collection_document_still_degrades_on_other_errors(
 
 @pytest.mark.parametrize(
     ("anonymous", "api", "expected"),
-    [(30, 300, 30_000), (600, 300, 300_000), (0, 300, 0), (30, 0, 30_000)],
+    [(30, 300, 30_000), (600, 300, 300_000), (0, 300, 300_000), (30, 0, 30_000)],
 )
 def test_the_anonymous_deadline_never_exceeds_the_api_one(
     monkeypatch, anonymous, api, expected
@@ -308,7 +309,11 @@ def test_the_anonymous_deadline_never_exceeds_the_api_one(
 
     monkeypatch.setattr(settings, "db_anonymous_read_timeout_seconds", anonymous)
     monkeypatch.setattr(settings, "db_statement_timeout_seconds", api)
-    assert anonymous_read_timeout_ms() == expected
+    token = statement_timeout._anonymous_read.set(True)
+    try:
+        assert current_deadline_ms() == expected
+    finally:
+        statement_timeout._anonymous_read.reset(token)
 
 
 def test_the_default_is_thirty_seconds():
@@ -392,8 +397,6 @@ def test_only_read_routes_carry_the_deadline():
 @pytest.mark.parametrize("dependency", ["bound_anonymous_reads", "bound_every_read"])
 async def test_the_deadline_ends_with_its_dependency(dependency):
     from types import SimpleNamespace
-
-    from app.core import statement_timeout
 
     db = SimpleNamespace(in_transaction=lambda: False)
     if dependency == "bound_anonymous_reads":

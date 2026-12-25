@@ -29,6 +29,7 @@ from app.core.db.read_snapshot import (
 )
 from app.core.db.pg_ranges import INT8_MAX
 from app.core.db.sqlstate import BAD_QUERY_INPUT, sqlstate
+from app.core.statement_timeout import lift_read_deadline
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -423,6 +424,8 @@ async def validate_dataset(
 
     validation = await run_validation(db, dataset.record, dataset)
 
+    if refresh:
+        await lift_read_deadline(db)
     if refresh or dataset.quality_detail is None:
         quality = await get_catalog_port().compute_quality_score(
             db, dataset.table_name, dataset.column_info or [], dataset

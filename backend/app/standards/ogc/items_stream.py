@@ -75,8 +75,8 @@ class FeatureCollectionStream(StreamingResponse):
     """Streams a FeatureCollection body and always closes its iterator.
 
     The body holds a pooled connection while the client reads, so it ends
-    after *deadline_seconds* (0 means none), the deadline one statement would
-    get. A failed or cut-off body never sends its final message, so a gzip
+    after *deadline_seconds* (0 means none), which covers the whole page, not
+    one batch query. A failed or cut-off body never sends its final message, so a gzip
     response stays unterminated; the iterator is closed here rather than left
     to the garbage collector after the request's session is gone.
     """
