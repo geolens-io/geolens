@@ -828,7 +828,9 @@ restart and what to do when an upgrade fails partway.
   leave room on a portrait tablet. A column the list is sorted by stays
   visible.
 - On a shared map, the open basemap menu now sits above the legend. In windows
-  up to about 1366 px wide, a long legend could cover the first choices.
+  up to about 1366 px wide, a long legend could cover the first choices. The
+  "Basemap unavailable" message is no longer behind the legend or a story's
+  text panel; the legend moves down to make room for it.
 - Below 1280 px, the admin Jobs list shows a job's status under its filename,
   and the Users list shows an account's status under its username. On tablets,
   you had to scroll sideways to see whether a job had failed.

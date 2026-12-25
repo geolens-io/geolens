@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import type { PaddingOptions } from 'maplibre-gl';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -103,6 +103,16 @@ function openLinkOutsideFrame(event: MouseEvent<HTMLElement>) {
 // Space kept between a floating panel and the scene's centre area.
 const PANEL_GAP_PX = 16;
 const NO_PADDING: PaddingOptions = { top: 0, bottom: 0, left: 0, right: 0 };
+
+/** Tells the map's own notices and popups how much of each side a floating panel covers. */
+function coveredSides(panel: PanelPosition, padding: PaddingOptions): CSSProperties {
+  const start = padding.left ? `${padding.left}px` : undefined;
+  const end = padding.right ? `${padding.right}px` : undefined;
+  return {
+    '--map-free-start': start,
+    '--map-free-end': end ?? (panel === 'center' ? 'calc(50% + 16rem)' : undefined),
+  } as CSSProperties;
+}
 
 /** The side padding that centres a scene in the map a floating panel leaves free. */
 function panelPadding(panel: DOMRect, map: DOMRect): PaddingOptions {
@@ -260,6 +270,7 @@ export function StoryReader({
         {!textOnly && (
           <div
             ref={mapArea}
+            style={floating && !bare ? coveredSides(floating, measured) : undefined}
             className={cn(
               floating ? 'absolute inset-0' : 'story-map-area relative basis-[45vh] md:min-w-0 md:flex-1',
             )}

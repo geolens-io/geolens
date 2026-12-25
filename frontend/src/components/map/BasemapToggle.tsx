@@ -58,9 +58,9 @@ export function BasemapToggle({ value, onChange, title = 'Change basemap', class
   if (enabled.length <= 1) return null;
 
   return (
-    // The menu can't rise above this element's own layer, so while open it goes over the legend.
+    // The menu can't rise above this element's own layer, so while open it goes over the basemap notice and the legend.
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape and focus-out from any control inside close the picker
-    <div ref={containerRef} onKeyDown={handleKeyDown} onBlur={handleBlur} className={cn('relative', className, open && 'z-30')}>
+    <div ref={containerRef} onKeyDown={handleKeyDown} onBlur={handleBlur} className={cn('relative', className, open && 'z-40')}>
       {/* Trigger: shows current basemap thumbnail */}
       <button
         ref={triggerRef}

@@ -76,7 +76,7 @@ describe('BasemapToggle', () => {
     expect(container.firstChild).toHaveClass('z-10');
 
     await user.click(screen.getByRole('button', { name: 'Change basemap' }));
-    expect(container.firstChild).toHaveClass('z-30');
+    expect(container.firstChild).toHaveClass('z-40');
     expect(container.firstChild).not.toHaveClass('z-10');
   });
 
