@@ -307,6 +307,20 @@ export function commitUploadEntry(
 }
 
 /**
+ * The CRS to send with an entry's detected geometry columns: the entered one,
+ * unless it was entered for other columns, whose units it describes.
+ */
+function crsForDefaults(entry: UploadSessionEntry): Pick<CommitImportRequest, 'srid_override'> {
+  const { draft, previewData } = entry;
+  if (!draft?.srid_override) return {};
+  const detected: Partial<CommitImportRequest> =
+    previewData && isFilePreview(previewData) ? detectedGeometryRequest(previewData) : {};
+  const sameColumns = (['x_column', 'y_column', 'geom_column'] as const)
+    .every((key) => (draft[key] ?? null) === (detected[key] ?? null));
+  return sameColumns ? { srid_override: draft.srid_override } : {};
+}
+
+/**
  * Commit preview-ready entries with defaults; never rejects. Of an unsent
  * draft only the CRS is kept, and an entry that still needs one is left out.
  */
@@ -324,7 +338,7 @@ export async function commitUploadEntries(
     ...(entry.previewData && isFilePreview(entry.previewData)
       ? detectedGeometryRequest(entry.previewData)
       : {}),
-    ...(entry.draft?.srid_override ? { srid_override: entry.draft.srid_override } : {}),
+    ...crsForDefaults(entry),
   }, 'all')));
 }
 

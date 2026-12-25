@@ -642,7 +642,7 @@
     "toggleDetails": "Mostrar u ocultar detalles de {{name}}",
     "removeNamedFile": "Eliminar {{name}}",
     "defaultsConfirmTitle": "¿Importar el lote con valores predeterminados?",
-    "defaultsConfirmDescription": "Se usarán los nombres de archivo y la visibilidad privada. Se descartarán los cambios en los formularios de revisión, incluidos nombre, descripción, visibilidad, geometría y ajustes ráster, pero se conserva el CRS que haya introducido. Los archivos a los que aún les falta un CRS no se importan. Cada archivo con varias capas importa solo la capa seleccionada.",
+    "defaultsConfirmDescription": "Se usarán los nombres de archivo y la visibilidad privada. Se descartarán los cambios en los formularios de revisión, incluidos nombre, descripción, visibilidad, geometría y ajustes ráster, pero se conserva el CRS que haya introducido, salvo que haya elegido otras columnas de coordenadas. Los archivos a los que aún les falta un CRS no se importan. Cada archivo con varias capas importa solo la capa seleccionada.",
     "confirmDefaults": "Importar con valores predeterminados",
     "progressDetailWithFailures": "{{done}} completos · {{failed}} fallidos o cancelados · {{active}} en curso · {{queued}} en cola"
   },

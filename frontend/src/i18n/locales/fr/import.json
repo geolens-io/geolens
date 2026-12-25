@@ -642,7 +642,7 @@
     "toggleDetails": "Afficher ou masquer les détails de {{name}}",
     "removeNamedFile": "Supprimer {{name}}",
     "defaultsConfirmTitle": "Importer le lot avec les valeurs par défaut ?",
-    "defaultsConfirmDescription": "Les noms de fichier et la visibilité privée seront utilisés. Les modifications des formulaires de vérification, notamment les noms, descriptions, visibilité, géométrie et paramètres raster, seront ignorées, mais un SCR saisi est conservé. Les fichiers auxquels il manque encore un SCR ne sont pas importés. Chaque fichier multicouche importe uniquement la couche sélectionnée.",
+    "defaultsConfirmDescription": "Les noms de fichier et la visibilité privée seront utilisés. Les modifications des formulaires de vérification, notamment les noms, descriptions, visibilité, géométrie et paramètres raster, seront ignorées, mais un SCR saisi est conservé, sauf si vous avez choisi d'autres colonnes de coordonnées. Les fichiers auxquels il manque encore un SCR ne sont pas importés. Chaque fichier multicouche importe uniquement la couche sélectionnée.",
     "confirmDefaults": "Importer avec les valeurs par défaut",
     "progressDetailWithFailures": "{{done}} terminés · {{failed}} en échec ou annulés · {{active}} en cours · {{queued}} en attente"
   },

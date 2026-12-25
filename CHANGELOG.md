@@ -866,8 +866,8 @@ restart and what to do when an upgrade fails partway.
   instead of `preview_failed`. When only part of a ZIP is imported, the review
   names the formats left out.
 - Settings typed in an import review are kept when you visit another tab or page
-  and come back. **Import All** keeps a CRS you entered and skips files that
-  still need one.
+  and come back. **Import All** keeps a CRS you entered, unless you entered it
+  for other coordinate columns, and skips files that still need one.
 - On the import page, a refused credential, an unknown host and an ArcGIS
   ImageServer URL each get their own message, a detected coordinate column that
   holds text can be selected, and **Load more** is gone once every STAC item is

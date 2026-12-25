@@ -196,4 +196,86 @@ describe('review drafts', () => {
       ['c.geojson', { title: 'c' }],
     ]);
   });
+
+  test('a kept review commits the layer it shows', async () => {
+    const user = userEvent.setup();
+    mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockImplementation(async (_job: string, layer?: string) => ({
+      ...PREVIEW, crs: 4326, layer_name: layer ?? 'filled', layers: [{ name: 'empty', feature_count: 0 }, { name: 'filled' }, { name: 'other' }],
+    }));
+    mockCommitImport.mockResolvedValue({});
+    const view = render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    await screen.findByLabelText('metadata.nameLabel');
+    await act(async () => startLayerPreview(peekUploadBatch()!.entries[0].id, 'job-1', 'other'));
+    view.unmount();
+
+    render(<UploadForm />);
+    await user.click(await screen.findByRole('button', { name: 'metadata.importDataset' }));
+    expect(mockCommitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'other' }));
+  });
+});
+
+describe('a CRS entered for a table with two pairs of coordinate columns', () => {
+  const REAL = ['lon', 'lat', 'E', 'N'].map((name) => ({ name, type: 'Real' }));
+
+  async function review(columns: 'detected' | 'hand-picked') {
+    Element.prototype.hasPointerCapture = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    droppedFiles = ['pts.csv', 'more.csv'].map((n) => new File(['x'], n));
+    mockUploadFile.mockImplementation(async (file: File) => ({ job_id: file.name }));
+    mockPreviewFile.mockImplementation(async (jobId: string) => ({
+      ...PREVIEW, job_id: jobId, source_filename: jobId, geometry_type: null, columns: REAL,
+      detected_geometry_columns: { x_column: 'lon', y_column: 'lat', wkt_column: null },
+    }));
+    mockCommitImport.mockResolvedValue({});
+    const view = render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    const pick = async (label: string, option: string) => {
+      await user.click((await screen.findAllByLabelText(label))[0]);
+      await user.click(await screen.findByRole('option', { name: option }));
+    };
+    await screen.findAllByLabelText('metadata.crsLabel');
+    if (columns === 'hand-picked') {
+      await pick('metadata.geometryMode', 'metadata.manualOverride');
+      await pick('metadata.xColumn', 'E');
+      await pick('metadata.yColumn', 'N');
+    }
+    await user.type(screen.getAllByLabelText('metadata.crsLabel')[0], columns === 'detected' ? '4258' : '2056');
+    return { user, view };
+  }
+
+  const EXPECTED = {
+    single: {
+      detected: { x_column: 'lon', y_column: 'lat', srid_override: 4258 },
+      'hand-picked': { x_column: 'E', y_column: 'N', srid_override: 2056 },
+    },
+    all: {
+      detected: { x_column: 'lon', y_column: 'lat', srid_override: 4258 },
+      'hand-picked': { x_column: 'lon', y_column: 'lat' },
+    },
+  } as const;
+
+  test.each([
+    ['single', 'detected', false], ['single', 'detected', true],
+    ['single', 'hand-picked', false], ['single', 'hand-picked', true],
+    ['all', 'detected', false], ['all', 'detected', true],
+    ['all', 'hand-picked', false], ['all', 'hand-picked', true],
+  ] as const)('is sent only with those columns (%s, %s, reopened: %s)', async (via, columns, reopened) => {
+    const { user, view } = await review(columns);
+    if (reopened) {
+      view.unmount();
+      render(<UploadForm />);
+      await screen.findAllByLabelText('metadata.crsLabel');
+    }
+    if (via === 'single') {
+      await user.click(screen.getAllByRole('button', { name: 'metadata.importDataset' })[0]);
+    } else {
+      await user.click(screen.getByRole('button', { name: 'bulk.importAllDefaults' }));
+      await user.click(screen.getByRole('button', { name: 'bulk.confirmDefaults' }));
+    }
+    const { x_column, y_column, srid_override } = mockCommitImport.mock.calls.find(([job]) => job === 'pts.csv')![1];
+    expect({ x_column, y_column, ...(srid_override ? { srid_override } : {}) }).toEqual(EXPECTED[via][columns]);
+  });
 });
