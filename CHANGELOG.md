@@ -19,12 +19,14 @@ and releases use semantic versioning.
   and catalog search, when that is shorter. Writes, map tiles, the dataset, user
   CSV and audit log exports, and the score that
   `GET /api/datasets/{id}/validate/?refresh=true` computes keep the limits they
-  had. So does a streamed OGC API items page as a whole,
-  while each batch of features it reads gets the new one. See
+  had. So does a streamed OGC API items page as a whole, while each batch of
+  features it reads gets the new one. See
   [Upgrading](UPGRADING.md#read-requests-stop-after-60-seconds).
 - A read that runs past its limit still answers 503, now with
   `code: "query_timeout"` and a message that says what to do. It has no
-  `Retry-After`, and the web app no longer sends such a request again on its own.
+  `Retry-After`, and the web app doesn't send a request again after that answer.
+  The web app still gives up on most requests after 30 seconds, so at the default
+  limit it can show its own timeout message first and try once more.
 
 ### Fixed
 
