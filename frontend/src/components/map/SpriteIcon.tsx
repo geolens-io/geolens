@@ -1,5 +1,5 @@
 import { useMapSprite } from '@/hooks/use-maps';
-import { API_BASE } from '@/lib/constants';
+import { mapSpriteUrl } from '@/lib/map-sprite';
 import { cn } from '@/lib/utils';
 import type { LegendSwatch } from './legend-facts';
 
@@ -24,8 +24,7 @@ export function SpriteIcon({ icon, opacity = 1, size = 18, className }: {
     const sheetWidth = Math.max(...cells.map(({ x, width }) => x + width));
     const sheetHeight = Math.max(...cells.map(({ y, height }) => y + height));
     sheet = {
-      // The sheet is cached for an hour, so an upload changes its address.
-      backgroundImage: `url("${API_BASE}/maps/sprites/geolens.png?icons=${cells.length}")`,
+      backgroundImage: `url("${mapSpriteUrl('.png', cells.length)}")`,
       backgroundPosition: `${-cell.x * scale}px ${-cell.y * scale}px`,
       backgroundSize: `${sheetWidth * scale}px ${sheetHeight * scale}px`,
     };

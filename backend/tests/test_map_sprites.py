@@ -12,10 +12,12 @@ import zlib
 from PIL import Image
 from httpx import AsyncClient
 import pytest
+from sqlalchemy import delete
 
+import app.core.db as db_module
 from app.core.config import settings
 from app.core.db.tenant_session import current_tenant_var
-from app.modules.catalog.maps import sprites
+from app.modules.catalog.maps import router_assets, sprites
 from app.modules.catalog.maps.models import MapIconAsset
 from app.modules.catalog.maps.sprites import (
     MAX_ICON_BYTES,
@@ -733,7 +735,7 @@ async def test_sprite_png_route_serves_the_sheet(client: AsyncClient):
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/png"
-    assert resp.headers["cache-control"] == "public, max-age=3600"
+    assert resp.headers["cache-control"] == "no-cache"
     sheet = Image.open(BytesIO(resp.content))
     assert sheet.height == SPRITE_CELL_SIZE
     # one cell per catalog icon, the three built-ins at minimum
@@ -748,6 +750,79 @@ async def test_sprite_png_2x_route_serves_the_sheet(client: AsyncClient):
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/png"
     assert Image.open(BytesIO(resp.content)).height == SPRITE_CELL_SIZE
+
+
+_SPRITE_PATHS = [
+    f"/maps/sprites/geolens{name}{scale}.{ext}"
+    for name in ("", "-prefixed")
+    for scale in ("", "@2x")
+    for ext in ("json", "png")
+]
+
+
+@pytest.fixture
+async def upload_icon(client: AsyncClient, admin_auth_header: dict[str, str]):
+    """Upload an icon by file name, and delete its row after the test.
+
+    The rows outlive the test's storage directory, and the next test that draws
+    the sheet would look for their files.
+    """
+    slugs: list[str] = []
+
+    async def upload(name: str) -> str:
+        resp = await client.post(
+            "/maps/icons",
+            headers=admin_auth_header,
+            files={"file": (name, _png_bytes(), "image/png")},
+        )
+        assert resp.status_code == 201, resp.text
+        slugs.append(resp.json()["sprite_id"])
+        return slugs[-1]
+
+    yield upload
+    async with db_module.async_session() as session:
+        await session.execute(delete(MapIconAsset).where(MapIconAsset.slug.in_(slugs)))
+        await session.commit()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", _SPRITE_PATHS)
+async def test_a_cached_sprite_is_confirmed_until_an_icon_is_uploaded(
+    client: AsyncClient,
+    upload_icon,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+):
+    first = await client.get(path)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    held = {"If-None-Match": first.headers["etag"]}
+
+    with monkeypatch.context() as patched:
+        # A confirmed copy costs no drawing.
+        for name in ("build_sprite_index", "build_sprite_png"):
+            patched.setattr(router_assets, name, None)
+        again = await client.get(path, headers=held)
+    assert again.status_code == 304
+    assert again.content == b""
+
+    await upload_icon("star.png")
+    after = await client.get(path, headers=held)
+    assert after.status_code == 200
+    assert after.content != first.content
+
+
+@pytest.mark.anyio
+async def test_an_index_read_before_an_upload_fits_the_sheet_read_after_it(
+    client: AsyncClient, upload_icon
+):
+    await upload_icon("zebra.png")
+    before = (await client.get("/maps/sprites/geolens.json")).json()
+    added = await upload_icon("ant.png")
+    after = (await client.get("/maps/sprites/geolens.json")).json()
+
+    assert {name: after[name] for name in before} == before
+    assert after[added]["x"] == max(cell["x"] for cell in after.values())
 
 
 @pytest.mark.anyio

@@ -9,6 +9,7 @@ import type {
   MapProjection,
 } from '@/types/api';
 import { MAP_COLORS } from '@/lib/map-colors';
+import { GEOLENS_SPRITE_ID } from '@/lib/map-sprite';
 import positronThumb from '@/assets/basemaps/positron.png';
 import darkThumb from '@/assets/basemaps/dark.png';
 import osmThumb from '@/assets/basemaps/osm.png';
@@ -149,6 +150,8 @@ export function isKnownMissingRemoteStyleImage(id: string): boolean {
 interface StyleImageHost {
   hasImage(id: string): boolean;
   addImage(id: string, image: { width: number; height: number; data: Uint8Array }): unknown;
+  getSprite(): { id: string; url: string }[];
+  setSprite(sprite: string | null): unknown;
 }
 
 /**
@@ -164,6 +167,10 @@ interface StyleImageHost {
  *   image (e.g. `circle_11_black` and other basemap sprites outside the known
  *   set) to keep the public/preview console clean.
  *
+ * A GeoLens icon the map lacks was uploaded after the map loaded its sprite, so
+ * the sprite is loaded again, once for each icon. MapLibre then redraws the
+ * tiles that asked for it.
+ *
  * maplibre-gl v6 made `styleimagemissing` notify-only: the response batch is
  * assembled before the event fires, so `addImage()` from a listener only takes
  * effect on a LATER request for the same id, which reads as an intermittent
@@ -175,7 +182,14 @@ export function makeStyleImageMissingResolver(
   map: StyleImageHost,
   { knownImagesOnly }: { knownImagesOnly: boolean },
 ): (id: string) => void {
+  const requested = new Set<string>();
   return (id: string) => {
+    if (id.startsWith(`${GEOLENS_SPRITE_ID}:`) && !requested.has(id)) {
+      requested.add(id);
+      // MapLibre types the parameter as one address and takes the list form too.
+      map.setSprite(map.getSprite() as unknown as string);
+      return;
+    }
     if (knownImagesOnly && !isKnownMissingRemoteStyleImage(id)) return;
     if (!map.hasImage(id)) {
       map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });

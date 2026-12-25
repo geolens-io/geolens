@@ -1,13 +1,12 @@
 import type { AdapterLayerInput, ImageSpec, LayerAdapter, LayerDrawing } from './types';
 import { filterSpec, sourceLayerSpec } from './shared';
 import { MAP_COLORS } from '@/lib/map-colors';
+import { GEOLENS_SPRITE_ID, mapSpriteUrl } from '@/lib/map-sprite';
 import type { StyleConfig, SymbolStyleConfig } from '@/types/api';
 import { DEFAULT_POINT_LABEL_OFFSET, LABEL_FONT_STACK } from '../label-layer-utils';
 import { addDescribedLayer, writeDescribedLayer, writeDescribedVisibility } from '../layer-writer';
 
 const DEFAULT_ICON = 'marker';
-const GEOLENS_SPRITE_ID = 'geolens';
-const GEOLENS_SPRITE_PATH = '/api/maps/sprites/geolens';
 // Symbol authoring is a DELIBERATE curated subset: icon
 // (image/size/rotate/anchor/offset/allow-overlap), basic label
 // (field/size/font/anchor/offset/allow-overlap/max-width) and the paint set
@@ -69,7 +68,7 @@ function spriteIconId(icon: string): string {
   return icon.includes(':') ? icon : `${GEOLENS_SPRITE_ID}:${icon}`;
 }
 
-const GEOLENS_SPRITE: ImageSpec = { kind: 'sprite', id: GEOLENS_SPRITE_ID, url: GEOLENS_SPRITE_PATH };
+const GEOLENS_SPRITE: ImageSpec = { kind: 'sprite', id: GEOLENS_SPRITE_ID, url: mapSpriteUrl() };
 
 /**
  * The icons a symbol layer draws: one per value of `column` that has its own, and

@@ -62,7 +62,7 @@ describe('LegendClassesList', () => {
     const rows = screen.getAllByRole('listitem').map((row) => [row.textContent, row.querySelector('[data-icon]')?.getAttribute('data-icon')]);
     expect(rows).toEqual([['School', 'star'], ['Clinic', 'missing'], ['Other', 'marker']]);
     const [star, missing] = screen.getAllByTestId('sprite-icon').map((icon) => icon.firstElementChild as HTMLElement);
-    expect(star.style.backgroundImage).toContain('/maps/sprites/geolens.png');
+    expect(star.style.backgroundImage).toMatch(/\/maps\/sprites\/geolens\.png\?v=\d+/);
     expect(star.style.backgroundPosition).toBe('-18px 0px');
     expect(star.style.transform).toBe('rotate(45deg)');
     expect(star.style.opacity).toBe('0.5');

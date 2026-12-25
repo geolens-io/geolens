@@ -896,6 +896,11 @@ restart and what to do when an upgrade fails partway.
   the legend, and the label settings' Column and Anchor lists have names for
   screen readers.
 - **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
+- An uploaded icon shows on the map at once. The icon picture was cached for an
+  hour, so a new icon drew nothing in the builder, the shared map or another
+  program that reads the map's `style.json`, and an open builder never loaded
+  it. The icon addresses now answer `Cache-Control: no-cache` with an `ETag`,
+  and new icons go at the end of the picture, so existing ones keep their place.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now
