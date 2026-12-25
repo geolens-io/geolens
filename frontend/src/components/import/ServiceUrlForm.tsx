@@ -826,7 +826,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
             <button
               type="submit"
               disabled={!url.trim() || isArcGisPortalShaped}
-              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40"
             >
               {t('serviceUrl.probe', { defaultValue: 'Probe →' })}
             </button>

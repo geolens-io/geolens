@@ -1216,7 +1216,7 @@ export function StacImportForm() {
             <button
               type="submit"
               disabled={!url.trim()}
-              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground disabled:opacity-40"
             >
               {t('stac.connect', { defaultValue: 'Connect' })}
             </button>
