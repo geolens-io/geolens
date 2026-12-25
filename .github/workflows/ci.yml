@@ -3003,7 +3003,7 @@ jobs:
         # 60 req/s default turns the tail of the run into 429 noise.
         #
         # Everything goes through the Vite proxy on 8080 — NOT the api host
-        # port — because docker-compose.yml defaults PUBLIC_API_URL to
+        # port — because the API URL defaults to PUBLIC_APP_URL plus /api, here
         # http://localhost:8080/api, so every link the STAC API emits points
         # there; pystac traversal follows links, and a direct-port root-url
         # produces a split-brain URL surface. No -f/-s silent flags — on a bad

@@ -299,7 +299,8 @@ services:
       # never survive a restart.
       PROMETHEUS_MULTIPROC_DIR: "${PROMETHEUS_MULTIPROC_DIR:-/tmp/prometheus-multiproc}"
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:8080}
-      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080/api}
+      # Unset, the API derives it from PUBLIC_APP_URL plus /api.
+      PUBLIC_API_URL:
       PUBLIC_BASE_URL:
       PRIVACY_URL:
       DCAT_CONTACT_EMAIL:

@@ -1334,6 +1334,21 @@ outside that list in a path. For share and embed links to work, choose a
 all three, drop a query string or fragment, and remove double quotes or spaces
 that ended up inside the value. Then run `docker compose up -d frontend`.
 
+## Check the public API address
+
+From 1.38 an unset `PUBLIC_API_URL` means `PUBLIC_APP_URL` plus `/api`. Before,
+the compose files set it to `http://localhost:8080/api`, whatever
+`PUBLIC_APP_URL` held. If you set only `PUBLIC_APP_URL`, whether in `.env` or as
+the Public App URL under **Admin > Settings > General**, these addresses change
+from localhost to yours after the upgrade:
+
+- links in OGC, STAC and DCAT responses and in connection snippets
+- the OAuth callback, `<PUBLIC_API_URL>/auth/oauth/<provider>/callback`
+
+Register the new callback with each OAuth provider before you upgrade. If the
+API isn't at your app address plus `/api`, set `PUBLIC_API_URL`. Nothing changes
+if you set both, or neither.
+
 ## Backups run without root
 
 From 1.38 the backup container starts as root only to hand over its files, then

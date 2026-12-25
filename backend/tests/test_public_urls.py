@@ -1,9 +1,12 @@
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 
 from app.core import public_urls
+from tests.repo_paths import repo_root
 
 
 @pytest.fixture(autouse=True)
@@ -730,3 +733,67 @@ async def test_browser_reachable_api_url(monkeypatch, api_url, app_url, expected
     monkeypatch.setattr(public_urls, "get_browser_reachable_app_url", _app)
 
     assert await public_urls.get_browser_reachable_api_url(AsyncMock()) == expected
+
+
+_COMPOSE_DEFAULT = re.compile(r"^\$\{(\w+):-([^}]*)\}$")
+
+
+def _compose_api_settings(compose_file: str, operator_env: dict[str, str]) -> dict:
+    """The public URL settings the api container gets for an operator's .env."""
+    compose = yaml.safe_load((repo_root(__file__) / compose_file).read_text())
+    environment = compose["services"]["api"]["environment"]
+    settings = {}
+    for key in ("PUBLIC_APP_URL", "PUBLIC_API_URL", "PUBLIC_BASE_URL"):
+        value = environment[key]
+        if value is None:
+            settings[key] = operator_env.get(key)
+            continue
+        match = _COMPOSE_DEFAULT.match(value)
+        assert match, f"{key} has an unexpected form: {value}"
+        settings[key] = operator_env.get(match[1]) or match[2]
+    return settings
+
+
+@pytest.mark.parametrize(
+    "compose_file", ["docker-compose.yml", "docker-compose.prod.yml"]
+)
+@pytest.mark.parametrize(
+    ("operator_env", "expected"),
+    [
+        ({}, "http://localhost:8080/api"),
+        (
+            {"PUBLIC_APP_URL": "https://maps.example.com"},
+            "https://maps.example.com/api",
+        ),
+        (
+            {"PUBLIC_APP_URL": "https://maps.example.com", "PUBLIC_API_URL": ""},
+            "https://maps.example.com/api",
+        ),
+        (
+            {
+                "PUBLIC_APP_URL": "https://maps.example.com",
+                "PUBLIC_API_URL": "https://api.example.com",
+            },
+            "https://api.example.com",
+        ),
+        (
+            {"PUBLIC_API_URL": "https://api.example.com"},
+            "https://api.example.com",
+        ),
+        (
+            {"PUBLIC_BASE_URL": "https://legacy.example.com/api"},
+            "https://legacy.example.com/api",
+        ),
+    ],
+)
+def test_compose_api_url_follows_the_app_url_unless_set(
+    compose_file: str, operator_env: dict[str, str], expected: str
+) -> None:
+    """The shipped compose files give links the operator's own address."""
+    env = _compose_api_settings(compose_file, operator_env)
+    assert (
+        public_urls.resolve_public_api_url(
+            env["PUBLIC_APP_URL"], env["PUBLIC_API_URL"], env["PUBLIC_BASE_URL"]
+        )
+        == expected
+    )

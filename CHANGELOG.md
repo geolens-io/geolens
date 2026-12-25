@@ -358,6 +358,11 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- OGC, STAC and DCAT links and the connection snippets now use your address when
+  you set only `PUBLIC_APP_URL`. Both compose files filled in
+  `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
+  `PUBLIC_APP_URL` plus `/api`, and a `PUBLIC_BASE_URL` set on its own works
+  again. See [Check the public API address](UPGRADING.md#check-the-public-api-address).
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
