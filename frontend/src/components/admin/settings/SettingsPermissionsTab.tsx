@@ -36,6 +36,9 @@ type RolePermissions = Record<string, Record<string, boolean>>;
 /** Admin column: these capabilities are always checked and disabled */
 const ADMIN_LOCKED = new Set(['manage_users', 'manage_settings']);
 
+/** The settings API refuses a save that gives one of these to another role. */
+const ADMIN_ONLY = ['manage_users', 'manage_settings', 'transfer_workspace'];
+
 function normalizePermissions(value: unknown): RolePermissions {
   const stored = (value ?? {}) as RolePermissions;
   const matrix: RolePermissions = {
@@ -44,8 +47,9 @@ function normalizePermissions(value: unknown): RolePermissions {
   };
   // The settings API rejects legacy non-admin grants even when editing another permission.
   for (const [role, capabilities] of Object.entries(stored)) {
-    if (role !== 'admin' && capabilities?.transfer_workspace) {
-      matrix[role] = { ...capabilities, transfer_workspace: false };
+    const granted = role === 'admin' ? [] : ADMIN_ONLY.filter((key) => capabilities?.[key]);
+    if (granted.length > 0) {
+      matrix[role] = { ...capabilities, ...Object.fromEntries(granted.map((key) => [key, false])) };
     }
   }
   return matrix;
@@ -128,7 +132,7 @@ export function SettingsPermissionsTab({ settings, envOnly, onSave, onReset, isS
                     {ROLES.map((role) => {
                       const id = `permission-${key}-${role}`;
                       const locked = isLocked(role, key);
-                      const unavailable = key === 'transfer_workspace' && role !== 'admin';
+                      const unavailable = role !== 'admin' && ADMIN_ONLY.includes(key);
                       const checked = locked ? true : (matrix[role]?.[key] ?? false);
                       return (
                         <TableCell key={role} className="text-center @max-2xl:px-0 @max-2xl:pt-0 @max-2xl:whitespace-normal">

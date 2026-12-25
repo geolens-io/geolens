@@ -103,7 +103,6 @@
       "title": "Reset password",
       "description": "Set a new password for \"{{username}}\" and tell them what it is.",
       "passwordLabel": "New password",
-      "passwordPlaceholder": "Minimum 12 characters",
       "hint": "The old password stops working, and so do the account's existing sessions and API keys.",
       "selfWarning": "This is your own account, so saving signs you out here too.",
       "submit": "Reset password",
@@ -139,8 +138,7 @@
     },
     "placeholders": {
       "username": "Username",
-      "email": "user@example.com",
-      "password": "Minimum 12 characters"
+      "email": "user@example.com"
     },
     "roles": {
       "viewer": "Viewer",
@@ -194,7 +192,8 @@
       "user": "User",
       "status": "Status",
       "clear": "Clear",
-      "awaitingReview": "Awaiting review"
+      "awaitingReview": "Awaiting review",
+      "archiveHeld": "Archive on hold"
     },
     "noJobs": "No jobs found",
     "table": {
@@ -273,8 +272,11 @@
         "upload_changed": "The files changed since they were listed. Check the list and type the name again.",
         "upload_changed_id": "The files changed since they were listed. Check the list and type the dataset ID again."
       },
-      "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes."
-    }
+      "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes.",
+      "badge": "Complete, archive on hold",
+      "recordedAt": "The job records it at:"
+    },
+    "noMatches": "No jobs match these filters"
   },
   "audit": {
     "title": "Audit Log",
@@ -342,7 +344,10 @@
     "autoRefresh": "Auto-refreshes every 30s",
     "noCdn": "No CDN",
     "oidc": "OIDC",
-    "refresh": "Refresh infrastructure status"
+    "refresh": "Refresh infrastructure status",
+    "worker": "Background worker",
+    "workerStopped": "Not running: imports and other jobs wait until it starts",
+    "workerUnknown": "Status unknown: the check failed"
   },
   "ai": {
     "title": "AI",
@@ -453,6 +458,10 @@
     "providers": {
       "anthropic": "Anthropic",
       "openaiCompatible": "OpenAI-compatible"
+    },
+    "regenerateAllConfirm": {
+      "title": "Regenerate all embeddings?",
+      "description": "This sends the text of every catalog record to your embedding provider again, which may charge for it. Semantic search keeps working while the embeddings are replaced."
     }
   },
   "apiKeys": {
@@ -621,7 +630,7 @@
     },
     "permissions": {
       "title": "Role Permissions",
-      "description": "Configure which capabilities are available to each role. Admin manage_users and manage_settings permissions cannot be disabled.",
+      "description": "Choose what each role can do. Managing users and settings and exporting the workspace are for administrators only.",
       "capabilityHeader": "Capability",
       "capabilityForRole": "{{capability}} for {{role}}",
       "capabilities": {
@@ -722,7 +731,8 @@
       "longitude": "Longitude",
       "zoomLevel": "Zoom Level",
       "preview": "Preview",
-      "saved": "Map defaults saved"
+      "saved": "Map defaults saved",
+      "rangeNote": "A value outside the range is saved as the nearest limit: latitude -90 to 90, longitude -180 to 180, zoom 0 to 22."
     },
     "plugins": {
       "title": "Map Plugins",
@@ -917,6 +927,26 @@
       "sameOriginHint": "Some video players need their own origin to play. The frame keeps that origin wherever the site sends it, so any other approved site it opens gets it too. Turn it on only for a site you trust with every approved site.",
       "remove": "Remove {{host}}",
       "reloadHint": "Pages already open pick up the list after a reload."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Reset all role permissions?",
+      "rolePermissions": "Every role gets its default permissions back, at once and for all users. The changes you saved in this table are lost.",
+      "basemaps": "This also removes all custom basemaps with their API keys, at once and for everyone. Maps that use a removed basemap lose their background.",
+      "corsOrigins": "This removes the origins you entered, at once. Websites on those origins can no longer call the API from the browser unless the default lists them.",
+      "storyFrameHosts": "This removes every approved site, at once. Embeds and videos from those sites no longer appear in stories.",
+      "publicVisibility": "The default takes effect immediately, without pressing Save. It can let people who are not administrators make datasets and maps public.",
+      "uploadExtensions": "The default list replaces yours immediately, without pressing Save. File types you left out may be accepted again.",
+      "previousVersions": "The default number of kept versions takes effect immediately, without pressing Save. If it is lower than yours, each dataset's next replacement deletes the versions above it, and they can't be restored.",
+      "sampleValues": "The default takes effect immediately, without pressing Save. It can send sample values from your data to the AI provider again.",
+      "publicUrl": "The default address takes effect immediately, without pressing Save. New share links, embeds and API links use it, and they stop working if it isn't the address people reach this site at.",
+      "aiDestination": "The default takes effect immediately, without pressing Save. AI requests, with the catalog text in them, may then go to a different service.",
+      "loosens": "The default takes effect immediately, without pressing Save. It can lift a limit or a rule you set for everyone.",
+      "values": "Now: {{current}}. Default: {{standard}}.",
+      "on": "on",
+      "off": "off",
+      "empty": "empty",
+      "noLimit": "no limit",
+      "rateLimit": "The default takes effect immediately, without pressing Save. It can let more requests through, or refuse people who stay within your present limit."
     }
   },
   "saml": {
@@ -1020,7 +1050,8 @@
       "title": "Delete {{name}}?",
       "description_one": "This group has {{count}} member. They lose access to datasets, maps and stories shared with the group right away. This can't be undone.",
       "description_other": "This group has {{count}} members. They lose access to datasets, maps and stories shared with the group right away. This can't be undone.",
-      "deleting": "Deleting..."
+      "deleting": "Deleting...",
+      "description_zero": "This group has no members. This can't be undone."
     },
     "members": {
       "title": "Members of {{name}}",

@@ -808,7 +808,7 @@
     "success": "Conjunto de datos publicado exitosamente.",
     "unpublished": "Conjunto de datos movido a borrador.",
     "failed": "Error al actualizar el estado de publicación.",
-    "validationBlocker": "No se puede publicar — resuelva estos problemas primero:",
+    "validationBlocker": "Todavía no se puede publicar. La pestaña Metadatos indica lo que falta.",
     "unpublishTitle": "¿Despublicar conjunto de datos?"
   },
   "iso": {

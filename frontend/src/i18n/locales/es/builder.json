@@ -998,7 +998,9 @@
       "notPoint": "Solo los conjuntos de datos de puntos se pueden agrupar.",
       "notVector": "Solo los conjuntos de datos vectoriales se pueden agrupar.",
       "unsupportedRecordType": "El tipo de conjunto de datos no admite agrupación."
-    }
+    },
+    "basemapSwitchedOffTitle": "Mapa base desactivado",
+    "basemapSwitchedOffDescription": "Un administrador desactivó el mapa base de este mapa. Sus capas de datos se pueden seguir editando. Elija otro mapa base para tener un fondo."
   },
   "layerMutations": {
     "layerFallback": "Capa",
@@ -1445,7 +1447,8 @@
     "sublayersSectionLabel": "SUBCAPAS",
     "swapBasemap": "Cambiar mapa base",
     "toggleExpand": "Contraer/expandir grupo de mapa base",
-    "presetSectionAria": "Mapa base predefinido"
+    "presetSectionAria": "Mapa base predefinido",
+    "switchedOff": "Desactivado por un administrador"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "Volver al grupo de mapa base",

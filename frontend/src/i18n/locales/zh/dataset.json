@@ -771,7 +771,7 @@
     "success": "数据集发布成功。",
     "unpublished": "数据集已移至草稿。",
     "failed": "更新发布状态失败。",
-    "validationBlocker": "无法发布——请先解决以下问题："
+    "validationBlocker": "暂时无法发布。“元数据”选项卡列出了缺少的内容。"
   },
   "relatedDatasets": {
     "title": "相关数据集",

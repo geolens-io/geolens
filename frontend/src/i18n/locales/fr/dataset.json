@@ -808,7 +808,7 @@
     "success": "Jeu de données publié avec succès.",
     "unpublished": "Jeu de données déplacé en brouillon.",
     "failed": "Échec de la mise à jour du statut de publication.",
-    "validationBlocker": "Impossible de publier — résolvez d'abord ces problèmes :",
+    "validationBlocker": "Publication impossible pour l'instant. L'onglet Métadonnées indique ce qui manque.",
     "unpublishTitle": "Dépublier le jeu de données ?"
   },
   "iso": {

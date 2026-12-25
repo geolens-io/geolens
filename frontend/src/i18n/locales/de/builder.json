@@ -998,7 +998,9 @@
       "notPoint": "Nur Punktdatensätze können gruppiert werden.",
       "notVector": "Nur Vektordatensätze können gruppiert werden.",
       "unsupportedRecordType": "Dieser Datensatztyp unterstützt kein Clustering."
-    }
+    },
+    "basemapSwitchedOffTitle": "Hintergrundkarte ausgeschaltet",
+    "basemapSwitchedOffDescription": "Die Administration hat die Hintergrundkarte dieser Karte ausgeschaltet. Ihre Datenebenen lassen sich weiter bearbeiten. Wählen Sie eine andere Hintergrundkarte."
   },
   "layerMutations": {
     "layerFallback": "Layer",
@@ -1445,7 +1447,8 @@
     "sublayersSectionLabel": "SUBLAYER",
     "swapBasemap": "Basiskarte tauschen",
     "toggleExpand": "Basiskarten-Gruppe ein-/ausklappen",
-    "presetSectionAria": "Basemap-Vorlage"
+    "presetSectionAria": "Basemap-Vorlage",
+    "switchedOff": "Von der Administration ausgeschaltet"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "Zurück zur Basiskarten-Gruppe",

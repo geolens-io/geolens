@@ -108,7 +108,7 @@ export function useDatasetEditCapabilities(
   helperOverrides?: Partial<Record<DatasetEditField, string>>,
   /**
    * When provided, overrides the role-only check so field editability also
-   * respects ownership (owner-or-admin). Pass `isEditor && canMutate(dataset)`.
+   * respects ownership (owner-or-admin). Pass `can('edit_metadata') && canMutate(dataset)`.
    * Falls back to the store's role check for callers that don't have a resource.
    */
   canEdit?: boolean,

@@ -100,7 +100,9 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
       case ErrorCode.FileTooSmall:
         return t('dropzone.rejectionReason.fileTooSmall');
       case ErrorCode.TooManyFiles:
-        return t('dropzone.rejectionReason.tooManyFiles', { max: effectiveMaxFiles });
+        return effectiveMaxFiles === 1
+          ? t('dropzone.batchLimitOne')
+          : t('dropzone.rejectionReason.tooManyFiles', { max: effectiveMaxFiles });
       default:
         return error.message;
     }
@@ -200,7 +202,7 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
         {maxSizeMb != null
           ? t('dropzone.sizeLimitDynamic', { size: maxSizeMb, defaultValue: `Max ${maxSizeMb} MB per file` })
           : t('dropzone.sizeLimit')}{' '}
-        · {t('dropzone.batchLimit', { max: effectiveMaxFiles, defaultValue: 'Up to {{max}} files per batch' })}
+        · {effectiveMaxFiles === 1 ? t('dropzone.batchLimitOne') : t('dropzone.batchLimit', { max: effectiveMaxFiles })}
       </p>
     </div>
   );

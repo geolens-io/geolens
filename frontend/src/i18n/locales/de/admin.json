@@ -103,7 +103,6 @@
       "title": "Passwort zurücksetzen",
       "description": "Legen Sie ein neues Passwort für „{{username}}“ fest und teilen Sie es der Person mit.",
       "passwordLabel": "Neues Passwort",
-      "passwordPlaceholder": "Mindestens 12 Zeichen",
       "hint": "Das alte Passwort funktioniert nicht mehr, ebenso wenig die bestehenden Sitzungen und API-Schlüssel des Kontos.",
       "selfWarning": "Dies ist Ihr eigenes Konto, das Speichern meldet Sie also auch hier ab.",
       "submit": "Passwort zurücksetzen",
@@ -139,8 +138,7 @@
     },
     "placeholders": {
       "username": "Benutzername",
-      "email": "benutzer@beispiel.de",
-      "password": "Mindestens 12 Zeichen"
+      "email": "benutzer@beispiel.de"
     },
     "roles": {
       "viewer": "Betrachter",
@@ -194,7 +192,8 @@
       "user": "Benutzer",
       "status": "Status",
       "clear": "Zurücksetzen",
-      "awaitingReview": "Wartet auf Prüfung"
+      "awaitingReview": "Wartet auf Prüfung",
+      "archiveHeld": "Archivierung angehalten"
     },
     "noJobs": "Keine Aufträge gefunden",
     "table": {
@@ -273,8 +272,11 @@
         "upload_changed": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie den Namen erneut ein.",
         "upload_changed_id": "Die Dateien haben sich seit der Auflistung geändert. Prüfen Sie die Liste und geben Sie die Datensatz-ID erneut ein."
       },
-      "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut."
-    }
+      "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut.",
+      "badge": "Abgeschlossen, Archivierung angehalten",
+      "recordedAt": "Der Auftrag verzeichnet es unter:"
+    },
+    "noMatches": "Keine Aufträge entsprechen diesen Filtern"
   },
   "audit": {
     "title": "Audit-Protokoll",
@@ -432,7 +434,11 @@
     "sectionApiKeys": "API-Schlüssel-Status",
     "sectionInference": "Inferenz (LLM)",
     "sectionSemanticSearch": "Semantische Suche & Embeddings",
-    "usedForInference": "Inferenz"
+    "usedForInference": "Inferenz",
+    "regenerateAllConfirm": {
+      "title": "Alle Embeddings neu generieren?",
+      "description": "Dadurch wird der Text aller Katalogeinträge erneut an Ihren Embedding-Anbieter gesendet, was Kosten verursachen kann. Die semantische Suche funktioniert weiter, während die Embeddings ersetzt werden."
+    }
   },
   "apiKeys": {
     "title": "API-Schlüssel",
@@ -584,7 +590,7 @@
     },
     "permissions": {
       "title": "Rollenberechtigungen",
-      "description": "Konfigurieren Sie, welche Fähigkeiten für jede Rolle verfügbar sind. Die Berechtigungen manage_users und manage_settings des Administrators können nicht deaktiviert werden.",
+      "description": "Legen Sie fest, was jede Rolle darf. Benutzer und Einstellungen verwalten und den Arbeitsbereich exportieren können nur Administratoren.",
       "capabilityHeader": "Fähigkeit",
       "capabilityForRole": "{{capability}} für {{role}}",
       "capabilities": {
@@ -677,7 +683,8 @@
       "longitude": "Längengrad",
       "zoomLevel": "Zoomstufe",
       "preview": "Vorschau",
-      "saved": "Kartenvorgaben gespeichert"
+      "saved": "Kartenvorgaben gespeichert",
+      "rangeNote": "Ein Wert außerhalb des Bereichs wird als nächstliegende Grenze gespeichert: Breite -90 bis 90, Länge -180 bis 180, Zoom 0 bis 22."
     },
     "plugins": {
       "title": "Karten-Plugins",
@@ -896,6 +903,26 @@
       "sameOriginHint": "Manche Videoplayer brauchen ihre eigene Herkunft zum Abspielen. Der Rahmen behält diese Herkunft, wohin die Website ihn auch führt, also erhält sie auch jede andere freigegebene Website, die er öffnet. Nur für eine Website einschalten, der Sie mit allen freigegebenen Websites vertrauen.",
       "remove": "{{host}} entfernen",
       "reloadHint": "Bereits geöffnete Seiten übernehmen die Liste nach dem Neuladen."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Alle Rollenberechtigungen zurücksetzen?",
+      "rolePermissions": "Jede Rolle erhält sofort und für alle Benutzer wieder ihre Standardberechtigungen. Die in dieser Tabelle gespeicherten Änderungen gehen verloren.",
+      "basemaps": "Dadurch werden sofort und für alle auch sämtliche benutzerdefinierten Basiskarten samt API-Schlüsseln entfernt. Karten, die eine entfernte Basiskarte verwenden, verlieren ihren Hintergrund.",
+      "corsOrigins": "Dadurch werden die eingetragenen Ursprünge sofort entfernt. Websites unter diesen Ursprüngen können die API nicht mehr aus dem Browser aufrufen, sofern der Standardwert sie nicht enthält.",
+      "storyFrameHosts": "Dadurch werden alle freigegebenen Websites sofort entfernt. Einbettungen und Videos von diesen Websites erscheinen nicht mehr in Storys.",
+      "publicVisibility": "Der Standardwert gilt sofort, ohne Speichern. Damit können möglicherweise auch Personen ohne Administratorrolle Datensätze und Karten öffentlich machen.",
+      "uploadExtensions": "Die Standardliste ersetzt Ihre Liste sofort, ohne Speichern. Dateitypen, die Sie ausgeschlossen haben, werden möglicherweise wieder angenommen.",
+      "previousVersions": "Die Standardanzahl aufbewahrter Versionen gilt sofort, ohne Speichern. Ist sie niedriger als Ihre, löscht die nächste Ersetzung jedes Datensatzes die Versionen darüber, und diese lassen sich nicht wiederherstellen.",
+      "sampleValues": "Der Standard gilt sofort, ohne Speichern. Dadurch können wieder Beispielwerte aus Ihren Daten an den KI-Anbieter gesendet werden.",
+      "publicUrl": "Die Standardadresse gilt sofort, ohne Speichern. Neue Freigabelinks, Einbettungen und API-Links verwenden sie und funktionieren nicht, wenn diese Website dort nicht erreichbar ist.",
+      "aiDestination": "Der Standard gilt sofort, ohne Speichern. KI-Anfragen mit den darin enthaltenen Katalogtexten gehen dann möglicherweise an einen anderen Dienst.",
+      "loosens": "Der Standard gilt sofort, ohne Speichern. Er kann eine Grenze oder Regel aufheben, die Sie für alle festgelegt haben.",
+      "values": "Jetzt: {{current}}. Standard: {{standard}}.",
+      "on": "ein",
+      "off": "aus",
+      "empty": "leer",
+      "noLimit": "keine Grenze",
+      "rateLimit": "Der Standard gilt sofort, ohne Speichern. Er kann mehr Anfragen zulassen oder Personen abweisen, die Ihre jetzige Grenze einhalten."
     }
   },
   "infrastructure": {
@@ -917,7 +944,10 @@
     "autoRefresh": "Automatische Aktualisierung alle 30s",
     "noCdn": "Kein CDN",
     "oidc": "OIDC",
-    "refresh": "Infrastrukturstatus aktualisieren"
+    "refresh": "Infrastrukturstatus aktualisieren",
+    "worker": "Hintergrund-Worker",
+    "workerStopped": "Läuft nicht: Importe und andere Aufträge warten, bis er startet",
+    "workerUnknown": "Status unbekannt: Die Prüfung ist fehlgeschlagen"
   },
   "saml": {
     "title": "SAML SSO",
@@ -1020,7 +1050,8 @@
       "title": "{{name}} löschen?",
       "description_one": "Diese Gruppe hat {{count}} Mitglied. Es verliert sofort den Zugriff auf die für die Gruppe freigegebenen Datensätze, Karten und Stories. Das lässt sich nicht rückgängig machen.",
       "description_other": "Diese Gruppe hat {{count}} Mitglieder. Sie verlieren sofort den Zugriff auf die für die Gruppe freigegebenen Datensätze, Karten und Stories. Das lässt sich nicht rückgängig machen.",
-      "deleting": "Wird gelöscht..."
+      "deleting": "Wird gelöscht...",
+      "description_zero": "Diese Gruppe hat keine Mitglieder. Das kann nicht rückgängig gemacht werden."
     },
     "members": {
       "title": "Mitglieder von {{name}}",

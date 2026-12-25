@@ -18,7 +18,8 @@ T = TypeVar("T", bound="ProviderHealth")
 class ProviderHealth:
     """
     Attributes:
-        status (str): Provider health status: 'ok' or 'error'.
+        status (str): Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported
+            lately.
         latency_ms (float): Latency of the most recent health probe in milliseconds.
         error (None | str | Unset): Error message when status is 'error'.
     """

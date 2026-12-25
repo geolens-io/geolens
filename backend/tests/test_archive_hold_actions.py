@@ -1567,3 +1567,46 @@ async def test_a_release_lists_every_copy_storage_can_read(
         assert all(c["deleted_by_cleanup"] for c in detail["locations"])
     finally:
         await _drop(test_db_session, job_id, record_id)
+
+
+async def test_the_job_list_finds_the_jobs_whose_archive_is_held(
+    client, admin_auth_header, test_db_session
+) -> None:
+    held, _, held_record = await _flagged_job(
+        test_db_session,
+        archive_review="archive_unknown",
+        file_path="staging/roads.gpkg",
+    )
+    owed, _, owed_record = await _flagged_job(
+        test_db_session, file_path="staging/owed.gpkg"
+    )
+    released, _, released_record = await _flagged_job(
+        test_db_session,
+        failed=False,
+        file_path="staging/released.gpkg",
+        archive_released={"reason": "archive_unknown"},
+    )
+    try:
+        listed = await client.get(
+            "/admin/jobs/",
+            params={"status": "archive_held", "limit": 200},
+            headers=admin_auth_header,
+        )
+        assert listed.status_code == 200, listed.text
+        ids = {job["id"] for job in listed.json()["jobs"]}
+        assert str(held) in ids
+        row = next(j for j in listed.json()["jobs"] if j["id"] == str(held))
+        assert row["archive_upload_path"] == "staging/roads.gpkg"
+        everything = await client.get(
+            "/admin/jobs/", params={"limit": 200}, headers=admin_auth_header
+        )
+        paths = {
+            job["id"]: job["archive_upload_path"] for job in everything.json()["jobs"]
+        }
+        assert paths[str(owed)] is None
+        assert paths[str(released)] is None
+        assert not {str(owed), str(released)} & ids
+    finally:
+        await _drop(test_db_session, held, held_record)
+        await _drop(test_db_session, owed, owed_record)
+        await _drop(test_db_session, released, released_record)

@@ -51,6 +51,12 @@ describe('AdminConfigOpsPage heading hierarchy', () => {
     expect(row).toHaveTextContent('Redis unavailable');
   });
 
+  it('says that the export carries the keys of custom basemaps', () => {
+    render(<AdminConfigOpsPage />);
+
+    expect(screen.getByText(/does contain the API keys of custom basemaps/)).toBeInTheDocument();
+  });
+
   it('lists what the export leaves out, with a link to the backup guide', () => {
     render(<AdminConfigOpsPage />);
 

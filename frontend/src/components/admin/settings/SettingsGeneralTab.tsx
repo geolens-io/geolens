@@ -8,9 +8,10 @@ import { SettingSourceBadge } from './SettingSourceBadge';
 import { SettingsFormActions } from './SettingsFormActions';
 import { findSetting } from './utils';
 import { useSettingsForm, type ResetHandler } from './useSettingsForm';
+import { useFieldRefusals, type FieldRefusalProps } from './useFieldRefusals';
 import type { SettingItem } from '@/api/settings';
 
-interface TabProps {
+interface TabProps extends FieldRefusalProps {
   settings: SettingItem[];
   envOnly: boolean;
   onSave: (changes: Record<string, unknown>) => void;
@@ -50,9 +51,15 @@ function parseRetentionDays(raw: string): number | null | undefined {
   return days;
 }
 
-export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {
+export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange, ...refusals }: TabProps) {
   const { t } = useTranslation('admin');
-  const { values, setters, dirty, hasDirty, discard, onReset } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { invalidProps, invalidMessage, discard, onReset } = useFieldRefusals({
+    banner_text: { id: 'banner-text', label: t('settings.general.bannerText') },
+    public_app_url: { id: 'public-app-url', label: t('settings.general.publicAppUrl') },
+    public_api_url: { id: 'public-api-url', label: t('settings.general.publicApiUrl') },
+    privacy_url: { id: 'privacy-url', label: t('settings.general.privacyUrl') },
+  }, refusals, { values, ...form });
   const retentionRaw = values.audit_retention_days as string;
   const retentionDays = parseRetentionDays(retentionRaw);
   const retentionInvalid = retentionDays === undefined;
@@ -145,7 +152,9 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.banner_text(e.target.value)}
           disabled={envOnly}
           className="max-w-md"
+          {...invalidProps('banner_text')}
         />
+        {invalidMessage('banner_text')}
       </div>
 
       <div className="space-y-2">
@@ -198,7 +207,9 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.public_app_url(e.target.value)}
           disabled={envOnly}
           className="max-w-md"
+          {...invalidProps('public_app_url')}
         />
+        {invalidMessage('public_app_url')}
       </div>
 
       <div className="space-y-2">
@@ -214,7 +225,9 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.public_api_url(e.target.value)}
           disabled={envOnly}
           className="max-w-md"
+          {...invalidProps('public_api_url')}
         />
+        {invalidMessage('public_api_url')}
       </div>
 
       <div className="space-y-2">
@@ -230,7 +243,9 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.privacy_url(e.target.value)}
           disabled={envOnly}
           className="max-w-md"
+          {...invalidProps('privacy_url')}
         />
+        {invalidMessage('privacy_url')}
       </div>
 
       <div className="space-y-2">

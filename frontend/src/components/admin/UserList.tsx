@@ -73,6 +73,8 @@ import { RoleSelect } from './RoleSelect';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { useAuthStore } from '@/stores/auth-store';
+import { useSettingsAdmin } from '@/hooks/use-settings-admin';
+import { useAllSettings } from '@/hooks/use-settings';
 
 const PAGE_SIZE = 20;
 
@@ -136,6 +138,10 @@ export function UserList() {
   const [editingUser, setEditingUser] = useState<UserResponse | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserResponse | null>(null);
   const [approvingUser, setApprovingUser] = useState<UserResponse | null>(null);
+  const { data: appSettings } = useAllSettings({ enabled: useSettingsAdmin() });
+  const signupRole = Object.values(appSettings?.tabs ?? {})
+    .flat()
+    .find((s) => s.key === 'registration_default_role')?.value;
   const [approveRole, setApproveRole] = useState('viewer');
   const [rejectingUser, setRejectingUser] = useState<UserResponse | null>(null);
   const [deactivatingUser, setDeactivatingUser] = useState<UserResponse | null>(null);
@@ -195,7 +201,7 @@ export function UserList() {
 
   function handleApprove(user: UserResponse) {
     setApprovingUser(user);
-    setApproveRole('viewer');
+    setApproveRole(typeof signupRole === 'string' ? signupRole : 'viewer');
   }
 
   function handleReject(user: UserResponse) {

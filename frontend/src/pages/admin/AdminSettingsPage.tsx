@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { EnvOnlyBanner } from '@/components/admin/settings/EnvOnlyBanner';
+import { ResetConfirmDialog } from '@/components/admin/settings/ResetConfirmDialog';
 import { SettingsGeneralTab } from '@/components/admin/settings/SettingsGeneralTab';
 import { SettingsAuthTab } from '@/components/admin/settings/SettingsAuthTab';
 import { SettingsAITab } from '@/components/admin/settings/SettingsAITab';
@@ -44,6 +45,34 @@ const TAB_LABELS: Record<TabKey, string> = {
   map: 'settings.tabs.map',
   permissions: 'settings.tabs.permissions',
   appearance: 'settings.tabs.appearance',
+};
+
+// A reset is sent at once, with no Save step, so one that throws away what an
+// administrator entered, breaks addresses in use or loosens a rule for everyone
+// asks first. The Auth tab asks for sign-up and sign-in rules, the AI tab for the
+// embedding model and dimensions.
+const RESET_WARNINGS: Record<string, string> = {
+  role_permissions: 'settings.resetConfirm.rolePermissions',
+  basemaps: 'settings.resetConfirm.basemaps',
+  cors_allowed_origins: 'settings.resetConfirm.corsOrigins',
+  story_frame_hosts: 'settings.resetConfirm.storyFrameHosts',
+  restrict_public_visibility: 'settings.resetConfirm.publicVisibility',
+  upload_allowed_extensions: 'settings.resetConfirm.uploadExtensions',
+  previous_versions_kept: 'settings.resetConfirm.previousVersions',
+  ai_send_sample_values: 'settings.resetConfirm.sampleValues',
+  public_app_url: 'settings.resetConfirm.publicUrl',
+  public_api_url: 'settings.resetConfirm.publicUrl',
+  llm_provider: 'settings.resetConfirm.aiDestination',
+  openai_base_url: 'settings.resetConfirm.aiDestination',
+  embedding_base_url: 'settings.resetConfirm.aiDestination',
+  login_rate_limit: 'settings.resetConfirm.rateLimit',
+  global_rate_limit: 'settings.resetConfirm.rateLimit',
+  ai_enabled: 'settings.resetConfirm.loosens',
+  require_metadata_for_publish: 'settings.resetConfirm.loosens',
+  max_storage_bytes_per_user: 'settings.resetConfirm.loosens',
+  max_datasets_per_user: 'settings.resetConfirm.loosens',
+  max_story_image_mb_per_user: 'settings.resetConfirm.loosens',
+  max_ai_tokens_per_user_per_day: 'settings.resetConfirm.loosens',
 };
 
 const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
@@ -115,6 +144,10 @@ export function AdminSettingsPage() {
       })),
     [updateMutation.error],
   );
+  const [pendingReset, setPendingReset] = useState<{
+    key: string;
+    answer: (confirmed: boolean) => void;
+  } | null>(null);
 
   if (!activeTab) {
     return <Navigate to="/admin/settings/general" replace />;
@@ -130,11 +163,23 @@ export function AdminSettingsPage() {
     );
   }
 
-  function handleReset(key: string) {
+  function sendReset(key: string) {
     return resetMutation.mutateAsync([key]).then(
       () => true,
       () => false,
     );
+  }
+
+  function handleReset(key: string) {
+    if (!Object.hasOwn(RESET_WARNINGS, key)) return sendReset(key);
+    return new Promise<boolean>((answer) => setPendingReset({ key, answer })).then(
+      (confirmed) => confirmed && sendReset(key),
+    );
+  }
+
+  function answerReset(confirmed: boolean) {
+    pendingReset?.answer(confirmed);
+    setPendingReset(null);
   }
 
   if (isLoading) {
@@ -206,6 +251,17 @@ export function AdminSettingsPage() {
           />
         </SettingsResets.Provider>
       </div>
+
+      <ResetConfirmDialog
+        setting={pendingReset && {
+          key: pendingReset.key,
+          value: undefined,
+          ...Object.values(allSettings?.tabs ?? {}).flat().find((item) => item.key === pendingReset.key),
+        }}
+        title={pendingReset?.key === 'role_permissions' ? t('settings.resetConfirm.rolePermissionsTitle') : undefined}
+        warning={pendingReset ? t(RESET_WARNINGS[pendingReset.key]) : ''}
+        onAnswer={answerReset}
+      />
 
       {/* Unsaved changes navigation guard: a modal AlertDialog forcing an
           explicit Stay/Leave, like DatasetPage, so a backdrop click can't

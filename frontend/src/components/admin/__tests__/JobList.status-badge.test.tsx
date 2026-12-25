@@ -101,3 +101,21 @@ describe('JobList status on narrow screens', () => {
     expect(screen.queryByTestId('job-status-compact')).not.toBeInTheDocument();
   });
 });
+
+describe('JobList held archive', () => {
+  it('labels a published job whose archive waits for an administrator', () => {
+    mockJobs({ status: 'complete', dataset_id: 'ds-1', user_metadata: { archive_review: 'archive_unknown' } });
+
+    render(<JobList />);
+
+    expect(screen.getByText('Complete, archive on hold')).toBeInTheDocument();
+  });
+
+  it('labels a job without a dataset as complete, since nothing can be released', () => {
+    mockJobs({ status: 'complete', dataset_id: null, user_metadata: { archive_review: 'archive_unknown' } });
+
+    render(<JobList />);
+
+    expect(screen.queryByText('Complete, archive on hold')).not.toBeInTheDocument();
+  });
+});

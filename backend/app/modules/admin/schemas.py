@@ -55,7 +55,7 @@ SortDirection = Literal["asc", "desc"]
 
 # Password-policy wiring for every admin schema that accepts a password; the
 # rules live in auth/password_policy.py.
-def _enforce_password_policy(value: str) -> str:
+def _enforce_password_policy(value: object) -> object:
     """Enforce the application password policy."""
     from app.modules.auth.password_policy import validate_password_from_settings  # noqa: PLC0415
 
@@ -72,8 +72,8 @@ class AdminUserCreate(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is a fast-fail floor; the real policy (PASSWORD_MIN_LENGTH /
-        # PASSWORD_REQUIRE_CLASSES) is enforced by validate_password below.
+        # min_length=8 is the published floor; validate_password below runs first
+        # and enforces PASSWORD_MIN_LENGTH and PASSWORD_REQUIRE_CLASSES.
         description=(
             "Initial password (policy: min 12 chars, 3+ character classes, "
             "at most 72 bytes UTF-8). "
@@ -90,7 +90,7 @@ class AdminUserCreate(BaseModel):
         description="User role: 'admin', 'editor', or 'viewer'. Defaults to 'viewer'.",
     )
 
-    validate_password = field_validator("password", mode="after")(
+    validate_password = field_validator("password", mode="before")(
         _enforce_password_policy
     )
 
@@ -181,8 +181,8 @@ class SamlToLocalConversion(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is a fast-fail floor; validate_password below enforces
-        # the real policy.
+        # min_length=8 is the published floor; validate_password below runs
+        # first and enforces the real policy.
         description=(
             "Local-password for the converted account "
             "(policy: min 12 chars, 3+ character classes, at most 72 bytes "
@@ -190,7 +190,7 @@ class SamlToLocalConversion(BaseModel):
         ),
     )
 
-    validate_password = field_validator("password", mode="after")(
+    validate_password = field_validator("password", mode="before")(
         _enforce_password_policy
     )
 
@@ -207,8 +207,8 @@ class AdminPasswordReset(BaseModel):
     password: str = Field(
         min_length=8,
         max_length=256,
-        # min_length=8 is a fast-fail floor; validate_password below enforces
-        # the real policy.
+        # min_length=8 is the published floor; validate_password below runs
+        # first and enforces the real policy.
         description=(
             "Replacement password for the account "
             "(policy: min 12 chars, 3+ character classes, at most 72 bytes "
@@ -216,7 +216,7 @@ class AdminPasswordReset(BaseModel):
         ),
     )
 
-    validate_password = field_validator("password", mode="after")(
+    validate_password = field_validator("password", mode="before")(
         _enforce_password_policy
     )
 
@@ -327,6 +327,12 @@ class AdminJobResponse(BaseModel):
     )
     user_metadata: dict[str, Any] | None = Field(
         description="Metadata captured with the job: the fields supplied at upload and commit (title, summary, tags, visibility, file_type, vrt_type, etc.) and outcomes such as warnings. Heterogeneous shape across ingest paths. Worker bookkeeping, such as staging keys and unpublished artifacts, is left out; null when nothing else is recorded.",
+    )
+    archive_upload_path: str | None = Field(
+        default=None,
+        description="Where the job records its staged original, for a published "
+        "job whose archive is held for review: a file path or a storage key. "
+        "Null for every other job.",
     )
     created_by: uuid.UUID | None = Field(
         description="ID of the user who initiated the job."
@@ -580,7 +586,9 @@ class BackfillResponse(BaseModel):
 
 
 class ProviderHealth(BaseModel):
-    status: str = Field(description="Provider health status: 'ok' or 'error'.")
+    status: str = Field(
+        description="Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately."
+    )
     latency_ms: float = Field(
         description="Latency of the most recent health probe in milliseconds."
     )
@@ -614,7 +622,7 @@ class InfrastructureResponse(BaseModel):
         description="Snapshot of active infrastructure configuration."
     )
     health: dict[str, ProviderHealth] = Field(
-        description="Health probe results keyed by provider name (db, storage, cache, llm, embedding)."
+        description="Health probe results keyed by service name (database, storage, cache, worker)."
     )
     oidc_providers: dict[str, ProviderHealth] = Field(
         default={},

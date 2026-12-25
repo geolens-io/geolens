@@ -9,6 +9,7 @@ vi.mock('@/components/import/hooks/use-ingest', () => ({
 
 vi.mock('@/api/ingest', () => ({ getJobStatus: mockGetJobStatus }));
 vi.mock('@/hooks/use-document-title', () => ({ useDocumentTitle: vi.fn() }));
+vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }));
 vi.mock('@/hooks/use-settings-admin', () => ({ useSettingsAdmin: () => false }));
 vi.mock('@/components/import/UploadForm', () => ({ UploadForm: () => <div>Upload workflow</div> }));
 vi.mock('@/components/import/RegisterForm', () => ({ RegisterForm: () => <div /> }));

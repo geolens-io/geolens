@@ -987,9 +987,9 @@ async def list_share_tokens(
     sort: str = "created_at",
     order: str = "desc",
 ) -> tuple[list[dict], int]:
-    """List published (``visibility='public'``) maps with their latest
-    share-link status and active embed-token count, for the admin
-    "Published Maps" view.
+    """List published (``visibility='public'``) maps, and every other map an
+    active embed token still opens, with their latest share-link status and
+    active embed-token count, for the admin "Published Maps" view.
 
     Every public map appears even without a share link: the query is keyed on
     ``Map``, LEFT JOINed to the latest share token per map. Maps without a
@@ -1024,10 +1024,10 @@ async def list_share_tokens(
     # the one ordered by.
     embed_count = func.coalesce(embed_count_sub.c.embed_count, 0)
 
-    # Scope to published maps; the status filter narrows on the joined
-    # share-link state.
+    # Scope to maps that open without an account; the status filter narrows on
+    # the joined share-link state.
     conditions: list[ColumnElement[bool]] = [
-        Map.visibility.in_(ANONYMOUS_MAP_VISIBILITIES)
+        or_(Map.visibility.in_(ANONYMOUS_MAP_VISIBILITIES), embed_count > 0)
     ]
     if search:
         # lower() column + pattern to hit ix_maps_name_trgm (on lower(name)).
@@ -1049,7 +1049,10 @@ async def list_share_tokens(
         conditions.append(share.is_active.is_(False))
 
     count_stmt = (
-        select(func.count()).select_from(Map).outerjoin(share, share.map_id == Map.id)
+        select(func.count())
+        .select_from(Map)
+        .outerjoin(share, share.map_id == Map.id)
+        .outerjoin(embed_count_sub, embed_count_sub.c.map_id == Map.id)
     )
     for cond in conditions:
         count_stmt = count_stmt.where(cond)

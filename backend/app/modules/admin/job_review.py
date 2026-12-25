@@ -1,8 +1,9 @@
-"""Admin job list handling of file replacements held for review.
+"""Admin job list handling of jobs that wait on an administrator's decision.
 
 A replacement the pipeline holds ends its ingest job as ``failed`` with the
 ``review_required`` code, but it waits on a decision rather than having broken,
-so the failed list and count leave it out.
+so the failed list and count leave it out. A published job whose original
+could not be archived stays ``complete`` and is found with ``archive_held``.
 """
 
 from __future__ import annotations
@@ -56,12 +57,17 @@ def _held_runs(job_id: Any, *conditions: Any) -> Any:
 def job_status_filters(status: str | None) -> list[Any]:
     """WHERE clauses for the job list's ``status`` value.
 
-    ``awaiting_review`` is a filter value only, not a stored status, and holds
-    until the accepting run succeeds, since a failed one gives the acceptance
-    back. A job whose held run is gone, as when its dataset was deleted, stays
-    a failure.
+    ``awaiting_review`` and ``archive_held`` are filter values only, not stored
+    statuses. The first holds until the accepting run succeeds, since a failed
+    one gives the acceptance back. A job whose held run is gone, as when its
+    dataset was deleted, stays a failure. The second matches the jobs an
+    administrator can retry or release the archive of.
     """
-    from app.platform.jobs.models import IngestJob
+    from app.platform.jobs.models import (
+        ARCHIVE_REVIEW_METADATA_KEY,
+        IngestJob,
+        holds_unarchived_original,
+    )
     from app.platform.refresh.models import DatasetRefreshRun
 
     held = IngestJob.error_code == REVIEW_REQUIRED
@@ -73,6 +79,9 @@ def job_status_filters(status: str | None) -> list[Any]:
         ]
     if status == "failed":
         return [IngestJob.status == "failed", ~(held & _held_runs(IngestJob.id))]
+    if status == "archive_held":
+        review = IngestJob.user_metadata[ARCHIVE_REVIEW_METADATA_KEY]
+        return [holds_unarchived_original(), review.astext.is_not(None)]
     return [] if status is None else [IngestJob.status == status]
 
 

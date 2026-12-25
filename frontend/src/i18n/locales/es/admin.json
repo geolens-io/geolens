@@ -103,7 +103,6 @@
       "title": "Restablecer contraseña",
       "description": "Defina una nueva contraseña para «{{username}}» y comuníquesela.",
       "passwordLabel": "Nueva contraseña",
-      "passwordPlaceholder": "Mínimo 12 caracteres",
       "hint": "La contraseña anterior deja de funcionar, al igual que las sesiones y las claves de API de la cuenta.",
       "selfWarning": "Esta es su propia cuenta, por lo que al guardar también se cerrará su sesión aquí.",
       "submit": "Restablecer contraseña",
@@ -139,8 +138,7 @@
     },
     "placeholders": {
       "username": "Nombre de usuario",
-      "email": "usuario@ejemplo.com",
-      "password": "Mínimo 12 caracteres"
+      "email": "usuario@ejemplo.com"
     },
     "roles": {
       "viewer": "Lector",
@@ -194,7 +192,8 @@
       "user": "Usuario",
       "status": "Estado",
       "clear": "Limpiar",
-      "awaitingReview": "En espera de revisión"
+      "awaitingReview": "En espera de revisión",
+      "archiveHeld": "Archivado en espera"
     },
     "noJobs": "No se encontraron trabajos",
     "table": {
@@ -273,8 +272,11 @@
         "upload_changed": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el nombre.",
         "upload_changed_id": "Los archivos cambiaron desde que se listaron. Revisa la lista y vuelve a escribir el ID del conjunto de datos."
       },
-      "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos."
-    }
+      "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos.",
+      "badge": "Completado, archivado en espera",
+      "recordedAt": "El trabajo lo registra en:"
+    },
+    "noMatches": "Ningún trabajo coincide con estos filtros"
   },
   "audit": {
     "title": "Registro de auditoría",
@@ -432,7 +434,11 @@
     "sectionApiKeys": "Estado de claves API",
     "sectionInference": "Inferencia (LLM)",
     "sectionSemanticSearch": "Búsqueda semántica y embeddings",
-    "usedForInference": "Inferencia"
+    "usedForInference": "Inferencia",
+    "regenerateAllConfirm": {
+      "title": "¿Regenerar todos los embeddings?",
+      "description": "Esto vuelve a enviar el texto de todos los registros del catálogo a su proveedor de embeddings, que puede cobrar por ello. La búsqueda semántica sigue funcionando mientras se sustituyen los embeddings."
+    }
   },
   "apiKeys": {
     "title": "Claves API",
@@ -584,7 +590,7 @@
     },
     "permissions": {
       "title": "Permisos por rol",
-      "description": "Configure qué capacidades están disponibles para cada rol. Los permisos de administrador manage_users y manage_settings no se pueden deshabilitar.",
+      "description": "Elija qué puede hacer cada rol. Gestionar usuarios y ajustes y exportar el espacio de trabajo está reservado a los administradores.",
       "capabilityHeader": "Capacidad",
       "capabilityForRole": "{{capability}} para {{role}}",
       "capabilities": {
@@ -677,7 +683,8 @@
       "longitude": "Longitud",
       "zoomLevel": "Nivel de zoom",
       "preview": "Vista previa",
-      "saved": "Valores predeterminados del mapa guardados"
+      "saved": "Valores predeterminados del mapa guardados",
+      "rangeNote": "Un valor fuera del intervalo se guarda como el límite más cercano: latitud de -90 a 90, longitud de -180 a 180, zoom de 0 a 22."
     },
     "plugins": {
       "title": "Plugins de mapa",
@@ -896,6 +903,26 @@
       "sameOriginHint": "Algunos reproductores de vídeo necesitan su propio origen para reproducir. El marco conserva ese origen adonde lo lleve el sitio, así que cualquier otro sitio aprobado que abra también lo recibe. Actívalo solo para un sitio en el que confíes con todos los sitios aprobados.",
       "remove": "Quitar {{host}}",
       "reloadHint": "Las páginas ya abiertas aplican la lista después de recargarlas."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "¿Restablecer todos los permisos por rol?",
+      "rolePermissions": "Cada rol recupera sus permisos predeterminados de inmediato y para todos los usuarios. Los cambios guardados en esta tabla se pierden.",
+      "basemaps": "Esto también elimina todos los mapas base personalizados con sus claves de API, de inmediato y para todos. Los mapas que usan un mapa base eliminado pierden su fondo.",
+      "corsOrigins": "Esto elimina de inmediato los orígenes que introdujo. Los sitios web de esos orígenes ya no podrán llamar a la API desde el navegador, salvo que el valor predeterminado los incluya.",
+      "storyFrameHosts": "Esto elimina de inmediato todos los sitios aprobados. Las páginas incrustadas y los vídeos de esos sitios dejan de mostrarse en las historias.",
+      "publicVisibility": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede permitir que personas que no son administradores hagan públicos conjuntos de datos y mapas.",
+      "uploadExtensions": "La lista predeterminada sustituye a la suya de inmediato, sin pulsar Guardar. Es posible que se vuelvan a aceptar tipos de archivo que había excluido.",
+      "previousVersions": "El número predeterminado de versiones conservadas se aplica de inmediato, sin pulsar Guardar. Si es menor que el suyo, el siguiente reemplazo de cada conjunto de datos elimina las versiones que lo superen y no se pueden recuperar.",
+      "sampleValues": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede volver a enviar valores de ejemplo de sus datos al proveedor de IA.",
+      "publicUrl": "La dirección predeterminada se aplica de inmediato, sin pulsar Guardar. Los nuevos enlaces para compartir, las inserciones y los enlaces de la API la usan, y no funcionan si no es la dirección por la que se accede a este sitio.",
+      "aiDestination": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Las solicitudes de IA, con el texto del catálogo que contienen, pueden ir entonces a otro servicio.",
+      "loosens": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede eliminar un límite o una regla que usted estableció para todos.",
+      "values": "Ahora: {{current}}. Predeterminado: {{standard}}.",
+      "on": "activado",
+      "off": "desactivado",
+      "empty": "vacío",
+      "noLimit": "sin límite",
+      "rateLimit": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede dejar pasar más solicitudes o rechazar a personas que respetan su límite actual."
     }
   },
   "infrastructure": {
@@ -917,7 +944,10 @@
     "autoRefresh": "Se actualiza automáticamente cada 30s",
     "noCdn": "Sin CDN",
     "oidc": "OIDC",
-    "refresh": "Actualizar estado de infraestructura"
+    "refresh": "Actualizar estado de infraestructura",
+    "worker": "Proceso en segundo plano",
+    "workerStopped": "Detenido: las importaciones y otros trabajos esperan hasta que se inicie",
+    "workerUnknown": "Estado desconocido: la comprobación falló"
   },
   "saml": {
     "title": "SSO SAML",
@@ -1020,7 +1050,8 @@
       "title": "¿Eliminar {{name}}?",
       "description_one": "Este grupo tiene {{count}} miembro. Pierde de inmediato el acceso a los conjuntos de datos, mapas e historias compartidos con el grupo. Esta acción no se puede deshacer.",
       "description_other": "Este grupo tiene {{count}} miembros. Pierden de inmediato el acceso a los conjuntos de datos, mapas e historias compartidos con el grupo. Esta acción no se puede deshacer.",
-      "deleting": "Eliminando..."
+      "deleting": "Eliminando...",
+      "description_zero": "Este grupo no tiene miembros. Esta acción no se puede deshacer."
     },
     "members": {
       "title": "Miembros de {{name}}",
