@@ -41,7 +41,7 @@ distribution with an unsupported type answers 422; and the settings 422 no
 longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
-the MCP server refuses most of the same URLs, both described below. The CLI's exit
+the MCP server refuses the same URLs, both described below. The CLI's exit
 codes also change when it can't read a server reply, so check scripts that
 retry on 4 or 5. `docker compose stop` lets the API and worker finish their
 work, though not on the stop that replaces the 1.37 containers.
@@ -401,8 +401,8 @@ restart and what to do when an upgrade fails partway.
   administrator turns off dataset editing. That setting now hides only the
   controls that add or remove columns there, as the server already allowed.
 - The MCP server refuses a `GEOLENS_INSTANCE` address that contains a username
-  or password, or whose port isn't a number from 0 to 65535, without repeating
-  the address. Before, it sent the username and password as Basic auth,
+  or password, names no host, or whose port isn't a number from 0 to 65535,
+  without repeating the address. Before, it sent the username and password as Basic auth,
   replacing a configured `GEOLENS_TOKEN`, and wrote them to its log. Remove them
   from the address, set `GEOLENS_API_KEY` or `GEOLENS_TOKEN`, and change the
   password if those logs are shared or kept. If you used them to pass a proxy

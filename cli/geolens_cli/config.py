@@ -237,7 +237,7 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
       * strip surrounding whitespace;
       * reject a URL that cannot be parsed, or whose port is unusable;
       * reject embedded usernames or passwords unless ``allow_credentials``
-        (only local logout needs that key to remove an affected profile).
+        (only local logout needs that key to remove an affected profile);
       * reject an http(s) URL with no host, as in
         ``https:///user:password@host``, whose path can hold a password. This
         check and the one above run before the scheme check because

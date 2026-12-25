@@ -114,6 +114,8 @@ def normalize_instance_url(url: str) -> str:
 
     Refuses a URL that embeds a username or password: httpx would send it as
     Basic auth, replacing a configured token, and log it with every request.
+    Also refuses an http(s) URL with no host, as in
+    ``https:///user:password@host``, whose path can hold a password.
     An empty ``@`` or ``:@`` holds neither and is accepted. A refused URL can
     hold a password, so no error repeats it or chains an exception that does.
     """
@@ -138,6 +140,9 @@ def normalize_instance_url(url: str) -> str:
             "username or password, for example https://geolens.example.com. "
             "Set GEOLENS_API_KEY or GEOLENS_TOKEN to sign in."
         )
+    # Before the prefix check, so HTTPS:/// is named for what is wrong with it.
+    if parts.scheme in ("http", "https") and not parts.hostname:
+        raise ConfigError("GEOLENS_INSTANCE must include a host name.")
     if not url.startswith(("http://", "https://")):
         raise ConfigError("GEOLENS_INSTANCE must be a valid http or https URL.")
     url = url.rstrip("/")

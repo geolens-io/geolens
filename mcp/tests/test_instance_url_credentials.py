@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""An instance address with a username or password is refused, never sent or shown.
+"""An instance address with credentials or no host is refused, never sent or shown.
 
 The tools run against a local HTTP server, because the ``Authorization`` header
 httpx derives from an address is only visible on a real request.
@@ -22,6 +22,7 @@ SECRET = "s3cret"
 WITHOUT_CREDENTIALS = "without a username or password"
 BAD_PORT = "port must be a number from 0 to 65535"
 NOT_A_URL = "must be a valid http or https URL"
+NO_HOST = "must include a host name"
 
 
 @pytest.fixture
@@ -81,6 +82,9 @@ def _list_maps():
         ("http://{host}:s3cret", BAD_PORT),
         ("http://[bob:s3cret@{host}", NOT_A_URL),
         ("http://bob:s3cret\u2100@{host}", NOT_A_URL),
+        ("http:///bob:s3cret@{host}", NO_HOST),
+        ("HTTPS:///bob:s3cret@{host}", NO_HOST),
+        ("https:bob:s3cret@{host}", NO_HOST),
     ],
 )
 def test_address_is_refused_without_a_request_or_the_password(
