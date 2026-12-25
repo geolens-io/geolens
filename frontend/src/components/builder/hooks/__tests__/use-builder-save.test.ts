@@ -240,6 +240,7 @@ function makeSaveState(overrides: Partial<SaveState> = {}): SaveState {
     setHasUnsavedChanges: vi.fn(),
     hasUnsavedChanges: false,
     hasUnsavedEdits: false,
+    cameraUntouched: () => false,
     hasThumbnail: true,
     // The real MapBuilderPage owns this ref; tests that don't
     // exercise the layer-create → save-baseline bridge get a plain no-op ref.

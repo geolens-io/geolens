@@ -350,6 +350,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     onBookmarksSave: layers.beginBookmarksSave,
     mapInstanceRef,
     readCamera: layers.readCamera,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,

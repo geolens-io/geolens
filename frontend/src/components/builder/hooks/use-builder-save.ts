@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Map as MaplibreMap } from 'maplibre-gl';
-import { readMapCamera, sameMapCamera, type BuilderCamera } from '@/components/builder/builder-camera';
+import { hasSavedMapCamera, readMapCamera, sameMapCamera, type BuilderCamera } from '@/components/builder/builder-camera';
 import { hasGlobeSpaceBackdrop } from '@/components/builder/map-composition-sync';
 import { ApiError } from '@/api/client';
 import { useUpdateMap, useDuplicateMap, usePatchMapLayers } from '@/hooks/use-maps';
@@ -501,6 +501,8 @@ interface SaveState {
   onBookmarksSave?: (sent: MapBookmark[]) => (stored: boolean) => void;
   mapInstanceRef: React.RefObject<MaplibreMap | null>;
   readCamera?: () => BuilderCamera;
+  /** True while the map still shows the view it opened at. */
+  cameraUntouched: () => boolean;
   setHasUnsavedChanges: (v: boolean) => void;
   hasUnsavedChanges: boolean;
   /** Unsaved changes other than a camera-only move; these ask before leaving. */
@@ -738,6 +740,11 @@ export function useBuilderSave(state: SaveState) {
     // check also reads, so a pan that would change the stored view is exactly
     // the pan that marks the map unsaved.
     const camera = state.readCamera?.() ?? readMapCamera(map);
+    // The builder can open a stored view elsewhere: it raises a low zoom, and
+    // MapLibre moves a center near a pole. Until someone moves the map, the view
+    // on screen isn't one they chose, so the stored one stays.
+    const keepsStoredView =
+      hasSavedMapCamera(savedFieldsRef?.current.camera) && state.cameraUntouched();
     const registrations: BaselineRegistration[] = [];
     // Rows the map held before this save, as last read; none is a row it creates.
     const existingIds = new Set(
@@ -787,7 +794,7 @@ export function useBuilderSave(state: SaveState) {
       void queryClient.cancelQueries({ queryKey: key, exact: true, type: 'inactive' });
       queryClient.setQueryData<MapResponse>(
         key,
-        (prev) => (prev ? { ...prev, ...camera } : prev),
+        (prev) => (prev ? { ...prev, ...(keepsStoredView ? {} : camera) } : prev),
         { updatedAt: queryClient.getQueryState(key)?.dataUpdatedAt },
       );
       commitLayerBaseline();
@@ -841,7 +848,7 @@ export function useBuilderSave(state: SaveState) {
       ...(fieldsVisit?.terrain_config?.source_dataset_id && !terrainConfig?.source_dataset_id
         ? { expected_terrain_dataset_id: fieldsVisit.terrain_config.source_dataset_id }
         : {}),
-      ...(edited('camera') ? camera : {}),
+      ...(!keepsStoredView && edited('camera') ? camera : {}),
       plugins: sendIf('plugins', sentPlugins),
       // Empty/null clears the custom legend title server-side.
       legend_title: sendIf('legend_title', sentLegendTitle),
@@ -873,7 +880,9 @@ export function useBuilderSave(state: SaveState) {
       dashboardStored = true;
       savedDashboardConfig = saved?.dashboard_config;
       if (fieldsVisit && savedFieldsRef?.current === fieldsVisit) {
-        Object.assign(fieldsVisit, current);
+        // A kept view stays the stored one here too, or panning away and back
+        // to the view on screen would compare as already saved.
+        Object.assign(fieldsVisit, current, keepsStoredView && { camera: fieldsVisit.camera });
       }
       if (notesEditsRef && notesEditsRef.current === notesVisit && sentNotesEdits !== undefined) {
         // Edits that put the text back to what was sent leave nothing unsaved.

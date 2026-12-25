@@ -1286,6 +1286,11 @@ export function useBuilderLayers(
     const paused = pausedCamera.current;
     return paused?.visit === visit ? paused.camera : readMapCamera(mapInstanceRef.current);
   }, [visit, mapInstanceRef]);
+  // Also compares the camera: a move still under way hasn't fired moveend yet.
+  const cameraUntouched = useCallback((): boolean => {
+    const entry = cameraEntryRef.current;
+    return !!entry && entry.mapId === currentMapId && sameMapCamera(readCamera(), entry.camera);
+  }, [currentMapId, readCamera]);
 
   // moveend is the canonical camera-settled signal (once per gesture, so no
   // debounce). Read through the reactive mapInstance, since a ref flipping
@@ -1487,6 +1492,7 @@ export function useBuilderLayers(
     ephemeralResult,
     initialViewState,
     readCamera,
+    cameraUntouched,
     handleToggleVisibility,
     handleMoveUp,
     handleMoveDown,

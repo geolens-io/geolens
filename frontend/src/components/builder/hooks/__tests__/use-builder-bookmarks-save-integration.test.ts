@@ -78,6 +78,7 @@ function useCombinedBuilder(mapData: MapResponse, mapId = 'map-1') {
     bookmarksEdited: layers.bookmarksEdited,
     onBookmarksSave: layers.beginBookmarksSave,
     mapInstanceRef,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,

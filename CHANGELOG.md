@@ -401,8 +401,11 @@ restart and what to do when an upgrade fails partway.
 - When a version 2 publish manifest sets a map's view, GeoLens limits zoom
   to 22 and pitch to 60 degrees. The dry run and the publish both report
   warning `A076` with the values that changed. Views kept from an earlier
-  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
-  which saves the view on screen.
+  edit stay as they were.
+- Saving a map in the builder no longer replaces a stored view that nobody
+  moved. The builder opens zoom levels below 2 at 2 and shifts a view near a
+  pole or in a very tall window, and a save of any other edit used to store
+  that shifted view.
 - Publishing an unchanged version 2 manifest entry again now sets the dataset's
   sharing back to the `visibility` and `groups` it names if someone changed them
   in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group

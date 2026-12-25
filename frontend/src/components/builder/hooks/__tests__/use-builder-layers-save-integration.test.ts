@@ -133,6 +133,7 @@ function useCombinedBuilder(
     savedDashboard: layers.savedDashboard,
     dashboardEdited: layers.dashboardEdited,
     mapInstanceRef,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,

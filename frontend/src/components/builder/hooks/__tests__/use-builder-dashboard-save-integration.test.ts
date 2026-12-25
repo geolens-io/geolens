@@ -81,6 +81,7 @@ function useCombinedBuilder(mapData: MapResponse) {
     dashboardEdited: layers.dashboardEdited,
     onDashboardSave: layers.beginDashboardSave,
     mapInstanceRef,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
