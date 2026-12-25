@@ -14,6 +14,7 @@ import {
 import { cn } from '@/lib/utils';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 import { canJoinFolderGroup } from '@/components/builder/folder-groups';
+import { useStackEscapeMode } from '@/components/builder/stack-escape-modes';
 import type { MapLayerResponse } from '@/types/api';
 
 interface BulkActionBarProps {
@@ -157,14 +158,19 @@ export const BulkActionBar = memo(function BulkActionBar({
     }
   }, [selectedIds.size]);
 
+  function cancelConfirm() {
+    setConfirmingDelete(false);
+    // The confirm owned focus: hand it back.
+    restoreFocusToBar();
+  }
+  useStackEscapeMode(confirmingDelete, cancelConfirm);
+
   // Handle Escape inside the confirmation state — stop propagation so it does
   // NOT reach the parent's selection-clearing Escape handler (selection preserved).
   function handleContainerKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape' && confirmingDelete) {
       e.stopPropagation();
-      setConfirmingDelete(false);
-      // Escape closed a focus-owning confirm: restore focus.
-      restoreFocusToBar();
+      cancelConfirm();
     }
   }
 
@@ -262,9 +268,7 @@ export const BulkActionBar = memo(function BulkActionBar({
             autoFocus
             onClick={(e) => {
               e.stopPropagation();
-              setConfirmingDelete(false);
-              // The confirm owned focus: hand it back.
-              restoreFocusToBar();
+              cancelConfirm();
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >

@@ -11,7 +11,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff, GripVertical, Plus, Search, Settings } from 'lucide-react';
+import { Eye, EyeOff, GripVertical, Plus, Search, Settings, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { StackRow } from '@/components/builder/StackRow';
@@ -23,6 +23,7 @@ import { CatalogDragGhost } from '@/components/builder/CatalogDragGhost';
 import { EphemeralPreviewRow, type EphemeralPreviewRowProps } from '@/components/builder/EphemeralPreviewRow';
 import { EmptyStackState, eyebrowClassName } from '@/components/builder/EmptyStackState';
 import { BulkActionBar } from '@/components/builder/BulkActionBar';
+import { useStackEscapeMode } from '@/components/builder/stack-escape-modes';
 import { getParentGroupId } from '@/components/builder/folder-groups';
 // Single source of truth for which rows the stack renders; the same helper
 // MapBuilderPage uses for selectableRowIds, so range selection can't disagree
@@ -170,6 +171,8 @@ interface UnifiedStackPanelProps {
    * (see the render site).
    */
   preview?: EphemeralPreviewRowProps | null;
+  /** Puts a close button in the header in place of the layer count, for a stack shown in a sheet. */
+  onClose?: () => void;
 }
 
 interface SublayerRowProps {
@@ -354,6 +357,7 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
   freshLayerId = null,
   basemapPosition = 'bottom',
   preview = null,
+  onClose,
 }: UnifiedStackPanelProps) {
   const { t } = useTranslation('builder');
 
@@ -370,6 +374,9 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
     setLocalLayerSearch(query);
     onLayerSearchChange?.(query);
   };
+
+  useStackEscapeMode(layerSearch !== '', () => handleLayerSearchChange(''));
+  useStackEscapeMode(selectedIds.size > 0, () => onClearSelection?.());
 
   // Read the active drag item from the lifted DndContext so the DragOverlay can
   // branch between an intra-stack StackRow ghost and a catalog drag pill. This
@@ -616,7 +623,8 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
           <h2 className="text-sm font-semibold">
             {t('unifiedStack.title', { defaultValue: 'Layers' })}
           </h2>
-          {visibleStackLayers.length > 0 && (
+          {/* The close button takes the badge's room: with both, the French labels overlap. */}
+          {!onClose && visibleStackLayers.length > 0 && (
             <Badge variant="secondary" className="px-2 text-xs font-semibold">
               {visibleStackLayers.length}
             </Badge>
@@ -657,6 +665,17 @@ export const UnifiedStackPanel = memo(function UnifiedStackPanel({
             <Plus className="h-4 w-4" aria-hidden="true" />
             {t('unifiedStack.addData', { defaultValue: 'Add data' })}
           </Button>
+          {onClose && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground"
+              aria-label={t('common:close')}
+              onClick={onClose}
+            >
+              <X className="h-[18px] w-[18px]" aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
 

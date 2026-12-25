@@ -16,6 +16,7 @@
   "backToMaps": "Zurück zu Karten",
   "layers": {
     "title": "Layer",
+    "sheetDescription": "Layer der Karte ein- und ausblenden, neu anordnen, umbenennen und gruppieren.",
     "unnamed": "Unbenannte Ebene"
   },
   "mapStack": {
@@ -1374,6 +1375,7 @@
     "toggleSublayerVisibility": "Sichtbarkeit von {{name}} umschalten"
   },
   "rail": {
+    "hiddenLayer": "{{name}} (ausgeblendet)",
     "aiDisabled": "KI durch Administrator deaktiviert",
     "toolsLabel": "Editor-Werkzeuge",
     "aiUnavailable": "KI nicht verfügbar",

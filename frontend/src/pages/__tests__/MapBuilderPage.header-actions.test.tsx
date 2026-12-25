@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { toast } from 'sonner';
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import { MapBuilderPage } from '@/pages/MapBuilderPage';
+import { SUGGESTED_DATASETS } from '@/components/builder/suggested-datasets';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { useJobStatus } from '@/components/import/hooks/use-ingest';
 import { ApiError } from '@/api/client';
@@ -27,6 +28,7 @@ const dialogsState = {
   setShowChat: vi.fn(),
   showAddData: false,
   setShowAddData: vi.fn(),
+  setAddDataInitialQuery: vi.fn(),
   showShare: false,
   setShowShare: vi.fn(),
   showInfo: false,
@@ -88,6 +90,11 @@ vi.mock('@/components/builder/StyleJsonDialog', () => ({
 
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDatasetRows: vi.fn(),
+}));
+
+vi.mock('@/api/datasets', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/datasets')>()),
+  getDataset: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/use-features', () => ({
@@ -218,6 +225,10 @@ const mockHandleToggleExpand = vi.fn();
 // The layers the builder edits; the docked-table tests install real layers.
 let mockLocalLayers: MapLayerResponse[] = [];
 const mockHandleRemove = vi.fn();
+const mockHandleZoomToLayer = vi.fn();
+const mockHandleAddDataset = vi.fn();
+const mockDispatchLayerAction = vi.fn();
+let mockEphemeralResult: { geojson: { type: string; features: unknown[] } } | null = null;
 // Stable identity so the analysis registration below can assert
 // WHICH callback got registered, not just that something did.
 const mockChatAddDataset = vi.fn();
@@ -247,7 +258,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     expandedLayerId: mockExpandedLayerId,
     activeEditorTab: 'style',
     initialViewState: null,
-    ephemeralResult: null,
+    ephemeralResult: mockEphemeralResult,
     groupMeta: {},
     markDirty: vi.fn(),
     handleToggleExpand: mockHandleToggleExpand,
@@ -265,12 +276,13 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     handleReorder: vi.fn(),
     handleDisplayNameChange: vi.fn(),
     handleRemove: mockHandleRemove,
-    handleZoomToLayer: vi.fn(),
+    handleZoomToLayer: mockHandleZoomToLayer,
     handleToggleLegend: vi.fn(),
-    handleAddDataset: vi.fn(),
+    handleAddDataset: mockHandleAddDataset,
     handleRenderAsChange: vi.fn(),
     handleDuplicateRendering: vi.fn(),
-    dispatchLayerAction: vi.fn(),
+    dispatchLayerAction: mockDispatchLayerAction,
+    isFolderGroupRow: (layerId: string) => mockLocalLayers.some((l) => l.id === layerId && l.layer_type?.startsWith('group:folder')),
     handleAiRemoveLayer: vi.fn(),
     handleQueryResult: vi.fn(),
     handleDismissEphemeral: vi.fn(),
@@ -1369,5 +1381,204 @@ describe('MapBuilderPage round 5: the map error boundary wraps BuilderMap alone'
         && (child.classList.contains('absolute') || child.classList.contains('fixed'));
       if (positioned) expect(wrap.contains(child)).toBe(true);
     }
+  });
+});
+
+describe('MapBuilderPage layers sheet below 1100px', () => {
+  beforeEach(() => {
+    mockUseParams.mockReturnValue({ id: 'map-1' });
+    mockIsRail = true;
+    mockIsEditorHidden = false;
+    mockExpandedLayerId = null;
+    mockEphemeralResult = null;
+    mockHandleToggleExpand.mockReset();
+    mockDispatchLayerAction.mockReset();
+    dialogsState.setShowAddData.mockReset();
+    mockHandleZoomToLayer.mockReset();
+    mockHandleAddDataset.mockReset();
+    vi.mocked(useDatasetRows).mockReturnValue(makeRowsReturn() as never);
+    mockLocalLayers = [
+      makeLayer({ id: 'l-trails', display_name: 'Trails' }),
+      makeLayer({ id: 'l-group', display_name: 'Transit', layer_type: 'group:folder' as never }),
+    ];
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    mockIsRail = false;
+    mockLocalLayers = [];
+    mockEphemeralResult = null;
+  });
+
+  const layersButton = () => screen.getByTestId('rail-layers-btn');
+  const row = (id: string) => document.getElementById(`stack-row-${id}`)!;
+
+  async function openSheet() {
+    const user = userEvent.setup();
+    const view = render(<MapBuilderPage />, { route: '/maps/map-1' });
+    expect(row('l-trails')).toBeNull();
+    await user.click(layersButton());
+    const sheet = await screen.findByRole('dialog', { name: 'layers.title' });
+    return { user, sheet, ...view };
+  }
+
+  async function expectClosedWithFocusReturned() {
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(layersButton()).toHaveFocus();
+    expect(layersButton()).toHaveAttribute('aria-expanded', 'false');
+  }
+
+  it('opens the layer stack from the rail', async () => {
+    const { sheet } = await openSheet();
+    expect(sheet).toContainElement(row('l-trails'));
+    expect(document.querySelectorAll('#stack-row-l-trails')).toHaveLength(1);
+    expect(layersButton()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps the sheet open when a layer is hidden', async () => {
+    const { user, sheet } = await openSheet();
+    await user.click(row('l-trails').querySelector<HTMLElement>('button[aria-pressed="true"]')!);
+    expect(mockDispatchLayerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'set_visibility', layerId: 'l-trails' }),
+    );
+    expect(sheet).toBeInTheDocument();
+  });
+
+  it('closes the sheet and opens the editor when a layer is chosen', async () => {
+    const { user } = await openSheet();
+    await user.click(row('l-trails'));
+    expect(mockHandleToggleExpand).toHaveBeenCalledWith('l-trails');
+    await expectClosedWithFocusReturned();
+  });
+
+  it('leaves the editor open when its own layer is chosen again', async () => {
+    mockExpandedLayerId = 'l-trails';
+    const { user } = await openSheet();
+    await user.click(row('l-trails'));
+    await expectClosedWithFocusReturned();
+    expect(mockHandleToggleExpand).not.toHaveBeenCalled();
+  });
+
+  it('stays open when a group is tapped, since a group has no editor', async () => {
+    const { user, sheet } = await openSheet();
+    await user.click(row('l-group'));
+    expect(sheet).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Add data', 'unifiedStack.addData', () => dialogsState.setShowAddData, true],
+    ['Settings', 'unifiedStack.settings', () => mockHandleToggleExpand, 'settings'],
+  ])('closes the sheet before it opens %s', async (_name, button, handler, argument) => {
+    const { user, sheet } = await openSheet();
+    // What opens next records the focused element to hand focus back to.
+    let focused: Element | null = null;
+    handler().mockImplementation(() => { focused = document.activeElement; });
+    await user.click(within(sheet).getByRole('button', { name: button }));
+    expect(handler()).toHaveBeenCalledWith(argument);
+    expect(focused).toBe(layersButton());
+    await expectClosedWithFocusReturned();
+  });
+
+  it.each([
+    ['swaps the basemap', 'basemap-group', 'basemapGroup.swapBasemap',
+      () => expect(mockHandleToggleExpand).toHaveBeenCalledWith('basemap-group')],
+    ['adds a layer to a group', 'l-group', 'stackRow.kebabAddLayer',
+      () => expect(dialogsState.setShowAddData).toHaveBeenCalledWith(true)],
+    ['zooms to a layer', 'l-trails', 'stackRow.kebabZoomToLayer',
+      () => expect(mockHandleZoomToLayer).toHaveBeenCalledWith('l-trails')],
+    ['duplicates a layer, which opens the copy in the editor', 'l-trails', 'stackRow.kebabDuplicate',
+      () => expect(mockDispatchLayerAction).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'duplicate_rendering', layerId: 'l-trails' }),
+      )],
+    ['analyzes a layer', 'l-trails', 'stackRow.kebabAnalyzeLayer',
+      () => expect(screen.getByTitle('analysisTools.title')).toHaveAttribute('aria-pressed', 'true')],
+    ['opens the attribute table', 'l-trails', 'stackRow.kebabAttributeTable',
+      () => expect(screen.getByRole('button', { name: 'attributeTableDrawer.close' })).toBeInTheDocument()],
+  ])('closes the sheet when the row menu %s', async (_name, rowId, item, expectDone) => {
+    const { user } = await openSheet();
+    await user.click(row(rowId).querySelector<HTMLElement>('[data-kebab-trigger]')!);
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+    await waitFor(expectDone);
+  });
+
+  it.each([
+    ['opens the attribute table', 'stackRow.kebabAttributeTable'],
+    ['zooms to a layer', 'stackRow.kebabZoomToLayer'],
+  ])('below 800px also closes the layer editor when the row menu %s', async (_name, item) => {
+    mockIsEditorHidden = true;
+    mockExpandedLayerId = 'l-trails';
+    const choose = async () => {
+      const { user, unmount } = await openSheet();
+      await user.click(row('l-trails').querySelector<HTMLElement>('[data-kebab-trigger]')!);
+      await user.click(await screen.findByRole('menuitem', { name: item }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+      unmount();
+    };
+    await choose();
+    expect(mockHandleToggleExpand.mock.calls).toEqual([['']]);
+
+    // From 800px the editor has its own column and stays open.
+    mockHandleToggleExpand.mockClear();
+    mockIsEditorHidden = false;
+    await choose();
+    expect(mockHandleToggleExpand).not.toHaveBeenCalled();
+  });
+
+  it('below 800px keeps the layer editor when the row menu closes an open attribute table', async () => {
+    mockIsEditorHidden = true;
+    mockExpandedLayerId = 'l-trails';
+    const { user } = await openSheet();
+    const choose = async () => {
+      await user.click(row('l-trails').querySelector<HTMLElement>('[data-kebab-trigger]')!);
+      await user.click(await screen.findByRole('menuitem', { name: 'stackRow.kebabAttributeTable' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+    };
+    await choose();
+    expect(await screen.findByRole('button', { name: 'attributeTableDrawer.close' })).toBeInTheDocument();
+    mockHandleToggleExpand.mockClear();
+
+    await user.click(layersButton());
+    await choose();
+    expect(screen.queryByRole('button', { name: 'attributeTableDrawer.close' })).toBeNull();
+    expect(mockHandleToggleExpand).not.toHaveBeenCalled();
+  });
+
+  it('closes the sheet when a suggested dataset is added to an empty map', async () => {
+    mockLocalLayers = [];
+    const datasetId = '11111111-1111-4111-8111-111111111111';
+    SUGGESTED_DATASETS.push({ id: datasetId, name: 'Rivers', record_type: 'vector_dataset' });
+    try {
+      const { user, sheet } = await openSheet();
+      await user.click(await within(sheet).findByRole('button', { name: 'unifiedStack.addSuggestion' }));
+      expect(mockHandleAddDataset).toHaveBeenCalledWith(datasetId, expect.any(Function));
+      await expectClosedWithFocusReturned();
+    } finally {
+      SUGGESTED_DATASETS.pop();
+    }
+  });
+
+  it('returns focus to the Layers button from the close button', async () => {
+    const { user, sheet } = await openSheet();
+    await user.click(within(sheet).getByRole('button', { name: 'common:close' }));
+    await expectClosedWithFocusReturned();
+  });
+
+  it('closes when the window grows past the rail width and stays closed after', async () => {
+    const { rerender } = await openSheet();
+    mockIsRail = false;
+    rerender(<MapBuilderPage />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelectorAll('#stack-row-l-trails')).toHaveLength(1);
+
+    mockIsRail = true;
+    rerender(<MapBuilderPage />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the analysis preview on its map badge only', async () => {
+    mockEphemeralResult = { geojson: { type: 'FeatureCollection', features: [{}] } };
+    await openSheet();
+    expect(screen.queryByTestId('ephemeral-preview-row')).toBeNull();
   });
 });

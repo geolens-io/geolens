@@ -16,6 +16,7 @@
   "backToMaps": "Volver a mapas",
   "layers": {
     "title": "Capas",
+    "sheetDescription": "Muestra, oculta, reordena, renombra y agrupa las capas del mapa.",
     "unnamed": "Capa sin nombre"
   },
   "mapStack": {
@@ -1374,6 +1375,7 @@
     "toggleSublayerVisibility": "Alternar la visibilidad de {{name}}"
   },
   "rail": {
+    "hiddenLayer": "{{name}} (no visible)",
     "aiDisabled": "IA desactivada por el administrador",
     "toolsLabel": "Herramientas del editor",
     "aiUnavailable": "IA no disponible",
