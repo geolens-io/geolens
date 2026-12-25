@@ -1,6 +1,7 @@
 // buildElevationExpression maps elevation to a named ramp's colours, transparent below the lowest land.
 import { describe, it, expect } from 'vitest';
 import { buildElevationExpression } from '../color-relief-sync';
+import tint from '../../../../../backend/tests/fixtures/tint_parity.json';
 
 // ---------------------------------------------------------------------------
 // buildElevationExpression
@@ -112,5 +113,13 @@ describe('buildElevationExpression', () => {
     expect(buildElevationExpression('Viridis')).toEqual(
       buildElevationExpression('Viridis', undefined, undefined, false),
     );
+  });
+});
+
+// The backend's style.json export test reads the same file.
+describe('buildElevationExpression parity with the exported tint', () => {
+  it('matches the fixture forward and reversed', () => {
+    expect(buildElevationExpression(tint.ramp)).toEqual(tint.forward);
+    expect(buildElevationExpression(tint.ramp, undefined, undefined, true)).toEqual(tint.reversed);
   });
 });

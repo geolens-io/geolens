@@ -784,6 +784,10 @@ restart and what to do when an upgrade fails partway.
   Yellow-Orange-Red, and ticking Reverse keeps that ramp. A heatmap with colors
   of its own, for example one published through the API, shows them as custom
   colors with Reverse turned off.
+- The elevation tint in an exported `style.json` draws the same colors as the
+  map builder for every ramp. Fourteen ramps used to export as Yellow-Orange-Red
+  and five others with different stops, and the export now leaves masked pixels
+  transparent.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.

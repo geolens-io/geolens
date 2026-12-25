@@ -11,6 +11,7 @@ from app.modules.catalog.maps.models import Map
 from app.modules.catalog.maps.schemas import MapLayerResponse
 from app.modules.catalog.maps import style_json
 from app.modules.catalog.maps.style_json import (
+    _COLOR_RELIEF_RAMPS,
     build_maplibre_style,
     parse_maplibre_style_import,
 )
@@ -1866,23 +1867,56 @@ def test_export_emits_color_relief_companion_for_hypso_dem_p1_06():
         assert not any(str(k).startswith("_hypso") for k in entry.get("paint", {}))
 
 
-@pytest.mark.parametrize("ramp", ["Inferno", "Plasma"])
-def test_color_relief_tint_matches_the_style_editor_in_any_letter_case(ramp):
-    expected = json.loads(
-        (Path(__file__).parent / "fixtures" / "ramp_parity.json").read_text()
-    )[ramp]["7"]
-    for spelled in (ramp, ramp.lower(), ramp.upper()):
-        layer = _dem_layer(
-            dem_id=uuid.uuid4(),
-            style_config={
-                "render_mode": "hillshade",
-                "builder": {"hypso_enabled": True, "hypso_ramp": spelled},
+_FIXTURES = Path(__file__).parent / "fixtures"
+# The style editor's colors per ramp name; the frontend's parity test reads it too.
+_EDITOR_RAMPS = json.loads((_FIXTURES / "ramp_parity.json").read_text())
+
+
+def _exported_tint(ramp: str, reversed_: bool = False) -> list:
+    layer = _dem_layer(
+        dem_id=uuid.uuid4(),
+        style_config={
+            "render_mode": "hillshade",
+            "builder": {
+                "hypso_enabled": True,
+                "hypso_ramp": ramp,
+                "hypso_reversed": reversed_,
             },
-        )
-        style = build_maplibre_style(_map(), [layer])
-        relief = next(e for e in style["layers"] if e["type"] == "color-relief")
-        # Elevation and color pairs follow the three header tokens.
-        assert relief["paint"]["color-relief-color"][4::2] == expected
+        },
+    )
+    style = build_maplibre_style(_map(), [layer])
+    relief = next(e for e in style["layers"] if e["type"] == "color-relief")
+    return relief["paint"]["color-relief-color"]
+
+
+# Ramps the builder doesn't offer, which it draws as YlOrRd and the export draws.
+_EXPORT_ONLY_RAMPS = {"Magma", "Cividis", "Turbo"}
+_BUILDER_RAMPS = {
+    name for name, by_count in _EDITOR_RAMPS.items() if "7" in by_count
+} - _EXPORT_ONLY_RAMPS
+
+
+def test_color_relief_table_adds_only_the_export_only_ramps():
+    assert set(_COLOR_RELIEF_RAMPS) == (
+        _BUILDER_RAMPS - {"nonexistent"} | _EXPORT_ONLY_RAMPS
+    )
+    for ramp in _EXPORT_ONLY_RAMPS:
+        assert _exported_tint(ramp)[10::2] != _EDITOR_RAMPS["YlOrRd"]["7"]
+
+
+@pytest.mark.parametrize("ramp", sorted(_BUILDER_RAMPS))
+def test_color_relief_tint_uses_the_style_editor_colors(ramp):
+    expected = _EDITOR_RAMPS[ramp]["7"]
+    for spelled in (ramp, ramp.lower(), ramp.upper()):
+        # The colors over land follow the header and the transparent floor.
+        assert _exported_tint(spelled)[10::2] == expected
+
+
+def test_color_relief_tint_is_the_style_editors_expression():
+    """The frontend's color-relief test reads the same file."""
+    tint = json.loads((_FIXTURES / "tint_parity.json").read_text())
+    assert _exported_tint(tint["ramp"]) == tint["forward"]
+    assert _exported_tint(tint["ramp"], reversed_=True) == tint["reversed"]
 
 
 def test_color_relief_round_trips_through_build_parse_p1_06():
