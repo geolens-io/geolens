@@ -9,7 +9,11 @@ from urllib.parse import quote
 import pytest
 from httpx import AsyncClient
 
+from app.modules.catalog.datasets.domain.column_stats import (
+    get_column_null_cardinality,
+)
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.modules.catalog.datasets.domain.service_metadata import sample_example_values
 from app.platform.sql_text import quote_ident
 from tests.factories import (
     create_named_columns_dataset,
@@ -208,3 +212,34 @@ async def test_related_records_join_on_any_column(
         )
         assert resp.status_code == 200, (name, resp.text)
         assert [row["gid"] for row in resp.json()["rows"]] == [2], name
+
+
+async def test_a_repeated_gid_does_not_break_a_sorted_later_page(
+    client: AsyncClient, named_dataset: Dataset, test_db_session
+):
+    table = f"data.{named_dataset.table_name}"
+    connection = await test_db_session.connection()
+    await connection.exec_driver_sql(
+        f"ALTER TABLE {table} DROP CONSTRAINT {named_dataset.table_name}_pkey"
+    )
+    await connection.exec_driver_sql(
+        f"INSERT INTO {table} (gid, name) VALUES (1, 'b9')"
+    )
+    await test_db_session.commit()
+
+    for order in ("asc", "desc"):
+        await _rows(client, named_dataset, sort="name", order=order, limit=1, after=1)
+
+
+async def test_samples_and_counts_read_every_column(
+    named_dataset: Dataset, test_db_session
+):
+    table = named_dataset.table_name
+    counts = await get_column_null_cardinality(
+        test_db_session, table, NAMES, max_columns=len(NAMES)
+    )
+
+    for i, name in enumerate(NAMES):
+        assert counts[name]["distinct_count"] == 3, name
+        samples = await sample_example_values(test_db_session, table, name, "text")
+        assert sorted(samples or []) == [f"a{i}", f"b{i}", f"c{i}"], name

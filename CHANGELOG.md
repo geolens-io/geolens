@@ -364,8 +364,13 @@ restart and what to do when an upgrade fails partway.
   also sorts, filters and saves edits like any other column. The feature write
   API stores values in such columns, where it answered 422; `?column=value`
   filters on features, which skipped them, now apply; and distinct values, column
-  statistics, related records and dashboard widgets accept them. A column the
-  table can't show, such as an enum, says so in its cells.
+  statistics, related records and dashboard widgets accept them. On OGC API
+  Features items, which ignored such a `?Name=value` too, the first request after
+  the upgrade fetches the page again. CQL2 filters and `/queryables` still leave
+  these columns out, and so do vector tiles, so the style editor and the AI chat
+  don't offer to style a layer by one. A column the table can't show, such as an
+  enum, says so in its cells.
+- Writing to a generated column of a table answers 400 with a reason instead of 500.
 - Each editable cell in a dataset's Data tab now has a name for screen readers
   with its column and value, such as "Edit plantdate, 2024-05-01" or "Edit
   plantdate, empty". Empty cells had no name and filled ones read only their value.
