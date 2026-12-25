@@ -69,7 +69,7 @@ class AppConfig:
         if not path.is_file():
             return cls()
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         except OSError as exc:
             raise ConfigFileCorrupt(
                 path, exc.strerror or type(exc).__name__, unreadable=True
@@ -208,7 +208,7 @@ def without_instance_credentials(url: str) -> str:
         _ = parts.port
     except ValueError:
         return "the saved profile"
-    if not parts.netloc:
+    if not parts.hostname:
         return "the saved profile"
     netloc = parts.netloc.rsplit("@", 1)[-1]
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))

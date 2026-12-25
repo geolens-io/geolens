@@ -20,6 +20,7 @@ from geolens_cli.config import (
     normalize_instance_url,
     write_default_instance,
 )
+from geolens_cli.refresh import load_refresh_auth
 
 
 def _run_in_c_locale(script: str, *args: str) -> str:
@@ -74,6 +75,27 @@ class TestConfigRoundTrip:
             "print(ascii(load_refresh_auth(Path(sys.argv[1])).to_dict()['username']))"
         )
         assert _run_in_c_locale(script, str(path)) == ascii("Zo\u00eb")
+
+    def test_load_accepts_a_byte_order_mark(self, tmp_xdg_home) -> None:
+        write_default_instance("https://geolens.example.org/api", "alice")
+        config_path().write_bytes(b"\xef\xbb\xbf" + config_path().read_bytes())
+        assert load_config().username == "alice"
+
+    def test_an_auth_file_with_a_byte_order_mark_loads(self, tmp_path) -> None:
+        path = tmp_path / "auth.json"
+        path.write_text(
+            '{"method": "basic", "username": "alice", "password": "example"}',
+            encoding="utf-8-sig",
+        )
+        assert load_refresh_auth(path).to_dict()["username"] == "alice"
+
+    def test_an_auth_file_in_another_encoding_is_reported_as_unreadable(
+        self, tmp_path
+    ) -> None:
+        path = tmp_path / "auth.json"
+        path.write_bytes(b'{"method": "basic", "username": "Zo\xeb"}')
+        with pytest.raises(ValueError, match="^Could not read structured credential"):
+            load_refresh_auth(path)
 
     def test_write_omits_username_when_none(self, tmp_xdg_home) -> None:
         write_default_instance("https://x.example.com", username=None)

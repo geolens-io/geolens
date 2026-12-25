@@ -383,7 +383,8 @@ restart and what to do when an upgrade fails partway.
   printed, and `geolens logout` still clears the saved login.
   (thanks @chrishimm, #4662, #4664)
 - The CLI reads `config.toml` and a `refresh --auth-file` as UTF-8, so a
-  non-ASCII value in them is no longer misread on Windows.
+  non-ASCII value in them is no longer misread on Windows. A file saved in
+  another encoding, such as Windows ANSI, has to be saved again as UTF-8.
 - The CLI reports an unusable proxy (`HTTP_PROXY`, `HTTPS_PROXY`,
   `ALL_PROXY`, `NO_PROXY`) or CA bundle (`SSL_CERT_FILE`) setting with one
   error line naming the setting family and exit code 2 in text and JSON modes

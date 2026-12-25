@@ -244,7 +244,7 @@ def load_refresh_auth(path: Path) -> Any:
     from geolens.models.service_auth_request import ServiceAuthRequest
 
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Could not read structured credential: {exc}") from exc
     if not isinstance(payload, dict):
