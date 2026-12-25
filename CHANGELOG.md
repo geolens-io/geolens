@@ -9,9 +9,9 @@ and releases use semantic versioning.
 
 ### Fixed
 
-- Through PgBouncer 1.20 or later in transaction mode, dataset exports now work
-  in every format. Before, PgBouncer refused the statement timeout that all
-  formats but GeoParquet sent as a connection option.
+- On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
+  dataset exports now work in every format. Before, PgBouncer refused the
+  statement timeout that all formats but GeoParquet sent as a connection option.
 
 ### Security
 

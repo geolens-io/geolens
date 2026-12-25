@@ -1042,11 +1042,20 @@ that can only read.
 role that reads a view, not against the view's owner. If you revoked it from
 `PUBLIC` for a function that a registered view calls, grant it to the role. With
 the [dedicated runtime login](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install),
-that applies to every function in the `data` schema.
+that applies to every function in the `data` schema. A function that isn't
+`SECURITY DEFINER` and reads tables outside `data` also needs `SELECT` on them,
+and `USAGE` on their schema, for the role.
 
 ```sql
 GRANT EXECUTE ON FUNCTION <schema>.<function>(<argument types>) TO geolens_reader;
 ```
+
+Repeat these grants after a restore. The scheduled and pre-upgrade backups leave
+grants out, and `scripts/restore.sh` gives the role back only its access to the
+tables in `data`. A user mapping is part of the dump and comes back with it, but
+without its options if the login that takes the backup isn't a superuser. In that
+case, run `DROP USER MAPPING FOR geolens_reader SERVER "<server>"` and create it
+again.
 
 To check a dataset, read a row the way an export does:
 
@@ -1077,8 +1086,8 @@ GDAL keeps layer metadata from some imports made before 1.23 in the
 FlatGeobuf and GeoJSON exports of those datasets no longer carry it. The rows and
 columns are the same.
 
-Behind PgBouncer in transaction mode, every format but GeoParquet needs
-PgBouncer 1.20 or later.
+On a single-tenant server behind PgBouncer in transaction mode, every format but
+GeoParquet needs PgBouncer 1.20 or later.
 
 ## PostgreSQL 18.7 in the bundled database
 
