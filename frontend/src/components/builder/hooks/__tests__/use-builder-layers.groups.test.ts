@@ -76,6 +76,26 @@ describe('useBuilderLayers — group_meta / groupMeta', () => {
     expect(result.current.groupMeta['g1']).toEqual({ expanded: true });
   });
 
+  it('stores in the browser whether a folder is open, and nothing for the basemap row or a layer', () => {
+    localStorage.clear();
+    const { result } = renderBuilderLayers(makeMapData([
+      makeMockLayer({
+        style_config: {
+          builder: { folderGroupId: 'group-1', folderGroupName: 'Field layers' },
+        } as StyleConfig,
+      }),
+      makeMockLayer({ id: 'loose' }),
+    ]));
+
+    act(() => { result.current.handleToggleGroupExpand('basemap'); });
+    act(() => { result.current.handleToggleGroupExpand('basemap'); });
+    act(() => { result.current.handleToggleGroupExpand('loose'); });
+    expect(localStorage).toHaveLength(0);
+
+    act(() => { result.current.handleToggleGroupExpand('group-1'); });
+    expect(localStorage).toHaveLength(1);
+  });
+
   describe('a folder row', () => {
     const grouped = (expanded?: boolean) =>
       makeMapData([
