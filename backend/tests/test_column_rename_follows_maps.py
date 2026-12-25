@@ -4,16 +4,23 @@ import asyncio
 import uuid
 
 import pytest
-from httpx import AsyncClient
-from sqlalchemy import select, text
+from httpx import AsyncClient, Response
+from sqlalchemy import delete, select, text
 
 from app.core import db as db_module
 from app.modules.audit.models import AuditLog
+from app.modules.catalog.datasets.domain.models import AttributeMetadata
 from app.modules.catalog.layers import service as layers_service
 from app.modules.catalog.maps.models import Map, MapLayer
 from tests.factories import create_user, get_user_id
 from tests.test_layer_column_ops import _create_layer
 from tests.test_map_share_waits_on_dataset_change import _drain, _until_blocked
+from tests.test_previous_version_2590 import (
+    _cleanup,
+    _replace,
+    _restore_version,
+    _seed,
+)
 from tests.write_recheck_races import _demote_to_viewer, at_recheck  # noqa: F401
 
 pytestmark = pytest.mark.anyio
@@ -408,3 +415,80 @@ async def test_a_caller_demoted_while_the_rename_waited_changes_nothing(
     assert response.status_code == 403, response.text
     assert await _state(map_id) == before
     assert "value" in await _columns(test_db_session, dataset_id)
+
+
+@pytest.mark.parametrize("described", [True, False])
+async def test_maps_match_again_after_an_older_version_is_restored(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, described: bool
+):
+    """Restoring the renamed version, or picking the column again in the map,
+    makes them match. Renaming again works only with no metadata kept."""
+    session = test_db_session
+    admin_id, dataset = await _seed(session)
+    dataset_id = str(dataset.id)
+
+    async def rename() -> Response:
+        return await client.patch(
+            f"/layers/{dataset_id}/columns/name/name",
+            json={"new_name": "city"},
+            headers=admin_auth_header,
+        )
+
+    async def label() -> str:
+        return (await _state(map_id))[1][0]["label_config"]["column"]
+
+    try:
+        await _replace(session, dataset, admin_id, ["paris"])
+        if not described:
+            await session.execute(
+                delete(AttributeMetadata).where(
+                    AttributeMetadata.dataset_id == dataset.id
+                )
+            )
+            await session.commit()
+        map_id = await _add_map(
+            session, {"dataset_id": dataset.id, "label_config": {"column": "name"}}
+        )
+        renamed = await rename()
+        assert renamed.status_code == 200, renamed.text
+        restored = await _restore_version(client, admin_auth_header, dataset, 1)
+        assert restored.status_code == 202, restored.text
+        assert "name" in await _columns(session, dataset_id)
+        assert await label() == "city"
+
+        again = await rename()
+
+        if not described:
+            assert again.status_code == 200, again.text
+            assert "city" in await _columns(session, dataset_id)
+            return
+        assert again.status_code == 400, again.text
+        assert "retained metadata" in again.json()["detail"]
+
+        layer_id = await session.scalar(
+            select(MapLayer.id).where(MapLayer.map_id == map_id)
+        )
+        picked = await client.patch(
+            f"/maps/{map_id}/layers",
+            json={
+                "updated": [{"id": str(layer_id), "label_config": {"column": "name"}}]
+            },
+            headers=admin_auth_header,
+        )
+        assert picked.status_code == 200, picked.text
+        assert await label() == "name"
+        picked = await client.patch(
+            f"/maps/{map_id}/layers",
+            json={
+                "updated": [{"id": str(layer_id), "label_config": {"column": "city"}}]
+            },
+            headers=admin_auth_header,
+        )
+        assert picked.status_code == 200, picked.text
+
+        restored = await _restore_version(client, admin_auth_header, dataset, 2)
+        assert restored.status_code == 202, restored.text
+        assert "city" in await _columns(session, dataset_id)
+        assert await label() == "city"
+    finally:
+        await _cleanup(session, dataset)

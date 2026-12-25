@@ -490,7 +490,9 @@ restart and what to do when an upgrade fails partway.
   409 while one of the maps is being saved, and a map builder tab opened before
   the rename gets a 409 when it saves. Restoring an older version of the dataset
   brings back that version's column names, and the maps keep the new one, so they
-  no longer match. Rename the column again to match them.
+  no longer match. Renaming the column again is normally refused, because the new
+  name's metadata is kept. Restore the renamed version while it is kept, or pick
+  the column again in each map.
 - Changing a column's type also refreshes its sample values.
 - Asking for the values of a column that doesn't exist answers 404, not 503.
 - Adding or renaming a column to a name PostgreSQL keeps for itself, such as

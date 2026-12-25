@@ -317,8 +317,8 @@ class TestRenamingAColumn:
             test_db_session, dataset_id, {"field_labels": {"name": {"alias": "Label"}}}
         )
 
-        await rename_column(test_db_session, ds, "pop_2020", "residents")
-        await rename_column(test_db_session, ds, "name", "nickname")
+        await rename_column(test_db_session, ds, "pop_2020", "residents", actor=None)
+        await rename_column(test_db_session, ds, "name", "nickname", actor=None)
         await test_db_session.commit()
 
         attrs = await _attrs(test_db_session, dataset_id)
@@ -339,7 +339,7 @@ class TestRenamingAColumn:
             {"field_labels": {"pop_2020": {"alias": "Pop 2020"}}},
         )
 
-        await rename_column(test_db_session, ds, "pop_2020", "residents")
+        await rename_column(test_db_session, ds, "pop_2020", "residents", actor=None)
         await test_db_session.commit()
 
         attrs = await _attrs(test_db_session, dataset_id)
@@ -359,7 +359,7 @@ class TestRenamingAColumn:
         test_db_session.expunge_all()
         ds = await test_db_session.get(type(ds), dataset_id)
 
-        await rename_column(test_db_session, ds, "pop_2020", "residents")
+        await rename_column(test_db_session, ds, "pop_2020", "residents", actor=None)
         await test_db_session.commit()
 
         attrs = await _attrs(test_db_session, dataset_id)

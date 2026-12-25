@@ -4652,8 +4652,10 @@ export const dropColumnEndpointLayersDatasetIdColumnsColumnNameDelete = <ThrowOn
  * `maps_not_updated`. Answers 409 while one of the maps is being saved.
  *
  * Restoring an older version of the dataset brings back that version's column
- * names, and the maps keep the new one, so they no longer match. Rename the
- * column again to match them.
+ * names, and the maps keep the new one, so they no longer match. Renaming the
+ * column again is refused when the new name still has kept metadata, as it
+ * normally does. Restore the renamed version while it is kept, or pick the
+ * column again in each map.
  */
 export const renameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatch = <ThrowOnError extends boolean = false>(options: Options<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchData, ThrowOnError>): RequestResult<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses, RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchErrors, ThrowOnError> => (options.client ?? client).patch<RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchResponses, RenameColumnEndpointLayersDatasetIdColumnsColumnNameNamePatchErrors, ThrowOnError>({
     security: [
