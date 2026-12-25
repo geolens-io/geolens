@@ -93,10 +93,10 @@ restart and what to do when an upgrade fails partway.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
-  column means: its `semantic_role`, `title`, `description`, `units` and
-  `value_labels`, the label for each stored code. Up to 32 KB of labels are
-  listed per dataset; a column whose labels don't fit gives its
-  `value_label_count`, and `/api/datasets/{id}/attributes/` still lists them all.
+  column means: its `title`, `description`, `units` and `value_labels`, the
+  label for each stored code. Up to 32 KB of labels are listed per dataset; a
+  column whose labels don't fit gives its `value_label_count`, and
+  `/api/datasets/{id}/attributes/` still lists them all.
 - The aggregate route's `stats` takes a date or timestamp column for `count`,
   `min` and `max`, so the first and last date no longer need SQL.
 - `GET /api/datasets/{id}` has `links` to the dataset's downloads, features,
@@ -358,15 +358,6 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
-- A Shapefile export keeps text in every script. Letters outside Latin-1, such
-  as Greek or Chinese, used to become "?", and a column named with them was left
-  out of the file without a message. Export again if you need those columns. The
-  text was Latin-1 before and is UTF-8 now, and a `.cpg` file in the ZIP says so.
-  A script that reads the `.dbf` as Latin-1 must read UTF-8. The format still
-  cuts a text value at 254 bytes and a column name at 10, now between
-  characters, and up to 100 names that become the same get a number. The app
-  doesn't say when it shortened something: export a GeoPackage to keep
-  everything.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
