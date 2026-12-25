@@ -929,6 +929,8 @@ restart and what to do when an upgrade fails partway.
   map in and opens a feature's pop-up.
 - The Bookmarks button on a shared map can be seen in the dark theme. Its icon
   was dark on dark.
+- The share dialog's hint to leave the date blank for a link that never
+  expires now shows only beside the custom date.
 
 ### Security
 

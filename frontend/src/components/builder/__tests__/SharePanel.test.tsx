@@ -982,8 +982,11 @@ describe('SHARE-04 expiration presets', () => {
     const { updateShareTokenFn } = setup({ enterprise: true });
 
     await openLinkSettings(user);
+    // The list offers "Never", so only the date field needs the hint.
+    expect(screen.queryByText(/^Leave blank/)).not.toBeInTheDocument();
     openExpirationSelect();
     fireEvent.click(screen.getByRole('option', { name: 'Custom date…' }));
+    expect(screen.getByText('Leave blank for a link that never expires')).toBeInTheDocument();
 
     // Date input (type="date") should be visible
     const allInputs = document.querySelectorAll<HTMLInputElement>('input[type="date"]');

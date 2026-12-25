@@ -493,7 +493,9 @@ function ShareLinkSettings({
                 </Button>
               </div>
             )}
-            <p className="text-xs text-muted-foreground">{t('share.expirationHint')}</p>
+            {expirationPreset === 'custom' && canUseAdvancedSharing && (
+              <p className="text-xs text-muted-foreground">{t('share.expirationHint')}</p>
+            )}
           </div>
 
           {/* Domain restriction */}
