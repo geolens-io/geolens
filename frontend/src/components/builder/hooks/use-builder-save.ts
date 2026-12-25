@@ -296,10 +296,10 @@ function applyBaselineRegistration(
     const layer = registration.add;
     if (baseline.some((l) => l.id === layer.id)) return baseline;
     // -1 marks a layer whose stored position no save has set yet; buildLayerDiff reads it.
-    // A duplicate is stored with its source's folder marker, which preparing the
-    // baseline keeps only on a layer that names the folder as its parent.
-    const parentGroupId = getPersistedFolderGroup(layer)?.id ?? null;
-    return [...baseline, { ...layer, sort_order: -1, parent_group_id: parentGroupId } as MapLayerResponse];
+    // A duplicate is stored with its source's folder marker, which preparing the baseline
+    // keeps only beside that folder's row, and a save may have dropped the row already.
+    const rows = hydrateFolderGroupLayers([layer]).layers.filter((row) => !baseline.some((l) => l.id === row.id));
+    return [...baseline, ...rows.map((row) => ({ ...row, sort_order: -1 }))];
   }
   return baseline.filter((l) => !registration.remove.has(l.id));
 }

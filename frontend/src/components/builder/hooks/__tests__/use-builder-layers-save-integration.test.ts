@@ -245,9 +245,10 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
   });
 
   it.each([
-    ['ungrouped after the copy arrived', false],
-    ['ungrouped while the copy was being made', true],
-  ])('takes a duplicate out of its folder for good when the folder is %s', async (_name, ungroupFirst) => {
+    ['ungrouped after the copy arrived', false, false],
+    ['ungrouped while the copy was being made', true, false],
+    ['ungrouped and saved while the copy was being made', true, true],
+  ])('takes a duplicate out of its folder for good when the folder is %s', async (_name, ungroupFirst, saveFirst) => {
     const child = makeBuilderLayer({
       id: 'child',
       sort_order: 0,
@@ -261,14 +262,15 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     const arrive = () => act(() => { onSuccess(makeBuilderLayer({ ...data, id: 'copy' })); });
     if (!ungroupFirst) arrive();
     act(() => { result.current.handleUngroup('group-1'); });
+    if (saveFirst) await act(async () => { await result.current.handleSave(); });
     if (ungroupFirst) arrive();
     expect(result.current.localLayers.map((l) => [l.id, getParentGroupId(l)])).toEqual([
       ['child', null], ['copy', null], ['keep', null],
     ]);
 
     await act(async () => { await result.current.handleSave(); });
-    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
-    const cleared = diff.updated.filter((patch: { style_config?: unknown }) => patch.style_config === null);
+    const cleared = mockPatchMapLayersMutateAsync.mock.calls.flatMap(([{ diff }]) => diff.updated ?? [])
+      .filter((patch: { style_config?: unknown }) => patch.style_config === null);
     expect(cleared.map((patch: { id: string }) => patch.id)).toEqual(['child', 'copy']);
   });
 
