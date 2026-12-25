@@ -1960,6 +1960,29 @@ describe('ChatPanel — confirm-before-apply staging (Phase 1135 AI-01 / AI-09)'
   });
 });
 
+describe('ChatPanel — message box', () => {
+  it('keeps the focus after an answer', async () => {
+    mockStreamChat.mockImplementation(async function* () {
+      yield { event: 'done', data: { explanation: 'All set' } };
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    const box = screen.getByRole('combobox');
+    await user.type(box, 'hello');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText('All set');
+    expect(box).toHaveFocus();
+  });
+
+  it('lists whole command names', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.type(screen.getByRole('combobox'), '/');
+    expect(screen.getByText('/filter')).not.toHaveClass('truncate');
+  });
+});
+
 describe('ChatPanel — staged layer names', () => {
   it('shows the whole name of a layer to remove', async () => {
     const name = 'Parcels touching the one percent floodplain, 2027 assessment, north half';

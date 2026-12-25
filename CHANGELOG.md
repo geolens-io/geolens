@@ -944,6 +944,8 @@ restart and what to do when an upgrade fails partway.
   in progress from the daily one, which was named for all three.
 - Ask AI on the dataset page and in the map viewer names the reason when AI is
   unavailable or a limit is reached.
+- The message box of the map builder's chat keeps the focus after an answer,
+  and its list of commands shows the whole names.
 
 ### Security
 

@@ -959,6 +959,8 @@ export function ChatPanel({
     // Auto-reject any unflushed staging when the user sends a new message.
     if (staging.pendingActions.length > 0) staging.rejectAll();
     inflightRef.current = true;
+    // The Send button goes away while the answer runs; the box keeps the focus.
+    containerRef.current?.querySelector('textarea')?.focus();
     const userMsg = input.trim();
     setInput('');
     const history = buildHistory();

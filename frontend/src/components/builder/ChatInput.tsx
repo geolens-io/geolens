@@ -236,7 +236,8 @@ export function ChatInput({
         onKeyDown={handleKeyDown}
         onClick={handleClick}
         placeholder={placeholder ?? t('chat.mentionHint')}
-        disabled={disabled}
+        // Read-only, not disabled: a disabled box would drop the focus.
+        readOnly={disabled}
         rows={grow ? undefined : 1}
         role="combobox"
         aria-expanded={dropdownOpen}
@@ -246,8 +247,8 @@ export function ChatInput({
         aria-haspopup="listbox"
         className={
           grow
-            ? "flex-1 min-h-0 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 resize-none"
-            : "flex w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 resize-none"
+            ? "flex-1 min-h-0 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 read-only:cursor-not-allowed read-only:opacity-50 resize-none"
+            : "flex w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 read-only:cursor-not-allowed read-only:opacity-50 resize-none"
         }
         style={grow ? undefined : { minHeight: '2rem' }}
       />
