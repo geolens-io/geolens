@@ -103,7 +103,9 @@ An unreadable archive fails that check.
 If you moved every file to object storage, or deleted the last one, and an older
 staging archive is still kept, backups fail until you confirm it. Verify the new
 storage and its backups, then run
-`docker compose exec backup touch /backups/.allow-empty-staging`.
+`docker compose exec backup touch /backups/.allow-empty-staging`. If backups run
+as uid 1001 on an [NFS export](#backups-run-without-root) that refuses root, use
+`exec -u 1001`.
 
 ### Workspace exports
 
@@ -954,6 +956,12 @@ whole stack. The API, worker and migrate containers have the
 `KILL` capability for this. If your override file starts the API or worker with
 its own `sh -c`, begin that command with `exec`.
 
+The backup service now writes its files as uid 1001, not root. You don't need to
+act before the upgrade. On storage that uid 1001 can't write, such as some SMB
+shares, exFAT disks and NFS exports, backups keep running as root and the log
+says what to change. If your backups live in a host directory, read
+[Backups run without root](#backups-run-without-root).
+
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
 take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
@@ -1324,6 +1332,76 @@ outside that list in a path. For share and embed links to work, choose a
 all three, drop a query string or fragment, and remove double quotes or spaces
 that ended up inside the value. Then run `docker compose up -d frontend`.
 
+## Backups run without root
+
+From 1.38 the backup container starts as root only to hand over its files, then
+runs every backup as uid 1001, like the API and worker. Its root file system is
+read-only. Update the Compose file together with the image. Under an older
+Compose file, the new image logs a `WARNING:` and keeps running backups as root.
+Those backups can still fail on private files of the API and worker.
+
+Each start gives uid and gid 1001 the backup directory itself, `daily/` and
+`weekly/` with their contents, and the hidden files `.last-success`,
+`.last-offsite-success`, `.last-good-dump` and `.allow-empty-staging`. Their
+modes and modification times stay the same. Any other file in the volume keeps
+its owner.
+
+Storage can refuse the change. If uid 1001 can't write the files afterwards but
+root can, the container puts the previous owners back and keeps running backups
+as root, as 1.37 did. It logs a `WARNING:` line that names the path. Every start
+tries again, so once you fix the storage, `docker compose restart backup` is
+enough to drop root:
+
+- On an NFS export with `root_squash`, stop the backup service and give the files
+  listed above to `1001:1001` on the file server. Keep the export directory
+  itself at mode 0755, because the healthcheck still runs as root. At 0700,
+  backups succeed but the service turns `unhealthy`, and `scripts/upgrade.sh` can
+  report a failed upgrade. From then on, add `-u 1001` to the `docker compose exec
+  backup` commands that touch `/backups`. Commands that mount the volume with
+  `docker run` are refused too, so read or copy those files on the file server.
+  Everywhere else, use the commands as printed. An earlier image or Compose file
+  needs the previous owner back, set on the file server: the command below can't
+  do it.
+- An SMB share or an exFAT disk has no owners to change: every file gets the one
+  its mount options name, or root. Stop the backup service and mount the storage
+  with `uid=1001,gid=1001`, for example in `/etc/fstab`. If a Docker volume mounts
+  the share through `driver_opts`, change the options there. Docker applies them
+  only to a new volume, so remove the backup container and the old volume, then
+  run `docker compose up -d backup`. That deletes no files on the share. To go
+  back to an earlier Compose file, restore the previous mount options.
+
+If root can't write the files either, the container logs an `ERROR:` line that
+names the path and keeps restarting. Then `scripts/upgrade.sh` can report a failed
+upgrade and print the rollback steps. If `docker compose ps` shows only `backup`
+failing, don't roll back: change the owner or mode as that line says and run
+`docker compose restart backup`.
+
+If `backup_data` is a host directory, the host account with uid 1001 can read,
+change or delete the backups and the success markers wherever it can reach that
+directory. The backups hold every row and the role password verifiers, so close
+a parent directory to that account.
+
+A private file that root created in `upload_staging`, for example through
+`docker compose exec api`, now fails the backup. Restart the API to give it to
+uid 1001.
+
+To go back to the Compose files of 1.37 or earlier, under which backups can again
+fail on private files of the API and worker, first stop the backup service and
+return its files to root. Set `project` to the Compose project name from
+`docker volume ls`. If your Compose files mount another volume or a host
+directory on `/backups`, use that instead.
+
+```bash
+project='<project>'
+docker volume inspect "${project:?}_backup_data" &&
+docker run --rm -v "${project:?}_backup_data:/backups" -w /backups alpine sh -ec '
+  chown -h root:root .
+  chown -hR root:root daily weekly
+  for marker in .last-success .last-offsite-success .last-good-dump .allow-empty-staging; do
+    [ ! -e "$marker" ] || chown -h root:root "$marker"
+  done'
+```
+
 ## Rollback
 
 Rollback is re-pinning the previous version and restoring the pre-upgrade dump.
@@ -1386,6 +1464,13 @@ Unless you set your own `TILE_POOL_MAX_SIZE`, add `TILE_POOL_MAX_SIZE=10` to
 `.env` for the rollback and remove it before you upgrade again. The 1.38 Compose
 file sizes Titiler for four renders per API process and the old API sends up to
 ten, so heavy raster use can return 429 without it.
+
+The backup image from 1.37 or earlier works under the 1.38 Compose file as it is,
+except on a [`root_squash` export](#backups-run-without-root) whose files you
+gave to uid 1001. If you also go
+back to the earlier Compose file, as a source build does, that image can't write
+the files of uid 1001. With the backup service stopped,
+[return them to root](#backups-run-without-root) before you start it again.
 
 To resume an ArcGIS migration against the restored database, use a duplicate of
 the state file you saved with it. The newer file lists items that database

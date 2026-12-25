@@ -246,6 +246,11 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && \
     # (Go stdlib CVEs) independently of our own code.
     && rm -f /usr/local/bin/gosu
 
+# The entrypoint starts as root and drops to this user, the api and worker one,
+# so a backup can read every file they stage.
+RUN groupadd --system --gid 1001 appgroup && \
+    useradd --system --gid 1001 --uid 1001 --create-home appuser
+
 # Bake the backup and restore scripts so the image is self-contained and
 # runnable without a host bind-mount. The compose bind-mount
 # (./scripts:/scripts:ro) may override at runtime for local development.
@@ -261,7 +266,8 @@ COPY scripts/lib/common.sh /scripts/lib/common.sh
 # psql: init-db.sh finds the role reconciler at lib/configure-runtime-db-role.sh.
 COPY scripts/init-db.sh /scripts/init-db.sh
 COPY scripts/lib/configure-runtime-db-role.sh /scripts/lib/configure-runtime-db-role.sh
-RUN chmod +x /scripts/backup-entrypoint.sh /scripts/restore.sh /scripts/init-db.sh
+# uid 1001 has to read these even when the checkout was made under umask 077.
+RUN chmod 0755 /scripts/*.sh /scripts/lib/*.sh
 
 ENTRYPOINT ["/scripts/backup-entrypoint.sh"]
 

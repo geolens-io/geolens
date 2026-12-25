@@ -254,6 +254,16 @@ restart and what to do when an upgrade fails partway.
 - The installer gives the API and worker a dedicated database login on new
   prebuilt installs with the stock bundled database. Existing installs keep
   their login. See the [adoption steps](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+- The backup container runs backups as uid 1001 instead of root, on a read-only
+  root file system. It can now archive the private files the API and worker keep
+  in the upload volume, which used to fail a backup. Its first start changes the
+  owner of the backup files, but not their modes or times. On storage that only
+  root can write, such as some SMB shares, exFAT disks and NFS exports, backups
+  still run as root and the log carries a `WARNING:` that says what to change.
+  Read [Backups run without root](UPGRADING.md#backups-run-without-root) if the
+  backups live in a host directory, or before you return to an earlier Compose
+  file.
+  (thanks @Nitjsefnie, #4710)
 - Separate Prometheus alerts report audit table and extension failures.
   [Audit log retention](RUNBOOK.md#8-audit-log-retention) explains how to
   reconcile a partial prune and handle fallback logs.

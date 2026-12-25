@@ -133,10 +133,10 @@ x-app-runtime-env: &app-runtime-env
   TITILER_BASE_URL: "${TITILER_BASE_URL:-http://titiler:8000}"
   REMOTE_RASTER_RELAY_BASE_URL: "${REMOTE_RASTER_RELAY_BASE_URL:-http://api:8000}"
 
-# api and worker start as root, chown their volumes, then setpriv to uid 1001.
-# The added caps cover only that, plus KILL so Docker's init, which stays root,
-# can pass a stop signal on. migrate runs as uid 1001 and only shares the list.
-# titiler drops all caps and stays out.
+# api, worker and backup start as root, chown their volumes, then setpriv to uid
+# 1001. The added caps cover only that, plus KILL so Docker's init, which stays
+# root, can pass a stop signal on. migrate runs as uid 1001 and only shares the
+# list. titiler drops all caps and stays out.
 x-hardened-base: &hardened-base
   security_opt:
     - no-new-privileges=true
@@ -637,16 +637,15 @@ services:
       dockerfile: Dockerfile
       target: backup
     restart: unless-stopped
-    # Runs as root throughout and never drops privilege, so it needs no caps. init
-    # reaps the sleep-loop scheduler; no read_only because it writes under /backups.
+    # Root only to fix volume ownership; the entrypoint setprivs to uid 1001.
+    user: "0:0"
     init: true
-    security_opt:
-      - no-new-privileges=true
-    cap_drop:
-      - ALL
+    <<: *hardened-base
     # The postgres base declares PGDATA a VOLUME, but this image only runs pg_dump;
     # tmpfs stops Docker creating an anonymous volume per backup container.
     tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/appuser:size=64m,uid=1001,gid=1001
       - /var/lib/postgresql:size=1m,mode=0700
     volumes:
       - ./scripts:/scripts:ro
@@ -659,6 +658,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-geolens}
       POSTGRES_HOST: db
+      # The AWS CLI writes its settings here. Images before 1.38 don't set it.
+      HOME: /home/appuser
       STORAGE_PROVIDER: "${STORAGE_PROVIDER:-local}"
       BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 2 * * *}
       BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-7}

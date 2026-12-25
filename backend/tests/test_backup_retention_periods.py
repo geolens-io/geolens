@@ -394,7 +394,8 @@ def _cycle(
     marker_idx = source.index("# Entry point")
     definitions = source[: source.rindex("# ---", 0, marker_idx)]
     # A permissive caller umask proves the script sets its own.
-    harness = f"umask 022\n{definitions}\n{setup}\nrun_backup\n"
+    directories = 'mkdir -p "$DAILY_DIR" "$WEEKLY_DIR"'
+    harness = f"umask 022\n{definitions}\n{directories}\n{setup}\nrun_backup\n"
     result = subprocess.run(
         ["bash", "-c", harness],
         capture_output=True,

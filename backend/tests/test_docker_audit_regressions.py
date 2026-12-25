@@ -400,6 +400,18 @@ def test_backup_services_override_inherited_postgres_data_volume():
         assert "/var/lib/postgresql" in tmpfs_paths, compose_path.name
 
 
+@pytest.mark.parametrize("compose_path", [DEV_COMPOSE, PROD_COMPOSE])
+def test_backup_starts_as_root_with_a_writable_home_and_tmp(compose_path):
+    backup = _load_compose(compose_path)["services"]["backup"]
+
+    assert backup.get("user") == "0:0"
+    assert backup["environment"].get("HOME") == "/home/appuser"
+    assert {
+        "/tmp:size=256m,mode=1777",
+        "/home/appuser:size=64m,uid=1001,gid=1001",
+    } <= set(backup["tmpfs"])
+
+
 def test_production_frontend_has_only_explicit_writable_mounts():
     compose = _load_compose(PROD_COMPOSE)
     frontend = compose["services"]["frontend"]
@@ -924,6 +936,7 @@ def test_backup_stage_bakes_every_script_it_sources():
     """
     baked = _backup_stage_copy_map()
     assert baked, "no COPY destinations found in the backup stage"
+    assert "chmod 0755 /scripts/*.sh /scripts/lib/*.sh" in _backup_stage_text()
 
     source_line = re.compile(r'^\s*\.\s+"\$SCRIPT_DIR/([^"]+)"')
     checked_any_source_line = False
@@ -1032,3 +1045,30 @@ def test_effective_compose_policy_rejects_missing_security_option(service):
     assert result.returncode != 0
     assert f"docker-compose.prod.yml (cloud-dev) {service}" in result.stderr
     assert "no-new-privileges" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("cap_add", [], "requires cap_add"),
+        ("read_only", False, "requires read_only"),
+    ],
+)
+def test_effective_compose_policy_requires_the_backup_hardening(field, value, message):
+    services = _load_compose(PROD_COMPOSE)["services"]
+
+    def check():
+        return subprocess.run(
+            [sys.executable, "scripts/check_prod_compose.py", "cloud-dev"],
+            input=json.dumps({"services": services}),
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    passed = check()
+    assert passed.returncode == 0, passed.stderr
+    services["backup"][field] = value
+    refused = check()
+    assert refused.returncode != 0
+    assert f"docker-compose.prod.yml (cloud-dev) backup {message}" in refused.stderr

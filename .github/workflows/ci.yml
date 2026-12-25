@@ -543,6 +543,7 @@ jobs:
               - 'scripts/init-db.sh'
               - 'scripts/lib/configure-runtime-db-role.sh'
               - 'scripts/tests/test-backup-restore-roundtrip.sh'
+              - 'scripts/tests/test-backup-nonroot.sh'
               - 'scripts/tests/test-restore-into-fresh-database.sh'
               # restore.sh sources it, and the swap test copies both.
               - 'scripts/lib/common.sh'
@@ -1144,6 +1145,21 @@ jobs:
 
           echo "PASS [MANAGED MODE]: provider-snapshot DB (records=${SNAP_R} datasets=${SNAP_D}) + object-storage archive verified"
           dropdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" --if-exists "$SNAP"
+
+      - name: Backup service of both Compose files without root
+        env:
+          BACKUP_IMAGE: geolens-backup:ci
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MINIO_CONTAINER: ${{ job.services.minio.id }}
+        run: |
+          # A SKIP line means Docker or a service container was missing and
+          # nothing was asserted.
+          set -o pipefail
+          bash scripts/tests/test-backup-nonroot.sh | tee /tmp/backup-nonroot.log
+          if grep -q '^SKIP:' /tmp/backup-nonroot.log; then
+            echo "::error::non-root backup test skipped — nothing was asserted"
+            exit 1
+          fi
 
   openapi-snapshot:
     name: OpenAPI Snapshot Drift

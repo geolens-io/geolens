@@ -69,6 +69,21 @@ and offsite upload are documented in the
 This section keeps what that guide does not: the recovery limits above and the
 caveats below.
 
+The container starts as root only to give its files in `/backups` to uid 1001,
+then runs every backup as that user, like the API and worker. Where only root can
+write them, it logs a `WARNING:` line and keeps running backups as root until a
+restart finds the storage fixed. If root can't write them either, it logs an
+`ERROR:` line and exits, and Docker keeps restarting it.
+See [Backups run without root](UPGRADING.md#backups-run-without-root) for the
+files it changes and what to do.
+
+**NFS exports that refuse root.** If you gave the files on a `root_squash` export
+to uid 1001, use `docker compose exec -u 1001 backup ...` for the commands in this
+runbook that touch `/backups`. Commands that mount the backup volume with
+`docker run` are refused, so read or copy those files on the file server. Keep the
+export directory itself at mode 0755, or the healthcheck fails. Everywhere else,
+use the commands as printed: uid 1001 can't write files that belong to root.
+
 ### What each backup cycle captures
 
 Each cycle writes a `.dump` and a `globals-*.sql` with matching timestamps, plus
@@ -150,7 +165,9 @@ back. The restore script skips partial archives.
 First check the volume mount and restore any missing files. If you deliberately
 removed the last file or moved all objects to external storage, verify the new
 storage and its backups before running
-`docker compose exec backup touch /backups/.allow-empty-staging`.
+`docker compose exec backup touch /backups/.allow-empty-staging`
+([with `-u 1001`](#automated-backups-are-on-by-default) on an NFS export that
+refuses root).
 This skips the history check until a verified archive contains other
 durable files. The volume marker and generated files for ready exports
 alone leave the acknowledgment in place. A missing file that the local
@@ -189,8 +206,9 @@ saying how many remain. The weekly tier and the offsite copy keep their newest
 dump at or before the marked one, since a weekday dump, or one taken while
 offsite upload was off, has no copy there. If you deleted most of the catalog
 on purpose, release the old dump by deleting the marker
-(`docker compose exec backup rm /backups/.last-good-dump`); the next cycle
-writes a new one. The guide's
+(`docker compose exec backup rm /backups/.last-good-dump`, or
+[with `-u 1001`](#automated-backups-are-on-by-default) on an NFS export that
+refuses root); the next cycle writes a new one. The guide's
 [Retention policy](https://docs.getgeolens.com/guides/admin/backups/#retention-policy)
 has the details.
 
@@ -1014,7 +1032,9 @@ Stop if any command fails. Before repeating step 0,
 [save the failed attempt](#retry-a-failed-archive-copy). Dump names start with
 `POSTGRES_DB`, so change the `geolens_` prefix below if yours differs. If the
 backup has no staging archive, check that you expected that, then
-[leave it out](#2-select-the-newest-valid-dump).
+[leave it out](#2-select-the-newest-valid-dump). If the volume is an
+[NFS export that refuses root](#automated-backups-are-on-by-default), copy the
+three files to `./restore` from the file server instead.
 
 ```bash
 # 0. Copy the complete backup set to the host.
@@ -2065,6 +2085,7 @@ marker with offsite upload off. If you meant to turn offsite upload off, delete
 the marker:
 
 ```bash
+# On an NFS export that refuses root: docker compose exec -u 1001 backup ...
 docker compose exec backup rm /backups/.last-offsite-success
 ```
 
@@ -2110,6 +2131,8 @@ docker compose logs -f backup
 | `ERROR: pg_dump failed` | DB dump failed; no artifacts written for this cycle |
 | `ERROR: <filename> failed verification (pg_restore could not read it) — discarding the corrupt dump` | The new dump did not read back end-to-end; it was deleted and the cycle failed |
 | `ERROR: BACKUP_RETENTION_DAILY='...' must be >= 1` (or `..._WEEKLY`, or the `is not a plain integer` variant) | The entrypoint refused to start: retention must be an integer of at least 1, because a retention of 0 would delete each backup the moment it is written |
+| `ERROR: uid 1001 cannot create <path>` (or `cannot write <path>`) | The entrypoint refused to start: neither uid 1001 nor root can write the backup files. [Change their owner or mode, or the mount options](UPGRADING.md#backups-run-without-root) |
+| `WARNING: uid 1001 cannot write <path>, so backups still run as root` (or `cannot create <path>`) | Backups work, but as root. [Fix the storage](UPGRADING.md#backups-run-without-root) and restart the service to drop root |
 
 Every explicitly handled failure path logs an `ERROR:` marker, so one grep
 catches those:
@@ -2126,7 +2149,8 @@ unfiltered `docker compose logs backup`.
 A backup container that exits immediately at startup (`docker compose ps backup`
 shows it restarting) with the `must be >= 1` line has a retention
 misconfiguration: fix `BACKUP_RETENTION_DAILY` / `BACKUP_RETENTION_WEEKLY` in
-`.env` and run `docker compose up -d backup`.
+`.env` and run `docker compose up -d backup`. With an `ERROR: uid 1001 cannot` line, it
+needs [another owner or mode for the backup files](UPGRADING.md#backups-run-without-root).
 
 A healthy cycle produces at least `Backup complete` and `Backup cycle complete`.
 Missing these messages at the expected schedule time indicates a missed backup.
@@ -2138,6 +2162,7 @@ To inspect artifacts from the host:
 
 ```bash
 # List current daily backups
+# (on an NFS export that refuses root: docker compose exec -u 1001 backup ...)
 docker compose exec backup ls -lh /backups/daily/
 
 # Or access via a temporary container
@@ -2283,8 +2308,9 @@ docker compose ps
 ```
 
 For a full round-trip confidence check, the automated recovery test is at
-`scripts/tests/test-backup-restore-roundtrip.sh`. Run it against a non-production
-stack to confirm the restore procedure from end to end before trusting the data.
+`scripts/tests/test-backup-restore-roundtrip.sh`. Run it as a normal user, not
+root, against a non-production stack to confirm the restore procedure from end to
+end before trusting the data.
 
 ### 6. Post-incident notes
 
@@ -3629,6 +3655,11 @@ you ran the upgrade from `scripts/`.
     install -m 755 "$helpers/upgrade.sh" scripts/upgrade.sh
 }
 ```
+
+After a rollback to 1.37 or earlier, backup storage that refuses `chown`, such as
+an NFS export with `root_squash`, needs
+[any previous owner you changed there back](UPGRADING.md#backups-run-without-root) before you start
+backups again.
 
 After an upgrade, [archive the record](#archive-the-rollback-record) now. After
 a rollback you have already done so. Then reopen access. If backups were

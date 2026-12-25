@@ -174,14 +174,15 @@ def _extract_run_backup_definitions() -> str:
     validation, and every function run_backup() calls (backup_staging,
     backup_globals, upload_to_s3, prune_old_backups,
     prune_orphaned_companions, prune_s3_prefix, run_backup itself). Cutting
-    before "# Entry point" is what excludes the cron/sleep-loop dispatch —
-    everything kept here is a definition or an idempotent setup step (mkdir,
-    a retention check) driven entirely by the env this harness controls.
+    before "# Entry point" is what excludes the change of user and the
+    cron/sleep-loop dispatch — everything kept here is a definition or an
+    idempotent retention check driven entirely by the env this harness
+    controls. The mkdir stands in for the one the entry point runs.
     """
     source = SCRIPT.read_text(encoding="utf-8")
     marker_idx = source.index("# Entry point")
     header_idx = source.rindex("# ---", 0, marker_idx)
-    return source[:header_idx]
+    return source[:header_idx] + 'mkdir -p "$DAILY_DIR" "$WEEKLY_DIR"\n'
 
 
 # Real commands run_backup() shells out to, none of which exist on a bare
