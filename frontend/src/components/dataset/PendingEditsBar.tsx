@@ -66,7 +66,7 @@ function useConflictFocus(bar: HTMLElement | null, conflicts: DraftConflict[]) {
     previous.current = conflicts;
     if (document.activeElement !== document.body) return;
     if (conflicts.length > 0) {
-      bar?.querySelector<HTMLElement>('[role="group"] button')?.focus();
+      bar?.querySelector<HTMLElement>('[role="group"]')?.focus();
     } else if (answered) {
       const field = `[data-field-anchor="${answered}"]`;
       (saveRef.current ?? document.querySelector<HTMLElement>(`${field} [role="button"], ${field} [role="combobox"]`))?.focus();

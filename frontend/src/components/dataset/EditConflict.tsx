@@ -18,7 +18,9 @@ export function EditConflict({ field, theirs, onKeepMine, onTakeTheirs }: EditCo
     <span
       role="group"
       aria-label={message}
-      className="mt-2 block rounded-md border border-warning/30 bg-warning/10 p-2 text-sm font-normal text-foreground"
+      // Focus lands here, not on an answer: a held or repeated Enter would press it unread.
+      tabIndex={-1}
+      className="mt-2 block rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring border border-warning/30 bg-warning/10 p-2 text-sm font-normal text-foreground"
     >
       <span role="alert" className="block">
         <span className="block">{message}</span>

@@ -60,6 +60,9 @@ export function InlineEdit({
   const [draft, setDraft] = useState(value);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [theirs, setTheirs] = useState<string | null>(null);
+  // Blocks saving from the refusal on, before the question is on screen: Enter
+  // or leaving the field must not answer it.
+  const unansweredRef = useRef(false);
   const refusalId = useId();
   const openedValueRef = useRef(value);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -112,6 +115,7 @@ export function InlineEdit({
   }, [editing]);
 
   const save = useCallback(async () => {
+    if (unansweredRef.current) return;
     const trimmed = draft.trim();
     // A half-edited date input reports an empty value; that is not a clear.
     const incompleteInput = inputRef.current?.validity.badInput === true;
@@ -132,18 +136,24 @@ export function InlineEdit({
       }
       if (err instanceof StaleEditError) {
         if (!inputRef.current) toast.error(err.message);
-        else if (err.conflicts.length > 0) setTheirs(String(err.conflicts[0].theirs ?? ''));
+        else if (err.conflicts.length > 0) {
+          unansweredRef.current = true;
+          setTheirs(String(err.conflicts[0].theirs ?? ''));
+        }
         else setRefusal(err.message);
         return;
       }
       toast.error(t('dataset:inline.saveFailed'));
     }
+    unansweredRef.current = false;
+    setTheirs(null);
     setRefusal(null);
     emitDirtyChange(false);
     setEditing(false);
   }, [draft, value, allowClear, keepRefusedDraft, onSave, emitDirtyChange, t]);
 
   const cancel = useCallback(() => {
+    unansweredRef.current = false;
     setDraft(value);
     setRefusal(null);
     setTheirs(null);
@@ -156,6 +166,7 @@ export function InlineEdit({
     inputRef.current?.focus();
     // The text may equal the value this editor opened on, which now differs from the stored one.
     openedValueRef.current = theirs ?? '';
+    unansweredRef.current = false;
     setTheirs(null);
     void save();
   };
@@ -172,8 +183,10 @@ export function InlineEdit({
     return () => onConflictChange(false);
   }, [hasConflict, onConflictChange]);
 
+  // On a tab switch only; leaving the page has asked already.
+  const [pathname] = useState(() => window.location.pathname);
   const reportDroppedEdit = useEffectEvent(() => {
-    if (hasConflict) toast.error(t('dataset:editConflict.refused'));
+    if (hasConflict && window.location.pathname === pathname) toast.error(t('dataset:editConflict.refused'));
   });
   useEffect(() => () => reportDroppedEdit(), []);
 
@@ -194,7 +207,7 @@ export function InlineEdit({
       }
       if (e.key === 'Enter' && !multiline) {
         e.preventDefault();
-        if (theirs === null) save();
+        save();
       }
       // For multiline, Enter inserts a newline; Ctrl+Enter or Meta+Enter saves
       if (e.key === 'Enter' && multiline && (e.ctrlKey || e.metaKey)) {
@@ -202,7 +215,7 @@ export function InlineEdit({
         save();
       }
     },
-    [cancel, save, multiline, theirs],
+    [cancel, save, multiline],
   );
 
   // Clear the dirty flag on true unmount ONLY. Depending on [emitDirtyChange]
@@ -295,10 +308,9 @@ export function InlineEdit({
           type={inputType}
           value={draft}
           onChange={(e) => handleDraftChange(e.target.value)}
-          // Leaving the field must not answer the question below it.
           onBlur={() => {
             refocusRef.current = false;
-            if (theirs === null) void save();
+            void save();
           }}
           onKeyDown={handleKeyDown}
           className={inputClasses}

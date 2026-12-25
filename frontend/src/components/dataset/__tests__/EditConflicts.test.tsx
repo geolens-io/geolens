@@ -236,12 +236,33 @@ it('moves focus from each answer to the next question, and then to Save', async 
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Save' }));
   const keep = (name: RegExp) => within(screen.getByRole('group', { name })).getByRole('button', { name: 'Keep mine' });
+  expect(screen.getByRole('group', { name: /Summary/ })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onResolve).not.toHaveBeenCalled();
+  await user.tab();
   expect(keep(/Summary/)).toHaveFocus();
   await user.keyboard('{Enter}');
-  expect(keep(/License/)).toHaveFocus();
+  expect(screen.getByRole('group', { name: /License/ })).toHaveFocus();
+  await user.tab();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
   expect(onResolve).toHaveBeenCalledTimes(2);
+});
+
+it('leaves the focus with someone who is typing when a question appears or goes', () => {
+  const conflict: DraftConflict = { field: 'summary', label: 'Summary', theirs: 'a' };
+  const page = (conflicts: DraftConflict[]) => (
+    <>
+      <textarea />
+      <PendingEditsBar pendingCount={2} conflicts={conflicts} onSaveAll={vi.fn()} onCancelAll={vi.fn()} />
+    </>
+  );
+  const { rerender } = render(page([]));
+  screen.getByRole('textbox').focus();
+  for (const conflicts of [[conflict], []]) {
+    rerender(page(conflicts));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  }
 });
 
 it('moves focus to the field when taking the other value leaves nothing to save', async () => {
@@ -331,6 +352,15 @@ describe('a field saved on its own', () => {
     expect(toast.error).not.toHaveBeenCalled();
     unmount();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/your change wasn't saved/));
+  });
+
+  it('says nothing when the user leaves the page, which asked first', async () => {
+    const { unmount } = await editStart();
+    const path = window.location.pathname;
+    window.history.pushState({}, '', '/elsewhere');
+    unmount();
+    window.history.replaceState({}, '', path);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('takes theirs when asked to', async () => {

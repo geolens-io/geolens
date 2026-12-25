@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, Link, RouterProvider } from 'react-router';
@@ -110,6 +110,59 @@ describe('someone else changes the field while its editor is open', () => {
     expect(await screen.findByRole('group', { name: /Someone else changed/ })).toHaveTextContent('Theirs');
     expect(read()).toMatchObject(theirs);
   });
+
+  const CASES = [
+    { name: 'title', hash: '', opened: 'Parks', field: 'title', mine: 'Mine', theirs: 'Theirs', bar: false },
+    { name: 'summary', hash: '', opened: 'Old summary', field: 'summary', mine: 'Mine', theirs: 'Theirs', bar: true },
+    { name: 'date', hash: '#metadata', opened: /2020|2019/, field: 'data_vintage_start', mine: '2022-02-02', theirs: '2021-06-15', bar: false },
+    { name: 'Metadata field', hash: '#metadata', opened: 'Old source', field: 'source_organization', mine: 'Mine', theirs: 'Theirs', bar: true },
+  ];
+
+  async function typeOver({ hash, opened, field, mine, theirs, bar }: (typeof CASES)[number]) {
+    const user = renderPage(hash);
+    await user.click(await screen.findByRole('button', { name: opened }, { timeout: 10_000 }));
+    const input = document.activeElement as HTMLInputElement;
+    fireEvent.change(input, { target: { value: mine } });
+    change({ [field]: theirs });
+    if (!bar) return { user, control: input };
+    const control = await screen.findByTestId('pending-edits-save');
+    // Tab out of the editor first, so that focus is on Save as for a keyboard user.
+    act(() => control.focus());
+    return { user, control };
+  }
+
+  it.each(CASES)('keeps the question open while Enter is held down on the $name', async (testCase) => {
+    const { user } = await typeOver(testCase);
+    await user.keyboard('{Enter>20/}');
+    expect(await screen.findByRole('group', { name: /Someone else changed/ })).toBeInTheDocument();
+    await user.keyboard('{Enter>20/}');
+    expect(read()).toMatchObject({ [testCase.field]: testCase.theirs });
+    expect(screen.getByRole('group', { name: /Someone else changed/ })).toBeInTheDocument();
+  });
+
+  it.each(CASES.flatMap((testCase) => (['Enter', 'blur'] as const).map((how) => ({ ...testCase, how }))))(
+    'does not take $how for an answer before the question about the $name is drawn',
+    async (testCase) => {
+      const { control } = await typeOver(testCase);
+      const save = () => (testCase.bar ? fireEvent.click(control) : fireEvent.keyDown(control, { key: 'Enter' }));
+      let compared!: () => void;
+      const comparing = new Promise<void>((resolve) => { compared = resolve; });
+      vi.mocked(getDataset).mockImplementationOnce(async () => { compared(); return read(); });
+      save();
+      await comparing;
+      // Microtasks deliver the refusal; React draws in a later task.
+      for (let i = 0; i < 100; i += 1) await Promise.resolve();
+      expect(screen.queryByRole('group', { name: /Someone else changed/ })).toBeNull();
+      if (testCase.how === 'Enter') save();
+      else fireEvent.blur(control);
+
+      expect(await screen.findByRole('group', { name: /Someone else changed/ })).toBeInTheDocument();
+      // A save that slipped through would be stored by now.
+      await act(() => qc.refetchQueries({ queryKey: queryKeys.datasets.detail('ds-1') }));
+      expect(read()).toMatchObject({ [testCase.field]: testCase.theirs });
+      expect(screen.getByRole('group', { name: /Someone else changed/ })).toBeInTheDocument();
+    },
+  );
 
   it('asks before leaving the page with a question about a date open', async () => {
     const user = renderPage('#metadata');
