@@ -32,10 +32,6 @@ class DbfTruncationCollisionWarning(TypedDict):
 class MercatorClipDetail(TypedDict):
     dropped_features: int
     clipped_features: int
-    # True when the clip was skipped because the safe envelope
-    # degenerates under ST_Transform into the source CRS (e.g. EPSG:4807
-    # collapses to a line). Counts are 0/0 then; warn so it isn't silent.
-    clip_skipped: NotRequired[bool]
     polar_only: NotRequired[bool]
 
 
@@ -117,7 +113,8 @@ def make_mercator_clip_warning(
     """Build a ``mercator_clip`` warning, or None when no geometry was lost.
 
     The Web Mercator clamp can silently empty geometry (a point at lat -89.95
-    becomes ``MULTIPOINT EMPTY``); this makes that visible. Any shape other
+    becomes ``MULTIPOINT EMPTY``); this makes that visible. A skipped clip
+    changed nothing, so it gives no warning; the clip logs it. Any shape other
     than the counts dict yields None rather than a malformed warning.
     """
     if not isinstance(clip, dict):
@@ -126,17 +123,12 @@ def make_mercator_clip_warning(
     clipped = clip.get("clipped_features")
     if not isinstance(dropped, int) or not isinstance(clipped, int):
         return None
-    # A skipped clip lost no data, but the dataset now carries geometry the
-    # Mercator clamp never inspected.
-    skipped = clip.get("clip_skipped") is True
-    if dropped <= 0 and clipped <= 0 and not skipped:
+    if dropped <= 0 and clipped <= 0:
         return None
     details = MercatorClipDetail(
         dropped_features=max(dropped, 0),
         clipped_features=max(clipped, 0),
     )
-    if skipped:
-        details["clip_skipped"] = True
     if clip.get("polar_only"):
         details["polar_only"] = True
     return MercatorClipWarning(kind="mercator_clip", details=details)

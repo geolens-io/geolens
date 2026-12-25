@@ -52,9 +52,8 @@ class MercatorClipDetail(BaseModel):
 
     dropped_features: int = Field(ge=0)
     clipped_features: int = Field(ge=0)
-    # True when the clip was skipped because the Mercator safe envelope
-    # degenerates under ST_Transform (e.g. EPSG:4807 collapses it to a line);
-    # counts are 0/0 then. Defaults False so older warnings validate.
+    # True only in a stored warning about a check that was skipped, with counts
+    # 0/0. New jobs give no warning then.
     clip_skipped: bool = False
     # Defaults False so older warnings keep the check-your-source wording.
     polar_only: bool = False

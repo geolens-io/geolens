@@ -385,6 +385,8 @@ restart and what to do when an upgrade fails partway.
   longer calls a finished one queued.
 - When `geolens` can't connect through a proxy, the error names the proxy's host
   and port, without its user name or password.
+- Importing a file in a national CRS, such as EPSG:2056, no longer warns about
+  geometry outside the Web Mercator bounds when none was removed.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated
   values and numbers above 2147483647 were lost without a warning, or failed the
   import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
