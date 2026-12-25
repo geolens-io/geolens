@@ -1,39 +1,49 @@
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Calendar, ChevronDown, MapPin } from 'lucide-react';
+import { Calendar, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { FilterChip } from './FilterChip';
-import { RecordTypeBadge } from './RecordTypeBadge';
 import { FilterSheet } from './FilterSheet';
-import { GEOMETRY_TYPES, SORT_OPTIONS, parseTemporalInterval } from './filter-options';
+import { getRecordTypeFilterLabel } from './filter-options';
+import { DataCoverageFields, DateAddedFields } from './FilterDateFields';
+import {
+  CollectionSelect,
+  CrsSelect,
+  GeometryTypeSelect,
+  OrganizationSelect,
+  SortSelect,
+} from './FilterSelects';
 import { KeywordFacetPicker } from './KeywordFacetPicker';
+import { LocationButton } from './LocationButton';
+import { RecordTypeToggle } from './RecordTypeToggle';
+import {
+  CollectionChip,
+  CrsChip,
+  DataCoverageChip,
+  DateAddedChip,
+  GeometryTypeChip,
+  KeywordChips,
+  LocationChip,
+  OrganizationChip,
+  RefinementChips,
+} from './RefinementChips';
 import { SaveSearchButton } from './SavedSearches';
 import { useSearchStore } from '@/stores/search-store';
 import { NeedsAttentionFilter } from './NeedsAttention';
 import { useResetOnEpoch } from '@/hooks/use-reset-on-epoch';
 import { useAuthStore } from '@/stores/auth-store';
+import { useDateRangeDraft } from '@/components/search/hooks/use-date-range-draft';
 import { useCatalogSummary, useFacets } from '@/components/search/hooks/use-search';
-import { getGeometryTypeLabel, getSearchSortLabel } from '@/i18n/labels';
 import { cn } from '@/lib/utils';
 
 interface FilterPanelProps {
@@ -88,106 +98,40 @@ export function FilterPanel({
   const resetEpoch = useSearchStore((s) => s.resetEpoch);
   const token = useAuthStore((s) => s.token);
 
-  // Facet counts come from `/facets/` and drive the toggle labels and their
-  // disabled state at 0. The show* flags pick controls by active record type.
   const { data: facets } = useFacets();
-  const counts = facets?.record_type ?? {};
-  const allTypeCount =
-    allTypesTotal ??
-    ((counts.vector_dataset ?? 0) +
-    (counts.raster_dataset ?? 0) +
-    (counts.vrt_dataset ?? 0) +
-    (counts.table ?? 0) +
-    (counts.tiles3d_dataset ?? 0) +
-    (counts.pointcloud_dataset ?? 0));
-
   const { data: summaries } = useCatalogSummary();
 
-  const [temporalStart, temporalEnd] = parseTemporalInterval(datetime);
   const organizations = summaries?.source_organization ?? [];
   const srids = summaries?.srid ?? [];
-
-  const handleTemporalChange = (start: string, end: string) => {
-    let interval = '';
-    if (start && end) interval = `${start}/${end}`;
-    else if (start) interval = `${start}/..`;
-    else if (end) interval = `../${end}`;
-    useSearchStore.getState().setFilter('datetime', interval);
-  };
 
   const hasActiveFilters =
     geometryType !== '' || bbox !== '' || dateFrom !== '' || dateTo !== '' || recordType !== '' || collectionId !== '' || sourceOrganization !== '' || srid !== '' || datetime !== '' || selectedKeywords.length > 0 || needsAttention;
   const hasToolbarChanges = hasActiveFilters || sortBy !== 'relevance';
   const hasSearchState = hasToolbarChanges || q !== '';
-  const activeGeomLabel = geometryType ? getGeometryTypeLabel(t, geometryType) : null;
-  const showsTableToggle = counts.table !== undefined;
-  const showsTiles3dToggle = counts.tiles3d_dataset !== undefined;
-  const showsPointcloudToggle = counts.pointcloud_dataset !== undefined;
   const showSridFilter = srids.length > 0 && recordType !== 'table';
   const showSecondaryFilterRow = Boolean(recordType) && (
     recordType === 'vector_dataset' || organizations.length > 0 || showSridFilter
   );
-  const getRecordTypeLabel = (value: string) => {
-    switch (value) {
-      case 'vector_dataset':
-        return t('filters.vector', { defaultValue: 'Vector' });
-      case 'raster_dataset':
-        return t('filters.raster', { defaultValue: 'Raster' });
-      case 'vrt_dataset':
-        return t('filters.vrt', { defaultValue: 'Virtual Raster' });
-      case 'table':
-        return t('card.table', { defaultValue: 'Table' });
-      case 'tiles3d_dataset':
-        return t('card.tiles3d', { defaultValue: '3D Tiles' });
-      case 'pointcloud_dataset':
-        return t('card.pointcloud', { defaultValue: 'Point cloud' });
-      default:
-        return value;
-    }
-  };
 
-  // The date filter commits locally first (`localDateFrom`/`localDateTo`) so
-  // the user can type both bounds before a search refetch.
   const [dateOpen, setDateOpen] = useState(false);
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
-  const [localDateFrom, setLocalDateFrom] = useState(dateFrom);
-  const [localDateTo, setLocalDateTo] = useState(dateTo);
+  const dateDraft = useDateRangeDraft();
+  const { sync: syncDateDraft } = dateDraft;
   const setSpatialPanelOpen = useSearchStore((s) => s.setSpatialPanelOpen);
-
-  const syncLocalDates = () => {
-    setLocalDateFrom(useSearchStore.getState().date_from);
-    setLocalDateTo(useSearchStore.getState().date_to);
-  };
 
   // An identity change bumps resetEpoch (see search-store.ts) whether or not
   // the dates changed. Without this reset, an uncommitted draft typed under the
   // previous identity survives the clear and Apply repopulates the cleared
   // store and URL. The popover closes too, so no stale draft waits for a click.
   const resetDateDraft = useCallback(() => {
-    setLocalDateFrom(useSearchStore.getState().date_from);
-    setLocalDateTo(useSearchStore.getState().date_to);
+    syncDateDraft();
     setDateOpen(false);
-  }, []);
+  }, [syncDateDraft]);
   useResetOnEpoch(resetEpoch, resetDateDraft);
-
-  const handleApplyDate = () => {
-    useSearchStore.getState().setFilter('date_from', localDateFrom);
-    useSearchStore.getState().setFilter('date_to', localDateTo);
-    setDateOpen(false);
-  };
-
-  const dateChipLabel = (() => {
-    if (dateFrom && dateTo) return `${dateFrom} - ${dateTo}`;
-    if (dateFrom) return dateFrom;
-    if (dateTo) return dateTo;
-    return '';
-  })();
-  const dataCoverageDateChipLabel = `${t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}: ${temporalStart || '..'} - ${temporalEnd || '..'}`;
 
   const clearFilters = () => {
     useSearchStore.getState().resetFilters();
-    setLocalDateFrom('');
-    setLocalDateTo('');
+    syncDateDraft();
   };
 
   const totalResultsLabel =
@@ -197,29 +141,15 @@ export function FilterPanel({
         : t('filters.datasetCount', { count: totalResults })
       : null;
 
-  // Render helpers are closures rather than components because they share the
-  // local date state, the lazy map picker module and `setSpatialPanelOpen`;
-  // lifting them out would mean prop drilling or duplicate subscriptions.
+  // Closures rather than components because they share the date draft and `setSpatialPanelOpen`.
   const renderDesktopDateFilter = (fullWidth = false) => {
-    if (dateFrom || dateTo) {
-      return (
-        <FilterChip
-          label={dateChipLabel}
-          onRemove={() => {
-            useSearchStore.getState().setFilter('date_from', '');
-            useSearchStore.getState().setFilter('date_to', '');
-            setLocalDateFrom('');
-            setLocalDateTo('');
-          }}
-        />
-      );
-    }
+    if (dateFrom || dateTo) return <DateAddedChip onRemove={dateDraft.clear} />;
 
     return (
       <Popover
         open={dateOpen}
         onOpenChange={(open) => {
-          if (open) syncLocalDates();
+          if (open) syncDateDraft();
           setDateOpen(open);
         }}
       >
@@ -230,286 +160,58 @@ export function FilterPanel({
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64">
-          <div className="grid gap-2">
-            <Label htmlFor="filter-date-from" className="text-xs font-medium text-muted-foreground">
-              {t('filters.dateFrom')}
-            </Label>
-            <Input
-              id="filter-date-from"
-              type="date"
-              value={localDateFrom}
-              onChange={(e) => setLocalDateFrom(e.target.value)}
-              className="h-8 text-sm"
-            />
-            <Label htmlFor="filter-date-to" className="text-xs font-medium text-muted-foreground">
-              {t('filters.dateTo')}
-            </Label>
-            <Input
-              id="filter-date-to"
-              type="date"
-              value={localDateTo}
-              onChange={(e) => setLocalDateTo(e.target.value)}
-              className="h-8 text-sm"
-            />
-            <Button
-              size="sm"
-              onClick={handleApplyDate}
-              disabled={!localDateFrom && !localDateTo}
-              className="mt-1"
-            >
-              {t('filters.apply')}
-            </Button>
-          </div>
+          <DateAddedFields
+            idPrefix="filter"
+            compact
+            draft={dateDraft}
+            onApply={() => {
+              dateDraft.apply();
+              setDateOpen(false);
+            }}
+          />
         </PopoverContent>
       </Popover>
     );
   };
 
-  const renderDesktopLocationFilter = (fullWidth = false) => {
-    if (bbox) {
-      return (
-        <FilterChip
-          label={t('filters.areaSelected', { defaultValue: 'Area selected' })}
-          onSelect={() => setSpatialPanelOpen(true)}
-          onRemove={() => {
-            const store = useSearchStore.getState();
-            store.setFilter('bbox', '');
-            store.setFilter('geometry', '');
-            store.setFilter('spatial_predicate', 'intersects');
-          }}
-        />
-      );
-    }
-
-    return (
-      <Button
-        variant="outline"
-        size="sm"
+  const renderDesktopLocationFilter = (fullWidth = false) =>
+    bbox ? (
+      <LocationChip onSelect={() => setSpatialPanelOpen(true)} />
+    ) : (
+      <LocationButton
+        compact
         className={cn(fullWidth && 'w-full justify-start')}
         onClick={() => setSpatialPanelOpen(true)}
-      >
-        <MapPin className="me-1 size-3.5" />
-        {t('filters.location')}
-      </Button>
+      />
     );
-  };
 
-  const renderCollectionControl = () => {
-    if (!facets?.collections || facets.collections.length === 0) return null;
-
-    if (collectionId) {
-      return (
-        <FilterChip
-          label={facets.collections.find((c) => c.id === collectionId)?.name || t('filters.collection', { defaultValue: 'Collection' })}
-          onRemove={() => useSearchStore.getState().setFilter('collection_id', '')}
-        />
-      );
-    }
+  const renderDataCoverageFilter = (fullWidth = false) => {
+    if (datetime) return <DataCoverageChip />;
 
     return (
-      <Select
-        value=""
-        onValueChange={(val) => useSearchStore.getState().setFilter('collection_id', val)}
-      >
-        <SelectTrigger size="sm" className="w-full data-[placeholder]:text-foreground" aria-label={t('filters.collection', { defaultValue: 'Collection' })} title={t('filters.collection', { defaultValue: 'Collection' })}>
-          <SelectValue placeholder={t('filters.collection', { defaultValue: 'Collection' })} />
-        </SelectTrigger>
-        <SelectContent>
-          {facets.collections.map((c) => (
-            <SelectItem key={c.id} value={c.id}>
-              {c.name} ({c.dataset_count})
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
-
-  const renderTemporalExtentControl = (fullWidth = false) => {
-    if (datetime) {
-      return (
-        <FilterChip
-          label={dataCoverageDateChipLabel}
-          onRemove={() => useSearchStore.getState().setFilter('datetime', '')}
-        />
-      );
-    }
-
-    return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className={cn(fullWidth && 'w-full justify-start')}>
-              <Calendar className="me-1 size-3.5" />
-              {t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
-            </Button>
-          </PopoverTrigger>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button variant="outline" size="sm" className={cn(fullWidth && 'w-full justify-start')}>
+            <Calendar className="me-1 size-3.5" />
+            {t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
+          </Button>
+        </PopoverTrigger>
         <PopoverContent align="start" className="w-64">
-          <div className="grid gap-2">
-            <Label htmlFor="filter-temporal-start" className="text-xs font-medium text-muted-foreground">
-              {t('filters.dateFrom')}
-            </Label>
-            <Input
-              id="filter-temporal-start"
-              type="date"
-              defaultValue={temporalStart}
-              onChange={(e) => handleTemporalChange(e.target.value, temporalEnd)}
-              className="h-8 text-sm"
-            />
-            <Label htmlFor="filter-temporal-end" className="text-xs font-medium text-muted-foreground">
-              {t('filters.dateTo')}
-            </Label>
-            <Input
-              id="filter-temporal-end"
-              type="date"
-              defaultValue={temporalEnd}
-              onChange={(e) => handleTemporalChange(temporalStart, e.target.value)}
-              className="h-8 text-sm"
-            />
-          </div>
+          <DataCoverageFields idPrefix="filter" compact />
         </PopoverContent>
       </Popover>
     );
   };
 
-  const renderSortControl = (fullWidth = false, showLabel = true) => (
-    <div className={cn('flex items-center gap-2', fullWidth && 'w-full')}>
-      {showLabel ? (
-        <label className="whitespace-nowrap text-sm font-medium text-muted-foreground">
-          {t('filters.sort')}
-        </label>
-      ) : null}
-      <Select
-        value={sortBy}
-        onValueChange={(val) => useSearchStore.getState().setSortBy(val)}
-      >
-        <SelectTrigger
-          size="sm"
-          className={cn(fullWidth && 'w-full')}
-          aria-label={t('filters.sort')}
-          title={t('filters.sort')}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {SORT_OPTIONS.map((option) => (
-            <SelectItem key={option} value={option}>
-              {getSearchSortLabel(t, option)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-
-  const renderGeometryControl = () => {
-    if (recordType !== 'vector_dataset') return null;
-
-    if (geometryType) {
-      return (
-        <FilterChip
-          label={activeGeomLabel || geometryType}
-          onRemove={() => useSearchStore.getState().setFilter('geometry_type', '')}
-        />
-      );
-    }
-
-    return (
-      <Select
-        value=""
-        onValueChange={(val) =>
-          useSearchStore.getState().setFilter('geometry_type', val)
-        }
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-full"
-          aria-label={t('filters.geometry')}
-          title={t('filters.geometry')}
-        >
-          <SelectValue placeholder={t('filters.geometry')} />
-        </SelectTrigger>
-        <SelectContent>
-          {GEOMETRY_TYPES.map((geometryOption) => (
-            <SelectItem key={geometryOption} value={geometryOption}>
-              {getGeometryTypeLabel(t, geometryOption)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
-
-  const renderOrganizationControl = () => {
-    if (organizations.length === 0) return null;
-
-    if (sourceOrganization) {
-      return (
-        <FilterChip
-          label={sourceOrganization}
-          onRemove={() => useSearchStore.getState().setFilter('source_organization', '')}
-        />
-      );
-    }
-
-    return (
-      <Select
-        value=""
-        onValueChange={(val) =>
-          useSearchStore.getState().setFilter('source_organization', val)
-        }
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-full"
-          aria-label={t('filters.organization')}
-          title={t('filters.organization')}
-        >
-          <SelectValue placeholder={t('filters.organization')} />
-        </SelectTrigger>
-        <SelectContent>
-          {organizations.map((org) => (
-            <SelectItem key={org} value={org}>{org}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
-
-  const renderSridControl = () => {
-    if (!showSridFilter) return null;
-
-    if (srid) {
-      return (
-        <FilterChip
-          label={`EPSG:${srid}`}
-          onRemove={() => useSearchStore.getState().setFilter('srid', '')}
-        />
-      );
-    }
-
-    return (
-      <Select
-        value=""
-        onValueChange={(val) =>
-          useSearchStore.getState().setFilter('srid', val)
-        }
-      >
-        <SelectTrigger
-          size="sm"
-          className="w-full"
-          aria-label={t('filters.crs')}
-          title={t('filters.crs')}
-        >
-          <SelectValue placeholder={t('filters.crs')} />
-        </SelectTrigger>
-        <SelectContent>
-          {srids.map((s) => (
-            <SelectItem key={s} value={String(s)}>{`EPSG:${s}`}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  };
+  const collections = facets?.collections ?? [];
+  const collectionControl = collectionId
+    ? <CollectionChip collections={collections} />
+    : <CollectionSelect collections={collections} compact />;
+  const geometryControl = geometryType ? <GeometryTypeChip /> : <GeometryTypeSelect compact />;
+  const organizationControl = sourceOrganization
+    ? <OrganizationChip />
+    : <OrganizationSelect organizations={organizations} compact />;
+  const crsControl = srid ? <CrsChip /> : <CrsSelect srids={srids} compact />;
 
   const renderDesktopRail = () => (
     <div
@@ -549,80 +251,7 @@ export function FilterPanel({
             {t('filters.activeRefinements', { defaultValue: 'Active refinements' })}
           </p>
           <div className="flex flex-wrap gap-2">
-            {needsAttention && (
-              <FilterChip
-                label={t('filters.needsAttention')}
-                onRemove={() => useSearchStore.getState().setFilter('needs_attention', false)}
-              />
-            )}
-            {recordType && (
-              <FilterChip
-                label={getRecordTypeLabel(recordType)}
-                onRemove={() => useSearchStore.getState().setFilter('record_type', '')}
-              />
-            )}
-            {collectionId && facets?.collections && (
-              <FilterChip
-                label={facets.collections.find((c) => c.id === collectionId)?.name || t('filters.collection', { defaultValue: 'Collection' })}
-                onRemove={() => useSearchStore.getState().setFilter('collection_id', '')}
-              />
-            )}
-            {geometryType && (
-              <FilterChip
-                label={activeGeomLabel || geometryType}
-                onRemove={() => useSearchStore.getState().setFilter('geometry_type', '')}
-              />
-            )}
-            {sourceOrganization && (
-              <FilterChip
-                label={sourceOrganization}
-                onRemove={() => useSearchStore.getState().setFilter('source_organization', '')}
-              />
-            )}
-            {srid && (
-              <FilterChip
-                label={`EPSG:${srid}`}
-                onRemove={() => useSearchStore.getState().setFilter('srid', '')}
-              />
-            )}
-            {bbox && (
-              <FilterChip
-                label={t('filters.areaSelected', { defaultValue: 'Area selected' })}
-                onRemove={() => {
-                  const store = useSearchStore.getState();
-                  store.setFilter('bbox', '');
-                  store.setFilter('geometry', '');
-                  store.setFilter('spatial_predicate', 'intersects');
-                }}
-              />
-            )}
-            {(dateFrom || dateTo) && (
-              <FilterChip
-                label={dateChipLabel}
-                onRemove={() => {
-                  useSearchStore.getState().setFilter('date_from', '');
-                  useSearchStore.getState().setFilter('date_to', '');
-                  setLocalDateFrom('');
-                  setLocalDateTo('');
-                }}
-              />
-            )}
-            {datetime && (
-              <FilterChip
-                label={dataCoverageDateChipLabel}
-                onRemove={() => useSearchStore.getState().setFilter('datetime', '')}
-              />
-            )}
-            {selectedKeywords.map((keyword) => (
-              <FilterChip
-                key={keyword}
-                label={keyword}
-                onRemove={() => useSearchStore.getState().setFilter(
-                  'keywords',
-                  useSearchStore.getState().keywords.filter((value) => value !== keyword),
-                )}
-              />
-            ))}
+            <RefinementChips collections={facets?.collections} onRemoveDateAdded={dateDraft.clear} />
           </div>
         </div>
       )}
@@ -633,67 +262,14 @@ export function FilterPanel({
         <p className="eyebrow">
           {t('filters.type', { defaultValue: 'Type' })}
         </p>
-        <ToggleGroup
-          type="single"
-          value={recordType || 'all'}
-          onValueChange={(val) =>
-            useSearchStore.getState().setFilter('record_type', val === 'all' ? '' : val)
-          }
+        <RecordTypeToggle
+          counts={facets?.record_type ?? {}}
+          allTypesTotal={allTypesTotal}
           className="grid grid-cols-1 gap-2"
-        >
-          <ToggleGroupItem value="all" className="h-8 justify-between gap-2 px-3 text-xs">
-            {t('filters.allTypes', { defaultValue: 'All' })}
-            {(allTypesTotal !== undefined || Object.keys(counts).length > 0) && <span className="readout text-muted-foreground">{allTypeCount}</span>}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="vector_dataset" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.vector_dataset === 0}>
-            <span className="flex min-w-0 items-center gap-2">
-              <RecordTypeBadge recordType="vector_dataset" decorative />
-              {t('filters.vector', { defaultValue: 'Vector' })}
-            </span>
-            {counts.vector_dataset !== undefined && <span className="readout text-muted-foreground">{counts.vector_dataset}</span>}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="raster_dataset" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.raster_dataset === 0}>
-            <span className="flex min-w-0 items-center gap-2">
-              <RecordTypeBadge recordType="raster_dataset" decorative />
-              {t('filters.raster', { defaultValue: 'Raster' })}
-            </span>
-            {counts.raster_dataset !== undefined && <span className="readout text-muted-foreground">{counts.raster_dataset}</span>}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="vrt_dataset" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.vrt_dataset === 0}>
-            <span className="flex min-w-0 items-center gap-2">
-              <RecordTypeBadge recordType="vrt_dataset" decorative />
-              {t('filters.vrt', { defaultValue: 'Virtual Raster' })}
-            </span>
-            {counts.vrt_dataset !== undefined && <span className="readout text-muted-foreground">{counts.vrt_dataset}</span>}
-          </ToggleGroupItem>
-          {showsTableToggle && (
-            <ToggleGroupItem value="table" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.table === 0}>
-              <span className="flex min-w-0 items-center gap-2">
-                <RecordTypeBadge recordType="table" decorative />
-                {t('card.table', { defaultValue: 'Table' })}
-              </span>
-              {counts.table !== undefined && <span className="readout text-muted-foreground">{counts.table}</span>}
-            </ToggleGroupItem>
-          )}
-          {showsTiles3dToggle && (
-            <ToggleGroupItem value="tiles3d_dataset" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.tiles3d_dataset === 0}>
-              <span className="flex min-w-0 items-center gap-2">
-                <RecordTypeBadge recordType="tiles3d_dataset" decorative />
-                {t('card.tiles3d', { defaultValue: '3D Tiles' })}
-              </span>
-              <span className="readout text-muted-foreground">{counts.tiles3d_dataset}</span>
-            </ToggleGroupItem>
-          )}
-          {showsPointcloudToggle && (
-            <ToggleGroupItem value="pointcloud_dataset" className="h-8 justify-between gap-2 px-3 text-xs" disabled={counts.pointcloud_dataset === 0}>
-              <span className="flex min-w-0 items-center gap-2">
-                <RecordTypeBadge recordType="pointcloud_dataset" decorative />
-                {t('card.pointcloud', { defaultValue: 'Point cloud' })}
-              </span>
-              <span className="readout text-muted-foreground">{counts.pointcloud_dataset}</span>
-            </ToggleGroupItem>
-          )}
-        </ToggleGroup>
+          itemClassName="h-8 justify-between gap-2 px-3 text-xs"
+          showIcons
+          renderCount={(count) => <span className="readout text-muted-foreground">{count}</span>}
+        />
       </div>
 
       <div className="space-y-2">
@@ -703,16 +279,7 @@ export function FilterPanel({
         <KeywordFacetPicker facets={facets?.keywords} isLoading={!facets} />
         {selectedKeywords.length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {selectedKeywords.map((kw) => (
-              <FilterChip
-                key={kw}
-                label={kw}
-                onRemove={() => {
-                  const next = useSearchStore.getState().keywords.filter((k) => k !== kw);
-                  useSearchStore.getState().setFilter('keywords', next);
-                }}
-              />
-            ))}
+            <KeywordChips />
           </div>
         )}
       </div>
@@ -722,7 +289,7 @@ export function FilterPanel({
           <p className="eyebrow">
             {t('filters.collection', { defaultValue: 'Collection' })}
           </p>
-          {renderCollectionControl()}
+          {collectionControl}
         </div>
       )}
 
@@ -737,7 +304,7 @@ export function FilterPanel({
         <p className="eyebrow">
           {t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
         </p>
-        {renderTemporalExtentControl(true)}
+        {renderDataCoverageFilter(true)}
       </div>
 
       {organizations.length > 0 && (
@@ -745,7 +312,7 @@ export function FilterPanel({
           <p className="eyebrow">
             {t('filters.organization')}
           </p>
-          {renderOrganizationControl()}
+          {organizationControl}
         </div>
       )}
 
@@ -767,14 +334,14 @@ export function FilterPanel({
           {recordType === 'vector_dataset' && (
             <div className="space-y-2">
               <p className="eyebrow">{t('filters.geometry')}</p>
-              {renderGeometryControl()}
+              {geometryControl}
             </div>
           )}
 
           {showSridFilter && (
             <div className="space-y-2">
               <p className="eyebrow">{t('filters.crs')}</p>
-              {renderSridControl()}
+              {crsControl}
             </div>
           )}
 
@@ -788,7 +355,9 @@ export function FilterPanel({
 
       <div className="space-y-2">
         <p className="eyebrow">{t('filters.sort')}</p>
-        {renderSortControl(true, false)}
+        <div className="flex w-full items-center gap-2">
+          <SortSelect compact className="w-full" />
+        </div>
       </div>
     </div>
   );
@@ -805,62 +374,16 @@ export function FilterPanel({
         <>
           <div className="hidden flex-wrap items-center gap-2.5 md:flex">
             <div className="flex items-center gap-2">
-              <ToggleGroup
-                type="single"
-                value={recordType || 'all'}
-                onValueChange={(val) =>
-                  useSearchStore.getState().setFilter('record_type', val === 'all' ? '' : val)
-                }
+              <RecordTypeToggle
+                counts={facets?.record_type ?? {}}
+                allTypesTotal={allTypesTotal}
                 className="h-8"
-              >
-                <ToggleGroupItem value="all" className="text-xs px-2.5 h-7">
-                  {t('filters.allTypes', { defaultValue: 'All' })}
-                  {(allTypesTotal !== undefined || Object.keys(counts).length > 0) && ` (${allTypeCount})`}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="vector_dataset" className="text-xs px-2.5 h-7" disabled={counts.vector_dataset === 0}>
-                  {t('filters.vector', { defaultValue: 'Vector' })}
-                  {counts.vector_dataset !== undefined && ` (${counts.vector_dataset})`}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="raster_dataset" className="text-xs px-2.5 h-7" disabled={counts.raster_dataset === 0}>
-                  {t('filters.raster', { defaultValue: 'Raster' })}
-                  {counts.raster_dataset !== undefined && ` (${counts.raster_dataset})`}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="vrt_dataset" className="text-xs px-2.5 h-7" disabled={counts.vrt_dataset === 0}>
-                  {t('filters.vrt', { defaultValue: 'Virtual Raster' })}
-                  {counts.vrt_dataset !== undefined && ` (${counts.vrt_dataset})`}
-                </ToggleGroupItem>
-                {showsTableToggle && (
-                  <ToggleGroupItem value="table" className="text-xs px-2.5 h-7" disabled={counts.table === 0}>
-                    {t('card.table', { defaultValue: 'Table' })}
-                    {counts.table !== undefined && ` (${counts.table})`}
-                  </ToggleGroupItem>
-                )}
-                {showsTiles3dToggle && (
-                  <ToggleGroupItem value="tiles3d_dataset" className="text-xs px-2.5 h-7" disabled={counts.tiles3d_dataset === 0}>
-                    {t('card.tiles3d', { defaultValue: '3D Tiles' })}
-                    {` (${counts.tiles3d_dataset})`}
-                  </ToggleGroupItem>
-                )}
-                {showsPointcloudToggle && (
-                  <ToggleGroupItem value="pointcloud_dataset" className="text-xs px-2.5 h-7" disabled={counts.pointcloud_dataset === 0}>
-                    {t('card.pointcloud', { defaultValue: 'Point cloud' })}
-                    {` (${counts.pointcloud_dataset})`}
-                  </ToggleGroupItem>
-                )}
-              </ToggleGroup>
+                itemClassName="text-xs px-2.5 h-7"
+              />
             </div>
 
             <KeywordFacetPicker facets={facets?.keywords} isLoading={!facets} />
-            {selectedKeywords.length > 0 && selectedKeywords.length <= 2 && selectedKeywords.map((kw) => (
-              <FilterChip
-                key={kw}
-                label={kw}
-                onRemove={() => {
-                  const next = useSearchStore.getState().keywords.filter((k) => k !== kw);
-                  useSearchStore.getState().setFilter('keywords', next);
-                }}
-              />
-            ))}
+            {selectedKeywords.length <= 2 && <KeywordChips />}
             {selectedKeywords.length > 2 && (
               <FilterChip
                 label={t('filters.keywordsCount', { count: selectedKeywords.length, defaultValue: 'Keywords ({{count}})' })}
@@ -869,7 +392,7 @@ export function FilterPanel({
             )}
 
             {facets?.collections && facets.collections.length > 0 && (
-              <div className="flex items-center gap-2">{renderCollectionControl()}</div>
+              <div className="flex items-center gap-2">{collectionControl}</div>
             )}
 
             <div className="flex items-center gap-2">{renderDesktopLocationFilter()}</div>
@@ -877,10 +400,15 @@ export function FilterPanel({
             <div className="flex items-center gap-2">{renderDesktopDateFilter()}</div>
 
             <div className="flex items-center gap-2">
-              {renderTemporalExtentControl()}
+              {renderDataCoverageFilter()}
             </div>
 
-            {renderSortControl()}
+            <div className="flex items-center gap-2">
+              <label className="whitespace-nowrap text-sm font-medium text-muted-foreground">
+                {t('filters.sort')}
+              </label>
+              <SortSelect compact />
+            </div>
 
             {hasToolbarChanges && (
               <Button
@@ -904,20 +432,20 @@ export function FilterPanel({
               data-testid="secondary-filter-row"
             >
               <span className="text-xs font-medium text-muted-foreground whitespace-nowrap">
-                {recordType ? getRecordTypeLabel(recordType) : ''}{' '}
+                {recordType ? getRecordTypeFilterLabel(t, recordType) : ''}{' '}
                 {t('filters.filtersLabel', { defaultValue: 'filters' })}
               </span>
 
               {recordType === 'vector_dataset' && (
-                <div className="flex items-center gap-2">{renderGeometryControl()}</div>
+                <div className="flex items-center gap-2">{geometryControl}</div>
               )}
 
               {organizations.length > 0 && (
-                <div className="flex items-center gap-2">{renderOrganizationControl()}</div>
+                <div className="flex items-center gap-2">{organizationControl}</div>
               )}
 
               {showSridFilter && (
-                <div className="flex items-center gap-2">{renderSridControl()}</div>
+                <div className="flex items-center gap-2">{crsControl}</div>
               )}
             </div>
           )}
