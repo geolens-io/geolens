@@ -185,6 +185,8 @@ Remove it only when both checks show that nothing is still running.
   2. No migration for this install:
        docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
      Wait while a migrate container is "Up" or an api container is "health: starting".
+     An api that keeps restarting beside a migrate container with "Exited (0)" is no
+     reason to keep the lock: that migration has finished.
      No containers is normal if a first install stopped before it created any. In any
      other case a missing container is inconclusive: ask the database operator whether
      the migration has ended.
@@ -1211,9 +1213,11 @@ rollback_trap() {
         fi ;;
       unknown)
         warn "Migration outcome unknown. Keep api and worker stopped. The .env pin is unchanged."
+        warn "Compose project: $PROJECT"
         lock_steps ;;
       starting)
         warn "Stack startup is unresolved. The new pin is in place, and Compose may have launched migrate again."
+        warn "Compose project: $PROJECT"
         lock_steps ;;
       failed)
         warn "Keep api and worker stopped until you finish the upgrade or restore the original database."

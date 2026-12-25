@@ -157,6 +157,8 @@ Remove it only when both checks show that nothing is still running.
   2. No migration for this install:
        docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
      Wait while a migrate container is "Up" or an api container is "health: starting".
+     An api that keeps restarting beside a migrate container with "Exited (0)" is no
+     reason to keep the lock: that migration has finished.
      No containers is normal if a first install stopped before it created any. In any
      other case a missing container is inconclusive: ask the database operator whether
      the migration has ended.
