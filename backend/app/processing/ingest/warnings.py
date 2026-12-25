@@ -151,8 +151,16 @@ def make_zm_dropped_warning(features: int) -> ZmDroppedWarning | None:
 
 
 def first_names(names: Sequence[str], limit: int = 20) -> list[str]:
-    """The first ``limit`` names, with an ellipsis for the rest."""
-    return [*names[:limit], "\u2026"] if len(names) > limit else [*names]
+    """The first ``limit`` names, fit to store and show, with an ellipsis for the rest."""
+    shown = [_shown_name(name) for name in names[:limit]]
+    return [*shown, "\u2026"] if len(names) > limit else shown
+
+
+def _shown_name(name: str) -> str:
+    """A source's own name on one line, cut to 200 characters."""
+    cut = name[:200] + "\u2026" if len(name) > 200 else name
+    line = " ".join(cut.split())
+    return "".join(char if char.isprintable() else "\ufffd" for char in line)
 
 
 def source_parts_skipped(
