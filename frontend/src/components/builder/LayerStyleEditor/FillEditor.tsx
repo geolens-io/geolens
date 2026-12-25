@@ -5,6 +5,7 @@ import { StyleColorPicker } from '../StyleColorPicker';
 import { SliderRow } from '../HeatmapStyleControls';
 import { StrokeControls } from './StrokeControls';
 import { FillPatternPicker, EXPRESSION_PATTERN } from '../FillPatternPicker';
+import { resolveExtrusion } from '../layer-adapters/fill-adapter';
 import { getPaintValue, FILL_DEFAULTS } from './utils';
 import type { BaseStyleEditorProps } from './types';
 import { formatNumber } from '@/lib/format';
@@ -38,6 +39,7 @@ export function FillEditor({
   onPaintProp,
   onFillPatternChange,
   onBuilderChange,
+  builderConfig,
   isPolygon,
   numericColumns,
   currentHeightCol,
@@ -70,6 +72,7 @@ export function FillEditor({
     : typeof paint['fill-pattern'] === 'string'
       ? (paint['fill-pattern'] as string)
       : EXPRESSION_PATTERN;
+  const { extrusionOpacity, extrusionMinZoom } = resolveExtrusion(builderConfig);
   return (
     <>
       <div className="flex items-center justify-between">
@@ -161,6 +164,19 @@ export function FillEditor({
           </div>
         );
       })()}
+      {isPolygon && currentHeightCol && (
+        <>
+          <SliderRow
+            label={t('style.extrusionOpacity')}
+            value={extrusionOpacity}
+            min={0} max={1} step={0.01} format="percent"
+            onChange={(val) => onBuilderChange({ extrusionOpacity: val })}
+          />
+          <div className="text-xs text-muted-foreground">
+            {t('style.extrusionOpacityHint', { zoom: formatNumber(extrusionMinZoom, { maximumFractionDigits: 1 }) })}
+          </div>
+        </>
+      )}
       {isPolygon && currentHeightCol && !(layer.dataset_column_info ?? []).some((col) => col.name === currentHeightCol) && (
         <div className="flex items-start gap-2 rounded-sm bg-warning/15 p-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-warning mt-0.5" />

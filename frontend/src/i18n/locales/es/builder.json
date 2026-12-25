@@ -254,6 +254,8 @@
     },
     "pattern": "Patrón",
     "extrusionRange": "Rango: {{min}}–{{max}}, {{count}} elementos",
+    "extrusionOpacity": "Opacidad 3D",
+    "extrusionOpacityHint": "Las formas 3D aparecen a partir del zoom {{zoom}}. La opacidad del relleno solo se aplica a la forma plana.",
     "heightColumn": "Columna de altura",
     "heightColumnRemoved": "La columna de altura «{{column}}» se eliminó durante la recarga. Seleccione una nueva columna o borre este ajuste.",
     "lineEnds": "Extremos de línea",

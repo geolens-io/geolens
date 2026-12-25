@@ -254,6 +254,8 @@
     },
     "pattern": "Pattern",
     "extrusionRange": "Range: {{min}}–{{max}}, {{count}} features",
+    "extrusionOpacity": "3D opacity",
+    "extrusionOpacityHint": "The 3D shapes appear from zoom {{zoom}}. Fill opacity applies only to the flat shape.",
     "heightColumn": "Height column",
     "heightColumnRemoved": "Height column “{{column}}” was removed during re-upload. Select a new column or clear this setting.",
     "lineEnds": "Line ends",

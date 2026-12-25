@@ -254,6 +254,8 @@
     },
     "pattern": "图案",
     "extrusionRange": "范围：{{min}}–{{max}}，共 {{count}} 个要素",
+    "extrusionOpacity": "3D 不透明度",
+    "extrusionOpacityHint": "3D 形状从缩放级别 {{zoom}} 开始显示。填充不透明度仅作用于平面形状。",
     "heightColumn": "高度列",
     "heightColumnRemoved": "重新上传后高度列“{{column}}”已被移除。请选择新列或清除此设置。",
     "lineEnds": "线端点",

@@ -878,6 +878,11 @@ restart and what to do when an upgrade fails partway.
 - A layer drawn with icons shows those icons in the legend, the layer list and
   the exported PNG, not a blue dot. With icons by value, the legend lists each
   value with its icon, and the style editor shows the value beside its field.
+- Layer opacity works on 3D buildings. The 3D shapes multiply it with their own
+  opacity, on the map, in the legend and in `style.json`, so a saved map with
+  see-through 3D layers can look lighter than before. A **3D opacity** slider
+  sets their own opacity, and the style editor says that Fill opacity applies
+  only to the flat shape.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

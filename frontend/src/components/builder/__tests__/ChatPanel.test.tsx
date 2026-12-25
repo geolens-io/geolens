@@ -540,7 +540,7 @@ describe('ChatPanel', () => {
     });
   });
 
-  it('set_opacity on a 3D extrusion also sets the extrusion opacity the layer draws with', async () => {
+  it('set_opacity on a 3D extrusion sets the layer opacity only, which its 3D shapes follow', async () => {
     mockStreamChat.mockImplementation(async function* () {
       yield {
         event: 'actions',
@@ -559,12 +559,9 @@ describe('ChatPanel', () => {
     await typeAndSend(user, 'make the buildings 50% transparent');
 
     await waitFor(() => {
-      expect(props.onStyleConfigChange).toHaveBeenCalledWith(
-        'layer-1',
-        { builder: { heightColumn: 'height', extrusionOpacity: 0.5 } },
-        expect.anything(),
-      );
+      expect(props.onOpacityChange).toHaveBeenCalledWith('layer-1', 0.5);
     });
+    expect(props.onStyleConfigChange).not.toHaveBeenCalled();
   });
 
   it('clamps AI opacity actions before dispatching them to layer controls', async () => {

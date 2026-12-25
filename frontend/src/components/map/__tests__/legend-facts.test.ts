@@ -42,7 +42,7 @@ const fixtureFacts: Record<keyof typeof SAVED_LAYERS, Omit<LegendFacts, 'name' |
     drawsAs: 'fill',
     swatch: swatch({ fillOpacity: 0.8, stroke: DEFAULT_OUTLINE, pattern: { id: 'geolens-fill-hatch', tint: '#16a34a' } }),
   },
-  extrusion: { drawsAs: 'fill', swatch: swatch({ fill: '#f97316', fillOpacity: 0.6, stroke: DEFAULT_OUTLINE }) },
+  extrusion: { drawsAs: 'fill', swatch: swatch({ fill: '#f97316', fillOpacity: 0.85, stroke: DEFAULT_OUTLINE }) },
   line: { drawsAs: 'line', swatch: swatch({ fill: '#ef4444' }) },
   dashedLine: { drawsAs: 'line', swatch: swatch({ fill: '#a16207', dash: [4, 2] }) },
   arrowLine: { drawsAs: 'line', swatch: swatch({ fill: '#2563eb' }) },
@@ -907,6 +907,16 @@ it('lists a line with a stored gradient in the plain colour the map draws', () =
     paint: { 'line-color': '#111111', 'line-gradient': LINE_GRADIENT },
   });
   expect(legendFacts(layer)?.swatch?.fill).toBe('#0000ff');
+});
+
+it('lists a 3D layer at the opacity its 3D shapes draw with, not the flat fill\'s', () => {
+  const layer = savedLayer({
+    dataset_geometry_type: 'POLYGON',
+    paint: { 'fill-color': '#f97316', 'fill-opacity': 0.1 },
+    opacity: 0.5,
+    style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.6 } } as never,
+  });
+  expect(legendFacts(layer)?.swatch).toMatchObject({ fillOpacity: 0.6, opacity: 0.5 });
 });
 
 describe('legendFacts for icons', () => {

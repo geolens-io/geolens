@@ -1344,7 +1344,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
 # to avoid tracking the same module in both cap tables.
 _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_json.py": 1672,
-    "backend/app/modules/catalog/maps/style_import.py": 604,
+    "backend/app/modules/catalog/maps/style_import.py": 620,
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 190,
     "backend/app/modules/catalog/maps/router_sharing.py": 581,

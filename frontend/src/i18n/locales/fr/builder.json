@@ -254,6 +254,8 @@
     },
     "pattern": "Motif",
     "extrusionRange": "Plage : {{min}}–{{max}}, {{count}} entités",
+    "extrusionOpacity": "Opacité 3D",
+    "extrusionOpacityHint": "Les formes 3D apparaissent à partir du zoom {{zoom}}. L’opacité du remplissage ne s’applique qu’à la forme plate.",
     "heightColumn": "Colonne de hauteur",
     "heightColumnRemoved": "La colonne de hauteur « {{column}} » a été supprimée lors du rechargement. Sélectionnez une nouvelle colonne ou effacez ce paramètre.",
     "lineEnds": "Extrémités de ligne",

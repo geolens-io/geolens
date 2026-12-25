@@ -277,7 +277,8 @@ def test_build_maplibre_style_exports_fill_companion_layers():
         1.6,
     ]
     assert extrusion["minzoom"] == 12.5
-    assert extrusion["paint"]["fill-extrusion-opacity"] == 0.94
+    # The layer is 90% opaque, and the 3D shapes fade with it.
+    assert extrusion["paint"]["fill-extrusion-opacity"] == pytest.approx(0.94 * 0.9)
     assert extrusion["paint"]["fill-extrusion-color"] == "#94a3b8"
 
 
@@ -629,7 +630,34 @@ def test_build_maplibre_style_canonicalizes_legacy_builder_aliases():
         ],
         1.8,
     ]
-    assert extrusion["paint"]["fill-extrusion-opacity"] == 0.92
+    assert extrusion["paint"]["fill-extrusion-opacity"] == pytest.approx(0.92 * 0.9)
+
+
+@pytest.mark.parametrize(
+    ("layer_opacity", "imported_opacity"), [(0.5, 0.85), (0, None)]
+)
+def test_import_takes_the_layer_opacity_back_out_of_the_3d_opacity(
+    layer_opacity, imported_opacity
+):
+    layer = _layer(
+        dataset_geometry_type="POLYGON",
+        paint={"fill-color": "#94a3b8"},
+        label_config=None,
+        opacity=layer_opacity,
+        style_config={"builder": {"heightColumn": "height_m"}},
+    )
+
+    style = build_maplibre_style(_map(), [layer])
+    [imported] = parse_maplibre_style_import(style).layers
+
+    extrusion = style["layers"][-1]
+    assert extrusion["paint"]["fill-extrusion-opacity"] == pytest.approx(
+        0.85 * layer_opacity
+    )
+    assert imported.opacity == layer_opacity
+    assert imported.style_config["builder"].get("extrusion_opacity") == (
+        None if imported_opacity is None else pytest.approx(imported_opacity)
+    )
 
 
 def test_build_maplibre_style_emits_line_metrics_for_line_gradient_layer():

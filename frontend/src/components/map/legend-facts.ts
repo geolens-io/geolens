@@ -1,7 +1,7 @@
 import { getClusterSourceStrategy, isClusterRenderMode, type ClusterSourceStrategyKind } from '@/components/builder/cluster-source';
 import { CLUSTER_STROKE_WIDTH, clusterColorSteps } from '@/components/builder/layer-adapters/cluster-adapter';
 import { resolveCirclePaint, resolvePointStroke } from '@/components/builder/layer-adapters/circle-adapter';
-import { resolveFillPaint, resolvePolygonStroke } from '@/components/builder/layer-adapters/fill-adapter';
+import { resolveExtrusion, resolveFillPaint, resolveHeightColumn, resolvePolygonStroke } from '@/components/builder/layer-adapters/fill-adapter';
 import { resolveHeatmapColor } from '@/components/builder/layer-adapters/heatmap-adapter';
 import { resolveLinePaint, withoutLineGradient } from '@/components/builder/layer-adapters/line-adapter';
 import { resolveMixedFillPaint, resolveMixedOutline } from '@/components/builder/layer-adapters/mixed-adapter';
@@ -245,7 +245,7 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
       const stroke = resolvePolygonStroke(paint, builder);
       return {
         fill: stringOrNull(resolveFillPaint(paint)['fill-color']),
-        fillOpacity: featureOpacity(paint, 'fill'),
+        fillOpacity: resolveHeightColumn(builder, paint) ? resolveExtrusion(builder).extrusionOpacity : featureOpacity(paint, 'fill'),
         opacity,
         stroke: stroke.disabled || stroke.width <= 0 ? null : { color: stroke.color, width: stroke.width },
         pattern: patternOf(paint, builder),

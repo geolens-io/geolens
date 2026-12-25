@@ -360,13 +360,6 @@ describe('toViewerSyncInput during a fade', () => {
     expect(input.paint).toMatchObject({ 'circle-color': expect.any(String), 'circle-stroke-width': 1, 'circle-stroke-opacity': 0 });
   });
 
-  it('leaves the stored style config untouched', () => {
-    const style = { builder: { extrusionOpacity: 0.6 } };
-    const input = toViewerSyncInput({ ...LAYER, style_config: style } as never, 'k', new Set(), new Map([['k', { factor: 0 }]]));
-    expect(input.style_config).toMatchObject({ builder: { extrusionOpacity: 0 } });
-    expect(style.builder.extrusionOpacity).toBe(0.6);
-  });
-
   const labelled = { ...LAYER, opacity: 0.5, label_config: { column: 'name', textOpacity: 0.8 } };
 
   it('draws a fading layer visible, its opacity and label opacity scaled by the fade factor', () => {
