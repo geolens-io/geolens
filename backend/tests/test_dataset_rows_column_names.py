@@ -151,10 +151,20 @@ async def test_a_cql2_filter_reads_the_table_on_a_sorted_later_page(
     assert [row["V"] for row in body["rows"]] == [f"c{column}"]
 
 
+@pytest.mark.parametrize("order", ["asc", "desc"])
 async def test_a_deleted_cursor_row_ends_a_sorted_read(
-    client: AsyncClient, named_dataset: Dataset
+    client: AsyncClient, named_dataset: Dataset, test_db_session, order: str
 ):
-    body = await _rows(client, named_dataset, sort="with space", limit=1, after=99)
+    # Without its row the cursor's value reads as NULL, which the empty row 4 ties with.
+    connection = await test_db_session.connection()
+    table = f"data.{named_dataset.table_name}"
+    await connection.exec_driver_sql(f"INSERT INTO {table} DEFAULT VALUES")
+    await connection.exec_driver_sql(f"DELETE FROM {table} WHERE gid = 2")
+    await test_db_session.commit()
+
+    everything = await _rows(client, named_dataset, sort="with space", order=order)
+    assert everything["rows"][-1]["gid"] == 4
+    body = await _rows(client, named_dataset, sort="with space", order=order, after=2)
     assert body["rows"] == []
 
 
