@@ -408,11 +408,16 @@ class TestLogoutWithEmbeddedCredentials:
 
 UNPARSEABLE_MESSAGE = "Instance URL must be a valid http or https URL."
 BAD_PORT_MESSAGE = "Instance URL port must be a number from 0 to 65535."
+NO_HOST_MESSAGE = "Instance URL must include a host name."
 INVALID_MESSAGES = {
     "https://[::1": UNPARSEABLE_MESSAGE,
     "https://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
     "HTTPS://[::1": UNPARSEABLE_MESSAGE,
     "HTTPS://geolens.example.org:notaport/api": BAD_PORT_MESSAGE,
+    "https:///probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
+    "https:///probeuser:probepass@geolens.example.org/api": NO_HOST_MESSAGE,
+    "HTTPS:///probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
+    "https:probeuser:probepass@geolens.example.org": NO_HOST_MESSAGE,
 }
 INVALID_URLS = list(INVALID_MESSAGES)
 

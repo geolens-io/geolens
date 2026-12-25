@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, Optional
-from urllib.parse import urlsplit
 
 import typer
 from keyring.errors import KeyringError
@@ -1190,12 +1189,6 @@ def login(
     if api_key is not None and not api_key.strip():
         state.output.error("--api-key must not be empty")
         raise typer.Exit(EXIT_USAGE)
-    if verify and (token or api_key):
-        if not urlsplit(instance).hostname:
-            # No URL in the message: its path or query can hold a credential.
-            state.output.error("Instance URL must include a host name")
-            raise typer.Exit(EXIT_USAGE)
-
     if token is not None:
         problem = _credential_format_problem(token)
         if problem is not None:

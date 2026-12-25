@@ -41,7 +41,7 @@ distribution with an unsupported type answers 422; and the settings 422 no
 longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
-the MCP server refuses the same URLs, both described below. The CLI's exit
+the MCP server refuses most of the same URLs, both described below. The CLI's exit
 codes also change when it can't read a server reply, so check scripts that
 retry on 4 or 5. `docker compose stop` lets the API and worker finish their
 work, though not on the stop that replaces the 1.37 containers.
@@ -187,8 +187,9 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
-- The CLI refuses an instance URL that contains a username or password, or
-  whose port isn't a number from 0 to 65535, from `geolens login`,
+- The CLI refuses an instance URL that contains a username or password, names
+  no host (as in `https:///geolens`), or whose port isn't a number from 0 to
+  65535, from `geolens login`,
   `--instance`, `GEOLENS_INSTANCE` and the saved login. It exits 2 in text and
   JSON modes without printing the URL. If your saved URL is one of these, run
   `geolens logout`, which removes it without sending the URL's credentials to

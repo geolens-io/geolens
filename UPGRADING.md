@@ -972,7 +972,8 @@ unusable port, and a token or API key with surrounding whitespace or non-ASCII
 characters. An empty `--token` or `--api-key` is refused too, where it used to
 prompt. A `config.toml` that isn't valid stops commands that need the saved
 instance, and `geolens login` no longer replaces it. The MCP server refuses the
-same addresses in `GEOLENS_INSTANCE`. Check scripts and saved logins.
+same addresses in `GEOLENS_INSTANCE`. The CLI also refuses a URL that names no
+host. Check scripts and saved logins.
 
 If you publish the same version 2 manifest on a schedule, the first run after
 the upgrade undoes sharing changes made in GeoLens on datasets whose entries

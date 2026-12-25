@@ -175,7 +175,7 @@ class InstanceUrlWithCredentials(ValueError):
 
 
 class InvalidInstanceUrl(ValueError):
-    """An instance URL cannot be parsed, or its port is not usable.
+    """An instance URL cannot be parsed, names no host, or has an unusable port.
 
     The message must not repeat the URL, which can hold a password.
     """
@@ -238,9 +238,12 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
       * reject a URL that cannot be parsed, or whose port is unusable;
       * reject embedded usernames or passwords unless ``allow_credentials``
         (only local logout needs that key to remove an affected profile).
-        This check runs before the scheme check because ``active_instance()``
-        passes a URL with an unsupported scheme through unchanged;
-      * reject non-http(s) schemes via ValueError;
+      * reject an http(s) URL with no host, as in
+        ``https:///user:password@host``, whose path can hold a password. This
+        check and the one above run before the scheme check because
+        ``active_instance()`` passes a URL that fails that one through
+        unchanged, and ``HTTPS://`` fails it;
+      * reject anything not starting ``http://`` or ``https://`` via ValueError;
       * strip trailing slashes;
       * auto-append the required ``/api`` path prefix when missing,
         idempotently — a URL that already ends in ``/api`` (or has ``/api/``
@@ -271,6 +274,8 @@ def normalize_instance_url(url: str, *, allow_credentials: bool = False) -> str:
         ) from None
     if not allow_credentials and instance_url_has_credentials(url):
         raise InstanceUrlWithCredentials()
+    if parts.scheme in ("http", "https") and not parts.hostname:
+        raise InvalidInstanceUrl("Instance URL must include a host name.")
     if not url.startswith(("http://", "https://")):
         raise ValueError("Instance URL must be a valid http or https URL.")
     url = url.rstrip("/")
