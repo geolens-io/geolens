@@ -71,6 +71,8 @@ export const FolderGroupRow = memo(function FolderGroupRow({
   const kebabMenu = useKebabContextMenu();
   const kebabRef = useRef<HTMLButtonElement>(null);
   const addLayerOnMenuCloseRef = useRef(false);
+  // Cleared on opening, because a menu reopened while it fades out never runs onCloseAutoFocus.
+  useEffect(() => { if (kebabMenu.open) addLayerOnMenuCloseRef.current = false; }, [kebabMenu.open]);
 
   // Shared inline-rename state machine, also used by StackRow (including the
   // focus-race gating). Empty input is a silent revert: onCommit ignores a null
@@ -300,7 +302,6 @@ export const FolderGroupRow = memo(function FolderGroupRow({
               onCloseAutoFocus={(e) => {
                 handleMenuCloseAutoFocus(e);
                 if (!addLayerOnMenuCloseRef.current) return;
-                addLayerOnMenuCloseRef.current = false;
                 e.preventDefault();
                 kebabRef.current?.focus();
                 onAddLayer(groupId);

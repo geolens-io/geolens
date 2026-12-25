@@ -924,17 +924,10 @@ export function useBuilderLayers(
                 ? { ...createdLayer, parent_group_id: parentGroupId }
                 : { ...createdLayer };
               setLocalLayers((prev) => {
-                const existingIdx = prev.findIndex((l) => l.id === createdLayer.id);
-                if (existingIdx >= 0) {
-                  // Already present (e.g. a refetch landed first): don't
-                  // duplicate. Only stamp group membership on a folder drop.
-                  if (!parentGroupId) return prev;
-                  const existing = prev[existingIdx] as GroupedLayer;
-                  if (existing.parent_group_id === parentGroupId) return prev;
-                  const next = [...prev];
-                  next[existingIdx] = { ...existing, parent_group_id: parentGroupId } as MapLayerResponse;
-                  return next;
-                }
+                // Already present (e.g. a refetch landed first): don't
+                // duplicate. Only a folder add still has to move the row.
+                const existing = prev.find((l) => l.id === createdLayer.id) as GroupedLayer | undefined;
+                if (existing && (!parentGroupId || existing.parent_group_id === parentGroupId)) return prev;
 
                 if (!parentGroupId) {
                   // Prepend at the top (sort_order 0) and renumber, matching the add request.
@@ -946,19 +939,19 @@ export function useBuilderLayers(
                 // child, so prepending would drag the group to the stack top after
                 // a save/reload. Insert after the group's last child (or the group
                 // row itself when empty) so the first child's position never moves.
-                const groupIdx = prev.findIndex((l) => l.id === parentGroupId);
+                const next = prev.filter((l) => l.id !== createdLayer.id);
+                const groupIdx = next.findIndex((l) => l.id === parentGroupId);
                 let lastChildIdx = -1;
-                for (let i = prev.length - 1; i >= 0; i--) {
-                  if ((prev[i] as GroupedLayer).parent_group_id === parentGroupId) {
+                for (let i = next.length - 1; i >= 0; i--) {
+                  if ((next[i] as GroupedLayer).parent_group_id === parentGroupId) {
                     lastChildIdx = i;
                     break;
                   }
                 }
                 const insertIdx = lastChildIdx >= 0
                   ? lastChildIdx + 1
-                  : (groupIdx >= 0 ? groupIdx + 1 : prev.length);
-                const next = [...prev];
-                next.splice(insertIdx, 0, insertedLayer as MapLayerResponse);
+                  : (groupIdx >= 0 ? groupIdx + 1 : next.length);
+                next.splice(insertIdx, 0, { ...insertedLayer, ...existing, parent_group_id: parentGroupId } as MapLayerResponse);
                 return next.map((l, i) => ({ ...l, sort_order: i }));
               });
               // Keep the saved baseline in sync (as handleDuplicateRendering

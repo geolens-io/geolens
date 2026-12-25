@@ -207,6 +207,26 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     expect(diff.order).toEqual(['created-1', 'existing-a', 'existing-b']);
   });
 
+  it('sends the order once when a layer added at the top is moved to the bottom before Save', async () => {
+    const { result, mutate } = renderCombined(makeBuilderMap([keep, doomed]));
+    act(() => { result.current.handleAddDataset('ds-new'); });
+    act(() => {
+      mutate.mock.calls[0][1].onSuccess(makeBuilderLayer({ id: 'created-1', dataset_id: 'ds-new', sort_order: 0 }));
+    });
+    const [created, ...rest] = result.current.localLayers;
+    act(() => { result.current.handleReorder([...rest, created]); });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep', 'doomed', 'created-1']);
+
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff)).toEqual([
+      { order: ['keep', 'doomed', 'created-1'] },
+    ]);
+
+    // The stored order now matches the list, so the next save leaves it out.
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
+  });
+
   it('grouped add-dataset: the created layer is not diff.added, but its folder-group membership still shows as an update diff (must not silently drop the PATCH)', async () => {
     const existingA = makeBuilderLayer({ id: 'existing-a', dataset_id: 'ds-existing-a', sort_order: 0 });
     const mapData = makeBuilderMap([existingA]);
