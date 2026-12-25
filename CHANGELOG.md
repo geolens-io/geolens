@@ -888,6 +888,8 @@ restart and what to do when an upgrade fails partway.
   as the shared map's legend does.
 - The legend of a layer colored by number has a **No value** entry for the
   features that have none, which the map draws in gray.
+- The **More actions** button for several selected layers is no longer cut off,
+  and opening it no longer pushes the layer panel sideways.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now
