@@ -464,8 +464,8 @@ def _stranded(layer: MapLayer) -> dict[str, Any]:
     return message(
         OTHER_REFUSAL,
         "error",
-        f"{layer_label(layer.manifest_key, layer.display_name)} can't move to the dataset "
-        "the manifest names: some who can read that dataset can't "
+        f"{layer_label(layer.manifest_key, layer.display_name)} can't move to its new "
+        "dataset: some who can read that dataset can't "
         "read the one it left, and this map's dashboard holds "
         "widgets this server can't read, saved by a newer GeoLens, "
         "so it can't remove the ones that may show the old "

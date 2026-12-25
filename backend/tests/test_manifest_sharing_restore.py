@@ -672,6 +672,28 @@ async def test_groups_within_a_wider_named_level_stay_on_changed_data(
     assert await _state(test_db_session, dataset_id) == before
 
 
+async def test_a_publish_key_isnt_told_that_changed_data_would_widen_the_sharing(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    user = await _admin(test_db_session)
+    entry = await _uploaded(
+        client, admin_auth_header, "restore-edited-key", visibility="internal"
+    )
+    dataset_id = await _published_v2(test_db_session, user, entry)
+    await _set_record(test_db_session, dataset_id, "private", "published")
+    await _bump_tile_cache_version(test_db_session, dataset_id)
+
+    signed_in, _task = await _queue_update(test_db_session, user, entry)
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+        by_key, _task = await _queue_update(test_db_session, user, entry)
+
+    in_geolens = "To share it with more people, change its sharing in GeoLens"
+    assert [(m.code, m.fix) for m in signed_in.messages] == [
+        ("A053", f"{in_geolens}, or publish changed data.")
+    ]
+    assert [(m.code, m.fix) for m in by_key.messages] == [("A053", f"{in_geolens}.")]
+
+
 async def test_only_a_group_that_can_be_shared_with_counts_as_kept_back(
     test_db_session, clean_tables
 ):

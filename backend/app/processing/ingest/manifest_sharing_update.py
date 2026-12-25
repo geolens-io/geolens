@@ -119,6 +119,17 @@ SHARING_NARROWED = (
 
 _MANIFEST_KEY = "manifest_key"
 
+# Named as the dataset's PATCH names them, which the history lists.
+_RECORDED_FIELDS = (
+    "title",
+    "summary",
+    "record_status",
+    "license",
+    "attribution",
+    "source_organization",
+    "visibility",
+)
+
 # All a repeated entry's job may carry. The rest of what an apply stores, such
 # as the title, status or attribute text, would be written over edits made in
 # GeoLens, so a field this list doesn't name is left alone.
@@ -151,7 +162,7 @@ class DataChangedDuringPublish(DatasetBusyError):
     def __init__(self) -> None:
         super().__init__(
             "The dataset's data changed while its sharing was being published. "
-            "Apply the manifest again."
+            "Publish again."
         )
 
 
@@ -371,11 +382,13 @@ def _names_more(
 
 
 def _narrower_kept_message(
-    dataset: ManifestDataset, changed: bool | None
+    dataset: ManifestDataset, changed: bool | None, *, by_publish_key: bool
 ) -> ManifestMessage:
     """Warning A053 for a repeated entry that names wider sharing than its
     dataset has, whose data ``changed`` in GeoLens, None when that can't be
     told: the audience it names was chosen for the data it published."""
+    # A publish key widens no sharing, whatever data it sends.
+    or_publish = "" if by_publish_key else ", or publish changed data"
     cause = (
         f"{dataset.title!r} was changed in GeoLens since the last publish, while "
         "your data is the same as then. Your data isn't sent again"
@@ -391,8 +404,7 @@ def _narrower_kept_message(
             "has in GeoLens was kept. This publish gives nobody new access to it."
         ),
         fix=(
-            "To share it with more people, change its sharing in GeoLens, or "
-            "publish changed data."
+            f"To share it with more people, change its sharing in GeoLens{or_publish}."
         ),
     )
 
@@ -523,7 +535,11 @@ async def restore_sharing(
         entry = _narrowed(dataset, visibility, granted)
         left_off = await note_groups_left_off(db, dataset, user, fields, existing)
         if _names_more(dataset, visibility, granted, left_off):
-            fields.messages.append(_narrower_kept_message(dataset, changed))
+            fields.messages.append(
+                _narrower_kept_message(
+                    dataset, changed, by_publish_key=is_publish_key(db)
+                )
+            )
         await note_data_not_sent(db, dataset, fields, completed_job, existing)
     # A level the dataset has already needs no permission to keep. The status
     # may have been changed in GeoLens too, and stays.
@@ -578,6 +594,16 @@ async def restore_sharing(
     )
 
 
+async def _described(db: AsyncSession, record: Any) -> dict[str, Any]:
+    """What a publish may write on ``record`` besides its groups, as the
+    dataset's history names it."""
+    await db.refresh(record, attribute_names=[*_RECORDED_FIELDS, "keywords"])
+    return {
+        **{name: getattr(record, name) for name in _RECORDED_FIELDS},
+        "keywords": sorted(row.keyword for row in record.keywords),
+    }
+
+
 async def _publish_sharing(
     db: AsyncSession,
     user: Identity,
@@ -594,7 +620,7 @@ async def _publish_sharing(
     rows, with the job that records it. ``repeats`` says the entry repeats
     its key's last publish. Commits."""
     record = existing.record
-    await db.refresh(record, attribute_names=["visibility", "record_status"])
+    described = await _described(db, record)
     before = (record.visibility, record.record_status)
     granted = await granted_now(db, existing.id)
     # For a changed entry this is the record of its publish, which the next
@@ -630,7 +656,11 @@ async def _publish_sharing(
         group_names=(fields.settled or fields).group_names,
         published=True,
     )
-    details: dict[str, object] = {"visibility": record.visibility}
+    details: dict[str, object] = {
+        name: value
+        for name, value in (await _described(db, record)).items()
+        if value != described[name]
+    }
     if fields.groups is not None:
         details["group_ids"] = sorted(map(str, left_with))
     await audit_emit(

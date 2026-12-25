@@ -259,11 +259,13 @@ def note_kept_order(
     entry: Any,
     layers: Sequence[Any],
     keys: Sequence[str | None],
+    stored_keys: Collection[str | None],
     messages: list[dict],
 ) -> None:
     """Add to the A070 in ``messages`` that a map keeping its styling also
     keeps its layers' order, when ``layers``, as the map will have them, stand
-    in another order than ``entry`` lists them."""
+    in another order than ``entry`` lists them. ``stored_keys`` are the keys
+    of the layers it had."""
     by_place = sorted(
         zip(layers, keys, strict=True), key=lambda placed: placed[0].sort_order
     )
@@ -271,12 +273,11 @@ def note_kept_order(
     planned_order = [key for _, key in by_place if key in listed_order]
     if planned_order == [key for key in listed_order if key in planned_order]:
         return
+    adds = any(key not in stored_keys for key in listed_order)
+    lower = ", so a new layer can be lower than you put it" if adds else ""
     for kept in messages:
         if kept["code"] == STYLING_KEPT:
-            kept["message"] += (
-                " The layers in the map also kept their places, so a new layer "
-                "can be lower than you put it."
-            )
+            kept["message"] += f" The layers in the map also kept their places{lower}."
 
 
 def part_kept_message(part: str, edit: StylingEdit | None) -> str:

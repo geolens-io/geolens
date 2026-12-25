@@ -3788,11 +3788,16 @@ async def test_a_kept_map_says_when_a_new_layer_lands_below_its_place(
     on_top = await _dry_run_then_apply(
         test_db_session, admin, _publish(dataset_id, layers=[ring, *layers])
     )
+    reordered = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, layers=[*layers[::-1], ring])
+    )
 
     assert [m.code for m in unchanged.messages] == ["A070"]
     assert moved not in unchanged.messages[0].message
     assert [m.code for m in on_top.messages] == ["A070"]
-    assert moved in on_top.messages[0].message
+    assert f"{moved}, so a new layer can be lower" in on_top.messages[0].message
+    assert [m.code for m in reordered.messages] == ["A070"]
+    assert reordered.messages[0].message.endswith(f"{moved}.")
 
 
 # ---------------------------------------------------------------------------

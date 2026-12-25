@@ -311,6 +311,9 @@ async def test_a_kept_level_doesnt_hide_that_the_publish_opens_a_draft(
     kept, opened = result.messages
     assert "can't share" in kept.message and "Nobody" not in kept.message
     assert "because this publish marks it published" in opened.message
+    assert await _audited(test_db_session, dataset_id) == [
+        (user.id, "metadata.edit", {"record_status": "published"})
+    ]
     assert await _record(test_db_session, dataset_id) == ("restricted", "published")
 
 
@@ -449,8 +452,24 @@ async def test_a_publish_key_updates_a_rasters_details_when_it_sends_the_same_fi
                     )
                 )
                 assert "survey" in set(tags)
+                # The visibility and status didn't move, so they aren't named.
+                assert await _audited(test_db_session, published.dataset_id) == [
+                    (
+                        user.id,
+                        "metadata.edit",
+                        {"title": "Renamed terrain", "keywords": ["survey"]},
+                    )
+                ]
                 again, _defer = await publish(second)
                 assert (again.action, again.job_id) == ("skip", result.job_id), again
+                await _bump_tile_cache_version(test_db_session, published.dataset_id)
+                edited, _defer = await publish(second)
+                [warning] = edited.messages
+                assert (edited.action, warning.code) == ("skip", "A053"), edited
+                assert warning.fix == (
+                    "To keep the version in GeoLens, do nothing. To use your data "
+                    "instead, publish it as new."
+                )
             elif case == "dry_run":
                 assert (result.action, result.message) == (
                     "update",
@@ -895,7 +914,7 @@ async def test_data_changed_while_a_sharing_change_waits_for_the_rows_refuses_it
     assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
     assert result.message == (
         "The dataset's data changed while its sharing was being published. "
-        "Apply the manifest again."
+        "Publish again."
     )
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == ("private", "published")
@@ -1511,7 +1530,7 @@ async def test_a_sharing_change_is_refused_as_busy_while_another_run_is_active(
         assert (result.action, result.errors) == ("error", ["dataset_busy"]), result
         assert result.message == (
             "A refresh, replacement or restore is running for this dataset. "
-            "Wait for it to finish, then apply the manifest again."
+            "Wait for it to finish, then publish again."
         )
         task.defer_async.assert_not_awaited()
         assert await _tile_version(test_db_session, dataset.id) == version

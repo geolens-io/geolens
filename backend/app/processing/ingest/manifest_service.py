@@ -1254,7 +1254,7 @@ def _dataset_busy_result(
         if isinstance(exc, DataChangedDuringPublish)
         else (
             "A refresh, replacement or restore is running for this dataset. "
-            "Wait for it to finish, then apply the manifest again."
+            "Wait for it to finish, then publish again."
         ),
         errors=["dataset_busy"],
     )

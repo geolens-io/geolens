@@ -1372,7 +1372,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1263,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1264,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
     "backend/app/processing/ingest/manifest_schemas.py": 1168,

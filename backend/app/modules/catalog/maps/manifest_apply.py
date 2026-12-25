@@ -863,7 +863,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 remove_missing=entry.styling != "keep",
                 moved=moves.layers,
             )
-            note_kept_order(entry, plan.layers, plan.layer_keys, messages)
+            stored_keys = {layer.manifest_key for layer, _ in stored}
+            note_kept_order(entry, plan.layers, plan.layer_keys, stored_keys, messages)
             plan.moves_dataset = _moves_a_dataset(stored, plan.layers)
         except ValidationError:
             messages.append(
