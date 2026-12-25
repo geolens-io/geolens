@@ -282,6 +282,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.lineage_summary} testId="editable-field-shell-lineage-summary">
                 <InlineEdit
                   value={draftValues.lineage_summary}
+                  initialEditing={expandedFields.has('lineage_summary')}
                   onSave={(val) => onDraftSave('lineage_summary', val)}
                   allowClear
                   as="p"
@@ -319,6 +320,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.source_url} testId="editable-field-shell-source-url">
                 <InlineEdit
                   value={draftValues.source_url}
+                  initialEditing={expandedFields.has('source_url')}
                   onSave={(val) => onDraftSave('source_url', val)}
                   allowClear
                   as="p"
@@ -339,6 +341,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.source_organization} testId="editable-field-shell-source-organization">
                 <InlineEdit
                   value={draftValues.source_organization}
+                  initialEditing={expandedFields.has('source_organization')}
                   onSave={(val) => onDraftSave('source_organization', val)}
                   allowClear
                   as="p"
@@ -414,6 +417,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.quality_statement} testId="editable-field-shell-quality-statement">
                 <InlineEdit
                   value={draftValues.quality_statement}
+                  initialEditing={expandedFields.has('quality_statement')}
                   onSave={(val) => onDraftSave('quality_statement', val)}
                   allowClear
                   as="p"
@@ -518,6 +522,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.license} testId="editable-field-shell-license">
                 <InlineEdit
                   value={draftValues.license}
+                  initialEditing={expandedFields.has('license')}
                   onSave={(val) => onDraftSave('license', val)}
                   allowClear
                   as="p"
@@ -541,6 +546,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.attribution} testId="editable-field-shell-attribution">
                 <InlineEdit
                   value={draftValues.attribution}
+                  initialEditing={expandedFields.has('attribution')}
                   onSave={(val) => onDraftSave('attribution', val)}
                   allowClear
                   as="p"
@@ -566,6 +572,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.usage_constraints} testId="editable-field-shell-usage-constraints">
                 <InlineEdit
                   value={draftValues.usage_constraints}
+                  initialEditing={expandedFields.has('usage_constraints')}
                   onSave={(val) => onDraftSave('usage_constraints', val)}
                   allowClear
                   as="p"
@@ -588,6 +595,7 @@ export function SourceQualityTab({
               <EditableFieldShell capability={capabilities.access_constraints} testId="editable-field-shell-access-constraints">
                 <InlineEdit
                   value={draftValues.access_constraints}
+                  initialEditing={expandedFields.has('access_constraints')}
                   onSave={(val) => onDraftSave('access_constraints', val)}
                   allowClear
                   as="p"

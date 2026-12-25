@@ -358,6 +358,8 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- "Click to add" on a dataset's Metadata tab opens the field for typing with one
+  click.
 - Pressing Enter in the catalog search no longer lets the suggestion list open over
   the results.
 - The "Dates covered by the data" filter in search now takes a From and To range

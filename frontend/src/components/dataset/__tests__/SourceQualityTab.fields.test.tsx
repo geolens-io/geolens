@@ -100,7 +100,7 @@ describe('SourceQualityTab license', () => {
     const field = container.querySelector<HTMLElement>('[data-field-anchor="license"]')!;
 
     await user.click(within(field).getByRole('button', { name: 'Click to add license' }));
-    await user.click(within(field).getByRole('button', { name: 'e.g. CC-BY-4.0' }));
+    expect(within(field).getByRole('textbox')).toHaveFocus();
     await user.keyboard('CC-BY-4.0{Enter}');
 
     expect(onDraftSave).toHaveBeenCalledWith('license', 'CC-BY-4.0');
