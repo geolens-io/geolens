@@ -136,6 +136,16 @@ describe('LegendClassesList', () => {
     ]);
   });
 
+  it('keeps a thick stroke from covering the class colour', () => {
+    const style = legendSwatch({ stroke: { color: '#111111', width: 6 } });
+    const zones = categories([{ value: 'a', color: '#ff5a5f' }]);
+    const sizes: LegendClasses = { mode: 'graduated', target: 'radius', title: 'Pop', items: [{ color: '#ff5a5f', size: 4 }], breaks: [] };
+    const box = render(<LegendClassesList geometryType="Polygon" classes={[zones]} style={style} />);
+    expect(box.container.querySelector<HTMLElement>('[style*="border-width"]')?.style.borderWidth).toBe('2px');
+    const dots = render(<LegendClassesList geometryType="Point" classes={[zones, sizes]} style={style} />);
+    expect(Array.from(dots.container.querySelectorAll('circle[stroke]'), (dot) => dot.getAttribute('stroke-width'))).toEqual(['2', '2']);
+  });
+
   it('draws no title for a lone colour classification', () => {
     render(<LegendClassesList geometryType="Polygon" classes={[categories([{ value: 'a', color: '#ff5a5f' }])]} />);
 
@@ -543,8 +553,9 @@ describe('legend swatches in forced colors', () => {
         />,
       );
       const halo = container.querySelector('li svg > circle.hidden') as SVGElement;
-      // The authored ring reaches fillR + width / 2, so the halo must sit beyond it.
-      expect(Number(halo.getAttribute('r'))).toBeGreaterThan(fillR + width / 2);
+      // The drawn ring reaches fillR plus half its width, so the halo must sit beyond it.
+      const drawnWidth = Number(container.querySelector('li svg > circle[stroke]')!.getAttribute('stroke-width'));
+      expect(Number(halo.getAttribute('r'))).toBeGreaterThan(fillR + drawnWidth / 2);
       expect(container.querySelector('li svg')).toHaveClass('forced-colors:overflow-visible');
       unmount();
     }
@@ -570,8 +581,8 @@ describe('legend swatches in forced colors', () => {
       />,
     );
     const svgs = Array.from(container.querySelectorAll('li svg')) as SVGElement[];
-    // The largest class's halo is 12 + 5 + 1 + 0.75 from the centre, unscaled.
-    const expectedFit = 12 / 18.75;
+    // The largest class's halo is 12 + 1 + 1 + 0.75 from the centre, unscaled, with the ring drawn 2 px wide.
+    const expectedFit = 12 / 14.75;
     const diameters = svgs.map((svg) => {
       const halo = svg.querySelector('circle.hidden') as SVGElement;
       const fit = Number(svg.style.getPropertyValue('--halo-fit'));

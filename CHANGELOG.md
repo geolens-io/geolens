@@ -883,6 +883,7 @@ restart and what to do when an upgrade fails partway.
   see-through 3D layers can look lighter than before. A **3D opacity** slider
   sets their own opacity, and the style editor says that Fill opacity applies
   only to the flat shape.
+- A thick outline no longer covers the class color in a legend swatch.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

@@ -123,8 +123,17 @@ interface GeometrySwatchProps {
   style?: LegendSwatch | null;
 }
 
-export function GeometrySwatch(props: GeometrySwatchProps) {
-  if (props.style?.icon) return <SpriteIcon icon={props.style.icon} opacity={props.style.opacity} />;
+const MAX_SWATCH_STROKE = 2;
+
+/** The swatch with its stroke thin enough to leave the fill colour, which tells classes apart, in view. */
+function capStroke(s?: LegendSwatch | null): LegendSwatch | null {
+  if (!s?.stroke || s.stroke.width <= MAX_SWATCH_STROKE) return s ?? null;
+  return { ...s, stroke: { ...s.stroke, width: MAX_SWATCH_STROKE } };
+}
+
+export function GeometrySwatch({ style, ...rest }: GeometrySwatchProps) {
+  if (style?.icon) return <SpriteIcon icon={style.icon} opacity={style.opacity} />;
+  const props = { ...rest, style: capStroke(style) };
   const geometry = (props.geometryType ?? '').toUpperCase();
   // Dots back themselves, and a line is thinner than its cell, so a backing
   // would read as a box of its own.
@@ -244,7 +253,8 @@ function sizeLabel(i: number, breaks: number[], stops?: number[]): string {
 }
 
 /** Radius classes as circles of each class's size. */
-function RadiusClassList({ items, breaks, stops, style: s }: ClassListProps) {
+function RadiusClassList({ items, breaks, stops, style }: ClassListProps) {
+  const s = capStroke(style);
   const opacityStyle = swatchOpacityStyle(s);
   const fit = haloFit(items, s);
   return (
