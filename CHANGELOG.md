@@ -772,6 +772,9 @@ restart and what to do when an upgrade fails partway.
   and failed at the first sign-in. Keys that already worked are unchanged.
 - Opening a search link applies its filters before the first request, so
   results from an earlier search no longer show first.
+- On tablets and phones, a new area picked in the filter sheet had no effect
+  while a drawn polygon was applied. It now replaces the polygon.
+  (thanks @Nitjsefnie, #4748)
 - Paging with the keyboard keeps focus when Previous or Next becomes disabled.
 - When part of a shared map or the map builder fails to download, the page
   offers a reload instead of staying incomplete.
