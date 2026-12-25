@@ -840,9 +840,9 @@ restart and what to do when an upgrade fails partway.
   opened audit log row has enough contrast.
 - The message shown when a session ends says that unsaved changes are lost. It
   used to say you could pick up where you left off.
-- A feature popup opens in the free part of the map. Near the top edge its title
-  and close button could be out of sight, and on a phone the map buttons could
-  cover the close button.
+- A feature popup stays inside the map and opens in front of the legend and the
+  map buttons. Near the top edge its title and close button could be out of
+  sight, and on a phone the map buttons could cover the close button.
 - A feature popup shows a video on another site as a link only. It used to add a
   player that the page policy kept empty.
 - Deleting the only map on the last page of the Maps list goes back a page. It

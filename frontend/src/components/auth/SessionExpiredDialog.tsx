@@ -49,8 +49,8 @@ export function SessionExpiredDialog() {
   // Whether "/" is anonymous-capable depends on the
   // landing-first flag — LandingFirstGuard bounces anonymous visitors without
   // the guest-browse marker to /login. Held in a ref because at event time
-  // the logout has already fired wireAuthCacheReset's queryClient.clear(),
-  // so the cache read would race the wipe; the ref keeps the last-known value.
+  // the logout has already fired wireAuthCacheReset, which empties
+  // the query cache; the ref keeps the last-known value.
   const { data: authConfig } = useQuery({
     queryKey: queryKeys.authConfig.config,
     queryFn: getAuthConfig,
