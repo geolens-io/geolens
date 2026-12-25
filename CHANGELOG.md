@@ -93,10 +93,10 @@ restart and what to do when an upgrade fails partway.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
-  column means: its `title`, `description`, `units` and `value_labels`, the
-  label for each stored code. Up to 32 KB of labels are listed per dataset; a
-  column whose labels don't fit gives its `value_label_count`, and
-  `/api/datasets/{id}/attributes/` still lists them all.
+  column means: its `semantic_role`, `title`, `description`, `units` and
+  `value_labels`, the label for each stored code. Up to 32 KB of labels are
+  listed per dataset; a column whose labels don't fit gives its
+  `value_label_count`, and `/api/datasets/{id}/attributes/` still lists them all.
 - The aggregate route's `stats` takes a date or timestamp column for `count`,
   `min` and `max`, so the first and last date no longer need SQL.
 - `GET /api/datasets/{id}` has `links` to the dataset's downloads, features,
