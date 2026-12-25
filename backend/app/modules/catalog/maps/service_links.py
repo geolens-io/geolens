@@ -10,7 +10,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import event, exists, or_, select
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -18,9 +18,7 @@ from app.modules.catalog.authorization import (
     ANONYMOUS_MAP_VISIBILITIES,
     RESTRICTED_MAP_VISIBILITY,
 )
-from app.modules.catalog.maps.models import MapShareToken
 from app.modules.catalog.maps.service_public import revoke_share_token_by_map
-from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.service import (
     revoke_embed_tokens_by_map,
     revoke_embed_tokens_for_dropped_datasets,
@@ -64,27 +62,32 @@ async def retire_dropped_embed_tokens(session: AsyncSession, map_id: uuid.UUID) 
 
 
 @asynccontextmanager
-async def links_retired_last(session: AsyncSession) -> AsyncIterator[None]:
+async def links_retired_last(session: AsyncSession) -> AsyncIterator[set[uuid.UUID]]:
     """Hold the link revocations asked for inside the block and make them,
     in the same transaction, when the block ends without raising.
 
     For a write that can still be refused after it narrows a map or drops a
     layer: run every refusing step inside the block, and commit after it. A
-    commit while a revocation is held raises ``RuntimeError``."""
+    commit while a revocation is held raises ``RuntimeError``.
+
+    The set it yields holds, after the outermost block, the maps that lost a
+    working share link or embed by becoming narrower."""
+    ended: set[uuid.UUID] = set()
     if _HELD_REVOCATIONS in session.info:
-        yield
+        yield ended
         return
     held: dict[uuid.UUID, bool] = {}
     session.info[_HELD_REVOCATIONS] = held
     event.listen(session.sync_session, "before_commit", _refuse_commit_while_held)
     try:
-        yield
+        yield ended
     finally:
         event.remove(session.sync_session, "before_commit", _refuse_commit_while_held)
         del session.info[_HELD_REVOCATIONS]
     for map_id in sorted(held):
         if held[map_id]:
-            await _revoke_links(session, map_id)
+            if await _revoke_links(session, map_id):
+                ended.add(map_id)
         else:
             await revoke_embed_tokens_for_dropped_datasets(session, map_id)
 
@@ -99,22 +102,7 @@ def _refuse_commit_while_held(session: Session) -> None:
         )
 
 
-async def has_live_links(session: AsyncSession, map_id: uuid.UUID) -> bool:
-    """Whether a share link or an embed of the map still works."""
-    return bool(
-        await session.scalar(
-            select(
-                or_(
-                    *(
-                        exists().where(token.map_id == map_id, token.is_active)
-                        for token in (MapShareToken, EmbedToken)
-                    )
-                )
-            )
-        )
-    )
-
-
-async def _revoke_links(session: AsyncSession, map_id: uuid.UUID) -> None:
-    await revoke_share_token_by_map(session, map_id)
-    await revoke_embed_tokens_by_map(session, map_id)
+async def _revoke_links(session: AsyncSession, map_id: uuid.UUID) -> bool:
+    shared = await revoke_share_token_by_map(session, map_id)
+    embedded = await revoke_embed_tokens_by_map(session, map_id)
+    return shared or embedded > 0

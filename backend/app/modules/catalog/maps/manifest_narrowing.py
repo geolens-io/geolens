@@ -69,7 +69,7 @@ from app.modules.catalog.maps.models import Map, MapLayer
 from app.modules.catalog.maps.planned_sharing import PlannedSharing, judging_maps_as
 from app.modules.catalog.maps.schemas import MapUpdate
 from app.modules.catalog.maps.service_history import record_map_history_event
-from app.modules.catalog.maps.service_links import has_live_links, links_retired_last
+from app.modules.catalog.maps.service_links import links_retired_last
 from app.modules.catalog.maps.service_update import apply_map_update
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.record_audience import (
@@ -302,11 +302,9 @@ async def _narrow_one(
             await lock_entry_groups(session, entry)
         plan = await _plan(session, entry, user, entries, lock=write)
         if plan is not None and write:
-            linked = await has_live_links(session, plan.map_id)
-            async with links_retired_last(session):
+            async with links_retired_last(session) as ended:
                 await _narrow(session, plan, user, ip_address)
-            ended = linked and not await has_live_links(session, plan.map_id)
-            plan = replace(plan, links_ended=ended)
+            plan = replace(plan, links_ended=plan.map_id in ended)
         await session.commit()
         return plan
     except (HTTPException, CatalogLockConflict) as exc:
