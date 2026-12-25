@@ -666,9 +666,9 @@ restart and what to do when an upgrade fails partway.
   choice. If the app itself cannot load, a retry button appears.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
-- French and Spanish counts of features and rows use their wording for a
-  million, such as "de lignes" and "de filas". So do counts of other things,
-  such as maps, layers and filters.
+- Most French and Spanish counts of features and rows use their wording for a
+  million, such as "de lignes" and "de filas". So do some counts of other
+  things, such as matching maps on the search page.
 - The admin user list now translates roles and unlimited storage. The German
   dataset menu includes “Mehr” in its accessible name, and the problem reporter
   announces the full error count even when the badge shows “9+”.
@@ -850,15 +850,16 @@ restart and what to do when an upgrade fails partway.
   of its own, for example one published through the API, shows them as custom
   colors with Reverse turned off. A heatmap made from a graduated layer and
   saved without picking a ramp draws the ramp the builder showed, not the
-  graduated layer's ramp.
+  graduated layer's ramp. The builder's ramp also wins over a top-level `ramp`
+  that an API client wrote.
 - Switching a heatmap back to Point after reloading the map restores the
   layer's circle style instead of the default circles.
 - A name typed for a layer in the legend survives a reload on heatmaps and on
   layers with no other styling.
 - The elevation tint in an exported `style.json` draws the same colors as the
-  map builder for every ramp the picker offers. Fourteen ramps used to export as Yellow-Orange-Red
-  and five others with different stops, and the export now leaves masked pixels
-  transparent.
+  map builder for every ramp the picker offers. Fourteen ramps used to export
+  as Yellow-Orange-Red and five others with different stops, and the export now
+  leaves masked pixels transparent.
 - On a touch screen, the dataset map's buttons no longer cover the compass.
 - On a phone, story titles wrap instead of being cut to a few letters, and
   French and German buttons no longer push pages wider than the screen.
