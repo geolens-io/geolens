@@ -1035,7 +1035,8 @@
       "title": "{{name}} löschen?",
       "description_one": "Diese Gruppe hat {{count}} Mitglied. Es verliert sofort den Zugriff auf die für die Gruppe freigegebenen Datensätze, Karten und Stories. Das lässt sich nicht rückgängig machen.",
       "description_other": "Diese Gruppe hat {{count}} Mitglieder. Sie verlieren sofort den Zugriff auf die für die Gruppe freigegebenen Datensätze, Karten und Stories. Das lässt sich nicht rückgängig machen.",
-      "deleting": "Wird gelöscht..."
+      "deleting": "Wird gelöscht...",
+      "description_zero": "Diese Gruppe hat keine Mitglieder. Das kann nicht rückgängig gemacht werden."
     },
     "members": {
       "title": "Mitglieder von {{name}}",

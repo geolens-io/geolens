@@ -17,11 +17,11 @@ vi.mock('@/hooks/use-admin', () => ({
   useDeactivateUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
 }));
 
-const settings = vi.hoisted(() => ({ tabs: {} as Record<string, { key: string; value: unknown }[]> }));
-vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }));
+const settings = vi.hoisted(() => ({ admin: true, tabs: {} as Record<string, { key: string; value: unknown }[]> }));
+vi.mock('@/hooks/use-settings-admin', () => ({ useSettingsAdmin: () => settings.admin }));
 vi.mock('@/hooks/use-settings', async (original) => ({
   ...(await original<typeof import('@/hooks/use-settings')>()),
-  useAllSettings: () => ({ data: settings }),
+  useAllSettings: ({ enabled }: { enabled: boolean }) => ({ data: enabled ? settings : undefined }),
 }));
 
 vi.mock('../UserCreateDialog', () => ({ UserCreateDialog: () => null }));
@@ -64,9 +64,10 @@ describe('UserList approve dialog', () => {
 
   it.each([
     ['the role set for new sign-ups', { auth: [{ key: 'registration_default_role', value: 'editor' }] }, /editor/i],
-    ['Viewer when the settings are not readable', {}, /viewer/i],
+    ['Viewer when the settings are not readable', null, /viewer/i],
   ])('preselects %s', async (_name, tabs, role) => {
-    settings.tabs = tabs as typeof settings.tabs;
+    settings.admin = tabs !== null;
+    settings.tabs = tabs ?? { auth: [{ key: 'registration_default_role', value: 'editor' }] };
     const user = userEvent.setup();
     render(<UserList />);
 

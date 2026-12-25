@@ -799,7 +799,7 @@
     "success": "Datensatz erfolgreich veröffentlicht.",
     "unpublished": "Datensatz in Entwurf verschoben.",
     "failed": "Veröffentlichungsstatus konnte nicht aktualisiert werden.",
-    "validationBlocker": "Veröffentlichung nicht möglich — beheben Sie zuerst diese Probleme:",
+    "validationBlocker": "Veröffentlichen ist noch nicht möglich. Der Tab „Metadaten“ zeigt, was fehlt.",
     "unpublishTitle": "Datensatz depublizieren?"
   },
   "iso": {

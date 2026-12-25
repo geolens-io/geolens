@@ -13,6 +13,7 @@ import { SettingsAITab } from '../SettingsAITab';
 
 const hoisted = vi.hoisted(() => ({
   mutate: vi.fn(),
+  embeddingKey: true,
 }));
 
 vi.mock('sonner', () => ({
@@ -64,7 +65,7 @@ vi.mock('@/hooks/use-admin', async (importOriginal) => {
 
 vi.mock('@/hooks/use-settings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/use-settings')>();
-  return { ...actual, useApiKeyStatus: () => ({ data: { configured: true } }) };
+  return { ...actual, useApiKeyStatus: () => ({ data: { openai_configured: hoisted.embeddingKey } }) };
 });
 
 function renderTab(settings: SettingItem[] = []) {
@@ -79,8 +80,19 @@ function renderTab(settings: SettingItem[] = []) {
   );
 }
 
-describe('SettingsAITab — queued backfill (#1542)', () => {
-  beforeEach(() => vi.clearAllMocks());
+describe('SettingsAITab queued backfill', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hoisted.embeddingKey = true;
+  });
+
+  it('offers no run while the key embeddings need is missing', () => {
+    hoisted.embeddingKey = false;
+    renderTab();
+
+    expect(screen.getByRole('button', { name: /Generate Missing/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Regenerate All/ })).toBeDisabled();
+  });
 
   it('acknowledges the queued run rather than reporting counts it does not have', async () => {
     const user = userEvent.setup();

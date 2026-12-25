@@ -1035,7 +1035,8 @@
       "title": "Delete {{name}}?",
       "description_one": "This group has {{count}} member. They lose access to datasets, maps and stories shared with the group right away. This can't be undone.",
       "description_other": "This group has {{count}} members. They lose access to datasets, maps and stories shared with the group right away. This can't be undone.",
-      "deleting": "Deleting..."
+      "deleting": "Deleting...",
+      "description_zero": "This group has no members. This can't be undone."
     },
     "members": {
       "title": "Members of {{name}}",

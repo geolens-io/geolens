@@ -1035,7 +1035,8 @@
       "title": "¿Eliminar {{name}}?",
       "description_one": "Este grupo tiene {{count}} miembro. Pierde de inmediato el acceso a los conjuntos de datos, mapas e historias compartidos con el grupo. Esta acción no se puede deshacer.",
       "description_other": "Este grupo tiene {{count}} miembros. Pierden de inmediato el acceso a los conjuntos de datos, mapas e historias compartidos con el grupo. Esta acción no se puede deshacer.",
-      "deleting": "Eliminando..."
+      "deleting": "Eliminando...",
+      "description_zero": "Este grupo no tiene miembros. Esta acción no se puede deshacer."
     },
     "members": {
       "title": "Miembros de {{name}}",

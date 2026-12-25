@@ -623,7 +623,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
                     size="sm"
                     className="flex-1"
                     onClick={() => handleBackfill(false)}
-                    disabled={backfill.isPending || backfillRunning}
+                    disabled={backfill.isPending || backfillRunning || openaiKeyMissing}
                   >
                     {backfill.isPending && backfill.variables?.force === false ? (
                       <>
@@ -644,7 +644,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
                     size="sm"
                     className="flex-1"
                     onClick={() => setConfirmRegenerateAll(true)}
-                    disabled={backfill.isPending || backfillRunning}
+                    disabled={backfill.isPending || backfillRunning || openaiKeyMissing}
                   >
                     {backfill.isPending && backfill.variables?.force === true ? (
                       <>

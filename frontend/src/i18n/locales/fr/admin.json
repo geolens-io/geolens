@@ -1035,7 +1035,8 @@
       "title": "Supprimer {{name}} ?",
       "description_one": "Ce groupe compte {{count}} membre. Il perd aussitôt l’accès aux jeux de données, aux cartes et aux récits partagés avec le groupe. Cette action est irréversible.",
       "description_other": "Ce groupe compte {{count}} membres. Ils perdent aussitôt l’accès aux jeux de données, aux cartes et aux récits partagés avec le groupe. Cette action est irréversible.",
-      "deleting": "Suppression..."
+      "deleting": "Suppression...",
+      "description_zero": "Ce groupe n'a aucun membre. Cette action est irréversible."
     },
     "members": {
       "title": "Membres de {{name}}",

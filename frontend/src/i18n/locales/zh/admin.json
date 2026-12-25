@@ -1035,7 +1035,8 @@
       "title": "删除 {{name}}？",
       "description_one": "该用户组有 {{count}} 位成员。他们将立即失去对共享给该组的数据集、地图和故事的访问权限。此操作无法撤销。",
       "description_other": "该用户组有 {{count}} 位成员。他们将立即失去对共享给该组的数据集、地图和故事的访问权限。此操作无法撤销。",
-      "deleting": "正在删除..."
+      "deleting": "正在删除...",
+      "description_zero": "该组没有成员。此操作无法撤消。"
     },
     "members": {
       "title": "{{name}} 的成员",
