@@ -1,10 +1,12 @@
 import { render, screen } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@/api/client';
+import { translateApiErrorDetail } from '@/lib/error-map';
 import { CreateDatasetDialog } from '../CreateDatasetDialog';
 
-const mutation = vi.hoisted(() => ({ isPending: false }));
+const mutation = vi.hoisted(() => ({ isPending: false, mutate: vi.fn() }));
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
-  useCreateDataset: () => ({ mutate: vi.fn(), isPending: mutation.isPending }),
+  useCreateDataset: () => ({ mutate: mutation.mutate, isPending: mutation.isPending }),
 }));
 
 afterEach(() => {
@@ -105,3 +107,30 @@ it.each(['{ArrowDown}', '{ArrowUp}', '{Enter}', ' '])(
     expect(screen.getAllByRole('option').some((o) => o === document.activeElement)).toBe(true);
   },
 );
+
+it('shows why a column name was refused at that column until it is edited', async () => {
+  const detail = "Invalid column name: 'Asset Name'. Must start with a letter or underscore and contain only alphanumeric characters and underscores.";
+  mutation.mutate.mockImplementationOnce((_data, { onError }) => {
+    onError(new ApiError(translateApiErrorDetail(detail, 400), 400, detail));
+  });
+  const { user } = setup();
+  await user.type(screen.getByLabelText('Dataset Title'), 'Trees');
+  await user.type(screen.getByPlaceholderText('Column Name'), 'height');
+  await user.click(screen.getByRole('button', { name: 'Add Column' }));
+  const [height, asset] = screen.getAllByPlaceholderText('Column Name');
+  await user.type(asset, 'Asset Name');
+  await user.click(screen.getByRole('button', { name: 'Create Dataset' }));
+
+  expect(asset).toHaveFocus();
+  expect(asset).toBeInvalid();
+  expect(asset).toHaveAccessibleDescription(/"Asset Name" can't be a column name.*letters A to Z, digits and underscores/);
+  expect(height).toBeValid();
+
+  await user.type(height, '_m');
+  expect(asset).toBeInvalid();
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+
+  await user.type(asset, 's');
+  expect(asset).toBeValid();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});

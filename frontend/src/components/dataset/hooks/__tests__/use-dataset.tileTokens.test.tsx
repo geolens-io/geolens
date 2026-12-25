@@ -39,14 +39,14 @@ describe('tile tokens follow publication and visibility changes', () => {
 
   it('refetches the tile token after a visibility change', async () => {
     const { wrapper, stale } = setup();
-    const { result } = renderHook(() => useUpdateDataset(), { wrapper });
+    const { result } = renderHook(() => useUpdateDataset('ds-1'), { wrapper });
     await act(() => result.current.mutateAsync({ datasetId: 'ds-1', data: { visibility: 'private' } }));
     expect(stale()).toEqual([true, true]);
   });
 
   it('keeps the tile token for a metadata-only edit', async () => {
     const { wrapper, stale } = setup();
-    const { result } = renderHook(() => useUpdateDataset(), { wrapper });
+    const { result } = renderHook(() => useUpdateDataset('ds-1'), { wrapper });
     await act(() => result.current.mutateAsync({ datasetId: 'ds-1', data: { title: 'New' } }));
     expect(stale()).toEqual([false, false]);
   });

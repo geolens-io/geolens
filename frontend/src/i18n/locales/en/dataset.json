@@ -47,6 +47,8 @@
     "pending": {
       "saved": "All pending edits saved.",
       "saveFailed": "Failed to save pending edits.",
+      "sourceUrlCredential": "Source URL contains a password or token. Remove it, because everyone who can see this dataset would see it.",
+      "attributionMarkup": "Attribution can't contain < or >.",
       "canceled": "Pending edits discarded.",
       "fieldStaged": "Change added to pending edits.",
       "summaryStaged": "Summary added to pending edits.",
@@ -464,8 +466,21 @@
     "jobFailed": "Re-upload job failed.",
     "jobCancelled": "Re-upload was cancelled."
   },
+  "editConflict": {
+    "changed": "Someone else changed this while you were editing. It now says:",
+    "changedField": "Someone else changed \"{{field}}\" while you were editing. It now says:",
+    "empty": "(empty)",
+    "keepMine": "Keep mine",
+    "takeTheirs": "Use theirs",
+    "refused": "Someone else changed this in the meantime, so your change wasn't saved. The page now shows their value.",
+    "keptChanging": "The dataset changed again while it was being saved, so nothing was saved. Try again."
+  },
   "quality": {
     "title": "Quality Score",
+    "recompute": "Recompute",
+    "recomputing": "Recomputing…",
+    "recomputed": "Quality score recomputed",
+    "recomputeFailed": "Couldn't recompute the quality score",
     "assessedAt": "Quality assessed {{date}} ({{age}})",
     "assessmentVsSource": "This date is for the quality assessment. See Source for when the dataset was updated and its source freshness.",
     "scoreExplanation": "The overall score combines available quality dimensions. Percentages show each dimension’s share.",
@@ -853,7 +868,9 @@
     "unknown": "Unknown",
     "provenanceTitle": "Provenance",
     "provenanceUpload": "Data upload",
-    "provenanceFeatures": "features",
+    "provenanceFeatures_one": "{{count, number}} feature",
+    "provenanceFeatures_other": "{{count, number}} features",
+    "provenanceFeatures_many": "{{count, number}} features",
     "aboutTitle": "About this dataset",
     "appearsIn": "Appears in",
     "bandColor": "Color",

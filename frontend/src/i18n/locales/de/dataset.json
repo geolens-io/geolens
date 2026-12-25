@@ -47,6 +47,8 @@
     "pending": {
       "saved": "Alle ausstehenden Änderungen wurden gespeichert.",
       "saveFailed": "Ausstehende Änderungen konnten nicht gespeichert werden.",
+      "sourceUrlCredential": "Die Quell-URL enthält ein Passwort oder Token. Entfernen Sie es, denn alle, die diesen Datensatz sehen können, würden es sehen.",
+      "attributionMarkup": "Die Namensnennung darf weder < noch > enthalten.",
       "canceled": "Ausstehende Änderungen wurden verworfen.",
       "fieldStaged": "Änderung zu den ausstehenden Änderungen hinzugefügt.",
       "summaryStaged": "Zusammenfassung zu den ausstehenden Änderungen hinzugefügt.",
@@ -502,8 +504,21 @@
     "jobFailed": "Auftrag zum erneuten Hochladen fehlgeschlagen.",
     "jobCancelled": "Der erneute Upload wurde abgebrochen."
   },
+  "editConflict": {
+    "changed": "Jemand anderes hat dies während Ihrer Bearbeitung geändert. Neuer Wert:",
+    "changedField": "Jemand anderes hat „{{field}}“ während Ihrer Bearbeitung geändert. Neuer Wert:",
+    "empty": "(leer)",
+    "keepMine": "Meine Version behalten",
+    "takeTheirs": "Andere Version übernehmen",
+    "refused": "Jemand anderes hat dies inzwischen geändert, daher wurde Ihre Änderung nicht gespeichert. Die Seite zeigt jetzt den anderen Wert.",
+    "keptChanging": "Der Datensatz hat sich während des Speicherns erneut geändert, daher wurde nichts gespeichert. Versuchen Sie es erneut."
+  },
   "quality": {
     "title": "Qualitätsbewertung",
+    "recompute": "Neu berechnen",
+    "recomputing": "Wird neu berechnet…",
+    "recomputed": "Qualitätsbewertung neu berechnet",
+    "recomputeFailed": "Die Qualitätsbewertung konnte nicht neu berechnet werden",
     "assessedAt": "Qualität bewertet am {{date}} ({{age}})",
     "assessmentVsSource": "Dieses Datum bezieht sich auf die Qualitätsbewertung. Unter Quelle sehen Sie, wann die Daten aktualisiert wurden und wie aktuell die Quelle ist.",
     "scoreExplanation": "Die Gesamtpunktzahl kombiniert die verfügbaren Qualitätsdimensionen. Die Prozentwerte zeigen den Anteil jeder Dimension.",
@@ -891,7 +906,9 @@
     "unknown": "Unbekannt",
     "provenanceTitle": "Herkunft",
     "provenanceUpload": "Datei-Upload",
-    "provenanceFeatures": "Features",
+    "provenanceFeatures_one": "{{count, number}} Feature",
+    "provenanceFeatures_other": "{{count, number}} Features",
+    "provenanceFeatures_many": "{{count, number}} Features",
     "aboutTitle": "Über diesen Datensatz",
     "appearsIn": "Erscheint in",
     "bandColor": "Farbe",

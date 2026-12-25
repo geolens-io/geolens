@@ -82,6 +82,22 @@ it('clears stale options while debouncing and announces empty and failed searche
   expect(screen.queryByText('Failed to load results')).toBeNull();
 });
 
+it('keeps the suggestions closed after Enter until the text changes', async () => {
+  const user = userEvent.setup();
+  render(<SearchBar />);
+  const input = screen.getByRole('combobox');
+  search.mockClear();
+  await user.type(input, 'park{Enter}');
+  await waitFor(() => expect(useSearchStore.getState().q).toBe('park'));
+  expectClosed(input);
+  expect(search).not.toHaveBeenCalled();
+
+  await user.type(input, 's');
+  await screen.findByRole('listbox');
+  await user.keyboard('{Enter}');
+  expectClosed(input);
+});
+
 it('accepts click activation without requiring a pointer press', async () => {
   const user = userEvent.setup();
   render(<><SearchBar /><Path /></>);

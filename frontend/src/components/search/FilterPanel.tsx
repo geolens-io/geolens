@@ -15,7 +15,7 @@ import {
 import { FilterChip } from './FilterChip';
 import { FilterSheet } from './FilterSheet';
 import { getRecordTypeFilterLabel } from './filter-options';
-import { DataCoverageFields, DateAddedFields } from './FilterDateFields';
+import { DateRangeFields } from './FilterDateFields';
 import {
   CollectionSelect,
   CrsSelect,
@@ -115,8 +115,11 @@ export function FilterPanel({
 
   const [dateOpen, setDateOpen] = useState(false);
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
-  const dateDraft = useDateRangeDraft();
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const dateDraft = useDateRangeDraft('added');
   const { sync: syncDateDraft } = dateDraft;
+  const coverageDraft = useDateRangeDraft('covered');
+  const { sync: syncCoverageDraft } = coverageDraft;
   const setSpatialPanelOpen = useSearchStore((s) => s.setSpatialPanelOpen);
 
   // An identity change bumps resetEpoch (see search-store.ts) whether or not
@@ -126,7 +129,9 @@ export function FilterPanel({
   const resetDateDraft = useCallback(() => {
     syncDateDraft();
     setDateOpen(false);
-  }, [syncDateDraft]);
+    syncCoverageDraft();
+    setCoverageOpen(false);
+  }, [syncDateDraft, syncCoverageDraft]);
   useResetOnEpoch(resetEpoch, resetDateDraft);
 
   const clearFilters = () => {
@@ -159,7 +164,7 @@ export function FilterPanel({
           </Button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64" aria-label={t('filters.dateRange')}>
-          <DateAddedFields
+          <DateRangeFields
             idPrefix="filter"
             compact
             draft={dateDraft}
@@ -188,7 +193,13 @@ export function FilterPanel({
     if (datetime) return <DataCoverageChip />;
 
     return (
-      <Popover>
+      <Popover
+        open={coverageOpen}
+        onOpenChange={(open) => {
+          if (open) syncCoverageDraft();
+          setCoverageOpen(open);
+        }}
+      >
         <PopoverTrigger asChild>
           <Button variant="outline" size="sm" className={cn(fullWidth && 'w-full justify-start')}>
             <Calendar className="me-1 size-3.5" />
@@ -200,7 +211,15 @@ export function FilterPanel({
           className="w-64"
           aria-label={t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
         >
-          <DataCoverageFields idPrefix="filter" compact />
+          <DateRangeFields
+            idPrefix="filter"
+            compact
+            draft={coverageDraft}
+            onApply={() => {
+              coverageDraft.apply();
+              setCoverageOpen(false);
+            }}
+          />
         </PopoverContent>
       </Popover>
     );

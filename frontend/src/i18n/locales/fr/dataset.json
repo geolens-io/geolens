@@ -47,6 +47,8 @@
     "pending": {
       "saved": "Toutes les modifications en attente ont été enregistrées.",
       "saveFailed": "Impossible d'enregistrer les modifications en attente.",
+      "sourceUrlCredential": "L'URL source contient un mot de passe ou un jeton. Retirez-le, car toute personne pouvant voir ce jeu de données le verrait.",
+      "attributionMarkup": "L'attribution ne peut pas contenir < ni >.",
       "canceled": "Les modifications en attente ont été annulées.",
       "fieldStaged": "La modification a été ajoutée aux changements en attente.",
       "summaryStaged": "Le résumé a été ajouté aux changements en attente.",
@@ -502,8 +504,21 @@
     "jobFailed": "La tâche de réimportation a échoué.",
     "jobCancelled": "La réimportation a été annulée."
   },
+  "editConflict": {
+    "changed": "Quelqu'un d'autre a modifié ceci pendant votre saisie. Nouvelle valeur :",
+    "changedField": "Quelqu'un d'autre a modifié « {{field}} » pendant votre saisie. Nouvelle valeur :",
+    "empty": "(vide)",
+    "keepMine": "Garder ma version",
+    "takeTheirs": "Utiliser la sienne",
+    "refused": "Quelqu'un d'autre a modifié ceci entre-temps, votre modification n'a donc pas été enregistrée. La page affiche maintenant sa valeur.",
+    "keptChanging": "Le jeu de données a encore changé pendant l'enregistrement, rien n'a donc été enregistré. Réessayez."
+  },
   "quality": {
     "title": "Score de qualité",
+    "recompute": "Recalculer",
+    "recomputing": "Recalcul en cours…",
+    "recomputed": "Score de qualité recalculé",
+    "recomputeFailed": "Impossible de recalculer le score de qualité",
     "assessedAt": "Qualité évaluée le {{date}} ({{age}})",
     "assessmentVsSource": "Cette date concerne l’évaluation qualité. Consultez Source pour connaître la dernière mise à jour des données et leur fraîcheur.",
     "scoreExplanation": "Le score global combine les dimensions de qualité disponibles. Les pourcentages indiquent la part de chaque dimension.",
@@ -891,7 +906,9 @@
     "unknown": "Inconnu",
     "provenanceTitle": "Provenance",
     "provenanceUpload": "Téléversement de données",
-    "provenanceFeatures": "entités",
+    "provenanceFeatures_one": "{{count, number}} entité",
+    "provenanceFeatures_other": "{{count, number}} entités",
+    "provenanceFeatures_many": "{{count, number}} d'entités",
     "aboutTitle": "À propos de ce jeu de données",
     "appearsIn": "Apparaît dans",
     "bandColor": "Couleur",

@@ -129,17 +129,58 @@ function buildCurlUrl(ogcFeaturesUrl: string): string {
   }
 }
 
+/**
+ * Follows the `next` links, since one request answers one page. GDAL's own
+ * OGC API reader would do that too, but it sets column types from the first 20
+ * features and truncates the decimals that come later.
+ */
+function buildPythonSnippet(ogcFeaturesUrl: string, needsKey: boolean): string {
+  return `import json
+from urllib.request import Request, urlopen
+
+import geopandas as gpd
+
+# Loads every feature, 5,000 at a time
+url = "${ogcFeaturesUrl}?limit=5000"
+headers = {${needsKey ? '"X-Api-Key": "YOUR_API_KEY"' : ''}}
+features = []
+while url:
+    page = json.load(urlopen(Request(url, headers=headers)))
+    features += page["features"]
+    url = next((link["href"] for link in page["links"] if link["rel"] == "next"), None)
+
+gdf = (
+    gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    if features
+    else gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+)
+gdf.head()`;
+}
+
+const PYTHON_TOKENS = /(#.*|"[^"\n]*"|\b(?:import|from|as|while|for|in|if|else|None)\b)/;
+
+function highlightPython(code: string): React.ReactNode {
+  // A split on one capture group puts the matches at the odd positions.
+  return code.split(PYTHON_TOKENS).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const kind = part.startsWith('#') ? SYN.com : part.startsWith('"') ? SYN.str : SYN.kw;
+    return <span key={i} className={kind}>{part}</span>;
+  });
+}
+
 /** API access code snippet with copy button */
 function ApiSnippet({
   apiBaseUrl,
   collectionId,
   ogcFeaturesUrl,
   srid,
+  needsKey,
 }: {
   apiBaseUrl: string;
   collectionId: string;
   ogcFeaturesUrl: string;
   srid: number;
+  needsKey: boolean;
 }) {
   const { t } = useTranslation('dataset');
   const [activeTab, setActiveTab] = useState<SnippetTab>('curl');
@@ -149,10 +190,11 @@ function ApiSnippet({
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const curlUrl = buildCurlUrl(ogcFeaturesUrl);
+  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, needsKey);
 
   const plainText: Record<SnippetTab, string> = {
     curl: `# Fetch the first 10 features as GeoJSON\ncurl "${curlUrl}"`,
-    python: `import geopandas as gpd\n\ngdf = gpd.read_file(\n    "${ogcFeaturesUrl}"\n)\ngdf.head()`,
+    python: pythonSnippet,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
 
@@ -163,15 +205,7 @@ function ApiSnippet({
         curl <span className={SYN.str}>{`"${curlUrl}"`}</span>
       </>
     ),
-    python: (
-      <>
-        <span className={SYN.kw}>import</span> geopandas <span className={SYN.kw}>as</span> gpd{'\n\n'}
-        gdf = gpd.<span className={SYN.fn}>read_file</span>({'\n'}
-        {'    '}<span className={SYN.str}>{`"${ogcFeaturesUrl}"`}</span>{'\n'}
-        ){'\n'}
-        gdf.<span className={SYN.fn}>head</span>()
-      </>
-    ),
+    python: highlightPython(pythonSnippet),
     qgis: (
       <>
         <span className={SYN.com}>{'# In QGIS: Browser panel → WFS / OGC API → New Connection'}</span>{'\n\n'}
@@ -245,7 +279,9 @@ function ApiSnippet({
 export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }: AccessTabProps) {
   const { t } = useTranslation('dataset');
   const { endpoints, publicApiBaseUrl } = useDatasetAccessEndpoints(dataset);
-  const updateDataset = useUpdateDataset();
+  const updateDataset = useUpdateDataset(dataset.id);
+  // The dataset as the visibility was picked; the confirmations below take time.
+  const visibilityStart = useRef(dataset);
   // The restrict_public_visibility instance setting caps non-admins at
   // non-public; the server enforces it with a 403, this only disables the
   // affordance.
@@ -273,7 +309,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
 
   function applyVisibility(visibility: DatasetVisibility) {
     updateDataset.mutate(
-      { datasetId: dataset.id, data: { visibility } },
+      { datasetId: dataset.id, data: { visibility }, starts: { visibility: visibilityStart.current } },
       {
         onSuccess: (result) => {
           toast.success(t('metadataEdit.visibilityUpdated'));
@@ -296,6 +332,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
 
   function handleVisibilityChange(value: string) {
     if (value === dataset.visibility) return;
+    visibilityStart.current = dataset;
     if (value === 'public') {
       // Discards any earlier selection's probe still in flight.
       probeSeq.current++;
@@ -485,6 +522,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
           collectionId={dataset.id}
           ogcFeaturesUrl={endpoints.ogcFeaturesUrl}
           srid={dataset.srid ?? 4326}
+          needsKey={needsApiKey(dataset.visibility, dataset.record_status)}
         />
       )}
 

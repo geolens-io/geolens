@@ -695,12 +695,12 @@ describe('DatasetPage editable affordance integration', () => {
 
     await user.click(screen.getByTestId('pending-edits-save'));
 
-    expect(mutateAsync).toHaveBeenCalledWith({
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'dataset-1',
       data: {
         summary: 'Updated summary pending save',
       },
-    });
+    }));
 
     await waitFor(() => {
       expect(screen.queryByTestId('pending-edits-bar')).not.toBeInTheDocument();
@@ -943,7 +943,7 @@ describe('DatasetPage editable affordance integration', () => {
       expect(screen.queryByDisplayValue('Typed for dataset one')).toBeNull();
       await user.keyboard('{Enter}');
       await act(async () => finishSave());
-      expect(mutateAsync.mock.calls).toEqual([[{ datasetId: 'dataset-1', data: { title: 'Typed for dataset one' } }]]);
+      expect(mutateAsync.mock.calls).toMatchObject([[{ datasetId: 'dataset-1', data: { title: 'Typed for dataset one' } }]]);
     });
 
     it('removes a confirmation opened for the first dataset without an exit animation', async () => {

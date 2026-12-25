@@ -379,6 +379,27 @@ describe('API error localization boundary', () => {
     ).toEqual({ key: 'errors.unknownSridOverride', values: { srid: '99999' } });
   });
 
+  it.each([
+    [
+      "Invalid column name: 'Asset Name'. Must start with a letter or underscore and contain only alphanumeric characters and underscores.",
+      { key: 'errors.columnNameInvalid', values: { name: 'Asset Name' } },
+    ],
+    [
+      'Invalid column name: "owner\'s". A column name is at most 63 characters, starts with a letter, and holds only letters, digits and underscores.',
+      { key: 'errors.columnNameInvalid', values: { name: "owner's" } },
+    ],
+    [
+      String.raw`Invalid column name: 'a\\b\'c"d\u200b\xa0\te'. Must start with a letter or underscore.`,
+      { key: 'errors.columnNameInvalid', values: { name: 'a\\b\'c"d\u200b\u00a0\te' } },
+    ],
+    [
+      "Column name 'gid' is reserved. Reserved names: geom, geom_4326, gid",
+      { key: 'errors.columnNameReserved', values: { name: 'gid' } },
+    ],
+  ])('keeps the refused column name: %s', (detail, descriptor) => {
+    expect(classifyApiError(detail, 400)).toEqual(descriptor);
+  });
+
   it('maps the STAC door refusal wordings introduced by #1266 (#1332)', () => {
     expect(
       classifyApiError(

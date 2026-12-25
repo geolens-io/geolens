@@ -12,7 +12,7 @@ interface FilterChipProps {
 export function FilterChip({ label, onRemove, onSelect }: FilterChipProps) {
   const { t } = useTranslation('search');
   return (
-    <Badge variant="secondary" className="gap-1 pe-1">
+    <Badge variant="secondary" className="max-w-full gap-1 whitespace-normal [overflow-wrap:anywhere] pe-1">
       {onSelect ? (
         <button
           type="button"
@@ -27,7 +27,7 @@ export function FilterChip({ label, onRemove, onSelect }: FilterChipProps) {
       <button
         type="button"
         onClick={(e) => { e.stopPropagation(); onRemove(); }}
-        className="ms-0.5 rounded-full p-0.5 hover:bg-muted-foreground/20 transition-colors duration-150"
+        className="ms-0.5 shrink-0 rounded-full p-0.5 hover:bg-muted-foreground/20 transition-colors duration-150"
         aria-label={t('filters.removeFilter', { label })}
       >
         <X className="size-3" />
