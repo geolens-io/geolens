@@ -124,6 +124,31 @@ describe('folder group persistence helpers', () => {
     expect(renamed.style_config?.builder).toEqual({ ...stored, folderGroupName: 'New name' });
     expect(moved.style_config?.builder).toEqual({ folderGroupId: 'group-2', folderGroupName: 'Other' });
   });
+
+  it("gives a layer without a marker its folder's stored state, and leaves the other markers alone", () => {
+    const folder = { ...makeLayer({ id: 'group-1', display_name: 'Roads' }), layer_type: 'group:folder' };
+    const child = (id: string, marker?: Record<string, unknown>) => ({
+      ...makeLayer({ id, style_config: marker ? ({ builder: marker } as StyleConfig) : null }),
+      parent_group_id: 'group-1',
+    });
+    const marker = { folderGroupId: 'group-1', folderGroupName: 'Roads' };
+
+    const persisted = prepareLayersForPersistence([
+      folder,
+      child('new'),
+      child('closed', { ...marker, folderGroupExpanded: false }),
+      child('open', { ...marker, folderGroupExpanded: true }),
+      child('unset', marker),
+    ] as unknown as MapLayerResponse[]);
+
+    expect(persisted.map((layer) => layer.style_config?.builder)).toEqual([
+      { ...marker, folderGroupExpanded: false },
+      { ...marker, folderGroupExpanded: false },
+      { ...marker, folderGroupExpanded: true },
+      marker,
+    ]);
+    expect(hydrateFolderGroupLayers(persisted).groupMeta).toEqual({ 'group-1': { expanded: false } });
+  });
 });
 
 describe('folder expansion in the browser', () => {

@@ -389,7 +389,7 @@ export function buildLayerDiff(
   // unchanged grouped map diffs empty, whether or not its layers already carry
   // the stored markers.
   const baselinePersistedLayers = prepareLayersForPersistence(baselineLayers);
-  const currentPersistedLayers = prepareLayersForPersistence(currentLayers);
+  const currentPersistedLayers = prepareLayersForPersistence(currentLayers, baselineLayers);
   const baselineById = new Map(baselinePersistedLayers.map((layer) => [layer.id, toLayerSnapshot(layer)]));
   const currentById = new Map(currentPersistedLayers.map((layer) => [layer.id, layer]));
 

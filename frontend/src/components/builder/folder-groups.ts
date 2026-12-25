@@ -195,15 +195,27 @@ export function hydrateFolderGroupLayers(
 
 /**
  * `layers` as a save sends them: folder rows dropped, and each child marked with
- * its folder's id and name. `folderGroupExpanded` only passes through from the
- * stored marker, so opening or closing a folder never changes a layer.
+ * its folder's id and name. `folderGroupExpanded` comes from stored markers
+ * only, so opening or closing a folder never changes a layer. A child with no
+ * marker for its folder takes the folder's stored state, looked up in
+ * `baseline` first: the layers that carried it may have left since the last save.
  */
-export function prepareLayersForPersistence(layers: MapLayerResponse[]): MapLayerResponse[] {
+export function prepareLayersForPersistence(
+  layers: MapLayerResponse[],
+  baseline: MapLayerResponse[] = [],
+): MapLayerResponse[] {
   const groups = new Map<string, PersistedFolderGroup>();
 
   for (const layer of layers) {
     if (!isFolderGroupLayer(layer)) continue;
     groups.set(layer.id, { id: layer.id, name: layer.display_name?.trim() || 'Group' });
+  }
+
+  const storedExpanded = new Map<string, boolean | undefined>();
+  for (const layer of [...baseline, ...layers]) {
+    const stored = isFolderGroupLayer(layer) ? null : getPersistedFolderGroup(layer);
+    // The first marker decides, as in hydrateFolderGroupLayers.
+    if (stored && !storedExpanded.has(stored.id)) storedExpanded.set(stored.id, stored.expanded);
   }
 
   return layers
@@ -218,9 +230,10 @@ export function prepareLayersForPersistence(layers: MapLayerResponse[]): MapLaye
         sort_order: index,
         style_config: withPersistedFolderGroup(
           layer.style_config,
-          folderGroup && stored?.id === folderGroup.id
-            ? { ...folderGroup, expanded: stored.expanded }
-            : folderGroup,
+          folderGroup && {
+            ...folderGroup,
+            expanded: stored?.id === folderGroup.id ? stored.expanded : storedExpanded.get(folderGroup.id),
+          },
         ),
       } as MapLayerResponse;
     });

@@ -638,6 +638,41 @@ describe('buildLayerDiff', () => {
 
     expect(result.diff.updated).toEqual([{ id: 'raster-2', opacity: 0.4 }]);
   });
+
+  describe('a folder stored closed', () => {
+    const marker = { folderGroupId: 'group-1', folderGroupName: 'Roads', folderGroupExpanded: false };
+    const folder = makeLayer({
+      id: 'group-1',
+      display_name: 'Roads',
+      layer_type: 'group:folder' as unknown as MapLayerResponse['layer_type'],
+    });
+    const inFolder = (id: string, stored: boolean) =>
+      makeLayer({
+        id,
+        parent_group_id: 'group-1',
+        style_config: stored ? { builder: marker } : null,
+      } as Partial<MapLayerResponse>);
+
+    it.each([true, false])('sends nothing for a layer that left and came back (sibling stayed: %s)', (siblingStayed) => {
+      const saved = [folder, inFolder('a', true), inFolder('b', true)];
+      const current = [folder, inFolder('a', siblingStayed), inFolder('b', false)];
+
+      expect(buildLayerDiff(saved, current).diff).toEqual({});
+    });
+
+    it('stays closed when a layer moves in as the ones that carried its state are deleted', () => {
+      const loose = makeLayer({ id: 'b' });
+      const { diff } = buildLayerDiff([loose, folder, inFolder('a', true)], [folder, inFolder('b', false)]);
+
+      expect(diff.updated).toEqual([{ id: 'b', style_config: { builder: marker } }]);
+    });
+
+    it("sends no styling for a saved newcomer when its folder's other layer is deleted", () => {
+      const saved = [folder, inFolder('b', false), inFolder('a', true)];
+
+      expect(buildLayerDiff(saved, [folder, inFolder('b', false)]).diff).toEqual({ removed: ['a'] });
+    });
+  });
 });
 
 describe('useBuilderSave', () => {
