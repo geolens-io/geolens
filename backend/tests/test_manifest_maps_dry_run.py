@@ -896,6 +896,30 @@ _STYLED_LAYER = {
 }
 
 
+async def test_a_dry_run_says_what_a_ramp_loses_if_the_raster_it_creates_is_elevation(
+    test_db_session, clean_tables
+):
+    _stage_fixture()
+    admin = await _admin(test_db_session)
+
+    request = _publish_request(
+        ["qgis-parks"],
+        _map(
+            "qgis-map-parks",
+            _layer(
+                dataset_key="qgis-parks",
+                style_config={"builder": {"colormap": "viridis"}},
+            ),
+        ),
+    )
+
+    response = await apply_manifest(test_db_session, request, admin, _http_request())
+
+    [result] = response.maps
+    assert _codes(result) == [("A062", "info", "parks")]
+    assert "if this raster holds elevations" in result.messages[0].message
+
+
 async def test_a_first_publish_dry_run_has_no_a052_or_a063_for_its_own_datasets(
     test_db_session, clean_tables
 ):

@@ -1804,6 +1804,42 @@ async def _raster(session, owner_id, *, band_count, is_dem=False):
 
 
 @pytest.mark.parametrize(
+    ("is_dem", "style_config", "warned"),
+    [
+        (True, {"builder": {"colormap": "viridis"}}, True),
+        (True, {"builder": {"colormap": "gray"}}, False),
+        (
+            True,
+            {"builder": {"colormap": "viridis", "hypso_enabled": True}},
+            False,
+        ),
+        (True, {"render_mode": "hillshade", "builder": {"colormap": "viridis"}}, False),
+        (False, {"builder": {"colormap": "viridis"}}, False),
+    ],
+    ids=["ramp", "gray", "tinted", "hillshade", "not-elevation"],
+)
+async def test_a_ramp_sent_for_an_elevation_raster_is_reported(
+    test_db_session, clean_tables, is_dem, style_config, warned
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _raster(test_db_session, admin.id, band_count=1, is_dem=is_dem)
+    entry = _entry(
+        "qgis-map-terrain",
+        _layer("terrain", dataset_id=str(dataset_id), style_config=style_config),
+    )
+
+    result = await _dry_run_then_apply(test_db_session, admin, entry)
+
+    assert result.action == "create"
+    assert [(m.code, m.severity, m.layer) for m in result.messages] == (
+        [("A062", "warning", "terrain")] if warned else []
+    )
+    if warned:
+        assert "its color ramp isn't shown" in result.messages[0].message
+        assert "Elevation tint" in result.messages[0].fix
+
+
+@pytest.mark.parametrize(
     ("band_count", "is_dem", "misfit"),
     [
         (1, False, None),

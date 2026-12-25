@@ -1,4 +1,5 @@
-"""Where a manifest map's layers go in the map's stack on a republish."""
+"""Where a manifest map's layers go in the map's stack on a republish, and the
+raster ramp a layer loses."""
 
 from __future__ import annotations
 
@@ -7,8 +8,62 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from app.modules.catalog.maps.manifest_messages import STYLE_KEY_DROPPED, message
 from app.modules.catalog.maps.models import MapLayer
 from app.modules.catalog.maps.schemas import MapLayerInput
+
+# Gray is the default of a single-band raster and is never sent.
+_DEFAULT_COLORMAPS = ("", "gray")
+
+
+def _builder(layer: MapLayerInput) -> dict[str, Any]:
+    style = layer.style_config if isinstance(layer.style_config, dict) else {}
+    builder = style.get("builder")
+    return builder if isinstance(builder, dict) else {}
+
+
+def named_colormap(layer: MapLayerInput) -> str | None:
+    """The colormap a raster layer's styling names, None for the default."""
+    # Stored under the builder; a paint key only as sent before it was moved.
+    colormap = _builder(layer).get("colormap", (layer.paint or {}).get("_colormap"))
+    if isinstance(colormap, str) and colormap not in _DEFAULT_COLORMAPS:
+        return colormap
+    return None
+
+
+def lost_ramp(
+    layer: MapLayerInput, key: str, label: str, *, is_dem: bool | None
+) -> list[dict[str, Any]]:
+    """What to say of a color ramp sent for an elevation raster, whose tiles
+    carry heights: the viewer shades them, and tints them only with its own
+    ramp. ``is_dem`` is None for a raster no job has read yet. A layer that
+    asks for shading or the tint chose how it looks, so it gets no message."""
+    if (
+        is_dem is False
+        or named_colormap(layer) is None
+        or (layer.style_config or {}).get("render_mode") in ("terrain", "hillshade")
+        or _builder(layer).get("hypso_enabled")
+    ):
+        return []
+    drawn = (
+        "GeoLens draws an elevation raster as shaded relief, so its color ramp "
+        "isn't shown."
+    )
+    if is_dem is None:
+        drawn = (
+            "if this raster holds elevations, its color ramp won't be shown. "
+            "GeoLens draws one band of decimal numbers as shaded relief."
+        )
+    return [
+        message(
+            STYLE_KEY_DROPPED,
+            "warning" if is_dem else "info",
+            f"{label}: {drawn}",
+            fix="To color the relief by height, turn on Elevation tint in the "
+            "layer's style in GeoLens.",
+            layer=key,
+        )
+    ]
 
 
 def kept_layer(layer: MapLayer) -> MapLayerInput:

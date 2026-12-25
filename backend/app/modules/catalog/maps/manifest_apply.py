@@ -46,7 +46,7 @@ from app.modules.catalog.maps.manifest_columns import (
     named_columns,
     rename_layer_columns,
 )
-from app.modules.catalog.maps.manifest_layers import plan_layer_stack
+from app.modules.catalog.maps.manifest_layers import lost_ramp, plan_layer_stack
 from app.modules.catalog.maps.manifest_republish import (
     ManagedNotes,
     loss_lines,
@@ -520,6 +520,14 @@ def _check_layer(
             )
         )
         return messages, None
+    if dataset is not None or pending:
+        messages += lost_ramp(
+            checked,
+            layer.key,
+            label,
+            # None on a dataset that isn't a raster.
+            is_dem=bool(dataset.is_dem) if dataset is not None else None,
+        )
     if dataset is None or dataset.columns is None:
         return messages, checked
     columns = dataset.columns

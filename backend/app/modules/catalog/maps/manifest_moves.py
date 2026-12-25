@@ -40,7 +40,7 @@ from app.modules.catalog.maps.manifest_columns import (
     named_columns,
     number_columns,
 )
-from app.modules.catalog.maps.manifest_layers import kept_layer
+from app.modules.catalog.maps.manifest_layers import kept_layer, named_colormap
 from app.modules.catalog.maps.manifest_sharing import planned_dataset
 from app.modules.catalog.maps.manifest_messages import (
     DATASET_NOT_READY,
@@ -86,9 +86,6 @@ _TEXT_TYPES = frozenset({"text", "character varying", "character"})
 _TIME_ONLY_TYPES = frozenset(
     {"time without time zone", "time with time zone", "interval"}
 )
-# A single-band raster's colormap, which TiTiler can't apply to several bands;
-# gray is its default and is never sent.
-_DEFAULT_COLORMAPS = ("", "gray")
 
 
 class Target(NamedTuple):
@@ -127,11 +124,8 @@ def _raster_misfits(layer: MapLayerInput, was: Any, now: Any) -> list[str]:
             if now.is_dem
             else "it isn't a DEM and the layer's earlier raster was"
         )
-    style = layer.style_config if isinstance(layer.style_config, dict) else {}
-    builder = style.get("builder") if isinstance(style.get("builder"), dict) else {}
-    # Stored under the builder; a paint key only as sent before it was moved.
-    colormap = builder.get("colormap", (layer.paint or {}).get("_colormap"))
-    if isinstance(colormap, str) and colormap not in _DEFAULT_COLORMAPS:
+    # TiTiler can't apply a colormap to several bands.
+    if named_colormap(layer) is not None:
         if now.band_count is None:
             misfits.append("the colormap needs one band, and its bands aren't recorded")
         elif now.band_count != 1:
