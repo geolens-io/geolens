@@ -1,8 +1,10 @@
 """canonical_language_tag serves both submitted and stored language values."""
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.text import canonical_language_tag
+from app.modules.catalog.datasets.domain.schemas import DatasetMeta
 
 
 @pytest.mark.parametrize("strict", [True, False])
@@ -50,3 +52,8 @@ def test_a_value_that_is_no_tag_raises_only_when_strict(value):
     assert (
         str(excinfo.value) == "language must be a BCP 47 tag such as en, fr, or pt-BR"
     )
+
+
+def test_dataset_metadata_refuses_a_language_that_is_no_tag():
+    with pytest.raises(ValidationError, match="language must be a BCP 47 tag"):
+        DatasetMeta(language="english")
