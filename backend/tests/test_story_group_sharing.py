@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from fastapi import HTTPException
@@ -339,7 +339,7 @@ async def test_the_answer_names_the_datasets_the_new_groups_cannot_read(
         await create_dataset(
             test_db_session,
             created_by=owner_id,
-            title=title,
+            name=title,
             visibility="internal" if title == "Internal rivers" else "private",
         )
         for title in titles
@@ -376,6 +376,37 @@ async def test_the_answer_names_the_datasets_the_new_groups_cannot_read(
     empty = await _new_group(client, admin_auth_header, [])
     again = await _share(client, story_id, [mine, empty], admin_auth_header)
     assert again.json()["hidden_datasets"] == []
+
+
+async def test_the_answer_says_nothing_about_a_map_the_author_can_no_longer_open(
+    client: AsyncClient, owned, test_db_session
+):
+    owner = owned["owner"]
+    dataset = await create_dataset(
+        test_db_session,
+        created_by=uuid.UUID(owned["owner_id"]),
+        name="Private parcels",
+        visibility="private",
+    )
+    await test_db_session.commit()
+    lost = await _map(client, owner)
+    added = await client.post(
+        f"/maps/{lost}/layers", json={"dataset_id": str(dataset.id)}, headers=owner
+    )
+    assert added.status_code == 201, added.text
+    draft = await _story(client, owner)
+    await _saved(client, owner, draft, [_chapter(lost)])
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == uuid.UUID(lost))
+        .values(created_by=uuid.UUID(owned["member_id"]))
+    )
+    await test_db_session.commit()
+
+    shared = await _share(client, draft["id"], [owned["mine"]], owner)
+
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["hidden_datasets"] == []
 
 
 async def test_publishing_a_restricted_story_past_a_scene_map_is_refused_until_shared(

@@ -42,6 +42,7 @@ from app.modules.catalog.stories.service import (
     RESTRICTED_STORY_VISIBILITY,
     StoryReachError,
     grouped_visibility,
+    readable_map_ids,
     refuse_blocking_maps,
     scene_map_ids,
     story_grants,
@@ -247,8 +248,14 @@ async def set_story_groups(
     story.visibility = visibility
     await db.flush()
     if visibility == RESTRICTED_STORY_VISIBILITY:
-        # A story that was never published will show the maps of its draft.
-        result.hidden_datasets = await datasets_hidden_in_maps(
-            db, scene_map_ids(story.published or story.draft), added, actor
+        # A story that was never published will show the maps of its draft. A
+        # draft keeps scenes on maps its author can no longer open, and the
+        # answer must not say what those draw.
+        shown = await readable_map_ids(
+            db,
+            scene_map_ids(story.published or story.draft),
+            actor.id,
+            "admin" in roles,
         )
+        result.hidden_datasets = await datasets_hidden_in_maps(db, shown, added, actor)
     return result
