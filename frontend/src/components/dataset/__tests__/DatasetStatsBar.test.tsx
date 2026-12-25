@@ -83,6 +83,14 @@ describe('DatasetStatsBar', () => {
     expect(value).not.toHaveClass('truncate');
   });
 
+  it('sizes each cell by its content from md up, keeping all of them', () => {
+    const { container } = render(<DatasetStatsBar dataset={BASE} />);
+    const bar = container.firstElementChild!;
+    expect(bar).toHaveClass('grid', 'grid-cols-2', 'md:flex', 'md:flex-wrap');
+    expect(bar.children).toHaveLength(6);
+    for (const cell of bar.children) expect(cell).toHaveClass('md:flex-auto', 'min-w-0');
+  });
+
   it('renders vector dataset with feature count and CRS', () => {
     render(<DatasetStatsBar dataset={BASE} />);
     expect(screen.getByText('100')).toBeInTheDocument();

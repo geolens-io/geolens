@@ -497,6 +497,11 @@ export function DatasetPage() {
     : activeTab;
   const isOverview = effectivePageTab === 'overview';
   const isMapPreviewOpen = isOverview || isDrawing || isTaskMapPreviewOpen;
+  // Expanding the Data tab drops the map section, except while drawing: the
+  // geometry edit lives only in this map's TerraDraw instance, and expanding
+  // doesn't change the route, so the unsaved-changes guard never sees it.
+  const hasMapSection = (!isDataTabExpanded || isDrawing) && !isTable
+    && (!(isTileset || isPointCloud) || showFootprintOnly || viewer3d !== null);
 
   const isPublished = dataset.record_status === 'published';
   const hasValidationErrors = validationData ? validationData.errors.length > 0 : false;
@@ -649,6 +654,19 @@ export function DatasetPage() {
         breadcrumbs={[{ label: t('breadcrumbs.datasets'), to: '/' }]}
         actions={headerActions}
         statsLine={statsLine}
+        trailingContent={hasMapSection && !isOverview && !isDrawing ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={isMapPreviewOpen}
+            aria-controls="dataset-map-preview"
+            onClick={() => setIsTaskMapPreviewOpen((open) => !open)}
+          >
+            <span>{t(isMapPreviewOpen ? 'page.hideMapPreview' : 'page.showMapPreview')}</span>
+            <ChevronDown className={cn('size-4 transition-transform', isMapPreviewOpen && 'rotate-180')} />
+          </Button>
+        ) : undefined}
         leadingContent={
           <div className="flex flex-wrap items-center gap-2 @5xl:flex-nowrap">
             {canAddToMap && can('edit_metadata') && <AddToMapButton datasetId={dataset.id} datasetTitle={dataset.title} />}
@@ -703,30 +721,17 @@ export function DatasetPage() {
 
       {/* Task tabs lead with their own work instead of a full-height map. A
           3D Tiles tileset or COPC file the viewer can draw renders in it; other
-          3D datasets get a map section only to show an existing extent. Expanding the Data tab would unmount this
-          section and destroy an in-progress geometry edit, which lives only in
-          this map's TerraDraw instance; toggling isDataTabExpanded doesn't
-          change the route, so the unsaved-changes guard never sees it. The
-          section stays mounted, just hidden, while a session is active. */}
-      {(!isDataTabExpanded || isDrawing) && !isTable && (!(isTileset || isPointCloud) || showFootprintOnly || viewer3d !== null) && (
+          3D datasets get a map section only to show an existing extent. A
+          closed preview, or a table expanded over a drawing session, hides the
+          section and keeps the map mounted. */}
+      {hasMapSection && (
         <section
           aria-label={t('page.mapPreview')}
-          className={cn('rounded-lg border shadow-sm overflow-hidden', isDataTabExpanded && 'hidden')}
-        >
-          {!isOverview && !isDrawing && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between rounded-none px-3"
-              aria-expanded={isMapPreviewOpen}
-              aria-controls="dataset-map-preview"
-              onClick={() => setIsTaskMapPreviewOpen((open) => !open)}
-            >
-              <span>{t(isMapPreviewOpen ? 'page.hideMapPreview' : 'page.showMapPreview')}</span>
-              <ChevronDown className={cn('size-4 transition-transform', isMapPreviewOpen && 'rotate-180')} />
-            </Button>
+          className={cn(
+            'rounded-lg border shadow-sm overflow-hidden',
+            (isDataTabExpanded || !isMapPreviewOpen) && 'hidden',
           )}
+        >
           <div
             id="dataset-map-preview"
             ref={mapContainerRef}

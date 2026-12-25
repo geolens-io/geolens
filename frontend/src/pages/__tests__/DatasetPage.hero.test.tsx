@@ -702,6 +702,35 @@ describe('DatasetPage task-tab map preview', () => {
     expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).not.toHaveClass('hidden');
   });
 
+  it('puts the preview toggle in the header and hides the closed section, map still mounted', async () => {
+    setup({ record_type: 'vector_dataset' });
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Metadata' }), { button: 0, ctrlKey: false });
+
+    const toggle = await screen.findByRole('button', { name: 'Show map preview' });
+    const section = screen.getByRole('region', { name: 'Map Preview' });
+    expect(section).not.toContainElement(toggle);
+    expect(toggle.parentElement?.parentElement).toContainElement(screen.getByTestId('dataset-header-overflow-trigger'));
+    expect(toggle).toHaveAttribute('aria-controls', 'dataset-map-preview');
+    expect(section).toHaveClass('hidden');
+    expect(section).toContainElement(screen.getByTestId('dataset-map'));
+
+    fireEvent.click(toggle);
+    expect(section).not.toHaveClass('hidden');
+  });
+
+  it('drops the preview toggle while the table is expanded', async () => {
+    setup({ record_type: 'vector_dataset' });
+    render(<DatasetPage />, { route: '/datasets/dataset-1' });
+
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Data' }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole('button', { name: 'Show map preview' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand table' }));
+
+    expect(screen.queryByRole('button', { name: /map preview/i })).not.toBeInTheDocument();
+  });
+
   it('collapses the preview when browser history returns to a task tab', async () => {
     setup({ record_type: 'vector_dataset' });
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
