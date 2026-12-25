@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import text
 
 from app.processing.export import service as export_service
+from app.processing.export.ogr import ExportError
 from app.processing.ingest import ogr
 
 pytestmark = [
@@ -130,3 +131,32 @@ async def test_shortened_column_names_are_whole_and_unique(exported):
     assert (named[1], named[2]) == ("population", "populati_1")
     assert len(properties) == len(_COLUMNS)
     assert all(len(name.encode()) <= 10 for name in properties)
+
+
+@pytest.mark.anyio
+async def test_a_failed_export_with_a_cut_column_name_gives_the_reason(
+    test_db_session, monkeypatch, tmp_path
+):
+    """A Shapefile holds one geometry type, so a point and a line fail together."""
+    monkeypatch.setattr(export_service.settings, "upload_staging_dir", str(tmp_path))
+    table = f"exp_shp_{uuid.uuid4().hex[:12]}"
+    await test_db_session.execute(
+        text(
+            f'CREATE TABLE data.{table} (gid serial PRIMARY KEY, "名称名称甲" text, '
+            "geom geometry(Geometry, 4326))"
+        )
+    )
+    await test_db_session.execute(
+        text(
+            f"INSERT INTO data.{table} (geom) VALUES "
+            "(ST_SetSRID(ST_MakePoint(1, 2), 4326)), "
+            "(ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326))"
+        )
+    )
+    await test_db_session.commit()
+    try:
+        with pytest.raises(ExportError, match="ogr2ogr export failed"):
+            await export_service.export_dataset(table, "Mixed", "shp", schema="data")
+    finally:
+        await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{table}"))
+        await test_db_session.commit()

@@ -962,6 +962,11 @@ shares, exFAT disks and NFS exports, backups keep running as root and the log
 says what to change. If your backups live in a host directory, read
 [Backups run without root](#backups-run-without-root).
 
+Shapefile exports hold UTF-8 text instead of Latin-1. Change a script that reads
+the `.dbf` as Latin-1. If your columns have names outside Latin-1, such as Greek
+or Chinese, export those datasets again: earlier files left the columns out
+without a message.
+
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
 take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
