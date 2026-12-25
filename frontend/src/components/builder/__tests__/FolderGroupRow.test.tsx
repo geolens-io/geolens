@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@/test/test-utils';
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { FolderGroupRow } from '../FolderGroupRow';
 import { useInlineRename } from '../useInlineRename';
@@ -388,8 +388,9 @@ describe('FolderGroupRow', () => {
     expect(onRenameGroup).not.toHaveBeenCalled();
   });
 
-  it('Test 12: Kebab "Add layer" click calls onAddLayer(groupId)', () => {
-    const onAddLayer = vi.fn();
+  it('Test 12: Kebab "Add layer" calls onAddLayer(groupId) once the menu has returned focus', async () => {
+    let focused: Element | null = null;
+    const onAddLayer = vi.fn(() => { focused = document.activeElement; });
     render(<FolderGroupRow {...defaultProps({ onAddLayer })} />);
 
     const kebabTrigger = screen.getByRole('button', { name: /Group options/i });
@@ -398,8 +399,54 @@ describe('FolderGroupRow', () => {
     const addItem = screen.getByRole('menuitem', { name: /Add layer/i });
     fireEvent.click(addItem);
 
-    expect(onAddLayer).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onAddLayer).toHaveBeenCalledOnce());
     expect(onAddLayer).toHaveBeenCalledWith('group-1');
+    expect(focused).toBe(kebabTrigger);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    // Closing the menu again without a choice adds nothing.
+    fireEvent.pointerDown(kebabTrigger, { button: 0, ctrlKey: false });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(kebabTrigger).toHaveFocus());
+    expect(onAddLayer).toHaveBeenCalledOnce();
+  });
+
+  it('forgets a chosen "Add layer" when the menu is reopened before its close finishes', async () => {
+    // jsdom runs no animations, so name one per state: Radix then keeps the closing menu mounted.
+    const realStyle = window.getComputedStyle.bind(window);
+    const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = realStyle(el, pseudo);
+      if (el.getAttribute('role') !== 'menu') return style;
+      return new Proxy(style, {
+        get: (target, key) => {
+          if (key === 'animationName') return `menu-${el.getAttribute('data-state')}`;
+          const value = Reflect.get(target, key, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    });
+    try {
+      const onAddLayer = vi.fn();
+      const { container } = render(<FolderGroupRow {...defaultProps({ onAddLayer })} />);
+      const kebabTrigger = screen.getByRole('button', { name: /Group options/i });
+      fireEvent.pointerDown(kebabTrigger, { button: 0, ctrlKey: false });
+      fireEvent.click(screen.getByRole('menuitem', { name: /Add layer/i }));
+      const menu = screen.getByRole('menu');
+      expect(menu).toHaveAttribute('data-state', 'closed');
+
+      fireEvent.contextMenu(container.querySelector('#stack-row-group-1')!);
+      expect(menu).toHaveAttribute('data-state', 'open');
+      fireEvent.keyDown(menu, { key: 'Escape' });
+      const ended = new Event('animationend', { bubbles: true });
+      fireEvent(menu, Object.assign(ended, { animationName: 'menu-closed' }));
+
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      await waitFor(() => expect(kebabTrigger).toHaveFocus());
+      expect(onAddLayer).not.toHaveBeenCalled();
+    } finally {
+      styles.mockRestore();
+    }
   });
 
   it('Test 13: Kebab "Ungroup" click calls onUngroup(groupId) immediately (no confirmation)', () => {

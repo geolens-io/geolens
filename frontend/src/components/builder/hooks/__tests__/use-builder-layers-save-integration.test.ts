@@ -41,6 +41,7 @@ import {
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { getParentGroupId } from '@/components/builder/folder-groups';
 import type { MapLayerDiffRequest, MapLayerInput, MapLayerResponse, MapResponse } from '@/types/api';
 import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
@@ -205,6 +206,107 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     // The sibling sort_order renumber (prepend pushed existing-a/-b down) still
     // surfaces as a legitimate reorder diff — this must NOT regress.
     expect(diff.order).toEqual(['created-1', 'existing-a', 'existing-b']);
+  });
+
+  it('sends the order once when a layer added at the top is moved to the bottom before Save', async () => {
+    const { result, mutate } = renderCombined(makeBuilderMap([keep, doomed]));
+    act(() => { result.current.handleAddDataset('ds-new'); });
+    act(() => {
+      mutate.mock.calls[0][1].onSuccess(makeBuilderLayer({ id: 'created-1', dataset_id: 'ds-new', sort_order: 0 }));
+    });
+    const [created, ...rest] = result.current.localLayers;
+    act(() => { result.current.handleReorder([...rest, created]); });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep', 'doomed', 'created-1']);
+
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff)).toEqual([
+      { order: ['keep', 'doomed', 'created-1'] },
+    ]);
+
+    // The stored order now matches the list, so the next save leaves it out.
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync).toHaveBeenCalledOnce();
+  });
+
+  it('sends the order for a duplicate stored above its source because the stored positions have a gap', async () => {
+    const below = makeBuilderLayer({ id: 'below', dataset_id: 'ds-below', sort_order: 3 });
+    const { result, mutate } = renderCombined(makeBuilderMap([keep, below]));
+    act(() => { result.current.handleDuplicateRendering('below'); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    // The copy asks for a position between the two, so the server lists it before its source.
+    expect(data.sort_order).toBe(2);
+    act(() => { onSuccess(makeBuilderLayer({ id: 'copy', dataset_id: 'ds-below', sort_order: data.sort_order })); });
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['keep', 'below', 'copy']);
+
+    await act(async () => { await result.current.handleSave(); });
+    expect(mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff)).toEqual([
+      { order: ['keep', 'below', 'copy'] },
+    ]);
+  });
+
+  it('renames the folder of a duplicate that arrives after the rename was saved', async () => {
+    const child = makeBuilderLayer({
+      id: 'child',
+      sort_order: 0,
+      style_config: { builder: { folderGroupId: 'group-1', folderGroupName: 'Old' } },
+    });
+    const { result, mutate } = renderCombined(makeBuilderMap([child]));
+    act(() => { result.current.handleDuplicateRendering('child'); });
+    act(() => { result.current.handleRenameGroup('group-1', 'New'); });
+    await act(async () => { await result.current.handleSave(); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    expect(data.style_config.builder.folderGroupName).toBe('Old');
+    act(() => { onSuccess(makeBuilderLayer({ ...data, id: 'copy' })); });
+    mockPatchMapLayersMutateAsync.mockClear();
+
+    await act(async () => { await result.current.handleSave(); });
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    const copy = diff.updated.find((patch: { id: string }) => patch.id === 'copy');
+    expect(copy.style_config).toEqual({ builder: { folderGroupId: 'group-1', folderGroupName: 'New' } });
+  });
+
+  it('patches only the new layer when a dataset opens a folder stored closed', async () => {
+    const marker = { folderGroupId: 'group-1', folderGroupName: 'Transit', folderGroupExpanded: false };
+    const child = makeBuilderLayer({ id: 'child', sort_order: 0, style_config: { builder: marker } });
+    const { result, mutate } = renderCombined(makeBuilderMap([child]));
+    act(() => { result.current.handleAddDataset('ds-new', undefined, 'group-1'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess(makeBuilderLayer({ id: 'new', dataset_id: 'ds-new', sort_order: 1 })); });
+    expect(result.current.groupMeta['group-1']).toEqual({ expanded: true });
+
+    await act(async () => { await result.current.handleSave(); });
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    // The folder still opens closed for everyone else.
+    expect(diff.updated).toEqual([{ id: 'new', style_config: { builder: marker } }]);
+  });
+
+  it.each([
+    ['ungrouped after the copy arrived', false, false],
+    ['ungrouped while the copy was being made', true, false],
+    ['ungrouped and saved while the copy was being made', true, true],
+  ])('takes a duplicate out of its folder for good when the folder is %s', async (_name, ungroupFirst, saveFirst) => {
+    const child = makeBuilderLayer({
+      id: 'child',
+      sort_order: 0,
+      style_config: { builder: { folderGroupId: 'group-1', folderGroupName: 'Transit' } },
+    });
+    const { result, mutate } = renderCombined(makeBuilderMap([child, { ...keep, sort_order: 1 }]));
+    act(() => { result.current.handleDuplicateRendering('child'); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    // The copy is stored with its source's folder marker.
+    expect(data.style_config.builder.folderGroupId).toBe('group-1');
+    const arrive = () => act(() => { onSuccess(makeBuilderLayer({ ...data, id: 'copy' })); });
+    if (!ungroupFirst) arrive();
+    act(() => { result.current.handleUngroup('group-1'); });
+    if (saveFirst) await act(async () => { await result.current.handleSave(); });
+    if (ungroupFirst) arrive();
+    expect(result.current.localLayers.map((l) => [l.id, getParentGroupId(l)])).toEqual([
+      ['child', null], ['copy', null], ['keep', null],
+    ]);
+
+    await act(async () => { await result.current.handleSave(); });
+    const cleared = mockPatchMapLayersMutateAsync.mock.calls.flatMap(([{ diff }]) => diff.updated ?? [])
+      .filter((patch: { style_config?: unknown }) => patch.style_config === null);
+    expect(cleared.map((patch: { id: string }) => patch.id)).toEqual(['child', 'copy']);
   });
 
   it('grouped add-dataset: the created layer is not diff.added, but its folder-group membership still shows as an update diff (must not silently drop the PATCH)', async () => {

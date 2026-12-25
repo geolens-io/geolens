@@ -35,7 +35,7 @@ function compactStyleConfig(config: Record<string, unknown>): StyleConfig | null
   return config as StyleConfig;
 }
 
-function withPersistedFolderGroup(
+export function withPersistedFolderGroup(
   styleConfig: StyleConfig | null | undefined,
   folderGroup: PersistedFolderGroup | null,
 ): StyleConfig | null {

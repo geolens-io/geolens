@@ -280,6 +280,69 @@ describe('handleAddDataset extended signature (Phase 1040 POL-03/05)', () => {
     expect(result.current.localLayers.map((l) => l.sort_order)).toEqual([0, 1, 2]);
   });
 
+  it('asks the server to append a layer added to a folder', () => {
+    const { result, mutate } = renderBuilderLayers(makeMapData([makeMockLayer()]));
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    expect(mutate.mock.calls[0][0]).toEqual({ mapId: 'map-1', data: { dataset_id: 'ds-99' } });
+  });
+
+  it('moves a layer a refetch already listed next to its folder', () => {
+    const group = { ...makeMockLayer({ id: 'group-1', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const child = { ...makeMockLayer({ id: 'child', sort_order: 2 }), parent_group_id: 'group-1' } as GroupedLayer;
+    const { result, mutate } = renderBuilderLayers(makeMapData([
+      makeMockLayer({ id: 'above', sort_order: 0 }),
+      group,
+      child,
+      makeMockLayer({ id: 'below', sort_order: 3 }),
+      makeMockLayer({ id: 'new-layer', sort_order: 4 }),
+    ]));
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    const layers = result.current.localLayers as GroupedLayer[];
+    expect(layers.map((l) => l.id)).toEqual(['above', 'group-1', 'child', 'new-layer', 'below']);
+    expect(layers.map((l) => l.sort_order)).toEqual([0, 1, 2, 3, 4]);
+    expect(layers[3].parent_group_id).toBe('group-1');
+  });
+
+  it('moves a layer a refetch already listed to the top when its folder is gone', () => {
+    const { result, mutate } = renderBuilderLayers(makeMapData([
+      makeMockLayer({ id: 'above', sort_order: 0 }),
+      makeMockLayer({ id: 'new-layer', sort_order: 1 }),
+    ]));
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    expect(result.current.localLayers.map((l) => [l.id, l.sort_order])).toEqual([['new-layer', 0], ['above', 1]]);
+  });
+
+  it('leaves a layer a refetch already listed in the folder it was moved to meanwhile', () => {
+    const group = { ...makeMockLayer({ id: 'group-2', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const moved = { ...makeMockLayer({ id: 'new-layer', sort_order: 2 }), parent_group_id: 'group-2' } as GroupedLayer;
+    const { result, mutate } = renderBuilderLayers(makeMapData([makeMockLayer({ id: 'above', sort_order: 0 }), group, moved]));
+    act(() => { result.current.handleAddDataset('ds-99'); });
+    act(() => { mutate.mock.calls[0][1].onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    expect(result.current.localLayers.map((l) => l.id)).toEqual(['above', 'group-2', 'new-layer']);
+  });
+
+  it('adds at the top when the folder was ungrouped while the request ran', () => {
+    const top = makeMockLayer({ id: 'top', sort_order: 0 });
+    const group = { ...makeMockLayer({ id: 'group-1', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const child = { ...makeMockLayer({ id: 'child', sort_order: 2 }), parent_group_id: 'group-1' } as GroupedLayer;
+    const { result, mutate } = renderBuilderLayers(makeMapData([top, group, child]));
+
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    act(() => { result.current.handleUngroup('group-1'); });
+    const [, { onSuccess }] = mutate.mock.calls[0];
+    act(() => { onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    const layers = result.current.localLayers as GroupedLayer[];
+    expect(layers.map((l) => l.id)).toEqual(['new-layer', 'top', 'child']);
+    expect(layers[0].parent_group_id ?? null).toBeNull();
+    expect(result.current.groupMeta['group-1']?.expanded ?? false).toBe(false);
+  });
+
   it('Test F: parentGroupId=null does not attempt group wiring', () => {
     const layer = makeMockLayer();
     const { result, mutate } = renderBuilderLayers(makeMapData([layer]));

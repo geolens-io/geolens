@@ -775,6 +775,12 @@ restart and what to do when an upgrade fails partway.
 - Paging with the keyboard keeps focus when Previous or Next becomes disabled.
 - When part of a shared map or the map builder fails to download, the page
   offers a reload instead of staying incomplete.
+- In the map builder, Add layer in a folder's menu keeps the Add Dataset dialog
+  open and puts the datasets in that folder. The dialog used to close again at
+  once. A layer added to a folder, from the menu or by dragging, keeps its place
+  after a save and reload. So does a layer added at the top and moved to the
+  bottom before the first save, and a duplicated layer. A layer duplicated in a
+  folder that you ungroup before saving no longer returns to that folder.
 - The map builder no longer scrolls into blank space when a map has a dashboard.
   Tab strips fade only where more tabs are hidden, your own API key list in
   Settings keeps a stable order with revoked keys last, and a missing dataset's

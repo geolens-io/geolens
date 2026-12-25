@@ -1165,6 +1165,8 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
   // the new layer is deferred (per-add it would stack the flyout behind the
   // dialog). The last added layer's id waits here until the dialog closes.
   const pendingEditorLayerIdRef = useRef<string | null>(null);
+  // The folder whose menu opened the dialog; its adds go into that folder.
+  const addDataFolderIdRef = useRef<string | null>(null);
 
   const handleAddDataClick = useCallback(
     (initialQuery?: string) => {
@@ -1172,6 +1174,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
       // A stale id from an earlier session's mid-flight add must not leak into
       // this one's close.
       pendingEditorLayerIdRef.current = null;
+      addDataFolderIdRef.current = null;
       dialogs.setShowAddData(true);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable setters from useBuilderDialogs
@@ -1553,9 +1556,9 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps -- layers.handleToggleExpand is stable
   }, [crampedViewport, railPanel, layers.expandedLayerId]);
 
-  // groupId is not forwarded to the dialog yet.
-  const handleAddLayerToFolderGroup = useCallback((_groupId: string) => {
+  const handleAddLayerToFolderGroup = useCallback((groupId: string) => {
     handleAddDataClick();
+    addDataFolderIdRef.current = groupId;
   }, [handleAddDataClick]);
 
   const onBreadcrumbClick = useCallback(() => {
@@ -2384,7 +2387,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
             // The dialog stays open for multi-add; the editor opens on close
             // (see onShowAddDataChange) instead of behind the dialog.
             pendingEditorLayerIdRef.current = newLayerId;
-          });
+          }, addDataFolderIdRef.current);
         }}
         onDuplicateRendering={(layerId) => layers.dispatchLayerAction({
           type: 'duplicate_rendering',

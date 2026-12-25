@@ -503,16 +503,12 @@ test.describe.serial('Builder v1.5 (drag-from-catalog + multi-select)', () => {
     await expect(confirmDialog).toBeVisible({ timeout: 5_000 });
 
     // Cancel must be autoFocused in the confirm dialog.
-    // autoFocus triggers on mount — evaluate immediately after dialog is visible.
     const cancelBtn = confirmDialog.locator('button').filter({ hasText: /cancel/i });
     await expect(cancelBtn).toBeVisible();
-    const cancelIsFocused = await cancelBtn.evaluate(
-      (el) => el === document.activeElement,
-    );
-    expect(
-      cancelIsFocused,
-      'Cancel button should be autoFocused in the bulk-delete confirm dialog (Phase 1043-01 destructive-confirm safety)',
-    ).toBe(true);
+    await expect(
+      cancelBtn,
+      'Cancel button should be autoFocused in the bulk-delete confirm dialog',
+    ).toBeFocused();
 
     // Confirm the delete.
     // Also use dispatchEvent to fire only 'click' (no mousedown/pointerdown) so the

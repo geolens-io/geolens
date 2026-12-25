@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Response, getAuthToken } from './helpers/session';
 import { authHeaders, createMap, deleteMap } from './helpers/maps';
+import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
 import path from 'path';
 
 // ---------------------------------------------------------------------------
@@ -330,8 +331,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     await expect(editor).not.toBeVisible({ timeout: 5_000 });
 
     // Focus must return to the originating stack row
-    const focusedId = await page.evaluate(() => document.activeElement?.id ?? '');
-    expect(focusedId, 'Focus should return to a stack-row element after closing the editor').toMatch(/^stack-row-/);
+    await expect(firstRow, 'Focus should return to the stack row after closing the editor').toBeFocused();
 
     // A11y Tab-traversal assertion: tab forward from body and verify we reach
     // expected focusable elements (Save button, Share button, layer rows)
@@ -660,6 +660,132 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
       if (groupMapId) {
         await fetch(`${BASE_URL}/api/maps/${groupMapId}`, { method: 'DELETE', headers: authHeader });
       }
+    }
+  });
+
+  // =========================================================================
+  // Test 11: A folder's "Add layer" opens a dialog that stays open
+  // =========================================================================
+
+  test('11. add layer from a folder menu keeps the Add Dataset dialog open', async ({ page, request }) => {
+    const gate = attachConsoleGate(page);
+    const datasets = await request.get(`${BASE_URL}/api/datasets/?limit=20`, { headers: authHeaders() });
+    const { datasets: found = [] } = await datasets.json() as { datasets?: Array<{ id: string; record_type?: string }> };
+    const vector = found.find((ds) => ds.record_type === 'vector_dataset');
+    expect(vector, 'the stack has a vector dataset').toBeTruthy();
+    const folderMapId = await createMap(request, 'E2E Folder Add Layer');
+
+    try {
+      const layerRes = await request.post(`${BASE_URL}/api/maps/${folderMapId}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: vector!.id },
+      });
+      expect(layerRes.ok(), `Add layer: ${layerRes.status()}`).toBe(true);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/maps/${folderMapId}`);
+      await waitForBuilder(page);
+
+      const layerRow = page.locator('[id^="stack-row-"]:not(#stack-row-basemap-group):not([id^="stack-row-group-"])').first();
+      await layerRow.hover();
+      await layerRow.locator('[data-kebab-trigger]').click();
+      await page.getByTestId('kebab-add-to-group').click();
+      await page.getByRole('menuitem', { name: /New group/i }).click();
+
+      const folderMenu = page.locator('[id^="stack-row-group-"] [data-kebab-trigger]');
+      const dialog = page.getByRole('dialog', { name: /add dataset/i });
+      const openFromFolderMenu = async () => {
+        await folderMenu.focus();
+        await folderMenu.press('Enter');
+        await page.getByRole('menuitem', { name: 'Add layer' }).click();
+        await expect(page.getByRole('menu')).toHaveCount(0);
+        // Focus inside the dialog is the settled state: focus that lands
+        // outside a non-modal dialog closes it.
+        await expect(dialog.locator(':focus')).toHaveCount(1);
+        await expect(folderMenu).not.toBeFocused();
+      };
+
+      // Escape closes the dialog and hands focus back to the folder's menu.
+      await openFromFolderMenu();
+      await dialog.getByRole('textbox').first().fill('a');
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(folderMenu).toBeFocused();
+
+      // A click outside closes the dialog and still reaches its target.
+      await openFromFolderMenu();
+      await layerRow.click({ position: { x: 90, y: 10 } });
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+
+      assertConsoleClean(gate);
+    } finally {
+      await deleteMap(request, folderMapId);
+    }
+  });
+
+  // =========================================================================
+  // Test 12: Datasets added from a folder's menu go into that folder
+  // =========================================================================
+
+  test('12. datasets added from a collapsed folder menu stay in it after save and reload', async ({ page, request }) => {
+    const seeds: SeededDataset[] = [];
+    let folderMapId = '';
+    try {
+      const first = await seedDataset('E2E Folder Base');
+      seeds.push(first);
+      seeds.push(await seedDataset('E2E Folder Add One'));
+      seeds.push(await seedDataset('E2E Folder Add Two'));
+      folderMapId = await createMap(request, 'E2E Folder Adds');
+      const layerRes = await request.post(`${BASE_URL}/api/maps/${folderMapId}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: first.id },
+      });
+      expect(layerRes.ok(), `Add layer: ${layerRes.status()}`).toBe(true);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/maps/${folderMapId}`);
+      await waitForBuilder(page);
+
+      const baseRow = page.locator('[id^="stack-row-"]').filter({ hasText: first.title });
+      await baseRow.hover();
+      await baseRow.locator('[data-kebab-trigger]').click();
+      await page.getByTestId('kebab-add-to-group').click();
+      await page.getByRole('menuitem', { name: /New group/i }).click();
+
+      const folder = page.locator('[id^="stack-row-group-"]');
+      const inFolder = page.locator('[id^="folder-group-children-"] [id^="stack-row-"]');
+      await expect(inFolder).toHaveCount(1);
+      await folder.getByRole('button', { name: 'Toggle folder group' }).click();
+      await expect(inFolder).toHaveCount(0);
+
+      await folder.locator('[data-kebab-trigger]').focus();
+      await folder.locator('[data-kebab-trigger]').press('Enter');
+      await page.getByRole('menuitem', { name: 'Add layer' }).click();
+      const dialog = page.getByRole('dialog', { name: /add dataset/i });
+      for (const { title } of seeds.slice(1)) {
+        await dialog.getByRole('textbox').first().fill(title);
+        await dialog.getByRole('button', { name: `Add to map: ${title}` }).click();
+        await expect(inFolder.filter({ hasText: title })).toBeVisible();
+      }
+
+      // Closing the dialog opens the editor on the last layer added.
+      await dialog.getByRole('button', { name: 'Close' }).click();
+      await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+
+      const saved = page.waitForResponse((response) => isMapUpdateResponse(response, folderMapId));
+      await page.getByRole('button', { name: /save/i }).first().click();
+      expect((await saved).status()).toBe(200);
+      await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
+
+      await page.reload();
+      await waitForBuilder(page);
+      await expect(folder).toHaveCount(1);
+      await expect(inFolder).toHaveText(seeds.map(({ title }) => new RegExp(title)));
+    } finally {
+      if (folderMapId) await deleteMap(request, folderMapId);
+      for (const { id, title } of seeds) await deleteDataset(id, title);
     }
   });
 });

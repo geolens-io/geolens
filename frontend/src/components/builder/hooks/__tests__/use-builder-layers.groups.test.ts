@@ -26,12 +26,13 @@ function renderBuilderLayers(
   mapData: MapResponse | undefined,
   mapRef: React.RefObject<MaplibreMap | null> = { current: null } as React.RefObject<MaplibreMap | null>,
 ) {
-  const addLayerMutation = { mutate: vi.fn() } as unknown as Parameters<typeof useBuilderLayers>[3];
+  const mutate = vi.fn();
+  const addLayerMutation = { mutate } as unknown as Parameters<typeof useBuilderLayers>[3];
   const removeLayerMutation = removeMutationFrom(vi.fn());
   // 6th positional param bridging into useBuilderSave's Save-diff baseline.
   const saveBaselineSyncRef = { current: { add: () => {}, remove: () => {} } } as unknown as Parameters<typeof useBuilderLayers>[5];
 
-  return renderHook(() =>
+  const hook = renderHook(() =>
     useBuilderLayers(
       mapData,
       mapRef,
@@ -41,6 +42,7 @@ function renderBuilderLayers(
       saveBaselineSyncRef,
     ),
   );
+  return { ...hook, mutate };
 }
 
 describe('useBuilderLayers — group_meta / groupMeta', () => {
@@ -115,14 +117,43 @@ describe('useBuilderLayers — group_meta / groupMeta', () => {
       expect(renderBuilderLayers(grouped(false)).result.current.groupMeta['group-1']).toEqual({ expanded: true });
     });
 
-    it('remembers nothing when it opens by itself for an added layer', () => {
-      const map = grouped(false);
-      map.layers.push(makeMockLayer({ id: 'loose', sort_order: 1 }));
-      const { result } = renderBuilderLayers(map);
-
+    const moveIn = ({ result }: ReturnType<typeof renderBuilderLayers>) =>
       act(() => { result.current.handleAddLayerToExistingGroup('loose', 'group-1'); });
+    const addNew = ({ result, mutate }: ReturnType<typeof renderBuilderLayers>) => {
+      act(() => { result.current.handleAddDataset('ds-new', undefined, 'group-1'); });
+      act(() => { mutate.mock.calls[0][1].onSuccess(makeMockLayer({ id: 'new', sort_order: 2 })); });
+    };
+    const withLoose = (expanded?: boolean) => {
+      const map = grouped(expanded);
+      map.layers.push(makeMockLayer({ id: 'loose', sort_order: 1 }));
+      return map;
+    };
 
-      expect(result.current.groupMeta['group-1']).toEqual({ expanded: true });
+    it.each([
+      ['a layer moved in', moveIn],
+      ['a dataset added to it', addNew],
+    ])('opens for %s and stays open on the next open', (_name, put) => {
+      // Stored closed with the map, with no choice made in this browser.
+      const stored = renderBuilderLayers(withLoose(false));
+      put(stored);
+      expect(stored.result.current.groupMeta['group-1']).toEqual({ expanded: true });
+      stored.unmount();
+      expect(renderBuilderLayers(withLoose(false)).result.current.groupMeta['group-1']).toEqual({ expanded: true });
+
+      // Closed by the user in this browser.
+      localStorage.clear();
+      const closed = renderBuilderLayers(withLoose());
+      toggle(closed);
+      put(closed);
+      closed.unmount();
+      expect(renderBuilderLayers(withLoose()).result.current.groupMeta['group-1']).toEqual({ expanded: true });
+    });
+
+    it.each([
+      ['a layer moved in', moveIn],
+      ['a dataset added to it', addNew],
+    ])('remembers nothing for %s when it is already open', (_name, put) => {
+      put(renderBuilderLayers(withLoose()));
       expect(localStorage).toHaveLength(0);
     });
   });

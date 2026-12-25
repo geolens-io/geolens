@@ -435,6 +435,19 @@ export function useBuilderLayers(
     deletedFoldersRef,
   });
 
+  const setGroupExpanded = useCallback((groupId: string, expanded: boolean) => {
+    setGroupMeta((prev) => ({ ...prev, [groupId]: { expanded } }));
+    // Only folders are remembered; the basemap row starts closed on every open.
+    const shownMapId = layersMapIdRef.current;
+    if (shownMapId && layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
+      writeFolderExpansion(shownMapId, groupId, expanded);
+    }
+  }, []);
+  // Shows a layer that was just put in the folder.
+  const openFolder = useCallback((groupId: string) => {
+    if (!groupMetaRef.current[groupId]?.expanded) setGroupExpanded(groupId, true);
+  }, [setGroupExpanded]);
+
   // Folder-group handlers (create / rename / ungroup / toggle-vis /
   // delete / add-to-group / move-out).
   const {
@@ -449,6 +462,7 @@ export function useBuilderLayers(
     layersRef,
     setLocalLayers,
     setGroupMeta,
+    openFolder,
     setHasUnsavedChanges,
     mapInstanceRef,
     deletedFoldersRef,
@@ -696,14 +710,8 @@ export function useBuilderLayers(
 
   const handleToggleGroupExpand = useCallback((groupId: string) => {
     if (!groupId) return;
-    const expanded = !(groupMetaRef.current[groupId]?.expanded ?? false);
-    setGroupMeta((prev) => ({ ...prev, [groupId]: { expanded } }));
-    // Only folders are remembered; the basemap row starts closed on every open.
-    const shownMapId = layersMapIdRef.current;
-    if (shownMapId && layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
-      writeFolderExpansion(shownMapId, groupId, expanded);
-    }
-  }, []);
+    setGroupExpanded(groupId, !(groupMetaRef.current[groupId]?.expanded ?? false));
+  }, [setGroupExpanded]);
 
   const handleZoomToLayer = useCallback((layerId: string) => {
     const map = mapInstanceRef.current;
@@ -881,15 +889,16 @@ export function useBuilderLayers(
     (
       datasetId: string,
       onSuccessCb?: (newLayerId: string) => void,
-      parentGroupId?: string | null,
+      requestedGroupId?: string | null,
       datasetName?: string,
     ) => {
       if (!mapId) return;
       // New layers prepend at the top of the user stack with sort_order 0; the
       // mutation's invalidation renumbers existing layers. Appending would bury
-      // the new layer and conflict with the auto-open flyout UX.
+      // the new layer and conflict with the auto-open flyout UX. A folder's new
+      // layer goes after its last child, so the server appends it.
       addLayerMutation.mutate(
-        { mapId, data: { dataset_id: datasetId, sort_order: 0 } },
+        { mapId, data: requestedGroupId ? { dataset_id: datasetId } : { dataset_id: datasetId, sort_order: 0 } },
         {
           onSuccess: (createdLayer) => whenActive(() => {
             // Optimistically merge every created layer into localLayers and the
@@ -899,6 +908,11 @@ export function useBuilderLayers(
             // duplicating). A folder-group drop is the same insertion, also
             // stamping parent_group_id.
             if (createdLayer?.id) {
+              // The folder may have been removed or ungrouped while the request
+              // ran; the layer then goes to the top like any other add.
+              const parentGroupId = layersRef.current.some((l) => l.id === requestedGroupId)
+                ? requestedGroupId
+                : null;
               // Prepending renumbers existing siblings locally (an unpersisted
               // diff), which is what the dirty flag below is for. On a fresh map
               // the POST-created layer alone is the saved state, so marking
@@ -917,21 +931,15 @@ export function useBuilderLayers(
                 ? { ...createdLayer, parent_group_id: parentGroupId }
                 : { ...createdLayer };
               setLocalLayers((prev) => {
-                const existingIdx = prev.findIndex((l) => l.id === createdLayer.id);
-                if (existingIdx >= 0) {
-                  // Already present (e.g. a refetch landed first): don't
-                  // duplicate. Only stamp group membership on a folder drop.
-                  if (!parentGroupId) return prev;
-                  const existing = prev[existingIdx] as GroupedLayer;
-                  if (existing.parent_group_id === parentGroupId) return prev;
-                  const next = [...prev];
-                  next[existingIdx] = { ...existing, parent_group_id: parentGroupId } as MapLayerResponse;
-                  return next;
-                }
+                // A refetch may have listed the layer already: move that row instead
+                // of adding a second one, unless it was put in a folder since.
+                const existing = prev.find((l) => l.id === createdLayer.id) as GroupedLayer | undefined;
+                if (existing?.parent_group_id) return prev;
+                const next = prev.filter((l) => l.id !== createdLayer.id);
 
                 if (!parentGroupId) {
                   // Prepend at the top (sort_order 0) and renumber, matching the add request.
-                  return [insertedLayer as MapLayerResponse, ...prev].map((l, i) => ({ ...l, sort_order: i }));
+                  return [{ ...insertedLayer, ...existing } as MapLayerResponse, ...next].map((l, i) => ({ ...l, sort_order: i }));
                 }
 
                 // Insert adjacent to the group's existing block, not at index 0:
@@ -939,19 +947,18 @@ export function useBuilderLayers(
                 // child, so prepending would drag the group to the stack top after
                 // a save/reload. Insert after the group's last child (or the group
                 // row itself when empty) so the first child's position never moves.
-                const groupIdx = prev.findIndex((l) => l.id === parentGroupId);
+                const groupIdx = next.findIndex((l) => l.id === parentGroupId);
                 let lastChildIdx = -1;
-                for (let i = prev.length - 1; i >= 0; i--) {
-                  if ((prev[i] as GroupedLayer).parent_group_id === parentGroupId) {
+                for (let i = next.length - 1; i >= 0; i--) {
+                  if ((next[i] as GroupedLayer).parent_group_id === parentGroupId) {
                     lastChildIdx = i;
                     break;
                   }
                 }
                 const insertIdx = lastChildIdx >= 0
                   ? lastChildIdx + 1
-                  : (groupIdx >= 0 ? groupIdx + 1 : prev.length);
-                const next = [...prev];
-                next.splice(insertIdx, 0, insertedLayer as MapLayerResponse);
+                  : (groupIdx >= 0 ? groupIdx + 1 : next.length);
+                next.splice(insertIdx, 0, { ...insertedLayer, ...existing, parent_group_id: parentGroupId } as MapLayerResponse);
                 return next.map((l, i) => ({ ...l, sort_order: i }));
               });
               // Keep the saved baseline in sync (as handleDuplicateRendering
@@ -975,9 +982,7 @@ export function useBuilderLayers(
                 // Group membership is unsaved frontend state: mark dirty so Save
                 // persists it and the refetch sync doesn't wipe it, and
                 // auto-expand the group so the child is visible.
-                setGroupMeta((prev) =>
-                  prev[parentGroupId]?.expanded ? prev : { ...prev, [parentGroupId]: { expanded: true } },
-                );
+                openFolder(parentGroupId);
               }
             }
             // Named toast when datasetName is provided; generic otherwise.
@@ -1005,7 +1010,7 @@ export function useBuilderLayers(
         },
       );
     },
-    [mapId, addLayerMutation, t, saveBaselineSyncRef, whenActive],
+    [mapId, addLayerMutation, t, saveBaselineSyncRef, whenActive, openFolder],
   );
   // Adds the entry intent's dataset once. Depends on mapData so the effect
   // re-evaluates once initializedRef is set.
@@ -1091,12 +1096,16 @@ export function useBuilderLayers(
       { mapId, data },
       {
         onSuccess: (createdLayer) => whenActive(() => {
+          // The stack doesn't draw a row whose folder was removed while the request ran.
+          const parentGroupId = layersRef.current.some((l) => l.id === sourceParentGroupId)
+            ? sourceParentGroupId
+            : null;
           // The updater stays pure; the useLayoutEffect mirror syncs layersRef
           // from committed state, the one StrictMode-safe place the ref updates.
           setLocalLayers((prev) => {
             if (prev.some((candidate) => candidate.id === createdLayer.id)) return prev;
-            const duplicate: GroupedLayer = sourceParentGroupId
-              ? { ...createdLayer, parent_group_id: sourceParentGroupId }
+            const duplicate: GroupedLayer = parentGroupId
+              ? { ...createdLayer, parent_group_id: parentGroupId }
               : { ...createdLayer };
             const sourceIdx = prev.findIndex((candidate) => candidate.id === layerId);
             const next = [...prev];
