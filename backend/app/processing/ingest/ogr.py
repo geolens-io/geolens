@@ -138,6 +138,16 @@ _GDAL_FAILURE_CLASSES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+_NOT_UTF8_RE = re.compile(
+    r'Non UTF-8 content found|invalid byte sequence for encoding "UTF8": 0x(?!00)'
+)
+_TEXT_NOT_UTF8 = FixedReason(
+    "The text in this file isn't UTF-8, so nothing was imported. Save the file as "
+    "UTF-8 and upload it again. In Excel, choose the file type CSV UTF-8. For a "
+    "Shapefile, check that the .cpg file names the encoding its text uses.",
+    code="text_not_utf8",
+)
+
 # Human-readable label per uploaded extension, used only to phrase the
 # friendly "could not open" message below. Unknown/missing extensions fall
 # back to a generic "spatial data" phrasing.
@@ -197,6 +207,8 @@ def _raise_gdal_failure(
     )
     if _is_unopenable_source_stderr(stderr_text):
         raise IngestionError(_friendly_open_failure_message(original_filename))
+    if _NOT_UTF8_RE.search(stderr_text):
+        raise IngestionError(_TEXT_NOT_UTF8)
     raise IngestionError(_gdal_failure_reason(tool, returncode, stderr_text))
 
 

@@ -65,6 +65,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   source_count_mismatch: 'errors.jobFailureSourceCountMismatch',
   stale_never_committed: 'errors.jobFailureStaleNeverCommitted',
   stale_never_queued: 'errors.jobFailureStaleNeverQueued',
+  text_not_utf8: 'errors.jobFailureTextNotUtf8',
   transfer_orphaned: 'errors.jobFailureTransferOrphaned',
   transfer_refused: 'errors.jobFailureTransferRefused',
   upload_abandoned: 'errors.jobFailureUploadAbandoned',
