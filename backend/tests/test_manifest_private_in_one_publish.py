@@ -792,6 +792,89 @@ async def test_a_map_left_as_it_is_leaves_the_maps_that_depend_on_it(
     assert await _level(test_db_session, other_id) == "internal"
 
 
+async def test_maps_that_fail_one_after_another_end_the_judging(
+    client, test_db_session, user, data
+):
+    """The third map's error keeps the roads shared, which fails the second
+    map, which keeps the parks shared, which fails the first. None is lowered,
+    and the publish is judged once for each map it drops."""
+    parks_id, first_id = await _both(test_db_session, user, data, "internal")
+    headers = test_db_session.info["publisher_headers"]
+    roads = await _uploaded(client, headers, "roads-data")
+    roads_id = await _published_v2(
+        test_db_session, user, {**roads, "visibility": "internal"}
+    )
+    await _set_record(test_db_session, roads_id, "internal", "published")
+    parks_layer = _layer(dataset_key=DATA)
+    roads_layer = _layer("roads", dataset_key="roads-data")
+    second = _map("second-map", parks_layer, roads_layer, visibility="internal")
+    third = _map("third-map", roads_layer, visibility="internal")
+    made = await _apply_maps(test_db_session, user, second, third)
+    ids = [first_id, *(result.map_id for result in made.maps)]
+    runs = []
+    real = manifest_service._run_entries
+
+    async def counted(*args):
+        runs.append(args[1].dry_run)
+        return await real(*args)
+
+    with patch.object(manifest_service, "_run_entries", counted):
+        result, maps, _ = await _publish(
+            test_db_session,
+            user,
+            data(visibility="private"),
+            _map_entry(visibility="private"),
+            {**second, "visibility": "private"},
+            {**third, "visibility": "private", "basemap_style": "no-such-basemap"},
+            also={**roads, "visibility": "private"},
+        )
+
+    assert runs == [True, True, True, False]
+    assert result.action == "error"
+    assert [on_map.action for on_map in maps] == ["error"] * 3
+    assert [await _level(test_db_session, id_) for id_ in ids] == ["internal"] * 3
+    for dataset_id in (parks_id, roads_id):
+        assert (await _record(test_db_session, dataset_id))[0] == "internal"
+
+
+@pytest.mark.parametrize(
+    "by_hand", ["nothing", "added", "removed", "swapped", "private", "internal"]
+)
+async def test_a_republished_group_map_ends_shared_as_the_manifest_says(
+    test_db_session, user, data, by_hand
+):
+    """Sharing the map already has isn't written again; any change made in
+    between is put back."""
+    _, map_id = await _both(test_db_session, user, data, "internal")
+    first, second, third = [
+        (await _group(test_db_session, user.id)).id for _ in range(3)
+    ]
+    entry = _map_entry(visibility="private", groups=[str(first), str(second)])
+    await _apply_maps(test_db_session, user, entry)
+    assert await _map_grants(test_db_session, map_id) == {first, second}
+    if by_hand in ("added", "swapped"):
+        test_db_session.add(MapGroupGrant(map_id=map_id, group_id=third))
+    if by_hand in ("removed", "swapped"):
+        await test_db_session.execute(
+            delete(MapGroupGrant).where(
+                MapGroupGrant.map_id == map_id, MapGroupGrant.group_id == second
+            )
+        )
+    await test_db_session.commit()
+    if by_hand in ("private", "internal"):
+        await _reshare(map_id, by_hand)
+    audited = await _audited(test_db_session, map_id, "groups")
+
+    [again] = (await _apply_maps(test_db_session, user, entry)).maps
+
+    assert (again.action, again.visibility) == ("update", "restricted"), again
+    assert await _level(test_db_session, map_id) == "restricted"
+    assert await _map_grants(test_db_session, map_id) == {first, second}
+    written = await _audited(test_db_session, map_id, "groups") - audited
+    # An internal map keeps its grants, so there only the level is written.
+    assert written == int(by_hand not in ("nothing", "internal"))
+
+
 async def _sharing_changes(session, map_id) -> list[tuple[str, str]]:
     """Every level change the map's history tells of since it was created."""
     changes = []
