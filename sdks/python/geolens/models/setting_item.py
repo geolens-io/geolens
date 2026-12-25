@@ -22,8 +22,8 @@ class SettingItem:
         source (str): Where the value came from: 'default' (built-in default), 'overridden' (admin set via UI), or
             'env_only' (configured via environment variable, read-only).
         label (str): Human-readable label for display in the admin UI.
-        default_value (Any | Unset): Runtime default the setting resets to. Reported for overridden settings and for
-            embedding_dims.
+        default_value (Any | Unset): Runtime default the setting resets to. Reported for embedding_dims and for
+            overridden settings other than the public addresses.
     """
 
     key: str

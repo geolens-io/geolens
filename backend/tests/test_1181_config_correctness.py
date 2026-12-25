@@ -174,6 +174,28 @@ class TestBug009ValidateBeforeSideEffects:
         assert (item["value"], item["default_value"]) == (3, None)
 
     @pytest.mark.anyio
+    async def test_an_overridden_public_address_names_no_default(
+        self, client: AsyncClient, admin_auth_header: dict
+    ):
+        saved = await client.put(
+            "/settings/",
+            json={"settings": {"public_app_url": "https://maps.example.com"}},
+            headers=admin_auth_header,
+        )
+        assert saved.status_code == 200, saved.text
+        try:
+            resp = await client.get("/settings/all/", headers=admin_auth_header)
+            tab = resp.json()["tabs"]["general"]
+            item = next(i for i in tab if i["key"] == "public_app_url")
+            assert (item["source"], item["default_value"]) == ("overridden", None)
+        finally:
+            await client.post(
+                "/settings/reset/",
+                json={"keys": ["public_app_url"]},
+                headers=admin_auth_header,
+            )
+
+    @pytest.mark.anyio
     async def test_invalid_integer_setting_rejected(
         self, client: AsyncClient, admin_auth_header: dict
     ):

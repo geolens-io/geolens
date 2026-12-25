@@ -17418,7 +17418,7 @@ export interface components {
             label: string;
             /**
              * Default Value
-             * @description Runtime default the setting resets to. Reported for overridden settings and for embedding_dims.
+             * @description Runtime default the setting resets to. Reported for embedding_dims and for overridden settings other than the public addresses.
              */
             default_value?: unknown;
         };

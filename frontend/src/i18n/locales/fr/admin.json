@@ -909,7 +909,8 @@
       "on": "activé",
       "off": "désactivé",
       "empty": "vide",
-      "noLimit": "sans limite"
+      "noLimit": "sans limite",
+      "rateLimit": "La valeur par défaut s'applique immédiatement, sans enregistrer. Elle peut laisser passer plus de requêtes ou refuser des personnes qui respectent votre limite actuelle."
     }
   },
   "infrastructure": {

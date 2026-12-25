@@ -909,7 +909,8 @@
       "on": "activado",
       "off": "desactivado",
       "empty": "vacío",
-      "noLimit": "sin límite"
+      "noLimit": "sin límite",
+      "rateLimit": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede dejar pasar más solicitudes o rechazar a personas que respetan su límite actual."
     }
   },
   "infrastructure": {

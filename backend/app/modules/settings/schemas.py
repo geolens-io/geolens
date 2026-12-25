@@ -178,7 +178,7 @@ class SettingItem(BaseModel):
     label: str = Field(description="Human-readable label for display in the admin UI.")
     default_value: Any = Field(
         default=None,
-        description="Runtime default the setting resets to. Reported for overridden settings and for embedding_dims.",
+        description="Runtime default the setting resets to. Reported for embedding_dims and for overridden settings other than the public addresses.",
     )
 
 

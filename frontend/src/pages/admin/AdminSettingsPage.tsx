@@ -65,6 +65,8 @@ const RESET_WARNINGS: Record<string, string> = {
   llm_provider: 'settings.resetConfirm.aiDestination',
   openai_base_url: 'settings.resetConfirm.aiDestination',
   embedding_base_url: 'settings.resetConfirm.aiDestination',
+  login_rate_limit: 'settings.resetConfirm.rateLimit',
+  global_rate_limit: 'settings.resetConfirm.rateLimit',
   ai_enabled: 'settings.resetConfirm.loosens',
   require_metadata_for_publish: 'settings.resetConfirm.loosens',
   max_storage_bytes_per_user: 'settings.resetConfirm.loosens',

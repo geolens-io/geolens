@@ -543,10 +543,16 @@ async def get_all_settings(
             source=source,
             label=cfg.label,
             # Lets the UI say what a reset puts back, and tell one that changes
-            # the live width from one that only drops an equal override.
+            # the live width from one that only drops an equal override. The
+            # public addresses follow the request once reset, so the plain
+            # default would name the wrong one.
             default_value=(
                 await cfg.resolved_default(db)
-                if source == "overridden" or cfg is EMBEDDING_DIMS
+                if cfg is EMBEDDING_DIMS
+                or (
+                    source == "overridden"
+                    and cfg.key not in ("public_app_url", "public_api_url")
+                )
                 else None
             ),
         )

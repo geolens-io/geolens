@@ -56,11 +56,16 @@ export function ResetConfirmDialog({ setting, title, warning, children, onAnswer
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title ?? t('settings.auth.resetConfirmTitle')}</AlertDialogTitle>
-          <AlertDialogDescription>{warning}</AlertDialogDescription>
-          {current !== null && standard !== null && (
-            <p className="text-sm break-words">{t('settings.resetConfirm.values', { current, standard })}</p>
-          )}
-          {children}
+          {/* All of it is the description, so a screen reader reads the values and warnings too. */}
+          <AlertDialogDescription asChild>
+            <div className="space-y-2">
+              <p>{warning}</p>
+              {current !== null && standard !== null && (
+                <p className="break-words text-foreground">{t('settings.resetConfirm.values', { current, standard })}</p>
+              )}
+              {children}
+            </div>
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>

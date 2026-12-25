@@ -909,7 +909,8 @@
       "on": "ein",
       "off": "aus",
       "empty": "leer",
-      "noLimit": "keine Grenze"
+      "noLimit": "keine Grenze",
+      "rateLimit": "Der Standard gilt sofort, ohne Speichern. Er kann mehr Anfragen zulassen oder Personen abweisen, die Ihre jetzige Grenze einhalten."
     }
   },
   "infrastructure": {

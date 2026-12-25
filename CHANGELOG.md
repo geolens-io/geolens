@@ -705,8 +705,10 @@ restart and what to do when an upgrade fails partway.
   sign-ups, an empty job list says whether filters caused it, Settings > Map
   states the limits of the default view, embeddings can't be started without
   their API key, and deleting an empty group no longer speaks of its members.
-- In Admin settings, a reset that loosens a rule, deletes something or breaks
-  addresses in use asks first and names the present value and the default.
+- In Admin settings, a reset asks first when it deletes something, changes a
+  public address, the AI service, a request rate limit or a per-user limit, or
+  loosens a sign-up, publishing or sharing rule. For simple values it names the
+  present value and the default.
 - Published Maps also lists a map that only an embed token opens.
 - Sign-in says when an account waits for its email address to be confirmed, or
   when you declined at the sign-in provider. A refused configuration import

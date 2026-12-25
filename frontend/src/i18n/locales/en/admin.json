@@ -931,7 +931,8 @@
       "on": "on",
       "off": "off",
       "empty": "empty",
-      "noLimit": "no limit"
+      "noLimit": "no limit",
+      "rateLimit": "The default takes effect immediately, without pressing Save. It can let more requests through, or refuse people who stay within your present limit."
     }
   },
   "saml": {
