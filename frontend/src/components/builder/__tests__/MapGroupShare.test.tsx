@@ -72,6 +72,19 @@ describe('MapGroupShare', () => {
     expect(screen.queryByText('Groups saved.')).not.toBeInTheDocument();
   });
 
+  it('counts shared datasets and hidden layers next to that warning', async () => {
+    vi.mocked(toast.warning).mockClear();
+    mockSet.mockResolvedValue({
+      visibility: 'public', groups: [SURVEYORS, PLANNERS], shared_dataset_ids: ['d-1'], hidden_layers: [{}, {}],
+    } as never);
+    const { user } = setup({ visibility: 'restricted', groups: [SURVEYORS] });
+    await pick(user, 'Planners');
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenLastCalledWith(expect.stringMatching(/1 .*2 /));
+  });
+
   it('reports a group change until it is saved', async () => {
     mockSet.mockResolvedValue({ visibility: 'restricted', groups: [], shared_dataset_ids: [], hidden_layers: [] } as never);
     const onUnsavedChange = vi.fn();

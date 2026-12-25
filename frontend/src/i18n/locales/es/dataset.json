@@ -204,7 +204,7 @@
     "removed": "{{name}} quitado. Guarde para aplicar.",
     "save": "Guardar grupos",
     "saved": "Grupos guardados. Este conjunto de datos ahora es {{visibility}}.",
-    "audienceDiffers": "Guardado, pero la visibilidad ahora es: {{visibility}}. Puede que se haya cambiado entretanto en otro lugar. Comprueba quién tiene acceso.",
+    "audienceDiffers": "Guardado, pero la visibilidad ahora es: {{visibility}}. Puede que se haya cambiado entretanto en otro lugar. Compruebe quién tiene acceso.",
     "failed": "No se pudieron guardar los grupos",
     "loadFailed": "No se pudieron cargar sus grupos",
     "effectPrivateEmpty": "Este conjunto de datos es Privado. Añada un grupo y guarde para que pase a Restringido.",

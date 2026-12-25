@@ -54,14 +54,14 @@ export function MapGroupShare({
   const [gap, setGap] = useState<MapLayerAccessGap[] | null>(null);
 
   function announceSaved(result: MapGroupsResponse) {
-    if (audienceDiffers(visibility, result.visibility)) {
+    const differs = audienceDiffers(visibility, result.visibility);
+    if (differs) {
       toast.warning(t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, result.visibility) }));
-      return;
     }
     const shared = result.shared_dataset_ids?.length ?? 0;
     const hidden = result.hidden_layers?.length ?? 0;
     if (shared === 0 && hidden === 0) {
-      announce(t(SAVED_KEYS[result.visibility] ?? 'share.groups.saved'));
+      if (!differs) announce(t(SAVED_KEYS[result.visibility] ?? 'share.groups.saved'));
       return;
     }
     // The toast's own live region reads this out, so it isn't announced twice.

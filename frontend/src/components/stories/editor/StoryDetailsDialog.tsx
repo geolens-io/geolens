@@ -66,6 +66,8 @@ interface SaveFailure {
   maps?: MapsBlockingStory;
   /** Everything is saved, but these groups, picked by someone else, still read the story. */
   stillShared?: GroupRef[];
+  /** The visibility the server answered with, when someone else changed it. */
+  changed?: string | null;
 }
 
 interface StoryDetailsDialogProps {
@@ -131,9 +133,13 @@ function StoryDetailsForm({
   const [title, setTitle] = useState(story.title);
   const [summary, setSummary] = useState(story.summary ?? '');
   const [visibility, setVisibility] = useState<string>(story.visibility);
-  // A picked visibility is sent even when the page's copy already has it: the
-  // story may have been changed somewhere else since.
   const [picked, setPicked] = useState(false);
+  // Private is sent even when the page's copy already has it, since the story
+  // may have been opened up elsewhere. A wider level that was only put back
+  // isn't: it could reopen a story someone else has closed.
+  const sendsVisibility = picked && (visibility !== story.visibility || visibility === 'private');
+  // A visibility someone else changed, found by a save that then failed.
+  const [changedEarlier, setChangedEarlier] = useState<string | null>(null);
   const [cover, setCover] = useState<string | null>(story.cover_asset_id ?? null);
   // Saving mid-upload would keep the old cover and close the dialog, cancelling the upload.
   const [coverUploading, setCoverUploading] = useState(false);
@@ -178,26 +184,29 @@ function StoryDetailsForm({
     const body: StoryUpdate = {};
     if (title.trim() !== story.title) body.title = title.trim();
     if ((summary.trim() || null) !== story.summary) body.summary = summary.trim() || null;
-    if (picked) body.visibility = visibility as StoryVisibility;
+    if (sendsVisibility) body.visibility = visibility as StoryVisibility;
     if (cover !== (story.cover_asset_id ?? null)) body.cover_asset_id = cover;
 
     const pending: SavedPart[] = [];
     if (Object.keys(body).length > 0) pending.push('details');
     if (groups.dirty) pending.push('groups');
     // Narrowing goes first, so a refusal halfway never leaves a wider audience
-    // than either state, and Private narrows whatever the story is now. New groups wait for a wider visibility too: under it
-    // they add no readers, so no map has to be shared with them.
+    // than either state, and Private narrows whatever the story is now. New
+    // groups wait for a wider visibility too: under it they add no readers, so
+    // no map has to be shared with them.
     const addsGroups = groups.selected.some((group) => !currentGroups.some((g) => g.id === group.id));
     const detailsFirst =
-      picked && (visibility === 'private' || reach(visibility) < reach(story.visibility) || addsGroups);
+      sendsVisibility && (visibility === 'private' || reach(visibility) < reach(story.visibility) || addsGroups);
     if (!detailsFirst) pending.reverse();
 
     const same = captureAccount();
     let saved: SavedPart | null = null;
-    let answered: string = visibility;
+    let changed = sendsVisibility ? null : changedEarlier;
+    let sharedMaps = 0;
     let groupsNote: string | null = null;
     let hiddenDatasets: HiddenDatasets = [];
     setFailure(null);
+    setChangedEarlier(null);
     setSaving(true);
     try {
       for (const part of pending) {
@@ -205,8 +214,9 @@ function StoryDetailsForm({
           const result = await updateStory(story.id, body);
           if (!same()) return;
           onSaved(result);
-          answered = result.visibility;
-          setVisibility(answered);
+          if (audienceDiffers(visibility, result.visibility)) changed = result.visibility;
+          else if (sendsVisibility) changed = null;
+          setVisibility(result.visibility);
           setPicked(false);
           // Someone else shared the story after this dialog read its groups.
           if (visibility === 'private' && result.visibility === 'restricted' && !groups.dirty) {
@@ -227,25 +237,21 @@ function StoryDetailsForm({
           if (!same()) return;
           groups.reset();
           onGroupsSaved(result);
-          answered = result.visibility;
           // A visibility still to be saved stays picked.
-          if (detailsFirst || !picked) setVisibility(answered);
+          const visibilityWaits = sendsVisibility && !detailsFirst;
+          if (audienceDiffers(visibilityWaits ? story.visibility : visibility, result.visibility)) {
+            changed = result.visibility;
+          }
+          if (!visibilityWaits) setVisibility(result.visibility);
           setGroupMaps(null);
           hiddenDatasets = result.hidden_datasets ?? [];
-          const shared = result.shared_map_ids?.length ?? 0;
+          sharedMaps = result.shared_map_ids?.length ?? 0;
           groupsNote =
-            shared > 0
-              ? t('groups.sharedMaps', { count: shared })
+            sharedMaps > 0
+              ? t('groups.sharedMaps', { count: sharedMaps })
               : t(GROUPS_SAVED_KEYS[result.visibility] ?? 'groups.saved');
         }
         saved = part;
-      }
-      if (audienceDiffers(visibility, answered)) {
-        setFailure({
-          saved: null,
-          reason: t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, answered) }),
-        });
-        return;
       }
     } catch (err) {
       if (!same()) return;
@@ -254,14 +260,26 @@ function StoryDetailsForm({
       const part = pending[saved === null ? 0 : 1];
       if (part === 'groups') {
         setGroupMaps(maps ?? null);
-        setFailure({ saved, reason: maps ? undefined : formatMutationError('stories:groups.failed', err) });
+        setFailure({ saved, changed, reason: maps ? undefined : formatMutationError('stories:groups.failed', err) });
       } else {
-        setFailure({ saved, maps, reason: maps ? undefined : formatMutationError('stories:details.saveFailed', err) });
+        setFailure({
+          saved,
+          maps,
+          changed,
+          reason: maps ? undefined : formatMutationError('stories:details.saveFailed', err),
+        });
       }
+      setChangedEarlier(changed);
       if (hiddenDatasets.length > 0) setHidden({ datasets: hiddenDatasets, closes: false });
       return;
     } finally {
       setSaving(false);
+    }
+    if (changed) {
+      setFailure({ saved: null, changed });
+      if (sharedMaps > 0) toast.success(groupsNote);
+      if (hiddenDatasets.length > 0) setHidden({ datasets: hiddenDatasets, closes: false });
+      return;
     }
     if (pending.includes('details')) toast.success(t('details.saved'), { description: groupsNote });
     else if (groupsNote) toast.success(groupsNote);
@@ -332,6 +350,11 @@ function StoryDetailsForm({
           {failure.saved === 'groups' && <p>{t('details.onlyGroupsSaved')}</p>}
           {failure.saved === 'details' && <p>{t('details.onlyDetailsSaved')}</p>}
           {failure.reason && <p>{failure.reason}</p>}
+          {failure.changed && (
+            <p>
+              {t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, failure.changed) })}
+            </p>
+          )}
           {failure.stillShared && (
             <p>{t('details.stillShared', { groups: failure.stillShared.map((g) => g.name).join(', ') })}</p>
           )}
@@ -341,7 +364,10 @@ function StoryDetailsForm({
               <BlockingMapsList maps={failure.maps.maps} unreadableMaps={failure.maps.unreadableMaps} />
             </>
           ) : (
-            !failure.saved && !failure.reason && !failure.stillShared && <p>{t('groups.notSaved')}</p>
+            !failure.saved &&
+            !failure.reason &&
+            !failure.stillShared &&
+            !failure.changed && <p>{t('groups.notSaved')}</p>
           )}
         </div>
       )}

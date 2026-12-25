@@ -207,7 +207,7 @@ describe('sharing in the story details dialog', () => {
     expect(server.visibility).toBe('private');
   });
 
-  it('sends a picked visibility the page already has', async () => {
+  it('sends Private when it is picked, even if the page already has it', async () => {
     const { user, onOpenChange } = openDialog(STORY);
     await pickVisibility(user, 'Internal');
     await pickVisibility(user, 'Private');
@@ -232,6 +232,69 @@ describe('sharing in the story details dialog', () => {
     expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
     expect(toast.success).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('does not reopen a story closed meanwhile when Public was only put back', async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'public' });
+    await pickVisibility(user, 'Private');
+    await pickVisibility(user, 'Public');
+    await user.type(screen.getByLabelText('Title'), '!');
+    server = { ...server, visibility: 'private' };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Private.');
+    expect(calls).toEqual(['details {"title":"Hurricanes!"}']);
+    expect(server.visibility).toBe('private');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('names the hidden data as well as a visibility changed meanwhile', async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
+    unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];
+    await addGroup(user, 'Surveyors');
+    server = { ...server, visibility: 'private' };
+    await saveDetails(user);
+
+    const notice = await screen.findByRole('alertdialog', { name: 'Some data is hidden from these groups' });
+    expect(within(notice).getByRole('link', { name: 'Private parcels' })).toBeInTheDocument();
+    await user.click(within(notice).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Saved, but the visibility is now Restricted.');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps naming a visibility changed meanwhile when the title is refused, then saved', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    vi.mocked(updateStory).mockRejectedValueOnce(new ApiError('Nope', 500));
+    await removeGroup(user, 'Surveyors');
+    await user.type(screen.getByLabelText('Title'), '!');
+    server = { ...server, visibility: 'public' };
+    await saveDetails(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Nope');
+    expect(alert).toHaveTextContent('the visibility is now Public.');
+
+    await saveDetails(user);
+    await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('Nope'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Saved, but the visibility is now Public.');
+    expect(server.title).toBe('Hurricanes!');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('reports no change by someone else when a wider visibility is refused', async () => {
+    const { user } = openDialog(RESTRICTED);
+    vi.mocked(updateStory).mockRejectedValueOnce(new ApiError('Nope', 500));
+    await removeGroup(user, 'Surveyors');
+    await pickVisibility(user, 'Public');
+    await saveDetails(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Nope');
+    expect(alert).not.toHaveTextContent('the visibility is now');
   });
 
   it('narrows the visibility before it touches the groups', async () => {
