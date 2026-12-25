@@ -184,6 +184,10 @@ restart and what to do when an upgrade fails partway.
   Direct saves without a token still use the current column.
 - The dataset download menu lets you cancel an export. Browsers with a file
   picker that supports streaming write the download directly to the chosen file.
+- Below 1100 px, where the map builder's sidebar shrinks to icons, a new Layers
+  button opens the full layer list over the map. On a tablet you can now show,
+  hide, reorder, rename, group and search layers, by touch or keyboard. The icon
+  of a hidden layer is dimmed and says so to screen readers.
 
 ### Changed
 
@@ -728,10 +732,6 @@ restart and what to do when an upgrade fails partway.
 - When the builder's side panels squeeze the map, the legend narrows, then
   folds to its button, so it no longer covers the panel beside it. It is hidden
   while the map is less than about 100 px wide.
-- Below 1100 px, where the map builder's sidebar shrinks to icons, a new Layers
-  button opens the full layer list over the map. On a tablet you can now show,
-  hide, reorder, rename, group and search layers, by touch or keyboard. The icon
-  of a hidden layer is dimmed and says so to screen readers.
 - The sign-in page has one top-level heading, and headings on the Import page
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in

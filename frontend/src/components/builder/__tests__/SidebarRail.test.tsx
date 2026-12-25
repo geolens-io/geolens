@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@/test/test-utils';
+import { act, fireEvent, render, screen } from '@/test/test-utils';
 import { SidebarRail } from '../SidebarRail';
 import type { MapLayerResponse } from '@/types/api';
 
@@ -145,6 +145,19 @@ describe('SidebarRail layers button', () => {
 
     rerender(<SidebarRail {...defaultProps({ onOpenLayers, isLayersOpen: true })} />);
     expect(button).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('SidebarRail Layers button tooltip', () => {
+  it.each([
+    ['opens for keyboard focus', true],
+    ['stays closed when focus returns after a tap', false],
+  ])('%s', (_name, focusVisible) => {
+    render(<SidebarRail {...defaultProps()} />);
+    const button = screen.getByTestId('rail-layers-btn');
+    vi.spyOn(button, 'matches').mockReturnValue(focusVisible);
+    act(() => button.focus());
+    expect(screen.queryAllByRole('tooltip')).toHaveLength(focusVisible ? 1 : 0);
   });
 });
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { DndContext, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
@@ -66,7 +67,7 @@ const LAYERS = [
   makeLayer('stops', 'Stops', { parent_group_id: 'group' }),
 ];
 
-function Harness({ initialSelection = [] as string[] }) {
+function Harness({ initialSelection = [] as string[], onClosed = () => {} }) {
   const [open, setOpen] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set(initialSelection));
@@ -82,7 +83,7 @@ function Harness({ initialSelection = [] as string[] }) {
       <span data-testid="dragging">{String(dragging)}</span>
       <LayerStackSheet
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => { flushSync(() => setOpen(false)); onClosed(); }}
         returnFocus={() => screen.getByText('Layers button').focus()}
         isDragging={dragging}
       >
@@ -222,6 +223,35 @@ describe('LayerStackSheet Escape', () => {
     expect(row('roads')).toBeNull();
 
     await expectEscapeEndsModeFirst(user, () => expect(search).toHaveValue(''));
+  });
+
+  it('ends the search but keeps the selection when Escape is pressed on a row', async () => {
+    const user = userEvent.setup();
+    render(<Harness initialSelection={['parks', 'roads']} />);
+    const search = screen.getByRole('searchbox', { name: 'Filter layers by name' });
+    // By keyboard: a pointer press outside the rows would clear the selection.
+    act(() => search.focus());
+    await user.keyboard('par');
+    expect(screen.getByRole('toolbar')).toBeInTheDocument();
+    act(() => row('parks').focus());
+
+    await user.keyboard('{Escape}');
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('toolbar')).toBeInTheDocument();
+
+    await expectEscapeEndsModeFirst(user, () => expect(screen.queryByRole('toolbar')).toBeNull());
+  });
+
+  it('leaves focus with whatever took it as the sheet closed', async () => {
+    const user = userEvent.setup();
+    render(<><Harness onClosed={() => screen.getByText('Opened next').focus()} /><button type="button">Opened next</button></>);
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // test-wait: Radix hands focus back in a timeout after the sheet unmounts
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(screen.getByText('Opened next')).toHaveFocus();
   });
 
   it('closes on the first Escape with no mode active and returns focus', async () => {

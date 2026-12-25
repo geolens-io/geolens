@@ -1375,7 +1375,7 @@
     "toggleSublayerVisibility": "Alternar la visibilidad de {{name}}"
   },
   "rail": {
-    "hiddenLayer": "{{name}} (oculta)",
+    "hiddenLayer": "{{name}} (no visible)",
     "aiDisabled": "IA desactivada por el administrador",
     "toolsLabel": "Herramientas del editor",
     "aiUnavailable": "IA no disponible",

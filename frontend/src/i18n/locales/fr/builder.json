@@ -1375,7 +1375,7 @@
     "toggleSublayerVisibility": "Afficher ou masquer {{name}}"
   },
   "rail": {
-    "hiddenLayer": "{{name}} (masquée)",
+    "hiddenLayer": "{{name}} (non visible)",
     "aiDisabled": "IA désactivée par l'administrateur",
     "toolsLabel": "Outils de l'éditeur",
     "aiUnavailable": "IA indisponible",

@@ -2091,6 +2091,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                 onAddDataset={closingLayerSheet(handlePanelAddDataset)}
                 onAddLayerToGroup={closingLayerSheet(handleAddLayerToFolderGroup)}
                 onSettingsClick={closingLayerSheet(handlePanelSettingsClick)}
+                onDuplicate={closingLayerSheet(handleRowDuplicate)}
                 onZoomToLayer={closingLayerSheet(layers.handleZoomToLayer)}
                 onAnalyzeLayer={closingLayerSheet(handleAnalyzeLayer)}
                 onOpenAttributeTable={closingLayerSheet(handleOpenAttributeTable)}

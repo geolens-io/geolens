@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { toast } from 'sonner';
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import { MapBuilderPage } from '@/pages/MapBuilderPage';
+import { SUGGESTED_DATASETS } from '@/components/builder/suggested-datasets';
 import { AnalysisJobWatcher } from '@/components/analysis/AnalysisJobWatcher';
 import { useJobStatus } from '@/components/import/hooks/use-ingest';
 import { ApiError } from '@/api/client';
@@ -89,6 +90,11 @@ vi.mock('@/components/builder/StyleJsonDialog', () => ({
 
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useDatasetRows: vi.fn(),
+}));
+
+vi.mock('@/api/datasets', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/datasets')>()),
+  getDataset: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/use-features', () => ({
@@ -219,6 +225,8 @@ const mockHandleToggleExpand = vi.fn();
 // The layers the builder edits; the docked-table tests install real layers.
 let mockLocalLayers: MapLayerResponse[] = [];
 const mockHandleRemove = vi.fn();
+const mockHandleZoomToLayer = vi.fn();
+const mockHandleAddDataset = vi.fn();
 const mockDispatchLayerAction = vi.fn();
 let mockEphemeralResult: { geojson: { type: string; features: unknown[] } } | null = null;
 // Stable identity so the analysis registration below can assert
@@ -268,9 +276,9 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     handleReorder: vi.fn(),
     handleDisplayNameChange: vi.fn(),
     handleRemove: mockHandleRemove,
-    handleZoomToLayer: vi.fn(),
+    handleZoomToLayer: mockHandleZoomToLayer,
     handleToggleLegend: vi.fn(),
-    handleAddDataset: vi.fn(),
+    handleAddDataset: mockHandleAddDataset,
     handleRenderAsChange: vi.fn(),
     handleDuplicateRendering: vi.fn(),
     dispatchLayerAction: mockDispatchLayerAction,
@@ -1386,6 +1394,9 @@ describe('MapBuilderPage layers sheet below 1100px', () => {
     mockHandleToggleExpand.mockReset();
     mockDispatchLayerAction.mockReset();
     dialogsState.setShowAddData.mockReset();
+    mockHandleZoomToLayer.mockReset();
+    mockHandleAddDataset.mockReset();
+    vi.mocked(useDatasetRows).mockReturnValue(makeRowsReturn() as never);
     mockLocalLayers = [
       makeLayer({ id: 'l-trails', display_name: 'Trails' }),
       makeLayer({ id: 'l-group', display_name: 'Transit', layer_type: 'group:folder' as never }),
@@ -1466,6 +1477,43 @@ describe('MapBuilderPage layers sheet below 1100px', () => {
     expect(handler()).toHaveBeenCalledWith(argument);
     expect(focused).toBe(layersButton());
     await expectClosedWithFocusReturned();
+  });
+
+  it.each([
+    ['swaps the basemap', 'basemap-group', 'basemapGroup.swapBasemap',
+      () => expect(mockHandleToggleExpand).toHaveBeenCalledWith('basemap-group')],
+    ['adds a layer to a group', 'l-group', 'stackRow.kebabAddLayer',
+      () => expect(dialogsState.setShowAddData).toHaveBeenCalledWith(true)],
+    ['zooms to a layer', 'l-trails', 'stackRow.kebabZoomToLayer',
+      () => expect(mockHandleZoomToLayer).toHaveBeenCalledWith('l-trails')],
+    ['duplicates a layer, which opens the copy in the editor', 'l-trails', 'stackRow.kebabDuplicate',
+      () => expect(mockDispatchLayerAction).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'duplicate_rendering', layerId: 'l-trails' }),
+      )],
+    ['analyzes a layer', 'l-trails', 'stackRow.kebabAnalyzeLayer',
+      () => expect(screen.getByTitle('analysisTools.title')).toHaveAttribute('aria-pressed', 'true')],
+    ['opens the attribute table', 'l-trails', 'stackRow.kebabAttributeTable',
+      () => expect(screen.getByRole('button', { name: 'attributeTableDrawer.close' })).toBeInTheDocument()],
+  ])('closes the sheet when the row menu %s', async (_name, rowId, item, expectDone) => {
+    const { user } = await openSheet();
+    await user.click(row(rowId).querySelector<HTMLElement>('[data-kebab-trigger]')!);
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'layers.title' })).toBeNull());
+    await waitFor(expectDone);
+  });
+
+  it('closes the sheet when a suggested dataset is added to an empty map', async () => {
+    mockLocalLayers = [];
+    const datasetId = '11111111-1111-4111-8111-111111111111';
+    SUGGESTED_DATASETS.push({ id: datasetId, name: 'Rivers', record_type: 'vector_dataset' });
+    try {
+      const { user, sheet } = await openSheet();
+      await user.click(await within(sheet).findByRole('button', { name: 'unifiedStack.addSuggestion' }));
+      expect(mockHandleAddDataset).toHaveBeenCalledWith(datasetId, expect.any(Function));
+      await expectClosedWithFocusReturned();
+    } finally {
+      SUGGESTED_DATASETS.pop();
+    }
   });
 
   it('returns focus to the Layers button from the close button', async () => {
