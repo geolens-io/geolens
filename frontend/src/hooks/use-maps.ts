@@ -372,6 +372,8 @@ export function useMapShareToken(mapId: string | undefined) {
 
 // Group saves and visibility changes share this key, which holds the controls
 // while either runs, and a per-map scope, which sends them in the order made.
+// Both send while offline too: a paused save counts as running and reports no
+// error, which would hold the share dialog open without a word.
 const mapAudienceMutationKey = ['maps', 'audience'] as const;
 
 function mapAudienceScope(mapId: string | undefined) {
@@ -399,6 +401,7 @@ export function usePublishMap(mapId?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: mapAudienceMutationKey,
+    networkMode: 'always',
     scope: mapAudienceScope(mapId),
     // A map with groups stays restricted when set private, so a caller who is
     // sent the group list unshares first, even when the cached list is empty:
@@ -439,6 +442,7 @@ export function useSetMapGroups(mapId?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: mapAudienceMutationKey,
+    networkMode: 'always',
     scope: mapAudienceScope(mapId),
     mutationFn: ({ mapId, groupIds, confirm }: { mapId: string; groupIds: string[]; confirm?: MapGroupsConfirm }) =>
       setMapGroups(mapId, groupIds, confirm),
