@@ -837,6 +837,24 @@ async def test_one_answer_decides_the_role_of_every_read(
     assert route_status.switches == [None] + [as_reader] * second_read
 
 
+class _UntouchedDb:
+    def __getattr__(self, name):
+        raise AssertionError(f"the session was used: {name}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("as_reader", [None, True])
+async def test_a_tenant_export_never_tries_the_shared_reader(monkeypatch, as_reader):
+    """Tenants have reader roles of their own, which the shared one can't stand in for."""
+    from app.processing.export.reader import export_reader
+
+    monkeypatch.setattr("app.core.tenancy.is_multi_tenant", lambda: True)
+    async with export_reader(
+        _UntouchedDb(), "t_points", schema="tenant_a", as_reader=as_reader
+    ) as switched:
+        assert switched is False
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("format", _OGR_FORMATS)
 @pytest.mark.parametrize("column", ["pop", "Pop"])

@@ -525,6 +525,23 @@ async def test_a_policy_enabled_after_the_checks_fails_the_export(
     assert "row-level security policy" in failure["reason"]
 
 
+async def test_a_policy_enabled_after_the_geoparquet_plan_fails_the_export(
+    client, login, make_layer, test_db_session, monkeypatch
+):
+    dataset, table = await make_layer(owner=login, options="WITH (security_invoker)")
+    real = parquet.export_parquet
+
+    async def _stream(*args, **kwargs):
+        await _run(
+            test_db_session, f"ALTER TABLE data.{table} ENABLE ROW LEVEL SECURITY"
+        )
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(parquet, "export_parquet", _stream)
+    with pytest.raises(DBAPIError, match="row-level security policy"):
+        await _export(client, dataset, "parquet")
+
+
 @pytest.mark.parametrize("repaired", [True, False])
 async def test_a_reader_without_temporary_views_repairs_kml_as_the_login(
     client, superuser, make_layer, test_db_session, tmp_path, repaired
