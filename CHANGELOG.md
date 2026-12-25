@@ -849,7 +849,8 @@ restart and what to do when an upgrade fails partway.
   `column` and `days`, and `geolens apply --wait`, `geolens replace --wait` and
   `geolens refresh --wait` print it. A pause for any other reason is only in the
   dataset's `paused_retention`. The dataset page shows owners and admins a
-  notice for as long as the rule is paused, whatever paused it.
+  notice for as long as the rule is paused, whatever paused it. Renaming the
+  rule's column while it is paused updates the name in `paused_retention`.
 
 ### Security
 

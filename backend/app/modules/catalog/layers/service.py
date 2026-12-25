@@ -107,22 +107,27 @@ async def _follow_column_change(
     old: str | None,
     new: str | None,
 ) -> bool:
-    """Keep the tile allowlist and relationship joins on the column ``old`` became.
+    """Keep the tile allowlist, relationship joins and paused retention rule on
+    the column ``old`` became.
 
     ``old`` None is an add and ``new`` None a drop. A rename moves the column's
-    allowlist entry and joins to ``new``; a drop removes the entry, and a join
-    on it then reads as broken. Called with the catalog rows held; returns
+    allowlist entry, joins and paused rule to ``new``; a drop removes the entry,
+    a join on it then reads as broken, and a paused rule keeps the old name for
+    the reviewer. Called with the catalog rows held; returns
     whether the allowlist changed.
     """
     after = {c["name"] for c in column_info}
     before = (after - {new}) | ({old} if old is not None else set())
     renamed = {old: new} if old is not None and new is not None else None
-    await session.refresh(dataset, ["tile_columns"])
+    await session.refresh(dataset, ["tile_columns", "paused_retention"])
     kept = followed_tile_columns(
         dataset.tile_columns, before=before, after=after, renamed=renamed
     )
     if renamed:
         await _follow_join_columns(session, dataset.record_id, old, new)
+        paused = dataset.paused_retention
+        if paused and paused["column"] == old:
+            dataset.paused_retention = {**paused, "column": new}
     if kept == dataset.tile_columns:
         return False
     dataset.tile_columns = kept

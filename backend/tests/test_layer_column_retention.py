@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import text, update
+
+from app.modules.catalog.datasets.domain.models import Dataset
+from app.platform.retention_column import paused_retention_values
 
 RETENTION = {"column": "ts", "days": 5}
 
@@ -246,3 +251,46 @@ async def test_adding_a_column_with_the_retention_name_is_refused(
     assert await _column_types(test_db_session, table_name) == before
     assert "ts" not in before
     assert await _stored_retention(test_db_session, dataset_id) == ("ts", 5)
+
+
+async def _pause(session, dataset_id: str) -> None:
+    await session.execute(
+        update(Dataset)
+        .where(Dataset.id == uuid.UUID(dataset_id))
+        .values(**paused_retention_values(RETENTION["column"], RETENTION["days"]))
+    )
+    await session.commit()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("column", "change", "named"),
+    [("ts", "rename", "ts_old"), ("other_ts", "rename", "ts"), ("ts", "drop", "ts")],
+)
+async def test_a_paused_rule_follows_a_rename_of_its_column(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    layer,
+    column: str,
+    change: str,
+    named: str,
+):
+    """A rename of the rule's column moves the rule; a drop keeps its last name."""
+    dataset_id, _ = layer
+    await _pause(test_db_session, dataset_id)
+
+    resp = await _change(client, admin_auth_header, dataset_id, column, change)
+    assert resp.status_code == 200, resp.text
+
+    detail = await client.get(f"/datasets/{dataset_id}", headers=admin_auth_header)
+    paused = detail.json()["paused_retention"]
+    assert detail.json()["retention"] is None
+    assert paused == {"column": named, "days": 5}
+    saved = await client.put(
+        f"/datasets/{dataset_id}/retention/",
+        json={"retention": paused},
+        headers=admin_auth_header,
+    )
+    # A dropped column can't be saved again; the reviewer picks another.
+    assert saved.status_code == (422 if change == "drop" else 200), saved.text
