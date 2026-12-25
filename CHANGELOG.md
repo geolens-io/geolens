@@ -369,7 +369,7 @@ restart and what to do when an upgrade fails partway.
   Features items, which ignored such a `?Name=value` too, the first request after
   the upgrade fetches the page again. CQL2 filters and `/queryables` still leave
   these columns out, and so do vector tiles, so the style editor and the AI chat
-  don't offer to style a layer by one. A column the table can't show, such as an
+  don't style a layer by one and say why. A column the table can't show, such as an
   enum, says so in its cells.
 - Writing to a generated column of a table answers 400 with a reason instead of 500.
 - Each editable cell in a dataset's Data tab now has a name for screen readers

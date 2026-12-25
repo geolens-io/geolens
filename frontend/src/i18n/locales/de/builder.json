@@ -500,6 +500,7 @@
     "selectColumn": "Spalte auswählen",
     "noTextColumns": "Keine Text- oder Ganzzahlspalten",
     "noNumericColumns": "Keine numerischen Spalten",
+    "columnsNotInTiles": "Für den Stil nicht verfügbar: {{columns}}. Kartenkacheln enthalten nur Spalten, deren Namen aus A-Z, a-z, 0-9 und Unterstrichen bestehen und nicht mit einer Ziffer beginnen.",
     "noTextColumnsHelp": "Kategorische Stile benötigen eine Text- oder Ganzzahlspalte. Wechseln Sie zum abgestuften Modus oder fügen Sie ein Textattribut hinzu.",
     "noNumericColumnsHelp": "Abgestufte Stile benötigen eine numerische Spalte. Wechseln Sie zum kategorischen Modus oder fügen Sie ein numerisches Attribut hinzu.",
     "numericColumnsAvailable_one": "{{count}} numerische Spalte im abgestuften Modus verfügbar.",

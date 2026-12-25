@@ -359,8 +359,7 @@ export function DataDrivenStyleEditor({
         ? ['color', 'width']
         : ['color'];
 
-  // Styling by a column tiles leave out would paint every feature the fallback colour.
-  const columns = (layer.dataset_column_info ?? []).filter((c) => TILE_COLUMN_NAME.test(c.name));
+  const columns = layer.dataset_column_info ?? [];
   // Booleans classify as the strings "true"/"false" (a match label can't be a boolean).
   // Integer columns classify by their numeric codes. A float column stays listed only
   // while the saved style is categorical on it (an imported coded-value field).
@@ -375,8 +374,18 @@ export function DataDrivenStyleEditor({
   const columnIsBoolean = columns.some((c) => c.name === column && isBooleanColumn(c.type));
   const columnIsInteger = columns.some((c) => c.name === column && isIntegerColumn(c.type));
   const numericColumns = columns.filter((c) => isNumericColumn(c.type));
-  const numericColumnsHiddenHere = numericColumns.filter((c) => !textColumns.includes(c));
-  const filteredColumns = mode === 'categorical' ? textColumns : numericColumns;
+  const numericColumnsHiddenHere = numericColumns.filter(
+    (c) => !textColumns.includes(c) && TILE_COLUMN_NAME.test(c.name),
+  );
+  // Styling by a column tiles leave out would paint every feature the fallback colour.
+  const modeColumns = mode === 'categorical' ? textColumns : numericColumns;
+  const filteredColumns = modeColumns.filter((c) => TILE_COLUMN_NAME.test(c.name));
+  const leftOutColumns = columns.filter(
+    (c) => !TILE_COLUMN_NAME.test(c.name) && (c.name === column || modeColumns.includes(c)),
+  );
+  const leftOutNote = leftOutColumns.length > 0
+    ? t('dataDriven.columnsNotInTiles', { columns: leftOutColumns.map((c) => c.name).join(', ') })
+    : null;
 
   const columnForCategorical = mode === 'categorical' && TILE_COLUMN_NAME.test(column) ? column : undefined;
   const columnForGraduated = mode === 'graduated' && TILE_COLUMN_NAME.test(column) ? column : undefined;
@@ -833,8 +842,7 @@ export function DataDrivenStyleEditor({
   const noCompatibleColumns = filteredColumns.length === 0;
   const selectedColumnMissing = Boolean(column) && !columns.some((c) => c.name === column);
   const graduatedStatsUnavailable =
-    mode === 'graduated' &&
-    Boolean(column) &&
+    Boolean(columnForGraduated) &&
     (!statsData || statsData.min == null || statsData.max == null || !Array.isArray(statsData.quantiles));
 
   const showTargetSelector = availableTargets.length > 1 && mode === 'graduated';
@@ -909,7 +917,7 @@ export function DataDrivenStyleEditor({
           <SelectContent>
             {filteredColumns.length === 0 ? (
               <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                {mode === 'categorical' ? t('dataDriven.noTextColumns') : t('dataDriven.noNumericColumns')}
+                {leftOutNote ?? (mode === 'categorical' ? t('dataDriven.noTextColumns') : t('dataDriven.noNumericColumns'))}
               </div>
             ) : (
               filteredColumns.map((col) => (
@@ -922,7 +930,13 @@ export function DataDrivenStyleEditor({
         </Select>
       </div>
 
-      {noCompatibleColumns && (
+      {leftOutNote && (
+        <p className="rounded-md bg-muted px-2 py-1.5 text-mini leading-snug break-words text-muted-foreground">
+          {leftOutNote}
+        </p>
+      )}
+
+      {noCompatibleColumns && !leftOutNote && (
         <p className="rounded-md bg-muted px-2 py-1.5 text-mini leading-snug text-muted-foreground">
           {mode === 'categorical'
             ? t('dataDriven.noTextColumnsHelp')
