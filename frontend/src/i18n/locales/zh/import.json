@@ -143,6 +143,7 @@
     "heroTitle_many": "已将 {{count}} 个数据集添加到目录",
     "heroTitle_other": "已将 {{count}} 个数据集添加到目录",
     "heroDesc": "所有文件均已完成导入、切片和索引。可随时查询、设置样式并添加到地图。",
+    "heroDescWarnings": "导入已完成，但有警告。使用数据前请先查看下方的警告。",
     "heroDescTilesets": "可在 3D Tiles 客户端中加载。瓦片集 URL 位于数据集的“访问”选项卡中。",
     "statDatasets": "数据集",
     "statVector": "矢量",

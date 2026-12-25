@@ -640,6 +640,7 @@
     "heroTitle_many": "{{count}} de jeux de données ajoutés au catalogue",
     "heroTitle_other": "{{count}} jeux de données ajoutés au catalogue",
     "heroDesc": "Tous les fichiers ingérés, tuilés et indexés. Prêts à être interrogés, stylisés et cartographiés.",
+    "heroDescWarnings": "L'importation s'est terminée avec des avertissements. Lisez-les ci-dessous avant d'utiliser les données.",
     "heroDescTilesets": "Prêts à être chargés dans un client 3D Tiles. L'URL du tileset se trouve dans l'onglet Accès du jeu de données.",
     "statDatasets": "Jeux de données",
     "statVector": "Vecteur",

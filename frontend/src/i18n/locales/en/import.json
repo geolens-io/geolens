@@ -143,6 +143,7 @@
     "heroTitle_many": "{{count}} datasets added to the catalog",
     "heroTitle_other": "{{count}} datasets added to the catalog",
     "heroDesc": "All files ingested, tiled, and indexed. Ready to query, style, and map.",
+    "heroDescWarnings": "The import finished with warnings. Read them below before you use the data.",
     "heroDescTilesets": "Ready to load in a 3D Tiles client. The tileset URL is on the dataset's Access tab.",
     "statDatasets": "Datasets",
     "statVector": "Vector",

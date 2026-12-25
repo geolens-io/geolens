@@ -120,6 +120,19 @@ function ZmDroppedBody({
   );
 }
 
+/** What the banner lists for a job. A publish manifest's warnings are read by the publishing client. */
+function bannerContent(job: IngestWarningsBannerProps['job']) {
+  const warnings = (job.warnings ?? []).filter((warning) => !warning.kind.startsWith('manifest_'));
+  const temporalErrors = job.temporal_parse_errors ?? {};
+  const count = warnings.length + Number(!!job.archive_failed) + Number(Object.keys(temporalErrors).length > 0);
+  return { warnings, temporalErrors, count };
+}
+
+/** Whether the banner shows anything for a job. */
+export function hasIngestWarnings(job: IngestWarningsBannerProps['job']): boolean {
+  return bannerContent(job).count > 0;
+}
+
 export function IngestWarningsBanner({
   job,
   className,
@@ -128,22 +141,15 @@ export function IngestWarningsBanner({
   const { t } = useTranslation('import');
   const [expanded, setExpanded] = useState(!compact);
   const detailsId = useId();
-  // A publish manifest's warnings are read by the publishing client.
-  const warnings = (job.warnings ?? []).filter(
-    (warning) => !warning.kind.startsWith('manifest_'),
-  );
-  const temporalErrors = job.temporal_parse_errors ?? {};
+  const { warnings, temporalErrors, count } = bannerContent(job);
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
-  const hasAny =
-    warnings.length > 0 || job.archive_failed || hasTemporalErrors;
-  const count = warnings.length + Number(!!job.archive_failed) + Number(hasTemporalErrors);
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
     (warning.kind === 'mercator_clip' && warning.details.dropped_features > 0),
   ) || hasTemporalErrors;
 
-  if (!hasAny) {
+  if (count === 0) {
     return null;
   }
 

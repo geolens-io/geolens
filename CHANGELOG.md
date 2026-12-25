@@ -853,6 +853,9 @@ restart and what to do when an upgrade fails partway.
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
+- The finish card for uploaded files shows each file's import warnings, as File
+  URL and Service URL already did. It no longer calls a dataset ready when the
+  import had to remove geometry.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

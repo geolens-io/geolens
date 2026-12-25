@@ -72,6 +72,45 @@ describe('BulkTrackingList', () => {
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('complete', ['table']));
   });
 
+  it('shows the warnings of a finished file instead of calling it ready', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'survey.geojson',
+          warnings: [{ kind: 'mercator_clip', details: { dropped_features: 5, clipped_features: 0 } }],
+        },
+      },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'survey.geojson' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText('5 features lost their geometry entirely')).toBeVisible();
+    expect(screen.getByText(/finished with warnings/)).toBeInTheDocument();
+    expect(screen.queryByText(/Ready to query, style, and map/)).not.toBeInTheDocument();
+  });
+
+  it('shows a finished file\'s warnings while another file is still importing', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'survey.geojson',
+          warnings: [{ kind: 'mercator_clip', details: { dropped_features: 5, clipped_features: 0 } }],
+        },
+      },
+      { data: { status: 'running', dataset_id: null, source_filename: 'big.gpkg' } },
+    ] as never);
+    render(
+      <BulkTrackingList
+        entries={[makeEntry(), makeEntry({ jobId: 'job-2', fileName: 'big.gpkg' })]}
+        onReset={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/1 data warning/)).toBeInTheDocument();
+  });
+
   it('settles mixed success and failure with the failed job still available', async () => {
     mockUseQueries.mockReturnValue([
       { data: { status: 'complete', dataset_id: 'table-1', source_filename: 'rows.csv' } },

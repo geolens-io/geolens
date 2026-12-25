@@ -640,6 +640,7 @@
     "heroTitle_many": "{{count}} Datensätze zum Katalog hinzugefügt",
     "heroTitle_other": "{{count}} Datensätze zum Katalog hinzugefügt",
     "heroDesc": "Alle Dateien aufgenommen, gekachelt und indiziert. Bereit zum Abfragen, Gestalten und Kartografieren.",
+    "heroDescWarnings": "Der Import wurde mit Warnungen abgeschlossen. Lesen Sie sie unten, bevor Sie die Daten verwenden.",
     "heroDescTilesets": "Bereit zum Laden in einem 3D-Tiles-Client. Die Tileset-URL steht im Tab „Zugriff“ des Datensatzes.",
     "statDatasets": "Datensätze",
     "statVector": "Vektor",

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { JobProgress } from './JobProgress';
 import { VrtCreateDialog } from './VrtCreateDialog';
+import { IngestWarningsBanner, hasIngestWarnings } from './IngestWarningsBanner';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
 import { getJobStatus } from '@/api/ingest';
@@ -79,6 +80,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
       title: entry.submittedTitle ?? job.source_filename ?? entry.fileName,
       visibility: entry.submittedVisibility ?? 'private',
       kind: entry.submittedKind ?? 'table',
+      job,
     }];
   });
 
@@ -113,6 +115,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     const status = jobQueries[index]?.data?.status;
     return status === 'failed' || status === 'cancelled';
   });
+  const hasWarnings = completedEntries.some((entry) => hasIngestWarnings(entry.job));
   const failedCount = stagingFailures.reduce(
     (count, entry) => count + (entry.rejectedLayerCount ?? 1),
     failedEntries.length,
@@ -162,6 +165,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
             </h2>
             <p className="text-sm text-muted-foreground">
               {failedCount > 0 ? t('complete.partialDesc')
+                : hasWarnings ? t('complete.heroDescWarnings')
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'table')
                   ? t('complete.heroDescTables')
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'tiles3d')
@@ -215,6 +219,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                   </div>
                 </div>
                 <StatusPill status="complete" />
+                <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
             ))}
           </div>
@@ -331,8 +336,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
           </div>
           <div className="grid gap-2 lg:grid-cols-2">
             {completedEntries.map((entry) => (
-              <div key={entry.datasetId} className="flex items-center justify-between gap-3 rounded-lg border bg-background/80 px-3 py-2.5">
-                <div className="min-w-0">
+              <div key={entry.datasetId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/80 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{entry.title}</p>
                   <Badge variant="secondary" className="text-2xs mt-0.5">{t(KIND_LABEL_KEYS[entry.kind])}</Badge>
                 </div>
@@ -342,6 +347,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <ArrowRight className="ms-1 size-3 rtl-mirror" />
                   </Link>
                 </Button>
+                <IngestWarningsBanner job={entry.job} className="w-full" compact />
               </div>
             ))}
           </div>
