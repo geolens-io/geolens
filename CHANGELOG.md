@@ -899,6 +899,8 @@ restart and what to do when an upgrade fails partway.
   program that reads the map's `style.json`, and an open builder never loaded
   it. The icon addresses now answer `Cache-Control: no-cache` with an `ETag`,
   and new icons go at the end of the picture, so existing ones keep their place.
+  For up to an hour after the upgrade, another program that still holds the old
+  picture can show the wrong uploaded icon.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now
