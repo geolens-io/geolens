@@ -358,26 +358,6 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
-- A column whose name has a space, an accent, a capital letter or a symbol, such
-  as "Straßen Name" or "pop.density", no longer shows empty cells in the dataset's
-  Data tab, the map builder's attribute table and the viewer's map data panel. It
-  also sorts, filters and saves edits like any other column. The feature write
-  API stores values in such columns, where it answered 422, so a PUT that leaves
-  one out now succeeds and clears it, as for any other column; `?column=value`
-  filters on features, which skipped them, now apply; and distinct values, column
-  statistics, related records and dashboard widgets accept them. On OGC API
-  Features items, which ignored such a `?Name=value` too, the first request after
-  the upgrade fetches the page again. CQL2 filters and `/queryables` still leave
-  these columns out, and so do vector tiles, so the style editor and the AI chat
-  don't style a layer by one and say why. A column the table can't show, such as an
-  enum, says so in its cells.
-- Writing to a generated column of a table answers 400 with a reason instead of 500.
-- Each editable cell in a dataset's Data tab now has a name for screen readers
-  with its column and value, such as "Edit plantdate, 2024-05-01" or "Edit
-  plantdate, empty". Empty cells had no name and filled ones read only their value.
-  After Enter or Escape closes a cell's editor, focus returns to that cell, or to
-  the table when the saved row is no longer on the page. It was lost before, so
-  the next Tab started at the top of the page.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
