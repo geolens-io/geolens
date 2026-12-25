@@ -93,7 +93,7 @@ describe('inline cell editor', () => {
     apiFetch.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     const refetch = showRows('4242', 200, { gid: 1 }, 'after');
     rerender(<AttributeTable datasetId="ds" canEdit />);
@@ -119,7 +119,7 @@ describe('inline cell editor', () => {
     expect(refetch).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Discard draft and refresh' }));
     expect(refetch).toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '200' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 200' }));
     await user.keyboard('320{Enter}');
     expect(apiFetch).toHaveBeenLastCalledWith('/datasets/ds/features/1?table_id=4242&expected_feature_version=after', {
       method: 'PATCH',
@@ -135,7 +135,7 @@ describe('inline cell editor', () => {
     showRows('4242', 100, { gid: 1 }, 'first');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
 
     vi.mocked(useDatasetRows).mockReturnValue({
@@ -157,8 +157,8 @@ describe('inline cell editor', () => {
     expect(draft).toBeInTheDocument();
     expect(apiFetch).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Discard draft and refresh' }));
-    expect(screen.getByRole('button', { name: '200' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '100' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit population, 200' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit population, 100' })).toBeNull();
   });
 
   it('refreshes the original page even if an earlier read finishes after the conflict on another page', async () => {
@@ -191,7 +191,7 @@ describe('inline cell editor', () => {
         <AttributeTable datasetId="ds" canEdit />
       </QueryClientProvider>,
     );
-    await user.click(await screen.findByRole('button', { name: '100' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     let finishRefresh!: () => void;
     apiFetch.mockReturnValueOnce(new Promise((resolve) => {
@@ -210,7 +210,7 @@ describe('inline cell editor', () => {
     await screen.findByText('200');
     await user.click(screen.getByRole('button', { name: 'Discard draft and refresh' }));
     await user.click(screen.getByRole('button', { name: /previous/i }));
-    await user.click(await screen.findByRole('button', { name: '300' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit population, 300' }));
     await user.keyboard('350{Enter}');
     expect(apiFetch).toHaveBeenCalledWith('/datasets/ds/features/1?expected_feature_version=after', {
       method: 'PATCH',
@@ -241,9 +241,9 @@ describe('inline cell editor', () => {
     } as unknown as ReturnType<typeof useDatasetRows>);
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
-    const name = target === 'another cell' ? '200' : target === 'next page' ? /next/i : /population/i;
+    const name = target === 'another cell' ? 'Edit population, 200' : target === 'next page' ? /next/i : /^population/i;
     await user.click(screen.getByRole('button', { name }));
     expect(apiFetch).toHaveBeenCalledOnce();
     if (target === 'another cell') {
@@ -308,9 +308,9 @@ describe('inline cell editor', () => {
     }
 
     async function editBothCells(user: ReturnType<typeof userEvent.setup>) {
-      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
       await user.keyboard('one');
-      await user.click(screen.getByRole('button', { name: 'bee' }));
+      await user.click(screen.getByRole('button', { name: 'Edit b, bee' }));
       await user.keyboard('two');
     }
 
@@ -361,9 +361,9 @@ describe('inline cell editor', () => {
       render(<AttributeTable datasetId="ds" canEdit />);
 
       for (const text of returned) {
-        await user.click(screen.getByRole('button', { name: 'ay' }));
+        await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
         await user.keyboard(`${text}{Enter}`);
-        await screen.findByRole('button', { name: 'ay' });
+        await screen.findByRole('button', { name: 'Edit a, ay' });
       }
 
       expect(apiFetch.mock.calls.map(([url]) => (
@@ -380,10 +380,10 @@ describe('inline cell editor', () => {
       render(<AttributeTable datasetId="ds" canEdit />);
 
       for (const text of ['one', 'two', 'three']) {
-        await user.click(screen.getByRole('button', { name: 'ay' }));
+        await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
         await user.keyboard(`${text}{Enter}`);
         if (text === 'two') await user.click(await screen.findByRole('button', { name: 'Discard draft and refresh' }));
-        await screen.findByRole('button', { name: 'ay' });
+        await screen.findByRole('button', { name: 'Edit a, ay' });
       }
 
       expect(apiFetch.mock.calls.map(([url]) => (
@@ -402,12 +402,12 @@ describe('inline cell editor', () => {
       render(<AttributeTable datasetId="ds" canEdit />);
 
       await editBothCells(user);
-      await user.click(screen.getByRole('button', { name: 'other' }));
+      await user.click(screen.getByRole('button', { name: 'Edit a, other' }));
       apiFetch.mockResolvedValueOnce({ id: 2, properties: {}, feature_version: 'v9' });
       await user.keyboard('x{Enter}');
-      await screen.findByRole('button', { name: 'other' });
+      await screen.findByRole('button', { name: 'Edit a, other' });
       expect(server.sent).toEqual(['v1']);
-      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
       await user.keyboard('late{Enter}');
 
       expect(screen.queryByRole('textbox', { name: 'Edit a for feature 1' })).not.toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('inline cell editor', () => {
       const deleted = () => apiFetch.mock.calls.find(([, init]) => init?.method === 'POST');
 
       await user.click(screen.getByRole('checkbox', { name: /1/ }));
-      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
       await user.keyboard('one');
       await user.click(screen.getByRole('button', { name: /Delete/ }));
       const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: /Delete/ });
@@ -443,7 +443,7 @@ describe('inline cell editor', () => {
       const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
 
       await user.click(screen.getByRole('checkbox', { name: /1/ }));
-      await user.click(screen.getByRole('button', { name: 'ay' }));
+      await user.click(screen.getByRole('button', { name: 'Edit a, ay' }));
       await user.keyboard('one{Enter}');
       await waitFor(() => expect(server.sent).toEqual(['v1']));
       showTwoCells('v2', 'one');
@@ -465,7 +465,7 @@ describe('inline cell editor', () => {
     render(<AttributeTable datasetId="ds" canEdit />);
     const selected = screen.getByRole('checkbox', { name: 'Select row 1' });
     await user.click(selected);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
     await screen.findByRole('alert');
     await user.click(screen.getByRole('button', { name: 'Delete 1 row' }));
@@ -482,7 +482,7 @@ describe('inline cell editor', () => {
     showRows('4242', 100, { gid: 1 }, 'before');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
     if (scope === 'session') {
       act(() => useAuthStore.setState({ sessionEpoch: 1 }));
@@ -490,7 +490,7 @@ describe('inline cell editor', () => {
       rerender(<AttributeTable datasetId="other" canEdit />);
       rerender(<AttributeTable datasetId="ds" canEdit />);
     }
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('450');
     await act(async () => refuse());
     expect(screen.queryByRole('alert')).toBeNull();
@@ -509,7 +509,7 @@ describe('inline cell editor', () => {
     apiFetch.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
     await screen.findByRole('alert');
     await user.click(screen.getByText('200'));
@@ -525,7 +525,7 @@ describe('inline cell editor', () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(draft).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '200' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 200' }));
     expect(screen.getByRole('textbox', { name: /Edit population for feature 2/ })).toHaveValue('200');
     expect(apiFetch).toHaveBeenCalledOnce();
   });
@@ -534,7 +534,7 @@ describe('inline cell editor', () => {
     showRows('4242');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     showRows('4242', 200, { gid: 1 }, 'new');
     rerender(<AttributeTable datasetId="ds" canEdit />);
@@ -550,7 +550,7 @@ describe('inline cell editor', () => {
     apiFetch.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'dataset_replaced' }));
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('was replaced');
@@ -566,7 +566,7 @@ describe('inline cell editor', () => {
     showRows('4242');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
 
     showRows('5555', 250);
@@ -579,7 +579,7 @@ describe('inline cell editor', () => {
 
     await user.click(draft);
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: '250' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 250' }));
     await user.keyboard('320{Enter}');
     expect(apiFetch).toHaveBeenCalledWith('/datasets/ds/features/1?table_id=5555', {
       method: 'PATCH',
@@ -591,11 +591,11 @@ describe('inline cell editor', () => {
     showRows('4242');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     showRows('4242', 200);
     rerender(<AttributeTable datasetId="ds" canEdit />);
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('button', { name: '200' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit population, 200' })).toBeInTheDocument();
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
@@ -606,14 +606,14 @@ describe('inline cell editor', () => {
     } as unknown as ReturnType<typeof useDatasetRows>);
     render(<AttributeTable datasetId="ds-next" canEdit />);
     expect(screen.getByText('100')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '100' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit population, 100' })).toBeNull();
   });
 
   it.each([null, undefined])('still edits rows with table_id %s', async (tableId) => {
     showRows(tableId);
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Tab}');
     expect(apiFetch).toHaveBeenCalledWith('/datasets/ds/features/1', {
       method: 'PATCH',
@@ -625,14 +625,14 @@ describe('inline cell editor', () => {
     showRows('4242', 100, row);
     render(<AttributeTable datasetId="ds" canEdit />);
     expect(screen.getByText('100')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '100' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit population, 100' })).toBeNull();
   });
 
   it('keeps the typed value, and the same input element, across a re-render', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds-1628" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
 
     const editor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
     await user.clear(editor);
@@ -664,7 +664,7 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1628" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     expect(screen.getByRole('textbox', { name: 'Edit population for feature 1' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /next/i }));
@@ -676,7 +676,7 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1628" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
 
     const editor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
     await user.clear(editor);
@@ -699,7 +699,7 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1628" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     const editor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
     await user.clear(editor);
     await user.type(editor, '250');
@@ -733,11 +733,11 @@ describe('inline cell editor', () => {
     apiFetch.mockRejectedValueOnce(new Error('Backend rejected value'));
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard(`${value}{Tab}`);
     await screen.findByRole('alert');
 
-    const next = screen.getByRole('button', { name: 'Hill Lane' });
+    const next = screen.getByRole('button', { name: 'Edit name, Hill Lane' });
     expect(next).toHaveFocus();
     await user.keyboard('{Enter}');
     const draft = screen.getByRole('textbox', { name: /Edit population for feature 1/ });
@@ -752,12 +752,12 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
     const filter = screen.getByRole('textbox', { name: 'Filter population' });
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('many{Tab}');
 
     const draft = screen.getByRole('textbox', { name: /Edit population for feature 1/ });
     for (const control of [
-      screen.getByRole('button', { name: 'Hill Lane' }),
+      screen.getByRole('button', { name: 'Edit name, Hill Lane' }),
       screen.getByRole('button', { name: 'Next' }),
       screen.getByRole('button', { name: /^population/ }),
       filter,
@@ -785,7 +785,7 @@ describe('inline cell editor', () => {
       await user.keyboard('{Escape}');
     }
     await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByRole('button', { name: '200' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit population, 200' })).toBeVisible();
     expect(screen.queryByRole('textbox', { name: /Edit population/ })).toBeNull();
     expect(apiFetch).toHaveBeenCalledTimes(outcome === 'corrected' ? 1 : 0);
     await user.click(screen.getByRole('button', { name: 'Previous' }));
@@ -797,7 +797,7 @@ describe('inline cell editor', () => {
     showPages();
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('many{Enter}');
     rerender(<AttributeTable datasetId="ds" canEdit onlyGid={1} />);
     expect(screen.getByRole('textbox', { name: /Edit population for feature 1/ })).toHaveValue('many');
@@ -812,7 +812,7 @@ describe('inline cell editor', () => {
     showPages();
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('many{Enter}');
     await user.click(screen.getByRole('button', { name: 'Columns' }));
     await user.click(await screen.findByRole('menuitemcheckbox', { name: 'population' }));
@@ -821,7 +821,7 @@ describe('inline cell editor', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('textbox', { name: /Edit population for feature 1/ })).toHaveValue('many');
     expect(screen.getByRole('textbox', { name: /Edit population for feature 1/ })).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Hill Lane' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit name, Hill Lane' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Discard draft and refresh' })).toBeNull();
 
     vi.mocked(useDatasetRows).mockReturnValue({
@@ -831,7 +831,7 @@ describe('inline cell editor', () => {
     rerender(<AttributeTable datasetId="ds" canEdit />);
     expect(screen.getByRole('textbox', { name: /Edit population for feature 1/ })).toHaveValue('many');
     await user.click(screen.getByRole('button', { name: 'Discard draft and refresh' }));
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     expect(screen.getByRole('textbox', { name: /Edit name for feature 1/ })).toHaveFocus();
     expect(apiFetch).not.toHaveBeenCalled();
   });
@@ -847,7 +847,7 @@ describe('inline cell editor', () => {
       } as unknown as ReturnType<typeof useDatasetRows>);
       const user = userEvent.setup();
       render(<AttributeTable datasetId="ds-1628" canEdit />);
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       const editor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
       await user.clear(editor);
       await user.type(editor, raw);
@@ -866,7 +866,7 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="dataset-a" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     const firstEditor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
     await user.clear(firstEditor);
     await user.type(firstEditor, '250');
@@ -874,7 +874,7 @@ describe('inline cell editor', () => {
 
     rerender(<AttributeTable datasetId="dataset-b" canEdit />);
     rerender(<AttributeTable datasetId="dataset-a" canEdit />);
-    await user.click(await screen.findByRole('button', { name: '100' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit population, 100' }));
     await act(async () => {
       resolveUpdate({});
     });
@@ -908,12 +908,12 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1628" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     const firstEditor = screen.getByRole('textbox', { name: 'Edit population for feature 1' });
     await user.clear(firstEditor);
     await user.type(firstEditor, '250');
     await user.keyboard('{Enter}');
-    await user.click(screen.getByRole('button', { name: '200' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 200' }));
     await user.keyboard('450');
 
     await act(async () => finishUpdate());
@@ -955,9 +955,9 @@ describe('inline cell editor', () => {
     const onDirtyChange = vi.fn();
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit onDirtyChange={onDirtyChange} />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     if (state === 'hidden') rerender(<AttributeTable datasetId="ds" canEdit active={false} onDirtyChange={onDirtyChange} />);
     await failSave(new ApiError('Service unavailable', status));
@@ -988,7 +988,7 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit onDirtyChange={onDirtyChange} />);
 
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);
     await user.keyboard('North');
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
@@ -1002,7 +1002,7 @@ describe('inline cell editor', () => {
     const failSave = delaySave();
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await failSave(new ApiError('Service unavailable', 503));
@@ -1018,9 +1018,9 @@ describe('inline cell editor', () => {
     const failSave = delaySave();
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     await failSave(error);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -1048,9 +1048,9 @@ describe('inline cell editor', () => {
     const onNoticeHeightChange = vi.fn();
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit onNoticeHeightChange={onNoticeHeightChange} />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     expect(onNoticeHeightChange).not.toHaveBeenCalled();
     await failSave(new ApiError('Service unavailable', 503));
     expect(onNoticeHeightChange.mock.calls).toEqual([[168]]);
@@ -1075,7 +1075,7 @@ describe('inline cell editor', () => {
       const table = (active = true) => <AttributeTable datasetId="ds" canEdit active={active} />;
       const { rerender } = render(table());
       const user = userEvent.setup();
-      await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+      await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
       await user.keyboard('South crossing');
       const editor = () => screen.getByRole<HTMLInputElement>('textbox', { name: /Edit name for feature 1/ });
       const caret = () => [editor().selectionStart, editor().selectionEnd, editor().selectionDirection];
@@ -1114,11 +1114,11 @@ describe('inline cell editor', () => {
       const { user, editor } = await openDraft();
       editor().setSelectionRange(1, 1);
       await user.keyboard('{Escape}');
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       const next = screen.getByRole<HTMLInputElement>('textbox', { name: /Edit population for feature 1/ });
       expect([next.selectionStart, next.selectionEnd]).toEqual([0, 3]);
       await user.keyboard('{Escape}');
-      await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+      await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
       expect([editor().selectionStart, editor().selectionEnd]).toEqual([0, 9]);
     });
 
@@ -1126,7 +1126,7 @@ describe('inline cell editor', () => {
       const { user, editor } = await openDraft();
       editor().setSelectionRange(1, 1);
       delaySave();
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       const next = screen.getByRole<HTMLInputElement>('textbox', { name: /Edit population for feature 1/ });
       expect([next.selectionStart, next.selectionEnd]).toEqual([0, 3]);
     });
@@ -1145,12 +1145,12 @@ describe('inline cell editor', () => {
     it('leaves focus where the user moved it after returning to a rejected draft', async () => {
       const { user, unmountRows, remountRows } = await openDraft();
       await user.keyboard('{Escape}');
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       await user.keyboard('many{Tab}');
       const draft = () => screen.getByRole<HTMLInputElement>('textbox', { name: /Edit population for feature 1/ });
       expect(draft()).toBeInvalid();
       expect(draft()).not.toHaveFocus();
-      await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+      await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
       expect(draft()).toHaveFocus();
       draft().setSelectionRange(2, 2);
 
@@ -1184,7 +1184,7 @@ describe('inline cell editor', () => {
       unmountRows({ active: false });
       remountRows();
       expect(document.body).toHaveFocus();
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       expect(editor()).toHaveFocus();
       expect(caret().slice(0, 2)).toEqual([5, 5]);
     });
@@ -1207,7 +1207,7 @@ describe('inline cell editor', () => {
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
     const region = () => screen.getByRole('region', { name: 'Feature attributes' });
     expect(region()).toHaveClass('min-h-0');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     expect(region()).toHaveClass('min-h-36');
     expect(region()).not.toHaveClass('min-h-0');
     rerender(<AttributeTable datasetId="ds" />);
@@ -1258,9 +1258,9 @@ describe('inline cell editor', () => {
     const onDirtyChange = vi.fn();
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit onDirtyChange={onDirtyChange} />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     await failSave(refusal as Error);
 
@@ -1283,9 +1283,9 @@ describe('inline cell editor', () => {
     onTestFinished(() => notify.mockRestore());
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: 'Hill Lane' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, Hill Lane' }));
     await user.keyboard('North crossing');
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     if (change === 'dataset') rerender(<AttributeTable datasetId="other" canEdit />);
     if (change === 'session') act(() => useAuthStore.setState({ sessionEpoch: 1 }));
     if (change === 'account') act(() => useAuthStore.setState({ user: { id: 'other' } as UserResponse }));
@@ -1299,7 +1299,7 @@ describe('inline cell editor', () => {
     showRows('4242');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
 
     rerender(<AttributeTable datasetId="ds" />);
@@ -1313,7 +1313,7 @@ describe('inline cell editor', () => {
     showRows('4242');
     const user = userEvent.setup();
     const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
 
     rerender(<AttributeTable datasetId="ds" />);
@@ -1322,14 +1322,14 @@ describe('inline cell editor', () => {
     await user.keyboard('{Enter}');
     expect(apiFetch).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: /Edit population/ })).toBeNull();
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     expect(screen.getByRole('textbox', { name: /Edit population/ })).toHaveValue('100');
   });
 
   it('does not commit on blur while an auth change is waiting to render', async () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250');
     const editor = screen.getByRole('textbox', { name: /Edit population/ });
 
@@ -1350,11 +1350,11 @@ describe('inline cell editor', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
 
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
     expect(apiFetch).toHaveBeenCalledTimes(1);
     act(() => useAuthStore.setState({ sessionEpoch: 1 }));
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('450');
     await act(async () => {
       resolveUpdate({});

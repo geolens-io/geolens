@@ -779,6 +779,10 @@ export function AttributeTable({
     if (!dataColumns) return [];
     // An API without the field offers no sorting rather than a failing one.
     const sortable = new Set(data?.sortable_columns ?? []);
+    // Translated once per column: a page can hold hundreds of empty cells.
+    const editEmptyLabels = new Map(
+      dataColumns.map((col) => [col.name, t('attributes.editEmptyCell', { column: col.name })]),
+    );
     return dataColumns.map((col) => ({
       // Not accessorKey: that reads "a.b" as a path and renames the column "a_b".
       id: col.name,
@@ -852,6 +856,7 @@ export function AttributeTable({
         if (editable && !hasConflict) {
           // The code shows beside its label on hover and focus, and screen
           // readers always read it.
+          const value = codeLabel === undefined ? cellValue : `${codeLabel} (${storedValue})`;
           const shown = codeLabel === undefined ? cellValue : (
             <>
               {codeLabel}{' '}
@@ -863,6 +868,7 @@ export function AttributeTable({
           return (
             <button
               type="button"
+              aria-label={value ? t('attributes.editCell', { column: col.name, value }) : editEmptyLabels.get(col.name)}
               className="group/cell flex items-center gap-1 rounded-sm px-0.5 -mx-0.5 text-start hover:bg-muted/50 w-full"
               onClick={() => {
                 if (returnToDraft()) return;

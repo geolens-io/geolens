@@ -1,6 +1,7 @@
 /**
  * A column shows, sorts, filters and edits under its own name, whatever that
- * name holds, and one the API leaves out of the rows says so.
+ * name holds, one the API leaves out of the rows says so, and an editable cell
+ * is named after its column and value.
  * `useVirtualizer` is stubbed because jsdom computes no layout.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,11 +62,25 @@ describe('AttributeTable column names', () => {
 
   it('shows each value, and says when a column has none to show', () => {
     render(<AttributeTable datasetId="ds" canEdit />);
-    for (const value of ['Hauptstraße', 'dotted', 'plain', 'digits']) {
-      expect(screen.getByRole('button', { name: value })).toBeInTheDocument();
+    for (const [name, value] of Object.entries(ROW).filter(([name]) => name !== 'gid')) {
+      expect(screen.getByRole('button', { name: `Edit ${name}, ${value}` })).toBeInTheDocument();
     }
     const notice = screen.getByText("Can't be shown");
     expect(within(notice.closest('td')!).queryByRole('button')).toBeNull();
+  });
+
+  it('names an empty cell after its column, and leaves a reader without buttons', () => {
+    const row = { gid: 1, planted: null, note: '', height: 0 };
+    vi.mocked(useDatasetRows).mockReturnValue({
+      data: { columns: Object.keys(row).map((name) => ({ name, type: 'text' })), rows: [row], next_cursor: null },
+    } as unknown as ReturnType<typeof useDatasetRows>);
+    const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
+    const cells = () => within(screen.getAllByRole('rowgroup')[1]).queryAllByRole('button');
+    expect(cells().map((cell) => cell.getAttribute('aria-label'))).toEqual([
+      'Edit planted, empty', 'Edit note, empty', 'Edit height, 0',
+    ]);
+    rerender(<AttributeTable datasetId="ds" />);
+    expect(cells()).toEqual([]);
   });
 
   it.each(['Straßen Name', 'pop.density'])('sorts and filters %s by its own name', async (name) => {
@@ -81,7 +96,7 @@ describe('AttributeTable column names', () => {
   it.each([['Straßen Name', 'Hauptstraße'], ['pop.density', 'dotted']])('saves an edit of %s under its own name', async (name, value) => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" canEdit />);
-    await user.click(screen.getByRole('button', { name: value }));
+    await user.click(screen.getByRole('button', { name: `Edit ${name}, ${value}` }));
     await user.clear(screen.getByRole('textbox', { name: `Edit ${name} for feature 1` }));
     await user.keyboard('new{Enter}');
     expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ gid: 1, properties: { [name]: 'new' } }));

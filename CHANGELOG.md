@@ -366,6 +366,9 @@ restart and what to do when an upgrade fails partway.
   filters on features, which skipped them, now apply; and distinct values, column
   statistics, related records and dashboard widgets accept them. A column the
   table can't show, such as an enum, says so in its cells.
+- Each editable cell in a dataset's Data tab now has a name for screen readers
+  with its column and value, such as "Edit plantdate, 2024-05-01" or "Edit
+  plantdate, empty". Empty cells had no name and filled ones read only their value.
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the

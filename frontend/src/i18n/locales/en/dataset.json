@@ -250,6 +250,8 @@
     "loadFailed": "Failed to load data. Please try again.",
     "tableLabel": "Feature attributes",
     "cellEditorLabel": "Edit {{column}} for feature {{gid}}",
+    "editCell": "Edit {{column}}, {{value}}",
+    "editEmptyCell": "Edit {{column}}, empty",
     "selectPage": "Select all rows on this page",
     "selectRow": "Select row {{gid}}",
     "rowActionLabel": "Show row {{gid}} on the map",

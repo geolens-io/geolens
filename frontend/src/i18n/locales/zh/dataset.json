@@ -250,6 +250,8 @@
     "loadFailed": "数据加载失败，请重试。",
     "tableLabel": "要素属性",
     "cellEditorLabel": "编辑要素 {{gid}} 的 {{column}}",
+    "editCell": "编辑 {{column}}，{{value}}",
+    "editEmptyCell": "编辑 {{column}}，空",
     "selectPage": "选择本页所有行",
     "selectRow": "选择行 {{gid}}",
     "rowActionLabel": "在地图上显示第 {{gid}} 行",

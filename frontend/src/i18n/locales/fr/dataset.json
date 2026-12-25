@@ -250,6 +250,8 @@
     "loadFailed": "Impossible de charger les données. Veuillez réessayer.",
     "tableLabel": "Attributs des entités",
     "cellEditorLabel": "Modifier {{column}} pour l’entité {{gid}}",
+    "editCell": "Modifier {{column}}, {{value}}",
+    "editEmptyCell": "Modifier {{column}}, vide",
     "selectPage": "Sélectionner toutes les lignes de cette page",
     "selectRow": "Sélectionner la ligne {{gid}}",
     "rowActionLabel": "Afficher la ligne {{gid}} sur la carte",
