@@ -1027,7 +1027,21 @@ WHERE NOT EXISTS (
 );
 ```
 
-Create one for each server. For `postgres_fdw`, which requires a password
+Before you create a mapping, check that the role carries GeoLens's mark, which
+installs older than 1.11 can lack:
+
+```sql
+SELECT shobj_description('geolens_reader'::regrole, 'pg_authid');
+```
+
+If this doesn't return `geolens-managed-reader-role:v1`, run
+`docker compose exec -T db /usr/local/bin/configure-runtime-db-role` first, or
+[reconcile an external database](RUNBOOK.md#adopt-the-single-tenant-runtime-role-on-an-existing-install).
+That also revokes `CONNECT` on the database from `PUBLIC`, so grant it by name to
+any other login that needs it. An unmarked role that has a mapping is refused
+later, and `scripts/restore.sh` then fails.
+
+Create a mapping for each server. For `postgres_fdw`, which requires a password
 because `geolens_reader` isn't a superuser:
 
 ```sql
