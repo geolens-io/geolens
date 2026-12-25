@@ -914,6 +914,10 @@ restart and what to do when an upgrade fails partway.
   settings. The question about unsaved changes came back each time.
 - The map builder's scale readout (1:N) shows the true scale. It showed twice
   the real number.
+- When GeoLens refuses an analysis because of a column, the map builder says
+  which column and what to do about it. Intersect, Measure, Dissolve and Join
+  all said "The submitted values are invalid." A preview that takes too long
+  now says so too.
 
 ### Security
 
