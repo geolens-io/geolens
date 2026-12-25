@@ -946,6 +946,8 @@ restart and what to do when an upgrade fails partway.
   unavailable or a limit is reached.
 - The message box of the map builder's chat keeps the focus after an answer,
   and its list of commands shows the whole names.
+- Admin > Published Maps asks about one embed token in the singular, and says
+  what revoking it does.
 
 ### Security
 
