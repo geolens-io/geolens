@@ -552,6 +552,9 @@ restart and what to do when an upgrade fails partway.
   (thanks @Zabeeh-Ullah-Dev, #4711)
 - Prometheus alerts when all worker targets disappear from discovery for two
   minutes, even if the API stays up.
+- A one-off command in the API container that replaces the entrypoint, such as
+  `docker compose run --entrypoint`, no longer fails because the Prometheus
+  metrics folder doesn't exist yet.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
   read access to the release files they mount. See
   [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
