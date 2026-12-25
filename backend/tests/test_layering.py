@@ -1520,7 +1520,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
-    "backend/app/modules/auth/dependencies.py": 1130,
+    "backend/app/modules/auth/dependencies.py": 1113,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the map
     # version layer writes check and return, each passing the caller whose
