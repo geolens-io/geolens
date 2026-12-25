@@ -1006,8 +1006,8 @@ other exception.
 
 In releases after 1.38.0, each database query of a read request stops after 60
 seconds and the request answers 503 with `code: "query_timeout"`. Before,
-signed-in callers and API keys had 300 seconds. Writes, dataset exports and map
-tiles keep the limits they had.
+signed-in callers and API keys had 300 seconds. Writes, map tiles and the
+dataset, user CSV and audit log exports keep the limits they had.
 
 To restore the old limit, set `DB_READ_TIMEOUT_SECONDS=0` in `.env` and recreate
 the API container. Reads then follow `DB_STATEMENT_TIMEOUT_SECONDS` again. To
@@ -1016,8 +1016,9 @@ up to the value of `DB_STATEMENT_TIMEOUT_SECONDS`. If you raised
 `DB_ANONYMOUS_READ_TIMEOUT_SECONDS` above 60, raise this setting too, because the
 shorter one applies.
 
-Listing a column's values reads the whole table, so it can time out on a very
-large one. This affects categorical styling, which needs those values.
+Listing a column's values and computing its statistics both read the whole table,
+so either can time out on a very large one. Categorical styling needs the values,
+and graduated styling needs the statistics.
 
 If a script sends a read again after any 503, make it stop on `query_timeout`:
 the same request would time out again.

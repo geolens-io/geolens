@@ -16,9 +16,10 @@ and releases use semantic versioning.
   `DB_READ_TIMEOUT_SECONDS` to change the limit, or to `0` to leave reads on
   `DB_STATEMENT_TIMEOUT_SECONDS`, which also caps it. A caller with no sign-in
   or API key still gets `DB_ANONYMOUS_READ_TIMEOUT_SECONDS` on the OGC API, STAC
-  and catalog search, when that is shorter. Writes, dataset exports, map tiles
-  and the score that `GET /api/datasets/{id}/validate/?refresh=true` computes
-  keep the limits they had. So does a streamed OGC API items page as a whole,
+  and catalog search, when that is shorter. Writes, map tiles, the dataset, user
+  CSV and audit log exports, and the score that
+  `GET /api/datasets/{id}/validate/?refresh=true` computes keep the limits they
+  had. So does a streamed OGC API items page as a whole,
   while each batch of features it reads gets the new one. See
   [Upgrading](UPGRADING.md#read-requests-stop-after-60-seconds).
 - A read that runs past its limit still answers 503, now with
