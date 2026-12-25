@@ -896,6 +896,7 @@ restart and what to do when an upgrade fails partway.
   column's range comes from a sample. Pale line colors have a thin outline in
   the legend, and the label settings' Column and Anchor lists have names for
   screen readers.
+- **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

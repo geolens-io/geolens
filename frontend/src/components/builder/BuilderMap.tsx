@@ -1035,6 +1035,8 @@ export const BuilderMap = memo(function BuilderMap({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
+      // Tiles that don't match a changed layer type yet make the query below throw.
+      if (!map.isStyleLoaded()) return;
       if (measureActiveRef.current || drawActiveRef.current) return;
       const queryLayers = queryLayerIdsRef.current;
       if (queryLayers.length === 0) return;
