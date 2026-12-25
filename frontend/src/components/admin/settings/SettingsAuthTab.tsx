@@ -34,6 +34,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ResetConfirmDialog } from './ResetConfirmDialog';
 import { SettingSourceBadge } from './SettingSourceBadge';
 import { SettingsFormActions } from './SettingsFormActions';
 import { findSetting } from './utils';
@@ -1256,29 +1257,19 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={pendingReset !== null} onOpenChange={(open) => { if (!open) setPendingReset(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('settings.auth.resetConfirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('settings.auth.resetConfirmDescription')}</AlertDialogDescription>
-            {/* The backend default is unknown here, so a reset may open admin sign-ups. */}
-            {pendingReset !== null && SIGN_UP_GATE_KEYS.has(pendingReset) && adminRoleInEffect && adminReachNow < 2 && (
-              <p className="text-sm font-medium text-destructive">{t('settings.auth.signupAdminActivationDescription')}</p>
-            )}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (pendingReset) void resetSetting(pendingReset);
-                setPendingReset(null);
-              }}
-            >
-              {t('settings.auth.resetConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ResetConfirmDialog
+        setting={pendingReset === null ? null : findSetting(settings, pendingReset) ?? { key: pendingReset, value: undefined }}
+        warning={t('settings.auth.resetConfirmDescription')}
+        onAnswer={(confirmed) => {
+          if (confirmed && pendingReset) void resetSetting(pendingReset);
+          setPendingReset(null);
+        }}
+      >
+        {/* Shown whatever the default is, since a reset may open admin sign-ups. */}
+        {pendingReset !== null && SIGN_UP_GATE_KEYS.has(pendingReset) && adminRoleInEffect && adminReachNow < 2 && (
+          <p className="text-sm font-medium text-destructive">{t('settings.auth.signupAdminActivationDescription')}</p>
+        )}
+      </ResetConfirmDialog>
     </div>
   );
 }

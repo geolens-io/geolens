@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { EnvOnlyBanner } from '@/components/admin/settings/EnvOnlyBanner';
+import { ResetConfirmDialog } from '@/components/admin/settings/ResetConfirmDialog';
 import { SettingsGeneralTab } from '@/components/admin/settings/SettingsGeneralTab';
 import { SettingsAuthTab } from '@/components/admin/settings/SettingsAuthTab';
 import { SettingsAITab } from '@/components/admin/settings/SettingsAITab';
@@ -47,8 +48,9 @@ const TAB_LABELS: Record<TabKey, string> = {
 };
 
 // A reset is sent at once, with no Save step, so one that throws away what an
-// administrator entered or loosens a rule for everyone asks first. The Auth and
-// AI tabs ask for their own settings.
+// administrator entered, breaks addresses in use or loosens a rule for everyone
+// asks first. The Auth tab asks for sign-up and sign-in rules, the AI tab for the
+// embedding model and dimensions.
 const RESET_WARNINGS: Record<string, string> = {
   role_permissions: 'settings.resetConfirm.rolePermissions',
   basemaps: 'settings.resetConfirm.basemaps',
@@ -56,6 +58,19 @@ const RESET_WARNINGS: Record<string, string> = {
   story_frame_hosts: 'settings.resetConfirm.storyFrameHosts',
   restrict_public_visibility: 'settings.resetConfirm.publicVisibility',
   upload_allowed_extensions: 'settings.resetConfirm.uploadExtensions',
+  previous_versions_kept: 'settings.resetConfirm.previousVersions',
+  ai_send_sample_values: 'settings.resetConfirm.sampleValues',
+  public_app_url: 'settings.resetConfirm.publicUrl',
+  public_api_url: 'settings.resetConfirm.publicUrl',
+  llm_provider: 'settings.resetConfirm.aiDestination',
+  openai_base_url: 'settings.resetConfirm.aiDestination',
+  embedding_base_url: 'settings.resetConfirm.aiDestination',
+  ai_enabled: 'settings.resetConfirm.loosens',
+  require_metadata_for_publish: 'settings.resetConfirm.loosens',
+  max_storage_bytes_per_user: 'settings.resetConfirm.loosens',
+  max_datasets_per_user: 'settings.resetConfirm.loosens',
+  max_story_image_mb_per_user: 'settings.resetConfirm.loosens',
+  max_ai_tokens_per_user_per_day: 'settings.resetConfirm.loosens',
 };
 
 const TAB_COMPONENTS: Record<TabKey, React.ComponentType<{
@@ -235,26 +250,16 @@ export function AdminSettingsPage() {
         </SettingsResets.Provider>
       </div>
 
-      <AlertDialog open={pendingReset !== null} onOpenChange={(open) => { if (!open) answerReset(false); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {pendingReset?.key === 'role_permissions'
-                ? t('settings.resetConfirm.rolePermissionsTitle')
-                : t('settings.auth.resetConfirmTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingReset && t(RESET_WARNINGS[pendingReset.key])}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => answerReset(true)}>
-              {t('settings.auth.resetConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ResetConfirmDialog
+        setting={pendingReset && {
+          key: pendingReset.key,
+          value: undefined,
+          ...Object.values(allSettings?.tabs ?? {}).flat().find((item) => item.key === pendingReset.key),
+        }}
+        title={pendingReset?.key === 'role_permissions' ? t('settings.resetConfirm.rolePermissionsTitle') : undefined}
+        warning={pendingReset ? t(RESET_WARNINGS[pendingReset.key]) : ''}
+        onAnswer={answerReset}
+      />
 
       {/* Unsaved changes navigation guard: a modal AlertDialog forcing an
           explicit Stay/Leave, like DatasetPage, so a backdrop click can't

@@ -898,7 +898,17 @@
       "corsOrigins": "Cela supprime immédiatement les origines saisies. Les sites web de ces origines ne peuvent plus appeler l'API depuis le navigateur, sauf si la valeur par défaut les contient.",
       "storyFrameHosts": "Cela supprime immédiatement tous les sites approuvés. Les intégrations et les vidéos de ces sites n'apparaissent plus dans les récits.",
       "publicVisibility": "La valeur par défaut s'applique immédiatement, sans cliquer sur Enregistrer. Elle peut permettre à des personnes non administratrices de rendre publics des jeux de données et des cartes.",
-      "uploadExtensions": "La liste par défaut remplace immédiatement la vôtre, sans cliquer sur Enregistrer. Des types de fichiers que vous aviez exclus peuvent être de nouveau acceptés."
+      "uploadExtensions": "La liste par défaut remplace immédiatement la vôtre, sans cliquer sur Enregistrer. Des types de fichiers que vous aviez exclus peuvent être de nouveau acceptés.",
+      "previousVersions": "Le nombre de versions conservées par défaut s'applique immédiatement, sans enregistrer. S'il est inférieur au vôtre, le prochain remplacement de chaque jeu de données supprime les versions en trop, sans restauration possible.",
+      "sampleValues": "La valeur par défaut s'applique immédiatement, sans enregistrer. Des exemples de valeurs de vos données peuvent de nouveau être envoyés au fournisseur d'IA.",
+      "publicUrl": "L'adresse par défaut s'applique immédiatement, sans enregistrer. Les nouveaux liens de partage, les intégrations et les liens d'API l'utilisent et ne fonctionnent pas si ce site n'est pas accessible à cette adresse.",
+      "aiDestination": "La valeur par défaut s'applique immédiatement, sans enregistrer. Les requêtes d'IA, avec le texte du catalogue qu'elles contiennent, peuvent alors être envoyées à un autre service.",
+      "loosens": "La valeur par défaut s'applique immédiatement, sans enregistrer. Elle peut lever une limite ou une règle que vous avez fixée pour tout le monde.",
+      "values": "Actuel : {{current}}. Par défaut : {{standard}}.",
+      "on": "activé",
+      "off": "désactivé",
+      "empty": "vide",
+      "noLimit": "sans limite"
     }
   },
   "infrastructure": {

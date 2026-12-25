@@ -542,10 +542,12 @@ async def get_all_settings(
             value=value,
             source=source,
             label=cfg.label,
-            # Lets the UI tell a reset that changes the live width from one
-            # that only drops an override equal to the default.
+            # Lets the UI say what a reset puts back, and tell one that changes
+            # the live width from one that only drops an equal override.
             default_value=(
-                await cfg.resolved_default(db) if cfg is EMBEDDING_DIMS else None
+                await cfg.resolved_default(db)
+                if source == "overridden" or cfg is EMBEDDING_DIMS
+                else None
             ),
         )
         tabs.setdefault(cfg.tab, []).append(item)

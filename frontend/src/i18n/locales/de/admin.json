@@ -898,7 +898,17 @@
       "corsOrigins": "Dadurch werden die eingetragenen Ursprünge sofort entfernt. Websites unter diesen Ursprüngen können die API nicht mehr aus dem Browser aufrufen, sofern der Standardwert sie nicht enthält.",
       "storyFrameHosts": "Dadurch werden alle freigegebenen Websites sofort entfernt. Einbettungen und Videos von diesen Websites erscheinen nicht mehr in Storys.",
       "publicVisibility": "Der Standardwert gilt sofort, ohne Speichern. Damit können möglicherweise auch Personen ohne Administratorrolle Datensätze und Karten öffentlich machen.",
-      "uploadExtensions": "Die Standardliste ersetzt Ihre Liste sofort, ohne Speichern. Dateitypen, die Sie ausgeschlossen haben, werden möglicherweise wieder angenommen."
+      "uploadExtensions": "Die Standardliste ersetzt Ihre Liste sofort, ohne Speichern. Dateitypen, die Sie ausgeschlossen haben, werden möglicherweise wieder angenommen.",
+      "previousVersions": "Die Standardanzahl aufbewahrter Versionen gilt sofort, ohne Speichern. Ist sie niedriger als Ihre, löscht die nächste Ersetzung jedes Datensatzes die Versionen darüber, und diese lassen sich nicht wiederherstellen.",
+      "sampleValues": "Der Standard gilt sofort, ohne Speichern. Dadurch können wieder Beispielwerte aus Ihren Daten an den KI-Anbieter gesendet werden.",
+      "publicUrl": "Die Standardadresse gilt sofort, ohne Speichern. Neue Freigabelinks, Einbettungen und API-Links verwenden sie und funktionieren nicht, wenn diese Website dort nicht erreichbar ist.",
+      "aiDestination": "Der Standard gilt sofort, ohne Speichern. KI-Anfragen mit den darin enthaltenen Katalogtexten gehen dann möglicherweise an einen anderen Dienst.",
+      "loosens": "Der Standard gilt sofort, ohne Speichern. Er kann eine Grenze oder Regel aufheben, die Sie für alle festgelegt haben.",
+      "values": "Jetzt: {{current}}. Standard: {{standard}}.",
+      "on": "ein",
+      "off": "aus",
+      "empty": "leer",
+      "noLimit": "keine Grenze"
     }
   },
   "infrastructure": {

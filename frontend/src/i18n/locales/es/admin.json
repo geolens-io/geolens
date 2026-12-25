@@ -898,7 +898,17 @@
       "corsOrigins": "Esto elimina de inmediato los orígenes que introdujo. Los sitios web de esos orígenes ya no podrán llamar a la API desde el navegador, salvo que el valor predeterminado los incluya.",
       "storyFrameHosts": "Esto elimina de inmediato todos los sitios aprobados. Las páginas incrustadas y los vídeos de esos sitios dejan de mostrarse en las historias.",
       "publicVisibility": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede permitir que personas que no son administradores hagan públicos conjuntos de datos y mapas.",
-      "uploadExtensions": "La lista predeterminada sustituye a la suya de inmediato, sin pulsar Guardar. Es posible que se vuelvan a aceptar tipos de archivo que había excluido."
+      "uploadExtensions": "La lista predeterminada sustituye a la suya de inmediato, sin pulsar Guardar. Es posible que se vuelvan a aceptar tipos de archivo que había excluido.",
+      "previousVersions": "El número predeterminado de versiones conservadas se aplica de inmediato, sin pulsar Guardar. Si es menor que el suyo, el siguiente reemplazo de cada conjunto de datos elimina las versiones que lo superen y no se pueden recuperar.",
+      "sampleValues": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede volver a enviar valores de ejemplo de sus datos al proveedor de IA.",
+      "publicUrl": "La dirección predeterminada se aplica de inmediato, sin pulsar Guardar. Los nuevos enlaces para compartir, las inserciones y los enlaces de la API la usan, y no funcionan si no es la dirección por la que se accede a este sitio.",
+      "aiDestination": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Las solicitudes de IA, con el texto del catálogo que contienen, pueden ir entonces a otro servicio.",
+      "loosens": "El valor predeterminado se aplica de inmediato, sin pulsar Guardar. Puede eliminar un límite o una regla que usted estableció para todos.",
+      "values": "Ahora: {{current}}. Predeterminado: {{standard}}.",
+      "on": "activado",
+      "off": "desactivado",
+      "empty": "vacío",
+      "noLimit": "sin límite"
     }
   },
   "infrastructure": {

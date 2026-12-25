@@ -146,6 +146,34 @@ class TestBug009ValidateBeforeSideEffects:
             )
 
     @pytest.mark.anyio
+    async def test_an_overridden_setting_reports_what_a_reset_puts_back(
+        self, client: AsyncClient, admin_auth_header: dict
+    ):
+        async def kept_versions() -> dict:
+            resp = await client.get("/settings/all/", headers=admin_auth_header)
+            assert resp.status_code == 200
+            tab = resp.json()["tabs"]["storage"]
+            return next(i for i in tab if i["key"] == "previous_versions_kept")
+
+        saved = await client.put(
+            "/settings/",
+            json={"settings": {"previous_versions_kept": 9}},
+            headers=admin_auth_header,
+        )
+        assert saved.status_code == 200, saved.text
+        try:
+            item = await kept_versions()
+            assert (item["value"], item["default_value"]) == (9, 3)
+        finally:
+            await client.post(
+                "/settings/reset/",
+                json={"keys": ["previous_versions_kept"]},
+                headers=admin_auth_header,
+            )
+        item = await kept_versions()
+        assert (item["value"], item["default_value"]) == (3, None)
+
+    @pytest.mark.anyio
     async def test_invalid_integer_setting_rejected(
         self, client: AsyncClient, admin_auth_header: dict
     ):

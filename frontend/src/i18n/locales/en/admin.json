@@ -919,7 +919,17 @@
       "corsOrigins": "This removes the origins you entered, at once. Websites on those origins can no longer call the API from the browser unless the default lists them.",
       "storyFrameHosts": "This removes every approved site, at once. Embeds and videos from those sites no longer appear in stories.",
       "publicVisibility": "The default takes effect immediately, without pressing Save. It can let people who are not administrators make datasets and maps public.",
-      "uploadExtensions": "The default list replaces yours immediately, without pressing Save. File types you left out may be accepted again."
+      "uploadExtensions": "The default list replaces yours immediately, without pressing Save. File types you left out may be accepted again.",
+      "previousVersions": "The default number of kept versions takes effect immediately, without pressing Save. If it is lower than yours, each dataset's next replacement deletes the versions above it, and they can't be restored.",
+      "sampleValues": "The default takes effect immediately, without pressing Save. It can send sample values from your data to the AI provider again.",
+      "publicUrl": "The default address takes effect immediately, without pressing Save. New share links, embeds and API links use it, and they stop working if it isn't the address people reach this site at.",
+      "aiDestination": "The default takes effect immediately, without pressing Save. AI requests, with the catalog text in them, may then go to a different service.",
+      "loosens": "The default takes effect immediately, without pressing Save. It can lift a limit or a rule you set for everyone.",
+      "values": "Now: {{current}}. Default: {{standard}}.",
+      "on": "on",
+      "off": "off",
+      "empty": "empty",
+      "noLimit": "no limit"
     }
   },
   "saml": {
