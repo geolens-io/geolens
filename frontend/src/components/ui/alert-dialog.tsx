@@ -103,7 +103,7 @@ function AlertDialogFooter({
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:flex-row group-data-[size=sm]/alert-dialog-content:flex-wrap-reverse group-data-[size=sm]/alert-dialog-content:*:grow group-data-[size=sm]/alert-dialog-content:*:basis-2/5 sm:flex-row sm:justify-end",
         className
       )}
       {...props}

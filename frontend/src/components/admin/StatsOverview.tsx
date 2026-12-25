@@ -81,6 +81,12 @@ function SystemHealthCard() {
   const { t } = useTranslation('admin');
   const { data, isLoading, isError, refetch, isFetching } = useInfrastructure();
 
+  const providerLabel = (value: string) => {
+    if (value === 'local') return t('infrastructure.typeLocal');
+    if (value === 'memory') return t('infrastructure.typeMemory');
+    return formatInfraType(value);
+  };
+
   if (isLoading) {
     return (
       <Card>
@@ -158,7 +164,7 @@ function SystemHealthCard() {
               icon={HardDrive}
               label={t('infrastructure.storage')}
               health={data.health.storage}
-              detail={formatInfraType(data.config.storage_provider)}
+              detail={providerLabel(data.config.storage_provider)}
             />
           )}
           {data.health.cache && (
@@ -166,7 +172,7 @@ function SystemHealthCard() {
               icon={MemoryStick}
               label={t('infrastructure.cache')}
               health={data.health.cache}
-              detail={formatInfraType(data.config.cache_provider)}
+              detail={providerLabel(data.config.cache_provider)}
             />
           )}
           <div className="flex items-center gap-3 py-2.5">
