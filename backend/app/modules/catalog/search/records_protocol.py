@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.identity import Identity
+from app.core.text import canonical_language_tag
 from app.modules.catalog.authorization import check_dataset_access_or_anonymous
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.search.record_metadata import PROPRIETARY_LICENSE
@@ -17,7 +18,6 @@ from app.standards.ogc.utils import (
     build_url,
     content_language_for_record_languages,
     link_header_value,
-    normalize_language_tag,
 )
 
 _OGC_SORT_MAP = {"title": "name", "created": "date_added", "updated": "last_updated"}
@@ -128,7 +128,7 @@ def serialized_feature_language(feature: object) -> str | None:
         language = value if isinstance(value, str) else None
     elif properties is not None:
         language = getattr(properties, "language", None)
-    return normalize_language_tag(language, fallback="en")
+    return canonical_language_tag(language, strict=False) or "en"
 
 
 def feature_collection_content_language(

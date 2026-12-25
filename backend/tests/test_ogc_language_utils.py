@@ -1,17 +1,8 @@
 from app.standards.ogc.utils import (
     content_language_for_record_languages,
     link_header_value,
-    normalize_language_tag,
     standards_api_path,
 )
-
-
-def test_normalize_language_tag_canonicalizes_basic_tags():
-    assert normalize_language_tag("ES") == "es"
-    assert normalize_language_tag("pt_br") == "pt-BR"
-    assert normalize_language_tag("  fr-ca  ") == "fr-CA"
-    assert normalize_language_tag("zh-hANT-tw") == "zh-Hant-TW"
-    assert normalize_language_tag("not_a_valid_tag") is None
 
 
 def test_content_language_for_record_languages_uses_homogeneous_language():
@@ -26,6 +17,15 @@ def test_content_language_for_record_languages_omits_mixed_languages():
 def test_content_language_for_record_languages_falls_back_for_empty_pages():
     assert content_language_for_record_languages([]) == "en"
     assert content_language_for_record_languages([None, ""]) == "en"
+
+
+def test_content_language_for_record_languages_canonicalizes_stored_case():
+    assert content_language_for_record_languages(["zh-hant-tw"]) == "zh-Hant-TW"
+
+
+def test_content_language_for_record_languages_ignores_non_tags():
+    assert content_language_for_record_languages(["english"]) == "en"
+    assert content_language_for_record_languages(["english", "fr"]) == "fr"
 
 
 def test_link_header_value_serializes_navigation_links():

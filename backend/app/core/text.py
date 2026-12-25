@@ -4,9 +4,44 @@ This module deliberately has no product-domain dependencies, so helpers used by
 catalog, administration, audit, and sharing code have one stable home.
 """
 
+import re
 import unicodedata
 
-__all__ = ["escape_ilike", "normalize_nfc", "reject_html_markup"]
+__all__ = [
+    "canonical_language_tag",
+    "escape_ilike",
+    "normalize_nfc",
+    "reject_html_markup",
+]
+
+_LANGUAGE_TAG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
+
+
+def canonical_language_tag(value: str | None, *, strict: bool) -> str | None:
+    """Return a compact BCP 47 language tag in canonical case (``pt_br`` -> ``pt-BR``).
+
+    ``None`` stays ``None``. For any other value that is no language tag,
+    ``strict`` raises ``ValueError``, for a value a caller submits; otherwise
+    the result is ``None``, for a stored or requested value the caller can skip
+    or replace with a default.
+    """
+    if value is None:
+        return None
+    tag = value.strip().replace("_", "-")
+    if not _LANGUAGE_TAG_RE.fullmatch(tag):
+        if strict:
+            raise ValueError("language must be a BCP 47 tag such as en, fr, or pt-BR")
+        return None
+    primary, *subtags = tag.split("-")
+    canonical = [primary.lower()]
+    for part in subtags:
+        if len(part) == 4 and part.isalpha():
+            canonical.append(part.title())
+        elif (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit()):
+            canonical.append(part.upper())
+        else:
+            canonical.append(part.lower())
+    return "-".join(canonical)
 
 
 def escape_ilike(value: str) -> str:

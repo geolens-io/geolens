@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Protocol
 
+from app.core.text import canonical_language_tag
+
 
 class _Translation(Protocol):
     language: str
@@ -26,25 +28,6 @@ class LocalizedRecordText:
     summary: str | None
 
 
-def _normalize_language_tag(
-    language: str | None, fallback: str | None = None
-) -> str | None:
-    if language is None:
-        return fallback
-    parts = [part for part in language.strip().replace("_", "-").split("-") if part]
-    if not parts:
-        return fallback
-    normalized = [parts[0].lower()]
-    for part in parts[1:]:
-        if len(part) == 4 and part.isalpha():
-            normalized.append(part.title())
-        elif (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit()):
-            normalized.append(part.upper())
-        else:
-            normalized.append(part.lower())
-    return "-".join(normalized)
-
-
 def select_localized_record_text(
     record: _Record,
     preferred_languages: Iterable[str] | None = None,
@@ -56,7 +39,7 @@ def select_localized_record_text(
     stable fallback.  The returned language is always the language of the text
     actually selected, so response headers cannot echo an unsupported request.
     """
-    primary_language = _normalize_language_tag(record.language, fallback="en") or "en"
+    primary_language = canonical_language_tag(record.language, strict=False) or "en"
     primary = LocalizedRecordText(primary_language, record.title, record.summary)
 
     requested_languages = tuple(preferred_languages or ())
@@ -69,7 +52,7 @@ def select_localized_record_text(
 
     variants: list[LocalizedRecordText] = [primary]
     for translation in getattr(record, "translations", ()) or ():
-        language = _normalize_language_tag(translation.language)
+        language = canonical_language_tag(translation.language, strict=False)
         if language is None:
             continue
         variants.append(
@@ -83,7 +66,7 @@ def select_localized_record_text(
         exact.setdefault(variant.language.lower(), variant)
 
     for requested in requested_languages:
-        normalized = _normalize_language_tag(requested)
+        normalized = canonical_language_tag(requested, strict=False)
         if normalized is None:
             continue
 

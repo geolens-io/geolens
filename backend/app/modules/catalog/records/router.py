@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from app.core.db.sqlstate import unique_constraint_name
 from app.core.identity import Identity
+from app.core.text import canonical_language_tag
 from app.core.tile_scope import republished_tile_url
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.auth.dependencies import get_optional_user, require_permission
@@ -44,7 +45,6 @@ from app.modules.catalog.records.schemas import (
     TranslationListResponse,
     TranslationResponse,
     TranslationUpsert,
-    normalize_language_tag,
 )
 from app.modules.catalog.records.inherited import (
     audience_exceeds_source,
@@ -285,7 +285,7 @@ async def upsert_translation_endpoint(
 ) -> TranslationResponse:
     """Create or replace one localized title/summary variant."""
     record = await _check_record_ownership(db, record_id, user)
-    normalized_language = normalize_language_tag(language)
+    normalized_language = canonical_language_tag(language, strict=True)
     await _touch_record(db, record, user)
     # Loaded before the lock wait, where another save can change it.
     await db.refresh(record, ["language"])
@@ -334,7 +334,9 @@ async def delete_translation_endpoint(
     record = await _check_record_ownership(db, record_id, user)
     try:
         await _touch_record(db, record, user)
-        await delete_translation(db, record_id, normalize_language_tag(language))
+        await delete_translation(
+            db, record_id, canonical_language_tag(language, strict=True)
+        )
         await _audit_record_write(
             db,
             record_id,
@@ -342,7 +344,7 @@ async def delete_translation_endpoint(
             details={
                 "resource": "translation",
                 "op": "delete",
-                "language": normalize_language_tag(language),
+                "language": canonical_language_tag(language, strict=True),
             },
         )
         await db.commit()

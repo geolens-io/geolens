@@ -9,8 +9,8 @@ from decimal import Decimal
 from fastapi import HTTPException, Request, status
 
 from app.core.public_urls import get_env_public_api_url, join_public_url
+from app.core.text import canonical_language_tag
 
-_LANGUAGE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 _DCAT_ROUTE_SEGMENTS = {"dcat", "dcat-us", "geodcat-ap"}
 
 
@@ -78,37 +78,11 @@ def parse_accept_languages(request: Request) -> list[str]:
                     quality = 0.0
         if not math.isfinite(quality) or quality <= 0 or quality > 1:
             continue
-        normalized = normalize_language_tag(language)
+        normalized = canonical_language_tag(language, strict=False)
         if normalized is not None:
             entries.append((quality, order, normalized))
     entries.sort(key=lambda item: (-item[0], item[1]))
     return [language for _, _, language in entries]
-
-
-def normalize_language_tag(
-    language: str | None, fallback: str | None = None
-) -> str | None:
-    """Normalize a stored language value for standards response headers."""
-    if language is None:
-        return fallback
-
-    tag = language.strip().replace("_", "-")
-    if not tag or not _LANGUAGE_TAG_RE.fullmatch(tag):
-        return fallback
-
-    parts = [part for part in tag.split("-") if part]
-    if not parts:
-        return fallback
-
-    normalized = [parts[0].lower()]
-    for part in parts[1:]:
-        if len(part) == 4 and part.isalpha():
-            normalized.append(part.title())
-        elif (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit()):
-            normalized.append(part.upper())
-        else:
-            normalized.append(part.lower())
-    return "-".join(normalized)
 
 
 def content_language_for_record_languages(
@@ -124,7 +98,9 @@ def content_language_for_record_languages(
     """
     normalized = {
         tag
-        for tag in (normalize_language_tag(language) for language in languages)
+        for tag in (
+            canonical_language_tag(language, strict=False) for language in languages
+        )
         if tag is not None
     }
     if not normalized:

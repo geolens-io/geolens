@@ -20,6 +20,7 @@ from app.platform.value_labels import (
     is_storable_text,
 )
 from app.core.db.feature_ids import FEATURE_IDS_REPEAT, FEATURE_IDS_UNVERIFIED
+from app.core.text import canonical_language_tag
 from app.core.text import normalize_nfc as _nfc
 from app.core.text import reject_html_markup as _reject_markup
 from app.modules.auth.schemas import GroupRef
@@ -50,23 +51,6 @@ SOURCE_HEALTH_DETAIL_DESCRIPTION = (
 )
 
 _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_LANGUAGE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
-
-
-def _normalize_language_tag(value: str) -> str:
-    tag = value.strip().replace("_", "-")
-    if not _LANGUAGE_TAG_RE.fullmatch(tag):
-        raise ValueError("language must be a BCP 47 tag such as en, fr, or pt-BR")
-    parts = tag.split("-")
-    canonical = [parts[0].lower()]
-    for part in parts[1:]:
-        if len(part) == 4 and part.isalpha():
-            canonical.append(part.title())
-        elif (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit()):
-            canonical.append(part.upper())
-        else:
-            canonical.append(part.lower())
-    return "-".join(canonical)
 
 
 SEMANTIC_ROLES = Literal[
@@ -967,7 +951,7 @@ class DatasetMeta(BaseModel):
     @field_validator("language")
     @classmethod
     def validate_language(cls, value: str | None) -> str | None:
-        return _normalize_language_tag(value) if value is not None else None
+        return canonical_language_tag(value, strict=True)
 
     @field_validator("tile_columns")
     @classmethod
