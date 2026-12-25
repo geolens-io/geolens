@@ -451,20 +451,29 @@ async def test_a_login_outside_the_reader_role_falls_back(
 
 
 @pytest.mark.parametrize("fmt", _FALLBACK_FORMATS)
-@pytest.mark.parametrize("on", ["dataset", "table_below_an_invoker_view"])
+@pytest.mark.parametrize(
+    "on", ["dataset", "table_below_an_invoker_view", "plain_table"]
+)
 async def test_a_missing_grant_falls_back_to_the_login(
     client, login, make_layer, test_db_session, tmp_path, fmt, on
 ):
-    below = on != "dataset"
+    below = on == "table_below_an_invoker_view"
+    plain = on == "plain_table"
     dataset, table = await make_layer(
         _FALLBACK_ROWS,
         owner=login,
         options="WITH (security_invoker)" if below else "",
+        extra="" if plain else "current_user::text AS read_as",
     )
     refused = table if below else dataset.table_name
     await _run(test_db_session, f"REVOKE SELECT ON data.{refused} FROM {_READER}")
     await _assert_exported_by_the_login(
-        client, dataset, fmt, tmp_path, login=login, check="select"
+        client,
+        dataset,
+        fmt,
+        tmp_path,
+        login=None if plain else login,
+        check="select",
     )
 
 
