@@ -943,8 +943,8 @@ restart and what to do when an upgrade fails partway.
   name.
 - The AI chats tell the limit of questions a minute and the limit of requests
   in progress from the daily one, which was named for all three.
-- Ask AI on the dataset page and in the map viewer names the reason when AI is
-  unavailable or a limit is reached.
+- Ask AI on the dataset page and in the map viewer names the reason when AI
+  is unavailable or switched off, or a limit is reached.
 - The message box of the map builder's chat keeps the focus after an answer,
   and its list of commands shows the whole names.
 - Admin > Published Maps asks about one embed token in the singular, and says

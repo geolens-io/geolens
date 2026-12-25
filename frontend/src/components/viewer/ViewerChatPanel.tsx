@@ -253,7 +253,7 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
           // A pre-flight HTTP status (403/503) rides the SSE error event; surface it
           // as ApiError so it classifies honestly rather than as a generic failure.
           if (typeof data.status === 'number') {
-            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status);
+            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status, data.message);
           }
           if (data.code === 'model_requires_responses_api') modelUnsupported = true;
           throw new Error(typeof data.message === 'string' ? data.message : '');

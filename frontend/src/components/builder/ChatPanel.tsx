@@ -45,6 +45,22 @@ class StreamModelError extends Error {
   }
 }
 
+const BANNER_TEXT = {
+  forbidden: { title: 'chat.bannerForbiddenTitle', body: 'chat.bannerForbiddenBody' },
+  disabled: { title: 'rail.aiDisabledTitle', body: 'rail.aiDisabledBody' },
+  unavailable: { title: 'chat.bannerUnavailableTitle', body: 'chat.bannerUnavailableBody' },
+} as const;
+
+type BannerKind = keyof typeof BANNER_TEXT;
+
+/** The sticky banner a refused chat request gets, or null for the other failures. */
+function bannerKindOf(err: unknown): BannerKind | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status === 503) return 'unavailable';
+  if (err.status !== 403) return null;
+  return chatErrorKey(err) === 'common:errors.aiDisabled' ? 'disabled' : 'forbidden';
+}
+
 /**
  * Discriminated classification of a chat-send failure, lifted out of
  * handleSend's catch block so the branch order (aborted → partial → service
@@ -56,7 +72,7 @@ class StreamModelError extends Error {
 type ChatErrorOutcome =
   | { kind: 'aborted' }
   | { kind: 'partial' }
-  | { kind: 'banner'; bannerKind: 'forbidden' | 'unavailable' }
+  | { kind: 'banner'; bannerKind: BannerKind }
   | { kind: 'inline' }
   | { kind: 'retry' };
 
@@ -66,9 +82,8 @@ function classifyChatError(
 ): ChatErrorOutcome {
   if (opts.aborted) return { kind: 'aborted' };
   if (opts.hasPendingActions) return { kind: 'partial' };
-  if (err instanceof ApiError && (err.status === 403 || err.status === 503)) {
-    return { kind: 'banner', bannerKind: err.status === 403 ? 'forbidden' : 'unavailable' };
-  }
+  const bannerKind = bannerKindOf(err);
+  if (bannerKind) return { kind: 'banner', bannerKind };
   // 429 = daily AI token budget / rate limit: retrying is a guaranteed second
   // 429, so show the real message inline.
   if (err instanceof ApiError && (err.status === 401 || err.status === 429 || err.status === 500 || err.status === 502)) {
@@ -385,7 +400,7 @@ export function ChatPanel({
   const [timeoutMessage, setTimeoutMessage] = useState<string | null>(null);
   // Service-level error banner for 403 (permission revoked) and 503 (AI down),
   // distinct from the inline per-message bubble for 401 and network errors.
-  const [errorBanner, setErrorBanner] = useState<{ kind: 'forbidden' | 'unavailable'; retryMessage: string } | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{ kind: BannerKind; retryMessage: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   // Synchronous inflight lock: setIsLoading is batched, so two same-tick
   // handleSend calls would both see isLoading=false and both fetch.
@@ -888,7 +903,7 @@ export function ChatPanel({
           // retry). A model-emitted error mid-stream has no status →
           // StreamModelError, shown inline without re-calling the LLM.
           if (typeof data.status === 'number') {
-            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status);
+            throw new ApiError(typeof data.message === 'string' ? data.message : '', data.status, data.message);
           }
           throw new StreamModelError(
             typeof data.message === 'string' ? data.message : '',
@@ -939,11 +954,9 @@ export function ChatPanel({
         return;
       }
       // Mirror streaming error classification: 403/503 → sticky banner.
-      if (fallbackErr instanceof ApiError && (fallbackErr.status === 403 || fallbackErr.status === 503)) {
-        setErrorBanner({
-          kind: fallbackErr.status === 403 ? 'forbidden' : 'unavailable',
-          retryMessage: opts.userMsg,
-        });
+      const bannerKind = bannerKindOf(fallbackErr);
+      if (bannerKind) {
+        setErrorBanner({ kind: bannerKind, retryMessage: opts.userMsg });
       } else {
         setMessages((prev) => [
           ...prev,
@@ -1067,16 +1080,10 @@ export function ChatPanel({
             <AlertCircle className="h-4 w-4 text-destructive shrink-0" />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-foreground">
-                {t(errorBanner.kind === 'forbidden' ? 'chat.bannerForbiddenTitle' : 'chat.bannerUnavailableTitle', {
-                  defaultValue: errorBanner.kind === 'forbidden' ? 'AI access lost' : 'AI is unavailable',
-                })}
+                {t(BANNER_TEXT[errorBanner.kind].title)}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {t(errorBanner.kind === 'forbidden' ? 'chat.bannerForbiddenBody' : 'chat.bannerUnavailableBody', {
-                  defaultValue: errorBanner.kind === 'forbidden'
-                    ? 'You no longer have permission to use AI chat. Contact your administrator to restore access.'
-                    : 'The AI service is temporarily unavailable. Try again in a moment.',
-                })}
+                {t(BANNER_TEXT[errorBanner.kind].body)}
               </p>
             </div>
             {errorBanner.kind === 'unavailable' ? (

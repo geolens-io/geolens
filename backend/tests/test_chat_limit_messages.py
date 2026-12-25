@@ -1,4 +1,4 @@
-"""The chat's 429 sentences still match the ones the frontend tells apart."""
+"""The chat's refusal sentences still match the ones the frontend tells apart."""
 
 import re
 from pathlib import Path
@@ -15,6 +15,8 @@ USER = SimpleNamespace(id="u")
 
 
 def _pattern_for(key: str) -> str:
+    if not CHAT_ERROR.is_file():
+        pytest.skip("frontend tree not present in this checkout")
     source = CHAT_ERROR.read_text(encoding="utf-8")
     match = re.search(rf"/(\^[^/]+)/\.test\(detail\)\) return '[^']*{key}'", source)
     assert match, key
@@ -31,6 +33,16 @@ async def test_daily_budget_sentence(monkeypatch):
     with pytest.raises(HTTPException) as refused:
         await router._check_ai_budget(AsyncMock(scalar=AsyncMock(return_value=5)), USER)
     assert re.match(_pattern_for("errorDailyLimit"), refused.value.detail)
+
+
+@pytest.mark.anyio
+async def test_disabled_by_administrator_sentence(monkeypatch):
+    monkeypatch.setattr(
+        router, "AI_ENABLED", SimpleNamespace(get=AsyncMock(return_value=False))
+    )
+    with pytest.raises(HTTPException) as refused:
+        await router._check_ai_available(AsyncMock())
+    assert re.match(_pattern_for("aiDisabled"), refused.value.detail)
 
 
 @pytest.mark.anyio

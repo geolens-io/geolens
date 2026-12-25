@@ -2235,6 +2235,17 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
+  it('names an administrator switching AI off, not a lost permission', async () => {
+    mockStreamChat.mockImplementationOnce(async function* () {
+      yield { event: 'error', data: { message: 'AI features are disabled by administrator', status: 403 } };
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await typeAndSend(user, 'one more');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('An administrator has disabled AI for this instance.');
+  });
+
   it('401 falls through to existing inline error bubble — banner NOT rendered', async () => {
     // eslint-disable-next-line require-yield
     mockStreamChat.mockImplementationOnce(async function* () {
@@ -2250,7 +2261,6 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
-    // Existing inline error bubble path renders the session-expired text (t('chat.errorSessionExpired'))
     expect(await screen.findByText(/please log in again|session expired\. please/i)).toBeInTheDocument();
   });
 

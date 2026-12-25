@@ -362,6 +362,20 @@ describe('ViewerChatPanel', () => {
     await screen.findByText(message);
   });
 
+  it('says that an administrator switched AI off', async () => {
+    setAvailable(true);
+    mockStream.mockImplementation(async function* () {
+      yield { event: 'error', data: { message: 'AI features are disabled by administrator', status: 403 } };
+    });
+
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await userEvent.type(screen.getByPlaceholderText('Ask about this map...'), 'hi');
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByText('AI features are currently disabled');
+  });
+
   it('shows a retry-able error bubble when the stream fails', async () => {
     setAvailable(true);
     // eslint-disable-next-line require-yield
