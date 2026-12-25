@@ -245,7 +245,10 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
       const stroke = resolvePolygonStroke(paint, builder);
       return {
         fill: stringOrNull(resolveFillPaint(paint)['fill-color']),
-        fillOpacity: resolveHeightColumn(builder, paint) ? resolveExtrusion(builder).extrusionOpacity : featureOpacity(paint, 'fill'),
+        // The swatch multiplies the two, and `opacity` also fades the outline.
+        fillOpacity: resolveHeightColumn(builder, paint)
+          ? opacity > 0 ? resolveExtrusion(builder, opacity).extrusionOpacity / opacity : 1
+          : featureOpacity(paint, 'fill'),
         opacity,
         stroke: stroke.disabled || stroke.width <= 0 ? null : { color: stroke.color, width: stroke.width },
         pattern: patternOf(paint, builder),

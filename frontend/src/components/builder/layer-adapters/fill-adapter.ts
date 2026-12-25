@@ -113,15 +113,30 @@ export function resolveHeightColumn(
   return typeof column === 'string' && column ? column : undefined;
 }
 
-/** How a polygon layer's 3D shapes draw. Their opacity multiplies with the layer's, like a fill's. */
-export function resolveExtrusion(builder: BuilderStyleConfig) {
+/** How a polygon layer's 3D shapes draw. They are never more opaque than the layer. */
+export function resolveExtrusion(builder: BuilderStyleConfig, layerOpacity: number) {
   const heightScale = finiteNumber(builder.heightScale) ?? 1;
   const extrusionMinZoom = finiteNumber(builder.extrusionMinZoom) ?? DEFAULT_EXTRUSION_MIN_ZOOM;
   return {
     heightScale,
     extrusionMinZoom,
-    extrusionOpacity: clamp(finiteNumber(builder.extrusionOpacity) ?? DEFAULT_EXTRUSION_OPACITY_CAP, 0, 1),
+    extrusionOpacity: Math.min(
+      layerOpacity,
+      clamp(finiteNumber(builder.extrusionOpacity) ?? DEFAULT_EXTRUSION_OPACITY_CAP, 0, 1),
+    ),
   };
+}
+
+/**
+ * The layer at a new opacity. A 3D opacity below 1 that equals the layer's old
+ * opacity was saved as its copy, and would hold the 3D shapes at the old value,
+ * so it goes with the change.
+ */
+export function withLayerOpacity<T extends { opacity: number; style_config?: StyleConfig | null }>(layer: T, opacity: number): T {
+  const stored = getBuilderStyleConfig(layer).extrusionOpacity;
+  if (stored === undefined || stored !== layer.opacity || stored >= 1) return { ...layer, opacity };
+  const { extrusionOpacity: _copy, ...builder } = getBuilderStyleConfig(layer);
+  return { ...layer, opacity, style_config: { ...layer.style_config, builder } };
 }
 
 /** The fill paint the adapter adds: the stored fill keys, or the default fill when none are stored. */
@@ -192,7 +207,7 @@ function extrusionSpec(
   base: Pick<LayerSpec['layer'], 'source' | 'source-layer' | 'filter' | 'layout'>,
 ): LayerSpec {
   const builder = getBuilderStyleConfig(input);
-  const { heightScale, extrusionMinZoom, extrusionOpacity } = resolveExtrusion(builder);
+  const { heightScale, extrusionMinZoom, extrusionOpacity } = resolveExtrusion(builder, input.opacity ?? 1);
   const zoom = input.zoom ?? FULL_ZOOM_RANGE;
   // Only the zooms both the layer's range and the extrusion minimum allow. An
   // empty overlap collapses to minzoom === maxzoom, which draws nothing.
@@ -208,7 +223,7 @@ function extrusionSpec(
         'fill-extrusion-height': buildHeightExpression(heightColumn, heightScale),
         'fill-extrusion-base': 0,
         'fill-extrusion-color': resolveExtrusionFillColor(input.paint, builder),
-        'fill-extrusion-opacity': extrusionOpacity * (input.opacity ?? 1),
+        'fill-extrusion-opacity': extrusionOpacity,
         'fill-extrusion-vertical-gradient': true,
       },
     },

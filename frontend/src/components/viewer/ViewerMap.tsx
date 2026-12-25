@@ -43,7 +43,7 @@ import type { MapBasemapConfig, MapBookmark, MapTerrainConfig, SharedLayerRespon
 import { ViewerBookmarks } from '@/components/viewer/ViewerBookmarks';
 import { getAdapter } from '@/components/builder/layer-adapters/registry';
 import { resolveCirclePaint } from '@/components/builder/layer-adapters/circle-adapter';
-import { resolveAdapterType, scaleOpacity } from '@/components/builder/layer-adapters/shared';
+import { getBuilderStyleConfig, resolveAdapterType, scaleOpacity } from '@/components/builder/layer-adapters/shared';
 import { isTableLayer } from '@/lib/layer-capabilities';
 import { LAYER_FADE_MS, LayerFades } from '@/lib/layer-fade';
 import { motionDuration } from '@/lib/reduced-motion';
@@ -138,7 +138,7 @@ export function toViewerSyncInput(
   // A layer mid-fade is drawn visible, its opacity scaled.
   const factor = fades?.get(layerKey)?.factor ?? 1;
   const labelOpacity = factor !== 1 && layer.label_config ? scaleOpacity(layer.label_config.textOpacity ?? 1, factor) : undefined;
-  // The adapters fold the opacity into a circle's fill only: a ring fades through its own key.
+  // The adapters fold the opacity into a circle's fill and a polygon's flat fill only: a ring and a configured extrusion opacity fade through their own keys.
   // Circle keys go in only for a layer already drawn as points, since paint prefixes can decide the type of a layer with no geometry.
   const drawsPoints = ['circle', 'cluster', 'mixed'].includes(
     resolveAdapterType(layer.geometry_type, layer.style_config, layer.paint ?? {}),
@@ -150,6 +150,11 @@ export function toViewerSyncInput(
       : (layer.paint ?? {});
   // A DEM's elevation tint has a fixed opacity of its own.
   const paint = factor !== 1 && layer.is_dem ? { ...fadedPaint, '_hypso-fade': factor } : fadedPaint;
+  const extrusionOpacity = getBuilderStyleConfig(layer).extrusionOpacity;
+  const styleConfig =
+    factor !== 1 && typeof extrusionOpacity === 'number'
+      ? { ...layer.style_config, builder: { ...layer.style_config?.builder, extrusionOpacity: extrusionOpacity * factor } }
+      : layer.style_config;
   return {
     id: layerKey,
     dataset_table_name: layer.table_name,
@@ -160,7 +165,7 @@ export function toViewerSyncInput(
     layout: layer.layout ?? {},
     filter: layer.filter ?? null,
     label_config: labelOpacity === undefined ? layer.label_config : { ...layer.label_config!, textOpacity: labelOpacity as never },
-    style_config: layer.style_config,
+    style_config: styleConfig,
     // Carry popup_config so the initial source build requests popup
     // visible_fields / title-template cols=; without it a viewer opened at z<10
     // strips those fields until a token refresh rebuilds the URL.

@@ -228,18 +228,9 @@ def _builder_from_extrusion_companion(
     minzoom = finite_number(companion.get("minzoom"))
     if minzoom is not None and "extrusionMinZoom" not in builder:
         builder["extrusionMinZoom"] = minzoom
-
-
-def _restore_extrusion_opacity(
-    companion: dict[str, Any], master_opacity: float, builder: dict[str, Any]
-) -> None:
-    """Take the layer's own opacity back out of the 3D opacity the export multiplied it into."""
-    paint = companion.get("paint") if isinstance(companion.get("paint"), dict) else {}
     opacity = finite_number(paint.get("fill-extrusion-opacity"))
-    # A fully transparent layer keeps no trace of its 3D opacity, so the default stands.
-    if opacity is None or master_opacity <= 0 or "extrusionOpacity" in builder:
-        return
-    builder["extrusionOpacity"] = clamp_number(opacity / master_opacity, 0.0, 1.0)
+    if opacity is not None and "extrusionOpacity" not in builder:
+        builder["extrusionOpacity"] = opacity
 
 
 def _builder_from_arrow_companion(
@@ -510,13 +501,6 @@ def parse_maplibre_style_import(  # noqa: C901 - coordinates independent parsers
                 companion = builder_companions.get(name)
                 if companion is not None:
                     parse(companion, style_config, builder)
-            if "extrusion" in builder_companions:
-                master = finite_number(geolens.get("opacity", 1))
-                _restore_extrusion_opacity(
-                    builder_companions["extrusion"],
-                    1.0 if master is None else master,
-                    builder,
-                )
             if builder:
                 style_config["builder"] = builder
             if not style_config:

@@ -321,6 +321,29 @@ describe('useBuilderLayers', () => {
     expect(result.current.hasUnsavedChanges).toBe(true);
   });
 
+  it.each([
+    ['drops a 3D opacity that is a copy of the old layer opacity', 0.3, undefined],
+    ['keeps a 3D opacity of its own', 0.9, 0.9],
+  ])('handleOpacityChange and handleBulkOpacity: %s', (_name, stored, kept) => {
+    const layer = makeMockLayer({
+      dataset_geometry_type: 'POLYGON',
+      opacity: 0.3,
+      style_config: { builder: { heightColumn: 'height', extrusionOpacity: stored } } as never,
+    });
+    const change: ((api: ReturnType<typeof renderBuilderLayers>['result']['current']) => void)[] = [
+      (api) => api.handleOpacityChange('layer-1', 1),
+      (api) => api.handleBulkOpacity(new Set(['layer-1']), 1),
+    ];
+    for (const raise of change) {
+      const { result } = renderBuilderLayers(makeMapData([layer]));
+      act(() => raise(result.current));
+      expect(result.current.localLayers[0].opacity).toBe(1);
+      expect(result.current.localLayers[0].style_config?.builder).toEqual(
+        kept === undefined ? { heightColumn: 'height' } : { heightColumn: 'height', extrusionOpacity: kept },
+      );
+    }
+  });
+
   it('handleOpacityChange does NOT mark dirty for nonexistent layer id', () => {
     const layer = makeMockLayer();
     const mapData = makeMapData([layer]);

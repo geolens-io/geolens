@@ -916,7 +916,8 @@ it('lists a 3D layer at the opacity its 3D shapes draw with, not the flat fill\'
     opacity: 0.5,
     style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.6 } } as never,
   });
-  expect(legendFacts(layer)?.swatch).toMatchObject({ fillOpacity: 0.6, opacity: 0.5 });
+  expect(legendFacts(layer)?.swatch).toMatchObject({ fillOpacity: 1, opacity: 0.5 });
+  expect(legendFacts({ ...layer, opacity: 0.8 })?.swatch?.fillOpacity).toBeCloseTo(0.6 / 0.8);
 });
 
 describe('legendFacts for icons', () => {

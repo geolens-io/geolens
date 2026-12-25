@@ -878,10 +878,10 @@ restart and what to do when an upgrade fails partway.
 - A layer drawn with icons shows those icons in the legend, the layer list and
   the exported PNG, not a blue dot. With icons by value, the legend lists each
   value with its icon, and the style editor shows the value beside its field.
-- Layer opacity works on 3D buildings. The 3D shapes multiply it with their own
-  opacity, on the map, in the legend and in `style.json`, so a saved map with
-  see-through 3D layers can look lighter than before. The style editor no longer
-  offers Fill opacity for a 3D layer, which only the flat shape uses.
+- Layer opacity works on every 3D building layer, on the map, in the legend and
+  in `style.json`. A layer whose 3D opacity was saved used to ignore it. The
+  style editor no longer offers Fill opacity for a 3D layer, which only the flat
+  shape uses.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.
