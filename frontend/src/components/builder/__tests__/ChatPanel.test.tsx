@@ -2118,6 +2118,8 @@ describe('ChatPanel — recoverable error banner (Phase 1135 AI-03)', () => {
     const banner = await screen.findByRole('alert');
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent(/AI is unavailable/i);
+    // It sticks over the messages, so its background can't be see-through.
+    expect(banner.className).not.toMatch(/\bbg-[\w-]+\/\d/);
     const retryBtn = within(banner).getByRole('button', { name: /retry/i });
     expect(retryBtn).toBeInTheDocument();
     // Inline error bubble suppressed — no Retry button OUTSIDE the alert region

@@ -1071,7 +1071,7 @@ export function ChatPanel({
           <div
             role="alert"
             aria-live="assertive"
-            className="flex items-start gap-2 rounded-md border border-destructive/20 bg-destructive/8 px-3 py-2 mb-2 sticky top-0 z-10"
+            className="flex items-start gap-2 rounded-md border border-destructive/20 bg-[color-mix(in_oklab,var(--destructive)_8%,var(--background))] px-3 py-2 mb-2 sticky top-0 z-10"
           >
             <AlertCircle className="h-4 w-4 text-destructive shrink-0" />
             <div className="flex-1 min-w-0">

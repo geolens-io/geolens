@@ -936,6 +936,8 @@ restart and what to do when an upgrade fails partway.
   longer pile up over the header.
 - A preview in the layer list is marked Not saved in place of Ephemeral, and a
   map panel's close button names its panel.
+- The chat's "AI is unavailable" message is no longer see-through over older
+  messages.
 
 ### Security
 
