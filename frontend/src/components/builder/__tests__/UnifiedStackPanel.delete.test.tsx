@@ -75,13 +75,13 @@ describe('the delete question names the dashboard widgets that go with it', () =
   it('for a layer', async () => {
     renderPanel();
     expect(await ask('trees', 'Delete layer')).toBe(
-      'Are you sure? This cannot be undone. This also deletes 2 dashboard widgets.',
+      'Delete "trees"? This cannot be undone. This also deletes 2 dashboard widgets.',
     );
   });
 
   it('not for a layer no widget reads', async () => {
     renderPanel();
-    expect(await ask('parks', 'Delete layer')).toBe('Are you sure? This cannot be undone.');
+    expect(await ask('parks', 'Delete layer')).toBe('Delete "parks"? This cannot be undone.');
   });
 
   it('for a group with its layers', async () => {
