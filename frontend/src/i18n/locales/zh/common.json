@@ -598,9 +598,6 @@
     "remotePreviewError": "预览远程图层失败。服务可能不可用，或图层格式不受支持。",
     "datasetMembershipNotFound": "未找到数据集成员关系",
     "sharedMapExpired": "此共享地图链接已过期或已被撤销",
-    "forbidden": "403",
-    "forbiddenAdmin": "禁止访问——需要管理员权限",
-    "forbiddenEditor": "禁止访问——需要编辑者或管理员权限",
     "networkUnavailable": "网络不可用。请检查您的网络连接。",
     "requestTimeout": "请求耗时过长。请重试。",
     "unauthorized": "您的会话已过期。请重新登录。",
@@ -648,7 +645,20 @@
     "passwordUnchanged": "请设置一个与当前密码不同的新密码。",
     "epochUnitsNeedTemporalInteger": "时间戳单位仅适用于具有时间角色的整数列。",
     "timePeriodReversed": "时间段的结束日期不能早于开始日期。请先修改另一个日期。",
-    "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。"
+    "columnNotFound": "此列在数据集中已不存在。请重新加载页面以查看当前的列。",
+    "uploadForbiddenTitle": "您无法导入数据",
+    "uploadForbidden": "您的角色没有上传数据集的权限。管理员可以更改此设置。",
+    "permissionsLoadFailed": "GeoLens 无法检查您的权限。",
+    "passwordTooFewClasses": "{{field}} 必须至少包含以下类别中的 {{limit}} 类：小写字母、大写字母、数字、符号。",
+    "passwordTooManyBytes": "{{field}} 最多为 {{limit}} 字节。带重音的字母、其他文字和表情符号每个占用超过一个字节。",
+    "usernameTaken": "该用户名已被使用",
+    "emailTaken": "该邮箱地址已被使用",
+    "awaitingEmailConfirmation": "请先确认您的邮箱地址：打开我们发送的邮件中的链接，然后登录。",
+    "configurationLocked": "配置由环境变量设定，无法在此更改。",
+    "passwordLoginNeedsProvider": "在没有启用任何登录提供方时，无法关闭密码登录，否则将无人能够登录。请先启用一个提供方。",
+    "lastSignInProvider": "这是最后一个启用的登录提供方，且密码登录已关闭，否则将无人能够登录。请先启用其他提供方或密码登录。",
+    "configSettingInvalid": "文件中设置“{{setting}}”的值无效。",
+    "configProviderInvalid": "文件中的第 {{position}} 个登录提供方无效。"
   },
   "settings": {
     "apiKeys": {

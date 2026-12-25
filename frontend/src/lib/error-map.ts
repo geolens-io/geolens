@@ -25,8 +25,22 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.storyNewerVersion',
   'Incorrect username or password': 'errors.incorrectCredentials',
   'Current password is incorrect': 'errors.currentPasswordIncorrect',
+  'Username already taken': 'errors.usernameTaken',
+  'Email already registered': 'errors.emailTaken',
   'Choose a new password that differs from the current one': 'errors.passwordUnchanged',
   'Your account is awaiting approval': 'errors.awaitingApproval',
+  'Confirm your email address before you sign in': 'errors.awaitingEmailConfirmation',
+  'Configuration locked to environment variables': 'errors.configurationLocked',
+  'Cannot disable password login while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot reset password login to disabled while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Configuration import would disable every login method; enable password login or at least one SSO provider.':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot disable the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
+  'Cannot delete the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
   'Account not active': 'errors.accountNotActive',
   'Insufficient permissions': 'errors.insufficientPermissions',
   'Not authorized to modify this map': 'errors.notAuthorized',
@@ -380,6 +394,14 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
     return { key: 'errors.validationUrlCredentialStac' };
   }
 
+  // A configuration import names what it refuses in the sentence only.
+  const importedSetting = message.match(/^Validation failed for setting '([^']+)'/);
+  if (importedSetting) return { key: 'errors.configSettingInvalid', values: { setting: importedSetting[1] } };
+  const importedProvider = message.match(/^OAuth provider at index (\d+) /);
+  if (importedProvider) {
+    return { key: 'errors.configProviderInvalid', values: { position: formatInteger(String(Number(importedProvider[1]) + 1)) } };
+  }
+
   const groupName = message.match(/^A group named '(.*)' already exists$/s);
   if (groupName) return { key: 'errors.groupNameTaken', values: { name: groupName[1] } };
 
@@ -567,6 +589,14 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
     return limit === undefined
       ? { key: 'errors.validationInvalidField', values: { field } }
       : { key: 'errors.validationMaxLength', values: { field, limit } };
+  }
+
+  if (type === 'password_too_few_classes' || type === 'password_too_many_bytes') {
+    const [key, name] = type === 'password_too_few_classes'
+      ? ['errors.passwordTooFewClasses', 'min_classes'] as const
+      : ['errors.passwordTooManyBytes', 'max_length'] as const;
+    const limit = contextValue(value.ctx, name);
+    if (limit !== undefined) return { key, values: { field, limit } };
   }
 
   const comparisonKeys: Record<string, [ApiErrorDescriptor['key'], string]> = {

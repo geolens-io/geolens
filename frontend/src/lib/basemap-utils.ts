@@ -664,6 +664,15 @@ export function resolveBasemapId(key: string): string {
   return LEGACY_KEY_MAP[key] ?? key;
 }
 
+/** The basemaps to offer in a picker: the enabled ones, plus the one the map
+ *  already uses, which an administrator may have switched off since. */
+export function basemapChoices(basemaps: BasemapEntry[], currentId: string): BasemapEntry[] {
+  return basemaps.filter(
+    (b) => b.id !== BLANK_BASEMAP_ID
+      && (b.enabled || b.id === currentId || b.id === resolveBasemapId(currentId)),
+  );
+}
+
 /**
  * Find the appropriate basemap for the current theme.
  * Prefers DARK_PRESET_ID for dark theme and LIGHT_PRESET_ID for light theme.

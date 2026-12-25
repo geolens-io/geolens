@@ -15,6 +15,7 @@ import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useUpdateFeature } from '@/hooks/use-features';
 import { getFeature } from '@/api/features';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
+import type { BasemapEntry } from '@/api/settings';
 import type { MapLayerResponse } from '@/types/api';
 import {
   ANALYSIS_JOB_STORAGE_KEY,
@@ -41,7 +42,8 @@ let mockIsRail = false;
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: { name?: string }) =>
+      key === 'basemapGroup.rowName' ? `${key} ${options?.name}` : key,
   }),
 }));
 
@@ -201,9 +203,10 @@ vi.mock('@/hooks/use-document-title', () => ({
   useDocumentTitle: vi.fn(),
 }));
 
+const mockBasemaps = vi.hoisted(() => ({ data: [] as BasemapEntry[], current: 'openfreemap-positron' }));
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: null }),
-  useBasemaps: () => ({ data: [] }),
+  useBasemaps: () => mockBasemaps,
 }));
 
 vi.mock('@/components/builder/hooks/use-builder-layout', () => ({
@@ -246,7 +249,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     setLocalName: vi.fn(),
     localDescription: 'Map description',
     setLocalDescription: vi.fn(),
-    localBasemap: 'openfreemap-positron',
+    localBasemap: mockBasemaps.current,
     showBasemapLabels: true,
     basemapConfig: null,
     localTerrainConfig: null,
@@ -1665,5 +1668,49 @@ describe('MapBuilderPage Add data from a folder menu', () => {
     await user.click(screen.getByRole('button', { name: 'unifiedStack.addData' }));
     await add();
     expect(folders()).toEqual(['l-group', 'l-group', null]);
+  });
+});
+
+describe('MapBuilderPage basemap choices', () => {
+  afterEach(() => {
+    mockBasemaps.data = [];
+    mockBasemaps.current = 'openfreemap-positron';
+    mockExpandedLayerId = null;
+  });
+
+  it('offers no basemap that an administrator switched off', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: true, is_preset: true },
+      { id: 'openfreemap-dark', label: 'Dark streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /City aerial/ })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Dark streets/ })).not.toBeInTheDocument();
+  });
+
+  it('names a custom basemap in the layer list by its label', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockBasemaps.current = 'custom-1';
+    mockBasemaps.data = [{ id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false }];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByText('basemapGroup.rowName City aerial')).toBeInTheDocument();
+  });
+
+  it("marks the map's own basemap when an administrator switched it off", async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /Pale streets.*basemapGroup\.switchedOff/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /City aerial/ })).not.toHaveTextContent('basemapGroup.switchedOff');
   });
 });
