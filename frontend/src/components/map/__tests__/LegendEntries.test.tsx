@@ -67,6 +67,7 @@ describe('LegendClassesList', () => {
     expect(star.style.transform).toBe('rotate(45deg)');
     expect(star.style.opacity).toBe('0.5');
     expect(missing.style.backgroundImage).toBe('');
+    expect(star.parentElement).toHaveClass('dark:not-forced-colors:bg-[var(--legend-backing,#f2f3f0)]');
   });
 
   it('wraps long class labels instead of truncating them', () => {

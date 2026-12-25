@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { LayerStyleEditor, hasUnsavedStyleChanges } from '../LayerStyleEditor';
 import { LayerEditorPanel } from '../LayerEditorPanel';
+import { withLayerOpacity } from '../layer-adapters/fill-adapter';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
 
 // Radix Select uses ResizeObserver internally
@@ -51,6 +53,26 @@ describe('LayerStyleEditor opacity help', () => {
     );
     const help = screen.getByText('Combined with the opacity settings above.');
     expect(screen.getByRole('slider', { name: 'Layer opacity' })).toHaveAttribute('aria-describedby', help.id);
+  });
+
+  it('leaves the help out in 3D, where Fill opacity is hidden too', () => {
+    render(
+      <LayerStyleEditor
+        layer={makeLayer({
+          dataset_geometry_type: 'Polygon',
+          dataset_column_info: [{ name: 'height', type: 'integer' }],
+          paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.4 },
+          style_config: { builder: { heightColumn: 'height' } },
+        })}
+        onPaintChange={vi.fn()}
+        onOpacityChange={vi.fn()}
+        onStyleConfigChange={vi.fn()}
+        onLayoutChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('slider', { name: 'Fill opacity' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Combined with the opacity settings above.')).not.toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'Layer opacity' })).not.toHaveAttribute('aria-describedby');
   });
 });
 
@@ -158,6 +180,36 @@ describe('LayerStyleEditor - SP-05 pending preview banner gating', () => {
     expect(onStyleConfigChange).toHaveBeenCalledWith('layer-1', null, saved.paint, { replace: true, restore: true });
     expect(onLayoutChange).toHaveBeenCalledWith('layer-1', saved.layout);
     expect(onOpacityChange).toHaveBeenCalledWith('layer-1', 1);
+  });
+
+  it('Revert restores a 3D layer whose stored 3D opacity equals its layer opacity', async () => {
+    const user = userEvent.setup();
+    const saved = makeLayer({
+      dataset_geometry_type: 'Polygon',
+      opacity: 0.3,
+      paint: { 'fill-color': '#000000' },
+      style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.3 } },
+    });
+    let current: MapLayerResponse = saved;
+    function Harness() {
+      const [layer, setLayer] = useState<MapLayerResponse>({ ...saved, paint: { 'fill-color': '#123456' } });
+      current = layer;
+      return (
+        <LayerStyleEditor
+          layer={layer}
+          savedLayer={saved}
+          onPaintChange={vi.fn()}
+          onOpacityChange={(_id, opacity) => setLayer((l) => withLayerOpacity(l, opacity))}
+          onStyleConfigChange={(_id, style_config, paint) => setLayer((l) => ({ ...l, style_config, paint: paint ?? l.paint }))}
+          onLayoutChange={(_id, layout) => setLayer((l) => ({ ...l, layout }))}
+        />
+      );
+    }
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(current).toEqual(saved);
+    expect(screen.queryByText('Pending style preview')).not.toBeInTheDocument();
   });
 
   it('section-header Reset still clears to library defaults', async () => {

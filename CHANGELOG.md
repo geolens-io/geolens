@@ -881,7 +881,9 @@ restart and what to do when an upgrade fails partway.
 - Layer opacity works on every 3D building layer, on the map, in the legend and
   in `style.json`. A layer whose 3D opacity was saved used to ignore it. The
   style editor no longer offers Fill opacity for a 3D layer, which only the flat
-  shape uses.
+  shape uses. A layer made 3D in the builder with Layer opacity below 85% was drawn
+  at 85%, so it can look more transparent after the upgrade. Raise Layer opacity
+  to get the old look back.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.

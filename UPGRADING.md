@@ -1002,6 +1002,12 @@ started. `geolens admin users import` has no `status`: check `unconfirmed`,
 which names the user who may already exist. The 1.38.0 changelog lists the
 other exception.
 
+3D building layers now follow Layer opacity. A layer made 3D in the builder with
+Layer opacity below 85% was drawn at 85%, so it can look more transparent after
+the upgrade; raise Layer opacity to get the old look back. At 85% or more it
+looks the same, unless an API client, a manifest or an imported style stored a
+3D opacity above the layer opacity.
+
 ## PostgreSQL 18.7 in the bundled database
 
 From 1.38 the bundled database runs PostgreSQL 18.7 or later. This is a minor

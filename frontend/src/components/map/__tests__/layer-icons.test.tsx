@@ -639,7 +639,12 @@ describe('layer icons in forced colors', () => {
   });
 });
 
-describe('ColorizedGeometryIcon dark-mode edge', () => {
+describe('ColorizedGeometryIcon edges', () => {
+  it('outlines a line, so a pale one shows on a light panel', () => {
+    const { container } = render(<ColorizedGeometryIcon geometryType="LINESTRING" colors={['#ffffcc']} layerId="x" />);
+    expect(container.querySelector('svg')).toHaveClass('not-forced-colors:[filter:drop-shadow(0_0_0.5px_var(--foreground))]');
+  });
+
   const pentagon = (swatch?: ReturnType<typeof legendSwatch>) =>
     render(<ColorizedGeometryIcon geometryType="POLYGON" colors={['#440154']} layerId="x" swatch={swatch} />)
       .container.querySelector('.lucide-pentagon') as SVGElement;
