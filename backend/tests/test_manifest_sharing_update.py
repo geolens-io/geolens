@@ -291,6 +291,29 @@ async def test_a_publish_key_cannot_widen_through_a_sharing_change(
     assert await _record(test_db_session, dataset_id) == ("private", "published")
 
 
+async def test_a_kept_level_doesnt_hide_that_the_publish_opens_a_draft(
+    client, admin_auth_header, test_db_session, clean_tables
+):
+    """The key may not widen a shared draft, but publishing it lets its groups in."""
+    user = await _admin(test_db_session)
+    sent = await _uploaded(
+        client, admin_auth_header, "share-key-draft", visibility="private"
+    )
+    dataset_id = await _published_v2(test_db_session, user, sent)
+    await _set_record(test_db_session, dataset_id, "restricted", "draft")
+
+    with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+        result, _ = await _queue_update(
+            test_db_session, user, {**sent, "visibility": "internal"}
+        )
+
+    assert _codes(result) == ["A056", "A057"]
+    kept, opened = result.messages
+    assert "can't share" in kept.message and "Nobody" not in kept.message
+    assert "because this publish marks it published" in opened.message
+    assert await _record(test_db_session, dataset_id) == ("restricted", "published")
+
+
 @pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "changed"])
 async def test_a_publish_key_changes_a_rasters_sharing_only_while_its_data_is_unchanged(
     test_db_session, raster_storage, changed

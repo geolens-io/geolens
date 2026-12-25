@@ -139,7 +139,7 @@ def widening_kept_message(dataset: ManifestDataset) -> ManifestMessage:
         severity="warning",
         message=(
             f"A publish key can't share {dataset.title!r} with more people, so "
-            "it keeps the sharing it has in GeoLens. Nobody new can see it."
+            "it keeps the sharing it has in GeoLens."
         ),
         fix="To share it with more people, change its sharing in GeoLens.",
     )
