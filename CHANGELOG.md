@@ -358,6 +358,9 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- Saving pending edits on a dataset now says which field the server refused and
+  why, such as a source URL that isn't a web address, and keeps every edit. A
+  refused contact or keyword shows one message with its reason, not two without.
 - Undo on a dataset's map now takes back one whole edit: a finished drag, a moved
   or added vertex, or the last vertex of a line or polygon still being drawn. It
   used to go back one mouse movement at a time.

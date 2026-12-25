@@ -47,6 +47,8 @@
     "pending": {
       "saved": "所有待处理的编辑已保存。",
       "saveFailed": "保存待处理的编辑失败。",
+      "sourceUrlCredential": "源 URL 包含密码或令牌。请将其移除，否则能查看此数据集的所有人都会看到它。",
+      "attributionMarkup": "署名不能包含 < 或 >。",
       "canceled": "待处理的编辑已丢弃。",
       "fieldStaged": "更改已加入待处理编辑。",
       "summaryStaged": "摘要已加入待处理编辑。",

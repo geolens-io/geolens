@@ -47,6 +47,8 @@
     "pending": {
       "saved": "All pending edits saved.",
       "saveFailed": "Failed to save pending edits.",
+      "sourceUrlCredential": "Source URL contains a password or token. Remove it, because everyone who can see this dataset would see it.",
+      "attributionMarkup": "Attribution can't contain < or >.",
       "canceled": "Pending edits discarded.",
       "fieldStaged": "Change added to pending edits.",
       "summaryStaged": "Summary added to pending edits.",

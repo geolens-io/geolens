@@ -576,7 +576,7 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
   // pydantic's own HttpUrl parsing inside a field validator (STAC's
   // `_validate_stac_http_url`, among others) yields pydantic-core's error type
   // rather than `value_error`; without this branch the URL scheme problem is hidden.
-  if (type === 'url_scheme') {
+  if (type === 'url_scheme' || type === 'url_parsing') {
     return { key: 'errors.validationUrlSchemeInvalid', values: { field } };
   }
   return { key: 'errors.validationInvalidField', values: { field } };
@@ -844,13 +844,38 @@ export function describeUploadRefusal(detail: unknown, status: number): string {
 }
 
 /**
- * Compose a mutation's error toast: a translated fallback, plus the already
- * localized message carried by ApiError/Error when one exists.
+ * Why a save was refused: one sentence per refused field in `labels`, or the
+ * error's own message when it names none of them. A rule of the server's own
+ * arrives as a bare `value_error`; `rules` holds the sentence for a field that
+ * has just one such rule.
  */
-export function formatMutationError(fallbackKey: string, err: unknown): string {
-  const base = i18n.t(fallbackKey) as string;
-  if (err instanceof Error && err.message) {
-    return `${base}: ${err.message}`;
+export function describeRefusal(
+  err: unknown,
+  labels: Record<string, string>,
+  rules: Record<string, string> = {},
+): string {
+  const entries = (err as { fieldErrors?: unknown } | null)?.fieldErrors;
+  const { fields } = describeFieldErrors(entries, labels);
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const field = fieldFromLocation(entry?.loc);
+    if (field && entry.type === 'value_error' && Object.hasOwn(rules, field)) fields[field] = rules[field];
   }
-  return base;
+  const reasons = Object.values(fields);
+  if (reasons.length > 0) return reasons.join(' ');
+  return err instanceof Error ? err.message : '';
+}
+
+/**
+ * Compose a mutation's error toast: a translated fallback, plus the already
+ * localized message carried by ApiError/Error when one exists. With `labels`,
+ * the message names the refused fields (see describeRefusal).
+ */
+export function formatMutationError(
+  fallbackKey: string,
+  err: unknown,
+  labels: Record<string, string> = {},
+): string {
+  const base = i18n.t(fallbackKey) as string;
+  const reason = describeRefusal(err, labels);
+  return reason ? `${base}: ${reason}` : base;
 }

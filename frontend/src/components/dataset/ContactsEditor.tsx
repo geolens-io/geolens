@@ -57,7 +57,7 @@ export function ContactsEditor({ recordId, canEdit }: ContactsEditorProps) {
       setRole('pointOfContact');
       setShowForm(false);
     } catch {
-      toast.error(t('contacts.addFailed'));
+      // useCreateContact raises the error toast.
     }
   };
 

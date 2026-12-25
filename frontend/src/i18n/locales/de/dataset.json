@@ -47,6 +47,8 @@
     "pending": {
       "saved": "Alle ausstehenden Änderungen wurden gespeichert.",
       "saveFailed": "Ausstehende Änderungen konnten nicht gespeichert werden.",
+      "sourceUrlCredential": "Die Quell-URL enthält ein Passwort oder Token. Entfernen Sie es, denn alle, die diesen Datensatz sehen können, würden es sehen.",
+      "attributionMarkup": "Die Namensnennung darf weder < noch > enthalten.",
       "canceled": "Ausstehende Änderungen wurden verworfen.",
       "fieldStaged": "Änderung zu den ausstehenden Änderungen hinzugefügt.",
       "summaryStaged": "Zusammenfassung zu den ausstehenden Änderungen hinzugefügt.",

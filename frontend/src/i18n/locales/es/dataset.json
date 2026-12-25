@@ -47,6 +47,8 @@
     "pending": {
       "saved": "Todos los cambios pendientes se guardaron.",
       "saveFailed": "No se pudieron guardar los cambios pendientes.",
+      "sourceUrlCredential": "La URL de origen contiene una contraseña o un token. Quítalo, porque lo vería cualquiera que pueda ver este conjunto de datos.",
+      "attributionMarkup": "La atribución no puede contener < ni >.",
       "canceled": "Se descartaron los cambios pendientes.",
       "fieldStaged": "El cambio se agregó a las ediciones pendientes.",
       "summaryStaged": "El resumen se agregó a las ediciones pendientes.",

@@ -47,6 +47,8 @@
     "pending": {
       "saved": "Toutes les modifications en attente ont été enregistrées.",
       "saveFailed": "Impossible d'enregistrer les modifications en attente.",
+      "sourceUrlCredential": "L'URL source contient un mot de passe ou un jeton. Retirez-le, car toute personne pouvant voir ce jeu de données le verrait.",
+      "attributionMarkup": "L'attribution ne peut pas contenir < ni >.",
       "canceled": "Les modifications en attente ont été annulées.",
       "fieldStaged": "La modification a été ajoutée aux changements en attente.",
       "summaryStaged": "Le résumé a été ajouté aux changements en attente.",

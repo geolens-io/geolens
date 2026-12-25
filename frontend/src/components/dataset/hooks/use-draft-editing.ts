@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import type { DatasetResponse, DatasetUpdateRequest } from '@/types/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { describeRefusal } from '@/lib/error-map';
+import type { Translator } from '@/i18n/translator';
 
 export type PendingDraftField =
   | 'summary'
@@ -28,6 +30,26 @@ function normalizeDraftValue(value: string): string | null {
 function normalizeDatasetValue(value: string | null | undefined): string | null {
   const normalized = value?.trim() ?? '';
   return normalized.length > 0 ? normalized : null;
+}
+
+/** The refusal in the user's words: which field, and why. */
+function describeSaveRefusal(t: Translator, err: unknown): string {
+  return describeRefusal(err, {
+    summary: t('overview.aboutTitle'),
+    lineage_summary: t('iso.lineage'),
+    source_url: t('iso.sourceUrl'),
+    source_organization: t('metadata.sourceOrganization'),
+    update_frequency: t('iso.updateFrequency'),
+    usage_constraints: t('iso.usageConstraints'),
+    access_constraints: t('iso.accessConstraints'),
+    sensitivity_classification: t('iso.sensitivity'),
+    quality_statement: t('iso.qualityStatement'),
+    license: t('metadata.license'),
+    attribution: t('metadata.attribution'),
+  } satisfies Record<PendingDraftField, string>, {
+    source_url: t('affordances.pending.sourceUrlCredential'),
+    attribution: t('affordances.pending.attributionMarkup'),
+  });
 }
 
 interface UseDraftEditingOptions {
@@ -160,8 +182,13 @@ export function useDraftEditing({ datasetId, dataset, isGeometryEditDirty }: Use
       toast.success(t('affordances.pending.saved'));
       if (isGeometryEditDirty) toast.info(t('affordances.pending.geometryHint'));
       return true;
-    } catch {
-      if (isCurrent()) toast.error(t('affordances.pending.saveFailed'));
+    } catch (err) {
+      if (isCurrent()) {
+        toast.error(t('affordances.pending.saveFailed'), {
+          description: describeSaveRefusal(t, err) || undefined,
+          duration: 10_000,
+        });
+      }
       return false;
     } finally {
       if (saveRef.current === request) {
