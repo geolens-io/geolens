@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from 'react-i18next';
 import { EditConflict } from '@/components/dataset/EditConflict';
@@ -23,6 +23,8 @@ function getPendingLabel(
 ): string {
   return t('affordances.pending.count', { count: pendingCount });
 }
+
+const NO_CONFLICTS: DraftConflict[] = [];
 
 const CLEARANCE_VAR = '--pending-edits-clearance';
 
@@ -51,18 +53,41 @@ function usePublishedClearance(bar: HTMLElement | null) {
   }, [bar]);
 }
 
+/**
+ * Answering a question removes the focused button, and a refused save blurs the
+ * page. Moves focus to the next question, then to Save, or to the field itself
+ * when nothing is left to save.
+ */
+function useConflictFocus(bar: HTMLElement | null, conflicts: DraftConflict[]) {
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const previous = useRef<DraftConflict[]>([]);
+  useEffect(() => {
+    const answered = previous.current[0]?.field;
+    previous.current = conflicts;
+    if (document.activeElement !== document.body) return;
+    if (conflicts.length > 0) {
+      bar?.querySelector<HTMLElement>('[role="group"] button')?.focus();
+    } else if (answered) {
+      const field = `[data-field-anchor="${answered}"]`;
+      (saveRef.current ?? document.querySelector<HTMLElement>(`${field} [role="button"], ${field} [role="combobox"]`))?.focus();
+    }
+  }, [bar, conflicts]);
+  return saveRef;
+}
+
 export function PendingEditsBar({
   pendingCount,
   onSaveAll,
   onCancelAll,
   isSaving = false,
-  conflicts = [],
+  conflicts = NO_CONFLICTS,
   onResolveConflict,
   className,
 }: PendingEditsBarProps) {
   const { t } = useTranslation('dataset');
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   usePublishedClearance(bar);
+  const saveRef = useConflictFocus(bar, conflicts);
 
   if (pendingCount <= 0) {
     return null;
@@ -109,6 +134,7 @@ export function PendingEditsBar({
             {t('affordances.pending.discard')}
           </Button>
           <Button
+            ref={saveRef}
             type="button"
             size="sm"
             onClick={onSaveAll}

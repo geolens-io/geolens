@@ -12,7 +12,8 @@ import { changeTestLanguage } from '@/test/i18n';
 import { preload } from '@/lib/route-preload';
 import { useAuthStore } from '@/stores/auth-store';
 import { useDrawingStore } from '@/stores/drawing-store';
-import type { TokenResponse, UserResponse } from '@/types/api';
+import { StaleEditError } from '@/lib/stale-edit-error';
+import type { DatasetResponse, TokenResponse, UserResponse } from '@/types/api';
 import { createAppQueryClient, startApp } from './start-app';
 
 // Test setup has already initialized the default instance in English.
@@ -44,6 +45,15 @@ describe('reports from the current session', () => {
     useAuthStore.getState().setAuth('first', 'r', 900, null);
     return client;
   }
+
+  it('leaves an edit conflict out of the report', async () => {
+    const client = setup();
+    const refusal = new StaleEditError([{ field: 'title', theirs: 'x' }], {} as DatasetResponse);
+    await expect(
+      client.getMutationCache().build(client, { mutationFn: () => Promise.reject(refusal) }).execute(undefined),
+    ).rejects.toBe(refusal);
+    expect(getReportEntries()).toEqual([]);
+  });
 
   it.each(['logout', 'replacement'])('drops a late mutation failure after %s before profile load', async (change) => {
     const client = setup();

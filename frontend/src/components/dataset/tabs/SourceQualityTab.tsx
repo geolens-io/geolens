@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { DatasetResponse } from '@/types/api';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
 import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
-import { StaleEditError } from '@/components/dataset/hooks/save-dataset-fields';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { useLineageDraft, useQualityStatementDraft } from '@/hooks/use-ai-metadata';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -38,6 +38,7 @@ interface SourceQualityTabProps {
   onDraftSave: (field: SourceQualityDraftField, value: string) => void;
   onDraftDirtyChange: (field: SourceQualityDraftField, isDirty: boolean) => void;
   onDraftStart?: (field: SourceQualityDraftField) => void;
+  onConflictChange?: (open: boolean) => void;
 }
 
 export type SourceQualityDraftField =
@@ -125,6 +126,7 @@ export function SourceQualityTab({
   onDraftSave,
   onDraftDirtyChange,
   onDraftStart,
+  onConflictChange,
 }: SourceQualityTabProps) {
   const { t } = useTranslation('dataset');
   const { isAIAvailable } = useAIAvailability();
@@ -256,6 +258,7 @@ export function SourceQualityTab({
         dataVintageStart={dataset.data_vintage_start}
         dataVintageEnd={dataset.data_vintage_end}
         capabilities={capabilities}
+        onConflictChange={onConflictChange}
       />
 
       {/* Source Information */}
@@ -576,7 +579,7 @@ export function SourceQualityTab({
             </p>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="usage_constraints">
             <Label className="text-sm font-medium text-muted-foreground">
               {t('iso.usageConstraints')}
             </Label>
@@ -600,7 +603,7 @@ export function SourceQualityTab({
             ), t('iso.usageConstraints'))}
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="access_constraints">
             <Label className="text-sm font-medium text-muted-foreground">
               {t('iso.accessConstraints')}
             </Label>
@@ -624,7 +627,7 @@ export function SourceQualityTab({
             ), t('iso.accessConstraints'))}
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1" data-field-anchor="sensitivity_classification">
             <Label htmlFor="sensitivity-classification" className="text-sm font-medium text-muted-foreground">
               {t('iso.sensitivity')}
             </Label>

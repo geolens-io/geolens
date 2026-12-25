@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
 import { EditConflict } from '@/components/dataset/EditConflict';
-import { StaleEditError } from '@/components/dataset/hooks/save-dataset-fields';
 import { formatDate } from '@/lib/format';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -19,8 +19,10 @@ interface InlineEditProps {
   placeholder?: string;
   canEdit?: boolean;
   onDirtyChange?: (isDirty: boolean) => void;
-  /** The editor opened on the current value, or the user chose to replace someone else's. */
+  /** The editor opened on the current value. */
   onEditStart?: () => void;
+  /** The question about someone else's value opened or closed. */
+  onConflictChange?: (open: boolean) => void;
   /** Start in edit mode immediately (e.g. after clicking "Add" CTA). */
   initialEditing?: boolean;
   /** Emit an emptied value so the consumer can stage a clear.
@@ -46,6 +48,7 @@ export function InlineEdit({
   canEdit = true,
   onDirtyChange,
   onEditStart,
+  onConflictChange,
   initialEditing = false,
   allowClear = false,
   keepRefusedDraft = false,
@@ -60,6 +63,9 @@ export function InlineEdit({
   const refusalId = useId();
   const openedValueRef = useRef(value);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const displayRef = useRef<HTMLElement>(null);
+  // Answering the question removes the button that had focus.
+  const refocusRef = useRef(false);
   const multilineContainerRef = useRef<HTMLDivElement>(null);
   const isDirtyRef = useRef(false);
 
@@ -99,6 +105,9 @@ export function InlineEdit({
       beginEdit();
       inputRef.current?.focus();
       inputRef.current?.select();
+    } else if (refocusRef.current) {
+      refocusRef.current = false;
+      displayRef.current?.focus();
     }
   }, [editing]);
 
@@ -143,10 +152,30 @@ export function InlineEdit({
   }, [value, emitDirtyChange]);
 
   const keepMine = () => {
+    refocusRef.current = true;
+    inputRef.current?.focus();
+    // The text may equal the value this editor opened on, which now differs from the stored one.
+    openedValueRef.current = theirs ?? '';
     setTheirs(null);
-    onEditStart?.();
     void save();
   };
+
+  const takeTheirs = () => {
+    refocusRef.current = true;
+    cancel();
+  };
+
+  const hasConflict = theirs !== null;
+  useEffect(() => {
+    if (!hasConflict || !onConflictChange) return undefined;
+    onConflictChange(true);
+    return () => onConflictChange(false);
+  }, [hasConflict, onConflictChange]);
+
+  const reportDroppedEdit = useEffectEvent(() => {
+    if (hasConflict) toast.error(t('dataset:editConflict.refused'));
+  });
+  useEffect(() => () => reportDroppedEdit(), []);
 
   const handleDraftChange = useCallback(
     (nextDraft: string) => {
@@ -267,7 +296,10 @@ export function InlineEdit({
           value={draft}
           onChange={(e) => handleDraftChange(e.target.value)}
           // Leaving the field must not answer the question below it.
-          onBlur={() => { if (theirs === null) void save(); }}
+          onBlur={() => {
+            refocusRef.current = false;
+            if (theirs === null) void save();
+          }}
           onKeyDown={handleKeyDown}
           className={inputClasses}
           // The single-line editor has no other accessible-name mechanism
@@ -285,7 +317,7 @@ export function InlineEdit({
           <EditConflict
             theirs={inputType === 'date' && theirs ? formatDate(theirs) : theirs}
             onKeepMine={keepMine}
-            onTakeTheirs={cancel}
+            onTakeTheirs={takeTheirs}
           />
         )}
       </>
@@ -295,6 +327,7 @@ export function InlineEdit({
   // Display mode with hover indicator
   return (
     <Tag
+      ref={displayRef as React.Ref<never>}
       role="button"
       tabIndex={0}
       onClick={() => setEditing(true)}

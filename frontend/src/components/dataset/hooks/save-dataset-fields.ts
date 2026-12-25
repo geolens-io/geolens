@@ -1,41 +1,20 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { getDataset, updateDataset } from '@/api/datasets';
-import i18n from '@/i18n/i18n';
 import { queryKeys } from '@/lib/query-keys';
+import { StaleEditError } from '@/lib/stale-edit-error';
 import { useAuthStore } from '@/stores/auth-store';
 import type { DatasetResponse, DatasetUpdateRequest } from '@/types/api';
 
 /** The dataset as each field's edit began: what its author saw when they started. */
 export type EditStarts = Partial<Record<string, DatasetResponse>>;
 
-interface FieldConflict {
-  field: string;
-  /** What someone else saved in the field. */
-  theirs: unknown;
-}
-
-/** Nothing was saved because the dataset changed since the edit began. */
-export class StaleEditError extends Error {
-  /** The edited fields that someone else changed; empty when the dataset only kept changing during the save. */
-  conflicts: FieldConflict[];
-  /** The dataset as it is now. */
-  latest: DatasetResponse;
-
-  constructor(conflicts: FieldConflict[], latest: DatasetResponse) {
-    super(i18n.t(conflicts.length > 0 ? 'dataset:editConflict.refused' : 'dataset:editConflict.keptChanging'));
-    this.name = 'StaleEditError';
-    this.conflicts = conflicts;
-    this.latest = latest;
-  }
-}
-
 interface OwnWrites {
   /** Versions between which and `to` only this user's own saves happened. */
   from: Set<string>;
   to: string;
-  /** The last value this user's own saves stored per field. */
-  values: Record<string, unknown>;
+  /** What this user last stored in each field, and the version that edit began on. */
+  fields: Record<string, { start: string | undefined; value: unknown }>;
 }
 
 const ownWritesByClient = new WeakMap<QueryClient, Map<string, OwnWrites>>();
@@ -86,8 +65,10 @@ export async function saveDatasetFields(
       );
       const from = own && own.to === expected ? own.from : new Set<string>();
       if (expected !== undefined) from.add(expected);
-      const stored = Object.fromEntries(fields.map((field) => [field, fieldOf(saved, field)]));
-      writes.set(ownKey, { from, to: saved.updated_at, values: { ...own?.values, ...stored } });
+      const stored = Object.fromEntries(fields.map((field) => [
+        field, { start: starts[field]?.updated_at, value: fieldOf(saved, field) },
+      ]));
+      writes.set(ownKey, { from, to: saved.updated_at, fields: { ...own?.fields, ...stored } });
       return saved;
     } catch (error) {
       if (!isStaleWrite(error)) throw error;
@@ -102,10 +83,12 @@ export async function saveDatasetFields(
     const conflicts = fields.flatMap((field) => {
       const start = starts[field];
       const theirs = fieldOf(latest, field);
+      // An edit that began on a later version has seen this value replaced.
+      const mine = own?.fields[field];
       const known = [
         start && fieldOf(start, field),
         (data as Record<string, unknown>)[field],
-        ...(own && field in own.values ? [own.values[field]] : []),
+        ...(mine && mine.start === start?.updated_at ? [mine.value] : []),
       ].map(normalize);
       return start && !known.includes(normalize(theirs)) ? [{ field, theirs }] : [];
     });

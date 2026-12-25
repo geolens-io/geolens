@@ -91,6 +91,28 @@ describe('SourceQualityTab always-editable controls', () => {
   });
 });
 
+it.each([
+  'lineage_summary', 'source_url', 'source_organization', 'quality_statement',
+  'license', 'attribution', 'usage_constraints', 'access_constraints',
+] as const)('reports when the %s editor opens', async (field) => {
+  const onDraftStart = vi.fn();
+  const { container } = render(
+    <SourceQualityTab
+      dataset={{ id: datasetId, theme_category: [] } as never}
+      canEdit
+      datasetId={datasetId}
+      capabilities={buildDatasetEditCapabilities({ isEditor: true })}
+      draftValues={{ ...emptyDraft, [field]: 'Stored text' }}
+      onDraftSave={onDraftSave}
+      onDraftDirtyChange={vi.fn()}
+      onDraftStart={onDraftStart}
+    />,
+  );
+  const editor = container.querySelector<HTMLElement>(`[data-field-anchor="${field}"]`)!;
+  await userEvent.click(within(editor).getByRole('button', { name: 'Stored text' }));
+  expect(onDraftStart).toHaveBeenCalledExactlyOnceWith(field);
+});
+
 describe('SourceQualityTab license', () => {
   beforeEach(() => onDraftSave.mockReset());
 

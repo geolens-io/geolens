@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
@@ -9,7 +9,8 @@ import { PendingEditsBar } from '@/components/dataset/PendingEditsBar';
 import { TemporalExtentCard } from '@/components/dataset/TemporalExtentCard';
 import { useDataset } from '@/components/dataset/hooks/use-dataset';
 import { buildDatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
-import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
+import { saveDatasetFields } from '@/components/dataset/hooks/save-dataset-fields';
+import { useDraftEditing, type DraftConflict } from '@/components/dataset/hooks/use-draft-editing';
 import { queryKeys } from '@/lib/query-keys';
 import type { DatasetResponse } from '@/types/api';
 
@@ -146,6 +147,40 @@ describe('pending edits', () => {
     )));
   });
 
+  it("asks when someone goes back to a value the user stored before", async () => {
+    const { drafts, save, refetch } = await renderDrafts();
+    act(() => drafts.current.stagePendingDraft('summary', 'first'));
+    await save();
+    server.change({ summary: 'theirs' });
+    await refetch();
+    act(() => drafts.current.stagePendingDraft('summary', 'mine'));
+    server.change({ summary: 'first' });
+    expect(await save()).toBe(false);
+    expect(server.read()).toMatchObject({ summary: 'first' });
+  });
+
+  it("doesn't ask about the user's own value when another field changed", async () => {
+    const { drafts, save } = await renderDrafts();
+    const { data } = drafts.current;
+    act(() => drafts.current.stagePendingDraft('summary', 'first'));
+    await save();
+    server.change({ license: 'theirs' });
+    // The edit began before the first save reached the page.
+    await act(() => saveDatasetFields(qc, 'ds-1', { summary: 'second' }, { summary: data }));
+    expect(server.read()).toMatchObject({ summary: 'second', license: 'theirs' });
+  });
+
+  it('keeps the first start when the editor of a pending field opens again', async () => {
+    const { drafts, save, refetch } = await renderDrafts();
+    act(() => drafts.current.stagePendingDraft('summary', 'mine'));
+    server.change({ summary: 'theirs' });
+    await refetch();
+    act(() => drafts.current.handleDraftStart('summary'));
+    act(() => drafts.current.stagePendingDraft('summary', 'mine again'));
+    expect(await save()).toBe(false);
+    expect(server.read()).toMatchObject({ summary: 'theirs' });
+  });
+
   it('stops after a second refusal, saying so and keeping the edit', async () => {
     const { drafts, save } = await renderDrafts();
     act(() => drafts.current.stagePendingDraft('summary', 'mine'));
@@ -180,6 +215,56 @@ it('offers both versions in the pending edits bar', async () => {
   expect(onResolveConflict.mock.calls).toEqual([['summary', 'mine'], ['summary', 'theirs']]);
 });
 
+it('moves focus from each answer to the next question, and then to Save', async () => {
+  function Bar({ onResolve }: { onResolve: () => void }) {
+    const [open, setOpen] = useState<DraftConflict[]>([]);
+    return (
+      <PendingEditsBar
+        pendingCount={2}
+        conflicts={open}
+        onSaveAll={() => {
+          (document.activeElement as HTMLElement).blur();
+          setOpen([{ field: 'summary', label: 'Summary', theirs: 'a' }, { field: 'license', label: 'License', theirs: 'b' }]);
+        }}
+        onCancelAll={vi.fn()}
+        onResolveConflict={(field) => { onResolve(); setOpen((all) => all.filter((c) => c.field !== field)); }}
+      />
+    );
+  }
+  const onResolve = vi.fn();
+  render(<Bar onResolve={onResolve} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  const keep = (name: RegExp) => within(screen.getByRole('group', { name })).getByRole('button', { name: 'Keep mine' });
+  expect(keep(/Summary/)).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(keep(/License/)).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+  expect(onResolve).toHaveBeenCalledTimes(2);
+});
+
+it('moves focus to the field when taking the other value leaves nothing to save', async () => {
+  function Page() {
+    const [open, setOpen] = useState([{ field: 'license' as const, label: 'License', theirs: 'b' }]);
+    return (
+      <>
+        <div data-field-anchor="license"><span role="button" tabIndex={0}>b</span></div>
+        <PendingEditsBar
+          pendingCount={open.length}
+          conflicts={open}
+          onSaveAll={vi.fn()}
+          onCancelAll={vi.fn()}
+          onResolveConflict={() => setOpen([])}
+        />
+      </>
+    );
+  }
+  render(<Page />);
+  await userEvent.click(screen.getByRole('button', { name: 'Use theirs' }));
+  expect(screen.getByRole('button', { name: 'b' })).toHaveFocus();
+});
+
 function VintageCard() {
   const { data } = useDataset('ds-1');
   return data ? (
@@ -194,7 +279,7 @@ function VintageCard() {
 
 describe('a field saved on its own', () => {
   async function editStart() {
-    render(<VintageCard />, { wrapper });
+    const { unmount } = render(<VintageCard />, { wrapper });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /2020|2019/ }));
     server.change({ data_vintage_start: '2021-06-15' });
@@ -205,19 +290,53 @@ describe('a field saved on its own', () => {
     expect(question.getByText(/2021/)).toBeInTheDocument();
     fireEvent.blur(input);
     expect(server.read()).toMatchObject({ data_vintage_start: '2021-06-15' });
-    return { user, question };
+    return { user, question, input, unmount };
   }
 
   it('keeps mine when asked to', async () => {
     const { user, question } = await editStart();
     await user.click(question.getByRole('button', { name: 'Keep mine' }));
     await waitFor(() => expect(server.read()).toMatchObject({ data_vintage_start: '2022-02-02' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /2022/ })).toHaveFocus());
+  });
+
+  it('asks again when a third value arrived while the question was open', async () => {
+    const { user, question } = await editStart();
+    server.change({ data_vintage_start: '2023-03-03' });
+    await act(() => qc.refetchQueries({ queryKey: queryKeys.datasets.detail('ds-1') }));
+    await user.click(question.getByRole('button', { name: 'Keep mine' }));
+    const next = within(await screen.findByRole('group', { name: /Someone else changed this/ }));
+    expect(next.getByText(/2023/)).toBeInTheDocument();
+    expect(server.read()).toMatchObject({ data_vintage_start: '2023-03-03' });
+    await user.click(next.getByRole('button', { name: 'Keep mine' }));
+    await waitFor(() => expect(server.read()).toMatchObject({ data_vintage_start: '2022-02-02' }));
+  });
+
+  it('keeps mine when it is the value the editor opened on', async () => {
+    const { user, question, input } = await editStart();
+    fireEvent.change(input, { target: { value: '2020-01-01' } });
+    await user.click(question.getByRole('button', { name: 'Keep mine' }));
+    await waitFor(() => expect(server.read()).toMatchObject({ data_vintage_start: '2020-01-01' }));
+  });
+
+  it('does not answer the question on Enter', async () => {
+    const { input } = await editStart();
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    expect(server.updateDataset).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('group', { name: /Someone else changed this/ })).toBeInTheDocument();
+  });
+
+  it('says so when the editor goes away with the question open', async () => {
+    const { unmount } = await editStart();
+    expect(toast.error).not.toHaveBeenCalled();
+    unmount();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/your change wasn't saved/));
   });
 
   it('takes theirs when asked to', async () => {
     const { user, question } = await editStart();
     await user.click(question.getByRole('button', { name: 'Use theirs' }));
-    expect(await screen.findByRole('button', { name: /2021/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /2021/ })).toHaveFocus();
     expect(server.updateDataset).toHaveBeenCalledTimes(1);
   });
 });
