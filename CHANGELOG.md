@@ -358,6 +358,7 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- "Create New Dataset" says at the column why its name was refused.
 - The Quality Score card on a dataset has a Recompute button for people who can edit
   it, so the score can follow metadata edits.
 - The Python example on a dataset's Access tab loads every feature. It loaded the

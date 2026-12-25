@@ -483,6 +483,17 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
     };
   }
 
+  // create_empty_dataset's refusals of a column name. Python quotes a name that
+  // holds an apostrophe with double quotes.
+  const invalidColumnName = message.match(/^Invalid column name: (['"])(.*)\1/s);
+  if (invalidColumnName) {
+    return { key: 'errors.columnNameInvalid', values: { name: invalidColumnName[2] } };
+  }
+  const reservedColumnName = message.match(/^Column name (['"])(.*?)\1 is reserved/s);
+  if (reservedColumnName) {
+    return { key: 'errors.columnNameReserved', values: { name: reservedColumnName[2] } };
+  }
+
   // The write door's unknown-column refusal adds this tail only for columns
   // that exist in the live table but not in the stored column list.
   const columnsNeedRefresh = message.match(
