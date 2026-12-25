@@ -25,6 +25,7 @@ from app.processing.export.ogr import (
     kml_needs_repair_sql,
     pmtiles_maxzoom_for_extent,
 )
+from app.processing.export.reader import export_reader, reader_can_create_views
 from app.processing.export.schemas import ExportFormat
 from app.processing.export.service import (
     export_dataset,
@@ -564,11 +565,13 @@ async def convert(
     ordered: bool,
     xy: bool,
     deadline: float,
+    as_reader: bool = False,
 ) -> tuple[str, str, str]:
     """Write the export file; returns ``(file_path, filename, media_type)``.
 
     GeoParquet uses the pyarrow writer (Debian's GDAL has no Arrow driver);
-    every other format uses ogr2ogr.
+    every other format uses ogr2ogr. ``as_reader`` is what ``export_reader``
+    answered when the selection was checked.
 
     Raises:
         ValueError: the request is invalid for the converter.
@@ -579,15 +582,18 @@ async def convert(
         from app.processing.export.parquet import export_parquet
 
         assert parquet_plan is not None  # set by check_selection
-        return await export_parquet(
-            db,
-            source.table_name,
-            source.title,
-            schema=schema,
-            plan=parquet_plan,
-            ordered=ordered,
-            deadline=deadline,
-        )
+        async with export_reader(
+            db, source.table_name, schema=schema, as_reader=as_reader
+        ):
+            return await export_parquet(
+                db,
+                source.table_name,
+                source.title,
+                schema=schema,
+                plan=parquet_plan,
+                ordered=ordered,
+                deadline=deadline,
+            )
     pmtiles_maxzoom = None
     if format == ExportFormat.pmtiles:
         # Budgeted from the dataset extent, not the request bbox, since -spat
@@ -604,9 +610,14 @@ async def convert(
         # One more read of the selected rows on every KML export, so an export
         # with nothing LIBKML would refuse reads the table exactly as before.
         try:
-            kml_repair = await _kml_repair(
-                db, source, schema=schema, bbox=bbox, where=where, deadline=deadline
-            )
+            async with export_reader(
+                db, source.table_name, schema=schema, as_reader=as_reader
+            ):
+                kml_repair = await _kml_repair(
+                    db, source, schema=schema, bbox=bbox, where=where, deadline=deadline
+                )
+                if as_reader and kml_repair is not None:
+                    as_reader = await reader_can_create_views(db)
         finally:
             # ogr2ogr opens its own connection, so the request's goes back to
             # the pool for the conversion, as the route left it.
@@ -625,4 +636,5 @@ async def convert(
         deadline=deadline,
         **({"xy": True} if xy else {}),
         **({"kml_repair": kml_repair} if kml_repair is not None else {}),
+        **({"as_reader": True} if as_reader else {}),
     )
