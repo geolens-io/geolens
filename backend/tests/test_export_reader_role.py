@@ -135,6 +135,7 @@ async def make_layer(test_db_session):
         owner: Login,
         extra="current_user::text AS read_as",
         options="",
+        where="true",
         source_format=None,
     ):
         table = await _make_table(test_db_session, "MultiPolygon", 4326, rows)
@@ -144,7 +145,7 @@ async def make_layer(test_db_session):
             await _run(
                 test_db_session,
                 f"CREATE VIEW data.{relation} {options} AS "
-                f"SELECT t.*, {extra} FROM data.{table} AS t",
+                f"SELECT t.*, {extra} FROM data.{table} AS t WHERE {where}",
                 f"ALTER VIEW data.{relation} OWNER TO {owner.name}",
             )
         await _run(test_db_session, f"ALTER TABLE data.{table} OWNER TO {owner.name}")
@@ -536,28 +537,47 @@ async def test_a_policy_enabled_after_the_geoparquet_plan_fails_the_export(
         await _export(client, dataset, "parquet")
 
 
-@pytest.mark.parametrize("repaired", [True, False])
-async def test_a_reader_without_temporary_views_repairs_kml_as_the_login(
-    client, superuser, make_layer, test_db_session, tmp_path, repaired
-):
+@pytest.fixture
+async def no_temporary_views(superuser, test_db_session):
+    """Only the database's owner and superusers may create temporary views."""
     database = superuser.url.database
-    rows = _FALLBACK_ROWS if repaired else _ROWS
-    dataset, _table = await make_layer(rows, owner=superuser)
     await _run(
         test_db_session, f'REVOKE TEMPORARY ON DATABASE "{database}" FROM PUBLIC'
     )
-    try:
-        with capture_logs() as logs:
-            resp = await _export(client, dataset, "kml")
-    finally:
-        await _run(
-            test_db_session, f'GRANT TEMPORARY ON DATABASE "{database}" TO PUBLIC'
-        )
+    yield
+    await test_db_session.rollback()
+    await _run(test_db_session, f'GRANT TEMPORARY ON DATABASE "{database}" TO PUBLIC')
+
+
+@pytest.mark.parametrize("rows", [_ROWS, _FALLBACK_ROWS], ids=["valid", "repaired"])
+@pytest.mark.parametrize("fmt", ["kml", "kmz", "geojson"])
+async def test_kml_falls_back_when_the_reader_cannot_create_temporary_views(
+    client, superuser, no_temporary_views, make_layer, tmp_path, fmt, rows
+):
+    dataset, _table = await make_layer(rows, owner=superuser)
+    with capture_logs() as logs:
+        resp = await _export(client, dataset, fmt)
     assert resp.status_code == 200, resp.text
-    assert _read_by(_features("kml", resp.content, tmp_path)) == {
-        (name, superuser.name if repaired else _READER) for name, _wkt in rows
+    kml = fmt != "geojson"
+    assert _read_by(_features(fmt, resp.content, tmp_path)) == {
+        (name, superuser.name if kml else _READER) for name, _wkt in rows
     }
-    assert _failed_checks(logs) == (["temporary"] if repaired else [])
+    assert _failed_checks(logs) == (["temporary"] if kml else [])
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_the_cap_counts_the_rows_a_kml_fallback_exports(
+    client, superuser, no_temporary_views, make_layer, monkeypatch, method
+):
+    """The login sees three rows here and the reader one, which needs repair."""
+    monkeypatch.setattr(selection, "_MAX_EXPORT_FEATURES", 2)
+    dataset, _table = await make_layer(
+        _FALLBACK_ROWS,
+        owner=superuser,
+        where=f"t.name = 'bowtie' OR current_user <> '{_READER}'",
+    )
+    resp = await _export(client, dataset, "kml", method=method)
+    assert resp.status_code == 413
 
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
