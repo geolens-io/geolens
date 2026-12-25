@@ -406,6 +406,7 @@
     "resetConfirmCancel": "Stil behalten"
   },
   "filters": {
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder entfernen Sie die Bedingung.",
     "title": "Filter",
     "layerTitle": "Layer-Filter",
     "clearAll": "Alle löschen",
@@ -438,7 +439,9 @@
     "clearLayer": "Filter für {{layer}} löschen",
     "combinator": "Verknüpfungsbedingung"
   },
+  "missingColumn": "Spalte „{{column}}“ ist nicht mehr verfügbar.",
   "labels": {
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder schalten Sie die Beschriftungen aus.",
     "title": "Beschriftungen",
     "scopeHelp": "Beschriftungseinstellungen gelten nur für diesen Layer.",
     "column": "Spalte",
@@ -504,7 +507,7 @@
     "numericColumnsAvailable_one": "{{count}} numerische Spalte im abgestuften Modus verfügbar.",
     "numericColumnsAvailable_other": "{{count}} numerische Spalten im abgestuften Modus verfügbar.",
     "switchToGraduated": "Zu abgestuftem Modus wechseln",
-    "missingColumnHelp": "Spalte „{{column}}“ ist nicht mehr verfügbar. Wählen Sie eine andere Spalte oder entfernen Sie den datengesteuerten Stil.",
+    "missingColumnHelp": "Wählen Sie eine andere Spalte oder entfernen Sie den datengesteuerten Stil.",
     "statsUnavailableHelp": "Für diese Spalte sind noch keine Statistiken verfügbar. Wählen Sie eine andere numerische Spalte oder versuchen Sie es nach der Dataset-Verarbeitung erneut.",
     "colorRamp": "Farbverlauf",
     "method": "Methode",
@@ -705,6 +708,10 @@
     "revokeConfirmDescription": "Der Link funktioniert sofort nicht mehr und alle Einbettungs-Tokens dieser Karte werden ungültig. Das kann nicht rückgängig gemacht werden.",
     "revokeConfirmCancel": "Abbrechen",
     "revokeConfirmAction": "Link widerrufen",
+    "regenerateLinkConfirmTitle": "Freigabelink neu generieren?",
+    "regenerateLinkConfirmDescription": "Der aktuelle Link funktioniert sofort nicht mehr, ebenso wenig alle Seiten, die diese Karte damit einbetten. Geben Sie stattdessen den neuen Link und den neuen Einbettungscode weiter. Das kann nicht rückgängig gemacht werden.",
+    "regenerateEmbedConfirmTitle": "Einbettungstoken neu generieren?",
+    "regenerateEmbedConfirmDescription": "Seiten, die diese Karte mit dem aktuellen Token einbetten, zeigen sie sofort nicht mehr an. Fügen Sie dort den neuen Einbettungscode ein. Das kann nicht rückgängig gemacht werden.",
     "makePublicConfirmTitle": "Diese Karte öffentlich machen?",
     "makePublicBlockedTitle": "Diese Karte kann noch nicht öffentlich sein",
     "makePublicConfirmDescription": "Alle können diese Karte ansehen und im Kartenkatalog finden, auch ohne Freigabelink.",
@@ -779,9 +786,6 @@
     "cancelled": "Abgebrochen.",
     "streamInterrupted": "Antwort unterbrochen — einige Änderungen wurden angewendet.",
     "errorFriendly": "Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.",
-    "errorSessionExpired": "Sitzung abgelaufen. Bitte erneut anmelden.",
-    "errorForbidden": "Sie haben keine Berechtigung, den KI-Chat zu verwenden.",
-    "errorAiUnavailable": "Der KI-Dienst ist vorübergehend nicht verfügbar.",
     "errorModelUnsupported": "Das KI-Modell dieser Seite benötigt die OpenAI Responses API. Bitten Sie einen Administrator, sie zu aktivieren oder ein anderes Modell zu wählen.",
     "retry": "Erneut versuchen",
     "undo": "Rückgängig",
@@ -840,8 +844,7 @@
     "bannerUnavailableTitle": "Die KI ist nicht verfügbar",
     "bannerUnavailableBody": "Der KI-Dienst ist vorübergehend nicht verfügbar. Versuchen Sie es gleich noch einmal.",
     "bannerRetry": "Erneut versuchen",
-    "bannerDismiss": "Schließen",
-    "errorRateLimited": "Tägliches KI-Nutzungslimit erreicht. Versuchen Sie es morgen erneut oder bitten Sie einen Admin, das Budget zu erhöhen."
+    "bannerDismiss": "Schließen"
   },
   "basemap": {
     "title": "Basiskarte",
@@ -924,8 +927,8 @@
   "toasts": {
     "mapSaved": "Karte gespeichert",
     "mapSavedAfterRemoteChange": "Gespeichert. Einige Layer wurden bereits in einer anderen Sitzung geändert, diese Änderungen wurden übersprungen.",
-    "saveConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert. Laden Sie die Karte neu, um die aktuelle Version zu erhalten, und speichern Sie erneut.",
-    "layerChangeConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert. Laden Sie die Karte neu, um die aktuelle Version zu erhalten, und versuchen Sie es erneut.",
+    "saveConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert, daher wurden Ihre Änderungen hier nicht gespeichert. Beim Neuladen erhalten Sie die aktuelle Version, und Ihre Änderungen gehen verloren. Kopieren Sie vorher, was Sie behalten möchten.",
+    "layerChangeConflictReload": "Diese Karte wurde in einer anderen Sitzung geändert, daher wurde diese Änderung nicht übernommen. Beim Neuladen erhalten Sie die aktuelle Version, und nicht gespeicherte Änderungen hier gehen verloren.",
     "saveFailed": "Karte konnte nicht gespeichert werden",
     "saveFailedWithDetail": "Karte konnte nicht gespeichert werden: {{detail}}",
     "layerRemoved": "Layer entfernt",
@@ -956,7 +959,7 @@
     "mapDuplicated": "Karte erfolgreich dupliziert",
     "mapDuplicateFailed": "Karte konnte nicht dupliziert werden",
     "mapForkedExcluded": "Karte abgeleitet! {{count}} Layer ausgeschlossen -- Sie haben keinen Zugriff auf diese Datensätze",
-    "popupConfigInvalidNamed": "Speichern nicht möglich: Layer „{{layerName}}“ hat einen ungültigen Popup-Ausdruck.",
+    "popupConfigInvalidNamed": "Speichern nicht möglich: Der Popup-Titel des Layers „{{layerName}}“ verwendet eine Spalte, die nicht verfügbar ist ({{columns}}). Ändern Sie die Titelvorlage im Tab „Popup“ des Layers.",
     "popupConfigBackendRejected": "Der Server hat die Popup-Konfiguration abgelehnt ({{field}}). Passen Sie die Popup-Vorlage des Layers an und speichern Sie erneut.",
     "layerFallbackName": "Unbenannter Layer",
     "terrainDisabledSourceRemoved": "3D-Gelände deaktiviert – die Quellebene wurde entfernt.",
@@ -1160,7 +1163,7 @@
     "failed": "Die Vorschau konnte nicht als Datensatz gespeichert werden."
   },
   "previewRow": {
-    "ephemeralTag": "Flüchtig – nicht gespeichert"
+    "ephemeralTag": "Nicht gespeichert"
   },
   "plugins": {
     "measurement": {
@@ -1185,7 +1188,7 @@
       "editLegend": "Legende bearbeiten",
       "entryLabelPlaceholder": "Beschriftung für {{name}}"
     },
-    "closePlugin": "Plugin schließen",
+    "closePlugin": "{{name}} schließen",
     "pluginError": "Dieses Plugin ist auf einen Fehler gestoßen"
   },
   "drawing": {
@@ -1531,6 +1534,8 @@
     "confirmDelete": {
       "message": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden.",
       "messageDissolvesGroup": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
+      "widgets_one": "Dabei wird auch {{count}} Dashboard-Widget gelöscht.",
+      "widgets_other": "Dabei werden auch {{count}} Dashboard-Widgets gelöscht.",
       "delete": "Löschen",
       "keep": "Layer behalten"
     },
@@ -1553,6 +1558,7 @@
       "columns": "Spalten"
     },
     "emptyResult": {
+      "missingColumn": "Der Filter verwendet eine Spalte, die nicht mehr verfügbar ist. Ändern Sie die Bedingung oder löschen Sie den Filter.",
       "title": "0 Features im Sichtbereich – Filter prüfen",
       "help": "Der aktuelle Filter trifft im sichtbaren Kartenbereich auf nichts zu. Treffer können außerhalb des Bildschirms liegen – verschieben oder herauszoomen, eine Bedingung anpassen oder den Filter löschen.",
       "clear": "Filter löschen"

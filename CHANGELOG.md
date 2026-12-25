@@ -962,6 +962,48 @@ restart and what to do when an upgrade fails partway.
   dataset's `paused_retention`. The dataset page shows owners and admins a
   notice for as long as the rule is paused, whatever paused it. Renaming the
   rule's column while it is paused updates the name in `paused_retention`.
+- Leave now leaves after browser Back in the map builder and the admin
+  settings. The question about unsaved changes came back each time.
+- The map builder's scale readout (1:N) shows the true scale. It showed twice
+  the real number.
+- When GeoLens refuses an analysis because of a column, the map builder says
+  which column and what to do about it. Intersect, Measure, Dissolve and Join
+  all said "The submitted values are invalid." A preview that takes too long
+  now says so too.
+- Deleting a layer, a folder or several layers in the map builder says how
+  many dashboard widgets go with them, and so does the chat when it asks to
+  remove a layer. They were removed without a word.
+- When another session changed a map first, the map builder now says that
+  reloading discards the edits made here, and offers Reload in place of a
+  Retry that could only fail again.
+- Regenerate link and Regenerate in the map builder's share dialog ask first,
+  since the current link, or the pages that embed the map, stop working.
+- Finishing an area for an analysis with a double-click no longer zooms the
+  map in and opens a feature's pop-up.
+- The Bookmarks button on a shared map can be seen in the dark theme. Its icon
+  was dark on dark.
+- The share dialog's hint to leave the date blank for a link that never
+  expires now shows only beside the custom date.
+- The layer count in the map builder no longer counts folders.
+- The notice that an analysis is ready closes after a minute, so several no
+  longer pile up over the header.
+- A preview in the layer list is marked Not saved in place of Ephemeral, and a
+  map panel's close button names its panel.
+- The chat's "AI is unavailable" message is no longer see-through over older
+  messages.
+- When the chat asks to add or remove layers, it shows each layer's whole
+  name.
+- The AI chats tell the limit of questions a minute and the limit of requests
+  in progress from the daily one, which was named for all three.
+- Ask AI on the dataset page and in the map viewer names the reason when AI
+  is unavailable or switched off, or a limit is reached.
+- The message box of the map builder's chat keeps the focus after an answer,
+  and its list of commands shows the whole names.
+- Admin > Published Maps asks about one embed token in the singular, and says
+  what revoking it does.
+- When a field a map uses was deleted, the map builder's Filter and Labels
+  tabs name it, and a refused save names the field of the popup title and the
+  tab to fix it in.
 
 ### Security
 

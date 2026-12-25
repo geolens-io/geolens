@@ -1,11 +1,12 @@
-import { useCallback, useEffect } from 'react';
-import { useBlocker } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useBlocker, type Blocker } from 'react-router';
 
 /**
  * Warns the user when navigating away with unsaved changes.
  * Handles both in-app navigation (useBlocker) and browser close (beforeunload).
  *
- * Returns the blocker so the caller can render a confirmation dialog.
+ * Returns the blocker so the caller can render a confirmation dialog. Only the
+ * first `proceed` or `reset` of each block counts.
  */
 export function useUnsavedGuard(hasUnsavedChanges: boolean) {
   // Warn on browser close / tab close / refresh
@@ -30,5 +31,17 @@ export function useUnsavedGuard(hasUnsavedChanges: boolean) {
     ),
   );
 
-  return blocker;
+  // A dialog's Leave button also closes the dialog, so `reset` follows
+  // `proceed`. After a browser Back the router is still waiting on the history
+  // event then, and the reset would block the same step again.
+  const answered = useRef<Blocker>(null);
+  return useMemo<Blocker>(() => {
+    if (blocker.state !== 'blocked') return blocker;
+    const once = (choice: 'proceed' | 'reset') => () => {
+      if (answered.current === blocker) return;
+      answered.current = blocker;
+      blocker[choice]();
+    };
+    return { ...blocker, proceed: once('proceed'), reset: once('reset') };
+  }, [blocker]);
 }

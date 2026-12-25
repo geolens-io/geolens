@@ -82,7 +82,7 @@ export function EphemeralPreviewRow({
             semanticBadgeColors.warning,
           )}
         >
-          {t('previewRow.ephemeralTag', { defaultValue: 'Ephemeral — not saved' })}
+          {t('previewRow.ephemeralTag', { defaultValue: 'Not saved' })}
         </span>
         <button
           type="button"

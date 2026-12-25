@@ -406,6 +406,7 @@
     "resetConfirmCancel": "保留样式"
   },
   "filters": {
+    "missingColumnHelp": "请选择其他列或移除该条件。",
     "title": "筛选器",
     "layerTitle": "图层筛选器",
     "clearAll": "全部清除",
@@ -438,7 +439,9 @@
     },
     "removeCondition": "移除条件"
   },
+  "missingColumn": "列“{{column}}”已不可用。",
   "labels": {
+    "missingColumnHelp": "请选择其他列或关闭标注。",
     "title": "标注",
     "scopeHelp": "标注设置仅应用于此图层。",
     "enable": "启用标注",
@@ -504,7 +507,7 @@
     "numericColumnsAvailable_one": "分级模式下有 {{count}} 个可用数值列。",
     "numericColumnsAvailable_other": "分级模式下有 {{count}} 个可用数值列。",
     "switchToGraduated": "切换到分级模式",
-    "missingColumnHelp": "列“{{column}}”已不可用。请选择其他列或清除数据驱动样式。",
+    "missingColumnHelp": "请选择其他列或清除数据驱动样式。",
     "statsUnavailableHelp": "此列的统计数据尚不可用。请选择其他数值列，或等待数据集处理完成后再试。",
     "colorRamp": "色带",
     "method": "方法",
@@ -705,6 +708,10 @@
     "revokeConfirmDescription": "该链接将立即失效，且此地图的所有嵌入地图访问令牌都将作废。此操作无法撤销。",
     "revokeConfirmCancel": "取消",
     "revokeConfirmAction": "撤销链接",
+    "regenerateLinkConfirmTitle": "重新生成共享链接？",
+    "regenerateLinkConfirmDescription": "当前链接将立即失效，使用该链接嵌入此地图的所有页面也会失效。请改用新的链接和嵌入代码。此操作无法撤销。",
+    "regenerateEmbedConfirmTitle": "重新生成嵌入地图访问令牌？",
+    "regenerateEmbedConfirmDescription": "使用当前访问令牌嵌入此地图的页面将立即停止显示该地图。请在这些页面中粘贴新的嵌入代码。此操作无法撤销。",
     "makePublicConfirmTitle": "将此地图设为公开？",
     "makePublicBlockedTitle": "此地图暂时无法公开",
     "makePublicConfirmDescription": "所有人都可以查看此地图，并在地图目录中找到它，无需分享链接。",
@@ -779,9 +786,6 @@
     "cancelled": "已取消。",
     "streamInterrupted": "响应已中断——部分更改已应用。",
     "errorFriendly": "出现问题。请重试。",
-    "errorSessionExpired": "会话已过期。请重新登录。",
-    "errorForbidden": "您没有使用 AI 聊天的权限。",
-    "errorAiUnavailable": "AI 服务暂时不可用。",
     "errorModelUnsupported": "本站的 AI 模型需要 OpenAI Responses API。请联系管理员启用它或选择其他模型。",
     "retry": "重试",
     "undo": "撤销",
@@ -840,8 +844,7 @@
     "bannerUnavailableTitle": "AI 不可用",
     "bannerUnavailableBody": "AI 服务暂时不可用。请稍后重试。",
     "bannerRetry": "重试",
-    "bannerDismiss": "关闭",
-    "errorRateLimited": "已达到每日 AI 使用上限。请明天再试，或联系管理员提高预算。"
+    "bannerDismiss": "关闭"
   },
   "basemap": {
     "title": "底图",
@@ -924,8 +927,8 @@
   "toasts": {
     "mapSaved": "地图已保存",
     "mapSavedAfterRemoteChange": "已保存。部分图层已在其他会话中更改，因此这些编辑被跳过。",
-    "saveConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后再次保存。",
-    "layerChangeConflictReload": "此地图已在其他会话中更改。请重新加载地图以获取最新版本，然后重试。",
+    "saveConflictReload": "此地图已在其他会话中更改，因此您在此处的编辑未保存。重新加载会获取最新版本，并丢弃这些编辑。请先复制需要保留的内容。",
+    "layerChangeConflictReload": "此地图已在其他会话中更改，因此未进行此更改。重新加载会获取最新版本，并丢弃此处未保存的编辑。",
     "saveFailed": "保存地图失败",
     "saveFailedWithDetail": "保存地图失败：{{detail}}",
     "layerRemoved": "图层已移除",
@@ -956,7 +959,7 @@
     "mapDuplicated": "地图复制成功",
     "mapDuplicateFailed": "复制地图失败",
     "mapForkedExcluded": "地图副本已创建！已排除 {{count}} 个图层——您没有这些数据集的访问权限",
-    "popupConfigInvalidNamed": "无法保存：图层“{{layerName}}”的弹窗表达式无效。",
+    "popupConfigInvalidNamed": "无法保存：图层“{{layerName}}”的弹窗标题使用了不可用的列（{{columns}}）。请在该图层的“弹窗”选项卡中修改标题模板。",
     "popupConfigBackendRejected": "服务器拒绝了弹窗配置（{{field}}）。请调整该图层的弹窗模板后重新保存。",
     "layerFallbackName": "未命名图层",
     "terrainDisabledSourceRemoved": "3D 地形已禁用——其源图层已被移除。",
@@ -1160,7 +1163,7 @@
     "failed": "无法将预览另存为数据集。"
   },
   "previewRow": {
-    "ephemeralTag": "临时数据——未保存"
+    "ephemeralTag": "未保存"
   },
   "plugins": {
     "measurement": {
@@ -1185,7 +1188,7 @@
       "editLegend": "编辑图例",
       "entryLabelPlaceholder": "{{name}} 的标签"
     },
-    "closePlugin": "关闭插件",
+    "closePlugin": "关闭{{name}}",
     "pluginError": "此插件遇到了错误"
   },
   "drawing": {
@@ -1542,6 +1545,8 @@
     "confirmDelete": {
       "message": "确定吗？此操作无法撤销。",
       "messageDissolvesGroup": "确定吗？此操作无法撤销，且分组“{{group}}”也将被移除。",
+      "widgets_one": "同时会删除 {{count}} 个仪表板组件。",
+      "widgets_other": "同时会删除 {{count}} 个仪表板组件。",
       "delete": "删除",
       "keep": "保留图层"
     },
@@ -1564,6 +1569,7 @@
       "columns": "列"
     },
     "emptyResult": {
+      "missingColumn": "筛选器使用了已不可用的列。请修改条件或清除筛选器。",
       "title": "视野内 0 个要素——请检查筛选器",
       "help": "当前筛选器在可见地图区域内没有匹配项。匹配项可能在屏幕外——请平移或缩小地图、调整条件或清除筛选器。",
       "clear": "清除筛选器"

@@ -171,6 +171,25 @@ describe('MapTitleBar', () => {
     expect(screen.getByRole('button', { name: /^Retry save/ })).toHaveTextContent('Retry');
   });
 
+  it('offers a reload, not a retry, when another session changed the map', () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    const onSave = vi.fn();
+    render(
+      <MapTitleBar
+        {...defaultProps({ hasUnsavedChanges: true, saveStatus: 'failed', isSaveRetryable: false, onSave })}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: /reload, Save failed$/ });
+    expect(screen.queryByText('Retry')).not.toBeInTheDocument();
+    fireEvent.click(button);
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(onSave).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   // The button's aria-label used to override the sr-only status
   // span inside it (aria-label wins over element contents in the
   // accessible-name computation), so the save state never reached AT.

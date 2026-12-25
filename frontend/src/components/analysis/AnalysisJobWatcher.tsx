@@ -24,6 +24,8 @@ interface Completion {
   mapId: string | null;
 }
 
+const COMPLETION_TOAST_MS = 60_000;
+
 /** The add handler of a mounted builder for `mapId`, or null when there's none. */
 function builderAddFor(mapId: string | null) {
   const builder = useAnalysisAddToMapStore.getState();
@@ -93,9 +95,11 @@ export function AnalysisJobWatcher() {
         // button, so the toast sits top-center while that builder is open.
         position: addsToMap ? ('top-center' as const) : undefined,
         // A long job lands when attention has moved on, so the default 4s is
-        // easy to miss; the Toaster's closeButton dismisses it.
-        duration: Infinity,
+        // easy to miss. Sonner stops the clock while the tab is hidden. Toasts
+        // that never close pile up over the header after a few runs.
+        duration: COMPLETION_TOAST_MS,
         onDismiss: forget,
+        onAutoClose: forget,
         action: datasetId
           ? {
               label: addsToMap
