@@ -5932,7 +5932,7 @@
                 "type": "null"
               }
             ],
-            "description": "Multi-layer source only: name of the specific layer to ingest.",
+            "description": "Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.",
             "title": "Layer Name"
           },
           "x_column": {
@@ -13077,6 +13077,39 @@
         "title": "JobRetentionPaused",
         "type": "object"
       },
+      "JobSourcePartsSkipped": {
+        "description": "What an import left out of its file without being asked to.",
+        "properties": {
+          "empty_layers": {
+            "description": "Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Empty Layers",
+            "type": "array"
+          },
+          "ignored_files": {
+            "description": "KML files in a KMZ that were not read. At most 20 names, then an ellipsis.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Files",
+            "type": "array"
+          },
+          "attributes_at_risk": {
+            "description": "True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.",
+            "title": "Attributes At Risk",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "empty_layers",
+          "ignored_files",
+          "attributes_at_risk"
+        ],
+        "title": "JobSourcePartsSkipped",
+        "type": "object"
+      },
       "JobStatusBatchEntry": {
         "properties": {
           "id": {
@@ -13252,6 +13285,17 @@
               }
             ],
             "description": "Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause."
+          },
+          "source_parts_skipped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSourcePartsSkipped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the import left out parts of its file without being asked to. Null otherwise."
           }
         },
         "required": [
@@ -13573,6 +13617,17 @@
               }
             ],
             "description": "Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause."
+          },
+          "source_parts_skipped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSourcePartsSkipped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the import left out parts of its file without being asked to. Null otherwise."
           }
         },
         "required": [
@@ -22604,6 +22659,7 @@
                 "type": "null"
               }
             ],
+            "description": "The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.",
             "title": "Layer Name"
           },
           "auth": {
@@ -22800,6 +22856,7 @@
                 "type": "null"
               }
             ],
+            "description": "The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.",
             "title": "Previous Source Layer"
           },
           "review_reasons": {
@@ -56630,7 +56687,7 @@
     },
     "/datasets/{dataset_id}/reupload/{job_id}/preview": {
       "post": {
-        "description": "Preview the schema diff between old dataset and new upload.\n\nWhen the uploaded file contains multiple layers, the response includes\n``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``\n(pre-selection hint from the most-recent completed IngestJob for this\ndataset).  Pass ``layer_name`` in the request body to target a specific\nlayer; omit it to get the default first-layer metadata.",
+        "description": "Preview the schema diff between old dataset and new upload.\n\nWhen the uploaded file contains multiple layers, the response includes\n``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,\nthe layer this dataset's data came from. Pass ``layer_name`` in the request\nbody to target a specific layer. Without it the preview describes that\nprevious layer if the file has it with features, else the only layer with\nfeatures, else the first. A commit without ``layer_name`` replaces the data\nonly from the previous layer, and its job fails otherwise.",
         "operationId": "reupload_preview_datasets__dataset_id__reupload__job_id__preview_post",
         "parameters": [
           {
@@ -59010,7 +59067,7 @@
     },
     "/ingest/commit/{job_id}": {
       "post": {
-        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending.",
+        "description": "Commit a staged file for ingestion with user-supplied metadata.\n\nStores user metadata on the job and queues the ingest task.\nOnly callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked\nsize and a point cloud's size are checked against the storage quota again\nhere. The dataset-count cap is checked here, not at upload: an account at\nits cap gets a 422 and the job stays pending. So does a commit without\nlayer_name when the preview listed several layers (code layer_required),\nunless exactly one of them has features; commit-fan-out imports each layer\nas its own dataset.",
         "operationId": "commit_import_ingest_commit__job_id__post",
         "parameters": [
           {

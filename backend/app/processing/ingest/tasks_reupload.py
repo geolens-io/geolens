@@ -40,6 +40,7 @@ from app.platform.origin_probe import (
     probe_service_origin,
     service_probe_target,
 )
+from app.platform.source_layer import recorded_source_layer
 from app.platform.source_geometry_columns import (
     GeometrySelection,
     build_srid,
@@ -82,6 +83,7 @@ from app.processing.ingest.tasks_common import (
     _append_job_warning,
     cleanup_step,
     _append_mercator_clip_warning,
+    _record_skipped_parts,
     _bind_task_log_context,
     _current_tenant_schema,
     _detect_and_override_geometry,
@@ -98,7 +100,9 @@ from app.processing.ingest.tasks_staging import (
     original_archive_key,
     _run_staging_pipeline,
     layer_to_load,
-    source_columns_for,
+    record_source_layer,
+    replacement_layer,
+    skipped_parts,
     _validate_upload_file_safety,
 )
 
@@ -193,11 +197,12 @@ async def _detect_reupload_crs(
     record_type: str | None,
     dataset_geometry_type: str | None,
     recorded: GeometrySelection | None = None,
+    recorded_layer: str | None = None,
 ) -> tuple[dict, int, GeometrySelection | None]:
     """Detect CRS/geometry for a reupload file and resolve the effective SRID.
 
-    ``layer_name`` targets the user-chosen layer in a multi-layer GPKG rather
-    than ``layers[0]``.
+    ``layer_name`` is the user-chosen layer of a multi-layer file. Without one
+    the file must hold ``recorded_layer``, the layer the dataset came from.
 
     Applies the missing-CRS gate ``ingest_file`` does, raising
     ``MissingCrsError`` rather than falling through to the 4326 default, and
@@ -216,6 +221,15 @@ async def _detect_reupload_crs(
     info = await run_ogrinfo(
         file_path, layer_name=layer_name, original_filename=original_filename
     )
+    # First: the checks below read one layer's columns and CRS.
+    layers = info.get("all_layers")
+    if layers and not layer_name:
+        chosen = replacement_layer(layers, recorded_layer)
+        if chosen != info["layer_name"]:
+            info = await run_ogrinfo(
+                file_path, layer_name=chosen, original_filename=original_filename
+            )
+            info = {**info, "all_layers": layers}
     srid = info.get("srid")
     geometry_type = info.get("geometry_type")
     srid_override = user_metadata.get("srid_override")
@@ -697,6 +711,7 @@ class _FileReupload(_LiveComparison):
             except ValueError:
                 self.refused = True
                 raise
+            recorded_layer = await recorded_source_layer(session, self.dataset_id)
             self.live_selection = recorded = await recorded_geometry_selection(
                 session,
                 dataset_id=self.dataset_id,
@@ -717,6 +732,10 @@ class _FileReupload(_LiveComparison):
             record_type=self.prior_record_type,
             dataset_geometry_type=self.prior_geometry_type,
             recorded=recorded,
+            recorded_layer=recorded_layer,
+        )
+        self.skipped_parts = await skipped_parts(
+            self.info, self.file_path, requested=self.layer_name
         )
         self.layer_name = layer_to_load(self.info, self.layer_name)
         self.srid = self.info.get("srid")
@@ -769,12 +788,18 @@ class _FileReupload(_LiveComparison):
         )
 
         reserved_renames = await rename_reserved_columns(
-            session, self.staging_table, schema=_current_tenant_schema()
+            session,
+            self.staging_table,
+            schema=_current_tenant_schema(),
+            live_columns=dataset.column_info,
         )
         if reserved_renames:
             from app.processing.ingest.warnings import make_reserved_rename_warning
 
             _append_job_warning(job, make_reserved_rename_warning(reserved_renames))
+
+        _record_skipped_parts(job, self.skipped_parts)
+        record_source_layer(job, self.info, self.file_path)
 
         # Shapefile-only. Keyed on the derived format, not the .zip suffix: a
         # File Geodatabase arrives in a .zip too and has no DBF to truncate.
@@ -816,7 +841,7 @@ class _FileReupload(_LiveComparison):
             table_name=self.staging_table,
             has_geometry=has_geometry,
             effective_srid=self.effective_srid,
-            source_columns=source_columns_for(self.info, self.layer_name),
+            source_columns=self.info.get("columns"),
         )
         # The staging table, measured in the swap's transaction and never
         # carried forward from the preview, which can be minutes old.
@@ -1008,7 +1033,7 @@ class _FileReupload(_LiveComparison):
         )
 
     def classify(self, exc: BaseException) -> Failure:
-        from app.processing.ingest.ogr import MissingCrsError
+        from app.processing.ingest.ogr import LayerRequiredError, MissingCrsError
 
         if self.refused:
             return Failure("validation_failed", refused=True)
@@ -1021,6 +1046,8 @@ class _FileReupload(_LiveComparison):
                 "missing_crs_reupload",
                 reason=FixedReason(str(exc), code="missing_crs_reupload"),
             )
+        if isinstance(exc, LayerRequiredError):
+            return Failure(exc.args[0].code, reason=exc.args[0])
         if isinstance(exc, geometry_build_errors.GeometryBuildError):
             return Failure(exc.reason.code, reason=exc.reason)
         return Failure(_file_refresh_error_code(exc))
@@ -1495,7 +1522,9 @@ async def _stage_service_table(
     from app.processing.ingest.metadata import rename_reserved_columns
 
     # Before staging, so no source column clashes with a GeoLens-internal name.
-    reserved_renames = await rename_reserved_columns(session, table, schema=schema)
+    reserved_renames = await rename_reserved_columns(
+        session, table, schema=schema, live_columns=dataset.column_info
+    )
     if reserved_renames:
         from app.processing.ingest.warnings import make_reserved_rename_warning
 

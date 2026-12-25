@@ -1371,6 +1371,7 @@ class TestApplyWait:
         assert result.exit_code == 6
         by_key = {r["dataset_key"]: r for r in json.loads(result.output)["results"]}
         assert by_key["roads"]["final_status"] == "complete"
+        assert by_key["roads"]["message"] == "Dataset is up to date."
         assert by_key["parks"]["final_status"] == "blocked"
         assert by_key["parks"]["run_id"] == "run-parks"
         assert json.loads(result.output)["ok"] is False

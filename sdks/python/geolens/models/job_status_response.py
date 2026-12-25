@@ -24,6 +24,7 @@ import datetime
 if TYPE_CHECKING:
     from ..models.dbf_truncation_collision_warning import DbfTruncationCollisionWarning
     from ..models.job_retention_paused import JobRetentionPaused
+    from ..models.job_source_parts_skipped import JobSourcePartsSkipped
     from ..models.job_status_response_temporal_parse_errors import (
         JobStatusResponseTemporalParseErrors,
     )
@@ -79,6 +80,8 @@ class JobStatusResponse:
             off until someone saves the rule again, under Structure > Retention or with `PUT
             /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the
             dataset's `paused_retention` covers every pause.
+        source_parts_skipped (JobSourcePartsSkipped | None | Unset): Set when the import left out parts of its file
+            without being asked to. Null otherwise.
     """
 
     id: UUID
@@ -116,6 +119,7 @@ class JobStatusResponse:
     temporal_parse_errors: JobStatusResponseTemporalParseErrors | Unset = UNSET
     accepted_by_job_id: None | Unset | UUID = UNSET
     retention_paused: JobRetentionPaused | None | Unset = UNSET
+    source_parts_skipped: JobSourcePartsSkipped | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -123,6 +127,7 @@ class JobStatusResponse:
             DbfTruncationCollisionWarning,
         )
         from ..models.job_retention_paused import JobRetentionPaused
+        from ..models.job_source_parts_skipped import JobSourcePartsSkipped
         from ..models.manifest_attribute_unmatched_warning import (
             ManifestAttributeUnmatchedWarning,
         )
@@ -262,6 +267,14 @@ class JobStatusResponse:
         else:
             retention_paused = self.retention_paused
 
+        source_parts_skipped: dict[str, Any] | None | Unset
+        if isinstance(self.source_parts_skipped, Unset):
+            source_parts_skipped = UNSET
+        elif isinstance(self.source_parts_skipped, JobSourcePartsSkipped):
+            source_parts_skipped = self.source_parts_skipped.to_dict()
+        else:
+            source_parts_skipped = self.source_parts_skipped
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -302,6 +315,8 @@ class JobStatusResponse:
             field_dict["accepted_by_job_id"] = accepted_by_job_id
         if retention_paused is not UNSET:
             field_dict["retention_paused"] = retention_paused
+        if source_parts_skipped is not UNSET:
+            field_dict["source_parts_skipped"] = source_parts_skipped
 
         return field_dict
 
@@ -311,6 +326,7 @@ class JobStatusResponse:
             DbfTruncationCollisionWarning,
         )
         from ..models.job_retention_paused import JobRetentionPaused
+        from ..models.job_source_parts_skipped import JobSourcePartsSkipped
         from ..models.job_status_response_temporal_parse_errors import (
             JobStatusResponseTemporalParseErrors,
         )
@@ -637,6 +653,27 @@ class JobStatusResponse:
 
         retention_paused = _parse_retention_paused(d.pop("retention_paused", UNSET))
 
+        def _parse_source_parts_skipped(
+            data: object,
+        ) -> JobSourcePartsSkipped | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                source_parts_skipped_type_0 = JobSourcePartsSkipped.from_dict(data)
+
+                return source_parts_skipped_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(JobSourcePartsSkipped | None | Unset, data)
+
+        source_parts_skipped = _parse_source_parts_skipped(
+            d.pop("source_parts_skipped", UNSET)
+        )
+
         job_status_response = cls(
             id=id,
             status=status,
@@ -660,6 +697,7 @@ class JobStatusResponse:
             temporal_parse_errors=temporal_parse_errors,
             accepted_by_job_id=accepted_by_job_id,
             retention_paused=retention_paused,
+            source_parts_skipped=source_parts_skipped,
         )
 
         job_status_response.additional_properties = d

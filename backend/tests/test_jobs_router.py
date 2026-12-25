@@ -521,20 +521,21 @@ class TestGetJobStatus:
         assert resp.status_code == 200
         assert resp.json()["archive_failed"] is True
 
+    @pytest.mark.parametrize("key", ["retention_paused", "source_parts_skipped"])
     @pytest.mark.parametrize("stored", ["seen_at", {"column": "seen_at"}])
-    async def test_get_job_drops_a_malformed_retention_pause(
-        self, client: AsyncClient, admin_auth_header: dict, test_db_session, stored
+    async def test_get_job_drops_a_malformed_outcome(
+        self, client: AsyncClient, admin_auth_header: dict, test_db_session, key, stored
     ):
         admin_id = await get_user_id(test_db_session, "admin")
         job = await _create_job(test_db_session, created_by=admin_id, status="complete")
-        job.user_metadata = {"retention_paused": stored}
+        job.user_metadata = {key: stored}
         await test_db_session.commit()
 
         with structlog.testing.capture_logs() as logs:
             resp = await client.get(f"/jobs/{job.id}", headers=admin_auth_header)
         assert resp.status_code == 200
-        assert resp.json()["retention_paused"] is None
-        [dropped] = [e for e in logs if "malformed retention" in e["event"]]
+        assert resp.json()[key] is None
+        [dropped] = [e for e in logs if e.get("outcome") == key]
         assert "seen_at" not in str(dropped)
 
     async def test_get_job_reports_a_quicklook_still_owed(

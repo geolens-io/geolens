@@ -3650,10 +3650,12 @@ export const reuploadCommitDatasetsDatasetIdReuploadJobIdCommitPost = <ThrowOnEr
  * Preview the schema diff between old dataset and new upload.
  *
  * When the uploaded file contains multiple layers, the response includes
- * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
- * (pre-selection hint from the most-recent completed IngestJob for this
- * dataset).  Pass ``layer_name`` in the request body to target a specific
- * layer; omit it to get the default first-layer metadata.
+ * ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+ * the layer this dataset's data came from. Pass ``layer_name`` in the request
+ * body to target a specific layer. Without it the preview describes that
+ * previous layer if the file has it with features, else the only layer with
+ * features, else the first. A commit without ``layer_name`` replaces the data
+ * only from the previous layer, and its job fails otherwise.
  */
 export const reuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPost = <ThrowOnError extends boolean = false>(options: Options<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostData, ThrowOnError>): RequestResult<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError> => (options.client ?? client).post<ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostResponses, ReuploadPreviewDatasetsDatasetIdReuploadJobIdPreviewPostErrors, ThrowOnError>({
     security: [
@@ -4020,7 +4022,10 @@ export const commitFanOutIngestCommitFanOutJobIdPost = <ThrowOnError extends boo
  * Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
  * size and a point cloud's size are checked against the storage quota again
  * here. The dataset-count cap is checked here, not at upload: an account at
- * its cap gets a 422 and the job stays pending.
+ * its cap gets a 422 and the job stays pending. So does a commit without
+ * layer_name when the preview listed several layers (code layer_required),
+ * unless exactly one of them has features; commit-fan-out imports each layer
+ * as its own dataset.
  */
 export const commitImportIngestCommitJobIdPost = <ThrowOnError extends boolean = false>(options: Options<CommitImportIngestCommitJobIdPostData, ThrowOnError>): RequestResult<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError> => (options.client ?? client).post<CommitImportIngestCommitJobIdPostResponses, CommitImportIngestCommitJobIdPostErrors, ThrowOnError>({
     security: [

@@ -621,7 +621,7 @@ class TestDegenerateEnvelopeSkip(_FixtureTable):
     narrow-validity CRSs (4415 of 8500 stock SRIDs measure zero-area or
     collapsed, 108 more error), and the clip's intersection would then empty
     the whole table with a *successful* ingest. The guard skips the clip and
-    records ``clip_skipped`` so the skip is visible, not silent."""
+    records ``clip_skipped``, which is logged and gives no warning."""
 
     async def test_narrow_validity_grads_crs_preserves_features(self, test_db_session):
         """EPSG:4807 (NTF Paris): the measured collapse — every envelope X
@@ -638,9 +638,20 @@ class TestDegenerateEnvelopeSkip(_FixtureTable):
         }
         assert await _nonempty_count(test_db_session) == 2
         assert await _xs(test_db_session) == pytest.approx([2.0, 3.0])
-        warning = make_mercator_clip_warning(counts)
-        assert warning is not None
-        assert warning["details"]["clip_skipped"] is True
+        assert make_mercator_clip_warning(counts) is None
+
+    async def test_swiss_lv95_source_gives_no_warning(self, test_db_session):
+        """EPSG:2056 in Bern: every feature is kept, and the user hears nothing."""
+        await _seed_points(
+            test_db_session, [(2600000.0, 1200000.0), (2683000.0, 1247000.0)], srid=2056
+        )
+
+        counts = await clip_to_mercator_bounds(test_db_session, TABLE)
+
+        assert counts is not None
+        assert counts.get("clip_skipped") is True
+        assert await _nonempty_count(test_db_session) == 2
+        assert make_mercator_clip_warning(counts) is None
 
     async def test_utm_source_preserves_features(self, test_db_session):
         """Every UTM zone collapses the global envelope too (measured on
@@ -829,23 +840,34 @@ class TestMercatorClipWarningProducer:
         assert parsed.details.dropped_features == 2
         assert parsed.details.clipped_features == 1
 
-    def test_warns_when_clip_was_skipped(self):
-        """A skipped clip lost nothing but must not be silent."""
-        warning = make_mercator_clip_warning(
-            {
-                "shifted_longitudes": False,
-                "dropped_features": 0,
-                "clipped_features": 0,
-                "clip_skipped": True,
-            }
+    def test_a_skipped_clip_gives_no_warning(self):
+        """Nothing was dropped or trimmed, so there is nothing to tell the user."""
+        assert (
+            make_mercator_clip_warning(
+                {
+                    "shifted_longitudes": False,
+                    "dropped_features": 0,
+                    "clipped_features": 0,
+                    "clip_skipped": True,
+                }
+            )
+            is None
         )
-        assert warning is not None
-        assert warning["details"]["clip_skipped"] is True
-        assert warning["details"]["dropped_features"] == 0
 
+    def test_a_stored_skip_warning_still_validates(self):
+        """Jobs stored such warnings, and the API still reads them."""
         from app.platform.jobs.schemas import MercatorClipWarning
 
-        parsed = MercatorClipWarning.model_validate(warning)
+        parsed = MercatorClipWarning.model_validate(
+            {
+                "kind": "mercator_clip",
+                "details": {
+                    "dropped_features": 0,
+                    "clipped_features": 0,
+                    "clip_skipped": True,
+                },
+            }
+        )
         assert parsed.details.clip_skipped is True
 
     def test_pre_906_stored_warning_still_validates(self):

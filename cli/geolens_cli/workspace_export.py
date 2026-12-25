@@ -52,6 +52,7 @@ from ._sdk_helpers import (
     EXIT_USAGE,
     EXTENDED_REQUEST_TIMEOUT_SECONDS,
     call_sdk_with_reauth,
+    network_error_text,
     reset_error_output,
     set_error_output,
 )
@@ -206,7 +207,7 @@ class Server:
                 reason = (
                     "Request timed out"
                     if isinstance(exc, httpx.TimeoutException)
-                    else f"Network error: {type(exc).__name__}"
+                    else network_error_text(exc)
                 )
                 raise Stop(EXIT_NETWORK, f"{reason}. {advice}") from None
             if stream and response.status_code not in (200, 206):
@@ -505,7 +506,7 @@ def fetch(
                 # What arrived stays on disk, so the next run resumes it.
                 raise Stop(
                     EXIT_NETWORK,
-                    f"Network error: {type(exc).__name__}. Run the same command "
+                    f"{network_error_text(exc)}. Run the same command "
                     f"again to resume export {export_id}.",
                 ) from None
     finally:

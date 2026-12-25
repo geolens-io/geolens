@@ -1348,6 +1348,53 @@ outside that list in a path. For share and embed links to work, choose a
 all three, drop a query string or fragment, and remove double quotes or spaces
 that ended up inside the value. Then run `docker compose up -d frontend`.
 
+## Check the public API address
+
+From 1.38 an unset `PUBLIC_API_URL` means `PUBLIC_APP_URL` plus `/api`. Before,
+the compose files set it to `http://localhost:8080/api`, whatever
+`PUBLIC_APP_URL` held. If you set only `PUBLIC_APP_URL`, whether in `.env` or as
+the Public App URL under **Admin > Settings > General**, these addresses change
+from localhost to yours after the upgrade:
+
+- links in OGC, STAC and DCAT responses and in connection snippets
+- the OAuth callback, `<PUBLIC_API_URL>/auth/oauth/<provider>/callback`
+
+Register the new callback with each OAuth provider before you upgrade. If the
+API isn't at your app address plus `/api`, set `PUBLIC_API_URL`. Nothing changes
+if you set `PUBLIC_API_URL`, or none of these.
+
+Check `.env` for an old `PUBLIC_BASE_URL` too. The Compose files' value for
+`PUBLIC_API_URL` used to hide it. If `PUBLIC_API_URL` is unset, the old value now
+becomes the public API address, ahead of `PUBLIC_APP_URL`. Remove it if it's out
+of date.
+
+## Name the layer when importing multi-layer files
+
+GeoLens used to load every layer of a file into one table, so a script that
+committed a multi-layer GeoPackage, workbook or zip without naming a layer got
+only the last one. From 1.38 that import is refused when more than one layer has
+features, or when GDAL can't count them. When only one has features, that one is
+imported and the job warns about the empty ones. To choose a layer, pass `layer_name` to
+`POST /api/ingest/commit/{job_id}`, `--layer` to `geolens publish`, or `layer`
+on a publish manifest source. Attribute tables count as layers. The
+`layer_styles` and `qgis_projects` tables that QGIS can save in a GeoPackage
+don't, so one layer saved with its style needs no name. A GPX file always lists
+five layers, and a recorded track has features in both `tracks` and
+`track_points`, so an API or CLI import of a track needs a layer name now. A
+script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
+
+When a file with several layers replaces a dataset's data and names none, GeoLens
+uses the layer the data came from. Name one if that layer is missing or empty, or
+if GeoLens has no layer on record: the dataset was imported before 1.38 without a
+layer name, was restored to its previous version, or came from a format without
+layer names, such as CSV. A file with only one layer replaces the data whatever
+that layer is called.
+
+Import jobs queued before the upgrade follow the new rule.
+
+Check datasets imported this way before the upgrade: one can hold another
+layer's rows than its title says. Re-upload the file and choose the right layer.
+
 ## Backups run without root
 
 From 1.38 the backup container starts as root only to hand over its files, then

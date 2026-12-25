@@ -123,6 +123,12 @@
       "features_many": "{{count}} 个要素丢失了 Z 或 M 值",
       "features_other": "{{count}} 个要素丢失了 Z 或 M 值"
     },
+    "sourcePartsSkipped": {
+      "title": "文件的部分内容未导入",
+      "emptyLayers": "没有要素的图层：{{names}}",
+      "ignoredFiles": "未读取的 KML 文件：{{names}}",
+      "attributesAtRisk": "该 KMZ 只能作为整体读取，因此文件夹中地标的属性以及主文档中的地标可能缺失。请将数据集与文件进行比较。如有缺失，请解压 KMZ 并分别导入每个 KML 文件。"
+    },
     "archiveFailed": {
       "title": "原始文件归档失败",
       "description": "数据集已成功导入，但将原始源文件复制到持久存储失败。数据集仍可查询；如需恢复原始文件，请重新上传。"

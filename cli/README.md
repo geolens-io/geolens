@@ -16,7 +16,10 @@ pip install geolens-cli      # installs the `geolens` command; Python 3.11 or ne
 geolens login https://geolens.example.com/api
 geolens publish ./data/cities.geojson
 geolens status DATASET_ID        # the UUID at the end of the URL publish printed
+geolens status --job JOB_ID      # an import that is still running, such as after --no-wait
 ```
+
+`geolens status --job` exits 0 whenever it can read the job, also for a failed one. In a script, check `status` in its `--json` output.
 
 The CLI wraps the [`geolens`](https://pypi.org/project/geolens/) Python SDK package.
 

@@ -123,6 +123,12 @@
       "features_many": "{{count}} de entidades perdieron sus valores Z o M",
       "features_other": "{{count}} entidades perdieron sus valores Z o M"
     },
+    "sourcePartsSkipped": {
+      "title": "Se omitieron partes del archivo",
+      "emptyLayers": "Capas sin entidades: {{names}}",
+      "ignoredFiles": "Archivos KML que no se leyeron: {{names}}",
+      "attributesAtRisk": "El KMZ solo se puede leer como un conjunto, por lo que pueden faltar atributos de las marcas de posición en carpetas y marcas de posición del documento principal. Compare el conjunto de datos con el archivo. Si falta algo, descomprima el KMZ e importe cada archivo KML por separado."
+    },
     "archiveFailed": {
       "title": "Error al archivar el archivo original",
       "description": "El conjunto de datos se importó correctamente, pero la copia del archivo fuente original al almacenamiento duradero falló. El conjunto de datos sigue siendo consultable; vuelva a subirlo si necesita restaurar el archivo original."

@@ -199,6 +199,8 @@ ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
 SHARING_ONLY_METADATA_KEY = "sharing_only"
 # The retention rule this job's replacement paused: its ``column`` and ``days``.
 RETENTION_PAUSED_METADATA_KEY = "retention_paused"
+# What this job's import left out of its file without being asked to.
+SOURCE_PARTS_SKIPPED_METADATA_KEY = "source_parts_skipped"
 
 # The previous version a restore was admitted for; the worker refuses any other.
 EXPECTED_PREVIOUS_VERSION_KEY = "expected_previous_version"
@@ -298,6 +300,7 @@ PUBLIC_METADATA_KEYS = frozenset(
         "collision_warning",
         "archive_failed",
         RETENTION_PAUSED_METADATA_KEY,
+        SOURCE_PARTS_SKIPPED_METADATA_KEY,
         ARCHIVE_REVIEW_METADATA_KEY,
         ARCHIVE_RELEASED_METADATA_KEY,
     }

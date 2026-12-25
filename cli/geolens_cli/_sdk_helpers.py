@@ -502,6 +502,47 @@ def may_have_started_work(status_code: int | None) -> bool:
     return status_code is None or 200 <= status_code < 300 or is_server_error_status(status_code)
 
 
+def network_error_text(exc: BaseException) -> str:
+    """What to print for a transport failure, naming the proxy it was sent to.
+
+    The exception's own message can hold a proxy password or a signed link, so
+    only its type and the proxy's host and port are used.
+    """
+    import httpx  # lazy, as in call_sdk
+
+    text = f"Network error: {type(exc).__name__}"
+    if isinstance(exc, (httpx.ConnectError, httpx.ProxyError)):
+        proxy = _proxy_address(exc)
+        if proxy:
+            text += (
+                f". Could not connect through the proxy {proxy}. "
+                "Check HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY"
+            )
+    return text
+
+
+def _proxy_address(exc: Any) -> str | None:
+    """``host:port`` of the proxy a failed request was sent to, or None."""
+    from urllib.parse import urlsplit
+    from urllib.request import getproxies, proxy_bypass
+
+    try:
+        url = exc.request.url
+        proxies = getproxies()
+        proxy = proxies.get(url.scheme) or proxies.get("all")
+        if not proxy or proxy_bypass(url.host):
+            return None
+        parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+        host, port = parts.hostname, parts.port
+    except (RuntimeError, ValueError):
+        return None
+    # An unescaped "/", "?" or "#" in a password ends the host early.
+    if not host or "@" in parts.path + parts.query + parts.fragment:
+        return None
+    host = f"[{host}]" if ":" in host else host
+    return f"{host}:{port}" if port else host
+
+
 def call_sdk(
     fn: Callable[..., Any],
     *,
@@ -564,7 +605,7 @@ def call_sdk(
         # or a signed link, so only the exception type is reported.
         if raise_unreadable and isinstance(exc, httpx.DecodingError):
             raise UnreadableReply from None
-        _report_error(f"Network error: {type(exc).__name__}")
+        _report_error(network_error_text(exc))
         raise typer.Exit(EXIT_NETWORK)
     except Exception as exc:  # broad: a reply can fail to parse in any way; the rest re-raise
         unreadable = _unreadable_reply(exc)

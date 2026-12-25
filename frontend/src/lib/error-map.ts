@@ -237,6 +237,7 @@ const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   pointcloud_reupload_unsupported: 'errors.reuploadPointCloudUnsupported',
   presigned_size_mismatch: 'errors.uploadPresignedSizeMismatch',
   preview_failed: 'errors.uploadPreviewFailed',
+  qgis_project_table: 'errors.jobFailureQgisProjectTable',
   raster_preview_failed: 'errors.uploadRasterPreviewFailed',
   raster_too_large: 'errors.uploadRasterTooLarge',
   registered_table_reupload_unsupported: 'errors.reuploadRegisteredTableUnsupported',
@@ -247,6 +248,7 @@ const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   sqlite_too_many_schema_objects: 'errors.uploadSqliteTooManySchemaObjects',
   sqlite_virtual_table: 'errors.uploadSqliteVirtualTable',
   standalone_vrt_not_supported: 'errors.uploadStandaloneVrtNotSupported',
+  text_not_utf8: 'errors.jobFailureTextNotUtf8',
   tileset_bounding_volume: 'errors.uploadTilesetBoundingVolume',
   tileset_content_uri: 'errors.uploadTilesetContentUri',
   tileset_entry_characters: 'errors.uploadTilesetEntryCharacters',
@@ -796,6 +798,12 @@ export function classifyApiError(detail: unknown, status = 0): ApiErrorDescripto
       return {
         key: 'errors.unknownLayers',
         values: { layers: value.unknown_layers.map(String).join(', ') },
+      };
+    }
+    if (value.code === 'layer_required' && Array.isArray(value.available_layers)) {
+      return {
+        key: 'errors.layerRequired',
+        values: { layers: value.available_layers.map(String).join(', ') },
       };
     }
 

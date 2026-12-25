@@ -481,7 +481,6 @@ COMPOSE_SPECIFIC_DEFAULTS: dict[str, str] = {
     "POSTGRES_DB": "always taken from .env, which the db service also reads",
     "UPLOAD_STAGING_DIR": "pinned to the shared upload_staging mount target",
     "PUBLIC_APP_URL": "the bundled frontend's localhost:8080 entry point",
-    "PUBLIC_API_URL": "the bundled frontend's localhost:8080/api proxy",
     "api:UVICORN_WORKERS": "prod runs 2 workers; dev keeps 1 for --reload",
     "migrate:GEOLENS_RUNTIME_DB_ROLE": "migrate runs as the privileged identity",
     "migrate:GEOLENS_MIGRATION_DB_ROLE": "derived from the runtime role setting",

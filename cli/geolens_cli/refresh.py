@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
@@ -13,6 +14,7 @@ from uuid import UUID
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from ._sdk_helpers import (
     EXIT_AUTH,
@@ -60,6 +62,8 @@ class RefreshPollResult:
     error_message: str | None = None
     verification: dict[str, Any] | None = None
     run_id: str | None = None
+    # The dataset a finished job made or changed.
+    dataset_id: str | None = None
     exit_code: int | None = None
     stopped_because: str | None = None
     error_printed: bool = False
@@ -427,7 +431,10 @@ def wait_for_refresh(
                 return _unreadable_poll(exc)
             status = str(getattr(job, "status", "unknown"))
             if status == "complete":
-                return RefreshPollResult(status=status)
+                dataset_id = _value(getattr(job, "dataset_id", None))
+                return RefreshPollResult(
+                    status=status, dataset_id=str(dataset_id) if dataset_id else None
+                )
             if status in {"failed", "cancelled"}:
                 error = getattr(job, "error_message", None)
                 return RefreshPollResult(
@@ -730,6 +737,55 @@ def fetch_dataset_status(
     return unwrap(response, expected=DATASET_STATUS_OK)
 
 
+def fetch_job_status(
+    client: Any,
+    job_id: UUID,
+    *,
+    instance: str,
+    credential_kind: str,
+    credential_provenance: str | None,
+) -> Any:
+    """Read one import job, refreshing an expired login once."""
+    from geolens.api.admin import get_job_status_jobs_job_id_get
+
+    response = call_sdk_with_reauth(
+        get_job_status_jobs_job_id_get.sync_detailed,
+        instance=instance,
+        credential_kind=credential_kind,
+        credential_provenance=credential_provenance,
+        job_id=job_id,
+        client=client,
+    )
+    return unwrap(response, expected=JOB_STATUS_OK)
+
+
+def job_status_payload(job: Any, *, web_origin: str) -> dict[str, Any]:
+    dataset_id = _value(getattr(job, "dataset_id", None))
+    error = _value(getattr(job, "error_message", None))
+    return {
+        "job_id": str(job.id),
+        "status": str(job.status),
+        "dataset_id": str(dataset_id) if dataset_id else None,
+        "dataset_url": f"{web_origin}/datasets/{dataset_id}" if dataset_id else None,
+        "error_message": describe_failure_reason(error) if error else None,
+    }
+
+
+def render_job_status(console: Any, payload: Mapping[str, Any]) -> None:
+    table = Table(title="Job status", show_header=False)
+    table.add_column("FIELD", style="bold")
+    table.add_column("VALUE", overflow="fold")
+    for label, key in (
+        ("Job", "job_id"),
+        ("Status", "status"),
+        ("Dataset", "dataset_url"),
+        ("Error", "error_message"),
+    ):
+        if payload.get(key):
+            table.add_row(label, Text(payload[key]))
+    console.print(table)
+
+
 def dataset_status_payload(dataset: Any) -> dict[str, Any]:
     """Select stable source-status fields from ``DatasetResponse``."""
     return {
@@ -749,6 +805,8 @@ def dataset_status_payload(dataset: Any) -> dict[str, Any]:
 def _value(value: Any) -> Any:
     from geolens.types import Unset
 
+    if isinstance(value, datetime):
+        return value.isoformat()
     return None if isinstance(value, Unset) else value
 
 

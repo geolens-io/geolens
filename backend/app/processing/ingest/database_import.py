@@ -13,6 +13,7 @@ import os
 
 import structlog
 
+from app.platform.column_names import LOADED_ROW_KEY
 from app.platform.database_sources import (
     DatabaseSourceError,
     DatabaseTableError,
@@ -128,7 +129,7 @@ async def copy_database_table(
             "-nln",
             f"{target_schema}.{target_table}",
             "-lco",
-            "FID=gid",
+            f"FID={LOADED_ROW_KEY}",
             # The same column typing and write path as a file import.
             "-lco",
             "PRECISION=NO",

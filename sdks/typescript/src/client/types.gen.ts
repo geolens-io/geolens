@@ -3521,7 +3521,7 @@ export type CommitRequest = {
     /**
      * Layer Name
      *
-     * Multi-layer source only: name of the specific layer to ingest.
+     * Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
      */
     layer_name?: string | null;
     /**
@@ -7682,6 +7682,32 @@ export type JobRetentionPaused = {
 };
 
 /**
+ * JobSourcePartsSkipped
+ *
+ * What an import left out of its file without being asked to.
+ */
+export type JobSourcePartsSkipped = {
+    /**
+     * Empty Layers
+     *
+     * Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.
+     */
+    empty_layers: Array<string>;
+    /**
+     * Ignored Files
+     *
+     * KML files in a KMZ that were not read. At most 20 names, then an ellipsis.
+     */
+    ignored_files: Array<string>;
+    /**
+     * Attributes At Risk
+     *
+     * True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.
+     */
+    attributes_at_risk: boolean;
+};
+
+/**
  * JobStatusBatchEntry
  */
 export type JobStatusBatchEntry = {
@@ -7733,6 +7759,10 @@ export type JobStatusBatchEntry = {
      * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
      */
     retention_paused?: JobRetentionPaused | null;
+    /**
+     * Set when the import left out parts of its file without being asked to. Null otherwise.
+     */
+    source_parts_skipped?: JobSourcePartsSkipped | null;
 };
 
 /**
@@ -7857,6 +7887,10 @@ export type JobStatusResponse = {
      * Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause.
      */
     retention_paused?: JobRetentionPaused | null;
+    /**
+     * Set when the import left out parts of its file without being asked to. Null otherwise.
+     */
+    source_parts_skipped?: JobSourcePartsSkipped | null;
 };
 
 /**
@@ -12933,6 +12967,8 @@ export type ReuploadCommitRequest = {
     token?: string | null;
     /**
      * Layer Name
+     *
+     * The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.
      */
     layer_name?: string | null;
     /**
@@ -13034,6 +13070,8 @@ export type ReuploadPreviewResponse = {
     }> | null;
     /**
      * Previous Source Layer
+     *
+     * The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.
      */
     previous_source_layer?: string | null;
     /**

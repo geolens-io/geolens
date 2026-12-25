@@ -624,6 +624,7 @@ from .infrastructure_response_oidc_providers import InfrastructureResponseOidcPr
 from .job_cancel_response import JobCancelResponse
 from .job_refresh_run_summary import JobRefreshRunSummary
 from .job_retention_paused import JobRetentionPaused
+from .job_source_parts_skipped import JobSourcePartsSkipped
 from .job_status_batch_entry import JobStatusBatchEntry
 from .job_status_batch_entry_current_step_type_0 import (
     JobStatusBatchEntryCurrentStepType0,
@@ -1696,6 +1697,7 @@ __all__ = (
     "JobCancelResponse",
     "JobRefreshRunSummary",
     "JobRetentionPaused",
+    "JobSourcePartsSkipped",
     "JobStatusBatchEntry",
     "JobStatusBatchEntryCurrentStepType0",
     "JobStatusBatchEntryStatusType0",
