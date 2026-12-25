@@ -863,33 +863,6 @@ restart and what to do when an upgrade fails partway.
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
-- The finish card for uploaded files shows each file's import warnings, as File
-  URL and Service URL already did, and marks that file **Warnings** instead of
-  **Ready**.
-- The import review lets you replace a detected CRS. When a vector file or
-  raster has no CRS, the review says so and asks for its EPSG code before the
-  import can start. When a file read as EPSG:4326 has coordinates outside
-  longitude and latitude, the review warns that the import would remove them.
-  **Ingest all layers** is off while a CRS is entered for one layer.
-- A ZIP that GeoLens can't read as one dataset is refused with the data formats
-  found in it and what to do. The codes are `archive_mixed_content`,
-  `archive_holds_rasters`, `archive_holds_tileset` and `archive_no_data`
-  instead of `preview_failed`. When only part of a ZIP is imported, the review
-  names the formats left out.
-- Settings typed in an import review are kept when you visit another tab or page
-  and come back. **Import All** keeps a CRS you entered, unless you entered it
-  for other coordinate columns, and skips files that still need one.
-- On the import page, a refused credential, an unknown host and an ArcGIS
-  ImageServer URL each get their own message, a detected coordinate column that
-  holds text can be selected, and **Load more** is gone once every STAC item is
-  listed.
-- Dropping the files of a shapefile or a `.gdb` folder on the import page gives
-  one message that says to zip them, instead of an error for each file. Other
-  refused files share one message per reason.
-- On a phone, the **Fetch**, **Probe** and **Connect** buttons of the import page
-  are no longer cut off.
-- `POST /api/ingest/preview/{job_id}` returns `crs_required`,
-  `coordinates_outside_lonlat` and `left_out_formats` for vector files.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens
