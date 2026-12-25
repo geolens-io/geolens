@@ -662,4 +662,66 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
       }
     }
   });
+
+  // =========================================================================
+  // Test 11: A folder's "Add layer" opens a dialog that stays open
+  // =========================================================================
+
+  test('11. add layer from a folder menu keeps the Add Dataset dialog open', async ({ page, request }) => {
+    const gate = attachConsoleGate(page);
+    const datasets = await request.get(`${BASE_URL}/api/datasets/?limit=20`, { headers: authHeaders() });
+    const { datasets: found = [] } = await datasets.json() as { datasets?: Array<{ id: string; record_type?: string }> };
+    const vector = found.find((ds) => ds.record_type === 'vector_dataset');
+    expect(vector, 'the stack has a vector dataset').toBeTruthy();
+    const folderMapId = await createMap(request, 'E2E Folder Add Layer');
+
+    try {
+      const layerRes = await request.post(`${BASE_URL}/api/maps/${folderMapId}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: vector!.id },
+      });
+      expect(layerRes.ok(), `Add layer: ${layerRes.status()}`).toBe(true);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/maps/${folderMapId}`);
+      await waitForBuilder(page);
+
+      const layerRow = page.locator('[id^="stack-row-"]:not(#stack-row-basemap-group):not([id^="stack-row-group-"])').first();
+      await layerRow.hover();
+      await layerRow.locator('[data-kebab-trigger]').click();
+      await page.getByTestId('kebab-add-to-group').click();
+      await page.getByRole('menuitem', { name: /New group/i }).click();
+
+      const folderMenu = page.locator('[id^="stack-row-group-"] [data-kebab-trigger]');
+      const dialog = page.getByRole('dialog', { name: /add dataset/i });
+      const openFromFolderMenu = async () => {
+        await folderMenu.focus();
+        await folderMenu.press('Enter');
+        await page.getByRole('menuitem', { name: 'Add layer' }).click();
+        await expect(page.getByRole('menu')).toHaveCount(0);
+        // Focus inside the dialog is the settled state: focus that lands
+        // outside a non-modal dialog closes it.
+        await expect(dialog.locator(':focus')).toHaveCount(1);
+        await expect(folderMenu).not.toBeFocused();
+      };
+
+      // Escape closes the dialog and hands focus back to the folder's menu.
+      await openFromFolderMenu();
+      await dialog.getByRole('textbox').first().fill('a');
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(folderMenu).toBeFocused();
+
+      // A click outside closes the dialog and still reaches its target.
+      await openFromFolderMenu();
+      await layerRow.click({ position: { x: 90, y: 10 } });
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId('builder-layer-editor')).toBeVisible();
+
+      assertConsoleClean(gate);
+    } finally {
+      await deleteMap(request, folderMapId);
+    }
+  });
 });

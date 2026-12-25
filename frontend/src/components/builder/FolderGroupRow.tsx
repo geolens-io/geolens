@@ -1,5 +1,5 @@
 /* eslint-disable jsx-a11y/no-static-element-interactions, jsx-a11y/no-noninteractive-tabindex -- stack rows are composite focus targets with nested controls, so role="button"/listbox roles are intentionally avoided. */
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Eye, EyeOff, FolderMinus, MoreVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -69,6 +69,8 @@ export const FolderGroupRow = memo(function FolderGroupRow({
   const { t } = useTranslation('builder');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const kebabMenu = useKebabContextMenu();
+  const kebabRef = useRef<HTMLButtonElement>(null);
+  const addLayerOnMenuCloseRef = useRef(false);
 
   // Shared inline-rename state machine, also used by StackRow (including the
   // focus-race gating). Empty input is a silent revert: onCommit ignores a null
@@ -271,6 +273,7 @@ export const FolderGroupRow = memo(function FolderGroupRow({
           <DropdownMenu open={kebabMenu.open} onOpenChange={kebabMenu.onOpenChange}>
             <DropdownMenuTrigger asChild>
               <button
+                ref={kebabRef}
                 type="button"
                 data-kebab-trigger=""
                 // Reveal the kebab on coarse-pointer/touch.
@@ -294,7 +297,14 @@ export const FolderGroupRow = memo(function FolderGroupRow({
             <DropdownMenuContent
               align="end"
               className="w-44"
-              onCloseAutoFocus={handleMenuCloseAutoFocus}
+              onCloseAutoFocus={(e) => {
+                handleMenuCloseAutoFocus(e);
+                if (!addLayerOnMenuCloseRef.current) return;
+                addLayerOnMenuCloseRef.current = false;
+                e.preventDefault();
+                kebabRef.current?.focus();
+                onAddLayer(groupId);
+              }}
             >
               <DropdownMenuItem
                 onSelect={() => {
@@ -309,7 +319,13 @@ export const FolderGroupRow = memo(function FolderGroupRow({
                 <Pencil className="h-3.5 w-3.5 me-2" aria-hidden="true" />
                 {t('stackRow.kebabRenameGroup', { defaultValue: 'Rename group' })}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onAddLayer(groupId)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  // The Add data dialog is non-modal, so it closes when focus lands
+                  // outside it. Open it after the closing menu has returned focus.
+                  addLayerOnMenuCloseRef.current = true;
+                }}
+              >
                 <Plus className="h-3.5 w-3.5 me-2" aria-hidden="true" />
                 {t('stackRow.kebabAddLayer', { defaultValue: 'Add layer' })}
               </DropdownMenuItem>

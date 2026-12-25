@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@/test/test-utils';
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { FolderGroupRow } from '../FolderGroupRow';
 import { useInlineRename } from '../useInlineRename';
@@ -388,8 +388,9 @@ describe('FolderGroupRow', () => {
     expect(onRenameGroup).not.toHaveBeenCalled();
   });
 
-  it('Test 12: Kebab "Add layer" click calls onAddLayer(groupId)', () => {
-    const onAddLayer = vi.fn();
+  it('Test 12: Kebab "Add layer" calls onAddLayer(groupId) once the menu has returned focus', async () => {
+    let focused: Element | null = null;
+    const onAddLayer = vi.fn(() => { focused = document.activeElement; });
     render(<FolderGroupRow {...defaultProps({ onAddLayer })} />);
 
     const kebabTrigger = screen.getByRole('button', { name: /Group options/i });
@@ -398,8 +399,10 @@ describe('FolderGroupRow', () => {
     const addItem = screen.getByRole('menuitem', { name: /Add layer/i });
     fireEvent.click(addItem);
 
-    expect(onAddLayer).toHaveBeenCalledOnce();
+    await waitFor(() => expect(onAddLayer).toHaveBeenCalledOnce());
     expect(onAddLayer).toHaveBeenCalledWith('group-1');
+    expect(focused).toBe(kebabTrigger);
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('Test 13: Kebab "Ungroup" click calls onUngroup(groupId) immediately (no confirmation)', () => {
