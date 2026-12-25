@@ -333,7 +333,7 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
                 />
                 <p className="text-xs text-muted-foreground">{t('settings.basemaps.apiKeyHelp', 'Use {api_key} in the tile URL as a placeholder. The key is interpolated server-side.')}</p>
               </div>
-              <Button variant="outline" size="sm" onClick={handleAdd} disabled={checkingPmtilesUrl}>
+              <Button variant="outline" size="sm" onClick={handleAdd} disabled={checkingPmtilesUrl || !newName.trim() || !newUrl.trim()}>
                 {checkingPmtilesUrl ? t('settings.basemaps.checkingUrl', 'Checking…') : t('settings.basemaps.add')}
               </Button>
             </div>
@@ -390,6 +390,7 @@ export function SettingsMapTab({ settings, envOnly, onSave, onReset: submitReset
             />
           </div>
         </div>
+        <p className="text-xs text-muted-foreground">{t('settings.mapDefaults.rangeNote')}</p>
       </div>
 
       <PluginToggles

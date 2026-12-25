@@ -274,7 +274,8 @@
       },
       "retryTimedOut": "GeoLens no respondió a tiempo. Puede que la copia al archivo siga en curso; vuelve a revisar este trabajo en unos minutos.",
       "badge": "Completado, archivado en espera"
-    }
+    },
+    "noMatches": "Ningún trabajo coincide con estos filtros"
   },
   "audit": {
     "title": "Registro de auditoría",
@@ -669,7 +670,8 @@
       "longitude": "Longitud",
       "zoomLevel": "Nivel de zoom",
       "preview": "Vista previa",
-      "saved": "Valores predeterminados del mapa guardados"
+      "saved": "Valores predeterminados del mapa guardados",
+      "rangeNote": "Un valor fuera del intervalo se guarda como el límite más cercano: latitud de -90 a 90, longitud de -180 a 180, zoom de 0 a 22."
     },
     "plugins": {
       "title": "Plugins de mapa",

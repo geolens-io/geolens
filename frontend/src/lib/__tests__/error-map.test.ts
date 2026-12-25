@@ -1084,6 +1084,8 @@ describe('describeUploadRefusal', () => {
       422,
       'A VRT dataset would reach people',
     ],
+    ['Username already taken', 409, 'That username is already in use'],
+    ['Email already registered', 409, 'That email address is already in use'],
     ["A group named 'Planning' already exists", 409, 'A group named "Planning" already exists'],
     ['Group not found', 404, 'Group not found'],
   ])('gives the group refusal %j a readable message', (detail, status, text) => {

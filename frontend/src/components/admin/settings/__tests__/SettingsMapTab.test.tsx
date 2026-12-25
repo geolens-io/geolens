@@ -248,3 +248,23 @@ describe('SettingsMapTab accessible names (#1778)', () => {
     }
   });
 });
+
+describe('SettingsMapTab hints', () => {
+  it('enables Add only once the basemap has a name and a URL', async () => {
+    const user = userEvent.setup();
+    renderMapTab();
+    const add = screen.getByRole('button', { name: /add/i });
+    expect(add).toBeDisabled();
+
+    await user.type(screen.getByLabelText(/name/i), 'Aerial');
+    expect(add).toBeDisabled();
+    await user.type(screen.getByLabelText(/tile url/i), 'https://example.com/world.pmtiles');
+    expect(add).toBeEnabled();
+  });
+
+  it('says what happens to a default view outside the range', () => {
+    renderMapTab();
+
+    expect(screen.getByText(/latitude -90 to 90, longitude -180 to 180, zoom 0 to 22/)).toBeInTheDocument();
+  });
+});

@@ -635,7 +635,9 @@
     "uploadForbidden": "Your role doesn't include uploading datasets. An administrator can change that.",
     "permissionsLoadFailed": "GeoLens couldn't check your permissions.",
     "passwordTooFewClasses": "{{field}} must include at least {{limit}} of these: lowercase letters, uppercase letters, digits, symbols.",
-    "passwordTooManyBytes": "{{field}} must be at most {{limit}} bytes. Accented letters, other scripts and emoji take more than one byte each."
+    "passwordTooManyBytes": "{{field}} must be at most {{limit}} bytes. Accented letters, other scripts and emoji take more than one byte each.",
+    "usernameTaken": "That username is already in use",
+    "emailTaken": "That email address is already in use"
   },
   "settings": {
     "apiKeys": {
@@ -663,7 +665,7 @@
       "datasetsUsed": "Datasets",
       "unlimited": "Unlimited",
       "overLimit": "Over limit",
-      "fileStorageNote": "Counts uploaded file size only",
+      "fileStorageNote": "Counts stored files such as rasters. Imported vector data and tables are not counted.",
       "usageUnavailable": "Unavailable"
     }
   },

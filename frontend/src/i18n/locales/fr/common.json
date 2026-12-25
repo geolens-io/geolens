@@ -471,7 +471,9 @@
     "uploadForbidden": "Votre rôle ne permet pas de téléverser des jeux de données. Un administrateur peut changer cela.",
     "permissionsLoadFailed": "GeoLens n'a pas pu vérifier vos permissions.",
     "passwordTooFewClasses": "{{field}} doit contenir au moins {{limit}} de ces types : minuscules, majuscules, chiffres, symboles.",
-    "passwordTooManyBytes": "{{field}} doit faire au plus {{limit}} octets. Les lettres accentuées, les autres écritures et les émojis prennent chacun plus d'un octet."
+    "passwordTooManyBytes": "{{field}} doit faire au plus {{limit}} octets. Les lettres accentuées, les autres écritures et les émojis prennent chacun plus d'un octet.",
+    "usernameTaken": "Ce nom d'utilisateur est déjà utilisé",
+    "emailTaken": "Cette adresse e-mail est déjà utilisée"
   },
   "settings": {
     "apiKeys": {
@@ -499,7 +501,7 @@
       "datasetsUsed": "Jeux de données",
       "unlimited": "Illimité",
       "overLimit": "Au-dessus de la limite",
-      "fileStorageNote": "Compte uniquement la taille des fichiers téléversés",
+      "fileStorageNote": "Compte les fichiers stockés, comme les rasters. Les données vectorielles et les tables importées ne sont pas comptées.",
       "usageUnavailable": "Indisponible"
     }
   },

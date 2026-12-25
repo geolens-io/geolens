@@ -696,6 +696,10 @@ restart and what to do when an upgrade fails partway.
   custom basemaps.
 - The admin overview reports whether a background worker runs, and no longer
   says "All Systems Operational" while imports wait for one.
+- Small repairs on the admin pages: creating a user says whether the username or
+  the email is in use, approving a sign-up preselects the role set for new
+  sign-ups, an empty job list says whether filters caused it, and Settings > Map
+  states the limits of the default view.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Most French and Spanish counts of features and rows use their wording for a

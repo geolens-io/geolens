@@ -274,7 +274,8 @@
       },
       "retryTimedOut": "GeoLens hat nicht rechtzeitig geantwortet. Die Kopie ins Archiv läuft möglicherweise noch; prüfen Sie diesen Auftrag in einigen Minuten erneut.",
       "badge": "Abgeschlossen, Archivierung angehalten"
-    }
+    },
+    "noMatches": "Keine Aufträge entsprechen diesen Filtern"
   },
   "audit": {
     "title": "Audit-Protokoll",
@@ -669,7 +670,8 @@
       "longitude": "Längengrad",
       "zoomLevel": "Zoomstufe",
       "preview": "Vorschau",
-      "saved": "Kartenvorgaben gespeichert"
+      "saved": "Kartenvorgaben gespeichert",
+      "rangeNote": "Ein Wert außerhalb des Bereichs wird als nächstliegende Grenze gespeichert: Breite -90 bis 90, Länge -180 bis 180, Zoom 0 bis 22."
     },
     "plugins": {
       "title": "Karten-Plugins",

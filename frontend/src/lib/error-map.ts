@@ -25,6 +25,8 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.storyNewerVersion',
   'Incorrect username or password': 'errors.incorrectCredentials',
   'Current password is incorrect': 'errors.currentPasswordIncorrect',
+  'Username already taken': 'errors.usernameTaken',
+  'Email already registered': 'errors.emailTaken',
   'Choose a new password that differs from the current one': 'errors.passwordUnchanged',
   'Your account is awaiting approval': 'errors.awaitingApproval',
   'Account not active': 'errors.accountNotActive',

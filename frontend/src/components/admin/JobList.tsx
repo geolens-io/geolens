@@ -4,7 +4,7 @@ import { getIngestSourceLabel } from '@/i18n/labels';
 import type { TFunction } from 'i18next';
 import { describeFailureReason } from '@/lib/failure-reason';
 import { Link, useLocation, useSearchParams } from 'react-router';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ListChecks } from 'lucide-react';
 import { useAdminJobs, useCancelAdminJob, useRetryAdminJob, useUserNames } from '@/hooks/use-admin';
 import { formatDateTimeSmart } from '@/lib/format';
 import { paginationRange } from '@/lib/pagination';
@@ -22,6 +22,7 @@ import { SortableColumnHeader, type SortDirection } from './SortableColumnHeader
 import { DataTableSearch } from './DataTableSearch';
 import { DataTableSkeleton } from './DataTableSkeleton';
 import { FilterSelect } from './FilterSelect';
+import { EmptyState } from '@/components/layout/EmptyState';
 import { ErrorState } from '@/components/layout/ErrorState';
 
 const PAGE_SIZE = 25;
@@ -230,6 +231,8 @@ export function JobList() {
     });
   }, [data?.jobs]);
 
+  const hasFilters = Boolean(status || userId || searchQuery);
+
   function clearFilters() {
     setStatus('');
     setUserId('');
@@ -306,7 +309,7 @@ export function JobList() {
               ...(userNames?.map((u) => ({ value: u.id, label: u.username })) ?? []),
             ]}
           />
-          <Button variant="ghost" size="sm" onClick={clearFilters}>
+          <Button variant="ghost" size="sm" onClick={clearFilters} disabled={!hasFilters}>
             {t('jobs.filters.clear')}
           </Button>
         </div>
@@ -345,9 +348,11 @@ export function JobList() {
         ) : data ? (
           <>
             {data.jobs.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {t('jobs.noJobs')}
-              </p>
+              <EmptyState
+                icon={ListChecks}
+                title={hasFilters ? t('jobs.noMatches') : t('jobs.noJobs')}
+                className="border-0 py-12"
+              />
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">

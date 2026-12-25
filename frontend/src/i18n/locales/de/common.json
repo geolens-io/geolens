@@ -471,7 +471,9 @@
     "uploadForbidden": "Ihre Rolle erlaubt das Hochladen von Datensätzen nicht. Ein Administrator kann das ändern.",
     "permissionsLoadFailed": "GeoLens konnte Ihre Berechtigungen nicht prüfen.",
     "passwordTooFewClasses": "{{field}} muss mindestens {{limit}} dieser Arten enthalten: Kleinbuchstaben, Großbuchstaben, Ziffern, Sonderzeichen.",
-    "passwordTooManyBytes": "{{field}} darf höchstens {{limit}} Byte lang sein. Buchstaben mit Akzent, andere Schriften und Emojis belegen jeweils mehr als ein Byte."
+    "passwordTooManyBytes": "{{field}} darf höchstens {{limit}} Byte lang sein. Buchstaben mit Akzent, andere Schriften und Emojis belegen jeweils mehr als ein Byte.",
+    "usernameTaken": "Dieser Benutzername wird bereits verwendet",
+    "emailTaken": "Diese E-Mail-Adresse wird bereits verwendet"
   },
   "settings": {
     "apiKeys": {
@@ -499,7 +501,7 @@
       "datasetsUsed": "Datensätze",
       "unlimited": "Unbegrenzt",
       "overLimit": "Über dem Limit",
-      "fileStorageNote": "Zählt nur die Größe hochgeladener Dateien",
+      "fileStorageNote": "Zählt gespeicherte Dateien wie Raster. Importierte Vektordaten und Tabellen zählen nicht.",
       "usageUnavailable": "Nicht verfügbar"
     }
   },

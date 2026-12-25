@@ -471,7 +471,9 @@
     "uploadForbidden": "Su rol no permite subir conjuntos de datos. Un administrador puede cambiarlo.",
     "permissionsLoadFailed": "GeoLens no pudo comprobar sus permisos.",
     "passwordTooFewClasses": "{{field}} debe incluir al menos {{limit}} de estos tipos: minúsculas, mayúsculas, dígitos y símbolos.",
-    "passwordTooManyBytes": "{{field}} puede tener como máximo {{limit}} bytes. Las letras con acento, otros alfabetos y los emojis ocupan más de un byte cada uno."
+    "passwordTooManyBytes": "{{field}} puede tener como máximo {{limit}} bytes. Las letras con acento, otros alfabetos y los emojis ocupan más de un byte cada uno.",
+    "usernameTaken": "Ese nombre de usuario ya está en uso",
+    "emailTaken": "Esa dirección de correo ya está en uso"
   },
   "settings": {
     "apiKeys": {
@@ -499,7 +501,7 @@
       "datasetsUsed": "Conjuntos de datos",
       "unlimited": "Ilimitado",
       "overLimit": "Por encima del límite",
-      "fileStorageNote": "Solo cuenta el tamaño de los archivos subidos",
+      "fileStorageNote": "Cuenta los archivos almacenados, como los ráster. Los datos vectoriales y las tablas importados no se cuentan.",
       "usageUnavailable": "No disponible"
     }
   },

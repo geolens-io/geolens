@@ -152,7 +152,7 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
           </p>
           {isSafeHttpUrl(privacyUrl) && (
             <p className="text-center text-xs text-muted-foreground">
-              {t('consentNote')}{' '}
+              {t('registerConsentNote')}{' '}
               <a
                 href={privacyUrl}
                 target="_blank"

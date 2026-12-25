@@ -186,7 +186,8 @@
     "sizeLimitDynamic": "Max {{size}} MB per file",
     "batchLimit": "Up to {{max}} files per batch",
     "fileRejected": "{{filename}}: {{reason}}",
-    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored."
+    "tilesetSubtext": "GeoLens checks each archive and reads its tileset.json before anything is stored.",
+    "batchLimitOne": "One file at a time"
   },
   "stac": {
     "label": "STAC API URL · paste the catalog root endpoint",

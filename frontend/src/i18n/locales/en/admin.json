@@ -274,7 +274,8 @@
       },
       "retryTimedOut": "GeoLens didn't answer in time. The archive copy may still be running, so check this job again in a few minutes.",
       "badge": "Complete, archive on hold"
-    }
+    },
+    "noMatches": "No jobs match these filters"
   },
   "audit": {
     "title": "Audit Log",
@@ -714,7 +715,8 @@
       "longitude": "Longitude",
       "zoomLevel": "Zoom Level",
       "preview": "Preview",
-      "saved": "Map defaults saved"
+      "saved": "Map defaults saved",
+      "rangeNote": "A value outside the range is saved as the nearest limit: latitude -90 to 90, longitude -180 to 180, zoom 0 to 22."
     },
     "plugins": {
       "title": "Map Plugins",

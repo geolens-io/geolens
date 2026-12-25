@@ -17,6 +17,13 @@ vi.mock('@/hooks/use-admin', () => ({
   useDeactivateUser: () => ({ mutateAsync: vi.fn(), error: null, isPending: false }),
 }));
 
+const settings = vi.hoisted(() => ({ tabs: {} as Record<string, { key: string; value: unknown }[]> }));
+vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ can: () => true }) }));
+vi.mock('@/hooks/use-settings', async (original) => ({
+  ...(await original<typeof import('@/hooks/use-settings')>()),
+  useAllSettings: () => ({ data: settings }),
+}));
+
 vi.mock('../UserCreateDialog', () => ({ UserCreateDialog: () => null }));
 vi.mock('../UserEditDialog', () => ({ UserEditDialog: () => null }));
 vi.mock('../UserDeleteDialog', () => ({ UserDeleteDialog: () => null }));
@@ -53,5 +60,19 @@ describe('UserList approve dialog', () => {
     await user.click(await screen.findByRole('menuitem', { name: /approve/i }));
 
     expect(screen.getByRole('combobox', { name: /role/i })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['the role set for new sign-ups', { auth: [{ key: 'registration_default_role', value: 'editor' }] }, /editor/i],
+    ['Viewer when the settings are not readable', {}, /viewer/i],
+  ])('preselects %s', async (_name, tabs, role) => {
+    settings.tabs = tabs as typeof settings.tabs;
+    const user = userEvent.setup();
+    render(<UserList />);
+
+    await user.click(screen.getByRole('button', { name: /pending-alice/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /approve/i }));
+
+    expect(screen.getByRole('combobox', { name: /role/i })).toHaveTextContent(role);
   });
 });
