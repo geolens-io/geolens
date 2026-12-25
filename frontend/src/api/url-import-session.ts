@@ -1,6 +1,6 @@
 import { uploadFromUrl } from './ingest';
 import { useAuthStore } from '@/stores/auth-store';
-import type { CommitImportResponse, UrlUploadKind, UploadResponse } from '@/types/api';
+import type { CommitImportRequest, CommitImportResponse, UrlUploadKind, UploadResponse } from '@/types/api';
 
 /**
  * The in-flight URL import, owned OUTSIDE React.
@@ -56,6 +56,8 @@ export interface UrlImportSession {
    * Null for an anonymous session, which matches no signed-in identity.
    */
   ownerId: string | null;
+  /** What the review form holds, and which layer of a multi-layer file it is for. */
+  draft: { layer: string | null; request: CommitImportRequest } | null;
 }
 
 let current: UrlImportSession | null = null;
@@ -94,6 +96,7 @@ export function startUrlImport(
     commit: null,
     isRaster: false,
     ownerId: useAuthStore.getState().user?.id ?? null,
+    draft: null,
   };
   current = session;
   promise.then(
@@ -126,6 +129,17 @@ export function attachUrlImportCommit(
   // cannot surface as an unhandled rejection. Subscribers still see it:
   // this attaches a second handler, it does not consume the outcome.
   promise.catch(() => {});
+}
+
+/** Keep what the review form holds, so a later mount starts from it. */
+export function setUrlImportDraft(layer: string | null, request: CommitImportRequest): void {
+  if (current) current.draft = { layer, request };
+}
+
+/** The kept form values, unless they were filled in for another layer. */
+export function urlImportDraft(layer: string | null): CommitImportRequest | null {
+  const draft = peekUrlImport()?.draft;
+  return draft && draft.layer === layer ? draft.request : null;
 }
 
 /**

@@ -865,6 +865,9 @@ restart and what to do when an upgrade fails partway.
   `archive_holds_rasters`, `archive_holds_tileset` and `archive_no_data`
   instead of `preview_failed`. When only part of a ZIP is imported, the review
   names the formats left out.
+- Settings typed in an import review are kept when you visit another tab or page
+  and come back. **Import All** keeps a CRS you entered and skips files that
+  still need one.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

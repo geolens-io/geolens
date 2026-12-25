@@ -802,6 +802,8 @@ export interface FileEntry {
   rejectedLayerCount?: number;
   /** The latest commit's request, so a refused commit's review keeps the user's edits. */
   commitRequest?: CommitImportRequest | null;
+  /** What the review form holds, committed or not, so a remount starts from it. */
+  draftRequest?: CommitImportRequest | null;
 }
 
 /** Canonical data-kind union used by TypeTag, StatusPill, and import utilities */

@@ -3,7 +3,7 @@ import { commitFanOut } from './datasets';
 import { ApiError } from './client';
 import { useAuthStore } from '@/stores/auth-store';
 import { randomId } from '@/lib/random-id';
-import { detectedGeometryRequest, inferImportedKind, isFilePreview, stripExtension } from '@/lib/import-preview';
+import { detectedGeometryRequest, inferImportedKind, isFilePreview, needsCrs, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
   DataKind,
@@ -71,6 +71,8 @@ export interface UploadSessionEntry {
   commitVia: 'single' | 'all' | 'fan-out' | null;
   /** The latest commit's request, so a retry starts from what the user entered. */
   request: CommitImportRequest | null;
+  /** What the review form holds, so a remount or a bulk commit can read it. */
+  draft: CommitImportRequest | null;
   /** Set once `committed`. */
   submitted: UploadSubmission | null;
   /** Per-layer outcome of this entry's failed fan-out commit. */
@@ -143,6 +145,7 @@ export function startUploadEntry(
     progress: 0,
     commitVia: null,
     request: null,
+    draft: null,
     submitted: null,
     fanOut: null,
   };
@@ -205,6 +208,8 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
       entry.previewData = preview;
       entry.status = 'preview';
       entry.error = null;
+      // The draft's CRS and geometry columns belong to the previous layer.
+      entry.draft = null;
       notify();
     } catch (err) {
       // Stays reviewable under the PREVIOUS layer's preview data (untouched above).
@@ -213,6 +218,12 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
       notify();
     }
   })();
+}
+
+/** Keep what the entry's review form holds. Silent, since the form already shows it. */
+export function setUploadEntryDraft(id: string, draft: CommitImportRequest): void {
+  const entry = current?.entries.get(id);
+  if (entry) entry.draft = draft;
 }
 
 interface CommitClaim {
@@ -295,12 +306,16 @@ export function commitUploadEntry(
   return commitEntry(id, request, 'single');
 }
 
-/** Commit preview-ready entries with defaults, ignoring unsent metadata drafts; never rejects. */
+/**
+ * Commit preview-ready entries with defaults; never rejects. Of an unsent
+ * draft only the CRS is kept, and an entry that still needs one is left out.
+ */
 export async function commitUploadEntries(
   { autoOpenVrt = false }: { autoOpenVrt?: boolean } = {},
 ): Promise<void> {
   const entries = Array.from(current?.entries.values() ?? []).filter(
-    (entry) => entry.status === 'preview' && entry.jobId,
+    (entry) => entry.status === 'preview' && entry.jobId
+      && (!needsCrs(entry.previewData) || entry.draft?.srid_override),
   );
   if (entries.length === 0) return;
   if (autoOpenVrt && current) current.autoOpenVrt = true;
@@ -309,6 +324,7 @@ export async function commitUploadEntries(
     ...(entry.previewData && isFilePreview(entry.previewData)
       ? detectedGeometryRequest(entry.previewData)
       : {}),
+    ...(entry.draft?.srid_override ? { srid_override: entry.draft.srid_override } : {}),
   }, 'all')));
 }
 
@@ -365,6 +381,7 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
             progress: null,
             commitVia: 'fan-out',
             request: null,
+            draft: null,
             submitted: {
               title, visibility: 'private', kind,
               dispatchUnconfirmed: results[index].status === 'unconfirmed',

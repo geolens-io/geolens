@@ -44,6 +44,8 @@ interface ImportMetadataFormProps {
   } | null;
   /** Reports the geometry and CRS the form would commit, whenever either changes. */
   onGeometryDraftChange?: (draft: GeometryDraft) => void;
+  /** Reports the request the form would commit, on mount and whenever it changes. */
+  onDraftChange?: (request: CommitImportRequest) => void;
 }
 
 export interface GeometryDraft {
@@ -95,6 +97,7 @@ export function ImportMetadataForm({
   detectedGeometryType,
   detectedGeometryColumns,
   onGeometryDraftChange,
+  onDraftChange,
 }: ImportMetadataFormProps) {
   const { t } = useTranslation('import');
   const formId = useId();
@@ -195,13 +198,7 @@ export function ImportMetadataForm({
     draftCallbackRef.current?.({ geometry: draftGeometry, srid: draftSrid });
   }, [draftGeometry, draftSrid]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submittingRef.current) return;
-    submittingRef.current = true;
-    // Reset after the commit callback completes (or fails)
-    queueMicrotask(() => { submittingRef.current = false; });
-
+  const buildRequest = () => {
     const request: CommitImportRequest = {
       title: name.trim(),
       summary: description.trim() || null,
@@ -230,7 +227,26 @@ export function ImportMetadataForm({
         : null;
     }
 
-    onCommit(request);
+    return request;
+  };
+
+  const requestCallbackRef = useRef(onDraftChange);
+  const draftRequest = buildRequest();
+  const draftKey = JSON.stringify(draftRequest);
+  useEffect(() => {
+    requestCallbackRef.current = onDraftChange;
+  });
+  useEffect(() => {
+    requestCallbackRef.current?.(JSON.parse(draftKey) as CommitImportRequest);
+  }, [draftKey]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current || missingCrs) return;
+    submittingRef.current = true;
+    // Reset after the commit callback completes (or fails)
+    queueMicrotask(() => { submittingRef.current = false; });
+    onCommit(draftRequest);
   };
 
   return (

@@ -6,7 +6,7 @@
 import { render, screen, act } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { UploadForm } from '../UploadForm';
-import { clearUploadBatch } from '@/api/upload-session';
+import { clearUploadBatch, peekUploadBatch, startLayerPreview } from '@/api/upload-session';
 import { ApiError } from '@/api/client';
 
 const mockUploadFile = vi.fn();
@@ -142,4 +142,58 @@ test('a commit refused while unmounted comes back with the edits the user made',
   await user.click(screen.getByRole('button', { name: 'metadata.importDataset' }));
   expect(mockCommitImport).toHaveBeenCalledTimes(2);
   expect(mockCommitImport).toHaveBeenLastCalledWith('job-1', attempted);
+});
+
+describe('review drafts', () => {
+  test('unsent edits come back after the form was left and reopened', async () => {
+    const user = userEvent.setup();
+    mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockResolvedValue(PREVIEW);
+    const view = render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    const name = await screen.findByLabelText('metadata.nameLabel');
+    await user.clear(name);
+    await user.type(name, 'Edited roads');
+    await user.type(screen.getByLabelText('metadata.crsLabel'), '2056');
+    view.unmount();
+
+    render(<UploadForm />);
+    expect(await screen.findByLabelText('metadata.nameLabel')).toHaveValue('Edited roads');
+    expect(screen.getByLabelText('metadata.crsLabel')).toHaveValue(2056);
+    expect(mockCommitImport).not.toHaveBeenCalled();
+  });
+
+  test('another layer starts from its own defaults', async () => {
+    const user = userEvent.setup();
+    mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockImplementation(async (_job: string, layer?: string) => ({
+      ...PREVIEW, layer_name: layer ?? 'roads',
+    }));
+    render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    await user.type(await screen.findByLabelText('metadata.crsLabel'), '2056');
+    const entry = peekUploadBatch()!.entries[0];
+    await act(async () => startLayerPreview(entry.id, 'job-1', 'other'));
+    expect(await screen.findByLabelText('metadata.crsLabel')).toHaveValue(null);
+  });
+
+  test('a batch with defaults keeps an entered CRS and skips a file that still needs one', async () => {
+    const user = userEvent.setup();
+    droppedFiles = ['a.zip', 'b.zip', 'c.geojson'].map((n) => new File(['x'], n));
+    mockUploadFile.mockImplementation(async (file: File) => ({ job_id: file.name }));
+    mockPreviewFile.mockImplementation(async (jobId: string) => ({
+      ...PREVIEW, job_id: jobId, source_filename: jobId, crs_required: jobId.endsWith('.zip'),
+    }));
+    mockCommitImport.mockResolvedValue({});
+    render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    await user.type((await screen.findAllByLabelText('metadata.crsLabel'))[0], '2056');
+    await user.click(screen.getByRole('button', { name: 'bulk.importAllDefaults' }));
+    await user.click(screen.getByRole('button', { name: 'bulk.confirmDefaults' }));
+
+    expect(mockCommitImport.mock.calls).toEqual([
+      ['a.zip', { title: 'a', srid_override: 2056 }],
+      ['c.geojson', { title: 'c' }],
+    ]);
+  });
 });

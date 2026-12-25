@@ -14,6 +14,7 @@ import {
   attachServiceCommit,
   peekServiceImport,
   clearServiceImport,
+  setServiceImportDraft,
   type ServiceImportSession,
 } from '@/api/service-url-session';
 import type {
@@ -778,6 +779,8 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
           detectedCrs={previewData.crs}
           onCommit={handleCommit}
           isCommitting={step === 'committing'}
+          initialRequest={peekServiceImport()?.draft}
+          onDraftChange={setServiceImportDraft}
         />
         <Button variant="outline" onClick={reset} disabled={commitInFlight}>
           {t('serviceUrl.startOver')}

@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   startUploadEntry,
   startLayerPreview,
+  setUploadEntryDraft,
   commitUploadEntry,
   commitUploadEntries,
   commitUploadFanOut,
@@ -142,6 +143,7 @@ function toFileEntry(
     canRetryFanOut: se.fanOut ? canRetryFanOut(se.fanOut) : undefined,
     rejectedLayerCount: se.fanOut?.filter((r) => r.status === 'rejected').length,
     commitRequest: se.request,
+    draftRequest: se.draft,
   };
 }
 
@@ -471,6 +473,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
           onCommitAllAsVrt={handleCommitAllAsVrt}
           onRemove={removeEntry}
           onSheetChange={handleSheetChange}
+          onDraftChange={setUploadEntryDraft}
           // Wire fan-out handler
           onIngestAllLayers={handleIngestAllLayers}
           isCommitting={entries.some((e) => e.status === 'committing')}

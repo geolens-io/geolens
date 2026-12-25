@@ -73,7 +73,7 @@ describe('BulkReviewList review actions', () => {
 
     await user.click(screen.getByRole('button', { name: 'Import All with Defaults' }));
     expect(onCommitAll).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toHaveTextContent('All edits in the review forms');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Edits in the review forms');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCommitAll).not.toHaveBeenCalled();
 

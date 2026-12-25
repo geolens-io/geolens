@@ -717,7 +717,7 @@
     "toggleDetails": "显示或隐藏 {{name}} 的详情",
     "removeNamedFile": "移除 {{name}}",
     "defaultsConfirmTitle": "使用默认值导入批次？",
-    "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的所有修改（包括名称、描述、可见性、几何、坐标参考系和栅格设置）将被舍弃。多图层文件仅导入所选图层。",
+    "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的修改（包括名称、描述、可见性、几何和栅格设置）将被舍弃，但会保留您输入的 CRS。仍缺少 CRS 的文件不会导入。多图层文件仅导入所选图层。",
     "confirmDefaults": "使用默认值导入",
     "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中"
   },

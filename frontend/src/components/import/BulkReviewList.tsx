@@ -208,15 +208,19 @@ function ReviewFormBlock({
   isCommitting,
   onCommitSingle,
   onGeometryDraftChange,
+  onDraftChange,
 }: {
   entry: FileEntry;
   isCommitting: boolean;
   onCommitSingle: (entryId: string, request: CommitImportRequest) => void;
   onGeometryDraftChange: (entryId: string, draft: GeometryDraft) => void;
+  onDraftChange?: (entryId: string, request: CommitImportRequest) => void;
 }) {
   const { t } = useTranslation('import');
   const preview = entry.previewData;
   if (!preview) return null;
+  const initialRequest = entry.draftRequest ?? entry.commitRequest;
+  const handleDraft = (request: CommitImportRequest) => onDraftChange?.(entry.id, request);
 
   if (isTilesetPreview(preview) || isPointCloudPreview(preview)) {
     return (
@@ -226,7 +230,8 @@ function ReviewFormBlock({
           detectedCrs={null}
           onCommit={(req) => onCommitSingle(entry.id, req)}
           isCommitting={isCommitting}
-          initialRequest={entry.commitRequest}
+          initialRequest={initialRequest}
+          onDraftChange={handleDraft}
           isTileset={isTilesetPreview(preview)}
           isPointCloud={isPointCloudPreview(preview)}
         />
@@ -244,7 +249,8 @@ function ReviewFormBlock({
         {...crsFormProps(preview, t)}
         onCommit={(req) => onCommitSingle(entry.id, req)}
         isCommitting={isCommitting}
-        initialRequest={entry.commitRequest}
+        initialRequest={initialRequest}
+        onDraftChange={handleDraft}
         isRaster={raster}
         previewData={raster ? preview : undefined}
         previewColumns={fp?.columns}
@@ -264,6 +270,8 @@ interface BulkReviewListProps {
   onCommitAllAsVrt?: () => void;
   onRemove: (entryId: string) => void;
   onSheetChange?: (entryId: string, layerName: string) => void;
+  /** Reports what an entry's form holds, so it outlives this list. */
+  onDraftChange?: (entryId: string, request: CommitImportRequest) => void;
   // Optional fan-out prop — single-layer-only consumers can omit
   onIngestAllLayers?: (entryId: string) => void;
   isCommitting: boolean;
@@ -276,6 +284,7 @@ export function BulkReviewList({
   onCommitAllAsVrt,
   onRemove,
   onSheetChange,
+  onDraftChange,
   onIngestAllLayers,
   isCommitting,
 }: BulkReviewListProps) {
@@ -582,10 +591,12 @@ export function BulkReviewList({
 
                   {(entry.status === 'preview' || entry.status === 'committing' || entry.status === 'commit-failed') && (
                     <ReviewFormBlock
+                      key={isFilePreview(entry.previewData) ? entry.previewData.layer_name : undefined}
                       entry={entry}
                       isCommitting={entry.status === 'committing'}
                       onCommitSingle={onCommitSingle}
                       onGeometryDraftChange={handleGeometryDraft}
+                      onDraftChange={onDraftChange}
                     />
                   )}
 

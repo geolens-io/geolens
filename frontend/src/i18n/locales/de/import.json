@@ -636,7 +636,7 @@
     "toggleDetails": "Details für {{name}} ein- oder ausblenden",
     "removeNamedFile": "{{name}} entfernen",
     "defaultsConfirmTitle": "Stapel mit Standardwerten importieren?",
-    "defaultsConfirmDescription": "Dateinamen werden als Datensatznamen verwendet; die Sichtbarkeit ist privat. Alle Änderungen in den Prüfformularen, einschließlich Namen, Beschreibungen, Sichtbarkeit, Geometrie, CRS und Rastereinstellungen, werden verworfen. Bei mehrschichtigen Dateien wird nur die ausgewählte Ebene importiert.",
+    "defaultsConfirmDescription": "Dateinamen werden als Datensatznamen verwendet; die Sichtbarkeit ist privat. Änderungen in den Prüfformularen, einschließlich Namen, Beschreibungen, Sichtbarkeit, Geometrie und Rastereinstellungen, werden verworfen, ein eingegebenes CRS bleibt jedoch erhalten. Dateien, denen noch ein CRS fehlt, werden nicht importiert. Bei mehrschichtigen Dateien wird nur die ausgewählte Ebene importiert.",
     "confirmDefaults": "Mit Standardwerten importieren",
     "progressDetailWithFailures": "{{done}} abgeschlossen · {{failed}} fehlgeschlagen oder abgebrochen · {{active}} in Bearbeitung · {{queued}} in Warteschlange"
   },

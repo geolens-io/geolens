@@ -717,7 +717,7 @@
     "toggleDetails": "Show or hide details for {{name}}",
     "removeNamedFile": "Remove {{name}}",
     "defaultsConfirmTitle": "Import batch with defaults?",
-    "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. All edits in the review forms, including names, descriptions, visibility, geometry, CRS, and raster settings, will be discarded. Each multi-layer file imports only its selected layer.",
+    "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. Edits in the review forms, including names, descriptions, visibility, geometry, and raster settings, will be discarded, but a CRS you entered is kept. Files that still need a CRS are not imported. Each multi-layer file imports only its selected layer.",
     "confirmDefaults": "Import with defaults",
     "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued"
   },

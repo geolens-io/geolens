@@ -8,7 +8,9 @@ import {
   clearUrlImport,
   attachUrlImportCommit,
   peekUrlImport,
+  setUrlImportDraft,
   startUrlImport,
+  urlImportDraft,
   type UrlImportSession,
 } from '@/api/url-import-session';
 import { useJobStatus, useUploadConfig } from '@/components/import/hooks/use-ingest';
@@ -204,7 +206,9 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
       setStep('previewing');
       setError(null);
       try {
-        const preview = await previewFile(id);
+        // A remount goes back to the layer whose form values were kept.
+        const layer = peekUrlImport()?.draft?.layer;
+        const preview = await (layer ? previewFile(id, layer) : previewFile(id));
         if (!mountedRef.current) return;
         setPreviewData(preview);
         setStep('review');
@@ -483,6 +487,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   if ((step === 'review' || step === 'committing') && previewData) {
     const raster = isRasterPreview(previewData);
     const fp = isFilePreview(previewData) ? previewData : null;
+    const draftLayer = fp && (fp.layers?.length ?? 0) > 1 ? fp.layer_name : null;
     return (
       <div className="space-y-4">
         <ImportPreview preview={previewData} />
@@ -516,6 +521,8 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
           previewColumns={fp?.columns}
           detectedGeometryType={fp?.geometry_type}
           detectedGeometryColumns={fp?.detected_geometry_columns}
+          initialRequest={urlImportDraft(draftLayer)}
+          onDraftChange={(request) => setUrlImportDraft(draftLayer, request)}
         />
         <Button
           variant="outline"
