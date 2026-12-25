@@ -606,6 +606,7 @@
     "mapChangeInProgress": "此地图上有另一项更改正在进行。请稍后重试。",
     "groupMemberNotFound": "该用户不是此用户组的成员",
     "groupNameTaken": "名为“{{name}}”的用户组已存在",
+    "keywordDuplicate": "此数据集已有该关键词。",
     "columnNameInvalid": "“{{name}}”不能用作列名。列名须以英文字母开头，只能包含英文字母、数字和下划线，且不超过 63 个字符。",
     "columnNameReserved": "GeoLens 自身使用列名“{{name}}”。请换一个名称。",
     "vrtAudienceExceedsSources": "该 VRT 数据集会让无法查看其全部源数据集的人员看到它。请缩小该 VRT 的可见范围，或改用其受众可查看的源数据集。",

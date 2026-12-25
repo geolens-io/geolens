@@ -14,6 +14,7 @@ interface ApiErrorDescriptor {
  */
 const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Dataset not found': 'errors.datasetNotFound',
+  'Duplicate keyword for this record': 'errors.keywordDuplicate',
   'Dataset quota exceeded': 'errors.sharedDatasetQuotaExceeded',
   'Storage quota exceeded': 'errors.sharedStorageQuotaExceeded',
   'Collection not found': 'errors.collectionNotFound',
