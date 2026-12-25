@@ -39,10 +39,8 @@ answers 403, and one that could remove a layer its draft never showed answers
 the database refuses, such as one through a read-only view, answers 400;
 renaming a dataset column also updates the saved maps that use it and answers
 409 while a map with a layer on the dataset is being saved; a record
-distribution with an unsupported type answers 422; `POST
-/api/ingest/commit/{job_id}` answers 422 for a file with features in several
-layers unless `layer_name` picks one; and the settings 422 no longer repeats the refused
-value.
+distribution with an unsupported type answers 422; and the settings 422 no
+longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. The CLI's exit
@@ -195,26 +193,6 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
-- Importing a file with features in more than one layer now needs a choice of
-  layer. When only one layer has features, that one is imported and the job
-  warns about the empty ones. When the counts are unknown, a choice is needed.
-  `POST /api/ingest/commit/{job_id}` without `layer_name` answers 422 with code
-  `layer_required` and the layer names, and the job can still be committed.
-  A job that reaches the worker without a choice, such as a publish manifest
-  source that names no layer, fails with the same code, names the layers and
-  changes nothing. That job offers no retry. Attribute tables count as layers.
-  The `layer_styles` and `qgis_projects` tables that QGIS saves in a GeoPackage
-  no longer do and aren't offered, and a saved project is never imported.
-  The web app already sends the layer you pick. To import every layer, use
-  `POST /api/ingest/commit-fan-out/{job_id}`.
-  See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
-- Replacing a dataset from a file with several layers, without naming one, uses
-  the layer the dataset's data came from. If the file lacks that layer or holds
-  it without features, the job fails with code `replacement_layer_missing` and
-  changes nothing. A dataset whose layer isn't recorded needs a layer name. A
-  file with only one layer is accepted whatever that layer is called.
-- A job's status has a new field, `source_parts_skipped`. It names the empty
-  layers and the KML files that an import left out.
 - The CLI refuses an instance URL that contains a username or password, names
   no host (as in `https:///geolens`), or whose port isn't a number from 0 to
   65535, from `geolens login`,
@@ -380,53 +358,6 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
-- `geolens publish` no longer imports only the last layer of a file with
-  several and reports success. When more than one has features it lists the
-  layers and exits 2, and the new `--layer` option picks one. `geolens replace`
-  keeps to the layer the data came from, and needs `--layer` when the file has
-  several and that one is missing, empty or not recorded.
-- `geolens publish --no-wait` says the import is queued and prints the command
-  that follows it, `geolens status --job JOB_ID`, which is new. It used to say
-  "Published" and link to a page that doesn't exist. While there is no dataset,
-  `dataset_url` in its JSON output, and `url` in the JSON output of `geolens
-  analysis materialize`, are null.
-- When an import fails, `geolens publish` and `geolens analysis materialize` show
-  the job's own reason, and in the JSON output `error_message` has the reason of
-  every failure. After a publish the command says who can see the dataset, in
-  `visibility` in the JSON output.
-- `geolens status --json` writes times with a `T` between date and time, as in
-  `2026-12-25T09:30:00+00:00`. It used to write a space. `geolens status --job`
-  exits 0 for a failed job, so a script has to read `status`.
-- `geolens apply --wait` fills in the dataset ID of each first import, and no
-  longer calls a finished one queued, also in `message` in its JSON output.
-- When `geolens` can't connect through a proxy, the error names the proxy's host
-  and port, without its user name or password.
-- Importing a file in a national CRS, such as EPSG:2056, no longer warns about
-  geometry outside the Web Mercator bounds when none was removed. Polar data in
-  a CRS such as EPSG:3413 gets no warning either: features past 85.06 degrees are
-  kept, but the map can't draw them.
-- A source column named `gid` keeps its values. Text, decimals, empty or repeated
-  values and numbers of 2147483647 or more were lost without a warning, or failed the
-  import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
-  the usual note that the column was renamed. A `gid` with a different whole
-  number in every row is still the feature id, unless the dataset already has
-  `src_gid`, which then stays. To bring a lost column back, replace the dataset
-  with the same file. The key column of a GeoPackage is not a source column, so
-  its values are still not kept, whatever its name.
-- A KMZ whose main document has folders keeps the attributes of its placemarks.
-  GeoLens imported only the standard KML columns from one, without a warning.
-  Replace a dataset with the same file to add the missing columns. A KMZ whose
-  main document links to other KML files inside it can still lose attributes in
-  folders and the main document's own placemarks, and the import now warns about
-  it. It also names the KML files in a KMZ that it didn't read.
-- A CSV or Shapefile whose text isn't UTF-8 now fails with that reason and says
-  how to save the file, instead of "ogr2ogr failed (exit 1)". So does a KML or
-  KMZ in an encoding that GDAL can't read.
-- OGC, STAC and DCAT links and the connection snippets now use your address when
-  you set only `PUBLIC_APP_URL`. Both compose files filled in
-  `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
-  `PUBLIC_APP_URL` plus `/api`, and a `PUBLIC_BASE_URL` set on its own works
-  again. See [Check the public API address](UPGRADING.md#check-the-public-api-address).
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
