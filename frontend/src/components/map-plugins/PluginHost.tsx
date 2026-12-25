@@ -117,7 +117,7 @@ function bottomLayout(
   return { bottom, maxHeight, maxWidth, compact, hidden };
 }
 
-/** Partition active+enabled plugins by placement mode. Call once in the parent. */
+/** Partition active+enabled plugins by anchor. Call once in the parent. */
 export function usePartitionedPlugins() {
   const activePlugins = usePluginStore((s) => s.activePlugins);
   const enabledPluginsQuery = useEnabledPlugins();
@@ -135,18 +135,15 @@ export function usePartitionedPlugins() {
     );
 
     const byAnchor: Partial<Record<PluginAnchor, PluginDefinition[]>> = {};
-    const sidebar: PluginDefinition[] = [];
 
     for (const w of definitions) {
       if (w.placement.mode === 'floating') {
         const anchor = w.placement.anchor;
         (byAnchor[anchor] ??= []).push(w);
-      } else if (w.placement.mode === 'sidebar') {
-        sidebar.push(w);
       }
     }
 
-    return { byAnchor, sidebar };
+    return { byAnchor };
   }, [activePlugins, enabledPluginIds]);
 }
 
@@ -379,27 +376,5 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slot
         );
       })}
     </>
-  );
-}
-
-interface PluginSidebarProps {
-  plugins: PluginDefinition[];
-  ctx: PluginContext;
-}
-
-/** Renders sidebar-placement plugins in the builder sidebar. */
-export function PluginSidebar({ plugins, ctx }: PluginSidebarProps) {
-  if (plugins.length === 0) return null;
-
-  return (
-    <div className="px-2 space-y-2">
-      {plugins.map((w) => (
-        <PluginPanel key={w.id} def={w}>
-          <PluginErrorBoundary pluginId={w.id}>
-            <w.component ctx={ctx} />
-          </PluginErrorBoundary>
-        </PluginPanel>
-      ))}
-    </div>
   );
 }

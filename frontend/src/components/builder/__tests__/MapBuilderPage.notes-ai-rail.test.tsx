@@ -30,7 +30,6 @@ vi.mock('@/components/builder/SharePanel', () => ({
 
 vi.mock('@/components/map-plugins', () => ({
   PluginHost: () => null,
-  PluginSidebar: () => null,
   getPlugins: () => [],
   getEnabledPluginDefinitions: () => [],
   getDefaultPluginIds: () => [],

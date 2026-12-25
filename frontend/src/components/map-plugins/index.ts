@@ -3,7 +3,7 @@ import './register-plugins';
 
 
 export { getPlugins } from './registry';
-export { PluginHost, PluginSidebar, usePartitionedPlugins } from './PluginHost';
+export { PluginHost, usePartitionedPlugins } from './PluginHost';
 
 export {
   getDefaultPluginIds,

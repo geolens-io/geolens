@@ -117,7 +117,7 @@ import {
   updateBasemapSublayerOverride,
   type BuilderBasemapPatch,
 } from '@/components/builder/basemap-state-controller';
-import { PluginHost, PluginSidebar, getDefaultPluginIds, resolveAvailablePluginIds, usePartitionedPlugins } from '@/components/map-plugins';
+import { PluginHost, getDefaultPluginIds, resolveAvailablePluginIds, usePartitionedPlugins } from '@/components/map-plugins';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import type { ViewportContext } from '@/components/builder/chat-suggestions';
 import type { EphemeralAnalysisHandoff } from '@/components/builder/hooks/use-ephemeral-layers';
@@ -466,7 +466,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     });
   }, [layers.expandedLayerId, layers.localLayers]);
 
-  const { byAnchor, sidebar: sidebarPlugins } = usePartitionedPlugins();
+  const { byAnchor } = usePartitionedPlugins();
   const activePlugins = usePluginStore((state) => state.activePlugins);
   const togglePlugin = usePluginStore((state) => state.toggle);
 
@@ -2072,10 +2072,6 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
               preview={previewRowProps}
             />
           )}
-          {/* Sidebar-placement plugins render below the layer stack. No built-in
-              uses it, so this is inert, but it keeps the placement reachable
-              for third-party plugins. */}
-          {!isRail && <PluginSidebar plugins={sidebarPlugins} ctx={pluginCtx} />}
           </PanelErrorBoundary>
         </aside>
 

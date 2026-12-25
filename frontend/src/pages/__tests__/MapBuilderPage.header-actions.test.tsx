@@ -156,7 +156,6 @@ vi.mock('@/components/map-plugins', async () => {
       }, []);
       return <div data-testid="plugin-host">{topLeftSlot}</div>;
     },
-    PluginSidebar: () => null,
     getPlugins: () => [],
     getEnabledPluginDefinitions: () => [],
     getDefaultPluginIds: () => [],

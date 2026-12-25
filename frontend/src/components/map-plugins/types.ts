@@ -5,9 +5,7 @@ import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
 export type PluginAnchor = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 /** Fixed at registration time. */
-type PluginPlacement =
-  | { mode: 'floating'; anchor: PluginAnchor }
-  | { mode: 'sidebar' };
+type PluginPlacement = { mode: 'floating'; anchor: PluginAnchor };
 
 export interface PluginContext {
   mapInstance: MaplibreMap | null;
