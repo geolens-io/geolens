@@ -160,3 +160,32 @@ async def test_creating_a_mixed_case_column_works(
     )
 
     assert resp.status_code in (200, 201), resp.text
+
+
+async def test_a_write_to_a_generated_column_is_refused(
+    client: AsyncClient, admin_auth_header, test_db_session
+):
+    dataset = await create_named_columns_dataset(
+        test_db_session,
+        {"note": "text", "calc x": "integer GENERATED ALWAYS AS (1) STORED"},
+        created_by=await get_user_id(test_db_session, "admin"),
+    )
+    url = f"/datasets/{dataset.id}/features/"
+    created = await client.post(
+        url,
+        json={"geometry": POINT, "properties": {"note": "kept"}},
+        headers=admin_auth_header,
+    )
+    assert created.status_code == 201, created.text
+    feature = f"{url}{created.json()['id']}"
+
+    for send, body in (
+        (client.patch, {"properties": {"note": "lost", "calc x": 2}}),
+        (client.put, {"geometry": POINT, "properties": {"note": "lost"}}),
+    ):
+        resp = await send(feature, json=body, headers=admin_auth_header)
+        assert resp.status_code == 400, resp.text
+        assert "computed" in resp.json()["detail"]
+    kept = await client.get(feature, headers=admin_auth_header)
+    assert kept.json()["properties"] == {"note": "kept", "calc x": 1}
+    await drop_dataset_table(test_db_session, dataset)
