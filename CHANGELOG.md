@@ -927,6 +927,8 @@ restart and what to do when an upgrade fails partway.
   since the current link, or the pages that embed the map, stop working.
 - Finishing an area for an analysis with a double-click no longer zooms the
   map in and opens a feature's pop-up.
+- The Bookmarks button on a shared map can be seen in the dark theme. Its icon
+  was dark on dark.
 
 ### Security
 
