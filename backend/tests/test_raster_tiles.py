@@ -12,6 +12,7 @@ Requirements:
 import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -705,13 +706,13 @@ class TestDemTerrainResamplingAuthCheck:
 
 
 class TestDefaultRescaleAuthCheck:
-    """raster_auth_check flags float and single-band signed integer rasters whose
-    default rescale is the data range."""
+    """raster_auth_check names the dtype of a raster whose default rescale is
+    the data range, and leaves the others on the dtype rescale."""
 
     async def _headers(self, client, session, **raster):
         admin_id = await _get_admin_id(session)
         _, dataset, _ = await _create_raster_dataset(
-            session, created_by=admin_id, band_count=1, **raster
+            session, created_by=admin_id, **{"band_count": 1, **raster}
         )
         resp = await client.get(
             "/tiles/raster-auth-check/", params={"dataset_id": str(dataset.id)}
@@ -724,43 +725,112 @@ class TestDefaultRescaleAuthCheck:
         self, client: AsyncClient, test_db_session, dtype
     ):
         headers = await self._headers(client, test_db_session, dtype=dtype)
-        assert headers.get("x-geolens-data-range-default") == "1"
+        assert headers.get("x-geolens-data-range-default") == dtype
         assert headers["x-geolens-render-params"] == "rescale=0,1.0"
 
-    @pytest.mark.parametrize("dtype", ["int8", "int16", "int32"])
-    async def test_signed_int_raster_is_flagged_and_keeps_the_dtype_fallback(
-        self, client: AsyncClient, test_db_session, dtype
+    @pytest.mark.parametrize("band_count", [1, 3, 5])
+    @pytest.mark.parametrize("dtype", ["uint16", "uint32", "int8", "int16", "int32"])
+    async def test_integer_raster_is_flagged_and_keeps_the_dtype_fallback(
+        self, client: AsyncClient, test_db_session, dtype, band_count
     ):
-        headers = await self._headers(client, test_db_session, dtype=dtype)
-        assert headers.get("x-geolens-data-range-default") == "1"
-        assert headers["x-geolens-render-params"].startswith("rescale=0,")
+        headers = await self._headers(
+            client, test_db_session, dtype=dtype, band_count=band_count
+        )
+        assert headers.get("x-geolens-data-range-default") == dtype
+        assert "rescale=0," in headers["x-geolens-render-params"]
 
-    async def test_multiband_signed_int_raster_is_not_flagged(
+    async def test_single_band_uint8_is_flagged(
         self, client: AsyncClient, test_db_session
     ):
-        admin_id = await _get_admin_id(test_db_session)
-        _, dataset, _ = await _create_raster_dataset(
-            test_db_session, created_by=admin_id, band_count=3, dtype="int16"
+        headers = await self._headers(
+            client, test_db_session, dtype="uint8", band_info=[{"color_interp": "gray"}]
         )
-        resp = await client.get(
-            "/tiles/raster-auth-check/", params={"dataset_id": str(dataset.id)}
-        )
-        assert "x-geolens-data-range-default" not in resp.headers
+        assert headers.get("x-geolens-data-range-default") == "uint8"
+        assert headers["x-geolens-render-params"] == ""
 
-    @pytest.mark.parametrize("dtype", ["uint8", "uint16", "uint32", None])
+    @pytest.mark.parametrize(
+        "raster",
+        [
+            pytest.param(
+                {
+                    "dtype": "uint8",
+                    "band_count": 3,
+                    "band_info": [{"color_interp": "red"}],
+                },
+                id="rgb",
+            ),
+            pytest.param(
+                {
+                    "dtype": "uint8",
+                    "band_count": 4,
+                    "band_info": [{"color_interp": "red"}],
+                },
+                id="rgba",
+            ),
+            pytest.param(
+                {"dtype": "uint8", "band_info": [{"color_interp": "palette"}]},
+                id="colour-table",
+            ),
+            pytest.param(
+                {"dtype": "uint8", "band_info": None}, id="colour-table-unknown"
+            ),
+            pytest.param({"dtype": None}, id="dtype-unknown"),
+            pytest.param(
+                {"dtype": "uint16", "storage_backend": "remote"}, id="remote-unsigned"
+            ),
+            pytest.param(
+                {"dtype": "int16", "band_count": 3, "storage_backend": "remote"},
+                id="remote-multiband",
+            ),
+        ],
+    )
     async def test_other_rasters_are_not_flagged(
-        self, client: AsyncClient, test_db_session, dtype
+        self, client: AsyncClient, test_db_session, raster
     ):
-        headers = await self._headers(client, test_db_session, dtype=dtype)
+        headers = await self._headers(client, test_db_session, **raster)
         assert "x-geolens-data-range-default" not in headers
 
-    @pytest.mark.parametrize("dtype", ["float32", "int16"])
+    @pytest.mark.parametrize("dtype", ["float32", "int16", "uint16"])
     async def test_dem_is_not_flagged(
         self, client: AsyncClient, test_db_session, dtype
     ):
         headers = await self._headers(client, test_db_session, dtype=dtype, is_dem=True)
         assert "x-geolens-data-range-default" not in headers
         assert headers["x-geolens-render-params"].startswith("algorithm=terrainrgb")
+
+
+async def test_a_stored_uint16_raster_is_rendered_over_its_data_range(
+    client: AsyncClient, test_db_session, monkeypatch
+):
+    """The stored dtype and band count reach Titiler as each band's data range."""
+    from app.processing.tiles import router as tiles_router
+
+    _, dataset, asset = await _create_raster_dataset(
+        test_db_session,
+        created_by=await _get_admin_id(test_db_session),
+        dtype="uint16",
+        band_count=5,
+    )
+    band = {"min": 0, "percentile_2": 200, "percentile_98": 4100}
+    stats = {f"b{i}": {**band, "max": 5000 + i} for i in (1, 2, 3)}
+    urls: list[str] = []
+
+    async def fake_get(url: str):
+        urls.append(url)
+        if "/statistics" in url:
+            return httpx.Response(200, json=stats)
+        return httpx.Response(
+            200, content=b"png", headers={"content-type": "image/png"}
+        )
+
+    monkeypatch.setattr(tiles_router, "_titiler_client", MagicMock(get=fake_get))
+    resp = await client.get(f"/tiles/raster-proxy/{dataset.id}/0/0/0.png")
+
+    assert resp.status_code == 200, resp.text
+    tile_query = parse_qs(urlsplit(urls[-1]).query)
+    assert tile_query["url"][0].endswith(asset.asset_uri)
+    assert tile_query["bidx"] == ["1", "2", "3"]
+    assert tile_query["rescale"] == ["0,5001", "0,5002", "0,5003"]
 
 
 class TestPaletteRasterAuthCheck:
