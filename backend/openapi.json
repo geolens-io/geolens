@@ -7437,10 +7437,14 @@
                 "type": "string"
               },
               {
+                "const": "withheld",
+                "type": "string"
+              },
+              {
                 "type": "null"
               }
             ],
-            "description": "Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.",
+            "description": "Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.",
             "title": "Stopped Reason"
           },
           "user_id": {
@@ -47756,7 +47760,7 @@
     },
     "/datasets/{dataset_id}/api-keys": {
       "get": {
-        "description": "List the active keys bound to this dataset, newest first.\n\nRequires write access to the dataset. The dataset's owner and admins see\nevery key bound to it, anyone else only their own. Expired keys stay\nlisted until revoked.",
+        "description": "List the active keys bound to this dataset, newest first.\n\nRequires write access to the dataset. The dataset's owner and admins see\nevery key bound to it, anyone else only their own. Expired keys stay\nlisted until revoked. Only a key's own user and admins are told what about\nthe account stopped it.",
         "operationId": "list_dataset_api_keys_datasets__dataset_id__api_keys_get",
         "parameters": [
           {
@@ -72208,13 +72212,13 @@
             }
           },
           {
-            "description": "Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.",
+            "description": "As in /search/datasets/",
             "in": "query",
             "name": "needs_attention",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.",
+              "description": "As in /search/datasets/",
               "title": "Needs Attention",
               "type": "boolean"
             }

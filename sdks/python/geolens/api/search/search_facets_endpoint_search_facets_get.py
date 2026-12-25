@@ -208,8 +208,7 @@ def sync_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
-        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
-            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -275,8 +274,7 @@ def sync(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
-        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
-            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -337,8 +335,7 @@ async def asyncio_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
-        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
-            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -402,8 +399,7 @@ async def asyncio(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
-        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
-            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

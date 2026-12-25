@@ -489,7 +489,8 @@
     "stopped": "Stopped",
     "stoppedReason": {
       "account_changed": "This key stopped working when the account's role, password, sign-in method or status changed. Create a new key to replace it.",
-      "account_inactive": "This key doesn't work because the account isn't active."
+      "account_inactive": "This key doesn't work because the account isn't active.",
+      "withheld": "This key no longer works. Only the person who made it and admins can see why."
     },
     "created": "Created {{date}}",
     "lastUsed": "Last used:",

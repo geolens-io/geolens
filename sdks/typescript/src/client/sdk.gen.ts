@@ -2447,7 +2447,8 @@ export const analysisPreviewEndpointDatasetsDatasetIdAnalysisPreviewPost = <Thro
  *
  * Requires write access to the dataset. The dataset's owner and admins see
  * every key bound to it, anyone else only their own. Expired keys stay
- * listed until revoked.
+ * listed until revoked. Only a key's own user and admins are told what about
+ * the account stopped it.
  */
 export const listDatasetApiKeysDatasetsDatasetIdApiKeysGet = <ThrowOnError extends boolean = false>(options: Options<ListDatasetApiKeysDatasetsDatasetIdApiKeysGetData, ThrowOnError>): RequestResult<ListDatasetApiKeysDatasetsDatasetIdApiKeysGetResponses, ListDatasetApiKeysDatasetsDatasetIdApiKeysGetErrors, ThrowOnError> => (options.client ?? client).get<ListDatasetApiKeysDatasetsDatasetIdApiKeysGetResponses, ListDatasetApiKeysDatasetsDatasetIdApiKeysGetErrors, ThrowOnError>({
     security: [

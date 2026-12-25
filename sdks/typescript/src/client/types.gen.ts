@@ -4447,9 +4447,9 @@ export type DatasetApiKeyListItem = {
     /**
      * Stopped Reason
      *
-     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.
      */
-    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | 'withheld' | null;
     /**
      * User Id
      *
@@ -34873,7 +34873,7 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
         /**
          * Needs Attention
          *
-         * Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.
+         * As in /search/datasets/
          */
         needs_attention?: boolean;
     };

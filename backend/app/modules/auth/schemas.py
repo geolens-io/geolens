@@ -379,6 +379,12 @@ class ApiKeyListResponse(BaseModel):
 
 
 class DatasetApiKeyListItem(ApiKeyListItem):
+    stopped_reason: ApiKeyStoppedReason | Literal["withheld"] | None = Field(
+        default=None,
+        description=API_KEY_STOPPED_REASON_DESCRIPTION
+        + " `withheld`: the account behind the key stopped it, and only that "
+        "account and admins are told how.",
+    )
     user_id: uuid.UUID = Field(
         description="The user who minted the key; it acts as them"
     )

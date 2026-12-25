@@ -2322,7 +2322,8 @@ export interface paths {
          *
          *     Requires write access to the dataset. The dataset's owner and admins see
          *     every key bound to it, anyone else only their own. Expired keys stay
-         *     listed until revoked.
+         *     listed until revoked. Only a key's own user and admins are told what about
+         *     the account stopped it.
          */
         get: operations["list_dataset_api_keys_datasets__dataset_id__api_keys_get"];
         put?: never;
@@ -10309,9 +10310,9 @@ export interface components {
             last_used_at: string | null;
             /**
              * Stopped Reason
-             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.
              */
-            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | "withheld" | null;
             /**
              * User Id
              * Format: uuid
@@ -47701,7 +47702,7 @@ export interface operations {
                 geometry?: string | null;
                 /** @description Filter by collection membership */
                 collection_id?: string | null;
-                /** @description Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts. */
+                /** @description As in /search/datasets/ */
                 needs_attention?: boolean;
             };
             header?: never;

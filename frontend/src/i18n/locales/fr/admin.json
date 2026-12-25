@@ -470,7 +470,8 @@
     "stopped": "Hors service",
     "stoppedReason": {
       "account_changed": "Cette clé a cessé de fonctionner lorsque le rôle, le mot de passe, la méthode de connexion ou le statut du compte a changé. Créez une nouvelle clé pour la remplacer.",
-      "account_inactive": "Cette clé ne fonctionne pas, car le compte n'est pas actif."
+      "account_inactive": "Cette clé ne fonctionne pas, car le compte n'est pas actif.",
+      "withheld": "Cette clé ne fonctionne plus. Seuls la personne qui l'a créée et les administrateurs peuvent en voir la raison."
     },
     "created": "Créée le {{date}}",
     "lastUsed": "Dernière utilisation :",

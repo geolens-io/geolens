@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 
 from app.modules.auth.models import ApiKey, User
 from tests.factories import create_dataset
@@ -74,7 +75,7 @@ async def test_every_key_list_names_a_key_the_account_change_stopped(
     assert minted.status_code == 201, minted.text
     key_header = {"X-Api-Key": minted.json()["key"]}
     dataset_key = await client.post(
-        f"/datasets/{dataset.id}/api-keys/",
+        f"/datasets/{dataset.id}/api-keys",
         json={
             "name": "webhook",
             "expires_at": (datetime.now(UTC) + timedelta(days=30)).isoformat(),
@@ -90,7 +91,7 @@ async def test_every_key_list_names_a_key_the_account_change_stopped(
                 f"/admin/api-keys/?user_id={user_id}", headers=admin_auth_header
             ),
             await client.get(
-                f"/datasets/{dataset.id}/api-keys/", headers=admin_auth_header
+                f"/datasets/{dataset.id}/api-keys", headers=admin_auth_header
             ),
         ]
         for resp in lists:
@@ -113,3 +114,46 @@ async def test_every_key_list_names_a_key_the_account_change_stopped(
     assert (await client.get("/auth/me/", headers=key_header)).status_code == 401
     session = await _login(client, username, password)
     assert await reasons(session) == [{"account_changed"}] * 3
+
+
+async def test_a_dataset_owner_is_not_told_why_someone_elses_key_stopped(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    editor_auth_header: dict,
+    test_db_session,
+) -> None:
+    owner = (await client.get("/auth/me/", headers=editor_auth_header)).json()["id"]
+    dataset = await create_dataset(test_db_session, created_by=uuid.UUID(owner))
+    await test_db_session.commit()
+    path = f"/datasets/{dataset.id}/api-keys"
+    expires_at = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    ids = {}
+    for name, headers in (("own", editor_auth_header), ("admin", admin_auth_header)):
+        minted = await client.post(
+            path, json={"name": name, "expires_at": expires_at}, headers=headers
+        )
+        assert minted.status_code == 201, minted.text
+        ids[name] = uuid.UUID(minted.json()["id"])
+
+    async def reasons(headers: dict) -> dict[str, str | None]:
+        listed = await client.get(path, headers=headers)
+        assert listed.status_code == 200, listed.text
+        return {k["name"]: k["stopped_reason"] for k in listed.json()["items"]}
+
+    assert await reasons(editor_auth_header) == {"own": None, "admin": None}
+
+    await test_db_session.execute(
+        update(ApiKey)
+        .where(ApiKey.id.in_(ids.values()))
+        .values(key_epoch=ApiKey.key_epoch + 1)
+    )
+    await test_db_session.commit()
+
+    assert await reasons(editor_auth_header) == {
+        "own": "account_changed",
+        "admin": "withheld",
+    }
+    assert await reasons(admin_auth_header) == {
+        "own": "account_changed",
+        "admin": "account_changed",
+    }

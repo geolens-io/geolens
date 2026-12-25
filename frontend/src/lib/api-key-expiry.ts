@@ -1,4 +1,4 @@
-import type { ApiKeyResponse } from '@/types/api';
+import type { DatasetApiKeyResponse } from '@/types/api';
 
 export type ApiKeyExpiryPreset = 'never' | '30d' | '90d' | '1y';
 
@@ -23,14 +23,13 @@ export type ApiKeyStatus = 'active' | 'expired' | 'revoked' | 'stopped';
 interface KeyState {
   is_active: boolean;
   expires_at?: string | null;
-  stopped_reason?: ApiKeyResponse['stopped_reason'];
+  stopped_reason?: DatasetApiKeyResponse['stopped_reason'];
 }
 
 /** The owner's account stopped the key: nothing about the key itself did. */
-export function accountStoppedReason(key: KeyState): 'account_changed' | 'account_inactive' | null {
-  return key.stopped_reason === 'account_changed' || key.stopped_reason === 'account_inactive'
-    ? key.stopped_reason
-    : null;
+export function accountStoppedReason(key: KeyState): 'account_changed' | 'account_inactive' | 'withheld' | null {
+  const reason = key.stopped_reason;
+  return reason === 'revoked' || reason === 'expired' ? null : (reason ?? null);
 }
 
 /**

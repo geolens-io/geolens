@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
@@ -18,7 +19,7 @@ from app.modules.auth.dependencies import (
     require_permission,
     require_session_credential,
 )
-from app.modules.auth.models import ApiKey
+from app.modules.auth.models import ApiKey, ApiKeyStoppedReason
 from app.modules.auth.schemas import (
     ApiKeyCreateResponse,
     DatasetApiKeyCreateRequest,
@@ -49,6 +50,19 @@ DATASET_KEY_LIMIT_REACHED = (
     f"This dataset already has {DATASET_KEY_LIMIT} active keys. "
     "Revoke one to create another."
 )
+
+
+def _stopped_reason_for(
+    key: ApiKey, now: datetime, viewer: Identity, *, is_admin: bool
+) -> ApiKeyStoppedReason | Literal["withheld"] | None:
+    """Why ``key`` stopped, without telling its dataset's owner what happened
+    to someone else's account."""
+    reason = key.stopped_reason(now)
+    if reason in ("account_changed", "account_inactive") and not (
+        is_admin or key.user_id == viewer.id
+    ):
+        return "withheld"
+    return reason
 
 
 async def _found_dataset(db: AsyncSession, dataset_id: uuid.UUID):
@@ -176,7 +190,8 @@ async def list_dataset_api_keys(
 
     Requires write access to the dataset. The dataset's owner and admins see
     every key bound to it, anyone else only their own. Expired keys stay
-    listed until revoked.
+    listed until revoked. Only a key's own user and admins are told what about
+    the account stopped it.
     """
     dataset = await _found_dataset(db, dataset_id)
     roles = await check_dataset_write_access(db, dataset, dataset_id, user)
@@ -213,7 +228,9 @@ async def list_dataset_api_keys(
                 dataset_id=k.dataset_id,
                 created_at=k.created_at,
                 last_used_at=k.last_used_at,
-                stopped_reason=k.stopped_reason(now),
+                stopped_reason=_stopped_reason_for(
+                    k, now, user, is_admin="admin" in roles
+                ),
                 user_id=k.user_id,
                 username=k.user.username,
             )
