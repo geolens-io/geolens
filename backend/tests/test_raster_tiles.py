@@ -12,6 +12,7 @@ Requirements:
 import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -796,6 +797,40 @@ class TestDefaultRescaleAuthCheck:
         headers = await self._headers(client, test_db_session, dtype=dtype, is_dem=True)
         assert "x-geolens-data-range-default" not in headers
         assert headers["x-geolens-render-params"].startswith("algorithm=terrainrgb")
+
+
+async def test_a_stored_uint16_raster_is_rendered_over_its_data_range(
+    client: AsyncClient, test_db_session, monkeypatch
+):
+    """The stored dtype and band count reach Titiler as each band's data range."""
+    from app.processing.tiles import router as tiles_router
+
+    _, dataset, asset = await _create_raster_dataset(
+        test_db_session,
+        created_by=await _get_admin_id(test_db_session),
+        dtype="uint16",
+        band_count=5,
+    )
+    band = {"min": 0, "percentile_2": 200, "percentile_98": 4100}
+    stats = {f"b{i}": {**band, "max": 5000 + i} for i in (1, 2, 3)}
+    urls: list[str] = []
+
+    async def fake_get(url: str):
+        urls.append(url)
+        if "/statistics" in url:
+            return httpx.Response(200, json=stats)
+        return httpx.Response(
+            200, content=b"png", headers={"content-type": "image/png"}
+        )
+
+    monkeypatch.setattr(tiles_router, "_titiler_client", MagicMock(get=fake_get))
+    resp = await client.get(f"/tiles/raster-proxy/{dataset.id}/0/0/0.png")
+
+    assert resp.status_code == 200, resp.text
+    tile_query = parse_qs(urlsplit(urls[-1]).query)
+    assert tile_query["url"][0].endswith(asset.asset_uri)
+    assert tile_query["bidx"] == ["1", "2", "3"]
+    assert tile_query["rescale"] == ["0,5001", "0,5002", "0,5003"]
 
 
 class TestPaletteRasterAuthCheck:

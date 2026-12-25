@@ -438,6 +438,20 @@ class TestRasterColormapProxy:
         )
         assert ranges == ["0,5300", "12,4000", "5,3000"]
 
+    @pytest.mark.parametrize(
+        ("band_count", "selected"),
+        [(1, []), (2, []), (3, ["1", "2", "3"]), (224, ["1", "2", "3"])],
+    )
+    @pytest.mark.parametrize("params", [{}, {"stretch": "stddev"}])
+    async def test_statistics_are_read_for_the_drawn_bands_only(
+        self, client, band_count, selected, params
+    ):
+        self._auth_data_range_dtype = "int16"
+        self._auth_band_count = band_count
+        assert (await client.get(_TILE_PATH, params=params)).status_code == 200
+        (stats_url,) = self._stats_titiler_calls
+        assert re.findall(r"[?&]bidx=(\d+)", stats_url) == selected
+
     async def test_a_hot_pixel_in_one_band_clips_every_drawn_band(self, client):
         ranges = await self._default_ranges(
             client,
@@ -448,10 +462,29 @@ class TestRasterColormapProxy:
         )
         assert ranges == ["200,4100", "300,3000", "7,90"]
 
-    @pytest.mark.parametrize("dtype", ["uint8", "float32"])
-    async def test_other_types_keep_their_full_data_range(self, client, dtype):
-        band = self._band(1, 200, 1, 3)
-        assert await self._default_ranges(client, dtype, band) == ["1,200"]
+    @pytest.mark.parametrize("dtype", ["int16", "int32", "float32"])
+    async def test_single_signed_bands_and_floats_keep_their_full_data_range(
+        self, client, dtype
+    ):
+        band = self._band(-5, 3000, 0, 600)
+        assert await self._default_ranges(client, dtype, band) == ["-5,3000"]
+
+    async def test_outliers_clip_multi_band_signed_imagery(self, client):
+        band = self._band(-5, 3000, 0, 600)
+        ranges = await self._default_ranges(client, "int16", band, band, band)
+        assert ranges == ["0,600"] * 3
+
+    @pytest.mark.parametrize("bands", [1, 2])
+    @pytest.mark.parametrize(
+        ("highest", "expected"), [(6, ["1,6"]), (127, ["1,127"]), (128, []), (214, [])]
+    )
+    async def test_only_an_8_bit_raster_with_low_values_is_rescaled(
+        self, client, highest, expected, bands
+    ):
+        self._auth_render_params = ""
+        band = self._band(1, highest, 1, 2)
+        ranges = await self._default_ranges(client, "uint8", *[band] * bands)
+        assert ranges == expected
 
     async def test_a_single_value_raster_keeps_the_dtype_rescale(self, client):
         band = self._band(7, 7, 7, 7)

@@ -845,12 +845,18 @@ restart and what to do when an upgrade fails partway.
   raster's XYZ address had one that failed as pasted. The point cloud and 3D
   Tiles client examples of a public draft now include the key too.
 - An uploaded raster no longer draws almost black when its values fill a small
-  part of its data type, such as a 16-bit satellite scene or an 8-bit class
-  raster. Without a stretch of its own, or with Min/Max, it is now drawn over
-  its data range on dataset pages, in maps and through its tile address. Saved
-  maps that use Percentile or Std Deviation, 8-bit color imagery, rasters with a
-  color table and terrain look the same as before. A browser can show its cached
-  tiles for up to an hour after the upgrade.
+  part of its data type, such as a 16-bit satellite scene or an 8-bit raster
+  with a few class numbers. Without a stretch of its own, or with Min/Max, it is
+  now drawn over its data range on dataset pages, in maps and through its tile
+  address. If a few extreme values fill most of that range, it is drawn from the
+  2nd to the 98th percentile. These look the same as before: layers set to
+  Percentile or Std Deviation, 8-bit color and grayscale pictures, rasters with
+  a color table, terrain, floating-point rasters and single-band signed rasters.
+  Neighboring scenes uploaded as separate datasets each use their own range, so
+  their brightness may no longer match. Stored map cards and share pictures stay
+  dark until the map is saved again, and a mosaic of 8-bit class rasters stays
+  dark for now. A browser can show its cached tiles for up to an hour after the
+  upgrade; reloading the page without the cache replaces them.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground

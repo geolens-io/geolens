@@ -195,10 +195,11 @@ def sync_detailed(
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
     uses each band's minimum and maximum: the recorded ones for a raster
     imported from a remote source that published statistics, otherwise those
-    read from band statistics. When a few extreme values would leave an integer
-    raster wider than 8 bits almost one shade, it uses the 2nd and 98th
-    percentiles instead. 8-bit imagery with three or more bands and a raster
-    with a colour table are drawn unscaled, and a raster whose range is not
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
     known takes the range of its data type. ``percentile`` and ``stddev``
     derive a range from band statistics read at request time, for up to three
     bands. A digital elevation model ignores the
@@ -310,10 +311,11 @@ def sync(
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
     uses each band's minimum and maximum: the recorded ones for a raster
     imported from a remote source that published statistics, otherwise those
-    read from band statistics. When a few extreme values would leave an integer
-    raster wider than 8 bits almost one shade, it uses the 2nd and 98th
-    percentiles instead. 8-bit imagery with three or more bands and a raster
-    with a colour table are drawn unscaled, and a raster whose range is not
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
     known takes the range of its data type. ``percentile`` and ``stddev``
     derive a range from band statistics read at request time, for up to three
     bands. A digital elevation model ignores the
@@ -420,10 +422,11 @@ async def asyncio_detailed(
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
     uses each band's minimum and maximum: the recorded ones for a raster
     imported from a remote source that published statistics, otherwise those
-    read from band statistics. When a few extreme values would leave an integer
-    raster wider than 8 bits almost one shade, it uses the 2nd and 98th
-    percentiles instead. 8-bit imagery with three or more bands and a raster
-    with a colour table are drawn unscaled, and a raster whose range is not
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
     known takes the range of its data type. ``percentile`` and ``stddev``
     derive a range from band statistics read at request time, for up to three
     bands. A digital elevation model ignores the
@@ -533,10 +536,11 @@ async def asyncio(
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
     uses each band's minimum and maximum: the recorded ones for a raster
     imported from a remote source that published statistics, otherwise those
-    read from band statistics. When a few extreme values would leave an integer
-    raster wider than 8 bits almost one shade, it uses the 2nd and 98th
-    percentiles instead. 8-bit imagery with three or more bands and a raster
-    with a colour table are drawn unscaled, and a raster whose range is not
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
     known takes the range of its data type. ``percentile`` and ``stddev``
     derive a range from band statistics read at request time, for up to three
     bands. A digital elevation model ignores the
