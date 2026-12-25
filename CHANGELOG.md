@@ -845,6 +845,8 @@ restart and what to do when an upgrade fails partway.
   cover the close button.
 - A feature popup shows a video on another site as a link only. It used to add a
   player that the page policy kept empty.
+- Deleting the only map on the last page of the Maps list goes back a page. It
+  used to leave an empty page.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

@@ -97,10 +97,13 @@ export function MapsPage() {
 
   function handleDeleteConfirm() {
     if (!deletingMap) return;
+    // The last map on a later page is going, so that page will be empty.
+    const leavingPage = data?.maps.length === 1 && skip > 0;
     deleteMap.mutate(deletingMap.id, {
       onSuccess: () => {
         toast.success(t('maps.deleted'));
         setDeletingMap(null);
+        if (leavingPage) setSkip(skip - PAGE_SIZE);
       },
       // No onError toast here; useDeleteMap already raises one.
     });
