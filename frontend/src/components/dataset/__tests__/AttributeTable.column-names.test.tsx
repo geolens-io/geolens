@@ -33,7 +33,7 @@ vi.mock('@tanstack/react-virtual', () => ({
   }),
 }));
 
-const ROW = { gid: 1, 'Straßen Name': 'Hauptstraße', 'pop.density': 'dotted', pop_density: 'plain', '123': 'digits' };
+const ROW = { gid: 1, 'Straßen Name': 'Hauptstraße', 'pop.density': 'dotted', pop_density: 'plain', '123': 'digits', ['__proto__']: 'proto' };
 
 /** The filters and sort of the last rows request. */
 const lastRequest = () => vi.mocked(useDatasetRows).mock.calls.at(-1)!.slice(3, 5);
@@ -83,7 +83,7 @@ describe('AttributeTable column names', () => {
     expect(cells()).toEqual([]);
   });
 
-  it.each(['Straßen Name', 'pop.density'])('sorts and filters %s by its own name', async (name) => {
+  it.each(['Straßen Name', 'pop.density', '__proto__'])('sorts and filters %s by its own name', async (name) => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds" />);
     await user.type(screen.getByRole('textbox', { name: `Filter ${name}` }), 'x');

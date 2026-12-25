@@ -425,10 +425,8 @@ export function AttributeTable({
 
   // Strip empty values for the API call
   const activeFilters = useMemo(() => {
-    const f: Record<string, string> = {};
-    for (const [k, v] of Object.entries(debouncedFilters)) {
-      if (v) f[k] = v;
-    }
+    // fromEntries keeps a column named "__proto__", which an assignment would drop.
+    const f = Object.fromEntries(Object.entries(debouncedFilters).filter(([, v]) => v));
     return Object.keys(f).length > 0 ? f : undefined;
   }, [debouncedFilters]);
 
@@ -1384,7 +1382,7 @@ export function AttributeTable({
                   {!NON_FILTERABLE_COLUMNS.has(header.column.id) ? (
                     <Input
                       aria-label={t('attributes.filterColumn', { column: header.column.id })}
-                      value={columnFilters[header.column.id] ?? ''}
+                      value={Object.hasOwn(columnFilters, header.column.id) ? columnFilters[header.column.id] : ''}
                       onChange={(e) => handleFilterChange(header.column.id, e.target.value)}
                       readOnly={canEdit && holdsDraft()}
                       onClick={returnToDraft}
