@@ -923,6 +923,8 @@ restart and what to do when an upgrade fails partway.
 - When another session changed a map first, the map builder now says that
   reloading discards the edits made here, and offers Reload in place of a
   Retry that could only fail again.
+- Regenerate link and Regenerate in the map builder's share dialog ask first,
+  since the current link, or the pages that embed the map, stop working.
 
 ### Security
 

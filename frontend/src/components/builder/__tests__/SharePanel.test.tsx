@@ -1435,7 +1435,7 @@ describe('P2-01 explicit create-embed-token for public-only embeds', () => {
     );
 
     // Regenerate the link to obtain a raw share token so the embed section renders.
-    await user.click(await screen.findByRole('button', { name: /regenerate link/i }));
+    await regenerate(user, /regenerate link/i);
 
     const createBtn = await screen.findByRole('button', { name: /create embed token/i });
     await user.click(createBtn);
@@ -1443,6 +1443,43 @@ describe('P2-01 explicit create-embed-token for public-only embeds', () => {
     await waitFor(() => {
       expect(createEmbedToken).toHaveBeenCalledWith({ mapId: 'map-1' });
     });
+  });
+});
+
+/** Clicks a Regenerate button and confirms the question it asks. */
+async function regenerate(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  await user.click(await screen.findByRole('button', { name }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name }));
+}
+
+describe('Regenerate asks before it ends the current link or embed code', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('Regenerate link', async () => {
+    const user = userEvent.setup();
+    const { rotateShareToken } = setup();
+
+    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+
+    const question = await screen.findByRole('alertdialog', { name: 'Regenerate the share link?' });
+    expect(question).toHaveTextContent('The current link stops working immediately');
+    await user.click(within(question).getByRole('button', { name: /cancel/i }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(rotateShareToken).not.toHaveBeenCalled();
+  });
+
+  it('Regenerate', async () => {
+    const user = userEvent.setup();
+    const { rotateEmbedToken } = setup({ hasShareToken: false, forceActiveEmbedToken: true });
+    await user.click(screen.getByRole('button', { name: /generate share link/i }));
+
+    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
+
+    const question = await screen.findByRole('alertdialog', { name: 'Regenerate the embed token?' });
+    await user.click(within(question).getByRole('button', { name: /cancel/i }));
+    expect(rotateEmbedToken).not.toHaveBeenCalled();
   });
 });
 
@@ -1457,7 +1494,7 @@ describe('Regenerate replaces tokens in one request', () => {
     const user = userEvent.setup();
     const { rotateShareToken, revokeShareToken, createShareToken, createEmbedToken } = setup({ hasNonPublic: true });
 
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+    await regenerate(user, /regenerate link/i);
 
     await waitFor(() => expect(vi.mocked(toast.success).mock.calls).toEqual([['Share link created']]));
     expect(rotateShareToken.mock.calls).toEqual([['map-1']]);
@@ -1473,7 +1510,7 @@ describe('Regenerate replaces tokens in one request', () => {
     const { rotateEmbedToken, createEmbedToken } = setup({ hasShareToken: false, forceActiveEmbedToken: true });
 
     await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
+    await regenerate(user, /^regenerate$/i);
 
     await waitFor(() => expect(vi.mocked(toast.success).mock.calls).toEqual([['Embed token regenerated']]));
     expect(rotateEmbedToken.mock.calls).toEqual([[{ mapId: 'map-1', tokenId: 'embed-1' }]]);
@@ -1487,14 +1524,14 @@ describe('Regenerate replaces tokens in one request', () => {
     const { rotateShareToken, createShareToken, createEmbedToken } = setup({ hasNonPublic: true });
     rotateShareToken.mockRejectedValueOnce(new Error('network'));
 
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+    await regenerate(user, /regenerate link/i);
 
     await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([['Failed to generate share link']]));
     expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
     expect(createShareToken).not.toHaveBeenCalled();
     expect(createEmbedToken).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+    await regenerate(user, /regenerate link/i);
 
     await waitFor(() => expect(embedCode()).toContain('et=rotated-embed'));
     expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
@@ -1506,14 +1543,14 @@ describe('Regenerate replaces tokens in one request', () => {
     rotateEmbedToken.mockRejectedValueOnce(new Error('network'));
 
     await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    await user.click(await screen.findByRole('button', { name: /^regenerate$/i }));
+    await regenerate(user, /^regenerate$/i);
 
     await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([['Failed to create embed token.']]));
     expect(vi.mocked(toast.success)).not.toHaveBeenCalled();
     expect(createEmbedToken).not.toHaveBeenCalled();
     expect(embedCode()).not.toContain('et=');
 
-    await user.click(screen.getByRole('button', { name: /^regenerate$/i }));
+    await regenerate(user, /^regenerate$/i);
 
     await waitFor(() => expect(embedCode()).toContain('et=rotated-embed'));
     expect(vi.mocked(toast.error)).toHaveBeenCalledTimes(1);
@@ -1533,7 +1570,7 @@ describe('Regenerate replaces tokens in one request', () => {
     mocks[hook].mockRejectedValueOnce(new ApiError(shown, 409, detail));
 
     if (hook === 'rotateEmbedToken') await user.click(screen.getByRole('button', { name: /generate share link/i }));
-    await user.click(await screen.findByRole('button', { name }));
+    await regenerate(user, name);
 
     await waitFor(() => expect(vi.mocked(toast.error).mock.calls).toEqual([[shown]]));
     expect(shown).toMatch(/Revoke the share link, then share the map again\.$/);
@@ -1546,7 +1583,7 @@ describe('Regenerate replaces tokens in one request', () => {
     const { rotateShareToken, createEmbedToken } = setup({ hasNonPublic: true });
     rotateShareToken.mockResolvedValueOnce({ ...ROTATED_LINK, embed_token: null });
 
-    await user.click(screen.getByRole('button', { name: /regenerate link/i }));
+    await regenerate(user, /regenerate link/i);
 
     await waitFor(() => expect(embedCode()).toContain('et=raw-token'));
     expect(embedCode()).toContain('/m/rotated-share?');
