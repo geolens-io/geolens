@@ -14,6 +14,8 @@ from app.modules.catalog.maps.manifest_messages import (
     short,
 )
 from app.platform.record_audience import (
+    PUBLIC_REFUSED_KEY_FIX,
+    PUBLIC_REFUSED_RESTRICTION_FIX,
     PublicationRefused,
     audience_phrase,
     effective_publication,
@@ -25,15 +27,15 @@ _MAP_STATUS = "published"
 _PUBLIC_REFUSALS = {
     "key": (
         "A publish key can't make anything public",
-        "Use Organization, or sign in.",
+        PUBLIC_REFUSED_KEY_FIX,
     ),
     "restriction": (
         "Public visibility is restricted on this server",
-        "Use Organization, or ask the admin.",
+        PUBLIC_REFUSED_RESTRICTION_FIX,
     ),
     "datasets": (
         "A public map can't show datasets that aren't public",
-        "Share the datasets publicly in GeoLens, or use Organization.",
+        "Make the datasets public too, or choose a narrower sharing level for the map.",
     ),
 }
 
@@ -54,7 +56,7 @@ def public_refused(entry: Any, severity: str, reason: str) -> dict[str, Any]:
     outcome = (
         "was not published"
         if severity == "error"
-        else "is shared with the organization instead"
+        else f"is shared with {audience_phrase('internal')} instead"
     )
     return message(
         PUBLIC_REFUSED,
@@ -96,21 +98,19 @@ def judge_visibility(
                     OTHER_REFUSAL,
                     "error",
                     "A publish key can't widen a map's visibility.",
-                    fix="Keep the current Sharing level, or sign in.",
+                    fix="Keep the map's current sharing, or use a key with full access.",
                 )
             ]
         return None, [public_refused(entry, "error", refused.reason)]
     if publication.widening_refused:
-        level = "internal" if entry.visibility == "public" else entry.visibility
         return None, [
             message(
                 SHARING_KEPT,
                 "warning",
                 f"A publish key can't share the map {short(entry.name)!r} with "
-                f"more people, so it keeps its current Sharing level: "
-                f"{audience_phrase(str(level))} won't see it unless they "
-                "already can.",
-                fix="Share the map in GeoLens, or sign in.",
+                "more people, so it keeps the sharing it has in GeoLens. Nobody "
+                "new can see it.",
+                fix="To share it with more people, change its sharing in GeoLens.",
             )
         ]
     visibility, fell_back_for = publication.visibility, publication.fell_back_for

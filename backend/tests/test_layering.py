@@ -1362,20 +1362,20 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes the sharing a changed or
     # repeated entry names.
-    "backend/app/processing/ingest/manifest_service.py": 1634,
+    "backend/app/processing/ingest/manifest_service.py": 1648,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held. An entry
     # that shares with fewer groups than it names still reports the ones left off.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1429,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1433,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1262,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1264,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1143,
+    "backend/app/processing/ingest/manifest_schemas.py": 1168,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1543,7 +1543,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/stac/router.py": 1939,
     # Authorization, acquisition order and cache rehydration share this route boundary;
     # the Enterprise overlay pins _check_cold_rehydrate here.
-    "backend/app/processing/tiles/router.py": 3345,
+    "backend/app/processing/tiles/router.py": 3417,
     # SQL allowlisting and cost validation must share canonical AST resolution.
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection

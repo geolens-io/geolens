@@ -575,6 +575,12 @@ describe('API error localization boundary', () => {
     ).toEqual({ key: 'errors.arcgisPortalHostInvalid' });
   });
 
+  it('localizes the refused private-network URL', () => {
+    expect(
+      classifyApiError('URLs targeting private/internal networks are not allowed', 400),
+    ).toEqual({ key: 'errors.privateNetworkUrl' });
+  });
+
   it('drops the dynamic SSRF diagnostic suffix from the refresh URL refusal', () => {
     expect(
       translateApiErrorDetail(
@@ -813,6 +819,57 @@ describe('API error localization boundary', () => {
       key: 'errors.analysisUnknownDissolveColumn',
       values: { column: 'wetland_ha' },
     });
+  });
+
+  it.each([
+    [
+      "Both layers have a column named 'globalid', and an overlay carries columns from both. Rename one of them, or choose a different layer.",
+      'errors.analysisSharedColumn',
+      { column: 'globalid' },
+    ],
+    [
+      "The source dataset already has a column named 'area_m2', which this operation would overwrite. Rename it, or choose a different operation.",
+      'errors.analysisSourceColumnTaken',
+      { column: 'area_m2' },
+    ],
+    [
+      "by_field conflicts with the generated 'source_count' column",
+      'errors.analysisSourceColumnTaken',
+      { column: 'source_count' },
+    ],
+    [
+      "The overlay layer has a column named 'source_gid', which this operation generates. Rename it, or choose a different layer.",
+      'errors.analysisOverlayColumnTaken',
+      { column: 'source_gid' },
+    ],
+    [
+      "Column '_gl_x' uses the '_gl_' prefix, which this operation reserves for its own internal columns. Rename it, or choose a different layer.",
+      'errors.analysisReservedColumn',
+      { column: '_gl_x', prefix: '_gl_' },
+    ],
+    [
+      "Two transferred columns would both be named 'join_count' in the result. Choose the field once, and rename it in the join layer if its name collides with a column this operation generates.",
+      'errors.analysisJoinColumnTwice',
+      { column: 'join_count' },
+    ],
+    ["Unknown join column: 'zone'", 'errors.analysisUnknownJoinColumn', { column: 'zone' }],
+    [
+      "Column 'props' has type 'json' and can't be used to group features. Choose a column with comparable values.",
+      'errors.analysisColumnNotGroupable',
+      { column: 'props', type: 'json' },
+    ],
+    [
+      `Both layers have a column named "owner's name", and an overlay carries columns from both. Rename one of them, or choose a different layer.`,
+      'errors.analysisSharedColumn',
+      { column: "owner's name" },
+    ],
+  ])('names the column an analysis refused: %s', (detail, key, values) => {
+    expect(classifyApiError(detail, 422)).toEqual({ key, values });
+    expect(translateApiErrorDetail(detail, 422)).toContain(values.column);
+  });
+
+  it('says that an analysis preview took too long', () => {
+    expect(classifyApiError('Query timed out', 422)).toEqual({ key: 'errors.analysisTimedOut' });
   });
 
   it('maps the refresh hint on an unknown write column and leaves the plain refusal generic', () => {

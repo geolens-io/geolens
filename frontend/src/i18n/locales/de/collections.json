@@ -60,7 +60,7 @@
   },
   "deleteDialog": {
     "title": "Sammlung löschen",
-    "description": "Die Sammlung \"{{name}}\" und alle Datensatz-Zuordnungen werden dauerhaft gelöscht. Die Datensätze selbst werden nicht gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
+    "description": "Die Sammlung „{{name}}“ und alle Datensatz-Zuordnungen werden dauerhaft gelöscht. Die Datensätze selbst werden nicht gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "confirmPrompt": "Geben Sie den Sammlungsnamen zur Bestätigung ein:",
     "deleting": "Wird gelöscht...",
     "deleteButton": "Sammlung löschen",
@@ -72,7 +72,7 @@
     "emptyTitle": "Keine Datensätze in dieser Sammlung",
     "emptyDescription": "Zu dieser Sammlung hinzugefügte Datensätze erscheinen hier.",
     "filterPlaceholder": "Datensätze nach Name filtern...",
-    "noMatch": "Keine Datensätze entsprechen \"{{filter}}\"",
+    "noMatch": "Keine Datensätze entsprechen „{{filter}}“",
     "featureCount_one": "{{count, number}} Feature",
     "featureCount_other": "{{count, number}} Features",
     "featureCount_many": "{{count, number}} Features",

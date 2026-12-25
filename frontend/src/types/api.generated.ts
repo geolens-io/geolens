@@ -2648,7 +2648,12 @@ export interface paths {
          *     FlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,
          *     spatial filtering, and attribute filtering. GeoParquet, KML and KMZ are
          *     always emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless
-         *     ``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).
+         *     ``target_crs`` names another CRS; KML styling is not exported. PMTiles
+         *     renders zooms 0..N where N is extent-budgeted (ceiling 14).
+         *
+         *     Shapefile text is UTF-8. The format cuts a text value at 254 bytes and a
+         *     column name at 10; an accented letter takes two and a Chinese character
+         *     three. Names that become the same get a number.
          */
         get: operations["export_dataset_endpoint_datasets__dataset_id__export_get"];
         put?: never;
@@ -6742,14 +6747,16 @@ export interface paths {
          *     ignores the parameter, because its terrain encoding cannot be recoloured.
          *
          *     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-         *     keeps the range the dataset already implies: the recorded per-band minimum
-         *     and maximum for a raster imported from a remote source that published
-         *     statistics, the data range read from band statistics for floating-point and
-         *     single-band signed integer data, a range derived from the data type for
-         *     other integer data, and no rescale parameter for 8-bit data, which needs
-         *     none. ``percentile`` and
-         *     ``stddev`` instead derive a range from band statistics read at request
-         *     time, for up to three bands. A digital elevation model ignores the
+         *     uses each band's minimum and maximum: the recorded ones for a raster
+         *     imported from a remote source that published statistics, otherwise those
+         *     read from band statistics. When a few extreme values would leave an
+         *     uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+         *     and 98th percentiles instead, except for a single signed band. An unsigned
+         *     8-bit raster is drawn unscaled when it has three or more bands or reaches
+         *     128, and so is a raster with a colour table. A raster whose range is not
+         *     known takes the range of its data type. ``percentile`` and ``stddev``
+         *     derive a range from band statistics read at request time, for up to three
+         *     bands. A digital elevation model ignores the
          *     parameter, and so does a request whose band statistics cannot be read,
          *     which falls back to ``minmax`` rather than failing.
          *
@@ -13443,7 +13450,10 @@ export interface components {
             publication?: components["schemas"]["ManifestPublication"] | null;
             /** Description */
             description?: string | null;
-            /** Sources */
+            /**
+             * Sources
+             * @description The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
+             */
             sources: components["schemas"]["ManifestSource"][];
             metadata?: components["schemas"]["ManifestMetadata"] | null;
             /**
@@ -13536,7 +13546,10 @@ export interface components {
              * @description Stable map identity key, unique across the server. A key on a map the caller can't edit answers A050.
              */
             key: string;
-            /** Name */
+            /**
+             * Name
+             * @description The map's name. Publishing another name renames the map the key already names, with warning A078.
+             */
             name: string;
             /** Description */
             description?: string | null;
@@ -13616,7 +13629,7 @@ export interface components {
             max_zoom?: number | null;
             /**
              * Style Config
-             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
+             * @description The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.
              */
             style_config?: {
                 [key: string]: unknown;

@@ -114,7 +114,11 @@ ManifestChecksum = Annotated[
             "update of a raster_cog entry replaces the raster's data on the "
             "same dataset. A publish key can't replace a raster, because a "
             "replaced raster can't be restored: apply reports that entry as "
-            "an error (A054 in version 2) and queues nothing."
+            "an error (A054 in version 2) and queues nothing. In version 2, a "
+            "publish key's entry whose checksum is that of the file the raster "
+            "was made from updates the dataset's details and sharing and "
+            "leaves its data alone, unless the data was changed in GeoLens "
+            "since the last publish."
         ),
     ),
 ]
@@ -372,7 +376,16 @@ class ManifestDataset(_ManifestBaseModel):
     description: NonEmptyString5000 | None = None
     # Exactly one source per ingest job — extra entries would join the
     # idempotency fingerprint while silently being ignored.
-    sources: list[ManifestSource] = Field(min_length=1, max_length=1)
+    sources: list[ManifestSource] = Field(
+        min_length=1,
+        max_length=1,
+        description=(
+            "The dataset's one source. Publishing it unchanged doesn't import "
+            "it again. In version 2, warning A053 then says when the dataset's "
+            "data was changed in GeoLens since the last publish, and GeoLens "
+            "keeps that data."
+        ),
+    )
     metadata: ManifestMetadata | None = None
     # Version 2 only, and after the version 1 fields so generated SDK
     # constructors keep their positional order.
@@ -489,8 +502,10 @@ class ManifestMapLayer(_ManifestBaseModel):
         default=None,
         description=(
             "The builder's style description. Unknown top-level keys are "
-            "dropped with info A062. A symbol's icon and its categories' "
-            "icons are icon names; any other value is refused with A099."
+            "dropped with info A062. A color ramp on an elevation raster, "
+            "which GeoLens draws as shaded relief, isn't shown, with info "
+            "A062. A symbol's icon and its categories' icons are icon names; "
+            "any other value is refused with A099."
         ),
     )
     paint: dict[str, Any] | None = None
@@ -516,7 +531,17 @@ class ManifestMapLayer(_ManifestBaseModel):
 
 class ManifestMap(_ManifestBaseModel):
     key: ManifestMapKey
-    name: Annotated[str, Field(min_length=1, max_length=255)]
+    name: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=255,
+            description=(
+                "The map's name. Publishing another name renames the map the "
+                "key already names, with warning A078."
+            ),
+        ),
+    ]
     description: Annotated[str, Field(max_length=2000)] | None = None
     view: ManifestMapView | None = None
     basemap_style: Annotated[str, Field(min_length=1, max_length=2000)] | None = Field(

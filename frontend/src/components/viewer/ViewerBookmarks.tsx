@@ -32,7 +32,9 @@ export function ViewerBookmarksMenu({ bookmarks, getMap }: ViewerBookmarksMenuPr
       }}
     >
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} title={label}>
+        {/* The dark theme inverts every map control button (index.css), made for
+            MapLibre's dark icons, so this icon starts out dark there too. */}
+        <button type="button" aria-label={label} title={label} className="dark:text-background">
           <Bookmark className="m-auto size-4" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>

@@ -392,16 +392,21 @@ _DTYPE_MAX = {
 }
 
 _FLOAT_DTYPES = frozenset({"float32", "float64"})
-# Signed integers have negative values the 0..max dtype rescale would clip, but
-# only a single band gets the data range: multi-band signed imagery keeps the
-# dtype rescale.
 _SIGNED_INT_DTYPES = frozenset({"int8", "int16", "int32"})
+_EIGHT_BIT_DTYPES = frozenset({"uint8", "int8"})
 
-# Set by raster_auth_check when the default rescale for a float or signed
-# integer raster should come from the data range; the tile proxy reads
-# statistics so that work sits behind the tile rate limit and is skipped when
-# another stretch replaces it.
+# Carries the dtype from raster_auth_check when the default rescale should come
+# from the data range; the tile proxy reads statistics so that work sits behind
+# the tile rate limit and is skipped when another stretch replaces it.
 _DATA_RANGE_HEADER = "X-GeoLens-Data-Range-Default"
+
+# When the middle 96% of a band's pixels fill less than this share of its
+# min..max, a few extreme pixels would leave the image almost one shade.
+_OUTLIER_RANGE_SHARE = 0.25
+
+# An 8-bit band that reaches this value is a picture drawn as it is, such as a
+# grayscale photo or hillshade. Class ids usually stay below it.
+_UINT8_PICTURE_MIN_MAX = 128
 
 # Set when the raster carries a colour table. Its values are class ids, so the
 # proxy sends them to the table unscaled unless a named colormap replaces it.
@@ -639,15 +644,16 @@ def _percentile_key(value: float) -> str:
 
 
 async def _fetch_band_statistics(
-    open_path: str, pmin: float, pmax: float
+    open_path: str, pmin: float, pmax: float, band_count: int = 1
 ) -> list[dict] | None:
     """Fetch per-band statistics from Titiler /cog/statistics (cached by open_path + bounds).
 
     The cache key is ``(open_path, pmin, pmax)``, so different percentile clips
     never serve results from a prior lookup with different bounds. Returns
-    per-band stat dicts ordered b1, b2, ... or None when the call fails, in
-    which case the caller falls back to minmax. A failure is remembered for
-    ``_BAND_STATS_FAILURE_TTL_S`` seconds, then retried.
+    per-band stat dicts ordered b1, b2, ... for the first three bands at most,
+    or None when the call fails, in which case the caller falls back to minmax.
+    A failure is remembered for ``_BAND_STATS_FAILURE_TTL_S`` seconds, then
+    retried. A busy renderer raises the 429 instead and is not remembered.
     """
     cache_key = (open_path, pmin, pmax)
     if cache_key in _band_stats_cache:
@@ -657,7 +663,9 @@ async def _fetch_band_statistics(
     # A cold map view requests many tiles at once; they share one scan.
     task = _band_stats_inflight.get(cache_key)
     if task is None:
-        task = asyncio.ensure_future(_load_band_statistics(open_path, pmin, pmax))
+        task = asyncio.ensure_future(
+            _load_band_statistics(open_path, pmin, pmax, band_count)
+        )
         _band_stats_inflight[cache_key] = task
         task.add_done_callback(lambda _t: _band_stats_inflight.pop(cache_key, None))
     # Shielded so one cancelled request does not cancel the scan for the others.
@@ -665,22 +673,26 @@ async def _fetch_band_statistics(
 
 
 async def _load_band_statistics(
-    open_path: str, pmin: float, pmax: float
+    open_path: str, pmin: float, pmax: float, band_count: int
 ) -> list[dict] | None:
     cache_key = (open_path, pmin, pmax)
     # Titiler takes pmin/pmax as repeated p= params (p=5&p=95), with whole
     # numbers as integers.
     pmin_str = str(int(pmin)) if pmin == int(pmin) else str(pmin)
     pmax_str = str(int(pmax)) if pmax == int(pmax) else str(pmax)
+    # Titiler reads every band into memory unless told which ones are drawn.
+    selection = "&bidx=1&bidx=2&bidx=3" if band_count >= 3 else ""
     stats_url = build_titiler_cog_url(
         "statistics",
         query={"url": open_path},
-        raw_query_suffix=f"p={pmin_str}&p={pmax_str}",
+        raw_query_suffix=f"p={pmin_str}&p={pmax_str}{selection}",
     )
     bands: list[dict] | None = None
     try:
         async with raster_render_slot():
             resp = await _titiler_client.get(stats_url)
+        if _is_renderer_saturated(resp):
+            raise tile_busy_error()
         if resp.status_code == 200:
             data = resp.json()
             if isinstance(data, dict) and data:
@@ -781,6 +793,63 @@ def _data_range_rescale(
         # A literal "+" in an exponent would be read as a space in the query.
         parts.append(f"rescale={quote(str(lo))},{quote(str(hi))}")
     return parts if measured else []
+
+
+def _defaults_to_data_range(meta: _RasterMeta) -> bool:
+    """Whether a raster drawn without a stretch is scaled to its data range.
+
+    False keeps the dtype rescale: DEM terrain, 8-bit colour imagery, which is
+    already display-ready, and class ids that index a colour table.
+    """
+    dtype = (meta.dtype or "").lower()
+    bands = meta.band_count or 1
+    if meta.is_dem:
+        return False
+    if dtype in _FLOAT_DTYPES or (dtype in _SIGNED_INT_DTYPES and bands == 1):
+        return True
+    # A remote raster's quicklook uses the ranges stored at import, so its
+    # tiles read no others.
+    if meta.storage_backend == "remote" or is_palette_raster(meta.band_info):
+        return False
+    if dtype == "uint8":
+        # A mosaic records no band_info, so a colour table there is unknown.
+        return bands < 3 and bool(meta.band_info)
+    return dtype in _DTYPE_MAX
+
+
+def _default_range_rescale(bands: list[dict], band_count: int, dtype: str) -> list[str]:
+    """Return the ``rescale=`` fragments of a raster drawn without a stretch.
+
+    Each drawn band takes its min..max, except in an unsigned 8-bit picture,
+    which needs no rescale. When one band's range is mostly outliers, every
+    drawn band takes its p2..p98 instead, since clipping one alone would tint
+    the image. Floats and single-band signed integers always keep min..max, and
+    so do 8-bit rasters, where the clip would merge rare classes.
+    """
+    n_bands = 3 if band_count >= 3 else 1
+    drawn = bands[:n_bands]
+    if dtype == "uint8" and any(
+        (b.get("max") or 0) >= _UINT8_PICTURE_MIN_MAX for b in drawn
+    ):
+        return []
+    keeps_outliers = dtype in _FLOAT_DTYPES | _EIGHT_BIT_DTYPES or (
+        dtype in _SIGNED_INT_DTYPES and band_count == 1
+    )
+    if not keeps_outliers:
+        clipped = [
+            {"min": b.get("percentile_2"), "max": b.get("percentile_98")} for b in drawn
+        ]
+        if any(
+            None not in (b.get("min"), b.get("max"), c["min"], c["max"])
+            and 0 < c["max"] - c["min"] < _OUTLIER_RANGE_SHARE * (b["max"] - b["min"])
+            for b, c in zip(drawn, clipped)
+        ):
+            # A band whose percentiles coincide keeps its own min..max.
+            drawn = [
+                c if None not in c.values() and c["min"] < c["max"] else b
+                for b, c in zip(drawn, clipped)
+            ]
+    return _data_range_rescale(drawn, n_bands, dtype)
 
 
 def _require_tile_tenant_context() -> str | None:
@@ -1260,7 +1329,7 @@ async def raster_auth_check(
         )
     ):
         cache_status = "private"
-    float_default_range = False
+    data_range_dtype = None
     if meta.is_dem:
         # DEM terrain: terrainrgb with no rescale, which encodes raw elevation
         # into RGB. The nodata is masked so fill pixels in edge tiles are
@@ -1284,10 +1353,8 @@ async def raster_auth_check(
         )
     else:
         render_params = _titiler_render_params(meta.band_count, meta.dtype)
-        dtype = (meta.dtype or "").lower()
-        float_default_range = dtype in _FLOAT_DTYPES or (
-            dtype in _SIGNED_INT_DTYPES and (meta.band_count or 1) == 1
-        )
+        if _defaults_to_data_range(meta):
+            data_range_dtype = (meta.dtype or "").lower()
 
     return Response(
         status_code=status.HTTP_200_OK,
@@ -1296,7 +1363,7 @@ async def raster_auth_check(
             "X-GeoLens-Cache-Status": cache_status,
             "X-GeoLens-Render-Params": render_params,
             "X-GeoLens-Band-Count": str(meta.band_count or 1),
-            **({_DATA_RANGE_HEADER: "1"} if float_default_range else {}),
+            **({_DATA_RANGE_HEADER: data_range_dtype} if data_range_dtype else {}),
             **(
                 {_PALETTE_HEADER: "1"}
                 if not meta.is_dem and is_palette_raster(meta.band_info)
@@ -1383,14 +1450,16 @@ async def raster_tile_proxy(
     ignores the parameter, because its terrain encoding cannot be recoloured.
 
     ``stretch`` chooses how pixel values map to the output range. ``minmax``
-    keeps the range the dataset already implies: the recorded per-band minimum
-    and maximum for a raster imported from a remote source that published
-    statistics, the data range read from band statistics for floating-point and
-    single-band signed integer data, a range derived from the data type for
-    other integer data, and no rescale parameter for 8-bit data, which needs
-    none. ``percentile`` and
-    ``stddev`` instead derive a range from band statistics read at request
-    time, for up to three bands. A digital elevation model ignores the
+    uses each band's minimum and maximum: the recorded ones for a raster
+    imported from a remote source that published statistics, otherwise those
+    read from band statistics. When a few extreme values would leave an
+    uploaded 16-bit or 32-bit integer raster almost one shade, it uses the 2nd
+    and 98th percentiles instead, except for a single signed band. An unsigned
+    8-bit raster is drawn unscaled when it has three or more bands or reaches
+    128, and so is a raster with a colour table. A raster whose range is not
+    known takes the range of its data type. ``percentile`` and ``stddev``
+    derive a range from band statistics read at request time, for up to three
+    bands. A digital elevation model ignores the
     parameter, and so does a request whose band statistics cannot be read,
     which falls back to ``minmax`` rather than failing.
 
@@ -1621,15 +1690,16 @@ async def _fetch_raster_tile(
             else f"colormap_name={colormap_name}"
         )
 
-    # minmax keeps the default rescale already in render_params, except for a
-    # float or single-band signed integer raster, whose data range replaces the
-    # dtype rescale. percentile/stddev override it from Titiler band
-    # statistics, one fragment per band up to three, falling back to minmax
-    # when stats are missing. An embedded colour table takes no rescale at all.
+    # minmax keeps the default rescale already in render_params, unless the
+    # data range header asks for the data range. percentile/stddev override it
+    # from Titiler band statistics, one fragment per band up to three, falling
+    # back to minmax when stats are missing. An embedded colour table takes no
+    # rescale at all.
+    data_range_dtype = auth_resp.headers.get(_DATA_RANGE_HEADER)
     if auth_resp.headers.get(_PALETTE_HEADER) and "colormap_name=" not in render_params:
         render_params = _apply_stretch_rescale(render_params, [])
     elif stretch and stretch != "minmax" and not render_params.startswith("algorithm="):
-        bands = await _fetch_band_statistics(open_path, eff_pmin, eff_pmax)
+        bands = await _fetch_band_statistics(open_path, eff_pmin, eff_pmax, band_count)
         # Two bands without a selection are grayscale plus alpha.
         n_bands = render_params.count("bidx=") or (
             1 if band_count == 2 else min(band_count or 1, 3)
@@ -1641,8 +1711,10 @@ async def _fetch_raster_tile(
             if bands
             else []
         )
-        if not rescale_parts and auth_resp.headers.get(_DATA_RANGE_HEADER):
-            rescale_parts = _data_range_rescale(bands or [], n_bands)
+        if not rescale_parts and data_range_dtype:
+            rescale_parts = _default_range_rescale(
+                bands or [], band_count, data_range_dtype
+            )
         if rescale_parts:
             render_params = _apply_stretch_rescale(render_params, rescale_parts)
         else:
@@ -1652,15 +1724,15 @@ async def _fetch_raster_tile(
                 dataset_id=str(dataset_id),
             )
             cache_status = "private"
-    elif auth_resp.headers.get(_DATA_RANGE_HEADER):
+    elif data_range_dtype:
         # Default bounds share the cache entry a percentile request reads.
-        bands = await _fetch_band_statistics(open_path, 2.0, 98.0)
-        rescale_parts = _data_range_rescale(
-            bands or [], min(band_count, 3) if band_count >= 3 else 1
+        bands = await _fetch_band_statistics(open_path, 2.0, 98.0, band_count)
+        rescale_parts = _default_range_rescale(
+            bands or [], band_count, data_range_dtype
         )
         if rescale_parts:
             render_params = _apply_stretch_rescale(render_params, rescale_parts)
-        else:
+        elif bands is None:
             # The dtype fallback must not outlive the statistics outage in a
             # shared cache.
             cache_status = "private"

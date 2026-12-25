@@ -1,4 +1,7 @@
-import { formatDateTimeSmart, formatDateTimeUtc, formatBytes, formatGsd } from '@/lib/format';
+import { formatDateTimeSmart, formatDateTimeUtc, formatBytes, formatGsd, formatBbox } from '@/lib/format';
+import i18n from '@/i18n/i18n';
+import i18next from 'i18next';
+import deCommon from '@/i18n/locales/de/common.json';
 
 describe('formatDateTimeSmart', () => {
   beforeEach(() => {
@@ -122,5 +125,16 @@ describe('formatGsd', () => {
   it('explicit flag wins over the CRS heuristic', () => {
     expect(formatGsd(1 / 60, { isGeographic: true, crs: 'EPSG:9518' }, 'en-US')).toContain('″');
     expect(formatGsd(30, { isGeographic: false, crs: 'EPSG:4326' }, 'en-US')).toBe('30 m');
+  });
+});
+
+describe('formatBbox', () => {
+  it('joins the corners with a word in the current language', async () => {
+    // The shared test instance bundles English only, so German gets its own.
+    const german = i18next.createInstance();
+    await german.init({ lng: 'de', ns: ['common'], resources: { de: { common: deCommon } } });
+    const spy = vi.spyOn(i18n, 't').mockImplementation(german.t.bind(german) as typeof i18n.t);
+    expect(formatBbox([1, 2, 3, 4], '')).toBe('(1.0000, 2.0000) bis (3.0000, 4.0000)');
+    spy.mockRestore();
   });
 });

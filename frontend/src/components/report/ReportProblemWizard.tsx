@@ -330,7 +330,7 @@ export function ReportProblemWizard({ open, onOpenChange, onCloseAutoFocus, entr
                     <PopoverTrigger className="font-medium text-foreground underline underline-offset-2 hover:text-primary">
                       {t('step2.privacyMore')}
                     </PopoverTrigger>
-                    <PopoverContent side="top" className="w-72 text-xs">
+                    <PopoverContent side="top" className="w-72 text-xs" aria-label={t('step2.privacyMore')}>
                       {t('step2.privacyDetail')}
                     </PopoverContent>
                   </Popover>

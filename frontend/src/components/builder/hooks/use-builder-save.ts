@@ -590,6 +590,7 @@ export function useBuilderSave(state: SaveState) {
   const patchMapLayers = usePatchMapLayers();
   const duplicateMutation = useDuplicateMap();
   const [lastSaveFailed, setLastSaveFailed] = useState(false);
+  const [lastSaveConflicted, setLastSaveConflicted] = useState(false);
   const { isEnterprise } = useEdition();
   const enabledPluginsQuery = useEnabledPlugins();
   const enabledPluginIds = useMemo(
@@ -709,23 +710,23 @@ export function useBuilderSave(state: SaveState) {
     if (!id || saveFence.inFlight(id)) return;
     if (state.hydratedRouteId !== undefined && state.hydratedRouteId !== id) return;
     setLastSaveFailed(false);
+    setLastSaveConflicted(false);
     // The plugin set the payload below serializes, so the post-await
     // comparison can detect a mid-save toggle.
     const sentPluginSet = usePluginStore.getState().activePlugins;
 
     // Block save if a layer's popup expression references unknown columns.
     // Server-side validation is shape-only, so this is the UX gate.
-    const invalidLayer = localLayers.find((l) => {
+    for (const l of localLayers) {
       const cfg = l.popup_config;
-      if (!cfg?.enabled || !cfg.expression) return false;
+      if (!cfg?.enabled || !cfg.expression) continue;
       // Skip when column metadata is absent; the server is authoritative.
-      if (!l.dataset_column_info) return false;
-      const columns = l.dataset_column_info.map((c) => c.name);
-      return !validatePlaceholders(extractPlaceholders(cfg.expression), columns).ok;
-    });
-    if (invalidLayer) {
-      const layerName = invalidLayer.display_name ?? t('toasts.layerFallbackName');
-      toast.error(t('toasts.popupConfigInvalidNamed', { layerName }), { id: 'popup-config-invalid', duration: 6000 });
+      if (!l.dataset_column_info) continue;
+      const known = l.dataset_column_info.map((c) => c.name);
+      const { ok, unknown } = validatePlaceholders(extractPlaceholders(cfg.expression), known);
+      if (ok) continue;
+      const layerName = l.display_name ?? t('toasts.layerFallbackName');
+      toast.error(t('toasts.popupConfigInvalidNamed', { layerName, columns: unknown.join(', ') }), { id: 'popup-config-invalid', duration: 6000 });
       return;
     }
     // A layer filter counts toward each widget's request, so an unedited dashboard is checked for size too.
@@ -993,6 +994,7 @@ export function useBuilderSave(state: SaveState) {
         // replace this tab's unsaved notes and plugins; Reload is how the user
         // takes it.
         conflicted = true;
+        setLastSaveConflicted(true);
         void queryClient.cancelQueries({ queryKey: queryKeys.maps.detail(id), exact: true });
         if (activeVisit.current === visit && visit.epoch === useAuthStore.getState().sessionEpoch) {
           toastMapWriteConflict(t('toasts.saveConflictReload'), id);
@@ -1374,7 +1376,8 @@ export function useBuilderSave(state: SaveState) {
     maybeAutoCaptureThumbnail,
     isSaving,
     saveStatus,
-    isSaveRetryable: saveStatus === 'failed',
+    // After a conflict every save is refused until the map is reloaded.
+    isSaveRetryable: saveStatus === 'failed' && !lastSaveConflicted,
     isForkPending: duplicateMutation.isPending,
     blocker,
   };

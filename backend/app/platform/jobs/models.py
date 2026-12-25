@@ -194,7 +194,8 @@ ARCHIVE_OWED_KEY_METADATA_KEY = "archive_owed_key"
 # original may be lost: the review reason it had, and whether storage could
 # still read the upload then.
 ARCHIVE_RELEASED_METADATA_KEY = "archive_released"
-# Set on a manifest job that published only its dataset's sharing.
+# Set on a manifest job that published its dataset's sharing or details and
+# imported no data.
 SHARING_ONLY_METADATA_KEY = "sharing_only"
 # The retention rule this job's replacement paused: its ``column`` and ``days``.
 RETENTION_PAUSED_METADATA_KEY = "retention_paused"
@@ -458,7 +459,7 @@ def holds_unarchived_original():
 
 
 def published_more_than_sharing():
-    """Predicate: the row isn't a manifest job that changed only sharing.
+    """Predicate: the row isn't a manifest job that left the data alone.
 
     Such a job brought in no data, so it can't stand for the import behind the
     dataset: it has none of that import's warnings and may name another layer.
