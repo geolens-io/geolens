@@ -60,6 +60,7 @@ from app.modules.catalog.maps.models import (
     MapLayer,
     MapShareToken,
 )
+from app.modules.catalog.maps.planned_sharing import planned_maps, planned_reach
 from app.modules.catalog.maps.sharing import readable_thumbnail_urls
 from app.modules.catalog.maps.sharing_policy import (
     ShareExpirationPresetDays,
@@ -218,7 +219,11 @@ async def find_maps_broken_by_dataset_visibility(
     runs it if this didn't. ``group_ids`` instead states the group grants the
     change leaves, and ``group_ids_before`` those it starts from (None reads
     the stored ones), which are judged without being written.
+
+    Inside ``judging_maps_as``, a publish's dry run, the maps it names are
+    judged at the sharing planned for them.
     """
+    planned = planned_maps(session)
     stmt = (
         select(Map.id, Map.name)
         .select_from(MapLayer)
@@ -229,6 +234,12 @@ async def find_maps_broken_by_dataset_visibility(
             Map.visibility.in_((*SIGNED_IN_MAP_VISIBILITIES, RESTRICTED_MAP_VISIBILITY))
         )
     )
+    if planned:
+        stmt = stmt.where(
+            Map.id.not_in(
+                [i for i, sharing in planned.items() if sharing.visibility == "private"]
+            )
+        )
     new_record_status = new_record_status or record_status
     permission = get_permission_extension()
     answers = answers_audience_questions(permission)
@@ -289,6 +300,12 @@ async def find_maps_broken_by_dataset_visibility(
             reached = Map.visibility.in_(ANONYMOUS_MAP_VISIBILITIES)
         else:
             return []
+        if planned:
+            # A planned map is never public, so only signed-in readers count.
+            reached = or_(
+                and_(Map.id.not_in(list(planned)), reached),
+                planned_reach(planned, select(User.id).where(lost), User.id),
+            )
         admitted = replace(before, users=_own_binds(before.users, "admits_"))
         stmt = stmt.where(audience_admits(admitted, owner_id)).where(reached)
     result = await session.execute(stmt)

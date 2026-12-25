@@ -1402,6 +1402,7 @@ async def test_a_publish_keys_group_swap_is_refused_before_anything_is_queued(
     assert result.action == "error", result
     assert [(m.code, m.severity) for m in result.messages] == [("A056", "error")]
     assert "was not updated" in result.messages[0].message
+    assert result.messages[0].message.endswith("the level it has, Restricted.")
     task.defer_async.assert_not_awaited()
     assert await _dataset_grants(test_db_session, dataset_id) == {kept.id}
     assert await _record(test_db_session, dataset_id) == ("restricted", "published")

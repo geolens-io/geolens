@@ -1200,6 +1200,31 @@ def test_the_deferred_request_carries_public_fallback(
     assert posted[1]["public_fallback"] == "internal"
 
 
+def test_a_retried_map_still_says_that_its_sharing_was_lowered(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
+) -> None:
+    """Only the first answer tells that the map's links ended."""
+    lowered = {
+        "code": "A077",
+        "severity": "info",
+        "message": "Its share links and embeds stopped working.",
+        "fix": "Publish again.",
+    }
+    waiting = {**A052_MAP, "messages": [*A052_MAP["messages"], lowered]}
+    _wait_setup(monkeypatch, [_response(maps=[waiting]), SECOND])
+    path = _write_manifest(tmp_path, _document_with_map())
+
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == 0, result.output
+    [final] = json.loads(result.stdout)["maps"]
+    assert final["action"] == "create"
+    assert final["messages"] == [
+        *FINAL_MAP["messages"],
+        {**lowered, "fix": None},
+    ]
+
+
 def test_the_refreshed_client_is_used_for_the_retry_and_the_cleanup(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
 ) -> None:

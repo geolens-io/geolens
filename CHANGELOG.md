@@ -441,6 +441,16 @@ restart and what to do when an upgrade fails partway.
   answer is still `skip`, with the reason as a warning. While another change
   holds the dataset, the answer is `dataset_busy`. An entry that names neither
   field keeps the current sharing.
+- One version 2 publish can now lower the sharing of a dataset and of the maps in
+  the same request that show it. It used to refuse the dataset with `A056`. A map
+  loses readers first and keeps that sharing even if the dataset is then refused
+  or its job fails; if the map isn't written, info `A077` says who could still
+  see it. Shared maps the request doesn't lower, and swapping one group for another,
+  still block the dataset. `A056` now names the level the dataset keeps.
+- A map layer that names, by key, a dataset whose entry failed in the same version
+  2 publish now answers `A052` with "its dataset couldn't be published". It used
+  to say that the dataset didn't exist, hadn't finished publishing or couldn't be
+  read.
 - The API description of a manifest apply result now says what `visibility`
   and `groups` mean while a job that another account accepted from a held run
   is pending: `visibility` does not yet count the groups the job shares with,

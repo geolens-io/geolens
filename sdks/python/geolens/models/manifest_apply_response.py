@@ -22,7 +22,8 @@ T = TypeVar("T", bound="ManifestApplyResponse")
 class ManifestApplyResponse:
     """
     Attributes:
-        accepted (bool):
+        accepted (bool): True when at least one dataset or map entry isn't in error. A map with info A077 lost readers
+            even when this is false.
         dry_run (bool):
         results (list[ManifestApplyEntryResult]):
         maps (list[ManifestMapResult] | None | Unset): One result per map, in request order. Left out in version 1.

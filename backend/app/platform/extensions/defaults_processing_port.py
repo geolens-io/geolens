@@ -794,3 +794,18 @@ class DefaultProcessingPort:
             client=client,
             ip_address=ip_address,
         )
+
+    def maps_narrowed_first(  # type: ignore[no-untyped-def]
+        self, session, maps, user, entries, *, publishable, dry_run, ip_address
+    ):
+        from app.modules.catalog.maps.manifest_narrowing import maps_narrowed_first
+
+        return maps_narrowed_first(
+            session,
+            maps,
+            user,
+            entries,
+            publishable=publishable,
+            dry_run=dry_run,
+            ip_address=ip_address,
+        )

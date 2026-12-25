@@ -19,8 +19,15 @@ subsequent requests.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, NamedTuple, Protocol, runtime_checkable
@@ -34,6 +41,11 @@ from app.core.identity import Identity
 # <map name>}`` for the map whose share link the apply minted. The raw token
 # exists nowhere else, so this result is its only way to the caller.
 MINTED_SHARE_KEY = "minted_share"
+# How error A052 ends for a layer whose dataset isn't there to use. The caller
+# rewords it for a dataset whose own entry failed, which it already reports.
+DATASET_UNAVAILABLE = (
+    ": its dataset doesn't exist, hasn't finished publishing, or you can't read it."
+)
 _SHARE_LINKS_WITHHELD = "geolens.manifest_share_links_withheld"
 
 
@@ -54,6 +66,14 @@ def withholding_share_links(session: AsyncSession, withheld: bool) -> Iterator[N
 def share_links_withheld(session: AsyncSession) -> bool:
     """Whether a share link minted on ``session`` now could not be returned."""
     return bool(session.info.get(_SHARE_LINKS_WITHHELD))
+
+
+class EntrySharing(NamedTuple):
+    """The sharing a manifest entry names for its dataset; None keeps the
+    dataset's level or groups."""
+
+    visibility: str | None
+    group_ids: tuple[uuid.UUID, ...] | None
 
 
 @dataclass(frozen=True)
@@ -696,3 +716,31 @@ class ProcessingPort(Protocol):
         client: Any,
         ip_address: str | None,
     ) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class NarrowsManifestMaps(Protocol):
+    """Optional for a processing port. A publish through a port without it
+    leaves the maps for last, so a dataset one of them still shows to readers
+    it would lose is refused, and publishing again brings it to its level.
+    """
+
+    # An async context manager the publish runs its dataset entries inside.
+    # On entry each of ``maps`` that only loses readers by its entry, shows a
+    # dataset ``entries`` (by dataset id) takes readers away from, and has its
+    # key in what ``publishable`` returns is brought to its entry's sharing
+    # and committed. ``publishable`` runs the publish dry. A dry run writes
+    # nothing and has the dataset checks judge those maps as planned. The dict
+    # it yields holds, after the block, by map key a ``ManifestMessage``-shaped
+    # dict for the result of a map whose own publish then writes nothing.
+    def maps_narrowed_first(
+        self,
+        session: AsyncSession,
+        maps: Sequence[Any],
+        user: Identity,
+        entries: Mapping[uuid.UUID, EntrySharing],
+        *,
+        publishable: Callable[[], Awaitable[Collection[str]]],
+        dry_run: bool,
+        ip_address: str | None,
+    ) -> AbstractAsyncContextManager[dict[str, dict[str, Any]]]: ...

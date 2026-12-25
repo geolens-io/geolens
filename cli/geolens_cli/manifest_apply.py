@@ -540,6 +540,7 @@ def _dataset_report_payload(
 
 
 _DEFERRED_MAP_CODE = "A052"
+_LOWERED_MAP_CODE = "A077"
 
 
 def deferred_map_keys(response: Mapping[str, Any]) -> list[str]:
@@ -683,6 +684,19 @@ def retry_deferred_maps(
     return merged, failure
 
 
+def _with_lowered_sharing(
+    first: Mapping[str, Any], final: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``final`` with what the first answer said of sharing it had already
+    lowered (A077), such as ended share links. The retry can't know of it."""
+    kept = [
+        message if final["action"] == "error" else {**message, "fix": None}
+        for message in first.get("messages") or []
+        if isinstance(message, Mapping) and message.get("code") == _LOWERED_MAP_CODE
+    ]
+    return {**final, "messages": [*(final.get("messages") or []), *kept]}
+
+
 def _with_retry_outcome(
     item: Any, final: Mapping[str, Any], reasons: Mapping[str, str]
 ) -> Any:
@@ -690,7 +704,7 @@ def _with_retry_outcome(
         return item
     key = str(item.get("map_key"))
     if key not in reasons:
-        return final.get(key, item)
+        return _with_lowered_sharing(item, final[key]) if key in final else item
 
     fallback = {**item, "not_retried": reasons[key]}
     if recovered := _recover_retry_links(final.get(key, {})):

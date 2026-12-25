@@ -8271,7 +8271,7 @@ export type ManifestApplyRequest = {
     /**
      * Maps
      *
-     * Version 2 only, which is a preview. Maps built from datasets the caller can read, created or updated by key after the request's datasets. A dry run answers for the whole publish, so a layer may name a dataset the same request publishes. An apply writes a layer only once its dataset's job is complete: a layer, by dataset key or id, on a dataset the request creates, replaces or holds, or on one with a job still running, answers A052, and the map is sent again once the jobs finish.
+     * Version 2 only, which is a preview. Maps built from datasets the caller can read, created or updated by key after the request's datasets. A dry run answers for the whole publish, so a layer may name a dataset the same request publishes. An apply writes a layer only once its dataset's job is complete: a layer, by dataset key or id, on a dataset the request creates, replaces or holds, or on one with a job still running, answers A052, and the map is sent again once the jobs finish. When a map and a dataset it shows both lose readers, the map loses them before the datasets are changed, if a dry run of the publish would write the map. If the map isn't written after that, info A077 says which level it was left with and which datasets still had their old one.
      */
     maps?: Array<ManifestMap> | null;
 };
@@ -8282,6 +8282,8 @@ export type ManifestApplyRequest = {
 export type ManifestApplyResponse = {
     /**
      * Accepted
+     *
+     * True when at least one dataset or map entry isn't in error. A map with info A077 lost readers even when this is false.
      */
     accepted: boolean;
     /**
@@ -8789,7 +8791,7 @@ export type ManifestMapResult = {
     /**
      * Action
      *
-     * What apply did, or in a dry run would do, with the map. A map with an error message is `error`, and nothing was written for it.
+     * What apply did, or in a dry run would do, with the map. A map with an error message is `error`, and nothing was written for it, unless info A077 says that its sharing was lowered first.
      */
     action: 'create' | 'update' | 'skip' | 'error';
     /**
