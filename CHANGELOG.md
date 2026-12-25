@@ -418,6 +418,11 @@ restart and what to do when an upgrade fails partway.
   answer is still `skip`, with the reason as a warning. While another change
   holds the dataset, the answer is `dataset_busy`. An entry that names neither
   field keeps the current sharing.
+- The API description of a manifest apply result now says what `visibility`
+  and `groups` mean while a job that another account accepted from a held run
+  is pending: `visibility` does not yet count the groups the job shares with,
+  and `groups` are the dataset's current groups, or empty when `visibility`
+  reads `private`.
 - When a version 2 manifest entry changes only a dataset's sharing and more
   people can now see the dataset, the apply says so with warning `A057`. Only
   the dry run did before.
@@ -710,6 +715,9 @@ restart and what to do when an upgrade fails partway.
   upload is gone, is no longer retried every four hours without end. After a
   day it goes to review with a reason, and an administrator decides what to do
   in **Admin > Jobs**. Nothing is deleted.
+- Checking an import job's status no longer drops the leftover staging tables
+  of other jobs while the request waits. The background sweep removes them, so
+  a stale job's own table can stay for about five minutes longer.
 - `POST /api/ingest/commit-fan-out/{job_id}` keeps the child job ID when a
   worker starts before the queue acknowledges dispatch. Repeating the same
   request returns the existing IDs without importing the layers twice.

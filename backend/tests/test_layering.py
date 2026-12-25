@@ -1374,7 +1374,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/manifest_apply.py": 1259,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1126,
+    "backend/app/processing/ingest/manifest_schemas.py": 1132,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1455,7 +1455,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # One settlement pass, its precheck and its reapers serve startup recovery, the
     # lifespan sweep, admin cleanup, the job status poll and manifest expiry. The
     # pass and a manifest's upload claim share its rule for an unclaimed upload.
-    "backend/app/platform/jobs/sweep.py": 1938,
+    "backend/app/platform/jobs/sweep.py": 1945,
     # Refresh admission, claim fencing, terminal transitions and the job-scoped
     # abandoned-run sweep stay domain-neutral.
     "backend/app/platform/refresh/service.py": 1203,

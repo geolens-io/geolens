@@ -13216,14 +13216,14 @@ export interface components {
             messages?: components["schemas"]["ManifestMessage"][] | null;
             /**
              * Visibility
-             * @description Who can see the dataset once the entry's job finishes: the level the entry writes, or the stored one when it writes none. Null when the entry failed or the dataset can't be read. Left out in manifest version 1.
+             * @description Who can see the dataset once the entry's job finishes: the level the entry writes, or the stored one when it writes none. While a job that another account accepted from a held run is pending, the job's groups aren't counted, so this can read private for a dataset that ends restricted, or the reverse. Null when the entry failed or the dataset can't be read. Left out in manifest version 1.
              */
             visibility?: string | null;
             /** @description Links to the dataset. Null when there is no dataset yet or the caller can't read it. Left out in manifest version 1. */
             links?: components["schemas"]["ManifestDatasetLinks"] | null;
             /**
              * Groups
-             * @description Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.
+             * @description Names of the groups the dataset is shared with once the entry's job finishes. Empty for a private dataset, whose earlier grants admit nobody until it is shared again. While a job that another account accepted from a held run is pending, these are the dataset's groups now, which the job may still change, and the list is empty when `visibility` reads private. Null when the entry failed or the caller can't see the dataset's groups. Left out in manifest version 1.
              */
             groups?: string[] | null;
             /**
