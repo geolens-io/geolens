@@ -358,6 +358,8 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- A raster's Access tab names its COG download, and Provenance on a dataset's
+  Overview says "1 feature" for a version with one.
 - "Create New Dataset" says at the column why its name was refused.
 - The Quality Score card on a dataset has a Recompute button for people who can edit
   it, so the score can follow metadata edits.

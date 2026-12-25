@@ -387,8 +387,10 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                   <Badge variant="outline" className="text-xs">
                     {dist.format}
                   </Badge>
-                  {dist.title && (
-                    <span className="text-sm font-medium">{distributionDisplayTitle(dist, t)}</span>
+                  {(dist.title || cogRowIds.has(dist.id)) && (
+                    <span className="text-sm font-medium">
+                      {dist.title ? distributionDisplayTitle(dist, t) : t('distributions.downloadTitle', { format: 'COG' })}
+                    </span>
                   )}
                   {dist.is_primary && (
                     <Badge variant="secondary" className="text-xs">

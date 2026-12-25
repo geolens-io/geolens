@@ -162,7 +162,7 @@ function KeywordsSidebarCard({ recordId }: { recordId: string }) {
 
 /** Provenance timeline sidebar card */
 function ProvenanceTimeline({ datasetId }: { datasetId: string }) {
-  const { t, i18n } = useTranslation('dataset');
+  const { t } = useTranslation('dataset');
   const { data, isLoading } = useDatasetVersions(datasetId);
 
   if (isLoading || !data || data.versions.length === 0) return null;
@@ -196,7 +196,7 @@ function ProvenanceTimeline({ datasetId }: { datasetId: string }) {
               </div>
               {v.feature_count != null && (
                 <div className="text-xs text-muted-foreground mt-0.5">
-                  {v.feature_count.toLocaleString(i18n.language)} {t('overview.provenanceFeatures')}
+                  {t('overview.provenanceFeatures', { count: v.feature_count })}
                 </div>
               )}
             </div>
