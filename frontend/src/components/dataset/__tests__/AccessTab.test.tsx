@@ -223,6 +223,27 @@ describe('AccessTab', () => {
     expect(screen.getByRole('region', { name: 'Python code example' }).textContent).toBe(code);
   });
 
+  it('keeps the query of an OGC address from another server in the snippets', () => {
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          {
+            id: 'dist-ogc',
+            distribution_type: 'ogc_features',
+            url: 'https://other.example.com/collections/parks/items?f=json&limit=1',
+          },
+        ],
+        total: 1,
+      },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset()} />);
+
+    const address = 'https://other.example.com/collections/parks/items?f=json';
+    expect(screen.getByRole('region', { name: 'curl code example' })).toHaveTextContent(`"${address}&limit=10"`);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    expect(screen.getByRole('region', { name: 'Python code example' })).toHaveTextContent(`url = "${address}&limit=5000"`);
+  });
+
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

@@ -119,15 +119,15 @@ function TileUrlSection({ tileUrl }: { tileUrl: string }) {
   );
 }
 
-/** Build the curl URL with ?limit=10, safely handling relative URLs. */
-function buildCurlUrl(ogcFeaturesUrl: string): string {
+/** Set the page size on an items URL that may be relative or already have a query. */
+function withLimit(ogcFeaturesUrl: string, limit: number): string {
   try {
     const url = new URL(ogcFeaturesUrl);
-    url.searchParams.set('limit', '10');
+    url.searchParams.set('limit', String(limit));
     return url.toString();
   } catch {
     const separator = ogcFeaturesUrl.includes('?') ? '&' : '?';
-    return `${ogcFeaturesUrl}${separator}limit=10`;
+    return `${ogcFeaturesUrl}${separator}limit=${limit}`;
   }
 }
 
@@ -143,7 +143,7 @@ from urllib.request import Request, urlopen
 import geopandas as gpd
 
 # Loads every feature, 5,000 at a time
-url = "${ogcFeaturesUrl}?limit=5000"
+url = "${withLimit(ogcFeaturesUrl, 5000)}"
 headers = {${needsKey ? '"X-Api-Key": "YOUR_API_KEY"' : ''}}
 features = []
 while url:
@@ -187,7 +187,7 @@ function ApiSnippet({
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
-  const curlUrl = buildCurlUrl(ogcFeaturesUrl);
+  const curlUrl = withLimit(ogcFeaturesUrl, 10);
   const curlKey = needsKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
   const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, needsKey);
 
