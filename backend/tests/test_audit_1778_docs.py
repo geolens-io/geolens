@@ -89,6 +89,22 @@ def test_egress_basemaps_row_is_default_on_not_optional() -> None:
     assert "Default-on" in matrix_lines[0]
 
 
+def test_egress_names_every_host_the_api_reference_pages_load() -> None:
+    from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+
+    [row] = [
+        line
+        for line in _read("EGRESS.md").splitlines()
+        if line.startswith("| API reference pages")
+    ]
+    for page in (get_swagger_ui_html, get_redoc_html):
+        html = page(openapi_url="/api/openapi.json", title="").body.decode()
+        loaded = re.findall(r'(?:src|href)="(https?://[^"]+)"', html)
+        assert loaded
+        for url in loaded:
+            assert _doc_mentions_host(row, urlsplit(url).hostname or ""), url
+
+
 def test_contributing_backend_lint_recipe_runs_on_host() -> None:
     body = _read(".github/CONTRIBUTING.md")
     # ruff is a dev-only dependency group (backend/pyproject.toml) not
