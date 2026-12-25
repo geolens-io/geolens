@@ -595,6 +595,10 @@ restart and what to do when an upgrade fails partway.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
   read access to the release files they mount. See
   [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- A web page on another origin that sends an API key can now read
+  `GET /settings/feature-flags/`, as `GET /capabilities/` already allowed. The
+  answer holds four instance settings and nothing about a user. It takes no
+  cookies, and the other settings routes stay closed.
 - API key descriptions now list the read-only POST routes and explain how
   a publish key can update a map through a version 2 manifest. Settings no
   longer says that a publish key can't update an existing map. Permissions are
