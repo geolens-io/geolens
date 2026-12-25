@@ -17,13 +17,40 @@ RELEASE_VERSION=""
 # (delegate to scripts/upgrade.sh) instead of just restarting the current
 # version. Without it, a re-run that detects a newer release only PRINTS a
 # notice and restarts the installed version (no surprise upgrades over
-# `curl | sh`). Parsed here so it is available before main() runs.
+# `curl | sh`). main() parses it, so curl has delivered the whole script before
+# an early exit could close its pipe.
 DO_UPGRADE=false
-for _arg in "$@"; do
-  case "$_arg" in
-    --upgrade) DO_UPGRADE=true ;;
-  esac
-done
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [--upgrade]
+
+Installs and starts GeoLens in ./geolens, or in the current directory if that is
+a GeoLens checkout. On an existing install it restarts the installed version.
+
+  --upgrade   upgrade an existing install to the newest release
+  -h, --help  show this text
+
+With a pipe, put options after "sh -s --":
+  curl -fsSL https://getgeolens.com/install.sh | sh -s -- --upgrade
+
+Environment: GEOLENS_INSTALL_DIR, GEOLENS_REF, GEOLENS_REPO_URL,
+GEOLENS_ADMIN_USERNAME, GEOLENS_ADMIN_PASSWORD
+EOF
+}
+
+parse_options() {
+  for _arg in "$@"; do
+    case "$_arg" in
+      --upgrade) DO_UPGRADE=true ;;
+      -h|--help) usage; exit 0 ;;
+      *)
+        printf 'Error: Unknown option: %s\n' "$_arg" >&2
+        usage >&2
+        exit 2 ;;
+    esac
+  done
+}
 
 compose() {
   case "$COMPOSE_FILE" in
@@ -800,6 +827,8 @@ offer_upgrade() {
 # partially-fetched checkout. All function and constant definitions above are
 # parse-only (no side effects), so they are safe to stream.
 main() {
+  parse_options "$@"
+
   # A trailing slash dereferences a symlink and moves the staging path
   # inside the destination instead of beside it.
   while [ "$INSTALL_DIR" != / ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do

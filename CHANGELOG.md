@@ -605,6 +605,8 @@ restart and what to do when an upgrade fails partway.
   so the next attempt takes a new dump that includes later edits. The printed
   rollback steps now start the old worker only after you check
   [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
+- `install.sh --help` prints the options instead of starting an installation,
+  and an unknown option stops it with exit code 2.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

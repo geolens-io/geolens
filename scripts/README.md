@@ -191,7 +191,13 @@ GEOLENS_INSTALL_DIR=geolens bash <(curl -fsSL https://raw.githubusercontent.com/
 GEOLENS_ADMIN_USERNAME=admin \
 GEOLENS_ADMIN_PASSWORD="$(openssl rand -base64 24)" \
 bash scripts/install.sh
+
+# Upgrade an existing install to the newest release
+bash scripts/install.sh --upgrade
 ```
+
+`--help` lists the options. An unknown option stops the installer with exit code
+2 before it changes anything.
 
 | Variable | Purpose |
 |----------|---------|

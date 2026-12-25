@@ -392,6 +392,41 @@ for writer in api worker; do
   else bad "$writer liveness passed for readiness"; fi
 done
 
+# --- Options: answered before anything is written, locked or started --------
+mkdir "$WORK/options"
+for shell in sh bash dash; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  for option in --help -h --bogus extra; do
+    for how in file pipe; do
+      if [ "$how" = file ]; then
+        ( cd "$WORK/options" && PATH="$SHIM:$PATH" "$shell" "$SCRIPT_DIR/../install.sh" "$option" ) \
+          < /dev/null > "$WORK/stdout" 2> "$WORK/stderr"
+      else
+        ( cd "$WORK/options" && PATH="$SHIM:$PATH" "$shell" -s -- "$option" ) \
+          < "$SCRIPT_DIR/../install.sh" > "$WORK/stdout" 2> "$WORK/stderr"
+      fi
+      rc=$?
+      case "$option" in
+        -h|--help) want=0; text="$WORK/stdout" ;;
+        *) want=2; text="$WORK/stderr" ;;
+      esac
+      if [ "$rc" = "$want" ] && grep -q '^Usage: install.sh' "$text" && [ -z "$(ls -A "$WORK/options")" ] &&
+         { [ "$want" = 0 ] || grep -Fq "Unknown option: $option" "$text"; }; then
+        ok "$option exits $want and changes nothing ($shell, $how)"
+      else bad "$option exited $rc or changed something ($shell, $how)"; fi
+    done
+  done
+done
+
+dir="$WORK/piped-upgrade"
+make_install_dir "$dir" "1.2.3"
+make_git_stub "v1.2.4"
+( cd "$dir" && PATH="$SHIM:$PATH" FIXTURE="$WORK" GEOLENS_REPO_URL=file:///fake TEST_TTY=false \
+    sh -s -- --upgrade < "$INSTALL_SH" > out.txt 2>&1 )
+if grep -qx 'UPGRADE_SH_INVOKED args=1.2.4' "$dir/out.txt"; then
+  ok "sh -s -- --upgrade still upgrades"
+else bad "the piped --upgrade option was lost"; fi
+
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
