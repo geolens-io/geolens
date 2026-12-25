@@ -101,7 +101,7 @@
       "selected": "Seleccionada",
       "disabled": "Desactivada",
       "unsupported": "No compatible",
-      "copy": "Copia {{index}} de {{count}}",
+      "copy": "{{index}} de {{count}}",
       "plugins_one": "{{count}} plugin",
       "plugins_other": "{{count}} plugins",
       "landWaterTone": {
@@ -253,7 +253,7 @@
       "grid": "Cuadrícula"
     },
     "pattern": "Patrón",
-    "extrusionRange": "Rango: {{min}}–{{max}}, {{count}} elementos",
+    "extrusionRange": "{{min}}–{{max}} en una muestra de {{count}} valores",
     "extrusionOpacity": "Opacidad 3D",
     "extrusionOpacityHint": "Las formas 3D aparecen a partir del zoom {{zoom}}. La opacidad del relleno solo se aplica a la forma plana.",
     "heightColumn": "Columna de altura",
@@ -1412,7 +1412,7 @@
     "kebabCopyStyle": "Copiar estilo",
     "kebabPasteStyle": "Pegar estilo",
     "kebabPasteStyleHint": "Copia primero un estilo de una capa compatible",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Copia {{label}}",
     "audienceHidden": "Oculto para los visitantes de este mapa",
     "drawsNothing": "No se muestra — activa el sombreado o el terreno 3D"
   },
@@ -1518,8 +1518,8 @@
       "off": "Desactivado"
     },
     "confirmDelete": {
-      "message": "¿Está seguro? Esta acción no se puede deshacer.",
-      "messageDissolvesGroup": "¿Está seguro? Esta acción no se puede deshacer y el grupo «{{group}}» también se eliminará.",
+      "message": "¿Eliminar «{{name}}»? Esta acción no se puede deshacer.",
+      "messageDissolvesGroup": "¿Eliminar «{{name}}»? Esta acción no se puede deshacer y el grupo «{{group}}» también se eliminará.",
       "delete": "Eliminar",
       "keep": "Conservar capa"
     },

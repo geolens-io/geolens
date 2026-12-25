@@ -463,24 +463,21 @@ export const StackRow = memo(function StackRow({
                 {categoricalSummary}
               </span>
             )}
-            {/* Live duplicate-disambiguation badge. The label ("Copy N of M")
-                is data-driven so it is rendered verbatim; the hover/sr-only
-                text goes through t(). Mirrors the warning-tone badge in the
-                derived stack (map-stack.ts layerBadges). */}
-            {/* Badges are shrink-0 and would starve the truncating title span
-                to ~2 chars at sidebar width, so cap each at 45% of the row and
-                truncate inside; the title=/tooltip keeps the full text
-                discoverable. */}
+            {/* Tells layers with the same name apart. Its label ("1 of 2") is short
+                enough to show whole beside the name; the tooltip says it is a
+                copy. */}
             {disambiguationLabel && (
               <span
-                title={t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: '{{label}}' })}
+                title={t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: 'Copy {{label}}' })}
                 data-testid="stack-row-disambiguation"
-                className={cn('min-w-0 max-w-[45%] inline-flex items-center rounded-sm px-1 text-2xs font-medium leading-tight', semanticBadgeColors.warning)}
+                className={cn('shrink-0 whitespace-nowrap inline-flex items-center rounded-sm px-1 text-2xs font-medium leading-tight', semanticBadgeColors.warning)}
               >
-                <span className="truncate">{disambiguationLabel}</span>
-                <span className="sr-only">{t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: '{{label}}' })}</span>
+                <span aria-hidden="true">{disambiguationLabel}</span>
+                <span className="sr-only">{t('stackRow.disambiguation', { label: disambiguationLabel, defaultValue: 'Copy {{label}}' })}</span>
               </span>
             )}
+            {/* The longer badges would leave the name about two characters at sidebar
+                width, so each stops at 45% of the row and truncates inside. */}
             {/* Audience-visibility mismatch — this layer's dataset
                 would be silently filtered out for the map's public/shared
                 audience (e.g. a private dataset added to a public map). */}
@@ -774,11 +771,12 @@ export const StackRow = memo(function StackRow({
         message={
           dissolvesGroupName
             ? t('layerEditor.confirmDelete.messageDissolvesGroup', {
+                name: displayName,
                 group: dissolvesGroupName,
                 defaultValue:
-                  'Are you sure? This cannot be undone, and the group "{{group}}" will also be removed.',
+                  'Delete "{{name}}"? This cannot be undone, and the group "{{group}}" will also be removed.',
               })
-            : t('layerEditor.confirmDelete.message', { defaultValue: 'Are you sure? This cannot be undone.' })
+            : t('layerEditor.confirmDelete.message', { name: displayName, defaultValue: 'Delete "{{name}}"? This cannot be undone.' })
         }
         confirmLabel={t('layerEditor.confirmDelete.delete', { defaultValue: 'Delete' })}
         cancelLabel={t('layerEditor.confirmDelete.keep', { defaultValue: 'Keep layer' })}

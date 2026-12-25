@@ -101,7 +101,7 @@
       "selected": "已选中",
       "disabled": "已禁用",
       "unsupported": "不支持",
-      "copy": "副本 {{index}}/{{count}}",
+      "copy": "{{index}}/{{count}}",
       "plugins_one": "{{count}} 个插件",
       "plugins_other": "{{count}} 个插件",
       "landWaterTone": {
@@ -253,7 +253,7 @@
       "grid": "网格"
     },
     "pattern": "图案",
-    "extrusionRange": "范围：{{min}}–{{max}}，共 {{count}} 个要素",
+    "extrusionRange": "{{count}} 个样本值的范围：{{min}}–{{max}}",
     "extrusionOpacity": "3D 不透明度",
     "extrusionOpacityHint": "3D 形状从缩放级别 {{zoom}} 开始显示。填充不透明度仅作用于平面形状。",
     "heightColumn": "高度列",
@@ -1419,7 +1419,7 @@
     "kebabCopyStyle": "复制样式",
     "kebabPasteStyle": "粘贴样式",
     "kebabPasteStyleHint": "请先从匹配的图层复制样式",
-    "disambiguation": "{{label}}",
+    "disambiguation": "副本 {{label}}",
     "audienceHidden": "对此地图的查看者隐藏",
     "drawsNothing": "未显示——请启用山体阴影或 3D 地形"
   },
@@ -1529,8 +1529,8 @@
       "off": "关闭"
     },
     "confirmDelete": {
-      "message": "确定吗？此操作无法撤销。",
-      "messageDissolvesGroup": "确定吗？此操作无法撤销，且分组“{{group}}”也将被移除。",
+      "message": "删除“{{name}}”？此操作无法撤销。",
+      "messageDissolvesGroup": "删除“{{name}}”？此操作无法撤销，且分组“{{group}}”也将被移除。",
       "delete": "删除",
       "keep": "保留图层"
     },

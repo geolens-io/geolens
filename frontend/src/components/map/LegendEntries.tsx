@@ -16,6 +16,8 @@ const DARK_DOT_EDGE = 'dark:not-forced-colors:stroke-white/25 dark:not-forced-co
 export const FORCED_EDGE = 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
 // Dark-mode edge only outside forced colours, where the system edge must win.
 export const SWATCH_EDGE = `dark:not-forced-colors:outline-1 dark:not-forced-colors:outline-white/25 ${FORCED_EDGE}`;
+// Outlines a line, dashes included, so a pale colour stays visible on the legend.
+const LINE_EDGE = 'not-forced-colors:[filter:drop-shadow(0_0_0.5px_var(--foreground))]';
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
 export const UNDERLAY = 'hidden forced-colors:block';
@@ -168,7 +170,7 @@ function SwatchGlyph({ geometryType, color, style: s }: GeometrySwatchProps) {
   if (gt.includes('LINE')) {
     const parts = lineStrokeParts(s?.dash ?? undefined, 2.5);
     return (
-      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle} aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR} ${LINE_EDGE}`} style={opacityStyle} aria-hidden="true">
         {parts.map((part, i) => (
           <line key={`u${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5 * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={`${UNDERLAY} stroke-[CanvasText]`} />
         ))}
@@ -293,7 +295,7 @@ function WidthClassList({ items, breaks, stops, style: s, missingLabel }: ClassL
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
+          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR} ${LINE_EDGE}`} style={opacityStyle}>
             {(item.size ?? 0) > 0 && (
               <>
                 <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />

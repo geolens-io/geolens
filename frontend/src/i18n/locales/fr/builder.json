@@ -101,7 +101,7 @@
       "selected": "Sélectionnée",
       "disabled": "Désactivée",
       "unsupported": "Non compatible",
-      "copy": "Copie {{index}} sur {{count}}",
+      "copy": "{{index}} sur {{count}}",
       "plugins_one": "{{count}} plugin",
       "plugins_other": "{{count}} plugins",
       "landWaterTone": {
@@ -253,7 +253,7 @@
       "grid": "Grille"
     },
     "pattern": "Motif",
-    "extrusionRange": "Plage : {{min}}–{{max}}, {{count}} entités",
+    "extrusionRange": "{{min}}–{{max}} dans un échantillon de {{count}} valeurs",
     "extrusionOpacity": "Opacité 3D",
     "extrusionOpacityHint": "Les formes 3D apparaissent à partir du zoom {{zoom}}. L’opacité du remplissage ne s’applique qu’à la forme plate.",
     "heightColumn": "Colonne de hauteur",
@@ -1412,7 +1412,7 @@
     "kebabCopyStyle": "Copier le style",
     "kebabPasteStyle": "Coller le style",
     "kebabPasteStyleHint": "Copiez d'abord un style depuis une couche compatible",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Copie {{label}}",
     "audienceHidden": "Masqué pour les visiteurs de cette carte",
     "drawsNothing": "Non affiché — activez l'ombrage ou le terrain 3D"
   },
@@ -1518,8 +1518,8 @@
       "off": "Désactivé"
     },
     "confirmDelete": {
-      "message": "Êtes-vous sûr ? Cette action est irréversible.",
-      "messageDissolvesGroup": "Êtes-vous sûr ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
+      "message": "Supprimer « {{name}} » ? Cette action est irréversible.",
+      "messageDissolvesGroup": "Supprimer « {{name}} » ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
       "delete": "Supprimer",
       "keep": "Conserver la couche"
     },

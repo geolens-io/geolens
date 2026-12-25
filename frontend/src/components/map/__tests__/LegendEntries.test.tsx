@@ -160,6 +160,21 @@ describe('LegendClassesList', () => {
     expect(Array.from(dots.container.querySelectorAll('circle[stroke]'), (dot) => dot.getAttribute('stroke-width'))).toEqual(['2', '2']);
   });
 
+  it('outlines pale lines, which would vanish on the legend', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="LineString"
+        classes={[
+          categories([{ value: 'a', color: '#ffffcc' }]),
+          { mode: 'graduated', target: 'width', title: 'Flow', items: [{ color: '#ffffcc', size: 3 }], breaks: [] },
+        ]}
+      />,
+    );
+    const swatches = Array.from(container.querySelectorAll('li svg'));
+    expect(swatches).toHaveLength(2);
+    swatches.forEach((svg) => expect(svg.getAttribute('class')).toContain('drop-shadow'));
+  });
+
   it('draws no title for a lone colour classification', () => {
     render(<LegendClassesList geometryType="Polygon" classes={[categories([{ value: 'a', color: '#ff5a5f' }])]} />);
 

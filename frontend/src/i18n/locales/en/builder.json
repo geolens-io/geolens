@@ -101,7 +101,7 @@
       "selected": "Selected",
       "disabled": "Disabled",
       "unsupported": "Unsupported",
-      "copy": "Copy {{index}} of {{count}}",
+      "copy": "{{index}} of {{count}}",
       "plugins_one": "{{count}} plugin",
       "plugins_other": "{{count}} plugins",
       "landWaterTone": {
@@ -253,7 +253,7 @@
       "grid": "Grid"
     },
     "pattern": "Pattern",
-    "extrusionRange": "Range: {{min}}–{{max}}, {{count}} features",
+    "extrusionRange": "{{min}}–{{max}} in a sample of {{count}} values",
     "extrusionOpacity": "3D opacity",
     "extrusionOpacityHint": "The 3D shapes appear from zoom {{zoom}}. Fill opacity applies only to the flat shape.",
     "heightColumn": "Height column",
@@ -1419,7 +1419,7 @@
     "kebabCopyStyle": "Copy style",
     "kebabPasteStyle": "Paste style",
     "kebabPasteStyleHint": "Copy a style from a matching layer first",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Copy {{label}}",
     "audienceHidden": "Hidden from this map's viewers",
     "drawsNothing": "Not shown — enable Hillshade or 3D terrain"
   },
@@ -1529,8 +1529,8 @@
       "off": "Off"
     },
     "confirmDelete": {
-      "message": "Are you sure? This cannot be undone.",
-      "messageDissolvesGroup": "Are you sure? This cannot be undone, and the group \"{{group}}\" will also be removed.",
+      "message": "Delete \"{{name}}\"? This cannot be undone.",
+      "messageDissolvesGroup": "Delete \"{{name}}\"? This cannot be undone, and the group \"{{group}}\" will also be removed.",
       "delete": "Delete",
       "keep": "Keep layer"
     },

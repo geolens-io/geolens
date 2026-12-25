@@ -34,6 +34,7 @@ import {
   stdDevBreaks,
   manualBreaks,
 } from '@/lib/classification';
+import { breakLabel } from '@/lib/legend-utils';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { isGenericGeometryType } from '@/components/builder/layer-adapters/shared';
 import { isBooleanColumn, isIntegerColumn, isNumericColumn } from '@/lib/column-utils';
@@ -1040,13 +1041,7 @@ export function DataDrivenStyleEditor({
           <div className="text-xs text-muted-foreground">{t('dataDriven.colors')}</div>
           <div className="max-h-36 overflow-y-auto space-y-0.5">
             {layer.style_config.colors.map((color, i) => {
-              const breaks = layer.style_config!.breaks!;
-              const label =
-                i === 0
-                  ? `< ${breaks[0]}`
-                  : i === breaks.length
-                    ? `≥ ${breaks[breaks.length - 1]}`
-                    : `${breaks[i - 1]} – ${breaks[i]}`;
+              const label = breakLabel(i, layer.style_config!.breaks!);
               return (
                 <div key={i} className="flex items-center gap-2">
                   <SwatchColorPopover

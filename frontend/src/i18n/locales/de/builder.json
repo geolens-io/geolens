@@ -101,7 +101,7 @@
       "selected": "Ausgewählt",
       "disabled": "Deaktiviert",
       "unsupported": "Nicht unterstützt",
-      "copy": "Kopie {{index}} von {{count}}",
+      "copy": "{{index}} von {{count}}",
       "plugins_one": "{{count}} Plugin",
       "plugins_other": "{{count}} Plugins",
       "landWaterTone": {
@@ -253,7 +253,7 @@
       "grid": "Raster"
     },
     "pattern": "Muster",
-    "extrusionRange": "Bereich: {{min}}–{{max}}, {{count}} Objekte",
+    "extrusionRange": "{{min}}–{{max}} in einer Stichprobe von {{count}} Werten",
     "extrusionOpacity": "3D-Deckkraft",
     "extrusionOpacityHint": "Die 3D-Formen erscheinen ab Zoom {{zoom}}. Die Deckkraft der Fläche gilt nur für die flache Form.",
     "heightColumn": "Höhenspalte",
@@ -1412,7 +1412,7 @@
     "kebabCopyStyle": "Stil kopieren",
     "kebabPasteStyle": "Stil einfügen",
     "kebabPasteStyleHint": "Kopiere zuerst einen Stil von einer passenden Ebene",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Kopie {{label}}",
     "audienceHidden": "Für die Betrachter dieser Karte ausgeblendet",
     "drawsNothing": "Nicht sichtbar — Schummerung oder 3D-Terrain aktivieren"
   },
@@ -1518,8 +1518,8 @@
       "off": "Aus"
     },
     "confirmDelete": {
-      "message": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "messageDissolvesGroup": "Sind Sie sicher? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
+      "message": "„{{name}}“ löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+      "messageDissolvesGroup": "„{{name}}“ löschen? Diese Aktion kann nicht rückgängig gemacht werden, und die Gruppe „{{group}}“ wird ebenfalls entfernt.",
       "delete": "Löschen",
       "keep": "Layer behalten"
     },

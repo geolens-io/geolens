@@ -107,6 +107,13 @@ describe('LabelEditor LAYER-01 — toggle no-op when no columns available', () =
 });
 
 describe('LabelEditor accessibility', () => {
+  it('names the column and anchor lists', () => {
+    renderLabelEditor({ column: 'name', fontSize: 12 });
+
+    expect(screen.getByRole('combobox', { name: 'Column' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Anchor' })).toBeInTheDocument();
+  });
+
   it('gives label switches explicit accessible names', () => {
     renderLabelEditor({
       column: 'name',

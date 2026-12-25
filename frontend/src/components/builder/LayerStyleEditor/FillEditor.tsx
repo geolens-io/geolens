@@ -159,7 +159,6 @@ export function FillEditor({
               min: range.min,
               max: range.max,
               count: formatNumber(range.count),
-              defaultValue: 'Range: {{min}}–{{max}}, {{count}} features',
             })}
           </div>
         );

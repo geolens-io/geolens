@@ -890,6 +890,12 @@ restart and what to do when an upgrade fails partway.
   features that have none, which the map draws in gray.
 - The **More actions** button for several selected layers is no longer cut off,
   and opening it no longer pushes the layer panel sideways.
+- In the layer list, the badge on layers with the same name reads **1 of 2**
+  and is no longer cut off, and the delete confirmation names the layer. The
+  style editor rounds class breaks as the legend does, and it says that a height
+  column's range comes from a sample. Pale line colors have a thin outline in
+  the legend, and the label settings' Column and Anchor lists have names for
+  screen readers.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now
