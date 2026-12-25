@@ -41,6 +41,7 @@ import {
   makeBuilderMap,
 } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { getParentGroupId } from '@/components/builder/folder-groups';
 import type { MapLayerDiffRequest, MapLayerInput, MapLayerResponse, MapResponse } from '@/types/api';
 import { removeMutationFrom } from '@/components/builder/__tests__/fixtures/map-builder-fixtures';
 
@@ -241,6 +242,34 @@ describe('duplicate-layer-on-save: Save-diff baseline sync', () => {
     expect(mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff)).toEqual([
       { order: ['keep', 'below', 'copy'] },
     ]);
+  });
+
+  it.each([
+    ['ungrouped after the copy arrived', false],
+    ['ungrouped while the copy was being made', true],
+  ])('takes a duplicate out of its folder for good when the folder is %s', async (_name, ungroupFirst) => {
+    const child = makeBuilderLayer({
+      id: 'child',
+      sort_order: 0,
+      style_config: { builder: { folderGroupId: 'group-1', folderGroupName: 'Transit' } },
+    });
+    const { result, mutate } = renderCombined(makeBuilderMap([child, { ...keep, sort_order: 1 }]));
+    act(() => { result.current.handleDuplicateRendering('child'); });
+    const [{ data }, { onSuccess }] = mutate.mock.calls[0];
+    // The copy is stored with its source's folder marker.
+    expect(data.style_config.builder.folderGroupId).toBe('group-1');
+    const arrive = () => act(() => { onSuccess(makeBuilderLayer({ ...data, id: 'copy' })); });
+    if (!ungroupFirst) arrive();
+    act(() => { result.current.handleUngroup('group-1'); });
+    if (ungroupFirst) arrive();
+    expect(result.current.localLayers.map((l) => [l.id, getParentGroupId(l)])).toEqual([
+      ['child', null], ['copy', null], ['keep', null],
+    ]);
+
+    await act(async () => { await result.current.handleSave(); });
+    const [{ diff }] = mockPatchMapLayersMutateAsync.mock.calls[0];
+    const cleared = diff.updated.filter((patch: { style_config?: unknown }) => patch.style_config === null);
+    expect(cleared.map((patch: { id: string }) => patch.id)).toEqual(['child', 'copy']);
   });
 
   it('grouped add-dataset: the created layer is not diff.added, but its folder-group membership still shows as an update diff (must not silently drop the PATCH)', async () => {

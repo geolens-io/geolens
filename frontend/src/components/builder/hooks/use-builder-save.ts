@@ -294,8 +294,12 @@ function applyBaselineRegistration(
 ): MapLayerResponse[] {
   if ('add' in registration) {
     const layer = registration.add;
+    if (baseline.some((l) => l.id === layer.id)) return baseline;
     // -1 marks a layer whose stored position no save has set yet; buildLayerDiff reads it.
-    return baseline.some((l) => l.id === layer.id) ? baseline : [...baseline, { ...layer, sort_order: -1 }];
+    // A duplicate is stored with its source's folder marker, which preparing the
+    // baseline keeps only on a layer that names the folder as its parent.
+    const parentGroupId = getPersistedFolderGroup(layer)?.id ?? null;
+    return [...baseline, { ...layer, sort_order: -1, parent_group_id: parentGroupId } as MapLayerResponse];
   }
   return baseline.filter((l) => !registration.remove.has(l.id));
 }

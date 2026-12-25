@@ -1091,12 +1091,16 @@ export function useBuilderLayers(
       { mapId, data },
       {
         onSuccess: (createdLayer) => whenActive(() => {
+          // The stack doesn't draw a row whose folder was removed while the request ran.
+          const parentGroupId = layersRef.current.some((l) => l.id === sourceParentGroupId)
+            ? sourceParentGroupId
+            : null;
           // The updater stays pure; the useLayoutEffect mirror syncs layersRef
           // from committed state, the one StrictMode-safe place the ref updates.
           setLocalLayers((prev) => {
             if (prev.some((candidate) => candidate.id === createdLayer.id)) return prev;
-            const duplicate: GroupedLayer = sourceParentGroupId
-              ? { ...createdLayer, parent_group_id: sourceParentGroupId }
+            const duplicate: GroupedLayer = parentGroupId
+              ? { ...createdLayer, parent_group_id: parentGroupId }
               : { ...createdLayer };
             const sourceIdx = prev.findIndex((candidate) => candidate.id === layerId);
             const next = [...prev];
