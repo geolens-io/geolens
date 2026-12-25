@@ -834,6 +834,9 @@ restart and what to do when an upgrade fails partway.
   you had to scroll sideways to see whether a job had failed.
 - On a short screen, or at 200% zoom, a story's map gives up height to its text,
   and its zoom and fullscreen buttons sit in one row.
+- Screen readers announce the names of the Keywords and date popovers in search,
+  a tab panel shows when it has keyboard focus, and the resource link in an
+  opened audit log row has enough contrast.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.

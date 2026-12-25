@@ -599,6 +599,8 @@ export function AuditLogViewer() {
                     <Fragment key={log.id}>
                       <TableRow
                         data-state={expandedId === log.id ? 'selected' : undefined}
+                        // The resource link needs the lighter fill to keep 4.5:1.
+                        className="data-[state=selected]:bg-muted/50"
                       >
                         <TableCell>
                           <Button

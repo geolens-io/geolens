@@ -69,6 +69,12 @@ describe('FilterPanel', () => {
     useAuthStore.setState({ token: null });
   });
 
+  it.each(['Keywords', 'Date Added', 'Dates covered by the data'])('names the %s popover', async (name) => {
+    render(<FilterPanel totalResults={1} showMobile={false} />);
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(await screen.findByRole('dialog', { name })).toBeInTheDocument();
+  });
+
   it('renders badge text with counts from useFacets', () => {
     render(<FilterPanel totalResults={18} allTypesTotal={18} />);
 

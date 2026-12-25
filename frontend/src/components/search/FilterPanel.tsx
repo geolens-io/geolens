@@ -158,7 +158,7 @@ export function FilterPanel({
             {t('filters.dateRange')}
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64">
+        <PopoverContent align="start" className="w-64" aria-label={t('filters.dateRange')}>
           <DateAddedFields
             idPrefix="filter"
             compact
@@ -195,7 +195,11 @@ export function FilterPanel({
             {t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-64">
+        <PopoverContent
+          align="start"
+          className="w-64"
+          aria-label={t('filters.dataCoverageDate', { defaultValue: 'Dates covered by the data' })}
+        >
           <DataCoverageFields idPrefix="filter" compact />
         </PopoverContent>
       </Popover>
