@@ -196,6 +196,9 @@ export function JobList() {
     setPage(0);
   }
 
+  // Below xl the status sits under the filename instead. A list sorted by status keeps the column, so its header shows the order.
+  const statusColumnClass = sortField === 'status' ? undefined : 'max-xl:hidden';
+
   const skip = page * PAGE_SIZE;
 
   const { data, isLoading, error, refetch } = useAdminJobs({
@@ -322,7 +325,7 @@ export function JobList() {
                 <TableHead>{t('jobs.table.createdAt')}</TableHead>
                 <TableHead>{t('jobs.table.user')}</TableHead>
                 <TableHead>{t('jobs.table.filename')}</TableHead>
-                <TableHead>{t('jobs.table.status')}</TableHead>
+                <TableHead className={statusColumnClass}>{t('jobs.table.status')}</TableHead>
                 <TableHead>{t('jobs.table.duration')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -332,7 +335,7 @@ export function JobList() {
                 { width: 'w-28' },
                 { width: 'w-20' },
                 { width: 'w-32' },
-                { width: 'w-16', rounded: true },
+                { width: 'w-16', rounded: true, cellClassName: statusColumnClass },
                 { width: 'w-12' },
               ]} />
             </TableBody>
@@ -350,7 +353,7 @@ export function JobList() {
                     defaultValue: 'Tab to the details control, then use Up and Down arrows to move between rows.',
                   })}
                 </p>
-                <Table aria-label={t('jobs.title')} containerFocusable={false}>
+                <Table aria-label={t('jobs.title')} containerFocusable={false} className="max-xl:[&_td]:px-2 max-xl:[&_th]:px-2">
                 <TableHeader>
                   <TableRow>
                     {/* The disclosure column has no data to order by. */}
@@ -379,6 +382,7 @@ export function JobList() {
                       onSort={handleSort}
                     />
                     <SortableColumnHeader
+                      className={statusColumnClass}
                       label={t('jobs.table.status')}
                       field="status"
                       activeField={sortField}
@@ -400,6 +404,18 @@ export function JobList() {
                 <TableBody>
                   {(data?.jobs ?? []).map((job) => {
                     const badge = jobBadge(t, job);
+                    const jobStatus = (
+                      <>
+                        <Badge variant="outline" className={`text-xs ${badge.className}`}>
+                          {badge.label}
+                        </Badge>
+                        {job.status === 'failed' && job.can_retry && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {t('jobs.retryAvailable')}
+                          </p>
+                        )}
+                      </>
+                    );
                     return (
                     <Fragment key={job.id}>
                       <TableRow
@@ -449,25 +465,18 @@ export function JobList() {
                         <TableCell>
                           {job.username ?? '-'}
                         </TableCell>
-                        <TableCell
-                          className="max-w-[36vw] truncate sm:max-w-48 lg:max-w-none"
-                          title={job.source_filename ?? undefined}
-                        >
-                          {job.source_filename ? getIngestSourceLabel(t, job.source_filename) : '-'}
-                        </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={`text-xs ${badge.className}`}
+                          <div
+                            className="max-w-[36vw] truncate sm:max-w-48 lg:max-w-64 xl:max-w-none"
+                            title={job.source_filename ?? undefined}
                           >
-                            {badge.label}
-                          </Badge>
-                          {job.status === 'failed' && job.can_retry && (
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {t('jobs.retryAvailable')}
-                            </p>
-                          )}
+                            {job.source_filename ? getIngestSourceLabel(t, job.source_filename) : '-'}
+                          </div>
+                          <div data-testid="job-status-compact" className="mt-1 xl:hidden">
+                            {jobStatus}
+                          </div>
                         </TableCell>
+                        <TableCell className={statusColumnClass}>{jobStatus}</TableCell>
                         <TableCell>
                           {formatDuration(job.started_at, job.completed_at)}
                         </TableCell>

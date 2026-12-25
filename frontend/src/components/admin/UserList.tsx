@@ -116,6 +116,15 @@ function parseRoleFilter(raw: string | null): string {
   return raw && FILTER_ROLES.has(raw) ? raw : '';
 }
 
+function UserStatusBadge({ status }: Pick<UserResponse, 'status'>) {
+  const { t } = useTranslation('admin');
+  return (
+    <Badge variant="outline" className={userStatusColors[status]}>
+      {t(`users.status.${status}`)}
+    </Badge>
+  );
+}
+
 export function UserList() {
   const { t } = useTranslation('admin');
   const currentUserId = useAuthStore((state) => state.user?.id);
@@ -143,6 +152,9 @@ export function UserList() {
   const sortField = parseSortField(searchParams.get('sort'));
   const sortOrder = parseSortOrder(searchParams.get('order'));
   const roleFilter = parseRoleFilter(searchParams.get('role'));
+
+  // Below xl the status sits under the username instead. A list sorted by status keeps the column, so its header shows the order.
+  const statusColumnClass = sortField === 'status' ? undefined : 'max-xl:hidden';
 
   function handleRoleFilter(role: string) {
     const params = new URLSearchParams(searchParams);
@@ -318,6 +330,7 @@ export function UserList() {
                     SORTABLE_FIELDS. */}
                 <TableHead>{t('users.table.roles')}</TableHead>
                 <SortableColumnHeader
+                  className={statusColumnClass}
                   label={t('users.table.status')}
                   field="status"
                   activeField={sortField}
@@ -348,7 +361,7 @@ export function UserList() {
                   { width: 'w-24' },
                   { width: 'w-32' },
                   { width: 'w-14', rounded: true },
-                  { width: 'w-16', rounded: true },
+                  { width: 'w-16', rounded: true, cellClassName: statusColumnClass },
                   { width: 'w-20' },
                   { width: 'w-20' },
                   { width: 'w-20' },
@@ -392,7 +405,12 @@ export function UserList() {
                     key={user.id}
                     className={cn(STICKY_END_ROW, !user.is_active && 'text-muted-foreground')}
                   >
-                    <TableCell className="font-medium">{user.username}</TableCell>
+                    <TableCell className="font-medium">
+                      {user.username}
+                      <div data-testid="user-status-compact" className="mt-1 xl:hidden">
+                        <UserStatusBadge status={user.status} />
+                      </div>
+                    </TableCell>
                     <TableCell>{user.email ?? '-'}</TableCell>
                     <TableCell>
                       <div className="flex gap-1">
@@ -403,17 +421,7 @@ export function UserList() {
                         ))}
                       </div>
                     </TableCell>
-                    <TableCell>
-                      {(() => {
-                        const colorKey = user.status;
-                        const label = t(`users.status.${user.status}`);
-                        return (
-                          <Badge variant="outline" className={userStatusColors[colorKey]}>
-                            {label}
-                          </Badge>
-                        );
-                      })()}
-                    </TableCell>
+                    <TableCell className={statusColumnClass}><UserStatusBadge status={user.status} /></TableCell>
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {user.quota_usage == null ? '—' : (
                         <>

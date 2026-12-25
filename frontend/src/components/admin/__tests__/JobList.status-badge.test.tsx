@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/test-utils';
+import { render, screen, within } from '@/test/test-utils';
 import { JobList } from '../JobList';
 
 const { mockUseAdminJobs } = vi.hoisted(() => ({ mockUseAdminJobs: vi.fn() }));
@@ -38,13 +38,16 @@ function mockJobs(overrides: Record<string, unknown> = {}) {
   });
 }
 
+/** The badge under the filename, shown below xl. */
+const compactStatus = () => within(screen.getByTestId('job-status-compact'));
+
 describe('JobList status badge', () => {
   it('shows the translated label for a fanned-out job instead of the raw value', () => {
     mockJobs({ status: 'fanned_out' });
 
     render(<JobList />);
 
-    expect(screen.getByText('Fanned out')).toBeInTheDocument();
+    expect(compactStatus().getByText('Fanned out')).toBeInTheDocument();
     expect(screen.queryByText('fanned_out')).not.toBeInTheDocument();
   });
 
@@ -53,7 +56,7 @@ describe('JobList status badge', () => {
 
     render(<JobList />);
 
-    expect(screen.getByText('Unknown (quarantined)')).toBeInTheDocument();
+    expect(compactStatus().getByText('Unknown (quarantined)')).toBeInTheDocument();
   });
 });
 
@@ -63,7 +66,7 @@ describe('JobList held replacement', () => {
 
     render(<JobList />);
 
-    expect(screen.getByText('Awaiting review', { selector: '[data-slot="badge"]' })).toBeInTheDocument();
+    expect(compactStatus().getByText('Awaiting review')).toBeInTheDocument();
     expect(screen.queryByText('Failed', { selector: '[data-slot="badge"]' })).not.toBeInTheDocument();
   });
 
@@ -72,6 +75,28 @@ describe('JobList held replacement', () => {
 
     render(<JobList />);
 
-    expect(screen.getByText('Reviewed')).toBeInTheDocument();
+    expect(compactStatus().getByText('Reviewed')).toBeInTheDocument();
+  });
+});
+
+describe('JobList status on narrow screens', () => {
+  it('sits under the filename below xl in place of the Status column', () => {
+    mockJobs({ status: 'failed' });
+
+    render(<JobList />);
+
+    const compact = screen.getByTestId('job-status-compact');
+    expect(compact).toHaveClass('xl:hidden');
+    expect(compact).toHaveTextContent('Failed');
+    expect(compact.closest('td')).toHaveTextContent('roads.geojson');
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveClass('max-xl:hidden');
+  });
+
+  it('keeps the Status column while the list is sorted by it', () => {
+    mockJobs({ status: 'failed' });
+
+    render(<JobList />, { route: '/admin/jobs?sort=status&order=asc' });
+
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).not.toHaveClass('max-xl:hidden');
   });
 });

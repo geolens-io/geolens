@@ -829,6 +829,9 @@ restart and what to do when an upgrade fails partway.
   visible.
 - On a shared map, the open basemap menu now sits above the legend. In windows
   up to about 1366 px wide, a long legend could cover the first choices.
+- Below 1280 px, the admin Jobs list shows a job's status under its filename,
+  and the Users list shows an account's status under its username. On tablets,
+  you had to scroll sideways to see whether a job had failed.
 - The Collections and Maps pages use the same sizes and spacing for their
   buttons, counts, search fields and card titles. Collection cards show when a
   collection was last updated, which matches the default sort order.
