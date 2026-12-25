@@ -1607,7 +1607,9 @@ async def apply_manifest(
     caller = IdentitySnapshot.of(user, session=True)
 
     async def publishable() -> set[str]:
-        trial = request.model_copy(update={"dry_run": True})
+        # Judging an entry settles its publication in place, and the apply has
+        # to settle it again from what was sent.
+        trial = request.model_copy(update={"dry_run": True}, deep=True)
         checked = await _run_entries(db, trial, caller, http_request)
         maps = await run_manifest_maps(db, trial, caller, checked, http_request)
         return {result.map_key for result in maps or () if result.action != "error"}

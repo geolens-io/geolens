@@ -32,7 +32,7 @@ class ManifestMapResult:
     Attributes:
         map_key (str):
         action (ManifestMapResultAction): What apply did, or in a dry run would do, with the map. A map with an error
-            message is `error`, and nothing was written for it.
+            message is `error`, and nothing was written for it, unless info A077 says that its sharing was lowered first.
         map_id (None | Unset | UUID): The map the key names, when the caller may edit it, or the map an apply created.
         messages (list[ManifestMessage] | Unset):
         visibility (None | str | Unset): Who can see the map after the apply, or in a dry run would. Null for a map in

@@ -445,7 +445,8 @@ async def resolve_entry_groups(
         level=fields.visibility,
     )
     fields.role_granted = plan.role_granted
-    fields.groups_planned_from = existing.record.visibility if existing else None
+    level = existing.record.visibility if existing else None
+    fields.groups_planned_from = level
     fields.groups_granted = list(plan.granted)
     if not plan.unchanged:
         fields.groups, fields.group_names = plan.group_ids, plan.names
@@ -463,6 +464,7 @@ async def resolve_entry_groups(
                         "more people, so its groups would stay as they are. "
                         "This publish also removes groups, which would keep "
                         f"their access, so {dataset.title!r} was not updated."
+                        + (f" {_level_kept(level)}" if level else "")
                     ),
                     fix=(
                         "Change the dataset's groups in GeoLens, or publish "
@@ -673,6 +675,10 @@ async def refuse_a_share_its_job_refuses(
     )
 
 
+def _level_kept(level: str) -> str:
+    return f"The dataset keeps the level it has, {level.capitalize()}."
+
+
 def _job_refused_message(
     dataset: ManifestDataset,
     because: str | None,
@@ -713,7 +719,7 @@ def _job_refused_message(
             part
             for part in (
                 *parts,
-                f"The dataset keeps the level it has, {level.capitalize()}.",
+                _level_kept(level),
             )
             if part
         ),

@@ -70,8 +70,8 @@ async def links_retired_last(session: AsyncSession) -> AsyncIterator[set[uuid.UU
     layer: run every refusing step inside the block, and commit after it. A
     commit while a revocation is held raises ``RuntimeError``.
 
-    The set it yields holds, after the outermost block, the maps that lost a
-    working share link or embed by becoming narrower."""
+    The set it yields holds, after the outermost block, the maps that had
+    an active share link or embed ended by becoming narrower."""
     ended: set[uuid.UUID] = set()
     if _HELD_REVOCATIONS in session.info:
         yield ended

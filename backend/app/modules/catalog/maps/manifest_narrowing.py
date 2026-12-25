@@ -8,7 +8,7 @@ the shared-map guard judges the datasets on the maps as they are stored.
 
 Lowering a map can't be undone, since it ends the map's share links. The
 publish is therefore run dry first, and only the maps it would then publish
-are lowered.
+are lowered, each only while it is the version the dry run judged.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -79,6 +80,15 @@ from app.platform.record_audience import (
 )
 from app.platform.request_credential import is_publish_key
 
+# Every map a dry run fails can fail another one in the next, and each dry
+# run costs as much as the publish.
+MAX_DRY_RUNS = 5
+
+MAP_CHANGED = (
+    "This map was changed during the publish, so its sharing was left as it "
+    "is. Publish again."
+)
+
 log = structlog.get_logger()
 
 
@@ -87,6 +97,7 @@ class _Narrowing:
     # Read before the transaction ends, which expires the map.
     map_id: uuid.UUID
     map_obj: Map
+    version: datetime
     # None keeps the map's.
     write_visibility: str | None
     share: SharePlan | None
@@ -190,6 +201,7 @@ async def _plan(
     return _Narrowing(
         map_obj.id,
         map_obj,
+        map_obj.updated_at,
         write_visibility,
         share,
         is_admin,
@@ -264,23 +276,25 @@ async def _lowered_first(
     user: Identity,
     entries: Mapping[uuid.UUID, EntrySharing],
 ) -> dict[str, Any]:
-    """Info A077, for a map whose own publish then writes nothing. Read after
-    the datasets were published, to name those that keep their old level."""
+    """Info A077, for a map whose own publish then writes nothing. It tells
+    what this publish did, which stays true when the map is shared again or
+    published later. Read after the datasets were published, to name those
+    that kept their old level."""
     waiting = await _datasets_to_narrow(session, plan.map_id, user, entries)
     text = (
-        f"Fewer people can see the map {short(entry.name)!r} now. It is "
-        f"{plan.sharing.visibility.capitalize()}: "
-        f"{_readers(plan.sharing, plan.group_names)}. The rest of the map was "
-        "not updated."
+        f"This publish took readers away from the map {short(entry.name)!r} and "
+        f"left it {plan.sharing.visibility.capitalize()}: "
+        f"{_readers(plan.sharing, plan.group_names)} could then see it."
     )
-    fix = "Publish the map again."
     if plan.links_ended:
-        text += " Its share links and embeds no longer work."
+        text += " Its share links and embeds stopped working."
+    text += " When it answered, the rest of the map was not updated"
+    fix = "Publish the map again."
     if waiting:
-        fix = "Publish again once the datasets are ready."
+        fix = "See the datasets' own messages, then publish again."
         names = listed([f"{title} ({now.capitalize()})" for title, now in waiting])
-        text += f" Datasets still shared as before: {names}."
-    return message(SHARING_LOWERED_FIRST, "info", text, fix=fix)
+        text += f", and these datasets were still shared as before: {names}"
+    return message(SHARING_LOWERED_FIRST, "info", f"{text}.", fix=fix)
 
 
 async def _narrow_one(
@@ -289,19 +303,23 @@ async def _narrow_one(
     user: Identity,
     entries: Mapping[uuid.UUID, EntrySharing],
     *,
-    write: bool,
+    judged: _Narrowing | None,
     ip_address: str | None,
 ) -> _Narrowing | str | None:
-    """Plan one map and, with ``write``, write and commit its sharing. Ends
-    the transaction either way. A map that can't be narrowed is left as it
+    """Plan one map and, when a dry run ``judged`` it, write and commit its
+    sharing if the map hasn't changed since. Ends the transaction either way.
+    A map that can't be narrowed is left as it
     is, and then blocks its datasets as any other shared map does; the reason
     is returned when the attempt was refused or failed."""
     try:
-        if write:
+        if judged is not None:
             await _lock_map_key(session, entry.key)
             await lock_entry_groups(session, entry)
-        plan = await _plan(session, entry, user, entries, lock=write)
-        if plan is not None and write:
+        plan = await _plan(session, entry, user, entries, lock=judged is not None)
+        if judged is not None:
+            if plan is None or plan.version != judged.version:
+                await session.rollback()
+                return MAP_CHANGED
             async with links_retired_last(session) as ended:
                 await _narrow(session, plan, user, ip_address)
             plan = replace(plan, links_ended=plan.map_id in ended)
@@ -332,7 +350,8 @@ async def maps_narrowed_first(
     dataset id, the sharing each entry names for its dataset.
 
     ``publishable`` runs the whole publish dry and returns the keys of the
-    maps it would write; no other map is narrowed. An apply then commits each
+    maps it would write; no other map is narrowed, and none at all while
+    ``MAX_DRY_RUNS`` runs each still fail one. An apply then commits each
     map's sharing. A dry run writes nothing, and the shared-map guard judges
     those maps as planned inside the block. The dict it yields holds, once
     the block ends, by map key the message a map's result carries when its
@@ -341,13 +360,13 @@ async def maps_narrowed_first(
     notes: dict[str, dict[str, Any]] = {}
     by_key = {entry.key: entry for entry in maps}
 
-    async def narrow(entry: Any, *, write: bool) -> None:
+    async def narrow(entry: Any, judged: _Narrowing | None = None) -> None:
         plan = await _narrow_one(
-            session, entry, user, entries, write=write, ip_address=ip_address
+            session, entry, user, entries, judged=judged, ip_address=ip_address
         )
         if isinstance(plan, _Narrowing):
             planned[entry.key] = plan
-        elif plan is not None and write:
+        elif plan is not None and judged is not None:
             notes[entry.key] = message(OTHER_REFUSAL, "error", plan)
 
     def judged() -> dict[uuid.UUID, PlannedSharing]:
@@ -361,18 +380,22 @@ async def maps_narrowed_first(
         and (entry.visibility is not None or entry.groups is not None)
     ]
     for entry in lowering if await _may_edit_maps(session, user) else ():
-        await narrow(entry, write=False)
+        await narrow(entry)
     # A map left out blocks its datasets again, which can fail another map.
-    while planned:
+    for _ in range(MAX_DRY_RUNS):
+        if not planned:
+            break
         with judging_maps_as(session, judged()):
             passing = await publishable()
         if planned.keys() <= set(passing):
             break
         planned = {key: plan for key, plan in planned.items() if key in passing}
+    else:
+        planned = {}
     if not dry_run:
-        wanted, planned = list(planned), {}
-        for key in wanted:
-            await narrow(by_key[key], write=True)
+        passed, planned = planned, {}
+        for key, plan in passed.items():
+            await narrow(by_key[key], plan)
     with judging_maps_as(session, judged() if dry_run else {}):
         yield notes
     if dry_run:

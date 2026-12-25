@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -22,7 +23,9 @@ from app.modules.catalog.maps.models import Map, MapGroupGrant, MapShareToken
 from app.modules.catalog.stories.models import Story
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.extensions.defaults_processing_port import DefaultProcessingPort
+from app.platform.jobs.models import IngestJob
 from app.processing.ingest import manifest_maps, manifest_service
+from app.processing.ingest.manifest_reservation import downloading_stage_marker
 from tests.factories import create_dataset, stored_api_key
 from tests.test_manifest_blocked_reapply import _KEY as _HELD_KEY, _held_apply
 from tests.test_manifest_dataset_fields import (
@@ -279,11 +282,14 @@ async def test_replaced_data_becomes_private_when_its_job_publishes(
     assert waiting.action == "error"
     assert _coded(waiting) == [("A052", "error"), ("A077", "info")]
     assert waiting.messages[1].message == (
-        "Fewer people can see the map 'Springfield parks' now. It is Private: "
-        "only its owner and administrators. The rest of the map was not "
-        "updated. Datasets still shared as before: Road centerlines (Internal)."
+        "This publish took readers away from the map 'Springfield parks' and "
+        "left it Private: only its owner and administrators could then see it. "
+        "When it answered, the rest of the map was not updated, and these "
+        "datasets were still shared as before: Road centerlines (Internal)."
     )
-    assert waiting.messages[1].fix == "Publish again once the datasets are ready."
+    assert waiting.messages[1].fix == (
+        "See the datasets' own messages, then publish again."
+    )
 
     if reshared:
         await _reshare(map_id, "internal")
@@ -323,7 +329,7 @@ async def test_a_held_dataset_is_named_with_the_level_it_still_has(
 
     assert (result.action, result.run_id) == ("blocked", held.run_id), result
     assert _coded(on_map) == [("A052", "error"), ("A077", "info")]
-    assert "It is Private: only its owner" in on_map.messages[1].message
+    assert "left it Private: only its owner" in on_map.messages[1].message
     assert on_map.messages[1].message.endswith("as before: Roads (Internal).")
     assert (await _record(test_db_session, held.dataset_id))[0] == "internal"
     assert await _level(test_db_session, map_id) == "private"
@@ -689,6 +695,85 @@ async def test_a_busy_map_is_named_as_the_reason(test_db_session, user, data):
     assert await _level(test_db_session, map_id) == "internal"
 
 
+async def test_a_map_edited_after_the_dry_run_keeps_its_level_and_links(
+    test_db_session, user, data
+):
+    """The dry run judged another version of the map, whose publish may now
+    be refused after its links ended."""
+    dataset_id, map_id = await _both(test_db_session, user, data, "public")
+    await _share_link(test_db_session, map_id, user.id)
+    real = manifest_narrowing._narrow_one
+
+    async def edited_first(*args, judged, **kwargs):
+        if judged is not None:
+            async with db_module.async_session() as other:
+                await other.execute(
+                    update(Map).where(Map.id == map_id).values(name="Renamed")
+                )
+                await other.commit()
+        return await real(*args, judged=judged, **kwargs)
+
+    with patch.object(manifest_narrowing, "_narrow_one", edited_first):
+        result, [on_map], _ = await _publish(
+            test_db_session,
+            user,
+            data(visibility="private"),
+            _map_entry(visibility="private"),
+        )
+
+    assert _coded(result) == [("A056", "error")]
+    assert _coded(on_map) == [("A052", "error"), ("A099", "error")]
+    assert on_map.messages[1].message == manifest_narrowing.MAP_CHANGED
+    assert await _record(test_db_session, dataset_id) == ("public", "published")
+    assert await _level(test_db_session, map_id) == "public"
+    assert await _live_links(test_db_session, map_id) == 1
+
+
+async def test_several_maps_of_one_publish_are_all_lowered(test_db_session, user, data):
+    """Lowering one doesn't make the next look edited."""
+    group = await _group(test_db_session, user.id)
+    dataset_id, map_id = await _both(test_db_session, user, data, "internal")
+    layer = _layer(dataset_key=DATA)
+    second = _map("second-map", layer, visibility="internal")
+    third = _map("third-map", layer, visibility="internal")
+    made = await _apply_maps(test_db_session, user, second, third)
+    ids = [map_id, *(result.map_id for result in made.maps)]
+    sharing = {"visibility": "private", "groups": [str(group.id)]}
+
+    result, maps, _ = await _publish(
+        test_db_session,
+        user,
+        data(**sharing),
+        _map_entry(**sharing),
+        {**second, "visibility": "private"},
+        {**third, **sharing},
+    )
+
+    assert (result.action, [m.action for m in maps]) == ("update", ["update"] * 3)
+    assert (await _record(test_db_session, dataset_id))[0] == "restricted"
+    assert [await _level(test_db_session, id_) for id_ in ids] == [
+        "restricted",
+        "private",
+        "restricted",
+    ]
+
+
+async def test_a_map_published_alone_to_a_group_records_the_level_it_had(
+    test_db_session, user, data
+):
+    group = await _group(test_db_session, user.id)
+    _, map_id = await _both(test_db_session, user, data, "internal")
+
+    entry = _map_entry(visibility="private", groups=[str(group.id)])
+    await _apply_maps(test_db_session, user, entry)
+
+    assert [
+        (event.details["previous"], event.details["current"])
+        for event in await _history(test_db_session, map_id)
+        if event.action == "map.visibility_update"
+    ] == [("internal", "restricted")]
+
+
 async def test_a_layer_by_id_keeps_the_general_answer(test_db_session, user, data):
     """What a key belongs to isn't told to a layer that names the dataset by id."""
     dataset_id, _ = await _both(test_db_session, user, data, "internal")
@@ -762,7 +847,7 @@ async def test_a_waiting_map_says_when_its_links_ended(
     )
 
     assert _coded(waiting) == [("A052", "error"), ("A077", "info")]
-    ended = "Its share links and embeds no longer work." in waiting.messages[1].message
+    ended = "Its share links and embeds stopped working." in waiting.messages[1].message
     assert ended == linked
     assert await _live_links(test_db_session, map_id) == 0
 
@@ -835,6 +920,80 @@ async def test_maps_that_fail_one_after_another_end_the_judging(
     assert [await _level(test_db_session, id_) for id_ in ids] == ["internal"] * 3
     for dataset_id in (parks_id, roads_id):
         assert (await _record(test_db_session, dataset_id))[0] == "internal"
+
+
+@pytest.mark.parametrize(("limit", "level"), [(2, "private"), (1, "internal")])
+async def test_no_map_is_lowered_when_the_dry_runs_run_out(
+    client, test_db_session, user, data, monkeypatch, limit, level
+):
+    """The roads map fails the first dry run; the second passes."""
+    monkeypatch.setattr(manifest_narrowing, "MAX_DRY_RUNS", limit)
+    parks_id, map_id = await _both(test_db_session, user, data, "internal")
+    headers = test_db_session.info["publisher_headers"]
+    roads = await _uploaded(client, headers, "roads-data", visibility="internal")
+    roads_id = await _published_v2(test_db_session, user, roads)
+    await _set_record(test_db_session, roads_id, "internal", "published")
+    failing = _map("roads-map", _layer(dataset_key="roads-data"), visibility="internal")
+    made = await _apply_maps(test_db_session, user, failing)
+
+    await _publish(
+        test_db_session,
+        user,
+        data(visibility="private"),
+        _map_entry(visibility="private"),
+        {**failing, "visibility": "private", "basemap_style": "no-such-basemap"},
+        also={**roads, "visibility": "private"},
+    )
+
+    assert (await _record(test_db_session, parks_id))[0] == level
+    assert await _level(test_db_session, map_id) == level
+    assert await _level(test_db_session, made.maps[0].map_id) == "internal"
+
+
+async def test_the_dry_run_does_not_publish_another_entrys_draft(
+    client, test_db_session, user, data
+):
+    """The dry run takes the intent of the roads' abandoned download. The
+    apply settles that download, so the roads keep their own status."""
+    await _both(test_db_session, user, data, "internal")
+    headers = test_db_session.info["publisher_headers"]
+    sent = await _uploaded(client, headers, "roads-data")
+    roads_id = await _manifest_dataset(
+        test_db_session, user, "roads-data", "internal", "draft"
+    )
+    fingerprint = manifest_service.manifest_dataset_fingerprint(
+        _request(sent).datasets[0]
+    )
+    test_db_session.add(
+        IngestJob(
+            source_filename="roads.geojson",
+            created_by=user.id,
+            status="running",
+            started_at=datetime.now(timezone.utc) - timedelta(days=2),
+            user_metadata={
+                "manifest_key": "roads-data",
+                "manifest_version": "2",
+                "manifest_fingerprint": fingerprint,
+                "manifest_publication_intent": "published",
+                **downloading_stage_marker(),
+            },
+        )
+    )
+    await test_db_session.commit()
+    del sent["publication"]
+
+    result, [on_map], task = await _publish(
+        test_db_session,
+        user,
+        sent,
+        _map_entry(visibility="private"),
+        also=data(visibility="private"),
+    )
+
+    assert (result.action, on_map.action) == ("update", "update"), result
+    assert "A022" in [m.code for m in result.messages]
+    assert (await _run_update(test_db_session, result, task)).status == "complete"
+    assert await _record(test_db_session, roads_id) == ("internal", "draft")
 
 
 @pytest.mark.parametrize(

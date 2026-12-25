@@ -683,8 +683,8 @@ class ManifestApplyRequest(_ManifestBaseModel):
             "dataset it shows both lose readers, the map loses them before "
             "the datasets are changed, if a dry run of the publish would write "
             "the map. If the map isn't written after that, info A077 says "
-            "which level it has now and which datasets still have their old "
-            "one."
+            "which level it was left with and which datasets still had their "
+            "old one."
         ),
     )
 
@@ -1072,7 +1072,8 @@ class ManifestMapResult(BaseModel):
     action: Literal["create", "update", "skip", "error"] = Field(
         description=(
             "What apply did, or in a dry run would do, with the map. A map "
-            "with an error message is `error`, and nothing was written for it."
+            "with an error message is `error`, and nothing was written for it, "
+            "unless info A077 says that its sharing was lowered first."
         )
     )
     map_id: uuid.UUID | None = Field(

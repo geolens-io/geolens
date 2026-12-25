@@ -646,8 +646,8 @@ async def _plan_sharing(
         await layer_sharing_gaps(session, shown, visibility, groups, request.user.id)
     )
     if shares and visibility == now and plan.share.granted == {g.id for g in groups}:
-        # Shared exactly so already: writing the level and then the groups
-        # would record two changes that cancel out.
+        # Shared exactly so already: writing it again would audit a change of
+        # sharing that didn't happen.
         plan.write_visibility = plan.share = None
     return visibility, groups
 
