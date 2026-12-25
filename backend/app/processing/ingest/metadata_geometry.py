@@ -345,12 +345,14 @@ async def _settle_row_key(
 
 
 def _moved_gid_before(live_columns: Sequence[dict], staged: set[str]) -> bool:
-    """Whether the live table holds the source's ``gid`` as ``src_gid``.
+    """Whether the live table holds the source's ``gid`` under the name a move gives it.
 
-    A ``src_gid`` that is the source's own field says nothing about its ``gid``.
+    A column of that name that is the source's own field says nothing about its
+    ``gid``.
     """
-    return "src_gid" not in staged and any(
-        column["name"] == "src_gid"
+    moved = free_name("src_gid", staged)
+    return any(
+        column["name"] == moved
         and (column.get("source_name") or "gid").lower() == "gid"
         for column in live_columns
     )

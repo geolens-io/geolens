@@ -273,3 +273,27 @@ async def test_replacing_a_dataset_that_lost_its_gid_column_brings_it_back(
     assert "src_gid" in {c["name"] for c in dataset.column_info}
     rows = await _rows(harness.session, dataset.table_name, "src_gid")
     assert rows == [("A1",), ("B2",)]
+
+
+async def test_a_moved_gid_keeps_its_name_beside_a_src_gid_of_the_source(
+    test_db_session, tmp_path, table
+):
+    source = _geojson(tmp_path / "in.geojson", [3, 4])
+    content = json.loads(source.read_text())
+    for feature in content["features"]:
+        feature["properties"]["src_gid"] = "own"
+    source.write_text(json.dumps(content))
+    await _load(source, table)
+
+    renames = await rename_reserved_columns(
+        test_db_session,
+        table,
+        live_columns=[
+            {"name": "src_gid", "source_name": "src_gid"},
+            {"name": "src_gid_2", "source_name": "gid"},
+        ],
+    )
+
+    assert renames == [{"original": "gid", "renamed": "src_gid_2"}]
+    rows = await _rows(test_db_session, table, "src_gid", "src_gid_2")
+    assert rows == [("own", 3), ("own", 4)]
