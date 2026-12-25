@@ -20,11 +20,12 @@ vi.mock('@/api/datasets', () => ({
   fetchRelatedDatasets: vi.fn(),
 }));
 
-import { listContacts, createContact, listKeywords, updateDistribution } from '@/api/records';
+import { listContacts, createContact, createKeyword, listKeywords, updateDistribution } from '@/api/records';
 import { fetchRelatedDatasets } from '@/api/datasets';
 import {
   useContacts,
   useCreateContact,
+  useCreateKeyword,
   useKeywords,
   useRelatedDatasets,
   useSetPrimaryDistribution,
@@ -92,6 +93,20 @@ describe('useCreateContact', () => {
     await expect(result.current.mutateAsync({ name: 'Jane', role: 'author' } as never)).rejects.toThrow();
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to add contact: Email has an invalid value.');
+  });
+});
+
+describe('useCreateKeyword', () => {
+  it('says which field was refused', async () => {
+    vi.clearAllMocks();
+    const refusal = new ApiError('Refused.', 422);
+    refusal.fieldErrors = [{ loc: ['body', 'keyword'], type: 'value_error', ctx: {} }];
+    vi.mocked(createKeyword).mockRejectedValueOnce(refusal);
+    const { result } = renderHook(() => useCreateKeyword('rec-1'));
+
+    await expect(result.current.mutateAsync({ keyword: 'x' } as never)).rejects.toThrow();
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to add keyword: Keywords has an invalid value.');
   });
 });
 

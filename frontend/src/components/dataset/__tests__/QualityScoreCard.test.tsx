@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@/test/test-utils';
 import { QualityScoreCard } from '@/components/dataset/QualityScoreCard';
+import { useDataset } from '@/components/dataset/hooks/use-dataset';
 import { apiFetch } from '@/api/client';
 
 vi.mock('@/api/client', async (importOriginal) => ({
@@ -116,6 +117,23 @@ describe('QualityScoreCard', () => {
     expect(screen.getByTestId('quality-cadence-guidance')).toHaveTextContent(
       'No periodic cadence is set; assessment recency uses a 45-day reference.',
     );
+  });
+
+  it('shows the new score after a recompute', async () => {
+    vi.useRealTimers();
+    let overall = 41;
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path.includes('refresh=true')) overall = 73;
+      return { quality_detail: { ...baseQualityScore, overall } };
+    });
+    function Page() {
+      const { data } = useDataset('ds-1');
+      return <QualityScoreCard datasetId="ds-1" qualityScore={data?.quality_detail} canEdit />;
+    }
+    render(<Page />);
+    expect(await screen.findByText('41')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Recompute' }));
+    expect(await screen.findByText('73')).toBeInTheDocument();
   });
 
   it('lets those who may write recompute the score', async () => {
