@@ -45,10 +45,13 @@ const RESTRICTED: StoryDraftResponse = { ...STORY, visibility: 'restricted', gro
 
 /** A server holding one story, which answers as the API does. */
 let server: StoryDraftResponse;
+/** The datasets in the story's maps that a new group can't read. */
+let unreadable: { dataset_id: string; title: string }[];
 const calls: string[] = [];
 
 function serve(story: StoryDraftResponse) {
   server = story;
+  unreadable = [];
   calls.length = 0;
   vi.mocked(updateStory).mockImplementation(async (_id, body) => {
     calls.push(`details ${JSON.stringify(body)}`);
@@ -62,7 +65,12 @@ function serve(story: StoryDraftResponse) {
     const groups = [SURVEYORS, PLANNERS].filter((g) => ids.includes(g.id));
     const closed = server.visibility === 'private' || server.visibility === 'restricted';
     server = { ...server, groups, visibility: closed ? (groups.length ? 'restricted' : 'private') : server.visibility };
-    return { visibility: server.visibility, groups, shared_map_ids: confirm ? ['m1'] : [] } as StoryGroupsResponse;
+    return {
+      visibility: server.visibility,
+      groups,
+      shared_map_ids: confirm ? ['m1'] : [],
+      hidden_datasets: unreadable.map((dataset) => ({ ...dataset, group_ids: ids })),
+    } as StoryGroupsResponse;
   });
 }
 
@@ -123,6 +131,39 @@ describe('sharing in the story details dialog', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(calls).toEqual(['groups ']);
     expect(toast.success).toHaveBeenCalledWith('Groups removed. Only you and admins can read this story.');
+  });
+
+  it('names the datasets a new group cannot read, then closes', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];
+    await addGroup(user, 'Surveyors');
+    await saveDetails(user);
+
+    const notice = await screen.findByRole('alertdialog', { name: 'Some data is hidden from these groups' });
+    expect(within(notice).getByRole('link', { name: 'Private parcels' })).toHaveAttribute(
+      'href',
+      '/datasets/d-1#access',
+    );
+    expect(within(notice).getByText('Not readable by: Surveyors')).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(within(notice).getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps the details open after that notice when they were refused', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];
+    vi.mocked(updateStory).mockRejectedValue(new ApiError('Nope', 500));
+    await user.type(screen.getByLabelText('Title'), ' of 2026');
+    await addGroup(user, 'Surveyors');
+    await saveDetails(user);
+
+    const notice = await screen.findByRole('alertdialog', { name: 'Some data is hidden from these groups' });
+    await user.click(within(notice).getByRole('button', { name: 'Close' }));
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Nope');
   });
 
   it('saves a new group together with a new title', async () => {

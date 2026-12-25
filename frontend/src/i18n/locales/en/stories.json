@@ -335,7 +335,10 @@
     "blockedCannotShare": "Some people in these groups can't open the maps below, and you can't share all of them. Ask each map's owner to share it with the groups, or remove the scenes that use them.",
     "cannotShareMap": "(you can't share this map)",
     "shareMaps": "Share my maps and save",
-    "sharingRevokesLinks": "A private map you share this way stops working through its share link and embed codes, and layers the groups can't read stay hidden from them."
+    "sharingRevokesLinks": "A private map you share this way stops working through its share link and embed codes, and layers the groups can't read stay hidden from them.",
+    "hiddenTitle": "Some data is hidden from these groups",
+    "hiddenDescription": "The groups are saved, but some people in them can't open the datasets below, so those layers are missing from the story's maps for them. Share each dataset with the groups on its Access tab.",
+    "hiddenFrom": "Not readable by: {{groups}}"
   },
   "readerSettings": {
     "heading": "Reader settings",

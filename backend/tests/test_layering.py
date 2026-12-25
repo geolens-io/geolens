@@ -1221,7 +1221,8 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 160,
+        # Exports what a story asks about its maps' datasets too.
+        "backend/app/modules/catalog/maps/service.py": 164,
         "backend/app/modules/catalog/search/service.py": 80,
         "backend/app/modules/catalog/datasets/domain/service.py": 155,
         "backend/app/processing/ai/chat_service.py": 487,

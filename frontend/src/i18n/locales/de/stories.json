@@ -335,7 +335,10 @@
     "blockedCannotShare": "Einige Personen in diesen Gruppen können die folgenden Karten nicht öffnen, und Sie können nicht alle davon teilen. Bitten Sie die jeweiligen Kartenbesitzer, sie mit den Gruppen zu teilen, oder entfernen Sie die Szenen, die sie verwenden.",
     "cannotShareMap": "(Sie können diese Karte nicht teilen)",
     "shareMaps": "Meine Karten teilen und speichern",
-    "sharingRevokesLinks": "Eine private Karte, die Sie so teilen, funktioniert nicht mehr über ihren Freigabelink und ihre Einbettungscodes, und Ebenen, die die Gruppen nicht lesen können, bleiben für sie ausgeblendet."
+    "sharingRevokesLinks": "Eine private Karte, die Sie so teilen, funktioniert nicht mehr über ihren Freigabelink und ihre Einbettungscodes, und Ebenen, die die Gruppen nicht lesen können, bleiben für sie ausgeblendet.",
+    "hiddenTitle": "Einige Daten bleiben für diese Gruppen verborgen",
+    "hiddenDescription": "Die Gruppen sind gespeichert, aber einige Personen darin können die folgenden Datensätze nicht öffnen. Deshalb fehlen ihnen diese Ebenen auf den Karten der Story. Teilen Sie jeden Datensatz auf seinem Tab „Zugriff“ mit den Gruppen.",
+    "hiddenFrom": "Nicht lesbar für: {{groups}}"
   },
   "readerSettings": {
     "heading": "Leser-Einstellungen",

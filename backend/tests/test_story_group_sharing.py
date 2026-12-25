@@ -114,6 +114,7 @@ async def test_members_read_the_story_its_listing_and_images_and_others_get_404(
         "visibility": "restricted",
         "groups": [{"id": owned["mine"], "name": shared.json()["groups"][0]["name"]}],
         "shared_map_ids": [],
+        "hidden_datasets": [],
     }
     assert await _stored(test_db_session, Story, owned["story"]) == "restricted"
     assert await _reads(client, owned, owned["member"]) == _READER
@@ -325,6 +326,56 @@ async def test_sharing_a_published_story_past_a_scene_map_is_refused_naming_it(
     assert await _stored(test_db_session, Map, scened["map"]) == "restricted"
     read = await client.get(f"/stories/{scened['story']}", headers=scened["member"])
     assert read.json()["document"]["chapters"][0]["scene_hidden"] is False
+
+
+@pytest.mark.parametrize("published", [True, False])
+async def test_the_answer_names_the_datasets_the_new_groups_cannot_read(
+    client: AsyncClient, admin_auth_header, scened, test_db_session, published: bool
+):
+    owner, mine = scened["owner"], scened["mine"]
+    owner_id = uuid.UUID(scened["owner_id"])
+    titles = ["B private parcels", "A private roads", "Internal rivers", "Unreadable"]
+    datasets = [
+        await create_dataset(
+            test_db_session,
+            created_by=owner_id,
+            title=title,
+            visibility="internal" if title == "Internal rivers" else "private",
+        )
+        for title in titles
+    ]
+    await test_db_session.commit()
+    for dataset in (*datasets, datasets[0]):
+        added = await client.post(
+            f"/maps/{scened['map']}/layers",
+            json={"dataset_id": str(dataset.id)},
+            headers=owner,
+        )
+        assert added.status_code == 201, added.text
+    # Now someone else's: the author can't read it, so nothing names it.
+    datasets[3].record.created_by = uuid.UUID(scened["member_id"])
+    await test_db_session.commit()
+    story_id = scened["story"]
+    if published:
+        assert (await _publish(client, owner, story_id)).status_code == 200
+    else:
+        draft = (await client.get(f"/stories/{story_id}/draft", headers=owner)).json()
+        fresh = await _story(client, owner)
+        await _saved(client, owner, fresh, draft["document"]["chapters"])
+        story_id = fresh["id"]
+
+    shared = await _share(client, story_id, [mine], owner, confirm="share_maps")
+
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["hidden_datasets"] == [
+        {"dataset_id": str(row.id), "title": title, "group_ids": [mine]}
+        for row, title in ((datasets[1], titles[1]), (datasets[0], titles[0]))
+    ]
+
+    # A group that was there already isn't new, and a wider story has no new readers.
+    empty = await _new_group(client, admin_auth_header, [])
+    again = await _share(client, story_id, [mine, empty], admin_auth_header)
+    assert again.json()["hidden_datasets"] == []
 
 
 async def test_publishing_a_restricted_story_past_a_scene_map_is_refused_until_shared(

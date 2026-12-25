@@ -8,6 +8,7 @@ dataset, as the permission authority answers it.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -115,6 +116,46 @@ async def layer_gaps(
             )
         )
     return gaps
+
+
+@dataclass(frozen=True)
+class HiddenDataset:
+    """A dataset some map draws and some group can't read."""
+
+    id: uuid.UUID
+    title: str
+    group_ids: list[uuid.UUID]
+
+
+async def datasets_hidden_in_maps(
+    session: AsyncSession,
+    map_ids: set[uuid.UUID],
+    group_ids: set[uuid.UUID],
+    actor: Identity,
+) -> list[HiddenDataset]:
+    """The datasets drawn in ``map_ids`` that some of ``group_ids`` can't read,
+    by title, among those the caller reads (others name nothing it may see)."""
+    if not map_ids or not group_ids:
+        return []
+    rows = (
+        await session.execute(
+            select(Dataset.id, Record.title)
+            .join(Record, Record.id == Dataset.record_id)
+            .where(
+                Dataset.id.in_(
+                    select(MapLayer.dataset_id).where(MapLayer.map_id.in_(map_ids))
+                )
+            )
+            .order_by(Record.title, Dataset.id)
+        )
+    ).all()
+    readable = await readable_dataset_ids(session, {row.id for row in rows}, actor)
+    lacking = await groups_lacking_datasets(session, readable, group_ids)
+    return [
+        HiddenDataset(row.id, row.title, sorted(lacking[row.id]))
+        for row in rows
+        if lacking.get(row.id)
+    ]
 
 
 async def _vrt_would_pass_a_source(

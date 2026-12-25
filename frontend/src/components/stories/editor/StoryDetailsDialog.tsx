@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import {
   setStoryGroups,
   sharingMapsClears,
@@ -53,6 +54,7 @@ const GROUPS_SAVED_KEYS: Record<string, string> = {
 };
 
 type SavedPart = 'groups' | 'details';
+type HiddenDatasets = NonNullable<StoryGroupsResponse['hidden_datasets']>;
 
 /** What a save that didn't finish left undone, shown until the next try. */
 interface SaveFailure {
@@ -127,6 +129,8 @@ function StoryDetailsForm({
   const [failure, setFailure] = useState<SaveFailure | null>(null);
   // Maps some chosen group can't read. The groups are saved once the author answers.
   const [groupMaps, setGroupMaps] = useState<MapsBlockingStory | null>(null);
+  // Datasets the groups just added can't read, named after the save.
+  const [hidden, setHidden] = useState<{ datasets: HiddenDatasets; closes: boolean } | null>(null);
 
   const currentGroups = story.groups ?? [];
   const groups = useGroupDraft(currentGroups);
@@ -156,6 +160,7 @@ function StoryDetailsForm({
     const same = captureAccount();
     let saved: SavedPart | null = null;
     let groupsNote: string | null = null;
+    let hiddenDatasets: HiddenDatasets = [];
     setFailure(null);
     setSaving(true);
     try {
@@ -173,6 +178,7 @@ function StoryDetailsForm({
           // A visibility still to be saved stays picked.
           if (!visibilityChanged) setVisibility(result.visibility);
           setGroupMaps(null);
+          hiddenDatasets = result.hidden_datasets ?? [];
           const shared = result.shared_map_ids?.length ?? 0;
           groupsNote =
             shared > 0
@@ -192,13 +198,15 @@ function StoryDetailsForm({
       } else {
         setFailure({ saved, maps, reason: maps ? undefined : formatMutationError('stories:details.saveFailed', err) });
       }
+      if (hiddenDatasets.length > 0) setHidden({ datasets: hiddenDatasets, closes: false });
       return;
     } finally {
       setSaving(false);
     }
     if (pending.includes('details')) toast.success(t('details.saved'), { description: groupsNote });
     else if (groupsNote) toast.success(groupsNote);
-    onClose();
+    if (hiddenDatasets.length > 0) setHidden({ datasets: hiddenDatasets, closes: true });
+    else onClose();
   }
 
   function handleSubmit(event: FormEvent) {
@@ -292,6 +300,39 @@ function StoryDetailsForm({
             {canShareMaps && <p className="text-muted-foreground">{t('groups.sharingRevokesLinks')}</p>}
           </div>
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={hidden !== null}
+        onOpenChange={(open) => {
+          if (open) return;
+          setHidden(null);
+          if (hidden?.closes) onClose();
+        }}
+        title={t('groups.hiddenTitle')}
+        description={t('groups.hiddenDescription')}
+        cancelLabel={t('common:close')}
+      >
+        <ul className="max-h-60 space-y-2 overflow-auto text-sm">
+          {hidden?.datasets.map((dataset) => (
+            <li key={dataset.dataset_id} className="rounded-md border px-3 py-2">
+              <Link
+                to={`/datasets/${dataset.dataset_id}#access`}
+                target="_blank"
+                rel="noopener"
+                className="font-medium text-primary underline"
+              >
+                {dataset.title}
+              </Link>
+              <p className="text-xs text-muted-foreground">
+                {t('groups.hiddenFrom', {
+                  groups: dataset.group_ids
+                    .map((id) => currentGroups.find((group) => group.id === id)?.name ?? id)
+                    .join(', '),
+                })}
+              </p>
+            </li>
+          ))}
+        </ul>
       </ConfirmDialog>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>

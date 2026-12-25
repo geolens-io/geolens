@@ -29,7 +29,9 @@ from app.modules.catalog.group_sharing import (
     write_group_grants,
 )
 from app.modules.catalog.maps.service import (
+    HiddenDataset,
     check_map_ownership,
+    datasets_hidden_in_maps,
     get_map,
     links_retired_last,
     record_map_groups_change,
@@ -65,6 +67,8 @@ class StoryShareResult:
     # The story's visibility before, or None when nothing changed.
     previous: str | None
     shared_maps: list[SharedMap] = field(default_factory=list)
+    # Datasets in the story's maps that some group added here can't read.
+    hidden_datasets: list[HiddenDataset] = field(default_factory=list)
 
 
 async def story_groups(db: AsyncSession, story_id: uuid.UUID) -> list[GroupRef]:
@@ -242,4 +246,9 @@ async def set_story_groups(
     )
     story.visibility = visibility
     await db.flush()
+    if visibility == RESTRICTED_STORY_VISIBILITY:
+        # A story that was never published will show the maps of its draft.
+        result.hidden_datasets = await datasets_hidden_in_maps(
+            db, scene_map_ids(story.published or story.draft), added, actor
+        )
     return result

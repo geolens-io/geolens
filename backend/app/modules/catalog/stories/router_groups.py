@@ -21,6 +21,7 @@ from app.modules.catalog.stories.groups import (
 from app.modules.catalog.stories.schemas import (
     StoryGroupsResponse,
     StoryGroupsUpdate,
+    StoryHiddenDataset,
 )
 from app.modules.catalog.stories.service import (
     STORY_NOT_FOUND,
@@ -136,4 +137,10 @@ async def set_story_groups_endpoint(
         visibility=visibility,
         groups=groups,
         shared_map_ids=[map_.id for map_ in result.shared_maps],
+        hidden_datasets=[
+            StoryHiddenDataset(
+                dataset_id=hidden.id, title=hidden.title, group_ids=hidden.group_ids
+            )
+            for hidden in result.hidden_datasets
+        ],
     )

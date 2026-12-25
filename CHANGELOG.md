@@ -377,6 +377,10 @@ restart and what to do when an upgrade fails partway.
   the groups off. Closing the story or map sharing dialog with Escape, X or a
   click outside asks first when a sharing change isn't saved, and a dataset's
   Access tab keeps an unsaved group change when you switch tabs.
+- After you share a story with a group, the Details dialog names the datasets in
+  its maps that the group can't read. Before, its members could open a story with
+  an empty map and nothing said why. `PUT /api/stories/{id}/groups/` answers with
+  `hidden_datasets`.
 - An API key that stopped working because its account's role, password, sign-in
   method or status changed is no longer shown as active. Settings, the admin's
   Edit User dialog and a dataset's write keys now mark it as stopped and say why.

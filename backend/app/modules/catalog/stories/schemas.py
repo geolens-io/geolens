@@ -218,6 +218,14 @@ class StoryGroupsUpdate(_Strict):
     )
 
 
+class StoryHiddenDataset(BaseModel):
+    dataset_id: uuid.UUID
+    title: str
+    group_ids: list[uuid.UUID] = Field(
+        description="The story's new groups that have a member who can't read it."
+    )
+
+
 class StoryGroupsResponse(BaseModel):
     visibility: StoredStoryVisibility = Field(
         description=(
@@ -232,6 +240,15 @@ class StoryGroupsResponse(BaseModel):
     shared_map_ids: list[uuid.UUID] = Field(
         default_factory=list,
         description="Maps this request shared with the story's new groups.",
+    )
+    hidden_datasets: list[StoryHiddenDataset] = Field(
+        default_factory=list,
+        description=(
+            "Datasets in the story's maps that some of its new groups can't "
+            "read, so their layers stay hidden from those groups. Lists only "
+            "datasets the caller can read, and nothing while the story is "
+            "internal or public."
+        ),
     )
 
 
