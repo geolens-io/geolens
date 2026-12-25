@@ -11,6 +11,8 @@ go wrong — shapefile DBF truncates to 10 characters — and is reported to
 the user rather than repaired.
 """
 
+from collections.abc import Sequence
+
 import structlog
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -316,11 +318,12 @@ async def _settle_row_key(
     table = _qtable(table_name, schema=schema)
     types = {row[0]: row[1] for row in rows}
     if types.get("gid") in ("smallint", "integer", "bigint"):
-        # -1 is GDAL's "no feature id", so an export would drop it as a key.
+        # -1 is GDAL's "no feature id", so an export would drop it as a key. The
+        # largest integer would leave no key for a row added later.
         fits = await session.scalar(
             text(
                 "SELECT count(*) = count(DISTINCT gid) FILTER (WHERE gid <> -1 "
-                f"AND gid BETWEEN -2147483648 AND 2147483647) FROM {table}"  # noqa: S608
+                f"AND gid BETWEEN -2147483648 AND 2147483646) FROM {table}"  # noqa: S608
             ).execution_options(geolens_writer_read=True)
         )
         if fits:
@@ -341,12 +344,25 @@ async def _settle_row_key(
     return False
 
 
+def _moved_gid_before(live_columns: Sequence[dict], staged: set[str]) -> bool:
+    """Whether the live table holds the source's ``gid`` as ``src_gid``.
+
+    A ``src_gid`` that is the source's own field says nothing about its ``gid``.
+    """
+    return "src_gid" not in staged and any(
+        column["name"] == "src_gid"
+        and (column.get("source_name") or "gid").lower() == "gid"
+        for column in live_columns
+    )
+
+
 async def rename_reserved_columns(
     session: AsyncSession,
     table_name: str,
     schema: str = "data",
     *,
     commit: bool = True,
+    live_columns: Sequence[dict] | None = None,
 ) -> list[dict]:
     """Rename any source column colliding with a GeoLens-internal PostGIS
     column (gid, geom, geometry, geom_4326, fid, ogc_fid) to ``src_<name>``.
@@ -367,6 +383,10 @@ async def rename_reserved_columns(
     - ``geom_4326``: always renamed — this runs before add_4326_column.
     - ``fid``/``ogc_fid``: always renamed (ogr2ogr never creates these
       here).
+
+    ``live_columns`` is the ``column_info`` of the dataset this table replaces.
+    A ``gid`` that dataset holds as ``src_gid`` goes there again, whatever its
+    values, so maps and filters that use the column keep working.
 
     Returns rename records (``{"original": ..., "renamed": ...}``) for
     ``job.user_metadata['warnings']``. Commits them unless ``commit`` is
@@ -410,8 +430,10 @@ async def rename_reserved_columns(
     renames: list[dict] = []
     try:
         async with session.begin_nested():
-            source_key = LOADED_ROW_KEY in all_column_names and (
-                await _settle_row_key(session, table_name, schema, rows)
+            source_key = (
+                LOADED_ROW_KEY in all_column_names
+                and not _moved_gid_before(live_columns or (), all_column_names)
+                and await _settle_row_key(session, table_name, schema, rows)
             )
             for row in rows:
                 col_name, data_type, udt_name, col_default, is_identity = row

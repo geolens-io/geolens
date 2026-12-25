@@ -388,14 +388,19 @@ restart and what to do when an upgrade fails partway.
 - Importing a file in a national CRS, such as EPSG:2056, no longer warns about
   geometry outside the Web Mercator bounds when none was removed.
 - A source column named `gid` keeps its values. Text, decimals, empty or repeated
-  values and numbers above 2147483647 were lost without a warning, or failed the
+  values and numbers of 2147483647 or more were lost without a warning, or failed the
   import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
   the usual note that the column was renamed. A `gid` with a different whole
-  number in every row is still the feature id. To bring a lost column back,
-  replace the dataset with the same file.
-- A KMZ with folders keeps the attributes of its placemarks. GeoLens imported
-  only the standard KML columns from one, without a warning. Replace a dataset
-  with the same file to add the missing columns.
+  number in every row is still the feature id, unless the dataset already has
+  `src_gid`, which then stays. To bring a lost column back, replace the dataset
+  with the same file. The key column of a GeoPackage is not a source column, so
+  its values are still not kept, whatever its name.
+- A KMZ whose main document has folders keeps the attributes of its placemarks.
+  GeoLens imported only the standard KML columns from one, without a warning.
+  Replace a dataset with the same file to add the missing columns. A KMZ whose
+  main document links to other KML files inside it can still lose attributes in
+  folders and the main document's own placemarks, and the import now warns about
+  it. It also names the KML files in a KMZ that it didn't read.
 - A CSV or Shapefile whose text isn't UTF-8 now fails with that reason and says
   how to save the file, instead of "ogr2ogr failed (exit 1)".
 - OGC, STAC and DCAT links and the connection snippets now use your address when

@@ -24,6 +24,7 @@ _MOVED = [
     ("text", ["A1", "PARCEL-0"]),
     ("real", [1.5, 2.5]),
     ("beyond_int4", [1, 5_000_000_000]),
+    ("last_int4", [1, 2_147_483_647]),
     ("null", [7, None, 9]),
     ("minus_one", [-1, 4]),
     ("duplicate", [3, 3]),
@@ -191,6 +192,56 @@ async def test_replacing_with_a_unique_gid_keeps_the_feature_ids(
         (50,),
         (9,),
     ]
+
+
+async def test_a_gid_column_that_becomes_unique_keeps_its_name(
+    harness: _Harness,  # noqa: F811
+):
+    """Maps and filters that use src_gid survive the replacement, in both directions."""
+    dataset = await harness.first_import(
+        _geojson(harness.tmp_path / "a.geojson", [3, 3])
+    )
+    for step, values in enumerate(([3, 4], [5, 5])):
+        path = _geojson(harness.tmp_path / f"b{step}.geojson", values)
+        job_id = await harness.upload_job(dataset, path)
+        preview = (await harness.preview(dataset, job_id)).json()
+        assert preview["schema_diff"]["columns_removed"] == []
+        assert preview["review_reasons"] == []
+        await harness.commit_and_run(dataset, job_id, {})
+        assert (await harness.run_for(job_id)).status == "succeeded"
+        dataset = await harness.reload(dataset.id)
+        rows = await _rows(harness.session, dataset.table_name, "gid", "src_gid")
+        assert rows == [(1, values[0]), (2, values[1])]
+
+
+async def test_a_gid_key_that_repeats_later_moves_to_src_gid(
+    harness: _Harness,  # noqa: F811
+):
+    dataset = await harness.first_import(
+        _geojson(harness.tmp_path / "a.geojson", [3, 4])
+    )
+    await harness.replace(dataset, _geojson(harness.tmp_path / "b.geojson", [3, 3]))
+    dataset = await harness.reload(dataset.id)
+    rows = await _rows(harness.session, dataset.table_name, "gid", "src_gid")
+    assert rows == [(1, 3), (2, 3)]
+
+
+@pytest.mark.parametrize(
+    ("live", "moved"),
+    [
+        ([], False),
+        ([{"name": "src_gid"}], True),
+        ([{"name": "src_gid", "source_name": "GID"}], True),
+        ([{"name": "src_gid", "source_name": "src_gid"}], False),
+    ],
+    ids=["none", "unrecorded", "from-gid", "own-field"],
+)
+async def test_the_live_src_gid_decides_where_a_unique_gid_goes(
+    test_db_session, tmp_path, table, live, moved
+):
+    await _load(_geojson(tmp_path / "in.geojson", [3, 4]), table)
+    renames = await rename_reserved_columns(test_db_session, table, live_columns=live)
+    assert bool(renames) is moved
 
 
 async def test_replacing_a_dataset_that_lost_its_gid_column_brings_it_back(

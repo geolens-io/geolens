@@ -771,7 +771,10 @@ class _FileReupload(_LiveComparison):
         )
 
         reserved_renames = await rename_reserved_columns(
-            session, self.staging_table, schema=_current_tenant_schema()
+            session,
+            self.staging_table,
+            schema=_current_tenant_schema(),
+            live_columns=dataset.column_info,
         )
         if reserved_renames:
             from app.processing.ingest.warnings import make_reserved_rename_warning
@@ -1499,7 +1502,9 @@ async def _stage_service_table(
     from app.processing.ingest.metadata import rename_reserved_columns
 
     # Before staging, so no source column clashes with a GeoLens-internal name.
-    reserved_renames = await rename_reserved_columns(session, table, schema=schema)
+    reserved_renames = await rename_reserved_columns(
+        session, table, schema=schema, live_columns=dataset.column_info
+    )
     if reserved_renames:
         from app.processing.ingest.warnings import make_reserved_rename_warning
 
