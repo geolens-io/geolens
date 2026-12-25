@@ -229,16 +229,14 @@ interface ClassListProps {
   style?: LegendSwatch | null;
   /** The label of the class every other value falls in. */
   otherLabel: string;
-  /** The label of the class of features without a value. */
-  missingLabel: string;
 }
 
 /** Colour and icon classes: a swatch per class, labelled by its category or break range. */
-function ColorClassList({ items, breaks, geometryType, style: s, otherLabel, missingLabel }: ClassListProps) {
+function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: ClassListProps) {
   return (
     <ul className="space-y-0.5">
       {items.map((item, i) => {
-        const label = item.label ?? (item.missing ? missingLabel : item.other ? otherLabel : breakLabel(i, breaks));
+        const label = item.label ?? (item.other ? otherLabel : breakLabel(i, breaks));
         const swatch = s && item.icon ? { ...s, icon: { rotate: s.icon?.rotate ?? 0, id: item.icon } } : s;
         return (
           <li key={i} className="flex items-center gap-1.5">
@@ -257,7 +255,7 @@ function sizeLabel(i: number, breaks: number[], stops?: number[]): string {
 }
 
 /** Radius classes as circles of each class's size. */
-function RadiusClassList({ items, breaks, stops, style, missingLabel }: ClassListProps) {
+function RadiusClassList({ items, breaks, stops, style }: ClassListProps) {
   const s = capStroke(style);
   const opacityStyle = swatchOpacityStyle(s);
   const fit = haloFit(items, s);
@@ -281,7 +279,7 @@ function RadiusClassList({ items, breaks, stops, style, missingLabel }: ClassLis
               {...ringProps(s)}
             />
           </svg>
-          <span className="text-muted-foreground min-w-0 break-words" title={item.missing ? missingLabel : sizeLabel(i, breaks, stops)}>{item.missing ? missingLabel : sizeLabel(i, breaks, stops)}</span>
+          <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
     </ul>
@@ -289,7 +287,7 @@ function RadiusClassList({ items, breaks, stops, style, missingLabel }: ClassLis
 }
 
 /** Width classes as lines of each class's width. */
-function WidthClassList({ items, breaks, stops, style: s, missingLabel }: ClassListProps) {
+function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
   const opacityStyle = swatchOpacityStyle(s);
   return (
     <ul className="space-y-0.5">
@@ -304,7 +302,7 @@ function WidthClassList({ items, breaks, stops, style: s, missingLabel }: ClassL
             )}
             <line x1="0" y1="8" x2="24" y2="8" stroke={item.color} strokeOpacity={s?.fillOpacity} strokeWidth={Math.min(item.size ?? 0, 8)} strokeLinecap="round" />
           </svg>
-          <span className="text-muted-foreground min-w-0 break-words" title={item.missing ? missingLabel : sizeLabel(i, breaks, stops)}>{item.missing ? missingLabel : sizeLabel(i, breaks, stops)}</span>
+          <span className="text-muted-foreground min-w-0 break-words" title={sizeLabel(i, breaks, stops)}>{sizeLabel(i, breaks, stops)}</span>
         </li>
       ))}
     </ul>
@@ -346,7 +344,6 @@ export const LegendClassesList = memo(function LegendClassesList({ classes, geom
               geometryType={geometryType}
               style={style}
               otherLabel={t('viewer.legend.other')}
-              missingLabel={t('viewer.legend.noValue')}
             />
           </Fragment>
         );

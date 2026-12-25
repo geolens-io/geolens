@@ -166,7 +166,6 @@
       "weightedBy": "Weighted by: {{column}}",
       "weightedByScaled": "Weighted by: {{column}} (scaled)",
       "other": "Other",
-      "noValue": "No value",
       "sampled": "Showing a sample at this zoom. Zoom in to see all features.",
       "cluster": {
         "server": "Grouped into clusters as you zoom out",

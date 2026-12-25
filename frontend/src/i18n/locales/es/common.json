@@ -530,7 +530,6 @@
       "weightedBy": "Ponderado por: {{column}}",
       "weightedByScaled": "Ponderado por: {{column}} (escalado)",
       "other": "Otros",
-      "noValue": "Sin valor",
       "sampled": "Con este zoom solo se muestra una parte de los elementos. Acerca el zoom para verlos todos.",
       "cluster": {
         "server": "Agrupado en clústeres al alejar el zoom",

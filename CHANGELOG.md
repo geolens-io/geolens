@@ -885,8 +885,6 @@ restart and what to do when an upgrade fails partway.
 - A thick outline no longer covers the class color in a legend swatch.
 - The builder's legend lists the points per cluster behind each cluster color,
   as the shared map's legend does.
-- The legend of a layer colored by number has a **No value** entry for the
-  features that have none, which the map draws in gray.
 - The **More actions** button for several selected layers is no longer cut off,
   and opening it no longer pushes the layer panel sideways.
 - In the layer list, the badge on layers with the same name reads **1 of 2**

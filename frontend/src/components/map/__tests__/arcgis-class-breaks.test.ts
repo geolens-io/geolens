@@ -32,8 +32,7 @@ describe('an imported ArcGIS class-breaks layer', () => {
   it('lists its classes in the legend', () => {
     const classes = legendFacts(savedLayer({ paint: PAINT, style_config: STYLE_CONFIG }))?.classes;
     expect(classes).toMatchObject([{ mode: 'graduated', target: 'color', breaks: BREAKS }]);
-    expect(classes?.[0].items.map((item) => item.color)).toEqual([...COLORS, '#cccccc']);
-    expect(classes?.[0].items.at(-1)?.missing).toBe(true);
+    expect(classes?.[0].items.map((item) => item.color)).toEqual(COLORS);
   });
 
   it('is the expression the builder writes, so a colour edit keeps the same shape', () => {
@@ -51,7 +50,7 @@ describe('an imported ArcGIS class-breaks layer', () => {
       'fill-opacity': 1,
     };
     const classes = legendFacts(savedLayer({ paint, style_config: STYLE_CONFIG }))?.classes;
-    expect(classes?.[0].items.map((item) => item.color)).toEqual(['rgba(0,255,0,0.502)', '#ffff00', '#ff0000', '#010203']);
+    expect(classes?.[0].items.map((item) => item.color)).toEqual(['rgba(0,255,0,0.502)', '#ffff00', '#ff0000']);
     expect(classes?.[0].breaks).toEqual(BREAKS);
   });
 

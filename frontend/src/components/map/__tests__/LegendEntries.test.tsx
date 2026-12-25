@@ -136,20 +136,6 @@ describe('LegendClassesList', () => {
     ]);
   });
 
-  it('labels the class of features without a value No value, among colours and sizes', () => {
-    const missing = { color: '#cccccc', missing: true };
-    render(
-      <LegendClassesList
-        geometryType="Point"
-        classes={[
-          { mode: 'graduated', target: 'color', title: 'Depth', items: [{ color: '#fde725' }, { color: '#7d3c98' }, missing], breaks: [50] },
-          { mode: 'graduated', target: 'radius', title: 'Mag', items: [{ color: '#fde725', size: 4 }, { ...missing, size: 3 }], breaks: [] },
-        ]}
-      />,
-    );
-    expect(screen.getAllByText('No value')).toHaveLength(2);
-  });
-
   it('keeps a thick stroke from covering the class colour', () => {
     const style = legendSwatch({ stroke: { color: '#111111', width: 6 } });
     const zones = categories([{ value: 'a', color: '#ff5a5f' }]);

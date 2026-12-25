@@ -79,9 +79,9 @@ export interface LegendClasses {
   /**
    * One entry per class: its colour, its size on a size target, its icon on an
    * icon target, and a category's label. `other` marks the class of every value
-   * the other classes don't list, and `missing` the one of features without a value.
+   * the other classes don't list.
    */
-  items: { color: string; size?: number; icon?: string; label?: string; other?: boolean; missing?: boolean }[];
+  items: { color: string; size?: number; icon?: string; label?: string; other?: boolean }[];
   /** Graduated class breaks; empty for categories. */
   breaks: number[];
   /**
@@ -350,23 +350,6 @@ function unwrapNullGuard(value: unknown): unknown {
   const isNullTest = Array.isArray(test) && test.length === 3 && test[0] === '==' && test[2] === null;
   const guarded = isNullTest ? getColumn(test[1]) : null;
   return guarded !== null && plainColumn(rampInput(ramp)) === guarded ? ramp : value;
-}
-
-/** What a null guard draws features without a value in; undefined for a value with no guard to unwrap. */
-function nullGuardOutput(value: unknown): unknown {
-  return unwrapNullGuard(value) === value ? undefined : (value as unknown[])[2];
-}
-
-/** Whether a layer filter keeps out every feature without a value in `column`. */
-function filterExcludesNull(filter: unknown, column: string, numeric: boolean): boolean {
-  if (!Array.isArray(filter)) return false;
-  const [op, ...entries] = filter;
-  if (op === 'all') return entries.some((entry) => filterExcludesNull(entry, column, numeric));
-  if (op === 'any') return entries.length > 0 && entries.every((entry) => filterExcludesNull(entry, column, numeric));
-  if (nullGuardField(filter) === column) return true;
-  if (op === '!=' && filter.length === 3 && filter[2] === null) return getColumn(filter[1]) === column;
-  const allowed = filteredValues(filter, column, numeric);
-  return allowed !== null && !allowed.includes(null);
 }
 
 /**
@@ -884,17 +867,13 @@ function classesFor(
   // Colour steps on zoom or a transformed input have no column, and list nothing.
   const listed = steps?.column ? { ...steps, column: steps.column } : null;
   const rules = match || listed ? null : ruleClasses(color, layer, config);
-  const nullColor = listed && !filterExcludesNull(layer.filter, listed.column, columnIsNumeric(layer, listed.column))
-    ? nullGuardOutput(color)
-    : undefined;
-  const missing = typeof nullColor === 'string' && !isTransparentColor(nullColor) ? [{ color: nullColor, missing: true }] : [];
   const colors: LegendClasses | null = match
     ? categoricalClasses(match, config, layer, colorTitle(config, match.column))
     : rules ?? (listed && {
       mode: 'graduated',
       target: 'color',
       title: colorTitle(config, listed.column),
-      items: [...listed.colors.map((stepColor) => ({ color: stepColor })), ...missing],
+      items: listed.colors.map((stepColor) => ({ color: stepColor })),
       breaks: listed.breaks,
     });
   const sized = sizeClassesFor(kind, paint, config);
@@ -908,22 +887,15 @@ function classesFor(
   const sizeColor = listed?.colors[0] ?? swatch?.fill ?? MAP_COLORS.fallback;
   // A colour classification's size label names its sizes whichever column they read.
   const sizeLabelled = sized.column === config.column || (config.target !== 'radius' && config.target !== 'width');
-  // Features without a value draw nothing where the size guard gives them none.
-  const nullSize = nullGuardOutput(sized.expression);
-  const drawnMissing = listed?.column === sized.column && nullSize === 0 ? [] : missing;
   const sizes: LegendClasses = {
     mode: 'graduated',
     target: sized.target,
     title: (sizeLabelled ? config.sizeLabel : undefined) ?? displayColumn(sized.column),
-    items: [
-      ...sized.sizes.map((size, i) => ({ color: (colorsEachSize ? listed.colors[i] : undefined) ?? sizeColor, size })),
-      ...(colorsEachSize ? drawnMissing : []).map((item) => ({ ...item, size: typeof nullSize === 'number' ? nullSize : sized.sizes[0] })),
-    ],
+    items: sized.sizes.map((size, i) => ({ color: (colorsEachSize ? listed.colors[i] : undefined) ?? sizeColor, size })),
     breaks: sized.breaks,
     ...(sized.stops ? { stops: sized.stops } : {}),
   };
-  if (!colors || colorsEachSize) return [sizes];
-  return [sizes, drawnMissing.length < missing.length ? { ...colors, items: colors.items.filter((item) => !item.missing) } : colors];
+  return colors && !colorsEachSize ? [sizes, colors] : [sizes];
 }
 
 /** Whether a value is the argument-free expression `[name]`, such as `['linear']`. */
