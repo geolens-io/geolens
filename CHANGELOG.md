@@ -934,6 +934,8 @@ restart and what to do when an upgrade fails partway.
 - The layer count in the map builder no longer counts folders.
 - The notice that an analysis is ready closes after a minute, so several no
   longer pile up over the header.
+- A preview in the layer list is marked Not saved in place of Ephemeral, and a
+  map panel's close button names its panel.
 
 ### Security
 

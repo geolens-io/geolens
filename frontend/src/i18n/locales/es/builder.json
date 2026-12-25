@@ -1165,7 +1165,7 @@
     "failed": "No se pudo guardar la vista previa como conjunto de datos."
   },
   "previewRow": {
-    "ephemeralTag": "Efímero: sin guardar"
+    "ephemeralTag": "Sin guardar"
   },
   "plugins": {
     "measurement": {
@@ -1190,7 +1190,7 @@
       "editLegend": "Editar leyenda",
       "entryLabelPlaceholder": "Etiqueta para {{name}}"
     },
-    "closePlugin": "Cerrar plugin",
+    "closePlugin": "Cerrar {{name}}",
     "pluginError": "Este plugin encontró un error"
   },
   "drawing": {

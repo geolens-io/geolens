@@ -1165,7 +1165,7 @@
     "failed": "Impossible d'enregistrer l'aperçu comme jeu de données."
   },
   "previewRow": {
-    "ephemeralTag": "Éphémère — non enregistré"
+    "ephemeralTag": "Non enregistré"
   },
   "plugins": {
     "measurement": {
@@ -1190,7 +1190,7 @@
       "editLegend": "Modifier la légende",
       "entryLabelPlaceholder": "Libellé pour {{name}}"
     },
-    "closePlugin": "Fermer le plugin",
+    "closePlugin": "Fermer {{name}}",
     "pluginError": "Ce plugin a rencontré une erreur"
   },
   "drawing": {

@@ -231,9 +231,9 @@ describe('#1009: the row carries everything the badge offered', () => {
     expect(screen.queryByTestId('ephemeral-preview-row')).not.toBeInTheDocument();
   });
 
-  it('marks the row as ephemeral and not saved', () => {
+  it('marks the row as not saved', () => {
     render(<UnifiedStackPanel {...defaultProps({ layers, preview: makePreview() })} />);
-    expect(screen.getByTestId('ephemeral-preview-tag')).toHaveTextContent('Ephemeral — not saved');
+    expect(screen.getByTestId('ephemeral-preview-tag')).toHaveTextContent(/^Not saved$/);
   });
 
   it('carries the truncation count (badge parity — #674/#1076)', () => {

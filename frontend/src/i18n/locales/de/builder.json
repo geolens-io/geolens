@@ -1165,7 +1165,7 @@
     "failed": "Die Vorschau konnte nicht als Datensatz gespeichert werden."
   },
   "previewRow": {
-    "ephemeralTag": "Flüchtig – nicht gespeichert"
+    "ephemeralTag": "Nicht gespeichert"
   },
   "plugins": {
     "measurement": {
@@ -1190,7 +1190,7 @@
       "editLegend": "Legende bearbeiten",
       "entryLabelPlaceholder": "Beschriftung für {{name}}"
     },
-    "closePlugin": "Plugin schließen",
+    "closePlugin": "{{name}} schließen",
     "pluginError": "Dieses Plugin ist auf einen Fehler gestoßen"
   },
   "drawing": {

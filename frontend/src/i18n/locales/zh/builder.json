@@ -1165,7 +1165,7 @@
     "failed": "无法将预览另存为数据集。"
   },
   "previewRow": {
-    "ephemeralTag": "临时数据——未保存"
+    "ephemeralTag": "未保存"
   },
   "plugins": {
     "measurement": {
@@ -1190,7 +1190,7 @@
       "editLegend": "编辑图例",
       "entryLabelPlaceholder": "{{name}} 的标签"
     },
-    "closePlugin": "关闭插件",
+    "closePlugin": "关闭{{name}}",
     "pluginError": "此插件遇到了错误"
   },
   "drawing": {

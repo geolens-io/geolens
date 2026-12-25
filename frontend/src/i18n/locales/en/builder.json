@@ -1165,7 +1165,7 @@
     "failed": "Could not save the preview as a dataset."
   },
   "previewRow": {
-    "ephemeralTag": "Ephemeral — not saved"
+    "ephemeralTag": "Not saved"
   },
   "plugins": {
     "measurement": {
@@ -1190,7 +1190,7 @@
       "editLegend": "Edit legend",
       "entryLabelPlaceholder": "Label for {{name}}"
     },
-    "closePlugin": "Close plugin",
+    "closePlugin": "Close {{name}}",
     "pluginError": "This plugin encountered an error"
   },
   "drawing": {
