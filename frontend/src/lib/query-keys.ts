@@ -47,7 +47,8 @@ export const queryKeys = {
       // An embed token reads a narrower column set than the reader's own identity.
       request?: { withBbox?: boolean; embedToken?: string; withFeatureVersions?: boolean },
     ) => [
-      'dataset-rows', id, limit, cursor, filters, sort, cql2Filter,
+      // Entries, because hashing an object drops a filter on a column named "__proto__".
+      'dataset-rows', id, limit, cursor, filters && Object.entries(filters), sort, cql2Filter,
       ...(gid === undefined ? [] : [gid]),
       ...(request?.withFeatureVersions ? ['versioned'] : []),
       ...(request?.withBbox || request?.embedToken

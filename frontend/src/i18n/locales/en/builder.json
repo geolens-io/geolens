@@ -490,6 +490,7 @@
     "selectColumn": "Select column",
     "noTextColumns": "No text or integer columns",
     "noNumericColumns": "No numeric columns",
+    "columnsNotInTiles": "Not available for styling: {{columns}}. Map tiles only carry columns whose names use A-Z, a-z, 0-9 and underscores and don't start with a digit.",
     "noTextColumnsHelp": "Categorical styles need a text or integer column. Switch to graduated mode or add a text attribute.",
     "noNumericColumnsHelp": "Graduated styles need a numeric column. Switch to categorical mode or add a numeric attribute.",
     "numericColumnsAvailable_one": "{{count}} numeric column available in graduated mode.",

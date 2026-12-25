@@ -112,7 +112,6 @@ from app.modules.catalog.features.service import (
     MissingFeaturesError,
     RepeatedFeatureIdError,
     UnknownPropertyError,
-    UnwritablePropertyError,
     delete_feature,
     delete_features,
     dry_run_blocker,
@@ -398,10 +397,6 @@ def _batch_feature_refused(
     cause = error.cause
     if isinstance(cause, DBAPIError):
         refusal = _feature_write_db_error(cause)
-    elif isinstance(cause, UnwritablePropertyError):
-        refusal = HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(cause)
-        )
     else:
         refusal = HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=detail or str(cause)
@@ -1395,11 +1390,6 @@ async def _create(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Another request is using this Idempotency-Key. Retry.",
                     )
-    except UnwritablePropertyError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(e),
-        )
     except RepeatedFeatureIdError as e:
         await db.rollback()
         raise _repeated_feature_ids(e)
@@ -1507,11 +1497,6 @@ async def replace_single_feature(
             dataset_srid=dataset.srid,
         )
         version = await current_feature_version(db, dataset, table_oid, gid)
-    except UnwritablePropertyError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(e),
-        )
     except FeatureNotFoundError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1617,11 +1602,6 @@ async def patch_single_feature(
             dataset_srid=dataset.srid,
         )
         version = await current_feature_version(db, dataset, table_oid, gid)
-    except UnwritablePropertyError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(e),
-        )
     except FeatureNotFoundError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

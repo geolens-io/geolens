@@ -27,6 +27,8 @@ from app.modules.catalog.datasets.domain.models import (
     RecordContact,
     RecordKeyword,
 )
+from app.platform.sql_text import quote_ident
+from app.processing.ingest.metadata import get_column_info
 from app.processing.raster.models import RasterAsset
 
 
@@ -195,6 +197,41 @@ async def create_dataset(
     await session.commit()
     await session.refresh(dataset)
     return dataset
+
+
+async def create_named_columns_dataset(
+    session: AsyncSession, columns: dict[str, str], *, created_by: uuid.UUID
+) -> Dataset:
+    """A dataset over a real table with these columns, whatever they are called.
+
+    ``columns`` maps names to SQL types. The stored column list is read back
+    from the table, as an import does. Drop it with ``drop_dataset_table``.
+    """
+    table = f"test_names_{uuid.uuid4().hex[:8]}"
+    defs = "".join(f", {quote_ident(name)} {kind}" for name, kind in columns.items())
+    connection = await session.connection()
+    await connection.exec_driver_sql(
+        f"CREATE TABLE data.{table} (gid serial PRIMARY KEY, "
+        f"geom geometry(Geometry, 4326), geom_4326 geometry(Geometry, 4326){defs})"
+    )
+    await connection.exec_driver_sql(f"GRANT SELECT ON data.{table} TO geolens_reader")
+    return await create_dataset(
+        session,
+        created_by=created_by,
+        name="Named Columns",
+        table_name=table,
+        geometry_type="GEOMETRY",
+        feature_count=0,
+        source_format="created",
+        column_info=await get_column_info(session, table),
+    )
+
+
+async def drop_dataset_table(session: AsyncSession, dataset: Dataset) -> None:
+    """Drop the dataset's data table."""
+    connection = await session.connection()
+    await connection.exec_driver_sql(f"DROP TABLE IF EXISTS data.{dataset.table_name}")
+    await session.commit()
 
 
 async def create_raster_dataset(

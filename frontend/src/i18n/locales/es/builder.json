@@ -490,6 +490,7 @@
     "selectColumn": "Seleccionar columna",
     "noTextColumns": "Sin columnas de texto ni enteras",
     "noNumericColumns": "Sin columnas numéricas",
+    "columnsNotInTiles": "No disponible para el estilo: {{columns}}. Las teselas del mapa solo incluyen columnas cuyos nombres usan A-Z, a-z, 0-9 y guiones bajos y no empiezan por un dígito.",
     "noTextColumnsHelp": "Los estilos categóricos necesitan una columna de texto o entera. Cambie a modo graduado o añada un atributo de texto.",
     "noNumericColumnsHelp": "Los estilos graduados necesitan una columna numérica. Cambie a modo categórico o añada un atributo numérico.",
     "numericColumnsAvailable_one": "{{count}} columna numérica disponible en modo graduado.",

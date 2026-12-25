@@ -379,19 +379,21 @@ describe('a by-feature bar chart', () => {
     dataset_column_info: [
       { name: 'kind', type: 'text' },
       { name: 'height', type: 'integer' },
-      { name: 'Height', type: 'integer' },
+      { name: 'Höhe (m)', type: 'integer' },
+      { name: 'price', type: 'money' },
       { name: 'zone', type: 'user-defined' },
     ],
   } as never);
 
   it('holds the save while its label field cannot be listed', () => {
-    expect(widgetProblem(chart('height', 'Height'), withColumns)).toEqual({ kind: 'notListable', column: 'Height' });
+    expect(widgetProblem(chart('height', 'Höhe (m)'), withColumns)).toBeNull();
     expect(widgetProblem(chart('height', 'zone'), withColumns)).toEqual({ kind: 'notListable', column: 'zone' });
   });
 
-  it('holds the save while its value field is a name the rows endpoint cannot sort by', () => {
+  it('holds the save while its value field is one the rows endpoint cannot sort by', () => {
     expect(widgetProblem(chart('height'), withColumns)).toBeNull();
-    expect(widgetProblem(chart('Height'), withColumns)).toEqual({ kind: 'notSortable', column: 'Height' });
+    expect(widgetProblem(chart('Höhe (m)'), withColumns)).toBeNull();
+    expect(widgetProblem(chart('price'), withColumns)).toEqual({ kind: 'notSortable', column: 'price' });
   });
 });
 

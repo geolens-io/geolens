@@ -1268,16 +1268,16 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_update.py": 494,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
-        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
+        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 660,
         # A metadata edit judges its visibility and status change as one move, and a
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
         # publication will meet it. The time period is judged as it would be stored.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 803,
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 802,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 793,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 789,
         # Delete decides drop or detach for the live relation under its lock.
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 545,
         # Chat splits retain tool execution, per-call access and result-serialization
@@ -1530,7 +1530,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Single and batch feature writes share the dataset guards, error mapping
     # and catalog refresh. Edits and deletes check optional row versions, and
     # creates handle idempotent repeats and dry runs.
-    "backend/app/modules/catalog/features/router.py": 1864,
+    "backend/app/modules/catalog/features/router.py": 1844,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,
@@ -1572,7 +1572,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # extension's. Updates read the old values of the columns they write
     # under the same row lock as the prior envelope, compared and cut in SQL.
     # The row browser imports version checks through this service.
-    "backend/app/modules/catalog/features/service.py": 2171,
+    "backend/app/modules/catalog/features/service.py": 2143,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

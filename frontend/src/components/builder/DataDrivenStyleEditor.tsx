@@ -28,6 +28,7 @@ import {
   suggestRampForMode,
 } from '@/lib/color-ramps';
 import { getLayerType } from '@/components/builder/map-sync';
+import { TILE_COLUMN_NAME } from '@/components/builder/layer-description';
 import {
   equalIntervalBreaks,
   quantileBreaks,
@@ -375,11 +376,21 @@ export function DataDrivenStyleEditor({
   const columnIsBoolean = columns.some((c) => c.name === column && isBooleanColumn(c.type));
   const columnIsInteger = columns.some((c) => c.name === column && isIntegerColumn(c.type));
   const numericColumns = columns.filter((c) => isNumericColumn(c.type));
-  const numericColumnsHiddenHere = numericColumns.filter((c) => !textColumns.includes(c));
-  const filteredColumns = mode === 'categorical' ? textColumns : numericColumns;
+  const numericColumnsHiddenHere = numericColumns.filter(
+    (c) => !textColumns.includes(c) && TILE_COLUMN_NAME.test(c.name),
+  );
+  // Styling by a column tiles leave out would paint every feature the fallback colour.
+  const modeColumns = mode === 'categorical' ? textColumns : numericColumns;
+  const filteredColumns = modeColumns.filter((c) => TILE_COLUMN_NAME.test(c.name));
+  const leftOutColumns = columns.filter(
+    (c) => !TILE_COLUMN_NAME.test(c.name) && (c.name === column || modeColumns.includes(c)),
+  );
+  const leftOutNote = leftOutColumns.length > 0
+    ? t('dataDriven.columnsNotInTiles', { columns: leftOutColumns.map((c) => c.name).join(', ') })
+    : null;
 
-  const columnForCategorical = mode === 'categorical' && column ? column : undefined;
-  const columnForGraduated = mode === 'graduated' && column ? column : undefined;
+  const columnForCategorical = mode === 'categorical' && TILE_COLUMN_NAME.test(column) ? column : undefined;
+  const columnForGraduated = mode === 'graduated' && TILE_COLUMN_NAME.test(column) ? column : undefined;
 
   const { data: valuesData } = useColumnValues(
     columnForCategorical ? layer.dataset_id : undefined,
@@ -832,8 +843,7 @@ export function DataDrivenStyleEditor({
   const isMixedGeometry = isGenericGeometryType(layer.dataset_geometry_type);
   const noCompatibleColumns = filteredColumns.length === 0;
   const graduatedStatsUnavailable =
-    mode === 'graduated' &&
-    Boolean(column) &&
+    Boolean(columnForGraduated) &&
     (!statsData || statsData.min == null || statsData.max == null || !Array.isArray(statsData.quantiles));
 
   const showTargetSelector = availableTargets.length > 1 && mode === 'graduated';
@@ -908,7 +918,7 @@ export function DataDrivenStyleEditor({
           <SelectContent>
             {filteredColumns.length === 0 ? (
               <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                {mode === 'categorical' ? t('dataDriven.noTextColumns') : t('dataDriven.noNumericColumns')}
+                {leftOutNote ?? (mode === 'categorical' ? t('dataDriven.noTextColumns') : t('dataDriven.noNumericColumns'))}
               </div>
             ) : (
               filteredColumns.map((col) => (
@@ -921,7 +931,13 @@ export function DataDrivenStyleEditor({
         </Select>
       </div>
 
-      {noCompatibleColumns && (
+      {leftOutNote && (
+        <p className="rounded-md bg-muted px-2 py-1.5 text-mini leading-snug break-words text-muted-foreground">
+          {leftOutNote}
+        </p>
+      )}
+
+      {noCompatibleColumns && !leftOutNote && (
         <p className="rounded-md bg-muted px-2 py-1.5 text-mini leading-snug text-muted-foreground">
           {mode === 'categorical'
             ? t('dataDriven.noTextColumnsHelp')

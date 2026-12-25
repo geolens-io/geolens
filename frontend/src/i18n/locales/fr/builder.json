@@ -490,6 +490,7 @@
     "selectColumn": "Sélectionner une colonne",
     "noTextColumns": "Aucune colonne de texte ni entière",
     "noNumericColumns": "Aucune colonne numérique",
+    "columnsNotInTiles": "Non disponible pour le style : {{columns}}. Les tuiles de la carte ne contiennent que les colonnes dont le nom utilise A-Z, a-z, 0-9 et des tirets bas et ne commence pas par un chiffre.",
     "noTextColumnsHelp": "Les styles catégoriels nécessitent une colonne de texte ou entière. Passez au mode gradué ou ajoutez un attribut texte.",
     "noNumericColumnsHelp": "Les styles gradués nécessitent une colonne numérique. Passez au mode catégoriel ou ajoutez un attribut numérique.",
     "numericColumnsAvailable_one": "{{count}} colonne numérique disponible en mode gradué.",
