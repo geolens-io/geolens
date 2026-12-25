@@ -284,10 +284,12 @@ async def test_a_tag_from_before_a_change_in_row_selection_gets_the_page_again(
     client: AsyncClient, points
 ) -> None:
     url = f"/collections/{points.id}/items?name=x"
-    with patch(
-        "app.standards.ogc.utils._items_revision",
-        lambda dataset: _items_revision(dataset)[1:],
-    ):
+
+    def without_the_marker(dataset):
+        revision = _items_revision(dataset)
+        return revision[revision.index(str(dataset.id)) :]
+
+    with patch("app.standards.ogc.utils._items_revision", without_the_marker):
         before = await _etag(client, url)
 
     resp = await client.get(url, headers={"If-None-Match": before})

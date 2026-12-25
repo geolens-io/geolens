@@ -29,11 +29,11 @@ vi.mock('@/hooks/use-debounce', () => ({
   useDebouncedValue: (value: unknown) => value,
 }));
 // The virtualizer renders no rows while its scroll region has no height.
-const rowRegion = vi.hoisted(() => ({ collapsed: false }));
+const rowRegion = vi.hoisted(() => ({ collapsed: false, fits: Infinity }));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: () => number }) => ({
     getVirtualItems: () =>
-      Array.from({ length: rowRegion.collapsed ? 0 : count }, (_, index) => ({
+      Array.from({ length: rowRegion.collapsed ? 0 : Math.min(count, rowRegion.fits) }, (_, index) => ({
         index,
         key: index,
         start: index * estimateSize(),
@@ -757,7 +757,7 @@ describe('inline cell editor', () => {
       const { rerender } = render(<AttributeTable datasetId="ds" canEdit />);
       return {
         user: userEvent.setup(),
-        refetch: (...rows: [number, number][]) => { show(...rows); rerender(<AttributeTable datasetId="ds" canEdit />); },
+        refetch: (rows: [number, number][], datasetId = 'ds') => { show(...rows); rerender(<AttributeTable datasetId={datasetId} canEdit />); },
         cell: (value: number) => screen.getByRole('button', { name: `Edit population, ${value}` }),
         table: screen.getByRole('region', { name: 'Feature attributes' }),
       };
@@ -768,9 +768,9 @@ describe('inline cell editor', () => {
       act(() => cell(100).focus());
       await user.keyboard('{Enter}250{Enter}');
       expect(cell(100)).toHaveFocus();
-      refetch([2, 200], [1, 250], [3, 300]);
+      refetch([[2, 200], [1, 250], [3, 300]]);
       expect(cell(250)).toHaveFocus();
-      refetch([2, 200], [3, 300], [1, 250]);
+      refetch([[2, 200], [3, 300], [1, 250]]);
       expect(cell(250)).toHaveFocus();
     });
 
@@ -786,8 +786,43 @@ describe('inline cell editor', () => {
       const { user, refetch, cell, table } = setup();
       await user.click(cell(100));
       await user.keyboard('250{Enter}');
-      refetch([2, 200], [3, 300]);
+      refetch([[2, 200], [3, 300]]);
       expect(table).toHaveFocus();
+    });
+
+    it('scrolls to a saved row that moved out of view, then returns to its cell', async () => {
+      onTestFinished(() => { rowRegion.fits = Infinity; });
+      rowRegion.fits = 2;
+      const { user, refetch, cell, table } = setup();
+      await user.click(cell(100));
+      await user.keyboard('250{Enter}');
+      refetch([[2, 200], [3, 300], [1, 250]]);
+      expect(table).toHaveFocus();
+      expect(table.scrollTop).toBeGreaterThan(0);
+      rowRegion.fits = Infinity;
+      refetch([[2, 200], [3, 300], [1, 250]]);
+      expect(cell(250)).toHaveFocus();
+    });
+
+    it('does not look for the row in another dataset', async () => {
+      const { user, refetch, cell } = setup();
+      await user.click(cell(100));
+      await user.keyboard('{Escape}');
+      refetch([[2, 20], [1, 10]], 'other');
+      expect(cell(10)).not.toHaveFocus();
+    });
+
+    it('goes straight to a refused draft that waits, not to the table first', async () => {
+      const { user, cell, table } = setup();
+      apiFetch.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
+      await user.click(cell(100));
+      await user.keyboard('250');
+      await user.click(cell(200));
+      await screen.findByRole('alert');
+      const focused = vi.spyOn(table, 'focus');
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('textbox', { name: /Edit population for feature 1/ })).toHaveFocus();
+      expect(focused).not.toHaveBeenCalled();
     });
 
     it('leaves focus on the cell closed before, when the user returns to it during a save', async () => {
@@ -819,7 +854,7 @@ describe('inline cell editor', () => {
       await user.keyboard('{Escape}{Tab}');
       expect(screen.getByRole('checkbox', { name: 'Select row 3' })).toHaveFocus();
       await user.click(document.body);
-      refetch([3, 300], [2, 200]);
+      refetch([[3, 300], [2, 200]]);
       expect(document.body).toHaveFocus();
     });
   });
