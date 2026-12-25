@@ -875,6 +875,8 @@ restart and what to do when an upgrade fails partway.
 - Dropping the files of a shapefile or a `.gdb` folder on the import page gives
   one message that says to zip them, instead of an error for each file. Other
   refused files share one message per reason.
+- On a phone, the **Fetch**, **Probe** and **Connect** buttons of the import page
+  are no longer cut off.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens

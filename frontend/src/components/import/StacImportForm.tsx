@@ -903,7 +903,7 @@ export function StacImportForm() {
               type="text"
               readOnly
               value={catalogInfo.url}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none"
             />
             <button
               onClick={reset}
@@ -1206,12 +1206,12 @@ export function StacImportForm() {
               placeholder="https://earth-search.aws.element84.com/v1"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
             />
             <button
               type="submit"
               disabled={!url.trim()}
-              className="bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
             >
               {t('stac.connect', { defaultValue: 'Connect' })}
             </button>
