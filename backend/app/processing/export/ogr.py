@@ -720,8 +720,8 @@ async def run_ogr2ogr_export(
         # can't open it, masking only the first word of a quoted password.
         detail = scrub_pg_destination_echo(messages)
         # The log keeps one line, and GDAL prints its warnings before the error.
-        errors = [x for x in detail.splitlines() if not x.startswith("Warning ")]
-        detail = "\n".join(errors) or detail
+        # A warning can quote a cell's text over several lines.
+        detail = detail[max(f"\n{detail}".find("\nERROR "), 0) :]
         raise ExportError(f"ogr2ogr export failed (exit {proc.returncode}): {detail}")
 
     # Only after a clean exit, off the event loop, under the request's clock;

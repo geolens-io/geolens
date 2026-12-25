@@ -149,17 +149,19 @@ async def test_a_failed_export_with_a_cut_column_name_gives_the_reason(
     )
     await test_db_session.execute(
         text(
-            f"INSERT INTO data.{table} (geom) VALUES "
-            "(ST_SetSRID(ST_MakePoint(1, 2), 4326)), "
-            "(ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326))"
-        )
+            f'INSERT INTO data.{table} (geom, "名称名称甲") VALUES '
+            "(ST_SetSRID(ST_MakePoint(1, 2), 4326), :cell), "
+            "(ST_GeomFromText('LINESTRING(0 0, 1 1)', 4326), NULL)"
+        ),
+        {"cell": "first line\n" + "second line " * 30},
     )
     await test_db_session.commit()
     try:
         with pytest.raises(ExportError) as failure:
             await export_service.export_dataset(table, "Mixed", "shp", schema="data")
-        # What the log keeps: GDAL warns about the cut name before it fails.
-        assert "non-point" in redact_failure_reason(str(failure.value))
+        # What the log keeps: GDAL warns about the cut name and text before it fails.
+        logged = redact_failure_reason(str(failure.value))
+        assert "non-point" in logged and "second line" not in logged
     finally:
         await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{table}"))
         await test_db_session.commit()
