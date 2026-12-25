@@ -205,15 +205,16 @@ restart and what to do when an upgrade fails partway.
   changes nothing. That job offers no retry. Attribute tables count as layers.
   The `layer_styles` and `qgis_projects` tables that QGIS saves in a GeoPackage
   no longer do and aren't offered, and a saved project is never imported.
-- Replacing a dataset from a file with several layers, without naming one, uses
-  the layer the dataset's data came from. If the file lacks that layer or holds
-  it without features, the job fails with code `replacement_layer_missing` and
-  changes nothing. A dataset whose layer isn't recorded needs a layer name.
-- A job's status has a new field, `source_parts_skipped`. It names the empty
-  layers and the KML files that an import left out.
   The web app already sends the layer you pick. To import every layer, use
   `POST /api/ingest/commit-fan-out/{job_id}`.
   See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
+- Replacing a dataset from a file with several layers, without naming one, uses
+  the layer the dataset's data came from. If the file lacks that layer or holds
+  it without features, the job fails with code `replacement_layer_missing` and
+  changes nothing. A dataset whose layer isn't recorded needs a layer name. A
+  file with only one layer is accepted whatever that layer is called.
+- A job's status has a new field, `source_parts_skipped`. It names the empty
+  layers and the KML files that an import left out.
 - The CLI refuses an instance URL that contains a username or password, names
   no host (as in `https:///geolens`), or whose port isn't a number from 0 to
   65535, from `geolens login`,

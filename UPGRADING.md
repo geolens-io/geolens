@@ -1369,9 +1369,12 @@ five layers, and a recorded track has features in both `tracks` and
 `track_points`, so an API or CLI import of a track needs a layer name now. A
 script that wants every layer can call `POST /api/ingest/commit-fan-out/{job_id}`.
 
-A replacement of a dataset's data uses the layer the data came from. When a file
-has several layers, name one if that layer is missing or empty, or if the
-dataset was imported before 1.38 without a layer name.
+When a file with several layers replaces a dataset's data and names none, GeoLens
+uses the layer the data came from. Name one if that layer is missing or empty, or
+if GeoLens has no layer on record: the dataset was imported before 1.38 without a
+layer name, was restored to its previous version, or came from a format without
+layer names, such as CSV. A file with only one layer replaces the data whatever
+that layer is called.
 
 Import jobs queued before the upgrade follow the new rule.
 

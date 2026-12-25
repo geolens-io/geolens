@@ -799,7 +799,7 @@ class _FileReupload(_LiveComparison):
             _append_job_warning(job, make_reserved_rename_warning(reserved_renames))
 
         _record_skipped_parts(job, self.skipped_parts)
-        record_source_layer(job, self.info)
+        record_source_layer(job, self.info, self.file_path)
 
         # Shapefile-only. Keyed on the derived format, not the .zip suffix: a
         # File Geodatabase arrives in a .zip too and has no DBF to truncate.

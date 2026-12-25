@@ -387,10 +387,19 @@ def replacement_layer(layers: list[dict], recorded: str | None) -> str:
     raise LayerRequiredError(_LAYER_REQUIRED.fill(layers=len(layers), names=names))
 
 
-def record_source_layer(job: IngestJob, info: dict) -> None:
-    """Record which of a file's layers the job reads, for the next replacement."""
-    if info.get("all_layers") and len(info["layer_name"]) <= 500:
-        job.source_layer = info["layer_name"]
+def record_source_layer(job: IngestJob, info: dict, file_path: str) -> None:
+    """Record the layer the job reads, as the file spells it, for the next replacement.
+
+    A one-layer format such as CSV has no layer name of its own, and GDAL then
+    gives the staged file's.
+    """
+    name = info.get("layer_name")
+    if (
+        name
+        and len(name) <= 500
+        and (info.get("all_layers") or name != Path(file_path).stem)
+    ):
+        job.source_layer = name
 
 
 def require_layer_choice(info: dict, layer_name: str | None) -> None:

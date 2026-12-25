@@ -679,7 +679,7 @@ async def ingest_file(
                 _append_job_warning(job, make_reserved_rename_warning(reserved_renames))
 
             _record_skipped_parts(job, left_out)
-            record_source_layer(job, info)
+            record_source_layer(job, info, file_path)
 
             # 3b. Shapefile-only: DBF 10-char truncation collisions, from the
             #     ogrinfo column list.

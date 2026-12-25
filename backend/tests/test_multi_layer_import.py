@@ -200,7 +200,7 @@ async def test_the_worker_refuses_geodatabase_layers_beside_attachment_tables(
 async def test_a_replacement_without_a_layer_leaves_the_dataset_alone(
     harness: _Harness,  # noqa: F811
 ):
-    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
     version = dataset.current_version
     job_id = await harness.upload_job(dataset, _gpkg(harness.tmp_path))
 
@@ -568,8 +568,8 @@ async def test_a_replacement_never_switches_layers_unasked(
 async def test_a_replacement_without_a_recorded_layer_asks_for_one(
     harness: _Harness,  # noqa: F811
 ):
-    """Even when only one layer has features."""
-    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+    """Even when only one layer has features. A GeoJSON's layer is just its file's name."""
+    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
     job_id = await harness.upload_job(
         dataset, _gpkg_with_empty(harness.tmp_path, "empty", "places")
     )
@@ -578,6 +578,43 @@ async def test_a_replacement_without_a_recorded_layer_asks_for_one(
         await harness.commit_and_run(dataset, job_id, {})
 
     assert (await harness.run_for(job_id)).error_code == "layer_required"
+
+
+async def test_a_layer_that_was_the_only_one_is_used_beside_a_new_empty_one(
+    harness: _Harness,  # noqa: F811
+):
+    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+
+    await harness.replace(
+        dataset, _gpkg_with_empty(harness.tmp_path, "empty", "places")
+    )
+
+    assert (await harness.reload(dataset.id)).feature_count == 3
+
+
+async def test_the_only_layer_of_a_replacement_can_have_any_name(
+    harness: _Harness,  # noqa: F811
+):
+    """Yearly files often name their layer after the file."""
+    dataset = await harness.first_import(_workbook(harness.tmp_path, parcels_2024=2))
+
+    await harness.replace(dataset, _workbook(harness.tmp_path, parcels_2025=3))
+
+    replaced = await harness.reload(dataset.id)
+    assert await _sheet(harness, replaced) == ("parcels_2025", 3)
+
+
+async def test_a_layer_named_in_another_case_is_recorded_as_the_file_spells_it(
+    harness: _Harness,  # noqa: F811
+):
+    dataset = await harness.first_import(_gpkg(harness.tmp_path), layer_name="places")
+    job_id = await harness.upload_job(dataset, _gpkg(harness.tmp_path))
+    await harness.commit_and_run(dataset, job_id, {"layer_name": "PLACES"})
+    assert (await harness.run_for(job_id)).status == "succeeded"
+
+    await harness.replace(dataset, _gpkg(harness.tmp_path))
+
+    assert (await harness.reload(dataset.id)).feature_count == 3
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
