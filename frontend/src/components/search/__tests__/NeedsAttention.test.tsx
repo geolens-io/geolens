@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { AttentionReasons, NeedsAttentionFilter } from '../NeedsAttention';
 import { SearchResultList } from '../SearchResultList';
 import { useSearchStore } from '@/stores/search-store';
-import { useAuthStore } from '@/stores/auth-store';
 import type { OGCRecordResponse } from '@/types/api';
 
 function feature(attentionReasons: OGCRecordResponse['properties']['attention_reasons']): OGCRecordResponse {
@@ -23,20 +22,26 @@ function feature(attentionReasons: OGCRecordResponse['properties']['attention_re
   } as unknown as OGCRecordResponse;
 }
 
+const permissions = vi.hoisted(() => ({ edit: true }));
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({
+    can: (capability: string) => capability === 'edit_metadata' && permissions.edit,
+  }),
+}));
+
 describe('NeedsAttentionFilter', () => {
   afterEach(() => {
     useSearchStore.getState().resetFilters();
-    useAuthStore.setState({ token: null });
+    permissions.edit = true;
   });
 
-  it('is not offered to a signed-out visitor', () => {
-    useAuthStore.setState({ token: null });
+  it('is not offered to someone who can edit no dataset', () => {
+    permissions.edit = false;
     const { container } = render(<NeedsAttentionFilter />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it('is a labelled checkbox that turns the filter on and off from the keyboard', async () => {
-    useAuthStore.setState({ token: 'token' });
     const user = userEvent.setup();
     render(<NeedsAttentionFilter />);
 
@@ -46,8 +51,8 @@ describe('NeedsAttentionFilter', () => {
     await user.keyboard(' ');
     expect(useSearchStore.getState().needs_attention).toBe(true);
     expect(useSearchStore.getState().toParams().needs_attention).toBe('true');
-    // Facet counts span the whole visible catalog, not this filter.
-    expect(useSearchStore.getState().toParams('facets').needs_attention).toBeUndefined();
+    // The counts beside the filter describe the filtered list.
+    expect(useSearchStore.getState().toParams('facets').needs_attention).toBe('true');
 
     await user.keyboard(' ');
     expect(useSearchStore.getState().needs_attention).toBe(false);

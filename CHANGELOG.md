@@ -165,10 +165,10 @@ restart and what to do when an upgrade fails partway.
   `details`. Audit retention is off by default, so the values are kept until an
   administrator sets it, including after the feature, its dataset or the
   editing account is deleted. `UPGRADING.md` names the setting.
-- The catalog has a Needs attention filter for signed-in users. It lists the
-  datasets you can edit whose source is missing, unreachable or overdue for a
-  refresh, or whose latest refresh failed or was blocked, says why for each,
-  and links to the dataset's Source tab. `GET /api/search/datasets/` takes
+- The catalog has a Needs attention filter for people who can edit datasets. It
+  lists the datasets you can edit whose source is missing, unreachable or overdue
+  for a refresh, or whose latest refresh failed or was blocked, says why for
+  each, and links to the dataset's Source tab. `GET /api/search/datasets/` takes
   `needs_attention=true` and then gives each result `attention_reasons`.
   `GET /api/search/facets/` takes it too, so the counts beside the filters match
   the list.
