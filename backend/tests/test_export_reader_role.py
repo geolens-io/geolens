@@ -31,6 +31,7 @@ from app.core.db.sqlstate import sqlstate
 from app.core.dependencies import get_db
 from app.processing.export import ogr as export_ogr
 from app.processing.export import parquet, router, selection
+from app.processing.export.reader import export_reader
 from app.processing.export.schemas import ExportFormat
 from app.processing.ingest import ogr as ingest_ogr
 from tests.factories import create_dataset, get_user_id
@@ -327,13 +328,6 @@ async def test_the_switched_session_reads_no_catalog_and_writes_nothing(
     assert outcomes == dict.fromkeys(attempts, "42501")
 
 
-def _switch(db, table: str):
-    """The context manager the route switches with."""
-    switch = getattr(router, "export_reader", None)
-    assert switch is not None, "the export route reads as the login"
-    return switch(db, table, schema="data")
-
-
 async def _login_and_timeout(db) -> tuple[str, str]:
     row = await db.execute(
         text("SELECT current_user, current_setting('statement_timeout')")
@@ -353,7 +347,7 @@ async def test_the_login_is_back_in_the_same_transaction(login, make_layer, end)
     async with _sessions(login.url)() as db:
         await db.execute(text("SET LOCAL statement_timeout = '7s'"))
         try:
-            async with _switch(db, dataset.table_name) as as_reader:
+            async with export_reader(db, dataset.table_name) as as_reader:
                 assert as_reader is True
                 assert await _login_and_timeout(db) == (_READER, "7s")
                 await db.execute(text("SET LOCAL statement_timeout = '200ms'"))
@@ -372,7 +366,7 @@ async def test_an_interrupted_read_leaves_no_role_on_the_pooled_connection(
     engine = create_async_engine(login.url, pool_size=1, max_overflow=0)
 
     async def _read(db):
-        async with _switch(db, dataset.table_name) as as_reader:
+        async with export_reader(db, dataset.table_name) as as_reader:
             assert as_reader is True
             await db.execute(text("SELECT pg_sleep(30)"))
 
