@@ -1385,7 +1385,8 @@ a parent directory to that account.
 
 A private file that root created in `upload_staging`, for example through
 `docker compose exec api`, now fails the backup. Restart the API to give it to
-uid 1001.
+uid 1001. On an NFS export with `root_squash`, the restart can't change the owner
+and doesn't say so: give the file to `1001:1001` on the file server.
 
 To go back to the Compose files of 1.37 or earlier, under which backups can again
 fail on private files of the API and worker, first stop the backup service and
