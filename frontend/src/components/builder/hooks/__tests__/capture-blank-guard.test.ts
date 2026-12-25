@@ -183,12 +183,14 @@ describe('rearmAutoCapture', () => {
     expect(shouldAutoCapture('m1', 'u1')).toBe(true); // retry allowed again
   });
 
-  it('clears every user bucket for the map, and only that map', () => {
+  it('clears every user bucket and version of the map, and only that map', () => {
     shouldAutoCapture('m1', 'u1');
+    shouldAutoCapture('m1', 'u1', '2026-11-25T08:00:00Z');
     shouldAutoCapture('m1', null); // anon bucket for the same map
     shouldAutoCapture('m2', 'u1');
     rearmAutoCapture('m1');
     expect(shouldAutoCapture('m1', 'u1')).toBe(true);
+    expect(shouldAutoCapture('m1', 'u1', '2026-11-25T08:00:00Z')).toBe(true);
     expect(shouldAutoCapture('m1', null)).toBe(true);
     expect(shouldAutoCapture('m2', 'u1')).toBe(false); // untouched
   });

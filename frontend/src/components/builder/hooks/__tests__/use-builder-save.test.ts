@@ -17,7 +17,6 @@ import { render, renderHook } from '@/test/test-utils';
 import { buildLayerDiff, reconcileLayerDiffWithServer, useBuilderSave, type SavedMapFields } from '@/components/builder/hooks/use-builder-save';
 import { shouldAutoCapture, __resetThumbnailDebounceForTests } from '@/components/builder/thumbnail-capture';
 import { readMapCamera } from '@/components/builder/builder-camera';
-import { stampPersistedFolderGroupExpanded } from '@/components/builder/folder-groups';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePluginStore } from '@/stores/map-plugin-store';
 import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
@@ -241,6 +240,7 @@ function makeSaveState(overrides: Partial<SaveState> = {}): SaveState {
     setHasUnsavedChanges: vi.fn(),
     hasUnsavedChanges: false,
     hasUnsavedEdits: false,
+    cameraUntouched: () => false,
     hasThumbnail: true,
     // The real MapBuilderPage owns this ref; tests that don't
     // exercise the layer-create → save-baseline bridge get a plain no-op ref.
@@ -461,7 +461,6 @@ describe('buildLayerDiff', () => {
     const result = buildLayerDiff(
       [baseline],
       [group, groupedChild],
-      { 'group-1': { expanded: true } },
     );
 
     expect(result.diff.added).toBeUndefined();
@@ -472,17 +471,12 @@ describe('buildLayerDiff', () => {
           builder: {
             folderGroupId: 'group-1',
             folderGroupName: 'Field layers',
-            folderGroupExpanded: true,
           },
         },
       },
     ]);
   });
 
-  // The baseline used to be prepared WITHOUT groupMeta, so baseline
-  // children lacked the folderGroupExpanded marker while current children
-  // carried it — every save of an unchanged grouped map emitted a spurious
-  // per-child style_config PATCH.
   it('emits an empty diff for an unchanged grouped map (no spurious per-child style_config patch)', () => {
     const group = {
       ...makeLayer({ id: 'group-1', display_name: 'Field layers' }),
@@ -503,134 +497,9 @@ describe('buildLayerDiff', () => {
       parent_group_id: 'group-1',
     } as MapLayerResponse;
 
-    const result = buildLayerDiff(
-      [group, child],
-      [group, child],
-      { 'group-1': { expanded: true } },
-    );
+    const result = buildLayerDiff([group, child], [group, child]);
 
     expect(result.diff).toEqual({});
-  });
-
-  // Collapse state is persisted on children, so a collapse-only
-  // change MUST reach the diff — it used to be stamped identically on both
-  // sides (the #805 fix over-corrected) and only persisted when another
-  // style_config edit rode along in the same save.
-  it('a collapse-state-only change emits the per-child style_config patch', () => {
-    const group = {
-      ...makeLayer({ id: 'group-1', display_name: 'Field layers' }),
-      layer_type: 'group:folder',
-    } as unknown as MapLayerResponse;
-    const child = {
-      ...makeLayer({
-        id: 'layer-1',
-        sort_order: 1,
-        style_config: {
-          builder: {
-            folderGroupId: 'group-1',
-            folderGroupName: 'Field layers',
-            folderGroupExpanded: true,
-          },
-        } as MapLayerResponse['style_config'],
-      }),
-      parent_group_id: 'group-1',
-    } as MapLayerResponse;
-
-    // The user collapsed the group after the last save: persisted marker says
-    // expanded=true, live groupMeta says false. Nothing else changed.
-    const result = buildLayerDiff(
-      [group, child],
-      [group, child],
-      { 'group-1': { expanded: false } },
-    );
-
-    expect(result.diff.updated).toEqual([
-      {
-        id: 'layer-1',
-        style_config: {
-          builder: {
-            folderGroupId: 'group-1',
-            folderGroupName: 'Field layers',
-            folderGroupExpanded: false,
-          },
-        },
-      },
-    ]);
-  });
-
-  // A collapse→save→expand→save round-trip. The post-save
-  // baseline used to be a verbatim copy of localLayers, whose markers still
-  // said "expanded" from load — so the collapse-save left a baseline the
-  // following expand-save could not diff against, and reload restored the
-  // stale collapsed state.
-  it('an expand saved after a saved collapse still reaches the diff (baseline round-trip)', () => {
-    const group = {
-      ...makeLayer({ id: 'group-1', display_name: 'Field layers' }),
-      layer_type: 'group:folder',
-    } as unknown as MapLayerResponse;
-    const child = {
-      ...makeLayer({
-        id: 'layer-1',
-        sort_order: 1,
-        style_config: {
-          builder: {
-            folderGroupId: 'group-1',
-            folderGroupName: 'Field layers',
-            folderGroupExpanded: true,
-          },
-        } as MapLayerResponse['style_config'],
-      }),
-      parent_group_id: 'group-1',
-    } as MapLayerResponse;
-
-    // Save 1 — collapse-only: the diff persists expanded=false.
-    const collapseSave = buildLayerDiff(
-      [group, child],
-      [group, child],
-      { 'group-1': { expanded: false } },
-    );
-    expect(collapseSave.diff.updated?.[0]?.style_config).toEqual({
-      builder: {
-        folderGroupId: 'group-1',
-        folderGroupName: 'Field layers',
-        folderGroupExpanded: false,
-      },
-    });
-
-    // Successful save snapshots the baseline with the SENT collapse state
-    // (stampPersistedFolderGroupExpanded — what handleSave and the
-    // baseline-refresh effect store), not the loaded markers.
-    const postSaveBaseline = stampPersistedFolderGroupExpanded(
-      [group, child],
-      { 'group-1': { expanded: false } },
-    );
-
-    // Save 2 — expand-only: must diff back to expanded=true.
-    const expandSave = buildLayerDiff(
-      postSaveBaseline,
-      [group, child],
-      { 'group-1': { expanded: true } },
-    );
-    expect(expandSave.diff.updated).toEqual([
-      {
-        id: 'layer-1',
-        style_config: {
-          builder: {
-            folderGroupId: 'group-1',
-            folderGroupName: 'Field layers',
-            folderGroupExpanded: true,
-          },
-        },
-      },
-    ]);
-
-    // And a same-state save after that stays empty (no #805 regression).
-    const noop = buildLayerDiff(
-      stampPersistedFolderGroupExpanded([group, child], { 'group-1': { expanded: true } }),
-      [group, child],
-      { 'group-1': { expanded: true } },
-    );
-    expect(noop.diff).toEqual({});
   });
 
   it('returns an empty diff for no-op layers', () => {
@@ -768,6 +637,41 @@ describe('buildLayerDiff', () => {
     const result = buildLayerDiff([baseline], [current]);
 
     expect(result.diff.updated).toEqual([{ id: 'raster-2', opacity: 0.4 }]);
+  });
+
+  describe('a folder stored closed', () => {
+    const marker = { folderGroupId: 'group-1', folderGroupName: 'Roads', folderGroupExpanded: false };
+    const folder = makeLayer({
+      id: 'group-1',
+      display_name: 'Roads',
+      layer_type: 'group:folder' as unknown as MapLayerResponse['layer_type'],
+    });
+    const inFolder = (id: string, stored: boolean) =>
+      makeLayer({
+        id,
+        parent_group_id: 'group-1',
+        style_config: stored ? { builder: marker } : null,
+      } as Partial<MapLayerResponse>);
+
+    it.each([true, false])('sends nothing for a layer that left and came back (sibling stayed: %s)', (siblingStayed) => {
+      const saved = [folder, inFolder('a', true), inFolder('b', true)];
+      const current = [folder, inFolder('a', siblingStayed), inFolder('b', false)];
+
+      expect(buildLayerDiff(saved, current).diff).toEqual({});
+    });
+
+    it('stays closed when a layer moves in as the ones that carried its state are deleted', () => {
+      const loose = makeLayer({ id: 'b' });
+      const { diff } = buildLayerDiff([loose, folder, inFolder('a', true)], [folder, inFolder('b', false)]);
+
+      expect(diff.updated).toEqual([{ id: 'b', style_config: { builder: marker } }]);
+    });
+
+    it("sends no styling for a saved newcomer when its folder's other layer is deleted", () => {
+      const saved = [folder, inFolder('b', false), inFolder('a', true)];
+
+      expect(buildLayerDiff(saved, [folder, inFolder('b', false)]).diff).toEqual({ removed: ['a'] });
+    });
   });
 });
 
@@ -3225,7 +3129,7 @@ describe('useBuilderSave', () => {
       // The cache never catches up, so the capture gives up and re-arms.
       act(() => { vi.advanceTimersByTime(5100); });
       expect(mockMap.once).not.toHaveBeenCalledWith('render', expect.any(Function));
-      expect(shouldAutoCapture('map-1', null)).toBe(true);
+      expect(shouldAutoCapture('map-1', null, '2026-11-25T08:05:00Z')).toBe(true);
       vi.useRealTimers();
     });
 
@@ -3922,6 +3826,39 @@ describe('useBuilderSave', () => {
         expect(mockUploadThumbnail).toHaveBeenCalledTimes(1);
       });
 
+      it('captures again after a remount only when the stored map changed, and never over unsaved edits', async () => {
+        vi.useFakeTimers();
+        const queryClient = new QueryClient();
+        const storeVersion = (updated_at: string) =>
+          queryClient.setQueryData(queryKeys.maps.detail('map-1'), { id: 'map-1', layers: [], updated_at });
+        const openAndCapture = async (hasUnsavedChanges = false) => {
+          const mockMap = createMockMap({ loaded: true });
+          const { result, unmount } = renderHookWithQueryClient(makeSaveState({
+            hasThumbnail: false,
+            localLayers: [],
+            hasUnsavedChanges,
+            mapInstanceRef: { current: mockMap } as unknown as SaveState['mapInstanceRef'],
+          }), queryClient);
+          act(() => { result.current.maybeAutoCaptureThumbnail(mockMap as never); });
+          act(() => { vi.advanceTimersByTime(500); });
+          if (mockMap.once.mock.calls.some((c: unknown[]) => c[0] === 'render')) {
+            await act(async () => { fireRenderCallback(mockMap); await Promise.resolve(); });
+          }
+          unmount();
+          return mockUploadThumbnail.mock.calls.length;
+        };
+
+        storeVersion('2026-11-25T08:00:00Z');
+        expect(await openAndCapture()).toBe(1);
+        expect(await openAndCapture()).toBe(1);
+
+        storeVersion('2026-11-25T08:05:00Z');
+        expect(await openAndCapture(true)).toBe(1);
+        expect(await openAndCapture()).toBe(2);
+        expect(await openAndCapture()).toBe(2);
+        vi.useRealTimers();
+      });
+
       it('reset helper clears the module-level guard so a fresh test (or page) can auto-capture again', async () => {
         vi.useFakeTimers();
         const mockMap = createMockMap({ loaded: true });
@@ -4239,7 +4176,7 @@ describe('useBuilderSave', () => {
         act(() => { hook1.result.current.maybeAutoCaptureThumbnail(mockMap1 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap1); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
 
         // 2. OG 409 stale_write also re-arms auto-capture
         __resetThumbnailDebounceForTests();
@@ -4252,7 +4189,7 @@ describe('useBuilderSave', () => {
         act(() => { hook2.result.current.maybeAutoCaptureThumbnail(mockMap2 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap2); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
 
         // 3. Non-stale_write 500 error does not re-arm auto-capture
         __resetThumbnailDebounceForTests();
@@ -4267,7 +4204,7 @@ describe('useBuilderSave', () => {
         act(() => { hook3.result.current.maybeAutoCaptureThumbnail(mockMap3 as never); });
         act(() => { vi.advanceTimersByTime(500); });
         await act(async () => { fireRenderCallback(mockMap3); await Promise.resolve(); await Promise.resolve(); });
-        expect(shouldAutoCapture('map-1', null)).toBe(false);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(false);
 
         vi.useRealTimers();
       });
@@ -4404,7 +4341,7 @@ describe('useBuilderSave', () => {
 
         expect(mockUploadThumbnail).not.toHaveBeenCalled();
         expect(mockUploadOgImage).not.toHaveBeenCalled();
-        expect(shouldAutoCapture('map-1', null)).toBe(true);
+        expect(shouldAutoCapture('map-1', null, '2026-11-25T08:00:00Z')).toBe(true);
       });
 
       it('never pairs a save\'s updated_at with an auto capture of the pre-save layers', async () => {

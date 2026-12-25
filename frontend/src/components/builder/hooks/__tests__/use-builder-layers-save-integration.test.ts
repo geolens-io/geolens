@@ -15,7 +15,7 @@
  * the server-created layer into the Save-diff baseline immediately.
  *
  * This test wires useBuilderLayers + useBuilderSave together exactly as
- * MapBuilderPage does (shared mapId/localLayers/groupMeta/hasUnsavedChanges +
+ * MapBuilderPage does (shared mapId/localLayers/hasUnsavedChanges +
  * the saveBaselineSyncRef bridge), drives a real add-dataset, and asserts the
  * created layer is NOT re-submitted as `added` on Save.
  *
@@ -120,7 +120,6 @@ function useCombinedBuilder(
   const save = useBuilderSave({
     mapId,
     localLayers: layers.localLayers,
-    groupMeta: layers.groupMeta,
     localBasemap: layers.localBasemap,
     showBasemapLabels: layers.showBasemapLabels,
     basemapConfig: layers.basemapConfig,
@@ -134,6 +133,7 @@ function useCombinedBuilder(
     savedDashboard: layers.savedDashboard,
     dashboardEdited: layers.dashboardEdited,
     mapInstanceRef,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
@@ -523,6 +523,112 @@ describe('delete prunes the Save-diff baseline on an already-dirty map', () => {
   });
 });
 
+describe('folders and the Save-diff baseline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    __resetThumbnailDebounceForTests();
+    mockUpdateMapMutateAsync.mockImplementation(async (payload: { id: string }) => ({ id: payload.id, layers: [] }));
+    mockPatchMapLayersMutateAsync.mockResolvedValue({ id: 'map-1', layers: [] });
+  });
+
+  const inFolder = (id: string, sort_order: number, expanded?: boolean) =>
+    makeBuilderLayer({
+      id,
+      dataset_id: `ds-${id}`,
+      sort_order,
+      style_config: {
+        builder: {
+          folderGroupId: 'group-1',
+          folderGroupName: 'Roads',
+          ...(expanded === undefined ? {} : { folderGroupExpanded: expanded }),
+        },
+      } as MapLayerResponse['style_config'],
+    });
+  const save = (result: Rendered) => act(async () => { await result.current.handleSave(); });
+  const sentDiffs = () => mockPatchMapLayersMutateAsync.mock.calls.map(([{ diff }]) => diff as MapLayerDiffRequest);
+
+  it('patches only the edited layer after a save that created a folder', async () => {
+    const { result } = renderCombined(makeBuilderMap([keep, doomed]));
+    act(() => { result.current.handleBulkGroup(new Set(['keep', 'doomed'])); });
+    await save(result);
+    expect(sentDiffs()[0].updated?.map((patch) => patch.id)).toEqual(['keep', 'doomed']);
+
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    await save(result);
+
+    expect(sentDiffs()).toHaveLength(2);
+    expect(sentDiffs()[1]).toEqual({ updated: [{ id: 'keep', opacity: 0.4 }] });
+  });
+
+  it('patches only the layer edited while the save that created its folder was in flight', async () => {
+    const { result } = renderCombined(makeBuilderMap([keep, doomed]));
+    act(() => { result.current.handleBulkGroup(new Set(['keep', 'doomed'])); });
+    let release!: () => void;
+    mockPatchMapLayersMutateAsync.mockImplementationOnce(
+      () => new Promise((resolve) => { release = () => resolve({ id: 'map-1', layers: [] }); }),
+    );
+    let saving!: Promise<void>;
+    act(() => { saving = result.current.handleSave(); });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    await act(async () => { release(); await saving; });
+    expect(result.current.hasUnsavedChanges).toBe(true);
+
+    await save(result);
+
+    expect(sentDiffs()[1]).toEqual({ updated: [{ id: 'keep', opacity: 0.4 }] });
+  });
+
+  it.each([undefined, true, false])('sends no layer patch for a folder opened or closed (stored: %s)', async (stored) => {
+    const { result } = renderCombined(makeBuilderMap([inFolder('a', 0, stored), inFolder('b', 1, stored)]));
+    act(() => { result.current.handleToggleGroupExpand('group-1'); });
+    expect(result.current.hasUnsavedChanges).toBe(false);
+
+    act(() => { result.current.handleOpacityChange('a', 0.4); });
+    await save(result);
+
+    expect(sentDiffs()).toEqual([{ updated: [{ id: 'a', opacity: 0.4 }] }]);
+  });
+
+  it('sends only the new name of a folder that was closed and renamed', async () => {
+    const { result } = renderCombined(makeBuilderMap([inFolder('a', 0, true)]));
+    act(() => { result.current.handleToggleGroupExpand('group-1'); });
+    act(() => { result.current.handleRenameGroup('group-1', 'Streets'); });
+    await save(result);
+    await save(result);
+
+    expect(sentDiffs()).toEqual([{
+      updated: [{
+        id: 'a',
+        style_config: { builder: { folderGroupId: 'group-1', folderGroupName: 'Streets', folderGroupExpanded: true } },
+      }],
+    }]);
+  });
+
+  it('sends the ungrouping of a folder created since the map opened', async () => {
+    const { result } = renderCombined(makeBuilderMap([keep]));
+    act(() => { result.current.handleCreateGroupWithLayer('keep'); });
+    await save(result);
+    act(() => { result.current.handleUngroup(result.current.localLayers.find(isFolderGroupLayer)!.id); });
+    await save(result);
+
+    expect(sentDiffs()[1]).toEqual({ updated: [{ id: 'keep', style_config: null }] });
+  });
+
+  it('sends the edit and the folder again after a conflict refused them', async () => {
+    const { result } = renderCombined(makeBuilderMap([keep]));
+    act(() => { result.current.handleCreateGroupWithLayer('keep'); });
+    act(() => { result.current.handleOpacityChange('keep', 0.4); });
+    mockPatchMapLayersMutateAsync.mockRejectedValueOnce(new ApiError('Conflict', 409, { code: 'stale_write' }));
+    await save(result);
+    expect(result.current.hasUnsavedChanges).toBe(true);
+    await save(result);
+
+    expect(sentDiffs()[1]).toEqual(sentDiffs()[0]);
+    expect(sentDiffs()[1].updated).toEqual([expect.objectContaining({ id: 'keep', opacity: 0.4 })]);
+  });
+});
+
 describe('clean checks after a save', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -597,6 +703,35 @@ describe('clean checks after a save', () => {
       await saving;
     });
   }
+
+  it('keeps a folder open that opened for an added layer once the save is read back', async () => {
+    const builder = { folderGroupId: 'group-1', folderGroupName: 'Roads', folderGroupExpanded: false };
+    const child = makeBuilderLayer({ id: 'child', style_config: { builder } as MapLayerResponse['style_config'] });
+    const { result, refetch, deliver } = renderCached();
+    await deliver(makeBuilderMap([child, { ...layer, sort_order: 1 }]));
+    expect(result.current.groupMeta['group-1']).toEqual({ expanded: false });
+
+    act(() => { result.current.handleAddLayerToExistingGroup('layer-1', 'group-1'); });
+    await startSave(result)();
+    await refetch(makeBuilderMap([child, { ...layer, sort_order: 1, style_config: child.style_config }]));
+
+    expect(result.current.hasUnsavedChanges).toBe(false);
+    expect(result.current.groupMeta['group-1']).toEqual({ expanded: true });
+  });
+
+  it('lets a folder close during a save without leaving the map unsaved', async () => {
+    const builder = { folderGroupId: 'group-1', folderGroupName: 'Roads' };
+    const child = makeBuilderLayer({ id: 'layer-1', style_config: { builder } as MapLayerResponse['style_config'] });
+    const { result, deliver } = renderCached();
+    await deliver(makeBuilderMap([child]));
+    act(() => { result.current.handleOpacityChange('layer-1', 0.4); });
+    const finishSave = startSave(result);
+    act(() => { result.current.handleToggleGroupExpand('group-1'); });
+    await finishSave();
+
+    expect(result.current.hasUnsavedChanges).toBe(false);
+    expect(result.current.groupMeta['group-1']).toEqual({ expanded: false });
+  });
 
   const toggle = (result: { current: { handleToggleVisibility: (id: string) => void } }, layerId = 'layer-1') =>
     act(() => result.current.handleToggleVisibility(layerId));

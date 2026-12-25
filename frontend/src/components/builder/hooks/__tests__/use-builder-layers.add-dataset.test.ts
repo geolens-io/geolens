@@ -462,7 +462,7 @@ describe('handleAddDataset — group-drop adjacency (B-004c / LM-03)', () => {
     const [, { onSuccess }] = mutate.mock.calls[0];
     act(() => { onSuccess({ id: 'new-child', dataset_id: 'ds-99' }); });
 
-    const persisted = prepareLayersForPersistence(result.current.localLayers, result.current.groupMeta);
+    const persisted = prepareLayersForPersistence(result.current.localLayers);
     const rehydrated = hydrateFolderGroupLayers(persisted);
 
     const groupIdxAfterRoundTrip = rehydrated.layers.findIndex((l) => isFolderGroupLayer(l));

@@ -233,6 +233,11 @@ restart and what to do when an upgrade fails partway.
   styling, and `A075` names any view, basemap or bookmarks kept. While the
   view or basemap is kept, the map keeps its thumbnail. A
   layer styling edit in GeoLens still keeps all the map's styling (`A070`).
+- In the map builder, opening or closing a folder is remembered in your browser
+  and no longer marks the map as changed. A folder's state saved earlier, or
+  sent by an API client, is still how it first opens. Before, closing a folder
+  on a published map and saving made the next publish keep the map's old
+  styling.
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.
@@ -406,8 +411,15 @@ restart and what to do when an upgrade fails partway.
 - When a version 2 publish manifest sets a map's view, GeoLens limits zoom
   to 22 and pitch to 60 degrees. The dry run and the publish both report
   warning `A076` with the values that changed. Views kept from an earlier
-  edit stay as they were. Zoom levels below 2 still open at 2 in the builder,
-  which saves the view on screen.
+  edit stay as they were.
+- Saving a map in the builder no longer replaces a stored view that nobody
+  moved. The builder opens zoom levels below 2 at 2 and shifts a view near a
+  pole or in a very tall window, and a save of any other edit used to store
+  that shifted view.
+- The map builder takes a new picture when you reopen a map whose stored version
+  changed since its last automatic picture. Before, a map that lost its picture
+  because you added a layer and left without saving stayed without one until you
+  saved it or reloaded the page.
 - Publishing an unchanged version 2 manifest entry again now sets the dataset's
   sharing back to the `visibility` and `groups` it names if someone changed them
   in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group

@@ -68,7 +68,6 @@ function useCombinedBuilder(mapData: MapResponse) {
   const save = useBuilderSave({
     mapId: 'map-1',
     localLayers: layers.localLayers,
-    groupMeta: layers.groupMeta,
     localBasemap: layers.localBasemap,
     showBasemapLabels: layers.showBasemapLabels,
     basemapConfig: layers.basemapConfig,
@@ -82,6 +81,7 @@ function useCombinedBuilder(mapData: MapResponse) {
     dashboardEdited: layers.dashboardEdited,
     onDashboardSave: layers.beginDashboardSave,
     mapInstanceRef,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,

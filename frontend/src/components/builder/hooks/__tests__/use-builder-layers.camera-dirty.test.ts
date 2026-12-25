@@ -190,13 +190,13 @@ function useCombinedBuilder(
   const save = useBuilderSave({
     mapId,
     localLayers: layers.localLayers,
-    groupMeta: layers.groupMeta,
     localBasemap: layers.localBasemap,
     showBasemapLabels: layers.showBasemapLabels,
     basemapConfig: layers.basemapConfig,
     terrainConfig: layers.localTerrainConfig,
     localName: layers.localName,
     localDescription: layers.localDescription,
+    savedFieldsRef: layers.savedFieldsRef,
     legendTitle: layers.localLegendTitle,
     dockNotes: '',
     dashboard: layers.dashboard,
@@ -204,6 +204,7 @@ function useCombinedBuilder(
     dashboardEdited: layers.dashboardEdited,
     mapInstanceRef,
     readCamera: layers.readCamera,
+    cameraUntouched: layers.cameraUntouched,
     setHasUnsavedChanges: layers.setHasUnsavedChanges,
     hasUnsavedChanges: layers.hasUnsavedChanges,
     hasUnsavedEdits: layers.hasUnsavedEdits,
@@ -231,7 +232,7 @@ function savedMap(overrides: Partial<MapResponse> = {}, camera: Camera = SAVED):
 }
 
 function render(initialMapData: MapResponse, startCamera: Camera = SAVED) {
-  const { map, moveTo } = makeMovableMap(startCamera);
+  const { map, moveTo, camera } = makeMovableMap(startCamera);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -254,7 +255,7 @@ function render(initialMapData: MapResponse, startCamera: Camera = SAVED) {
     mapId = next.id;
     act(() => { hook.rerender(); });
   }
-  return { hook, moveTo, setMapData, client };
+  return { hook, moveTo, camera, setMapData, client };
 }
 
 beforeEach(() => {
@@ -372,6 +373,74 @@ describe('leaving with an unsaved camera', () => {
     act(() => { hook.result.current.requestCleanRecheck(); });
 
     expectLeaveGuard(hook.result.current, { saveEnabled: true, asksBeforeLeaving: false });
+  });
+});
+
+// The builder opens a stored zoom of 1.2 at 2, so the view on screen differs
+// from the stored one before anyone moves the map.
+describe('saving a stored view the builder opened elsewhere', () => {
+  const OPENED: Camera = { lng: 5, lat: 10, zoom: 2 };
+  const stored = () => savedMap({}, { ...OPENED, zoom: 1.2 });
+  const onScreen = { center_lng: 5, center_lat: 10, zoom: 2, bearing: 0, pitch: 0 };
+  const cameraKeys = Object.keys(onScreen);
+
+  async function editAndSave(hook: ReturnType<typeof render>['hook'], opacity: number) {
+    act(() => { hook.result.current.handleOpacityChange('layer-1', opacity); });
+    await act(async () => { await hook.result.current.handleSave(); });
+    return mockUpdateMapMutateAsync.mock.lastCall![0].data as Record<string, unknown>;
+  }
+
+  it('leaves the view out until someone moves the map, and sends it after a pan away and back', async () => {
+    const { hook, moveTo, client } = render(stored(), OPENED);
+
+    const first = await editAndSave(hook, 0.4);
+    expect(cameraKeys.filter((key) => key in first)).toEqual([]);
+    expect(client.getQueryData<MapResponse>(queryKeys.maps.detail('map-1'))).toMatchObject({ zoom: 1.2 });
+    expect(hook.result.current.hasUnsavedChanges).toBe(false);
+
+    moveTo({ lng: 40 });
+    moveTo({ lng: OPENED.lng });
+    expect(hook.result.current.hasUnsavedChanges).toBe(true);
+    await act(async () => { await hook.result.current.handleSave(); });
+
+    expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject(onScreen);
+    expect(hook.result.current.hasUnsavedChanges).toBe(false);
+  });
+
+  it('sends a pan', async () => {
+    const { hook, moveTo } = render(stored(), OPENED);
+    moveTo({ lng: 40 });
+    expect(await editAndSave(hook, 0.4)).toMatchObject({ ...onScreen, center_lng: 40 });
+  });
+
+  it('sends a move that is still under way', async () => {
+    const { hook, camera } = render(stored(), OPENED);
+    camera.lng = 40;
+    expect(await editAndSave(hook, 0.4)).toMatchObject({ ...onScreen, center_lng: 40 });
+  });
+
+  it('keeps a pan made while the save is in flight unsaved, and sends it next', async () => {
+    let release!: () => void;
+    mockUpdateMapMutateAsync.mockImplementationOnce(
+      () => new Promise<object>((resolve) => { release = () => resolve({}); }),
+    );
+    const { hook, moveTo } = render(stored(), OPENED);
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = hook.result.current.handleSave();
+      await Promise.resolve();
+    });
+    moveTo({ lng: 40 });
+    await act(async () => { release(); await saving; });
+
+    expect(hook.result.current.hasUnsavedChanges).toBe(true);
+    await act(async () => { await hook.result.current.handleSave(); });
+    expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject({ ...onScreen, center_lng: 40 });
+  });
+
+  it('sends the first view of a map that has none', async () => {
+    const { hook } = render(savedMap({ center_lng: null, center_lat: null, zoom: null }), OPENED);
+    expect(await editAndSave(hook, 0.4)).toMatchObject(onScreen);
   });
 });
 
@@ -504,6 +573,12 @@ describe('a map that fits its layers as it loads', () => {
     expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).toMatchObject({
       center_lng: FITTED.lng, center_lat: FITTED.lat, zoom: 14,
     });
+  });
+
+  it('leaves the stored view alone when the save comes before the map has loaded', async () => {
+    const page = renderBuilder([savedMap()]);
+    await act(() => page.latest.handleSave());
+    expect(mockUpdateMapMutateAsync.mock.lastCall![0].data).not.toHaveProperty('center_lng');
   });
 
   it('stays clean after the first fit', () => {
