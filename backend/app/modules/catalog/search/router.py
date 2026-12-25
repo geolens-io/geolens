@@ -540,6 +540,13 @@ async def search_facets_endpoint(
     collection_id: uuid.UUID | None = Query(
         None, description="Filter by collection membership"
     ),
+    needs_attention: bool = Query(
+        False,
+        description=(
+            "Count only the datasets /search/datasets/ lists for the caller with "
+            "its own needs_attention. Anonymous callers get no counts."
+        ),
+    ),
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> FacetCountResponse:
@@ -564,6 +571,7 @@ async def search_facets_endpoint(
         spatial_predicate=spatial_predicate,
         geometry_geojson=geometry_geojson,
         collection_id=collection_id,
+        needs_attention=needs_attention,
     )
 
     facet_cache_key: str | None = None

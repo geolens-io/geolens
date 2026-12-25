@@ -252,6 +252,18 @@ async def _listed(client: AsyncClient, org: str, headers: dict | None, **extra):
     return resp.json()
 
 
+async def _type_counts(
+    client: AsyncClient, org: str, headers: dict | None, **extra
+) -> dict[str, int]:
+    resp = await client.get(
+        "/search/facets/",
+        params={"source_organization": org, **extra},
+        headers=headers or {},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["record_type"]
+
+
 def _reasons(body: dict) -> dict[str, list[str] | None]:
     return {
         f["properties"]["title"]: f["properties"]["attention_reasons"]
@@ -433,6 +445,40 @@ async def test_lists_only_datasets_the_caller_can_edit(
         assert set(_reasons(body)) == {"public", "restricted"}
 
 
+async def test_facet_counts_follow_the_filtered_list(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, owner
+) -> None:
+    session = test_db_session
+    owner_headers, owner_id = owner
+    reader_headers, _ = await create_user(client, admin_auth_header, "editor")
+    org = _org()
+    for name, record_type, health in (
+        ("broken", "vector_dataset", "missing"),
+        ("broken raster", "raster_dataset", "inaccessible"),
+        ("healthy", "vector_dataset", "healthy"),
+    ):
+        dataset = await create_dataset(
+            session,
+            created_by=uuid.UUID(owner_id),
+            name=name,
+            source_organization=org,
+            record_type=record_type,
+        )
+        dataset.source_health = health
+    await session.commit()
+
+    everything = {"vector_dataset": 2, "raster_dataset": 1}
+    # The unfiltered call first, so a cached anonymous answer can't serve both.
+    for headers in (owner_headers, admin_auth_header, reader_headers, None):
+        assert await _type_counts(client, org, headers) == everything
+
+    for headers in (owner_headers, admin_auth_header):
+        counts = await _type_counts(client, org, headers, needs_attention="true")
+        assert counts == {"vector_dataset": 1, "raster_dataset": 1}
+    for headers in (reader_headers, None):
+        assert await _type_counts(client, org, headers, needs_attention="true") == {}
+
+
 async def test_never_widens_what_the_caller_can_see(
     client: AsyncClient, test_db_session, owner, monkeypatch
 ) -> None:
@@ -461,6 +507,7 @@ async def test_never_widens_what_the_caller_can_see(
     )
     body = await _listed(client, org, headers, needs_attention="true")
     assert body["features"] == []
+    assert await _type_counts(client, org, headers, needs_attention="true") == {}
 
 
 async def test_latest_run_lookup_reads_one_index_entry_per_dataset(

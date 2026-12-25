@@ -68,9 +68,9 @@ class SearchFilters:
     collection_id: uuid_mod.UUID | None = None
     spatial_predicate: Literal["intersects", "within"] = "intersects"
     geometry_geojson: str | None = None
+    needs_attention: bool = False
 
     # search_datasets-only fields
-    needs_attention: bool = False
     cql2_filter: str | None = None
     cql2_filter_lang: str = "cql2-text"
     sort_by: str = "relevance"
