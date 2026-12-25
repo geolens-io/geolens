@@ -363,6 +363,10 @@ const generationListenerAttached = new WeakSet<MaplibreMap>();
  * listener and has bumped the counter by the time another listener triggers an
  * appearance pass on the new style.
  *
+ * After a lost WebGL context or a worker restart, MapLibre reloads a copy of
+ * the live style with our changes in it. That is the same generation: taking
+ * its opacities as the originals would dim the basemap again each time.
+ *
  * Idempotent: a second call for the same map is a no-op, so a remount that
  * reuses the instance cannot double-count.
  */
@@ -371,9 +375,23 @@ export function registerBasemapStyleGeneration(map: MaplibreMap): void {
   generationListenerAttached.add(map);
   const counter = basemapStyleGenerations.get(map) ?? { value: 0 };
   basemapStyleGenerations.set(map, counter);
-  // Partial map mocks in tests lack `on`, hence the optional call.
-  map.on?.('style.load', () => {
-    counter.value += 1;
+  // Partial map mocks in tests lack `on`.
+  if (!map.on) return;
+  let loaded = map.getStyle() !== undefined;
+  let copied = false;
+  let reloadingCopy = false;
+  map.on('styledataloading', () => {
+    loaded = false;
+    reloadingCopy = false;
+  });
+  // The copy starts loading before MapLibre reports the context as restored. A
+  // style that was still loading when the workers restarted has no changes of
+  // ours in its copy, so that copy counts as new.
+  map.on('webglcontextlost', () => { copied = loaded; });
+  map.on('webglcontextrestored', () => { reloadingCopy = copied; });
+  map.on('style.load', () => {
+    if (!reloadingCopy) counter.value += 1;
+    loaded = true;
   });
 }
 

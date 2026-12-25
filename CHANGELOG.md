@@ -365,9 +365,10 @@ restart and what to do when an upgrade fails partway.
 - The OpenFreeMap basemaps show everything their style draws. Since 1.28.0 the sea
   and most main roads were missing from Bright, and town names from Positron.
   Road numbers in both have their shields again.
-- The basemap opacity dims each basemap layer from its own opacity. Before, any
-  change to the basemap settings drew faint layers at full strength, such as the
-  woods in Bright.
+- The basemap opacity keeps faint basemap layers faint. Before, any change to the
+  basemap settings drew them at full strength, such as the woods in Bright.
+  Layers whose opacity changes with zoom, such as the parks in Bright, still
+  ignore the setting.
 - In the map builder, clicking a feature while map tiles are still loading opens
   its popup. Before, the click was ignored.
 - A dataset title still being typed is no longer saved to another dataset after
