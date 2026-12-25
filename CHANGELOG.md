@@ -38,8 +38,9 @@ answers 403, and one that could remove a layer its draft never showed answers
 `"description": null` in a collection PATCH now clears the description; an edit
 the database refuses, such as one through a read-only view, answers 400;
 renaming a dataset column also updates the saved maps that use it and answers
-409 while one of them is being saved; a record distribution with an unsupported
-type answers 422; and the settings 422 no longer repeats the refused value.
+409 while a map with a layer on the dataset is being saved; a record
+distribution with an unsupported type answers 422; and the settings 422 no
+longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. The CLI's exit

@@ -321,7 +321,8 @@ async def test_concurrent_creates_with_different_keys_all_insert(
     test_db_session,
     monkeypatch,
 ):
-    # Six creates share one budget, which a slow machine can use up.
+    # The last create waits for the five before it, which can outlast the
+    # request's lock timeout on a slow machine.
     monkeypatch.setattr(catalog_locks, "REQUEST_LOCK_TIMEOUT", "60s")
     responses = await asyncio.gather(
         *(
@@ -342,7 +343,8 @@ async def test_concurrent_creates_with_one_key_insert_once(
     test_db_session,
     monkeypatch,
 ):
-    # Six creates share one budget, which a slow machine can use up.
+    # The last create waits for the five before it, which can outlast the
+    # request's lock timeout on a slow machine.
     monkeypatch.setattr(catalog_locks, "REQUEST_LOCK_TIMEOUT", "60s")
     sketch = uuid.uuid4().hex
     responses = await asyncio.gather(
