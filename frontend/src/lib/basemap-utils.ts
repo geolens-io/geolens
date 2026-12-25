@@ -13,7 +13,6 @@ import positronThumb from '@/assets/basemaps/positron.png';
 import darkThumb from '@/assets/basemaps/dark.png';
 import osmThumb from '@/assets/basemaps/osm.png';
 import brightThumb from '@/assets/basemaps/bright.png';
-import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
 import { expressionReadsColumn } from '@/lib/maplibre-expressions';
 
 export const LIGHT_PRESET_ID = 'openfreemap-positron';
@@ -639,6 +638,10 @@ function stripMissingStyleImage(value: unknown): unknown {
   return value;
 }
 
+/**
+ * Remove references to sprite images a preset style doesn't ship. Filters stay
+ * as published: a basemap's `!= 1` also matches features without the attribute.
+ */
 export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecification {
   return {
     ...style,
@@ -659,13 +662,6 @@ export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecifica
               (nextLayer.layout as Record<string, unknown>)['icon-image'],
             ),
           },
-        } as StyleSpecification['layers'][number];
-      }
-
-      if ('filter' in nextLayer && nextLayer.filter) {
-        nextLayer = {
-          ...nextLayer,
-          filter: sanitizeNullableNumericFilter(nextLayer.filter),
         } as StyleSpecification['layers'][number];
       }
 

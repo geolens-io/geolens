@@ -362,6 +362,8 @@ restart and what to do when an upgrade fails partway.
   hidden roads, opacity and label order used to be skipped while the basemap
   was still loading, in the map builder, the viewer, share links, embeds, stories
   and dashboards, until something else redrew the map.
+- The OpenFreeMap basemaps show everything their style draws. Since 1.28.0 the sea
+  and most main roads were missing from Bright, and town names from Positron.
 - In the map builder, clicking a feature while map tiles are still loading opens
   its popup. Before, the click was ignored.
 - A dataset title still being typed is no longer saved to another dataset after

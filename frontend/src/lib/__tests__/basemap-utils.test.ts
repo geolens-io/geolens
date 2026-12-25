@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { StyleSpecification } from 'maplibre-gl';
+import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
+import type { FilterSpecification, StyleSpecification } from 'maplibre-gl';
 import {
   toMaplibreStyle,
   sanitizeMaplibreStyle,
@@ -360,35 +361,42 @@ describe('sanitizeMaplibreStyle', () => {
     });
   });
 
-  it('wraps remote style numeric filters so null feature values do not warn', () => {
+  // The numeric filter forms of the OpenFreeMap presets.
+  it.each([
+    ['water', ['all', ['!=', ['get', 'intermittent'], 1], ['!=', ['get', 'brunnel'], 'tunnel']]],
+    ['water-intermittent', ['==', ['get', 'intermittent'], 1]],
+    ['waterway-other', ['all', ['match', ['get', 'class'], ['canal', 'river'], false, true], ['==', ['get', 'intermittent'], 0]]],
+    ['highway-motorway', ['all', ['match', ['get', 'brunnel'], ['bridge', 'tunnel'], false, true], ['==', ['get', 'class'], 'motorway'], ['!=', ['get', 'ramp'], 1]]],
+    ['highway-shield-non-us', ['all', ['<=', ['get', 'ref_length'], 6], ['match', ['get', 'network'], ['us-highway', 'us-interstate'], false, true]]],
+    ['boundary_3', ['all', ['==', ['typeof', ['get', 'admin_level']], 'number'], ['>=', ['get', 'admin_level'], 3], ['<=', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1], ['!', ['has', 'claimed_by']]]],
+    ['label_city', ['all', ['==', ['get', 'class'], 'city'], ['!=', ['get', 'capital'], 2]]],
+    ['poi_r7', ['all', ['>=', ['get', 'rank'], 7], ['<', ['get', 'rank'], 20]]],
+    ['negated', ['!', ['==', ['get', 'ramp'], 1]]],
+  ])('draws the same %s features as the published style', (id, filter) => {
     const style = {
       version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'boundary_3',
-          type: 'line',
-          source: 'openmaptiles',
-          'source-layer': 'boundary',
-          filter: ['all', ['>=', ['get', 'admin_level'], 3], ['<=', ['get', 'admin_level'], 6]],
-          paint: { 'line-color': '#aaa' },
-        },
-      ],
-    } as StyleSpecification;
+      sources: {},
+      layers: [{ id, type: 'line', source: 'openmaptiles', 'source-layer': 'any', filter }],
+    } as unknown as StyleSpecification;
+    const layer = sanitizeMaplibreStyle(style).layers[0] as { filter: FilterSpecification };
 
-    const result = sanitizeMaplibreStyle(style);
-    const layer = result.layers[0] as StyleSpecification['layers'][number] & { filter?: unknown };
-
-    expect(layer.filter).toEqual([
-      'all',
-      ['all', ['!=', ['typeof', ['get', 'admin_level']], 'null'], ['>=', ['to-number', ['get', 'admin_level'], -1_000_000_000_000], 3]],
-      ['all', ['!=', ['typeof', ['get', 'admin_level']], 'null'], ['<=', ['to-number', ['get', 'admin_level'], 1_000_000_000_000], 6]],
+    const features = [
+      {}, { class: 'motorway' }, { class: 'city' }, { class: 'river' }, { brunnel: 'tunnel' }, { network: 'us-highway' },
+    ].flatMap((base) => [
+      base,
+      ...['intermittent', 'ramp', 'ref_length', 'admin_level', 'maritime', 'capital', 'rank'].flatMap((name) =>
+        [null, 0, 1, 2, 6, 7, 20, '1'].map((value) => ({ ...base, [name]: value }))),
     ]);
+    const drawn = (spec: FilterSpecification) => {
+      const { filter: passes } = featureFilter(spec, 'filter');
+      return features.filter((properties) => passes({ zoom: 10 }, { type: 2, properties } as never));
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(drawn(layer.filter)).toEqual(drawn(filter as FilterSpecification));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
