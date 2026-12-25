@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { BasemapToggle } from '../BasemapToggle';
 import { FeaturePopup } from '../FeaturePopup';
 import { LayerLegend } from '@/components/viewer/LayerLegend';
+import { SAVED_LAYERS, toSharedLayer } from '@/test/fixtures/saved-layers';
 
 vi.mock('@vis.gl/react-maplibre', () => ({
   useMap: () => ({}),
@@ -27,7 +28,7 @@ function LegendHarness() {
   const [open, setOpen] = useState(false);
   return (
     <LayerLegend
-      layers={[]}
+      layers={[toSharedLayer(Object.values(SAVED_LAYERS)[0])]}
       visibleLayers={new Set()}
       onToggleVisibility={vi.fn()}
       isOpen={open}

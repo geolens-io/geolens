@@ -3,11 +3,13 @@ import type { Map, Popup } from 'maplibre-gl';
 const MAX_WIDTH = 360;
 /** Narrower than this, a side column is covered rather than avoided. */
 const MIN_FREE_WIDTH = 240;
-/** Room for the viewer's title row above and its Map data button and credits below. */
+/** Room for the viewer's title row, which a shorter map can't spare. */
 const TOP = 48;
-const BOTTOM = 40;
-/** A shorter map has no room to spare for either. */
 const MIN_FREE_HEIGHT = 200;
+/** Room for the viewer's Map data button and credits. */
+const BOTTOM = 40;
+/** From the middle of the tip to the end of the card's straight edge. */
+const TIP_ROOM = 14;
 const GAP = 10;
 const MIN_ROWS_HEIGHT = 24;
 const SIDE_COLUMNS = '.maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right, [data-map-legend]';
@@ -21,7 +23,7 @@ export function freeMapArea(map: Box, columns: readonly Box[]): Box {
     left: map.left + GAP,
     right: map.right - GAP,
     top: map.top + (short ? GAP : TOP),
-    bottom: map.bottom - (short ? GAP : BOTTOM),
+    bottom: map.bottom - BOTTOM,
   };
   for (const column of columns) {
     if (column.right <= column.left || column.bottom <= column.top) continue;
@@ -48,12 +50,15 @@ export function shiftInto(start: number, end: number, freeStart: number, freeEnd
   return Math.round(Math.max(freeStart - start, Math.min(0, freeEnd - end)));
 }
 
+const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value));
+
 /**
- * Keeps the whole popup in the free part of the map. The popup opens above its
- * feature, or below when only that side has room, and its card then moves along
- * the map's edge while the tip stays on the feature. MapLibre's own choice uses
- * the size the popup had before its rows arrived, and at a side edge it needs
- * a map twice as wide as the card.
+ * Keeps the popup inside the map and off the columns at its sides. The popup
+ * opens above its feature, or below when only that side has room, and its card
+ * then slides along, never so far that the tip on the feature comes loose: it
+ * covers part of a column instead. MapLibre's own choice uses the size the popup
+ * had before its rows arrived, and at a side edge it needs a map twice as wide
+ * as the card.
  */
 export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const root = popup.getElement();
@@ -65,32 +70,41 @@ export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
 
   const frame = container.closest('[data-map-frame]') ?? container;
   const covered = getComputedStyle(container);
-  const free = freeMapArea(box, [
+  const columns = [
     { ...edges(box), right: box.left + pixels(covered, '--map-free-start') },
     { ...edges(box), left: box.right - pixels(covered, '--map-free-end') },
     ...Array.from(frame.querySelectorAll(SIDE_COLUMNS), (el) => el.getBoundingClientRect()),
-  ]);
+  ];
+  const free = freeMapArea(box, columns);
 
   card.style.transform = '';
   popup.setMaxWidth(`${Math.min(MAX_WIDTH, free.right - free.left)}px`);
   const rows = card.querySelector<HTMLElement>('[data-popup-rows]');
   if (rows) {
+    // Growing to full height for the measurement moves a list scrolled to its end.
+    const { scrollTop } = rows;
     rows.style.maxHeight = '';
     const over = card.offsetHeight - (free.bottom - free.top);
     if (over > 0) rows.style.maxHeight = `${Math.max(MIN_ROWS_HEIGHT, rows.offsetHeight - over)}px`;
+    rows.scrollTop = scrollTop;
   }
 
   const point = map.project(popup.getLngLat());
   const above = box.top + point.y - free.top;
   const below = free.bottom - box.top - point.y;
-  popup.options.anchor = root.offsetHeight <= above || above >= below ? 'bottom' : 'top';
+  const opensUp = root.offsetHeight <= above || above >= below;
+  popup.options.anchor = opensUp ? 'bottom' : 'top';
   // Places the popup again with the new anchor.
   popup.setOffset(popup.options.offset);
 
-  // A feature panned out of the map takes its popup along.
-  if (point.x < 0 || point.y < 0 || point.x > box.width || point.y > box.height) return;
   const placed = card.getBoundingClientRect();
-  const x = shiftInto(placed.left, placed.right, free.left, free.right);
-  const y = shiftInto(placed.top, placed.bottom, free.top, free.bottom);
+  const down = shiftInto(placed.top, placed.bottom, free.top, free.bottom);
+  // Away from the tip only as far as the reserved rows, so a feature panned out takes its popup along.
+  const y = opensUp ? Math.max(-TOP, down) : Math.min(TOP, down);
+  const beside = freeMapArea(box, columns.filter((c) => c.top < placed.bottom + y && c.bottom > placed.top + y));
+  const x = clamp(
+    shiftInto(placed.left, placed.right, beside.left, beside.right),
+    Math.max(0, (placed.right - placed.left) / 2 - TIP_ROOM),
+  );
   if (x || y) card.style.transform = `translate(${x}px, ${y}px)`;
 }

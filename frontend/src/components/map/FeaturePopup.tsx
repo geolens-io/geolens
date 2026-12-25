@@ -127,6 +127,7 @@ export function FeaturePopup({
   }, []);
 
   // Fitted again as rows load, another feature shows, or the map moves or changes size.
+  // A click on another feature moves the open popup without a map event.
   useEffect(() => {
     const popup = popupRef.current;
     const root = popup?.getElement();
@@ -142,7 +143,7 @@ export function FeaturePopup({
       map.off('move', fit);
       observer.disconnect();
     };
-  }, [map]);
+  }, [map, longitude, latitude, features, activeIndex]);
 
   // Escape closes the popup (focus is restored by the unmount effect above).
   // Document-level listener so it fires wherever focus is inside the popup,

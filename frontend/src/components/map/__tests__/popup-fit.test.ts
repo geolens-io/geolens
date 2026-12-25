@@ -28,17 +28,27 @@ it('moves a box only as far as it needs, start edge first', () => {
 });
 
 describe('fitPopup', () => {
-  function setUp(point: { x: number; y: number }, card: DOMRect) {
+  const buttons = box(340, 0, 390, 230);
+
+  function setUp({ point, card, map = box(0, 0, 390, 780), legend }: {
+    point: { x: number; y: number }; card: DOMRect; map?: DOMRect; legend?: DOMRect;
+  }) {
     document.body.innerHTML = `
-      <div class="maplibregl-map">
-        <div class="maplibregl-ctrl-top-right"></div>
-        <div class="maplibregl-popup"><div class="maplibregl-popup-tip"></div><div class="maplibregl-popup-content"></div></div>
+      <div data-map-frame>
+        <div class="maplibregl-map">
+          <div class="maplibregl-ctrl-top-right"></div>
+          <div class="maplibregl-popup"><div class="maplibregl-popup-tip"></div>
+            <div class="maplibregl-popup-content"><div data-popup-rows></div></div>
+          </div>
+        </div>
+        <div data-map-legend></div>
       </div>`;
     const find = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-    find('.maplibregl-map').getBoundingClientRect = () => box(0, 0, 390, 780);
-    find('.maplibregl-ctrl-top-right').getBoundingClientRect = () => box(340, 0, 390, 230);
+    find('.maplibregl-map').getBoundingClientRect = () => map;
+    find('.maplibregl-ctrl-top-right').getBoundingClientRect = () => box(map.right - 50, 0, map.right, buttons.bottom);
+    find('[data-map-legend]').getBoundingClientRect = () => legend ?? box(0, 0, 0, 0);
     find('.maplibregl-popup-content').getBoundingClientRect = () => card;
-    vi.spyOn(find('.maplibregl-popup'), 'offsetHeight', 'get').mockReturnValue(300);
+    vi.spyOn(find('.maplibregl-popup'), 'offsetHeight', 'get').mockReturnValue(card.height + 10);
     const popup = {
       options: {} as { anchor?: string },
       getElement: () => find('.maplibregl-popup'),
@@ -46,25 +56,53 @@ describe('fitPopup', () => {
       setMaxWidth: vi.fn(),
       setOffset: vi.fn(),
     };
-    fitPopup(popup as unknown as Popup, { project: () => point } as never);
-    return { popup, card: find('.maplibregl-popup-content') };
+    const fit = () => fitPopup(popup as unknown as Popup, { project: () => point } as never);
+    fit();
+    return { popup, fit, card: find('.maplibregl-popup-content'), rows: find('[data-popup-rows]') };
   }
 
   it('opens above its feature when there is room, clear of the map buttons', () => {
-    const { popup, card } = setUp({ x: 200, y: 400 }, box(40, 100, 360, 390));
+    const { popup, card } = setUp({ point: { x: 200, y: 400 }, card: box(40, 100, 360, 390) });
     expect(popup.options.anchor).toBe('bottom');
     expect(popup.setMaxWidth).toHaveBeenCalledWith('320px');
     expect(card.style.transform).toBe('translate(-30px)');
   });
 
   it('opens below a feature near the top', () => {
-    const { popup, card } = setUp({ x: 170, y: 100 }, box(20, 110, 330, 400));
+    const { popup, card } = setUp({ point: { x: 170, y: 100 }, card: box(20, 110, 330, 400) });
     expect(popup.options.anchor).toBe('top');
     expect(card.style.transform).toBe('');
   });
 
-  it('moves along with a feature that left the map', () => {
-    const { card } = setUp({ x: -50, y: 400 }, box(-200, 100, 100, 390));
+  it('stays on its feature below a short legend', () => {
+    const { card } = setUp({
+      map: box(0, 0, 1366, 700), legend: box(12, 56, 268, 176), point: { x: 200, y: 600 }, card: box(20, 390, 380, 590),
+    });
     expect(card.style.transform).toBe('');
+  });
+
+  it('covers part of a tall legend rather than leave its feature', () => {
+    const { card } = setUp({
+      map: box(0, 0, 1366, 700), legend: box(12, 56, 268, 600), point: { x: 200, y: 600 }, card: box(20, 390, 380, 590),
+    });
+    expect(card.style.transform).toBe('translate(166px)');
+  });
+
+  it('leaves the map along with its feature', () => {
+    const { card } = setUp({ point: { x: -50, y: 400 }, card: box(-200, 280, 100, 390) });
+    expect(card.style.transform).toBe('translate(136px)');
+  });
+
+  it('keeps the reading position when the map moves', () => {
+    const { fit, rows } = setUp({ point: { x: 170, y: 400 }, card: box(20, 100, 320, 390) });
+    rows.scrollTop = 339;
+    vi.spyOn(rows, 'offsetHeight', 'get').mockReturnValue(900);
+    // A browser moves a list scrolled to its end when the list grows to its full height.
+    vi.spyOn(rows.parentElement!, 'offsetHeight', 'get').mockImplementation(() => {
+      if (!rows.style.maxHeight) rows.scrollTop = Math.min(rows.scrollTop, 288);
+      return 1000;
+    });
+    fit();
+    expect(rows.scrollTop).toBe(339);
   });
 });
