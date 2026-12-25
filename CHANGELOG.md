@@ -378,6 +378,9 @@ restart and what to do when an upgrade fails partway.
   the usual note that the column was renamed. A `gid` with a different whole
   number in every row is still the feature id. To bring a lost column back,
   replace the dataset with the same file.
+- A KMZ with folders keeps the attributes of its placemarks. GeoLens imported
+  only the standard KML columns from one, without a warning. Replace a dataset
+  with the same file to add the missing columns.
 - OGC, STAC and DCAT links and the connection snippets now use your address when
   you set only `PUBLIC_APP_URL`. Both compose files filled in
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to

@@ -2,6 +2,7 @@
 
 import os
 import zipfile
+import zlib
 from pathlib import PurePosixPath
 
 
@@ -32,6 +33,42 @@ def zip_dataset_root(file_path: str) -> str | None:
         return None
     (top,) = tops
     return top
+
+
+def kmz_root_document(file_path: str) -> str | None:
+    """The KML member GDAL has to be pointed at in a KMZ, else None.
+
+    GDAL drops the ExtendedData of every placemark in a Folder when it opens the
+    KMZ itself, and keeps it when it opens the member. A root document that links
+    to other members, as GDAL and GeoLens write one, only reads through the KMZ.
+    """
+    try:
+        with zipfile.ZipFile(file_path) as archive:
+            documents = {}
+            for info in archive.infolist():
+                name = info.filename.replace("\\", "/").removeprefix("./")
+                parts = name.split("/")
+                if name.lower().endswith(".kml") and not {"__MACOSX", ".."} & {*parts}:
+                    documents[name] = info
+            root = next((n for n in documents if n.lower() == "doc.kml"), None)
+            root = root or next(iter(documents), None)
+            if len(documents) > 1 and _mentions(
+                archive, documents[root], b"NetworkLink"
+            ):
+                return None
+    except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error):
+        return None
+    return root
+
+
+def _mentions(archive: zipfile.ZipFile, info: zipfile.ZipInfo, word: bytes) -> bool:
+    tail = b""
+    with archive.open(info) as member:
+        while chunk := member.read(1_048_576):
+            if word in tail + chunk:
+                return True
+            tail = chunk[-len(word) :]
+    return False
 
 
 def _gdb_folder(name: str) -> str | None:

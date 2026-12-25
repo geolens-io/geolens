@@ -1491,7 +1491,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
     # each read path here says whether attachment tables were left out, and the text
     # fallback lists the layers too, so a loader knows when a choice is needed.
-    "backend/app/processing/ingest/ogr.py": 2010,
+    "backend/app/processing/ingest/ogr.py": 2013,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

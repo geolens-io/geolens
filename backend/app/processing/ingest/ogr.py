@@ -22,6 +22,7 @@ from app.core.runtime.staging import (
 )
 from app.processing.ingest.shapefile_source import (
     declares_dbf_encoding,
+    kmz_root_document,
     zip_dataset_root,
 )
 from app.platform.column_names import LOADED_ROW_KEY
@@ -692,10 +693,12 @@ def _tenant_reader_subprocess_env(
 
 
 def _resolve_source_path(file_path: str) -> str:
-    """Wrap file path with /vsizip/ if it is a zip file."""
+    """The path GDAL opens: inside the archive for a zip, and for most KMZ files."""
     if file_path.endswith(".zip"):
         folder = zip_dataset_root(file_path)
         return f"/vsizip/{file_path}" + (f"/{folder}" if folder else "")
+    if file_path.lower().endswith(".kmz") and (root := kmz_root_document(file_path)):
+        return f"/vsizip/{file_path}/{root}"
     return file_path
 
 

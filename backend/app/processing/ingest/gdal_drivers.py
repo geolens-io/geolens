@@ -69,7 +69,7 @@ ARCHIVE_MEMBER_DRIVERS: tuple[str, ...] = (
 # Declared upload extension -> the drivers that may be attempted for it,
 # shared by every vector GDAL subprocess on the upload path.
 #
-# ``.kmz`` is a zipped KML LIBKML opens directly (not via ``/vsizip``), so it
+# ``.kmz`` is a zipped KML, opened by LIBKML or at its root KML member, so it
 # gets the KML pair, not the archive union. ``.parquet`` is absent on
 # purpose: it never reaches a GDAL subprocess (no Arrow driver on this
 # build; ``ingest/parquet.py`` handles it in-process). ``.tif``/``.tiff`` go
