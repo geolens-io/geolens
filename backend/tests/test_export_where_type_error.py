@@ -140,7 +140,7 @@ class _RefusingSession:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("sqlstate", ["42P01", "42501", "42703", "57014"])
+@pytest.mark.parametrize("sqlstate", ["42P01", "42501", "42703", "42704", "57014"])
 async def test_server_faults_while_planning_keep_their_handling(sqlstate):
     with pytest.raises(DBAPIError):
         await reject_ill_typed_filter(
