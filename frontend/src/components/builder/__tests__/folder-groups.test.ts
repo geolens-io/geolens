@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   hydrateFolderGroupLayers,
   prepareLayersForPersistence,
   pruneEmptyFolderGroups,
-  stampPersistedFolderGroupExpanded,
+  readFolderExpansion,
+  writeFolderExpansion,
   resolveDropGroupMembership,
   type GroupedLayer,
 } from '../folder-groups';
+import { storageKeys } from '@/lib/storage';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
 
 function makeLayer(overrides: Partial<MapLayerResponse> = {}): MapLayerResponse {
@@ -90,49 +92,71 @@ describe('folder group persistence helpers', () => {
       } as StyleConfig,
     });
 
-    const persisted = prepareLayersForPersistence(
-      [group, groupedChild, loose],
-      { 'group-1': { expanded: true } },
-    );
+    const persisted = prepareLayersForPersistence([group, groupedChild, loose]);
 
     expect(persisted.map((layer) => layer.id)).toEqual(['child-1', 'loose-1']);
     expect(persisted[0].sort_order).toBe(0);
-    expect(persisted[0].style_config?.builder).toMatchObject({
+    expect(persisted[0].style_config?.builder).toEqual({
       outlineColor: '#111111',
       folderGroupId: 'group-1',
       folderGroupName: 'Field layers',
-      folderGroupExpanded: true,
     });
     expect(persisted[1].style_config?.builder).toEqual({ outlineWidth: 2 });
   });
 
-  // A group created this session has children with
-  // only parent_group_id — the post-save baseline must derive the marker the
-  // save just wrote, or every later save re-diffs those children against a
-  // marker-less baseline and emits a redundant style_config PATCH per child.
-  it('stamps derived markers onto children of a session-created group', () => {
-    const group = {
-      ...makeLayer({ id: 'group-1', display_name: 'Field layers' }),
-      layer_type: 'group:folder',
-    } as unknown as MapLayerResponse;
-    const newChild = {
-      ...makeLayer({ id: 'child-1', sort_order: 1 }),
-      parent_group_id: 'group-1',
-    } as GroupedLayer as MapLayerResponse;
-    const groupMeta = { 'group-1': { expanded: false } };
+  it('keeps the stored open state of a renamed folder, and drops it from a layer moved to another folder', () => {
+    const stored = { folderGroupId: 'group-1', folderGroupName: 'Old name', folderGroupExpanded: false };
+    const folder = (id: string, name: string) =>
+      ({ ...makeLayer({ id, display_name: name }), layer_type: 'group:folder' }) as unknown as MapLayerResponse;
+    const childOf = (id: string, parent: string) =>
+      ({
+        ...makeLayer({ id, style_config: { builder: stored } as StyleConfig }),
+        parent_group_id: parent,
+      }) as GroupedLayer as MapLayerResponse;
 
-    const stamped = stampPersistedFolderGroupExpanded([group, newChild], groupMeta);
+    const [renamed, moved] = prepareLayersForPersistence([
+      folder('group-1', 'New name'),
+      childOf('stays', 'group-1'),
+      folder('group-2', 'Other'),
+      childOf('moved', 'group-2'),
+    ]);
 
-    const stampedChild = stamped.find((layer) => layer.id === 'child-1');
-    expect(stampedChild?.style_config?.builder).toMatchObject({
-      folderGroupId: 'group-1',
-      folderGroupName: 'Field layers',
-      folderGroupExpanded: false,
+    expect(renamed.style_config?.builder).toEqual({ ...stored, folderGroupName: 'New name' });
+    expect(moved.style_config?.builder).toEqual({ folderGroupId: 'group-2', folderGroupName: 'Other' });
+  });
+});
+
+describe('folder expansion in the browser', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('keeps one map apart from another and a second write apart from the first', () => {
+    writeFolderExpansion('map-1', 'group-1', false);
+    writeFolderExpansion('map-1', 'group-2', true);
+    writeFolderExpansion('map-2', 'group-1', true);
+
+    expect(readFolderExpansion('map-1')).toEqual({
+      'group-1': { expanded: false },
+      'group-2': { expanded: true },
     });
-    // The stamped marker must byte-match what prepareLayersForPersistence
-    // sent, so the next diff of an untouched group is empty.
-    const persisted = prepareLayersForPersistence([group, newChild], groupMeta);
-    expect(stampedChild?.style_config).toEqual(persisted[0].style_config);
+    expect(readFolderExpansion('map-2')).toEqual({ 'group-1': { expanded: true } });
+  });
+
+  it.each(['{', 'null', '3', '{"group-1":"no"}'])('reads %s as no choice', (value) => {
+    localStorage.setItem(storageKeys.folderExpansion('map-1'), value);
+    expect(readFolderExpansion('map-1')).toEqual({});
+  });
+
+  it('does nothing when storage is refused', () => {
+    const denied = () => { throw new Error('denied'); };
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied);
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    try {
+      writeFolderExpansion('map-1', 'group-1', false);
+      expect(readFolderExpansion('map-1')).toEqual({});
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
   });
 });
 

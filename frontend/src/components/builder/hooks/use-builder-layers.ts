@@ -38,10 +38,11 @@ import {
   getParentGroupId,
   hydrateFolderGroupLayers,
   pruneEmptyFolderGroups,
+  readFolderExpansion,
+  writeFolderExpansion,
+  type FolderGroupMeta,
   type GroupedLayer,
 } from '@/components/builder/folder-groups';
-// Folder-group collapse dirties the save (its state is persisted on children);
-// the basemap group's does not, so the toggle must tell them apart.
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
 // Cohesive handler clusters live in focused hooks; this hook composes them.
 import { useFolderGroupLayers } from '@/components/builder/hooks/use-folder-group-layers';
@@ -69,11 +70,16 @@ function sameSavedText(local: string | null | undefined, saved: string | null | 
   return l.trim() === '' && r.trim() === '';
 }
 
-// Hydrated shape of mapData's folder-expansion state, mirroring the load path.
-function savedGroupMeta(mapData: MapResponse): Record<string, { expanded: boolean }> {
+// Which folders open expanded: this browser's choice, else the one stored with
+// the map (`stored`, read off its layers).
+function loadedGroupMeta(
+  mapData: MapResponse,
+  stored: Record<string, FolderGroupMeta>,
+): Record<string, FolderGroupMeta> {
   return {
-    ...hydrateFolderGroupLayers(mapData.layers ?? []).groupMeta,
-    ...((mapData as { group_meta?: Record<string, { expanded: boolean }> }).group_meta ?? {}),
+    ...stored,
+    ...((mapData as { group_meta?: Record<string, FolderGroupMeta> }).group_meta ?? {}),
+    ...readFolderExpansion(mapData.id),
   };
 }
 
@@ -277,7 +283,11 @@ export function useBuilderLayers(
     [],
   );
   const [localTerrainConfig, setLocalTerrainConfig] = useState<MapTerrainConfig | null>(null);
-  const [groupMeta, setGroupMeta] = useState<Record<string, { expanded: boolean }>>({});
+  const [groupMeta, setGroupMeta] = useState<Record<string, FolderGroupMeta>>({});
+  const groupMetaRef = useRef(groupMeta);
+  useLayoutEffect(() => {
+    groupMetaRef.current = groupMeta;
+  }, [groupMeta]);
   const [localName, setLocalName] = useState('');
   const [localDescription, setLocalDescription] = useState('');
   // The save fields this visit loaded or saved (useBuilderSave updates it). A
@@ -510,10 +520,7 @@ export function useBuilderLayers(
       setShowBasemapLabels(mapData.show_basemap_labels ?? true);
       _setBasemapConfigRaw(mapData.basemap_config ?? null);
       setLocalTerrainConfig(savedTerrainConfig(mapData));
-      setGroupMeta({
-        ...hydrated.groupMeta,
-        ...((mapData as { group_meta?: Record<string, { expanded: boolean }> }).group_meta ?? {}),
-      });
+      setGroupMeta(loadedGroupMeta(mapData, hydrated.groupMeta));
       setLocalName(mapData.name);
       setLocalDescription(mapData.description ?? '');
       savedFieldsRef.current = loadedSaveFields(mapData);
@@ -578,10 +585,8 @@ export function useBuilderLayers(
     setLocalLayers(withoutPendingRemovals(hydrated.layers, pendingRemovalsRef.current));
     layersMapIdRef.current = mapData?.id ?? null;
     setLayersMapId(mapData?.id ?? null);
-    setGroupMeta({
-      ...hydrated.groupMeta,
-      ...((mapData as { group_meta?: Record<string, { expanded: boolean }> } | undefined)?.group_meta ?? {}),
-    });
+    // A refetch must not close a folder that opened by itself for an added layer.
+    setGroupMeta((prev) => ({ ...loadedGroupMeta(mapData, hydrated.groupMeta), ...prev }));
   }, [apiLayers, dashboardEdited, hasUnsavedChanges, mapData, mapId, queryClient, saveFenced, visit]);
 
   useEffect(() => {
@@ -691,15 +696,12 @@ export function useBuilderLayers(
 
   const handleToggleGroupExpand = useCallback((groupId: string) => {
     if (!groupId) return;
-    setGroupMeta((prev) => ({
-      ...prev,
-      [groupId]: { expanded: !(prev[groupId]?.expanded ?? false) },
-    }));
-    // Folder-group collapse state is persisted (the folderGroupExpanded marker
-    // on each child's style_config), so a collapse-only change must dirty the
-    // save. The basemap group stays UI-only: it has no persisted carrier.
-    if (layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
-      setHasUnsavedChanges(true);
+    const expanded = !(groupMetaRef.current[groupId]?.expanded ?? false);
+    setGroupMeta((prev) => ({ ...prev, [groupId]: { expanded } }));
+    // Only folders are remembered; the basemap row starts closed on every open.
+    const shownMapId = layersMapIdRef.current;
+    if (shownMapId && layersRef.current.some((l) => l.id === groupId && isFolderGroupLayer(l))) {
+      writeFolderExpansion(shownMapId, groupId, expanded);
     }
   }, []);
 
@@ -1217,21 +1219,10 @@ export function useBuilderLayers(
     if (!deepEqual(localTerrainConfig, savedTerrainConfig(mapData))) return false;
     if (dashboardEdited || bookmarksEdited) return false;
 
-    // Folder expansion is persisted (prepareLayersForPersistence reads
-    // groupMeta) and handleToggleGroupExpand dirties the map, so an
-    // expand-then-revert must not report clean. Compare only persisted folder
-    // rows: the basemap row also writes a groupMeta entry without dirtying, so
-    // a whole-object compare could never match.
-    const savedMeta = savedGroupMeta(mapData);
-    for (const layer of current) {
-      if (!isFolderGroupLayer(layer)) continue;
-      if ((groupMeta[layer.id]?.expanded ?? false) !== (savedMeta[layer.id]?.expanded ?? false)) return false;
-    }
-
     return true;
   }, [
     mapData, localName, localDescription, localLegendTitle, localShowAttributeTable, localBasemap,
-    showBasemapLabels, basemapConfig, localTerrainConfig, groupMeta, dashboardEdited, bookmarksEdited,
+    showBasemapLabels, basemapConfig, localTerrainConfig, dashboardEdited, bookmarksEdited,
   ]);
 
   // The recheck must observe the reverted layers, so it runs in an effect after

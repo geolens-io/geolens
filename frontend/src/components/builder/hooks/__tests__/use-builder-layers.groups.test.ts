@@ -4,7 +4,7 @@
  * Tests for groupMeta state, handleToggleGroupExpand,
  * handleDEMTerrainBind, and folder-group handler mutations in useBuilderLayers.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { act } from '@testing-library/react';
 import { renderHook } from '@/test/test-utils';
 import {
@@ -46,12 +46,6 @@ function renderBuilderLayers(
 describe('useBuilderLayers — group_meta / groupMeta', () => {
 
   // Test 1: toggle expands
-  // The BASEMAP group's toggle-expand is a
-  // UI-only affordance and does NOT mark the map as dirty — it has no
-  // persisted carrier, so a false "unsaved" badge on expand/collapse was
-  // misleading. FOLDER groups do persist collapse state (the
-  // folderGroupExpanded marker), so their toggle DOES dirty — see the
-  // folder-group test below.
   it('handleToggleGroupExpand toggles groupMeta.basemap.expanded between true/false (UI-only; does NOT mark unsaved)', () => {
     const { result } = renderBuilderLayers(makeMapData());
     expect(result.current.groupMeta['basemap']).toBeUndefined();
@@ -80,29 +74,57 @@ describe('useBuilderLayers — group_meta / groupMeta', () => {
     expect(result.current.groupMeta['g1']).toEqual({ expanded: true });
   });
 
-  // Folder-group collapse state is persisted on children, so a
-  // collapse-only change must dirty the save — it used to reach the backend
-  // only when another edit rode along in the same save.
-  it('handleToggleGroupExpand on a FOLDER group marks the map unsaved', () => {
-    const child = makeMockLayer({
-      id: 'layer-1',
-      style_config: {
-        builder: {
-          folderGroupId: 'group-1',
-          folderGroupName: 'Field layers',
-          folderGroupExpanded: true,
-        },
-      } as StyleConfig,
-    });
-    const { result } = renderBuilderLayers(makeMapData([child]));
-    // Hydration synthesizes the group row from the child's persisted markers.
-    expect(result.current.localLayers.some((l) => l.id === 'group-1')).toBe(true);
-    expect(result.current.hasUnsavedChanges).toBe(false);
+  describe('a folder row', () => {
+    const grouped = (expanded?: boolean) =>
+      makeMapData([
+        makeMockLayer({
+          id: 'layer-1',
+          style_config: {
+            builder: {
+              folderGroupId: 'group-1',
+              folderGroupName: 'Field layers',
+              ...(expanded === undefined ? {} : { folderGroupExpanded: expanded }),
+            },
+          } as StyleConfig,
+        }),
+      ]);
+    const toggle = (hook: ReturnType<typeof renderBuilderLayers>) =>
+      act(() => { hook.result.current.handleToggleGroupExpand('group-1'); });
 
-    act(() => {
-      result.current.handleToggleGroupExpand('group-1');
+    beforeEach(() => localStorage.clear());
+
+    it('opens and closes without marking the map unsaved, and stays that way on the next open', () => {
+      const first = renderBuilderLayers(grouped());
+      expect(first.result.current.groupMeta['group-1']).toEqual({ expanded: true });
+
+      toggle(first);
+      expect(first.result.current.groupMeta['group-1']).toEqual({ expanded: false });
+      expect(first.result.current.hasUnsavedChanges).toBe(false);
+      first.unmount();
+
+      expect(renderBuilderLayers(grouped()).result.current.groupMeta['group-1']).toEqual({ expanded: false });
     });
-    expect(result.current.hasUnsavedChanges).toBe(true);
+
+    it('opens as stored with the map until this browser chooses otherwise', () => {
+      const first = renderBuilderLayers(grouped(false));
+      expect(first.result.current.groupMeta['group-1']).toEqual({ expanded: false });
+
+      toggle(first);
+      first.unmount();
+
+      expect(renderBuilderLayers(grouped(false)).result.current.groupMeta['group-1']).toEqual({ expanded: true });
+    });
+
+    it('remembers nothing when it opens by itself for an added layer', () => {
+      const map = grouped(false);
+      map.layers.push(makeMockLayer({ id: 'loose', sort_order: 1 }));
+      const { result } = renderBuilderLayers(map);
+
+      act(() => { result.current.handleAddLayerToExistingGroup('loose', 'group-1'); });
+
+      expect(result.current.groupMeta['group-1']).toEqual({ expanded: true });
+      expect(localStorage).toHaveLength(0);
+    });
   });
 
   // Test 3: DEM terrain bind sets localTerrainConfig and marks unsaved

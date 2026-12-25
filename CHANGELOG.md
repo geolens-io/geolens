@@ -233,6 +233,11 @@ restart and what to do when an upgrade fails partway.
   styling, and `A075` names any view, basemap or bookmarks kept. While the
   view or basemap is kept, the map keeps its thumbnail. A
   layer styling edit in GeoLens still keeps all the map's styling (`A070`).
+- In the map builder, opening or closing a folder is remembered in your browser
+  and no longer marks the map as changed. A folder's state saved earlier, or
+  sent by an API client, is still how it first opens. Before, closing a folder
+  on a published map and saving made the next publish keep the map's old
+  styling.
 - Catalog text search uses indexes for keyword and contact matches. Paging
   and sorting reuse fresh facet counts. Ties at the cutoff now sort by value,
   so the same keywords, organizations and SRIDs stay in the list.

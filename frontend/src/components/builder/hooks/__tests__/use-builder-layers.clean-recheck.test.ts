@@ -242,9 +242,7 @@ describe('useBuilderLayers — clean-state recheck', () => {
     });
   });
 
-  it('keeps the flag when a folder expansion is still pending', () => {
-    // Folder expansion IS persisted (prepareLayersForPersistence reads groupMeta),
-    // so a still-expanded folder must not read as clean.
+  it('ignores a folder opened or closed since the save', () => {
     const group = { ...makeBuilderLayer({ id: 'group-1' }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
     const child = makeBuilderLayer({ id: 'layer-1' });
     const { result } = render(makeBuilderMap([group, child]));
@@ -260,13 +258,10 @@ describe('useBuilderLayers — clean-state recheck', () => {
       result.current.requestCleanRecheck();
     });
 
-    expect(result.current.hasUnsavedChanges).toBe(true);
+    expect(result.current.hasUnsavedChanges).toBe(false);
   });
 
   it('ignores the UI-only basemap row expansion', () => {
-    // handleToggleGroupExpand writes a groupMeta entry for the basemap row but
-    // deliberately does NOT dirty the map — it has no persisted carrier — so a
-    // whole-object compare would pin the flag on forever.
     const layer = makeBuilderLayer();
     const { result } = render(makeBuilderMap([layer]));
 

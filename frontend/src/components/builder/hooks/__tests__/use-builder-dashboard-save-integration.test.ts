@@ -68,7 +68,6 @@ function useCombinedBuilder(mapData: MapResponse) {
   const save = useBuilderSave({
     mapId: 'map-1',
     localLayers: layers.localLayers,
-    groupMeta: layers.groupMeta,
     localBasemap: layers.localBasemap,
     showBasemapLabels: layers.showBasemapLabels,
     basemapConfig: layers.basemapConfig,

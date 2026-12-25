@@ -330,7 +330,6 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
     mapId: id,
     hydratedRouteId: hydratedRouteId(id, mapData?.id, layers.layersMapId),
     localLayers: layers.localLayers,
-    groupMeta: layers.groupMeta,
     localBasemap: basemapState.basemapStyle,
     showBasemapLabels: basemapState.showBasemapLabels,
     basemapConfig: basemapState.config,

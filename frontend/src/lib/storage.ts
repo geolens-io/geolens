@@ -12,6 +12,7 @@ export const storageKeys = {
   searchView: 'geolens-search-view',
   dashboardCollapsed: (mapId: string) => `geolens-dashboard-collapsed-${mapId}`,
   dashboardRailClosed: (mapId: string) => `geolens-dashboard-rail-closed-${mapId}`,
+  folderExpansion: (mapId: string) => `geolens-folder-expansion-${mapId}`,
 } as const;
 
 export function readStorage(key: string): string | null {

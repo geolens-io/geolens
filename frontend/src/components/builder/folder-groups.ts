@@ -1,4 +1,5 @@
 import { isFolderGroupLayer } from '@/lib/layer-capabilities';
+import { readStorage, storageKeys, writeStorage } from '@/lib/storage';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
 
 export type GroupedLayer = Omit<MapLayerResponse, 'layer_type'> & {
@@ -192,81 +193,60 @@ export function hydrateFolderGroupLayers(
   };
 }
 
-// Snapshot helper for the save-diff baseline. The baseline keeps the
-// hydrated/local layer shape, but its persisted folderGroupExpanded markers must
-// reflect the collapse state just saved (the live groupMeta), not the state the
-// map loaded with: copying localLayers verbatim after a collapse→save would
-// leave the baseline "expanded", so the next expand→save diffs empty and reload
-// restores the stale collapse. Layers without persisted markers, and groups
-// without a groupMeta entry, pass through as plain copies.
-export function stampPersistedFolderGroupExpanded(
-  layers: MapLayerResponse[],
-  groupMeta: Record<string, FolderGroupMeta> = {},
-): MapLayerResponse[] {
-  // Children of a group created this session carry only parent_group_id, but
-  // the save this baseline snapshots just wrote a marker
-  // (prepareLayersForPersistence derives it from the group row + groupMeta).
-  // Derive the same marker here, or every later save re-diffs those children
-  // against a marker-less baseline and emits a redundant style_config PATCH each.
-  const groups = new Map<string, PersistedFolderGroup>();
-  for (const layer of layers) {
-    if (!isFolderGroupLayer(layer)) continue;
-    groups.set(layer.id, {
-      id: layer.id,
-      name: layer.display_name?.trim() || 'Group',
-      expanded: groupMeta[layer.id]?.expanded,
-    });
-  }
-  return layers.map((layer) => {
-    const persisted = getPersistedFolderGroup(layer);
-    if (persisted) {
-      const expanded = groupMeta[persisted.id]?.expanded;
-      if (expanded === undefined || persisted.expanded === expanded) {
-        return { ...layer };
-      }
-      return {
-        ...layer,
-        style_config: withPersistedFolderGroup(layer.style_config, { ...persisted, expanded }),
-      };
-    }
-    if (isFolderGroupLayer(layer)) return { ...layer };
-    const parentGroupId = (layer as GroupedLayer).parent_group_id ?? null;
-    const folderGroup = parentGroupId ? groups.get(parentGroupId) ?? null : null;
-    if (!folderGroup) return { ...layer };
-    return {
-      ...layer,
-      style_config: withPersistedFolderGroup(layer.style_config, folderGroup),
-    };
-  });
-}
-
-export function prepareLayersForPersistence(
-  layers: MapLayerResponse[],
-  groupMeta: Record<string, FolderGroupMeta> = {},
-): MapLayerResponse[] {
+/**
+ * `layers` as a save sends them: folder rows dropped, and each child marked with
+ * its folder's id and name. `folderGroupExpanded` only passes through from the
+ * stored marker, so opening or closing a folder never changes a layer.
+ */
+export function prepareLayersForPersistence(layers: MapLayerResponse[]): MapLayerResponse[] {
   const groups = new Map<string, PersistedFolderGroup>();
 
   for (const layer of layers) {
     if (!isFolderGroupLayer(layer)) continue;
-    groups.set(layer.id, {
-      id: layer.id,
-      name: layer.display_name?.trim() || 'Group',
-      expanded: groupMeta[layer.id]?.expanded,
-    });
+    groups.set(layer.id, { id: layer.id, name: layer.display_name?.trim() || 'Group' });
   }
 
   return layers
     .filter((layer) => !isFolderGroupLayer(layer))
     .map((layer, index) => {
-      const groupedLayer = layer as GroupedLayer;
-      const parentGroupId = groupedLayer.parent_group_id ?? null;
+      const { parent_group_id: parentGroupId, ...rest } = layer as GroupedLayer;
       const folderGroup = parentGroupId ? groups.get(parentGroupId) ?? null : null;
-      const { parent_group_id: _parentGroupId, ...rest } = groupedLayer;
+      const stored = getPersistedFolderGroup(layer);
 
       return {
         ...rest,
         sort_order: index,
-        style_config: withPersistedFolderGroup(layer.style_config, folderGroup),
+        style_config: withPersistedFolderGroup(
+          layer.style_config,
+          folderGroup && stored?.id === folderGroup.id
+            ? { ...folderGroup, expanded: stored.expanded }
+            : folderGroup,
+        ),
       } as MapLayerResponse;
     });
+}
+
+/** The folders this browser's user opened or closed on a map. */
+export function readFolderExpansion(mapId: string): Record<string, FolderGroupMeta> {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(readStorage(storageKeys.folderExpansion(mapId)) ?? '{}');
+  } catch {
+    return {};
+  }
+  if (!stored || typeof stored !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(stored).flatMap(([id, expanded]) =>
+      typeof expanded === 'boolean' ? [[id, { expanded }]] : [],
+    ),
+  );
+}
+
+export function writeFolderExpansion(mapId: string, groupId: string, expanded: boolean): void {
+  // Read again first: another tab may have written since this one loaded.
+  const next = { ...readFolderExpansion(mapId), [groupId]: { expanded } };
+  writeStorage(
+    storageKeys.folderExpansion(mapId),
+    JSON.stringify(Object.fromEntries(Object.entries(next).map(([id, meta]) => [id, meta.expanded]))),
+  );
 }

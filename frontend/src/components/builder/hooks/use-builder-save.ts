@@ -24,7 +24,7 @@ import { legendFacts, rampGradient } from '@/components/map/legend-facts';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
 import { drawClassRow, drawGlyphChip, exportClassRows, fitClassRows } from '@/components/builder/export-legend';
 import { inferGeometryType } from '@/lib/geo-utils';
-import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence, stampPersistedFolderGroupExpanded, type FolderGroupMeta } from '@/components/builder/folder-groups';
+import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence } from '@/components/builder/folder-groups';
 import { normalizeDemStyleConfig } from '@/lib/dem-render-mode';
 import { MAP_COLORS } from '@/lib/map-colors';
 // The rendered-image paths composite from the WebGL canvas, which no DOM
@@ -384,22 +384,12 @@ function withRenamedWidgetLayers(
 export function buildLayerDiff(
   baselineLayers: MapLayerResponse[],
   currentLayers: MapLayerResponse[],
-  groupMeta: Record<string, FolderGroupMeta> = {},
 ): LayerDiffResult {
-  // Prepare both sides through prepareLayersForPersistence so an unchanged
-  // grouped map diffs empty. The baseline is prepared with its own persisted
-  // collapse state (from the folderGroupExpanded markers it was loaded with),
-  // not the live groupMeta: stamping the live value on both sides would hide
-  // collapse changes from the diff.
-  const baselineGroupMeta: Record<string, FolderGroupMeta> = {};
-  for (const layer of baselineLayers) {
-    const persisted = getPersistedFolderGroup(layer);
-    if (persisted?.expanded !== undefined) {
-      baselineGroupMeta[persisted.id] = { expanded: persisted.expanded };
-    }
-  }
-  const baselinePersistedLayers = prepareLayersForPersistence(baselineLayers, baselineGroupMeta);
-  const currentPersistedLayers = prepareLayersForPersistence(currentLayers, groupMeta);
+  // Both sides get their folder markers from their own folder rows, so an
+  // unchanged grouped map diffs empty, whether or not its layers already carry
+  // the stored markers.
+  const baselinePersistedLayers = prepareLayersForPersistence(baselineLayers);
+  const currentPersistedLayers = prepareLayersForPersistence(currentLayers);
   const baselineById = new Map(baselinePersistedLayers.map((layer) => [layer.id, toLayerSnapshot(layer)]));
   const currentById = new Map(currentPersistedLayers.map((layer) => [layer.id, layer]));
 
@@ -475,7 +465,6 @@ interface SaveState {
    *  stays mounted while another map loads. */
   hydratedRouteId?: string | null;
   localLayers: MapLayerResponse[];
-  groupMeta?: Record<string, FolderGroupMeta>;
   localBasemap: string;
   showBasemapLabels: boolean;
   basemapConfig: MapBasemapConfig | null;
@@ -566,7 +555,6 @@ export interface SavedMapFields {
  *  and let the query-invalidation resync overwrite it on screen. */
 const SAVE_SNAPSHOT_FIELDS = [
   'localLayers',
-  'groupMeta',
   'localName',
   'localDescription',
   'legendTitle',
@@ -617,16 +605,9 @@ export function useBuilderSave(state: SaveState) {
   // mutations that completed while hidden.
   useLayoutEffect(() => {
     if (!state.hasUnsavedChanges) {
-      // Stamp the live groupMeta expansion into the snapshot's persisted
-      // markers. After a save clears the dirty flag, localLayers' markers still
-      // carry the loaded collapse state, so a verbatim copy would hide the
-      // just-saved collapse from the next diff.
-      baselineLayersRef.current = stampPersistedFolderGroupExpanded(
-        state.localLayers,
-        state.groupMeta,
-      );
+      baselineLayersRef.current = state.localLayers;
     }
-  }, [state.hasUnsavedChanges, state.localLayers, state.groupMeta]);
+  }, [state.hasUnsavedChanges, state.localLayers]);
 
   // handleSave destructures `state` once and then awaits the network; this ref
   // points at the latest rendered state so post-await code can tell whether
@@ -705,7 +686,6 @@ export function useBuilderSave(state: SaveState) {
       bookmarksEdited: sendBookmarks,
       localBasemap,
       localLayers,
-      groupMeta = {},
       showBasemapLabels,
       basemapConfig,
       terrainConfig,
@@ -791,12 +771,7 @@ export function useBuilderSave(state: SaveState) {
         baselineLayersRef.current = baseline;
         return;
       }
-      baselineLayersRef.current = registrations.reduce(
-        applyBaselineRegistration,
-        // The save-diff baseline carries the sent collapse state (see the
-        // baseline effect).
-        stampPersistedFolderGroupExpanded(localLayers, groupMeta),
-      );
+      baselineLayersRef.current = registrations.reduce(applyBaselineRegistration, localLayers);
     };
     // useUpdateMap only invalidates the detail query, so mapData keeps the
     // pre-save camera until the refetch lands (and forever if it fails). The
@@ -876,7 +851,7 @@ export function useBuilderSave(state: SaveState) {
         : {}),
       ...(sendBookmarks && bookmarks ? { bookmarks } : {}),
     };
-    const persistableLayers = prepareLayersForPersistence(localLayers, groupMeta);
+    const persistableLayers = prepareLayersForPersistence(localLayers);
 
     const settleDashboard = sendDashboard
       ? state.onDashboardSave?.(canonicalDashboard(dashboard, localLayers))
@@ -919,7 +894,7 @@ export function useBuilderSave(state: SaveState) {
     inFlightRegistrationsRef.current.add(registrations);
     let conflicted = false;
     try {
-      const { diff } = buildLayerDiff(baselineLayersRef.current, localLayers, groupMeta);
+      const { diff } = buildLayerDiff(baselineLayersRef.current, localLayers);
       // A layer PATCH that commits before its metadata PUT fails leaves, say,
       // the hillshade overlay saved without terrain_config. That is coherent on
       // reload, and the failed-save toast prompts a retry.
