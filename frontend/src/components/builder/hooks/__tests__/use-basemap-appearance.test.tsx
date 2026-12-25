@@ -75,6 +75,16 @@ describe('useBasemapAppearance', () => {
     expect(drawn(recording)).toEqual(SAVED);
   });
 
+  it('draws them on the basemap that replaces the blank first style, before the map reports load', () => {
+    const recording = new RecordingMap();
+    setup().attach(recording);
+
+    loadStyle(recording);
+    recording.fire('style.load');
+
+    expect(drawn(recording)).toEqual(SAVED);
+  });
+
   it('keeps a change made while the tiles load', () => {
     const recording = new RecordingMap();
     loadStyle(recording);

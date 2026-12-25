@@ -22,6 +22,7 @@ import { useTileTokens, useInvalidateTileTokens } from '@/hooks/use-tile-token';
 import { isSessionRenewalPending, useTileAuthRecovery, useVisibleTileTokenRefresh } from '@/hooks/use-tile-auth-recovery';
 import { useTileTokenError } from './hooks/use-tile-token-error';
 import { getEnvConfig } from '@/lib/env';
+import { queryDrawnFeatures } from '@/lib/map-style';
 import { pushReportEntry, reportTileTokenRemint } from '@/lib/report';
 import { useAuthStore } from '@/stores/auth-store';
 import { useWebGLRecovery } from '@/hooks/use-webgl-recovery';
@@ -972,20 +973,9 @@ export const BuilderMap = memo(function BuilderMap({
       if (layerId && featureId !== undefined) useMapSelectionStore.getState().select(layerId, featureId);
     };
 
-    // A style swap drops the layers until the next sync, and MapLibre reports a
-    // query for a missing layer as an error.
-    const drawnQueryLayerIds = () => queryLayerIdsRef.current.filter((id) => map.getLayer(id));
-
     const handleClick = (e: MapMouseEvent) => {
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = drawnQueryLayerIds();
-
-      if (queryLayers.length === 0) {
-        setPopupInfo(null);
-        return;
-      }
-
-      const hits = map.queryRenderedFeatures(e.point, { layers: queryLayers });
+      const hits = queryDrawnFeatures(map, e.point, queryLayerIdsRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         handleClusterHit(clusterHit.feature, clusterHit.hit, e.lngLat);
@@ -1011,7 +1001,6 @@ export const BuilderMap = memo(function BuilderMap({
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         if (measureActiveRef.current || drawActiveRef.current) return;
-        const queryLayers = drawnQueryLayerIds();
 
         let canvas;
         try {
@@ -1021,12 +1010,7 @@ export const BuilderMap = memo(function BuilderMap({
         }
         if (!canvas) return;
 
-        if (queryLayers.length === 0) {
-          canvas.style.cursor = '';
-          return;
-        }
-
-        const features = map.queryRenderedFeatures(e.point, { layers: queryLayers });
+        const features = queryDrawnFeatures(map, e.point, queryLayerIdsRef.current);
         // Mirror handleClick's per-feature filter so the cursor only signals
         // interactivity when at least one hit is a cluster or on a popup-enabled layer.
         const interactive = features.some((f) => {
@@ -1041,8 +1025,6 @@ export const BuilderMap = memo(function BuilderMap({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (measureActiveRef.current || drawActiveRef.current) return;
-      const queryLayers = drawnQueryLayerIds();
-      if (queryLayers.length === 0) return;
       let canvas: HTMLCanvasElement | null = null;
       try {
         canvas = map.getCanvas();
@@ -1054,7 +1036,7 @@ export const BuilderMap = memo(function BuilderMap({
         (canvas.clientWidth || canvas.width) / 2,
         (canvas.clientHeight || canvas.height) / 2,
       ];
-      const hits = map.queryRenderedFeatures(point, { layers: queryLayers });
+      const hits = queryDrawnFeatures(map, point, queryLayerIdsRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         event.preventDefault();

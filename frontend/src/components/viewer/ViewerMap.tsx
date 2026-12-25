@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
 import { isRasterTileAuthError, isRefreshableRasterAuthError, logUnhandledMapError } from '@/lib/map-error-log';
 import { keepCompactAttributionFolded } from '@/lib/compact-attribution';
+import { queryDrawnFeatures } from '@/lib/map-style';
 import { reportTileTokenRemint } from '@/lib/report';
 import { useWebGLRecovery } from '@/hooks/use-webgl-recovery';
 import { useInvalidateTileTokens } from '@/hooks/use-tile-token';
@@ -636,18 +637,6 @@ export const ViewerMap = memo(function ViewerMap({
   const layersRef = useRef(layers);
   layersRef.current = layers;
 
-  // Shared by click + mousemove handlers: queryRenderedFeatures over the ref'd
-  // interactive layer IDs that are currently attached to the map. Returns null
-  // when there are none, so callers can clear their UI state.
-  const queryInteractiveFeatures = useCallback(
-    (map: MaplibreMap, point: MapMouseEvent['point']) => {
-      const queryIds = interactiveLayersRef.current.filter((id) => map.getLayer(id));
-      if (queryIds.length === 0) return null;
-      return map.queryRenderedFeatures(point, { layers: queryIds });
-    },
-    [],
-  );
-
   // O(1) lookup: feature.layer.id (with `viewer-layer-` prefix) → layer/source metadata.
   const layerByMapIdRef = useRef<Map<string, { layer: SharedLayerResponse; sourceId: string; key: string }>>(new Map());
   useEffect(() => {
@@ -791,12 +780,7 @@ export const ViewerMap = memo(function ViewerMap({
     };
 
     const handleClick = (e: MapMouseEvent) => {
-      const hits = queryInteractiveFeatures(map, e.point);
-      if (hits === null) {
-        setPopupInfo(null);
-        return;
-      }
-
+      const hits = queryDrawnFeatures(map, e.point, interactiveLayersRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         handleClusterHit(clusterHit.feature, clusterHit.hit, e.lngLat);
@@ -830,8 +814,7 @@ export const ViewerMap = memo(function ViewerMap({
         x: (canvas.clientWidth || canvas.width) / 2,
         y: (canvas.clientHeight || canvas.height) / 2,
       } as MapMouseEvent['point'];
-      const hits = queryInteractiveFeatures(map, point);
-      if (hits === null) return;
+      const hits = queryDrawnFeatures(map, point, interactiveLayersRef.current);
       const clusterHit = findClusterHit(hits);
       if (clusterHit) {
         event.preventDefault();
@@ -876,7 +859,7 @@ export const ViewerMap = memo(function ViewerMap({
       map.off('click', handleClick);
       canvasForKeyboard?.removeEventListener?.('keydown', handleKeyDown);
     };
-  }, [mapReady, t, queryInteractiveFeatures, lookupHitLayer, colsOnly, embedToken]);
+  }, [mapReady, t, lookupHitLayer, colsOnly, embedToken]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -893,11 +876,7 @@ export const ViewerMap = memo(function ViewerMap({
           return;
         }
         if (!canvas) return;
-        const features = queryInteractiveFeatures(map, e.point);
-        if (features === null) {
-          canvas.style.cursor = '';
-          return;
-        }
+        const features = queryDrawnFeatures(map, e.point, interactiveLayersRef.current);
         // Mirror handleClick's per-feature filter: cursor goes pointer only
         // when at least one hit is a cluster or on a popup-enabled layer.
         const interactive = features.some((f) => {
@@ -927,7 +906,7 @@ export const ViewerMap = memo(function ViewerMap({
         // Map already torn down — nothing to reset.
       }
     };
-  }, [mapReady, queryInteractiveFeatures, lookupHitLayer]);
+  }, [mapReady, lookupHitLayer]);
 
   useEffect(() => {
     setPopupInfo(null);

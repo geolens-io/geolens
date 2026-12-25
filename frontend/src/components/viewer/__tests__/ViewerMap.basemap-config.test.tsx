@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen, waitFor } from '@/test/test-utils';
+import { act, render, screen, waitFor } from '@/test/test-utils';
 import { ViewerMap } from '../ViewerMap';
 import { applyBasemapConfigToMap, syncLayersToMap } from '@/components/builder/map-sync';
 import { applySublayerOverrides } from '@/lib/builder/basemap-style-mutation';
@@ -18,6 +18,7 @@ type FakeMap = {
   queryRenderedFeatures: ReturnType<typeof vi.fn>;
   getCanvas: ReturnType<typeof vi.fn>;
   getZoom: ReturnType<typeof vi.fn>;
+  unproject: ReturnType<typeof vi.fn>;
   easeTo: ReturnType<typeof vi.fn>;
   moveLayer: ReturnType<typeof vi.fn>;
   removeSource: ReturnType<typeof vi.fn>;
@@ -65,6 +66,7 @@ const mapState = vi.hoisted(() => {
     queryRenderedFeatures: vi.fn(() => []),
     getCanvas: vi.fn(() => canvas),
     getZoom: vi.fn(() => 5),
+    unproject: vi.fn(() => ({ lng: 1, lat: 2 })),
     easeTo: vi.fn(),
     moveLayer: vi.fn(),
     removeSource: vi.fn(),
@@ -79,10 +81,17 @@ const mapState = vi.hoisted(() => {
     },
   };
 
+  // False holds back `load`, as MapLibre does until the first tiles arrive.
+  const loads = { now: true };
+
   return {
     fakeMap,
+    canvas,
+    loads,
     reset: () => {
       handlers.clear();
+      loads.now = true;
+      fakeMap.getLayer.mockImplementation(() => false);
       fakeMap.isStyleLoaded.mockClear();
       fakeMap.on.mockClear();
       fakeMap.off.mockClear();
@@ -114,14 +123,17 @@ vi.mock('@vis.gl/react-maplibre', async () => {
       children,
       onLoad,
       projection,
+      ref,
     }: {
       children?: ReactNode;
+      ref?: (map: { getMap: () => FakeMap } | null) => void;
       onLoad?: (event: { target: FakeMap }) => void;
       projection?: string | { type: string };
     }) => {
       React.useEffect(() => {
-        onLoad?.({ target: mapState.fakeMap });
-      }, [onLoad]);
+        ref?.({ getMap: () => mapState.fakeMap });
+        if (mapState.loads.now) onLoad?.({ target: mapState.fakeMap });
+      }, [onLoad, ref]);
       return (
         <div
           data-testid="mapgl"
@@ -254,6 +266,41 @@ function renderViewer(config: MapBasemapConfig | null = BASEMAP_CONFIG, showBase
   return render(viewerElement(config, showBasemapLabels));
 }
 
+const PARCELS: SharedLayerResponse = {
+  id: 'parcels',
+  dataset_id: 'dataset-parcels',
+  dataset_name: 'Parcels',
+  display_name: 'Parcels',
+  table_name: 'parcels',
+  geometry_type: 'POLYGON',
+  column_info: null,
+  sort_order: 0,
+  visible: true,
+  show_in_legend: true,
+  opacity: 1,
+  paint: {},
+  layout: {},
+  filter: null,
+  label_config: null,
+  popup_config: null,
+  style_config: null,
+  tile_url: '',
+};
+
+function clickableViewer() {
+  return (
+    <ViewerMap
+      layers={[PARCELS]}
+      basemapStyle="openfreemap-positron"
+      basemapConfig={BASEMAP_CONFIG}
+      showBasemapLabels
+      terrainConfig={null}
+      initialViewState={{ center_lng: 0, center_lat: 0, zoom: 2, bearing: 0, pitch: 0 }}
+      visibleLayers={new Set(['parcels'])}
+    />
+  );
+}
+
 describe('ViewerMap basemap config runtime', () => {
   beforeEach(() => {
     mapState.reset();
@@ -318,6 +365,53 @@ describe('ViewerMap basemap config runtime', () => {
         'viewer-source-',
       );
     });
+  });
+
+  it('draws the settings and stacks the data layers on a new style before the map reports load', () => {
+    mapState.loads.now = false;
+    render(clickableViewer());
+    applyBasemapConfigToMapMock.mockClear();
+    mapState.fakeMap.getLayer.mockImplementation((id: string) => id === 'viewer-layer-parcels');
+    mapState.fakeMap.moveLayer.mockClear();
+
+    mapState.fakeMap.emit('style.load');
+
+    expect(applyBasemapConfigToMapMock).toHaveBeenCalledWith(mapState.fakeMap, BASEMAP_CONFIG, true, 'viewer-source-');
+    expect(mapState.fakeMap.moveLayer).toHaveBeenCalledWith('viewer-layer-parcels');
+  });
+
+  it('goes on answering clicks, hovers and keys after a query that throws', async () => {
+    const { fakeMap, canvas } = mapState;
+    fakeMap.getLayer.mockImplementation((id: string) => id === 'viewer-layer-parcels');
+    render(clickableViewer());
+    fakeMap.queryRenderedFeatures.mockReturnValue([{ layer: { id: 'viewer-layer-parcels' }, properties: { name: 'Lot 4' } }]);
+    const popup = () => screen.queryByTestId('feature-popup');
+    const throwOnce = () => fakeMap.queryRenderedFeatures.mockImplementationOnce(() => { throw new Error('stale tile'); });
+    const hover = async () => {
+      act(() => fakeMap.emit('mousemove', { point: { x: 5, y: 5 } }));
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    };
+    const keydown = canvas.addEventListener.mock.calls.find(([event]) => event === 'keydown')![1] as (e: KeyboardEvent) => void;
+    const pressEnter = () => act(() => keydown(new KeyboardEvent('keydown', { key: 'Enter' })));
+    const click = () => act(() => fakeMap.emit('click', { point: { x: 5, y: 5 }, lngLat: { lng: 1, lat: 2 } }));
+
+    throwOnce();
+    await hover();
+    expect(canvas.style.cursor).toBe('');
+    await hover();
+    expect(canvas.style.cursor).toBe('pointer');
+
+    throwOnce();
+    pressEnter();
+    expect(popup()).toBeNull();
+    pressEnter();
+    expect(popup()).toBeInTheDocument();
+
+    throwOnce();
+    click();
+    expect(popup()).toBeNull();
+    click();
+    expect(popup()).toBeInTheDocument();
   });
 
   it('draws the settings on a new style while the tile config is missing', () => {

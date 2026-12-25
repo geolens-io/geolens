@@ -12,6 +12,7 @@ import { Activity, type ReactNode } from 'react';
 import { act, cleanup, render, screen } from '@/test/test-utils';
 import type { MapLayerResponse } from '@/types/api';
 import type { VectorTileToken } from '@/api/tiles';
+import { applyBasemapConfigToMap } from '../map-sync';
 import { BuilderMap } from '../BuilderMap';
 import { useMapDrawStore } from '@/stores/map-draw-store';
 import { usePluginStore } from '@/stores/map-plugin-store';
@@ -86,6 +87,8 @@ type QueriedFeature = {
 const mapState = vi.hoisted(() => {
   const handlers = new Map<string, Set<(payload?: unknown) => void>>();
   const hits: { features: unknown[] } = { features: [] };
+  // False holds back `load`, as MapLibre does until the first tiles arrive.
+  const loads = { now: true };
   const canvas = {
     style: { cursor: '' },
     addEventListener: vi.fn(),
@@ -119,6 +122,7 @@ const mapState = vi.hoisted(() => {
     moveLayer: vi.fn(),
     getStyle: vi.fn(() => ({ layers: [] })),
     fitBounds: vi.fn(),
+    unproject: vi.fn(() => ({ lng: 1, lat: 2 })),
     getZoom: vi.fn(() => 8),
     setZoom: vi.fn(),
     queryRenderedFeatures: vi.fn(() => hits.features),
@@ -131,8 +135,10 @@ const mapState = vi.hoisted(() => {
     fakeMap,
     canvas,
     hits,
+    loads,
     reset: () => {
       handlers.clear();
+      loads.now = true;
       hits.features = [];
       canvas.style.cursor = '';
       vi.clearAllMocks();
@@ -150,10 +156,15 @@ const mapState = vi.hoisted(() => {
 vi.mock('@vis.gl/react-maplibre', async () => {
   const React = await import('react');
   return {
-    Map: ({ children, onLoad }: { children?: ReactNode; onLoad?: (e: { target: unknown }) => void }) => {
+    Map: ({ children, onLoad, ref }: {
+      children?: ReactNode;
+      onLoad?: (e: { target: unknown }) => void;
+      ref?: (map: { getMap: () => unknown } | null) => void;
+    }) => {
       React.useEffect(() => {
-        onLoad?.({ target: mapState.fakeMap });
-      }, [onLoad]);
+        ref?.({ getMap: () => mapState.fakeMap });
+        if (mapState.loads.now) onLoad?.({ target: mapState.fakeMap });
+      }, [onLoad, ref]);
       return <div data-testid="mapgl">{children}</div>;
     },
     NavigationControl: () => null,
@@ -235,6 +246,49 @@ describe('BuilderMap popup pipeline (fix #943)', () => {
     clickMap();
 
     expect(screen.getByTestId('feature-popup')).toHaveTextContent('Parcels');
+  });
+
+  it('goes on answering clicks, hovers and keys after a query that throws', async () => {
+    await renderMap([makeLayer()]);
+    mapState.hits.features = [featureHit()];
+    const { fakeMap, canvas } = mapState;
+    const popup = () => screen.queryByTestId('feature-popup');
+    const throwOnce = () => fakeMap.queryRenderedFeatures.mockImplementationOnce(() => { throw new Error('stale tile'); });
+    const hover = async () => {
+      act(() => fakeMap.emit('mousemove', { point: { x: 5, y: 5 }, lngLat: { lng: 0, lat: 0 } }));
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    };
+    const keydown = canvas.addEventListener.mock.calls.find(([event]) => event === 'keydown')![1] as (e: KeyboardEvent) => void;
+    const pressEnter = () => act(() => keydown(new KeyboardEvent('keydown', { key: 'Enter' })));
+    fakeMap.isStyleLoaded.mockReturnValue(false);
+
+    throwOnce();
+    await hover();
+    expect(canvas.style.cursor).toBe('');
+    await hover();
+    expect(canvas.style.cursor).toBe('pointer');
+
+    throwOnce();
+    pressEnter();
+    expect(popup()).toBeNull();
+    pressEnter();
+    expect(popup()).toHaveTextContent('Parcels');
+
+    throwOnce();
+    clickMap();
+    expect(popup()).toBeNull();
+    clickMap();
+    expect(popup()).toHaveTextContent('Parcels');
+  });
+
+  it('draws the basemap settings on a new style before the map reports load', async () => {
+    mapState.loads.now = false;
+    await renderMap([makeLayer()]);
+    vi.mocked(applyBasemapConfigToMap).mockClear();
+
+    act(() => mapState.fakeMap.emit('style.load'));
+
+    expect(applyBasemapConfigToMap).toHaveBeenCalled();
   });
 
   it('queries no layer that a style swap has dropped', async () => {
