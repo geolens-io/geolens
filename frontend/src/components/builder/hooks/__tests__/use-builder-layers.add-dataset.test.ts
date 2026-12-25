@@ -280,6 +280,29 @@ describe('handleAddDataset extended signature (Phase 1040 POL-03/05)', () => {
     expect(result.current.localLayers.map((l) => l.sort_order)).toEqual([0, 1, 2]);
   });
 
+  it('asks the server to append a layer added to a folder', () => {
+    const { result, mutate } = renderBuilderLayers(makeMapData([makeMockLayer()]));
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    expect(mutate.mock.calls[0][0]).toEqual({ mapId: 'map-1', data: { dataset_id: 'ds-99' } });
+  });
+
+  it('adds at the top when the folder was ungrouped while the request ran', () => {
+    const top = makeMockLayer({ id: 'top', sort_order: 0 });
+    const group = { ...makeMockLayer({ id: 'group-1', sort_order: 1 }), layer_type: 'group:folder' } as unknown as MapLayerResponse;
+    const child = { ...makeMockLayer({ id: 'child', sort_order: 2 }), parent_group_id: 'group-1' } as GroupedLayer;
+    const { result, mutate } = renderBuilderLayers(makeMapData([top, group, child]));
+
+    act(() => { result.current.handleAddDataset('ds-99', undefined, 'group-1'); });
+    act(() => { result.current.handleUngroup('group-1'); });
+    const [, { onSuccess }] = mutate.mock.calls[0];
+    act(() => { onSuccess({ id: 'new-layer', dataset_id: 'ds-99' }); });
+
+    const layers = result.current.localLayers as GroupedLayer[];
+    expect(layers.map((l) => l.id)).toEqual(['new-layer', 'top', 'child']);
+    expect(layers[0].parent_group_id ?? null).toBeNull();
+    expect(result.current.groupMeta['group-1']?.expanded ?? false).toBe(false);
+  });
+
   it('Test F: parentGroupId=null does not attempt group wiring', () => {
     const layer = makeMockLayer();
     const { result, mutate } = renderBuilderLayers(makeMapData([layer]));

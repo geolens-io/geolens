@@ -129,7 +129,9 @@ vi.mock('@/components/builder/LayerPanel', () => ({
 }));
 
 vi.mock('@/components/builder/DatasetSearchPanel', () => ({
-  DatasetSearchPanel: () => <div data-testid="dataset-search-panel" />,
+  DatasetSearchPanel: ({ onAddDataset }: { onAddDataset: (id: string) => void }) => (
+    <button type="button" onClick={() => onAddDataset('ds-new')}>add-dataset</button>
+  ),
 }));
 
 vi.mock('@/components/builder/SharePanel', () => ({
@@ -1580,5 +1582,41 @@ describe('MapBuilderPage layers sheet below 1100px', () => {
     mockEphemeralResult = { geojson: { type: 'FeatureCollection', features: [{}] } };
     await openSheet();
     expect(screen.queryByTestId('ephemeral-preview-row')).toBeNull();
+  });
+});
+
+describe('MapBuilderPage Add data from a folder menu', () => {
+  beforeEach(() => {
+    mockUseParams.mockReturnValue({ id: 'map-1' });
+    mockHandleAddDataset.mockReset();
+    dialogsState.showAddData = true;
+    mockLocalLayers = [
+      makeLayer({ id: 'l-group', display_name: 'Transit', layer_type: 'group:folder' as never }),
+      makeLayer({ id: 'l-stops', display_name: 'Stops', parent_group_id: 'l-group' } as never),
+    ];
+  });
+
+  afterEach(() => {
+    dialogsState.showAddData = false;
+    mockLocalLayers = [];
+  });
+
+  it('adds every dataset to that folder, until the dialog is opened from elsewhere', async () => {
+    const user = userEvent.setup();
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    const add = () => user.click(screen.getByRole('button', { name: 'add-dataset' }));
+    const folders = () => mockHandleAddDataset.mock.calls.map((call) => call[2]);
+    await screen.findByRole('button', { name: 'add-dataset' });
+
+    await user.click(document.querySelector<HTMLElement>('#stack-row-l-group [data-kebab-trigger]')!);
+    await user.click(await screen.findByRole('menuitem', { name: 'stackRow.kebabAddLayer' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await add();
+    await add();
+    expect(folders()).toEqual(['l-group', 'l-group']);
+
+    await user.click(screen.getByRole('button', { name: 'unifiedStack.addData' }));
+    await add();
+    expect(folders()).toEqual(['l-group', 'l-group', null]);
   });
 });

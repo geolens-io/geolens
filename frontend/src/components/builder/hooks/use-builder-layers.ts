@@ -881,15 +881,17 @@ export function useBuilderLayers(
     (
       datasetId: string,
       onSuccessCb?: (newLayerId: string) => void,
-      parentGroupId?: string | null,
+      requestedGroupId?: string | null,
       datasetName?: string,
     ) => {
       if (!mapId) return;
       // New layers prepend at the top of the user stack with sort_order 0; the
       // mutation's invalidation renumbers existing layers. Appending would bury
-      // the new layer and conflict with the auto-open flyout UX.
+      // the new layer and conflict with the auto-open flyout UX. A folder's new
+      // layer goes after its last child, so the server appends it. The save
+      // baseline lists it last too, and Save sends an order only when the two differ.
       addLayerMutation.mutate(
-        { mapId, data: { dataset_id: datasetId, sort_order: 0 } },
+        { mapId, data: requestedGroupId ? { dataset_id: datasetId } : { dataset_id: datasetId, sort_order: 0 } },
         {
           onSuccess: (createdLayer) => whenActive(() => {
             // Optimistically merge every created layer into localLayers and the
@@ -899,6 +901,11 @@ export function useBuilderLayers(
             // duplicating). A folder-group drop is the same insertion, also
             // stamping parent_group_id.
             if (createdLayer?.id) {
+              // The folder may have been removed or ungrouped while the request
+              // ran; the layer then goes to the top like any other add.
+              const parentGroupId = layersRef.current.some((l) => l.id === requestedGroupId)
+                ? requestedGroupId
+                : null;
               // Prepending renumbers existing siblings locally (an unpersisted
               // diff), which is what the dirty flag below is for. On a fresh map
               // the POST-created layer alone is the saved state, so marking
