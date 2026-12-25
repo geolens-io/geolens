@@ -370,12 +370,10 @@ async def test_an_interrupted_read_leaves_no_role_on_the_pooled_connection(
 ):
     dataset, _table = await make_layer(owner=login)
     engine = create_async_engine(login.url, pool_size=1, max_overflow=0)
-    reading = asyncio.Event()
 
     async def _read(db):
         async with _switch(db, dataset.table_name) as as_reader:
             assert as_reader is True
-            reading.set()
             await db.execute(text("SELECT pg_sleep(30)"))
 
     try:
@@ -385,9 +383,9 @@ async def test_an_interrupted_read_leaves_no_role_on_the_pooled_connection(
                     await asyncio.wait_for(_read(db), timeout=2)
             else:
                 task = asyncio.ensure_future(_read(db))
-                await reading.wait()
-                # test-wait: lets the sleep reach PostgreSQL before the cancel
-                await asyncio.sleep(0.2)
+                # Long enough for the sleep to reach PostgreSQL.
+                done, _pending = await asyncio.wait({task}, timeout=2)
+                assert not done, task.exception()
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
