@@ -30,6 +30,7 @@ def _get_kwargs(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -110,6 +111,8 @@ def _get_kwargs(
         json_collection_id = collection_id
     params["collection_id"] = json_collection_id
 
+    params["needs_attention"] = needs_attention
+
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
@@ -186,6 +189,7 @@ def sync_detailed(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
@@ -204,6 +208,8 @@ def sync_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
+            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +231,7 @@ def sync_detailed(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        needs_attention=needs_attention,
     )
 
     response = client.get_httpx_client().request(
@@ -249,6 +256,7 @@ def sync(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
@@ -267,6 +275,8 @@ def sync(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
+            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -289,6 +299,7 @@ def sync(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        needs_attention=needs_attention,
     ).parsed
 
 
@@ -307,6 +318,7 @@ async def asyncio_detailed(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
@@ -325,6 +337,8 @@ async def asyncio_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
+            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -346,6 +360,7 @@ async def asyncio_detailed(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        needs_attention=needs_attention,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -368,6 +383,7 @@ async def asyncio(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
@@ -386,6 +402,8 @@ async def asyncio(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        needs_attention (bool | Unset): Count only the datasets /search/datasets/ lists for the
+            caller with its own needs_attention. Anonymous callers get no counts. Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -409,5 +427,6 @@ async def asyncio(
             spatial_predicate=spatial_predicate,
             geometry=geometry,
             collection_id=collection_id,
+            needs_attention=needs_attention,
         )
     ).parsed

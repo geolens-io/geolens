@@ -271,7 +271,7 @@
             "title": "Fingerprint"
           },
           "is_active": {
-            "description": "Whether the key is active. Inactive keys cannot authenticate.",
+            "description": "False once the key is revoked. A key that isn't revoked can still have stopped: see `stopped_reason`.",
             "title": "Is Active",
             "type": "boolean"
           },
@@ -324,6 +324,24 @@
             ],
             "description": "Timestamp of the most recent successful authentication using this key.",
             "title": "Last Used At"
+          },
+          "stopped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "expired",
+                  "account_changed",
+                  "account_inactive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.",
+            "title": "Stopped Reason"
           }
         },
         "required": [
@@ -1550,6 +1568,24 @@
               }
             ],
             "title": "Last Used At"
+          },
+          "stopped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "expired",
+                  "account_changed",
+                  "account_inactive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.",
+            "title": "Stopped Reason"
           }
         },
         "required": [
@@ -7388,6 +7424,24 @@
               }
             ],
             "title": "Last Used At"
+          },
+          "stopped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "expired",
+                  "account_changed",
+                  "account_inactive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.",
+            "title": "Stopped Reason"
           },
           "user_id": {
             "description": "The user who minted the key; it acts as them",
@@ -27352,6 +27406,14 @@
             },
             "title": "Shared Map Ids",
             "type": "array"
+          },
+          "hidden_datasets": {
+            "description": "Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.",
+            "items": {
+              "$ref": "#/components/schemas/StoryHiddenDataset"
+            },
+            "title": "Hidden Datasets",
+            "type": "array"
           }
         },
         "required": [
@@ -27392,6 +27454,35 @@
           "group_ids"
         ],
         "title": "StoryGroupsUpdate",
+        "type": "object"
+      },
+      "StoryHiddenDataset": {
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "group_ids": {
+            "description": "The story's new groups that have a member who can't read it.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "title",
+          "group_ids"
+        ],
+        "title": "StoryHiddenDataset",
         "type": "object"
       },
       "StoryListResponse": {
@@ -72114,6 +72205,18 @@
               ],
               "description": "Filter by collection membership",
               "title": "Collection Id"
+            }
+          },
+          {
+            "description": "Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.",
+            "in": "query",
+            "name": "needs_attention",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.",
+              "title": "Needs Attention",
+              "type": "boolean"
             }
           }
         ],

@@ -8,6 +8,12 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.admin_api_key_list_item_stopped_reason_type_0 import (
+    AdminApiKeyListItemStoppedReasonType0,
+)
+from ..models.admin_api_key_list_item_stopped_reason_type_0 import (
+    check_admin_api_key_list_item_stopped_reason_type_0,
+)
 from dateutil.parser import isoparse
 from typing import cast
 from uuid import UUID
@@ -25,7 +31,8 @@ class AdminApiKeyListItem:
         user_id (UUID): Owning user's ID.
         name (str): Human-readable label.
         fingerprint (None | str): Non-secret key identifier; null for legacy keys.
-        is_active (bool): Whether the key is active. Inactive keys cannot authenticate.
+        is_active (bool): False once the key is revoked. A key that isn't revoked can still have stopped: see
+            `stopped_reason`.
         scope (str): 'full' acts as the owner. 'read_only' allows GET, HEAD and OPTIONS except validation with
             refresh=true. With X-Api-Key it also allows POST /query, POST /stac/search, POST /jobs/status and POST
             /datasets/{dataset_id}/aggregate. 'publish' reads, uploads, edits metadata and creates maps. It can update keyed
@@ -40,6 +47,9 @@ class AdminApiKeyListItem:
         expires_at (datetime.datetime | None | Unset): Expiry timestamp; null means the key does not expire.
         dataset_id (None | Unset | UUID): The dataset a 'dataset_write' or 'dataset_append' key is bound to; null for
             other scopes.
+        stopped_reason (AdminApiKeyListItemStoppedReasonType0 | None | Unset): Why the key no longer authenticates; null
+            while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key
+            was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
     """
 
     id: UUID
@@ -52,6 +62,7 @@ class AdminApiKeyListItem:
     last_used_at: datetime.datetime | None
     expires_at: datetime.datetime | None | Unset = UNSET
     dataset_id: None | Unset | UUID = UNSET
+    stopped_reason: AdminApiKeyListItemStoppedReasonType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -92,6 +103,14 @@ class AdminApiKeyListItem:
         else:
             dataset_id = self.dataset_id
 
+        stopped_reason: None | str | Unset
+        if isinstance(self.stopped_reason, Unset):
+            stopped_reason = UNSET
+        elif isinstance(self.stopped_reason, str):
+            stopped_reason = self.stopped_reason
+        else:
+            stopped_reason = self.stopped_reason
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -110,6 +129,8 @@ class AdminApiKeyListItem:
             field_dict["expires_at"] = expires_at
         if dataset_id is not UNSET:
             field_dict["dataset_id"] = dataset_id
+        if stopped_reason is not UNSET:
+            field_dict["stopped_reason"] = stopped_reason
 
         return field_dict
 
@@ -184,6 +205,27 @@ class AdminApiKeyListItem:
 
         dataset_id = _parse_dataset_id(d.pop("dataset_id", UNSET))
 
+        def _parse_stopped_reason(
+            data: object,
+        ) -> AdminApiKeyListItemStoppedReasonType0 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                stopped_reason_type_0 = (
+                    check_admin_api_key_list_item_stopped_reason_type_0(data)
+                )
+
+                return stopped_reason_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(AdminApiKeyListItemStoppedReasonType0 | None | Unset, data)
+
+        stopped_reason = _parse_stopped_reason(d.pop("stopped_reason", UNSET))
+
         admin_api_key_list_item = cls(
             id=id,
             user_id=user_id,
@@ -195,6 +237,7 @@ class AdminApiKeyListItem:
             last_used_at=last_used_at,
             expires_at=expires_at,
             dataset_id=dataset_id,
+            stopped_reason=stopped_reason,
         )
 
         admin_api_key_list_item.additional_properties = d

@@ -198,7 +198,7 @@ export type AdminApiKeyListItem = {
     /**
      * Is Active
      *
-     * Whether the key is active. Inactive keys cannot authenticate.
+     * False once the key is revoked. A key that isn't revoked can still have stopped: see `stopped_reason`.
      */
     is_active: boolean;
     /**
@@ -233,6 +233,12 @@ export type AdminApiKeyListItem = {
      * Timestamp of the most recent successful authentication using this key.
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
 };
 
 /**
@@ -930,6 +936,12 @@ export type ApiKeyListItem = {
      * Last Used At
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
 };
 
 /**
@@ -4432,6 +4444,12 @@ export type DatasetApiKeyListItem = {
      * Last Used At
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
     /**
      * User Id
      *
@@ -15715,6 +15733,12 @@ export type StoryGroupsResponse = {
      * Maps this request shared with the story's new groups.
      */
     shared_map_ids?: Array<string>;
+    /**
+     * Hidden Datasets
+     *
+     * Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
+     */
+    hidden_datasets?: Array<StoryHiddenDataset>;
 };
 
 /**
@@ -15733,6 +15757,26 @@ export type StoryGroupsUpdate = {
      * Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
      */
     confirm?: 'share_maps' | null;
+};
+
+/**
+ * StoryHiddenDataset
+ */
+export type StoryHiddenDataset = {
+    /**
+     * Dataset Id
+     */
+    dataset_id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Group Ids
+     *
+     * The story's new groups that have a member who can't read it.
+     */
+    group_ids: Array<string>;
 };
 
 /**
@@ -34826,6 +34870,12 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
          * Filter by collection membership
          */
         collection_id?: string | null;
+        /**
+         * Needs Attention
+         *
+         * Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts.
+         */
+        needs_attention?: boolean;
     };
     url: '/search/facets/';
 };

@@ -7065,7 +7065,7 @@ export interface components {
             fingerprint: string | null;
             /**
              * Is Active
-             * @description Whether the key is active. Inactive keys cannot authenticate.
+             * @description False once the key is revoked. A key that isn't revoked can still have stopped: see `stopped_reason`.
              */
             is_active: boolean;
             /**
@@ -7096,6 +7096,11 @@ export interface components {
              * @description Timestamp of the most recent successful authentication using this key.
              */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
         };
         /** AdminApiKeyListResponse */
         AdminApiKeyListResponse: {
@@ -7647,6 +7652,11 @@ export interface components {
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
         };
         /** ApiKeyListResponse */
         ApiKeyListResponse: {
@@ -10297,6 +10307,11 @@ export interface components {
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
             /**
              * User Id
              * Format: uuid
@@ -18909,6 +18924,11 @@ export interface components {
              * @description Maps this request shared with the story's new groups.
              */
             shared_map_ids?: string[];
+            /**
+             * Hidden Datasets
+             * @description Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
+             */
+            hidden_datasets?: components["schemas"]["StoryHiddenDataset"][];
         };
         /** StoryGroupsUpdate */
         StoryGroupsUpdate: {
@@ -18922,6 +18942,21 @@ export interface components {
              * @description Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
              */
             confirm?: "share_maps" | null;
+        };
+        /** StoryHiddenDataset */
+        StoryHiddenDataset: {
+            /**
+             * Dataset Id
+             * Format: uuid
+             */
+            dataset_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Group Ids
+             * @description The story's new groups that have a member who can't read it.
+             */
+            group_ids: string[];
         };
         /** StoryListResponse */
         StoryListResponse: {
@@ -47666,6 +47701,8 @@ export interface operations {
                 geometry?: string | null;
                 /** @description Filter by collection membership */
                 collection_id?: string | null;
+                /** @description Count only the datasets /search/datasets/ lists for the caller with its own needs_attention. Anonymous callers get no counts. */
+                needs_attention?: boolean;
             };
             header?: never;
             path?: never;
