@@ -20,19 +20,34 @@ const map = (id: string) => ({
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 });
 
-it('goes back a page after deleting the only map on the last one', async () => {
-  useMaps.mockImplementation(({ skip }: { skip: number }) => ({
-    data: { total: 21, maps: skip === 0 ? Array.from({ length: 20 }, (_, i) => map(`${i}`)) : [map('last')] },
-    isLoading: false,
-  }));
+const page = (skip: number, total: number) => ({
+  data: { total, maps: Array.from({ length: Math.max(0, Math.min(20, total - skip)) }, (_, i) => map(`${skip + i}`)) },
+  isLoading: false,
+  isFetching: false,
+});
+const shownOffset = () => useMaps.mock.lastCall![0].skip;
+
+it('goes back to the last page that has maps once the one shown is empty', async () => {
+  let total = 21;
+  useMaps.mockImplementation(({ skip }: { skip: number }) => page(skip, total));
+  const user = userEvent.setup();
+  const { rerender } = render(<MapsPage />);
+  await user.click(screen.getByRole('button', { name: /next/i }));
+  expect(shownOffset()).toBe(20);
+
+  total = 20;
+  rerender(<MapsPage />);
+  expect(shownOffset()).toBe(0);
+});
+
+it('leaves the page alone when a delete finishes after the dialog closed and the list changed', async () => {
+  useMaps.mockImplementation(({ skip }: { skip: number }) => page(skip, 21));
   const user = userEvent.setup();
   render(<MapsPage />);
   await user.click(screen.getByRole('button', { name: /next/i }));
-  expect(useMaps).toHaveBeenLastCalledWith(expect.objectContaining({ skip: 20 }), expect.anything());
-
   await user.click(screen.getByRole('button', { name: /^Delete/ }));
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+  await user.keyboard('{Escape}');
   act(() => mutate.mock.calls[0][1].onSuccess());
-
-  expect(useMaps).toHaveBeenLastCalledWith(expect.objectContaining({ skip: 0 }), expect.anything());
+  expect(shownOffset()).toBe(20);
 });

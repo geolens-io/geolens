@@ -80,6 +80,13 @@ export function MapsPage() {
   }, { enabled: mode === 'maps' });
   const deleteMap = useDeleteMap();
 
+  // Deleting the last map on a later page leaves that page empty.
+  const lastPage = data ? Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE : 0;
+  const pastTheEnd = !isFetching && data?.maps.length === 0 && skip > lastPage;
+  useEffect(() => {
+    if (pastTheEnd) setSkip(lastPage);
+  }, [pastTheEnd, lastPage]);
+
   function handleSortChange(value: string) {
     setSortBy(value);
     setSortDir(value === 'name' ? 'asc' : 'desc');
@@ -97,13 +104,10 @@ export function MapsPage() {
 
   function handleDeleteConfirm() {
     if (!deletingMap) return;
-    // The last map on a later page is going, so that page will be empty.
-    const leavingPage = data?.maps.length === 1 && skip > 0;
     deleteMap.mutate(deletingMap.id, {
       onSuccess: () => {
         toast.success(t('maps.deleted'));
         setDeletingMap(null);
-        if (leavingPage) setSkip(skip - PAGE_SIZE);
       },
       // No onError toast here; useDeleteMap already raises one.
     });
