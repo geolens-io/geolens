@@ -457,17 +457,19 @@ function withPaint(layer: StyleLayer, paint: Record<string, unknown>) {
   return { ...layer, paint: { ...(layer.paint ?? {}), ...paint } };
 }
 
-function withVisibility(layer: StyleLayer, visible: boolean) {
-  return withLayout(layer, { visibility: visible ? 'visible' : 'none' });
+/** A shown layer keeps its published visibility, so one the style hides stays hidden. */
+function withVisibility(layer: StyleLayer, shown: boolean, published: unknown) {
+  return withLayout(layer, { visibility: shown ? published ?? 'visible' : 'none' });
 }
 
 function applyProminence(
   layer: StyleLayer,
   mode: MapBasemapVisibilityMode,
   subtlePaint: Record<string, unknown>,
+  published: unknown,
 ) {
-  if (mode === 'hidden') return withVisibility(layer, false);
-  const visibleLayer = withVisibility(layer, true);
+  if (mode === 'hidden') return withVisibility(layer, false, published);
+  const visibleLayer = withVisibility(layer, true, published);
   return mode === 'subtle' ? withPaint(visibleLayer, subtlePaint) : visibleLayer;
 }
 
@@ -538,12 +540,13 @@ function applyBasemapLayerConfig(
   layer: StyleLayer,
   config: MapBasemapConfig,
 ): StyleLayer {
+  const published = layer.layout?.visibility;
   let next = applyLandWaterTone(layer, config.land_water_tone);
   next = applyBackgroundColor(next, config.background_color);
   next = applyReliefContrast(next, config.relief_contrast);
 
   if (isBuildingLayer(next)) {
-    next = withVisibility(next, config.building_visibility);
+    next = withVisibility(next, config.building_visibility, published);
   }
   const roadLayer = isRoadLayer(next);
   const boundaryLayer = isBoundaryLayer(next);
@@ -551,13 +554,13 @@ function applyBasemapLayerConfig(
     const subtle = next.type === 'line'
       ? { 'line-opacity': 0.35 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.35 };
-    next = applyProminence(next, config.road_visibility, subtle);
+    next = applyProminence(next, config.road_visibility, subtle, published);
   }
   if (boundaryLayer) {
     const subtle = next.type === 'line'
       ? { 'line-opacity': 0.4 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.45 };
-    next = applyProminence(next, config.boundary_visibility, subtle);
+    next = applyProminence(next, config.boundary_visibility, subtle, published);
   }
   const sublayerHidden =
     (roadLayer && config.road_visibility === 'hidden') ||
@@ -568,7 +571,7 @@ function applyBasemapLayerConfig(
       'icon-opacity': 0.45,
       'text-halo-width': 0.8,
     };
-    next = applyProminence(next, config.label_mode, subtle);
+    next = applyProminence(next, config.label_mode, subtle, published);
   }
 
   // Last, so it also dims the prominence set above.
@@ -577,7 +580,7 @@ function applyBasemapLayerConfig(
   return next;
 }
 
-/** `style` carries the published paint, without an earlier config applied to it. */
+/** `style` carries the published paint and visibility, without an earlier config applied to it. */
 export function applyBasemapConfigToStyle(
   style: StyleSpecification,
   value: Partial<MapBasemapConfig> | null | undefined,

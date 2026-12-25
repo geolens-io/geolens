@@ -94,8 +94,8 @@ function applyOverrideToLayer(
   }
 
   // Symbol layers get both text-opacity and icon-opacity. Composed with master
-  // because applyBasemapConfigToMap just wrote absolute master opacity onto
-  // these keys; writing override.opacity raw would clobber it.
+  // because the override replaces the layer's own opacity, which
+  // applyBasemapConfigToMap had already multiplied by it.
   if (override.opacity != null) {
     const keys = OPACITY_PAINT_KEYS_BY_TYPE[layerType];
     if (keys) {

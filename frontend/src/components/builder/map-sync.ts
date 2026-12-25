@@ -295,8 +295,10 @@ function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 's
 
   for (const layer of basemapSymbolLayers) {
     if (!map.getLayer(layer.id)) continue;
+    // Read before the write below, which would otherwise pass for the style's own.
+    const { visibility } = basemapLayerState(map, layer);
     if (show) {
-      map.setLayoutProperty(layer.id, 'visibility', 'visible');
+      setDynamicLayoutProperty(map, layer.id, 'visibility', visibility ?? 'visible');
       map.moveLayer(layer.id);
     } else {
       map.setLayoutProperty(layer.id, 'visibility', 'none');
@@ -312,7 +314,7 @@ function basemapStyleLayers(style: StyleSpecification, sourcePrefix: string) {
 }
 
 /**
- * What this module knows about one basemap-owned layer's paint.
+ * What this module knows about one basemap-owned layer.
  *
  * applyBasemapConfigToMap feeds `map.getStyle()`, the LIVE and already-mutated
  * style, into applyBasemapConfigToStyle, and the appearance helpers
@@ -324,6 +326,9 @@ function basemapStyleLayers(style: StyleSpecification, sourcePrefix: string) {
  * the writer can express.
  */
 interface BasemapLayerPaintState {
+  /** The visibility the style publishes, kept until the style generation moves.
+   *  Showing a layer returns to it, so a layer the style hides stays hidden. */
+  readonly visibility: unknown;
   /** The layer's paint before this module overrode it. */
   pristine: Record<string, unknown>;
   /** The paint this module believes is live: `pristine` with everything it has
@@ -439,9 +444,10 @@ function basemapPaintStateFor(map: MaplibreMap): Map<string, BasemapLayerPaintSt
 function reconcileBasemapPaintState(
   state: BasemapLayerPaintState | undefined,
   livePaint: Record<string, unknown>,
+  liveVisibility: unknown,
 ): BasemapLayerPaintState {
   if (!state) {
-    return { pristine: { ...livePaint }, expected: { ...livePaint }, stamped: new Set() };
+    return { visibility: liveVisibility, pristine: { ...livePaint }, expected: { ...livePaint }, stamped: new Set() };
   }
   for (const [key, live] of Object.entries(livePaint)) {
     if (key in state.expected && state.expected[key] === live) continue;
@@ -458,6 +464,15 @@ function reconcileBasemapPaintState(
     delete state.expected[key];
     state.stamped.delete(key);
   }
+  return state;
+}
+
+/** The state of a layer read from the live style, first taken before anything writes to it. */
+function basemapLayerState(map: MaplibreMap, layer: StyleSpecification['layers'][number]): BasemapLayerPaintState {
+  const states = basemapPaintStateFor(map);
+  const { paint, layout } = layer as { paint?: Record<string, unknown>; layout?: Record<string, unknown> };
+  const state = reconcileBasemapPaintState(states.get(layer.id), paint ?? {}, layout?.visibility);
+  states.set(layer.id, state);
   return state;
 }
 
@@ -518,20 +533,14 @@ export function applyBasemapConfigToMap(
     ...style,
     layers: basemapStyleLayers(style, sourcePrefix),
   };
-  // Capture the pristine paint the FIRST time each basemap layer is seen
-  // (before this call writes anything), then build `next` from pristine rather
-  // than from the live style, so reverting an override is expressible.
-  // Reconcile first, so a key the live style no longer agrees with this module
-  // about is re-snapshotted before it is read.
-  const paintStates = basemapPaintStateFor(map);
+  // Build `next` from the published paint and visibility rather than from the
+  // live style, so reverting an override is expressible. Reading the state also
+  // re-snapshots a key the live style no longer agrees with this module about.
   const pristineLayers = basemapOnlyStyle.layers.map((layer) => {
-    const livePaint = ('paint' in layer
-      ? (layer.paint as Record<string, unknown> | undefined)
-      : undefined) ?? {};
-    const state = reconcileBasemapPaintState(paintStates.get(layer.id), livePaint);
-    paintStates.set(layer.id, state);
-    return { ...layer, paint: { ...state.pristine } };
+    const { pristine, visibility } = basemapLayerState(map, layer);
+    return { ...layer, layout: { ...layer.layout, visibility }, paint: { ...pristine } };
   }) as StyleSpecification['layers'];
+  const paintStates = basemapPaintStateFor(map);
   const nextStyle = applyBasemapConfigToStyle(
     { ...basemapOnlyStyle, layers: pristineLayers },
     basemapConfig,

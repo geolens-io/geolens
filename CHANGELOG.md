@@ -369,6 +369,8 @@ restart and what to do when an upgrade fails partway.
   basemap settings drew them at full strength, such as the woods in Bright.
   Layers whose opacity changes with zoom, such as the parks in Bright, still
   ignore the setting.
+- Layers that a basemap's own style hides stay hidden. Before, the default
+  settings could draw them, such as 3D buildings on a flat city map.
 - In the map builder, clicking a feature while map tiles are still loading opens
   its popup. Before, the click was ignored.
 - A dataset title still being typed is no longer saved to another dataset after
