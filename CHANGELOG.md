@@ -607,6 +607,9 @@ restart and what to do when an upgrade fails partway.
   [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
 - `install.sh --help` prints the options instead of starting an installation,
   and an unknown option stops it with exit code 2.
+- An installer or `scripts/upgrade.sh` run that is interrupted, also by a closed
+  terminal or pipe, releases its lock unless a migration may still be running.
+  In that case the next run says how to check and how to clear the lock.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

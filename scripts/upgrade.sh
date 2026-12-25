@@ -171,9 +171,31 @@ status_hint() {
   esac
   warn "A missing container does not prove the migration has stopped. See RUNBOOK.md section 10 from this script's release."
 }
+# install.sh and upgrade.sh print the same steps. The container list covers
+# every Compose project, because the interrupted run may have used another name.
+lock_steps() {
+  cat >&2 <<EOF
+An installer or upgrade that is still running, or was interrupted, holds this lock:
+  $PROJECT_ROOT/backups/pre-upgrade/in-progress
+Remove it only when both checks show that nothing is still running.
+  1. No installer, upgrade or Compose command for this directory:
+       ps -ef | grep -E '[i]nstall\.sh|[u]pgrade\.sh|[d]ocker[ -]compose'
+     An installer started with "curl ... | sh" is listed only as "sh", so also check
+     the terminal that started it.
+  2. No migration for this install:
+       docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
+     Wait while a migrate container is "Up" or an api container is "health: starting".
+     No containers is normal if a first install stopped before it created any. In any
+     other case a missing container is inconclusive: ask the database operator whether
+     the migration has ended.
+Then clear the lock from $PROJECT_ROOT:
+  rmdir backups/pre-upgrade/in-progress
+See RUNBOOK.md section 10 from this script's release for recovery after an upgrade.
+EOF
+}
 if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
-  status_hint
-  fail "Another upgrade may still be running. Keep $LOCK until you confirm the outcome."
+  lock_steps
+  fail "Another install or upgrade may be running. Nothing was changed."
 fi
 
 # The prod file does not reset a build definition or a source bind mount merged
@@ -581,19 +603,28 @@ PROJECT="$(printf '%s\n' "$_rendered" | awk '/^name: / {gsub(/"/, "", $2); print
 case "$PROJECT" in
   ''|*[!a-z0-9_-]*) fail "Could not identify the Compose project. $BACKUP_TAIL" ;;
 esac
+# No signal may land between taking the lock and the trap that releases it.
+trap '' HUP INT PIPE TERM
 if ! (umask 077 && mkdir "$LOCK"); then
-  status_hint
-  fail "Cannot claim $LOCK. Another upgrade may still be running."
+  if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+    lock_steps
+    fail "Another install or upgrade may be running. Nothing was changed."
+  fi
+  fail "Could not create $LOCK. $BACKUP_TAIL"
 fi
 MIGRATION_STATE=before
+# Neither a second signal nor a failed write to a closed terminal or pipe may
+# stop the cleanup before it releases the lock.
 cleanup_upgrade() {
+  set +e
+  trap '' HUP INT PIPE TERM
   _env_snapshot_cleanup 2>/dev/null || true
   if [ "$MIGRATION_STATE" != unknown ] && [ "$MIGRATION_STATE" != starting ]; then
     rmdir "$LOCK" || warn "Could not release $LOCK. See RUNBOOK.md section 10 from this script's release."
   fi
 }
 trap cleanup_upgrade EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT PIPE TERM
 
 # The record is data, never shell input. Check the whole identity before a
 # retry can use a file from another release, project or database.
@@ -1029,6 +1060,7 @@ report_restore() {
     return 0
   fi
   export GEOLENS_VERSION="$ROLLBACK_VERSION"
+  say "Restarting GeoLens ${ROLLBACK_VERSION}. Wait for this to finish; it can take a few minutes."
   # Without --no-deps this would also launch the migration.
   if compose up -d --no-deps api worker >/dev/null 2>&1 && writers_ready; then
     say "Restored GeoLens ${ROLLBACK_VERSION}: api + worker are running again."
@@ -1165,6 +1197,8 @@ print_rollback() {
 }
 rollback_trap() {
   rc=$?
+  set +e
+  trap '' HUP INT PIPE TERM
   if [ "$rc" -ne 0 ]; then
     warn "Upgrade FAILED (exit $rc)."
     case "$MIGRATION_STATE" in
@@ -1177,10 +1211,10 @@ rollback_trap() {
         fi ;;
       unknown)
         warn "Migration outcome unknown. Keep api and worker stopped. The .env pin is unchanged."
-        status_hint ;;
+        lock_steps ;;
       starting)
         warn "Stack startup is unresolved. The new pin is in place, and Compose may have launched migrate again."
-        status_hint ;;
+        lock_steps ;;
       failed)
         warn "Keep api and worker stopped until you finish the upgrade or restore the original database."
         print_rollback ;;
@@ -1275,7 +1309,7 @@ if ! wait_for_healthy || ! writers_ready; then
 fi
 
 cleanup_upgrade
-trap - EXIT HUP INT TERM
+trap - EXIT HUP INT PIPE TERM
 say ""
 say "GeoLens upgraded to $TARGET_VERSION and is healthy."
 say ""

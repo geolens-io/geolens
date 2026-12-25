@@ -99,7 +99,7 @@ if [ "$1" = "compose" ]; then
       echo "pull" >> "$LOG"
       [ "$MIGRATE_MODE" != failed-pull ] || exit 1
       if [ "$MIGRATE_MODE" = interrupted-pull ]; then
-        kill -TERM "$PPID"
+        kill "-${DOCKER_SIGNAL:-TERM}" "$PPID"
       fi
       exit 0 ;;
     build)   echo "db_build" >> "$LOG"; exit 0 ;;
@@ -259,7 +259,16 @@ if [ "$1" = "wait" ]; then
     empty) exit 0 ;;
     partial) echo 0; exit 1 ;;
     invalid) echo unknown; exit 0 ;;
-    interrupted) kill -TERM "$PPID"; exit 1 ;;
+    interrupted) kill "-${DOCKER_SIGNAL:-TERM}" "$PPID"; exit 1 ;;
+    reader-gone)
+      # Fail the migration once nobody reads the upgrade's output any more.
+      _tries=0
+      while [ ! -e "$DOCKER_READER_GONE" ] && [ "$_tries" -lt 100 ]; do
+        _tries=$((_tries + 1))
+        /bin/sleep 0.1
+      done
+      echo 3
+      exit 0 ;;
   esac
   [ "$MIGRATE_MODE" = "fail" ] && echo 3 || echo 0
   exit 0
@@ -519,7 +528,8 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_DB_BUILT_IMAGE_MISSING="${DB_BUILT_IMAGE_MISSING:-0}" \
       DOCKER_MIGRATE_CID_MISSING="${MIGRATE_CID_MISSING:-0}" \
       DOCKER_UNREADY="${UNREADY:-}" DOCKER_LEFT_WRITER="${LEFT_WRITER:-}" DOCKER_LEFT_STATE="${LEFT_STATE:-}" \
-      sh "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "$WORK/out.txt" 2>&1 )
+      DOCKER_SIGNAL="${SIGNAL:-TERM}" DOCKER_READER_GONE="${READER_GONE:-}" \
+      "${RUN_SHELL:-sh}" "${HELPERS:-$FAKE/scripts}/upgrade.sh" "$@" </dev/null > "${OUT:-$WORK/out.txt}" 2>&1 )
   echo $? > "$WORK/code.txt"
 }
 
@@ -689,6 +699,41 @@ if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of pull)" ] \
 else
   bad "TERM during pull did not abort cleanly (exit=$(cat "$WORK/code.txt"))"
 fi
+
+for shell in bash dash; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  for signal in HUP PIPE; do
+    seed_prod_env
+    (RUN_SHELL="$shell" SIGNAL="$signal" run_upgrade interrupted-pull 1.2.4)
+    if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of pull)" ] && [ -z "$(pos_of stop_app)" ] \
+       && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ]; then
+      ok "$signal during pull releases the lock ($shell)"
+    else
+      bad "$signal during pull left the lock or went on ($shell)"
+    fi
+    seed_prod_env
+    (RUN_SHELL="$shell" SIGNAL="$signal" run_upgrade interrupted 1.2.4)
+    if [ "$(cat "$WORK/code.txt")" = 1 ] && [ -n "$(pos_of migrate_up)" ] \
+       && [ -d "$FAKE/backups/pre-upgrade/in-progress" ] && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] \
+       && grep -q 'rmdir backups/pre-upgrade/in-progress' "$WORK/out.txt"; then
+      ok "$signal while a migration may be running keeps the lock and explains it ($shell)"
+    else
+      bad "$signal during the migration lost the lock or its explanation ($shell)"
+    fi
+  done
+  seed_prod_env
+  rm -f "$WORK/pipe" "$WORK/gone"
+  mkfifo "$WORK/pipe"
+  { sed '/^  rollback record/q' >/dev/null; exec <&-; : > "$WORK/gone"; } < "$WORK/pipe" &
+  (RUN_SHELL="$shell" OUT="$WORK/pipe" READER_GONE="$WORK/gone" run_upgrade reader-gone 1.2.4)
+  wait
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of migrate_up)" ] && [ -z "$(pos_of app_up)" ] \
+     && [ ! -e "$FAKE/backups/pre-upgrade/in-progress" ] && [ -f "$FAKE/backups/pre-upgrade/rollback.txt" ]; then
+    ok "a failed migration releases the lock even when its output has no reader ($shell)"
+  else
+    bad "a closed output pipe left the lock after a finished migration ($shell)"
+  fi
+done
 
 # ============================================================================
 # CASE 2 — migrate fails: must abort BEFORE app up_d and print rollback.
@@ -871,26 +916,35 @@ printf 'COMPOSE_FILE=docker-compose.prod.yml:alternate.yml\n' >> "$FAKE/.env"
 touch "$FAKE/alternate.yml"
 (PROJECT=original run_upgrade disconnected 1.2.4)
 (PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
+cp "$WORK/out.txt" "$WORK/with-record.txt"
+mv "$FAKE/backups/pre-upgrade/rollback.txt" "$WORK/rollback.txt"
+(PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
+for out in with-record out; do
+  if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -Fq 'docker ps -a --format' "$WORK/$out.txt" \
+     && grep -q 'rmdir backups/pre-upgrade/in-progress' "$WORK/$out.txt" \
+     && ! grep -q 'docker compose' "$WORK/$out.txt"; then
+    ok "a stale lock lists migrations in every project instead of guessing one ($out)"
+  else
+    bad "a stale lock guessed the project or gave no steps ($out)"
+  fi
+done
+# With the lock cleared and the target pinned, the record names the project.
+mv "$WORK/rollback.txt" "$FAKE/backups/pre-upgrade/rollback.txt"
+rmdir "$FAKE/backups/pre-upgrade/in-progress"
+printf 'GEOLENS_VERSION=1.2.4\n' >> "$FAKE/.env"
+(PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
 if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -q -- '-p original .* -f alternate.yml ps -a migrate' "$WORK/out.txt" \
    && ! grep -q -- '-p other' "$WORK/out.txt"; then
-  ok "a stale lock identifies the original project with the install's overrides"
+  ok "an open record identifies the original project with the install's overrides"
 else
-  bad "a retry in another project printed the wrong status command"
-fi
-rm -f "$FAKE/backups/pre-upgrade/rollback.txt"
-(PROJECT=other RETRY=1 run_upgrade ok 1.2.4)
-if [ "$(cat "$WORK/code.txt")" != 0 ] && ! grep -q 'ps -a migrate' "$WORK/out.txt" \
-   && grep -qi 'identify.*project' "$WORK/out.txt"; then
-  ok "an ownerless lock requires identifying the original project"
-else
-  bad "an ownerless lock guessed the current project"
+  bad "an open record printed the wrong status command"
 fi
 
 seed_prod_env
 run_upgrade stack-error 1.2.4
 if [ "$(cat "$WORK/code.txt")" != 0 ] && grep -qx 'GEOLENS_VERSION=1.2.4' "$FAKE/.env" \
    && [ -d "$FAKE/backups/pre-upgrade/in-progress" ] && [ -z "$(pos_of restore_app)" ] \
-   && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -q 'ps -a migrate' "$WORK/out.txt"; then
+   && ! grep -Eq 'rm -sf migrate|restore.sh' "$WORK/out.txt" && grep -Fq 'docker ps -a --format' "$WORK/out.txt"; then
   ok "an interrupted stack start may have relaunched migrate and retains the lock"
 else
   bad "an interrupted stack start allowed rollback over an unresolved launch"
@@ -2609,7 +2663,7 @@ for result in launch-error ambiguous ps-error disconnected empty partial invalid
   if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -n "$(pos_of migrate_up)" ] \
      && [ -z "$(pos_of app_up)$(pos_of restore_app)" ] && [ ! -s "$CALLLOG.readiness" ] \
      && grep -q '^GEOLENS_VERSION=1.2.3$' "$FAKE/.env" \
-     && grep -q -- '-p example .*ps -a migrate' "$WORK/out.txt" \
+     && grep -Fq 'docker ps -a --format' "$WORK/out.txt" \
      && ! grep -q 'rm -sf migrate\|scripts/restore.sh' "$WORK/out.txt"; then
     ok "$result leaves both releases stopped and prints only read-only migration checks"
   else
