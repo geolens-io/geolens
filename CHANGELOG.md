@@ -925,6 +925,8 @@ restart and what to do when an upgrade fails partway.
   Retry that could only fail again.
 - Regenerate link and Regenerate in the map builder's share dialog ask first,
   since the current link, or the pages that embed the map, stop working.
+- Finishing an area for an analysis with a double-click no longer zooms the
+  map in and opens a feature's pop-up.
 
 ### Security
 

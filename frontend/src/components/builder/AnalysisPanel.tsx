@@ -36,6 +36,8 @@ import type { AnalysisOperation, MapLayerResponse } from '@/types/api';
 import { randomId } from '@/lib/random-id';
 import { maplibreFilterToCql2, type Cql2Expression } from '@/lib/maplibre-filter-utils';
 
+// The usual limit between the clicks of a double-click.
+const DRAW_SETTLE_MS = 500;
 const MAX_BUFFER_METERS = 100_000;
 // shadcn Select items can't carry an empty value — sentinels for "none".
 const BY_FIELD_NONE = '__none__';
@@ -914,15 +916,26 @@ export function AnalysisPanel({
   // Stop any active draw when the panel unmounts.
   useEffect(() => stopDrawing, [stopDrawing]);
 
-  // Tell BuilderMap a draw mode owns the pointer so a vertex click doesn't open
-  // the clicked feature's popup. Mirrored from isDrawing in one place because
-  // the 'finish' handler drops to static mode without going through
-  // stopDrawing.
+  // TerraDraw finishes an area on the pointer release, before the map sees that
+  // click and the double-click it ends. Until they have passed, they must not
+  // open the clicked feature's popup or zoom.
+  const [drawSettling, setDrawSettling] = useState(false);
+  useEffect(() => {
+    const map = mapInstanceRef?.current;
+    if (!drawSettling || !map) return;
+    const timer = setTimeout(() => setDrawSettling(false), DRAW_SETTLE_MS);
+    return () => {
+      clearTimeout(timer);
+      map.doubleClickZoom.enable();
+    };
+  }, [drawSettling, mapInstanceRef]);
+  // BuilderMap opens no popup while drawActive is set.
+  const drawOwnsClicks = isDrawing || drawSettling;
   useEffect(() => {
     const { setDrawActive } = useMapDrawStore.getState();
-    setDrawActive(isDrawing);
+    setDrawActive(drawOwnsClicks);
     return () => setDrawActive(false);
-  }, [isDrawing]);
+  }, [drawOwnsClicks]);
 
   const startDrawing = useCallback(() => {
     const map = mapInstanceRef?.current;
@@ -961,7 +974,10 @@ export function AnalysisPanel({
         // see what will be clipped. Clearing the mask stops TerraDraw, which
         // removes its layers.
         td.setMode('static');
+        // Leaving its polygon mode, TerraDraw has just turned this back on.
+        map.doubleClickZoom.disable();
         setIsDrawing(false);
+        setDrawSettling(true);
       } else {
         td.removeFeatures([id]);
         stopDrawing();
