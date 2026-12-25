@@ -91,6 +91,7 @@ def mock_export_service(monkeypatch):
         pmtiles_maxzoom=None,
         column_info=None,
         deadline=None,
+        as_reader=False,
     ):
         # Replicate the real format validation
         if format_key not in FORMAT_MAP:
