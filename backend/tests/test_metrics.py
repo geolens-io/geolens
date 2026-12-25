@@ -164,6 +164,18 @@ def _run_multiprocess_writer(multiproc_dir: str, script: str, *args: str) -> Non
     )
 
 
+@pytest.mark.parametrize(
+    "module", ["app.platform.audit", "app.observability.metrics.refresh"]
+)
+def test_a_metric_module_imports_when_the_metrics_folder_is_missing(
+    tmp_path: Path, module: str
+) -> None:
+    """Importing a module that creates metrics creates the metrics folder."""
+    folder = tmp_path / "missing" / "metrics"
+    _run_multiprocess_writer(str(folder), f"import {module}")
+    assert list(folder.glob("*.db"))
+
+
 _HTTP_HISTOGRAM_WRITER = """
 import sys
 from prometheus_client import Histogram
