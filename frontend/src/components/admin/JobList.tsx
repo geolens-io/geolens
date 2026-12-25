@@ -309,7 +309,14 @@ export function JobList() {
               ...(userNames?.map((u) => ({ value: u.id, label: u.username })) ?? []),
             ]}
           />
-          <Button variant="ghost" size="sm" onClick={clearFilters} disabled={!hasFilters}>
+          {/* Not `disabled`: that would drop the keyboard focus as soon as Clear is used. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={hasFilters ? clearFilters : undefined}
+            aria-disabled={!hasFilters}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
             {t('jobs.filters.clear')}
           </Button>
         </div>

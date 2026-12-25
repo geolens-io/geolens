@@ -169,7 +169,8 @@ test.describe('Admin Panel', () => {
       const capability = 'Export workspace';
       const row = matrix.getByRole('row').filter({ hasText: capability });
       const admin = row.getByRole('checkbox', { name: `${capability} for Admin` });
-      await matrix.getByRole('checkbox', { name: 'Manage Settings for Editor' }).focus();
+      // The rows between this one and the export row have no checkbox that can be changed.
+      await matrix.getByRole('checkbox', { name: 'AI Chat for Admin' }).focus();
       await tabUntilFocused(page, admin);
       await expect(row.getByText(capability, { exact: true })).toBeInViewport({ ratio: 1 });
       for (const role of ['Viewer', 'Editor', 'Admin']) {
