@@ -46,6 +46,7 @@ export function TemporalExtentCard({
                 allowClear
                 onEditStart={vintageStart.onEditStart}
                 onUnsavedChange={onUnsavedChange}
+                holdWhileSaving
                 onSave={vintageStart.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_start.editable}
@@ -66,6 +67,7 @@ export function TemporalExtentCard({
                 allowClear
                 onEditStart={vintageEnd.onEditStart}
                 onUnsavedChange={onUnsavedChange}
+                holdWhileSaving
                 onSave={vintageEnd.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_end.editable}

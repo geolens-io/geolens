@@ -95,6 +95,20 @@ describe('InlineEdit (BUG-040)', () => {
     expect(onUnsavedChange).toHaveBeenLastCalledWith(false);
   });
 
+  it('says nothing about a refused text when the user leaves the page, which asked first', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
+    const { unmount } = render(<InlineEdit value="original" onSave={onSave} initialEditing />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'typed' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByRole('alert');
+    const path = window.location.pathname;
+    window.history.pushState({}, '', '/elsewhere');
+    unmount();
+    window.history.replaceState({}, '', path);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it('does NOT call toast when onSave succeeds', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
 

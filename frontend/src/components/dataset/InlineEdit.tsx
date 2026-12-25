@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useId, useLayoutEffect, useCallback, useEffectEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
@@ -23,6 +24,8 @@ interface InlineEditProps {
   onEditStart?: () => void;
   /** The editor started or stopped holding a text that a save didn't store. */
   onUnsavedChange?: (unsaved: boolean) => void;
+  /** Count a text as unsaved while its save is still out, too. */
+  holdWhileSaving?: boolean;
   /** Start in edit mode immediately (e.g. after clicking "Add" CTA). */
   initialEditing?: boolean;
   /** Emit an emptied value so the consumer can stage a clear.
@@ -46,6 +49,7 @@ export function InlineEdit({
   onDirtyChange,
   onEditStart,
   onUnsavedChange,
+  holdWhileSaving = false,
   initialEditing = false,
   allowClear = false,
   inputType = 'text',
@@ -56,6 +60,7 @@ export function InlineEdit({
   const [draft, setDraft] = useState(value);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [theirs, setTheirs] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   // Blocks saving from the refusal on, before the question is on screen: Enter
   // or leaving the field must not answer it.
   const unansweredRef = useRef(false);
@@ -119,6 +124,8 @@ export function InlineEdit({
     const incompleteInput = inputRef.current?.validity.badInput === true;
     try {
       if (!incompleteInput && (trimmed || allowClear) && trimmed !== value && trimmed !== openedValueRef.current) {
+        // Reported before the click that took the focus can unmount this editor's tab.
+        if (holdWhileSaving) flushSync(() => setSaving(true));
         await onSave(trimmed);
       }
     } catch (err) {
@@ -126,9 +133,10 @@ export function InlineEdit({
       const reason = err instanceof ApiError || err instanceof StaleEditError
         ? err.message
         : t('dataset:inline.saveFailed');
-      // The editor can close while the save is out, and then only a toast is seen.
-      if (!input) toast.error(reason);
-      else if (err instanceof StaleEditError && err.conflicts.length > 0) {
+      // The editor can close or be hidden while the save is out, and then only a toast is seen.
+      if (!input || input.closest('[hidden]')) toast.error(reason);
+      if (!input) return;
+      if (err instanceof StaleEditError && err.conflicts.length > 0) {
         unansweredRef.current = true;
         setTheirs(String(err.conflicts[0].theirs ?? ''));
       }
@@ -138,13 +146,15 @@ export function InlineEdit({
         setAttempt((n) => n + 1);
       }
       return;
+    } finally {
+      setSaving(false);
     }
     unansweredRef.current = false;
     setTheirs(null);
     setRefusal(null);
     emitDirtyChange(false);
     setEditing(false);
-  }, [draft, value, allowClear, onSave, emitDirtyChange, t]);
+  }, [draft, value, allowClear, holdWhileSaving, onSave, emitDirtyChange, t]);
 
   const cancel = useCallback(() => {
     unansweredRef.current = false;
@@ -170,12 +180,20 @@ export function InlineEdit({
     cancel();
   };
 
-  const isHeld = canEdit && (theirs !== null || refusal !== null);
-  useEffect(() => {
+  const isRefused = canEdit && (theirs !== null || refusal !== null);
+  const isHeld = isRefused || (canEdit && saving);
+  useLayoutEffect(() => {
     if (!isHeld || !onUnsavedChange) return undefined;
     onUnsavedChange(true);
     return () => onUnsavedChange(false);
   }, [isHeld, onUnsavedChange]);
+
+  // A failed reload replaces the page without asking; leaving the page has asked already.
+  const [pathname] = useState(() => window.location.pathname);
+  const reportDroppedEdit = useEffectEvent(() => {
+    if (isRefused && window.location.pathname === pathname) toast.error(t('dataset:inline.saveFailed'));
+  });
+  useEffect(() => () => reportDroppedEdit(), []);
 
   const handleDraftChange = useCallback(
     (nextDraft: string) => {
