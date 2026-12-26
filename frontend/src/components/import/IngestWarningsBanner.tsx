@@ -12,6 +12,18 @@ interface IngestWarningsBannerProps {
   compact?: boolean;
 }
 
+function WarningMessage({ message }: { message: string }) {
+  const { t } = useTranslation('import');
+  const collision = /^Table name '([a-z0-9_]+)' (already exists|is reserved), using '([a-z0-9_]+)'$/.exec(message);
+  if (!collision) return <p>{message}</p>;
+  const [, original, reason, replacement] = collision;
+  return (
+    <p>{t(reason === 'is reserved' ? 'warnings.tableNameReserved' : 'warnings.tableNameTaken', {
+      original, replacement,
+    })}</p>
+  );
+}
+
 function ReservedRenameBody({
   warning,
 }: {
@@ -228,7 +240,7 @@ export function IngestWarningsBanner({
             </button>
           ) : <p className="font-semibold">{t('warnings.bannerTitle')}</p>}
           <div id={detailsId} hidden={!expanded} className="space-y-3">
-            {message && <p>{message}</p>}
+            {message && <WarningMessage message={message} />}
             {warnings.map((warning, idx) => {
               if (warning.kind === 'reserved_rename') {
                 return (

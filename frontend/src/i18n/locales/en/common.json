@@ -463,6 +463,7 @@
     "unknownSridOverride": "EPSG:{{srid}} is not a coordinate system this instance knows. Enter an assigned EPSG code, or leave the CRS override empty to keep the source coordinate system.",
     "uploadContentTypeMismatch": "The uploaded file's content doesn't match its {{extension}} extension (detected {{detected}}). Upload it with the correct extension.",
     "uploadCorruptArchiveMember": "The archive entry '{{entry}}' could not be read. It may be corrupt, truncated or encrypted.",
+    "uploadArchiveEmbeddedTileset": "Unpack this ZIP and upload each .3tz file as a 3D Tiles tileset. Upload any other datasets separately.",
     "uploadArchiveMixedContent": "GeoLens can't read this ZIP as one dataset. Data found in it: {{formats}}. Unzip the archive and upload each data file on its own, or make one ZIP per dataset with no other files in it. If one still fails on its own, that file may be damaged.",
     "uploadArchiveHoldsRasters": "This ZIP holds GeoTIFF files. GeoLens imports those without a ZIP: unpack it and upload the .tif files themselves.",
     "uploadArchiveHoldsTileset": "This ZIP holds a 3D Tiles tileset. Upload it again as a 3D Tiles tileset instead of as geospatial files.",

@@ -137,6 +137,8 @@
       "title": "Campos temporales descartados",
       "description": "Los siguientes valores temporales no se pudieron analizar como fechas ISO-8601 y se descartaron. Vuelva a introducirlos en el editor de metadatos del conjunto de datos para restaurarlos."
     },
+    "tableNameTaken": "El nombre de tabla «{{original}}» ya existe. GeoLens usa «{{replacement}}».",
+    "tableNameReserved": "El nombre de tabla «{{original}}» está reservado. GeoLens usa «{{replacement}}».",
     "compactSummary_one": "{{count}} aviso de importación · Ver detalles",
     "compactSummary_other": "{{count}} avisos de importación · Ver detalles",
     "compactDataLoss_one": "{{count}} aviso de datos · Algunos datos pueden haber cambiado · Ver detalles",

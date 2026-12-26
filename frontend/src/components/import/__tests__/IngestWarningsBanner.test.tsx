@@ -1,4 +1,7 @@
 import { render, screen } from '@/test/test-utils';
+import i18next from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import deImport from '@/i18n/locales/de/import.json';
 import userEvent from '@testing-library/user-event';
 import { IngestWarningsBanner } from '../IngestWarningsBanner';
 import type { IngestJobWarning } from '@/types/api';
@@ -38,6 +41,33 @@ describe('IngestWarningsBanner', () => {
     await user.click(screen.getByRole('button', { name: /2 data warnings/ }));
     expect(screen.getByText(message)).toBeVisible();
     expect(screen.getByText('4 features lost their Z or M values')).toBeVisible();
+  });
+
+  it.each([
+    ['already exists', 'existiert bereits'],
+    ['is reserved', 'ist reserviert'],
+  ])('translates a table name that %s without counting it twice', async (reason, translated) => {
+    const user = userEvent.setup();
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: 'de', resources: { de: { import: deImport } }, ns: ['import'] });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <IngestWarningsBanner compact job={{
+          ...job([{ kind: 'zm_dropped', details: { features: 4 } }]),
+          warning_message: `Table name 'orte' ${reason}, using 'orte_2'`,
+        }} />
+      </I18nextProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /2 Datenwarnungen/ }));
+    expect(screen.getByText(`Der Tabellenname „orte“ ${translated}. GeoLens verwendet „orte_2“.`)).toBeVisible();
+    expect(screen.getByText(/4 Objekte/)).toBeVisible();
+  });
+
+  it('keeps unfamiliar warning messages visible', () => {
+    const message = "Table name 'sample' has been shortened";
+    render(<IngestWarningsBanner job={{ ...job([]), warning_message: message }} />);
+    expect(screen.getByText(message)).toBeVisible();
   });
 
   it('keeps an archive failure explicit in the compact summary', () => {

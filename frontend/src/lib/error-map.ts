@@ -306,6 +306,10 @@ const RETENTION_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
  */
 function uploadRefusalDescriptor(value: Record<string, unknown>): ApiErrorDescriptor | undefined {
   if (typeof value.code !== 'string') return undefined;
+  if (value.code === 'archive_mixed_content' && typeof value.formats === 'string'
+    && value.formats.split(', ').includes('3D Tiles')) {
+    return { key: 'errors.uploadArchiveEmbeddedTileset' };
+  }
   const key = UPLOAD_REFUSAL_CODE_KEYS[value.code] ?? RETENTION_REFUSAL_CODE_KEYS[value.code];
   if (!key) return undefined;
   const { code: _code, message: _message, ...values } = value;

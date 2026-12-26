@@ -137,6 +137,8 @@
       "title": "Temporal fields dropped",
       "description": "The following temporal values could not be parsed as ISO-8601 dates and were dropped. Re-enter them in the dataset metadata editor to restore them."
     },
+    "tableNameTaken": "Table name '{{original}}' already exists, using '{{replacement}}'",
+    "tableNameReserved": "Table name '{{original}}' is reserved, using '{{replacement}}'",
     "compactSummary_one": "{{count}} import warning · View details",
     "compactSummary_other": "{{count}} import warnings · View details",
     "compactDataLoss_one": "{{count}} data warning · Some data may have changed · View details",

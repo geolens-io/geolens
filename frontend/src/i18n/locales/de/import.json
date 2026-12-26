@@ -137,6 +137,8 @@
       "title": "Zeitfelder verworfen",
       "description": "Die folgenden Zeitwerte konnten nicht als ISO-8601-Daten geparst und wurden verworfen. Geben Sie sie im Datensatz-Metadaten-Editor erneut ein, um sie wiederherzustellen."
     },
+    "tableNameTaken": "Der Tabellenname „{{original}}“ existiert bereits. GeoLens verwendet „{{replacement}}“.",
+    "tableNameReserved": "Der Tabellenname „{{original}}“ ist reserviert. GeoLens verwendet „{{replacement}}“.",
     "compactSummary_one": "{{count}} Importwarnung · Details anzeigen",
     "compactSummary_other": "{{count}} Importwarnungen · Details anzeigen",
     "compactDataLoss_one": "{{count}} Datenwarnung · Einige Daten könnten verändert sein · Details anzeigen",

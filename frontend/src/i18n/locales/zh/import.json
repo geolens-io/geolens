@@ -137,6 +137,8 @@
       "title": "时间字段已丢弃",
       "description": "以下时间值无法解析为 ISO-8601 日期，已被丢弃。请在数据集元数据编辑器中重新输入以恢复。"
     },
+    "tableNameTaken": "表名“{{original}}”已存在。GeoLens 改用“{{replacement}}”。",
+    "tableNameReserved": "“{{original}}”是保留表名。GeoLens 改用“{{replacement}}”。",
     "compactSummary_one": "{{count}} 条导入警告 · 查看详情",
     "compactSummary_other": "{{count}} 条导入警告 · 查看详情",
     "compactDataLoss_one": "{{count}} 条数据警告 · 部分数据可能已更改 · 查看详情",

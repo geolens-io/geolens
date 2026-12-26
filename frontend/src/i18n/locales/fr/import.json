@@ -137,6 +137,8 @@
       "title": "Champs temporels supprimés",
       "description": "Les valeurs temporelles suivantes n'ont pas pu être analysées comme des dates ISO-8601 et ont été supprimées. Saisissez-les à nouveau dans l'éditeur de métadonnées du jeu de données pour les restaurer."
     },
+    "tableNameTaken": "Le nom de table « {{original}} » existe déjà. GeoLens utilise « {{replacement}} ».",
+    "tableNameReserved": "Le nom de table « {{original}} » est réservé. GeoLens utilise « {{replacement}} ».",
     "compactSummary_one": "{{count}} avertissement d’importation · Voir les détails",
     "compactSummary_other": "{{count}} avertissements d’importation · Voir les détails",
     "compactDataLoss_one": "{{count}} avertissement sur les données · Certaines données ont pu changer · Voir les détails",

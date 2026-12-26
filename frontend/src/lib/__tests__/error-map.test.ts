@@ -5,6 +5,19 @@ import {
 } from '@/lib/error-map';
 
 describe('API error localization boundary', () => {
+  it.each(['3D Tiles', '3D Tiles, GeoJSON'])('explains how to extract embedded tilesets for %s', (formats) => {
+    const detail = { code: 'archive_mixed_content', formats, message: 'English diagnostic' };
+    expect(describeUploadRefusal(detail, 422)).toBe(
+      'Unpack this ZIP and upload each .3tz file as a 3D Tiles tileset. Upload any other datasets separately.',
+    );
+  });
+
+  it('keeps ordinary mixed ZIP guidance specific to the formats found', () => {
+    const detail = { code: 'archive_mixed_content', formats: 'GeoJSON, Shapefile' };
+    expect(describeUploadRefusal(detail, 422)).toContain('GeoJSON, Shapefile');
+    expect(describeUploadRefusal(detail, 422)).not.toContain('.3tz');
+  });
+
   it.each([
     ['retention_unsupported_relation', 'errors.retentionUnsupportedRelation', 'needs the dataset\'s data in an ordinary table'],
     ['retention_has_children', 'errors.retentionHasChildren', 'other tables inherit from'],
