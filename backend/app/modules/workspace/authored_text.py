@@ -391,11 +391,15 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
         or ":" in local
         or between.rstrip().endswith(":")
         or _CONTACT_LINE_RE.search(between + word)
-        or _paragraph_break(between)
     ):
         return True
     words = between.split()
-    # A single word or a run of digits can continue a wrapped password.
+    # Digit groups can continue a numeric password across any kind of space.
+    if port and (words or local.isdigit()) and all(part.isdigit() for part in words):
+        return False
+    if _paragraph_break(between):
+        return True
+    # A single word can continue a wrapped password.
     if "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
         if not host or not local or " " not in between:
             return False

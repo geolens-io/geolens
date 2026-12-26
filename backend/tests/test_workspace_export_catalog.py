@@ -344,11 +344,12 @@ def test_export_keeps_authored_map_links(written):
     assert report.entries == []
 
 
-@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize("gap", [" ", "\u00a0", "\n", "\r\n", "\t", "\u2028"])
 @pytest.mark.parametrize(
     "written",
     [
         "Map: https://maps.example:8443{gap}Contact us at maps@city.example.",
+        "See https://maps.example:8443{gap}for map 2 write to maps@city.example.",
         "See https://maps.example:8443{gap}or write to maps2@city.example.",
         "See https://MAPS.example:8443 or write{gap}to Maps+Data@city.example.",
         "See https://maps.example:8443 for details,{gap}write to maps@city.example.",
@@ -360,6 +361,25 @@ def test_export_keeps_contact_prose_across_a_wrap(written, gap):
     popup = {"template": written.format(gap=gap)}
     assert addresses.authored_in(popup, "/popup_config") == popup
     assert report.entries == []
+
+
+@pytest.mark.parametrize(
+    "gap",
+    list(" \t\n\r\x85\u00a0\u2028\u2029") + ["\r\n", "\n\n", " \n\t"],
+)
+@pytest.mark.parametrize(
+    "chunks", [("45",), ("45", "67"), ("45", "67", "89"), ("45", "67", "89", "")]
+)
+def test_export_shortens_numeric_user_info_split_across_gaps(chunks, gap):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    digits = gap.join(chunks)
+    popup = {"template": f"https://user.example:123{gap}{digits}@maps.example"}
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": "https://maps.example"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
 
 
 @pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028", " "])
