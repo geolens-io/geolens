@@ -144,6 +144,20 @@ def test_status_takes_one_valid_id(invoke, args):
     assert invoke("status", *args).exit_code == 2
 
 
+@pytest.mark.parametrize(
+    ("args", "refusal"),
+    [
+        (("",), ("Dataset id must be a UUID", "dataset_id")),
+        (("--job", ""), ("Job id must be a UUID", "--job")),
+    ],
+)
+def test_an_empty_status_id_is_refused_by_its_name(invoke, args, refusal):
+    refused = invoke("status", *args)
+    assert refused.exit_code == 2, refused.output
+    shown = re.sub(r"[\s│]+", " ", refused.output)
+    assert all(part in shown for part in refusal)
+
+
 def test_status_json_writes_times_in_iso_form():
     from geolens_cli.refresh import dataset_status_payload
 

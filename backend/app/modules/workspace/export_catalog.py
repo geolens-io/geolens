@@ -20,6 +20,7 @@ from app.core.url_redaction import (
 )
 from app.modules.catalog.authorization import REDACTED_SUMMARY, provenance_within
 from app.modules.catalog.maps.icon_slots import visit_icons
+from app.modules.workspace.authored_text import author_address
 from app.modules.workspace.export_request import Catalog, as_group_id, as_uuid
 from app.platform.dataset_origin import classify_origin, service_auth_required
 from app.platform.storage.raster_relay import is_remote_asset_uri
@@ -89,11 +90,6 @@ def service_address(url: str) -> str:
     return cut
 
 
-def author_address(url: str) -> str:
-    """An address an author wrote for viewers: as written, unless it holds a credential."""
-    return url if redact_url_credentials(url) == url else credential_free_url(url)
-
-
 @dataclass
 class Report:
     """The report's entries, in the order they were found."""
@@ -144,7 +140,7 @@ class _Addresses:
 
     def authored_in(self, value: Any, where: str) -> Any:
         def rule(text_: Any, at: str) -> Any:
-            if not _is_address(text_):
+            if not isinstance(text_, str):
                 return text_
             cut = author_address(text_)
             if cut != text_:

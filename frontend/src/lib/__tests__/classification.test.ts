@@ -6,6 +6,7 @@ import {
   stdDevBreaks,
   manualBreaks,
 } from '../classification';
+import { breakLabel } from '../legend-utils';
 
 describe('equalIntervalBreaks (existing, regression)', () => {
   it('returns classCount - 1 evenly spaced breaks', () => {
@@ -23,6 +24,17 @@ describe('quantileBreaks (existing, regression)', () => {
 });
 
 describe('jenksBreaks', () => {
+  it.each([
+    { values: [0.001, 0.01008, 0.02008], expected: [0, 1, 2] },
+    { values: [0, 0.00121, 0.00122, 0.00999], expected: [0, 1, 2, 3] },
+    { values: [0, 0.0012, 0.0012, 0.00122, 0.00999], expected: [0, 1, 1, 2, 3] },
+  ])('keeps distinct samples in separate classes for $values', ({ values, expected }) => {
+    const breaks = jenksBreaks(values, values.length);
+    const assignments = values.map((value) => breaks.filter((stop) => value >= stop).length);
+    expect(assignments).toEqual(expected);
+    expect(breaks).toHaveLength(new Set(values).size - 1);
+  });
+
   it('separates three natural clusters into classCount - 1 ascending breaks', () => {
     // Three obvious clusters: {1,2,3}, {10,11,12}, {20,21,22}.
     // A correct Jenks partition for k=3 puts the breaks between the clusters.
@@ -101,6 +113,32 @@ describe('stdDevBreaks', () => {
   it('rounds breaks to 2 decimals', () => {
     // mean 0, σ 3.333, k=4 → offsets [-1,0,1] → [-3.33, 0, 3.33].
     expect(stdDevBreaks(0, 3.333, 4)).toEqual([-3.33, 0, 3.33]);
+  });
+});
+
+describe('breaks of a small range', () => {
+  it('keeps the classes of an equal interval', () => {
+    expect(equalIntervalBreaks(0.0000002, 0.00001, 5)).toEqual([0.0000022, 0.0000041, 0.0000061, 0.000008]);
+    expect(equalIntervalBreaks(0, 0.05, 5)).toEqual([0.01, 0.02, 0.03, 0.04]);
+    expect(equalIntervalBreaks(-0.004, 0.004, 4)).toEqual([-0.002, 0, 0.002]);
+    expect(equalIntervalBreaks(0, 0.00001, 2)).toEqual([0.000005]);
+  });
+
+  it('keeps the classes of natural breaks and standard deviation', () => {
+    expect(jenksBreaks([0.0001, 0.0002, 0.0011, 0.0012, 0.0031, 0.0032], 3)).toEqual([0.0011, 0.0031]);
+    expect(stdDevBreaks(0.002, 0.0005, 5)).toEqual([0.00125, 0.00175, 0.00225, 0.00275]);
+  });
+
+  it('labels every class of a small range differently', () => {
+    const breaks = equalIntervalBreaks(0.05, 0.06, 5);
+    const labels = [...breaks, null].map((_, i) => breakLabel(i, breaks));
+    expect(labels).toEqual(['< 0.052', '0.052 – 0.054', '0.054 – 0.056', '0.056 – 0.058', '≥ 0.058']);
+  });
+
+  it('rounds larger ranges to 2 decimals where that preserves Jenks classes', () => {
+    expect(equalIntervalBreaks(0, 1, 7)).toEqual([0.14, 0.29, 0.43, 0.57, 0.71, 0.86]);
+    expect(equalIntervalBreaks(0.013, 0.1, 5)).toEqual([0.03, 0.05, 0.07, 0.08]);
+    expect(jenksBreaks([1.001, 1.002, 5.123, 5.126, 9.777], 3)).toEqual([5.12, 9.777]);
   });
 });
 

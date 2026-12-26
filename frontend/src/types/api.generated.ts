@@ -3405,7 +3405,7 @@ export interface paths {
          *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
          *     the layer this dataset's data came from. Pass ``layer_name`` in the request
          *     body to target a specific layer. Without it the preview describes that
-         *     previous layer if the file has it with features, else the only layer with
+         *     previous layer if the file has it with features, else the first layer with
          *     features, else the first. A commit without ``layer_name`` replaces the data
          *     only from the previous layer, and its job fails otherwise.
          */
@@ -13504,7 +13504,7 @@ export interface components {
             description?: string | null;
             /**
              * Sources
-             * @description The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
+             * @description The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, info A053 then says that GeoLens kept data changed there since the last publish. When a publish replaces such data, A053 is a warning.
              */
             sources: components["schemas"]["ManifestSource"][];
             metadata?: components["schemas"]["ManifestMetadata"] | null;

@@ -826,7 +826,7 @@ async def reupload_preview(
     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
     the layer this dataset's data came from. Pass ``layer_name`` in the request
     body to target a specific layer. Without it the preview describes that
-    previous layer if the file has it with features, else the only layer with
+    previous layer if the file has it with features, else the first layer with
     features, else the first. A commit without ``layer_name`` replaces the data
     only from the previous layer, and its job fails otherwise.
     """

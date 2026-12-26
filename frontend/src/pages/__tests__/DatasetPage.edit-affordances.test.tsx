@@ -23,13 +23,19 @@ const drawingStoreState = vi.hoisted(() => ({
 // and the "Leave" wiring is only exercised while it is 'blocked'.
 const mockUseUnsavedGuard = vi.hoisted(() => vi.fn());
 
+const permissionQuery = vi.hoisted(() => ({
+  permissions: {} as object | null,
+  isError: false,
+  refetch: vi.fn(),
+}));
+
 // The server's default matrix: editors and administrators hold these capabilities.
 vi.mock('@/hooks/use-permissions', async () => {
   const { useAuthStore: store } = await import('@/stores/auth-store');
   return {
     usePermissions: () => {
       const editor = store((s) => s.isEditor());
-      return { can: () => editor };
+      return { ...permissionQuery, can: () => !!permissionQuery.permissions && editor };
     },
   };
 });
@@ -328,6 +334,9 @@ describe('DatasetPage editable affordance integration', () => {
   const mutateAsync = vi.fn();
 
   beforeEach(() => {
+    permissionQuery.permissions = {};
+    permissionQuery.isError = false;
+    permissionQuery.refetch.mockReset();
     table.enabled = false;
     table.rowCount = 1;
     table.saveRow.mockReset();
@@ -1005,6 +1014,30 @@ describe('DatasetPage editable affordance integration', () => {
       expect(await screen.findByRole('button', { name: 'Second Dataset' })).toBeVisible();
       expect(screen.getByRole('textbox', { name: 'Chat question' })).toHaveValue('');
     });
+  });
+
+  it('offers one retry for failed permissions and no denial while permissions load', async () => {
+    setUser(VIEWER_USER);
+    permissionQuery.permissions = null;
+    const user = userEvent.setup();
+    const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    const summary = await screen.findByTestId('editable-field-shell-summary');
+    await user.click(summary);
+    expect(screen.queryByTestId('role-capability-hint')).not.toBeInTheDocument();
+    const failure = "GeoLens couldn't check your permissions.";
+    expect(screen.queryByText(failure)).not.toBeInTheDocument();
+
+    permissionQuery.isError = true;
+    rerender(<DatasetPage />);
+    expect(screen.getByText(failure)).toBeVisible();
+    expect(screen.queryByTestId('role-capability-hint')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(permissionQuery.refetch).toHaveBeenCalledOnce();
+
+    permissionQuery.permissions = {};
+    rerender(<DatasetPage />);
+    expect(screen.queryByText(failure)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('role-capability-hint').length).toBeGreaterThan(0);
   });
 
   it('keeps viewer fields read-only and reveals denial hint only after attempted edit', async () => {

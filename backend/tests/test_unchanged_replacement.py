@@ -106,6 +106,60 @@ async def test_a_refresh_of_unchanged_data_publishes_no_version(
     assert after["last_checked_at"] > before["last_checked_at"]
 
 
+def _curved_fetch(shapes, _columns=("name",)):
+    """Land curved WKT ``shapes`` the way ogr2ogr lands a MultiSurface layer."""
+
+    async def _fetch(
+        gdal_source, layer_name, table_name, db_conn_str, service_type, **kw
+    ):
+        if kw.get("on_spawn") is not None:
+            kw["on_spawn"]()
+        from app.core.db import async_session
+
+        target = f'"{kw["schema"]}"."{table_name}"'
+        async with async_session() as session:
+            await session.execute(text(f"DROP TABLE IF EXISTS {target}"))
+            await session.execute(
+                text(
+                    f"CREATE TABLE {target} (gid serial PRIMARY KEY, "
+                    "name character varying, geom geometry(MultiSurface, 4326))"
+                )
+            )
+            for index, wkt in enumerate(shapes):
+                await session.execute(
+                    text(
+                        f"INSERT INTO {target} (name, geom) "
+                        "VALUES (:name, ST_GeomFromText(:wkt, 4326))"
+                    ),
+                    {"name": f"name {index}", "wkt": wkt},
+                )
+            await session.commit()
+
+    return _fetch
+
+
+async def test_a_curved_layer_refreshes_and_is_recognised_as_unchanged(
+    client: AsyncClient, admin_auth_header, test_db_session, monkeypatch
+):
+    """A curved source that didn't change publishes nothing; a moved one publishes."""
+    monkeypatch.setattr("tests.test_service_reupload_3d._fake_fetch", _curved_fetch)
+    disc = "MULTISURFACE(CURVEPOLYGON(CIRCULARSTRING({0} 0,{1} 1,{2} 0,{1} -1,{0} 0)))"
+    source = [disc.format(0, 1, 2), disc.format(4, 5, 6)]
+    moved = [disc.format(0, 1, 2), disc.format(7, 8, 9)]
+    dataset_id = await _ingest(test_db_session, monkeypatch, source)
+    before = await _state(test_db_session, dataset_id)
+
+    await _refresh(client, admin_auth_header, monkeypatch, dataset_id, source)
+    await _refresh(client, admin_auth_header, monkeypatch, dataset_id, moved)
+
+    runs = await _runs_ordered(test_db_session, dataset_id)
+    assert [
+        (run.status, (run.verification or {}).get("data_unchanged")) for run in runs
+    ] == [("succeeded", True), ("succeeded", False)]
+    after = await _state(test_db_session, dataset_id)
+    assert after["current_version"] == before["current_version"] + 1
+
+
 async def test_a_refresh_of_changed_data_still_publishes(
     client: AsyncClient, admin_auth_header, test_db_session, monkeypatch
 ):

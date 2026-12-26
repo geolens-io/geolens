@@ -372,6 +372,30 @@ async def classify_manifest_source(
     )
 
 
+# Set when the job's ``manifest_source_uri`` is all that names its file.
+_NAMED_BY_ADDRESS_KEY = "manifest_source_by_address"
+
+
+def _named_by_address(source: ManifestSource) -> bool:
+    """Whether the stored address is all that says which file ``source`` is.
+
+    False with a checksum, and for an address with a credential: that part is
+    stored redacted, so two such addresses can't be told apart."""
+    from app.core.url_redaction import redact_url_credentials
+
+    return source.checksum is None and redact_url_credentials(source.uri) == source.uri
+
+
+def same_address(source: ManifestSource, stored: dict) -> bool:
+    """Whether ``source`` names its file as the job with metadata ``stored``
+    did: by the same address, and with no checksum in either."""
+    return (
+        stored.get(_NAMED_BY_ADDRESS_KEY) is True
+        and _named_by_address(source)
+        and stored.get("manifest_source_uri") == source.uri
+    )
+
+
 def published_title(dataset: ManifestDataset) -> str:
     """The title an entry's job gives its dataset: its source's, else its own."""
     return dataset.sources[0].title or dataset.title
@@ -413,6 +437,8 @@ def manifest_job_metadata(
         "manifest_publication_intent": record_status,
         "manifest_tags": list(metadata.tags or []) if metadata else [],
     }
+    if _named_by_address(prepared.source):
+        job_metadata[_NAMED_BY_ADDRESS_KEY] = True
     if srid_override is not None:
         job_metadata["srid_override"] = srid_override
     if prepared.source_layer:

@@ -3,7 +3,6 @@ import type { ReactElement } from 'react';
 import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor } from '@/test/test-utils';
 import { ApiError } from '@/api/client';
-import { changePassword, registerUser } from '@/api/auth';
 import { UserCreateDialog } from '@/components/admin/UserCreateDialog';
 import { UserResetPasswordDialog } from '@/components/admin/UserResetPasswordDialog';
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage';
@@ -18,22 +17,31 @@ vi.mock('@/hooks/use-admin', () => ({
   useCreateUser: () => admin.mutation,
   useResetUserPassword: () => admin.mutation,
 }));
-vi.mock('@/api/auth', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/api/auth')>(),
-  registerUser: vi.fn(),
-  changePassword: vi.fn(),
-}));
 vi.mock('@/hooks/use-settings', () => ({ useBranding: () => ({ data: undefined }) }));
 const person = { id: 'u1', username: 'sample', roles: ['viewer'], must_change_password: true } as UserResponse;
 vi.mock('@/hooks/use-auth', () => ({ useAuth: () => ({ user: person, login: vi.fn(), logout: vi.fn() }) }));
 
+const tooFewClasses = (field: string) => [
+  { loc: ['body', field], type: 'password_too_few_classes', ctx: { min_classes: 3 } },
+];
 function refusal(field: string): ApiError {
   const error = new ApiError('The submitted values are invalid.', 422);
-  error.fieldErrors = [
-    { loc: ['body', field], type: 'password_too_few_classes', ctx: { min_classes: 3 } },
-  ];
+  error.fieldErrors = tooFewClasses(field);
   return error;
 }
+/** Answers the form's own request as the server does; only the network is replaced. */
+function answer(status: number, body: object | string) {
+  const fetchMock = vi.fn(async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+const refusedPassword = (field: string) => ({
+  type: 'about:blank',
+  title: 'Validation Error',
+  status: 422,
+  detail: `body.${field}: Password must include at least 3 of: lowercase, uppercase, digit, symbol`,
+  errors: tooFewClasses(field),
+});
 
 const RULE = 'Use a long password that mixes lowercase letters, uppercase letters, digits and symbols.';
 const MISSING = /must include at least 3 of these: lowercase letters, uppercase letters, digits, symbols/;
@@ -49,7 +57,10 @@ beforeEach(() => {
   admin.mutation.error = null;
   useAuthStore.setState({ token: 'token' });
 });
-afterEach(() => useAuthStore.setState({ token: null }));
+afterEach(() => {
+  useAuthStore.setState({ token: null });
+  vi.unstubAllGlobals();
+});
 
 it.each(forms)('%s describes a good password and leaves the exact rule to the server', (_name, label, form) => {
   render(form);
@@ -66,8 +77,7 @@ it.each(forms.slice(2))('%s says what a refused password misses', (_name, label,
   expect(input).toHaveAttribute('aria-invalid', 'true');
 });
 
-it('register marks only the refused password', async () => {
-  vi.mocked(registerUser).mockRejectedValue(refusal('password'));
+async function register() {
   const user = userEvent.setup();
   render(<RegisterForm onSuccess={vi.fn()} />);
   await user.type(screen.getByLabelText('Username'), 'sample');
@@ -75,15 +85,47 @@ it('register marks only the refused password', async () => {
   const password = screen.getByLabelText('Password', { selector: 'input' });
   await user.type(password, 'lowercaseletters');
   await user.click(screen.getByRole('button', { name: 'Create Account' }));
+  return password;
+}
+
+it('register marks only the refused password', async () => {
+  const fetchMock = answer(422, refusedPassword('password'));
+  const password = await register();
 
   await waitFor(() => expect(password).toHaveAccessibleDescription(expect.stringMatching(MISSING)));
   expect(password).toHaveFocus();
+  expect(password).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByLabelText('Username')).not.toHaveAttribute('aria-invalid');
-  expect(screen.queryByText('The submitted values are invalid.')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Email')).not.toHaveAttribute('aria-invalid');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('register marks the email whose domain the server does not accept', async () => {
+  answer(403, { detail: 'Email domain is not permitted' });
+  await register();
+
+  const email = screen.getByLabelText('Email');
+  await waitFor(() => expect(email).toHaveAccessibleDescription(
+    'This server accepts only certain email domains. Use another address or ask an administrator.',
+  ));
+  expect(email).toHaveFocus();
+  expect(email).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByLabelText('Username')).not.toHaveAttribute('aria-invalid');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it.each([
+  ['a refusal that names no field', 403, { detail: 'Registration is disabled' }, 'Registration is disabled'],
+  ['an answer without JSON', 502, '<html></html>', 'The service is temporarily unavailable. Try again later.'],
+])('register explains %s', async (_name, status, body, message) => {
+  answer(status, body);
+  await register();
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
 });
 
 it('change password marks only the refused new password', async () => {
-  vi.mocked(changePassword).mockRejectedValue(refusal('new_password'));
+  answer(422, refusedPassword('new_password'));
   const user = userEvent.setup();
   render(<ChangePasswordPage />);
   await user.type(screen.getByLabelText('Current password'), 'placeholder');

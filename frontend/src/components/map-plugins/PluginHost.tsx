@@ -352,6 +352,7 @@ export function PluginHost({ byAnchor, ctx, topLeftSlot, toolColumn = null, slot
           <div
             key={anchor}
             data-plugin-anchor={anchor}
+            data-map-panel
             ref={anchor === 'top-left' ? setTopLeftEl : undefined}
             className={className}
             style={style}

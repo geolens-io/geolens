@@ -12,7 +12,7 @@ import {
   withCookieWriteIfFree,
 } from '@/lib/auth-transport';
 import { useAuthStore } from '@/stores/auth-store';
-import { abortInflightRefresh, apiFetch, isCredentialRejected, retryAfterMs, safeFetch, ApiError } from './client';
+import { abortInflightRefresh, apiFetch, isCredentialRejected, refusalError, retryAfterMs, safeFetch, ApiError } from './client';
 import { translateApiErrorDetail } from '@/lib/error-map';
 import type { TokenResponse, UserResponse, AuthConfigResponse, MessageResponse, SignupResponse, MyApiKeyResponse, ApiKeyCreateResponse, ApiKeyScope, OAuthProviderPublic, UserQuotaUsage } from '@/types/api';
 
@@ -51,16 +51,7 @@ export async function login(
       body: new URLSearchParams({ username, password }),
     });
 
-    if (!response.ok) {
-      let detail: unknown;
-      try {
-        const body = await response.json();
-        detail = body.detail;
-      } catch {
-        // body not JSON
-      }
-      throw new Error(translateApiErrorDetail(detail, response.status));
-    }
+    if (!response.ok) throw await refusalError(response);
 
     try {
       const issued = { ...((await response.json()) as TokenResponse), order: takeSignInOrder() };
@@ -268,14 +259,7 @@ export async function registerUser(data: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!response.ok) {
-    let detail: unknown;
-    try {
-      const body = await response.json();
-      detail = body.detail;
-    } catch { /* ignore */ }
-    throw new Error(translateApiErrorDetail(detail, response.status));
-  }
+  if (!response.ok) throw await refusalError(response);
   return response.json() as Promise<SignupResponse>;
 }
 
@@ -344,14 +328,7 @@ export async function verifyEmail(token: string): Promise<MessageResponse> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token }),
   });
-  if (!response.ok) {
-    let detail: unknown;
-    try {
-      const body = await response.json();
-      detail = body.detail;
-    } catch { /* ignore */ }
-    throw new Error(translateApiErrorDetail(detail, response.status));
-  }
+  if (!response.ok) throw await refusalError(response);
   return response.json() as Promise<MessageResponse>;
 }
 
@@ -366,14 +343,7 @@ export async function rememberThisBrowser(token: string): Promise<void> {
     // The header shows the server this came from the app, not a cross-site form.
     { method: 'POST', credentials: 'same-origin', headers: { [AUTH_MODE_HEADER]: 'cookie' } },
   );
-  if (!response.ok) {
-    let detail: unknown;
-    try {
-      const body = await response.json();
-      detail = body.detail;
-    } catch { /* ignore */ }
-    throw new Error(translateApiErrorDetail(detail, response.status));
-  }
+  if (!response.ok) throw await refusalError(response);
 }
 
 export async function resendVerification(email: string): Promise<MessageResponse> {
@@ -382,14 +352,7 @@ export async function resendVerification(email: string): Promise<MessageResponse
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  if (!response.ok) {
-    let detail: unknown;
-    try {
-      const body = await response.json();
-      detail = body.detail;
-    } catch { /* ignore */ }
-    throw new Error(translateApiErrorDetail(detail, response.status));
-  }
+  if (!response.ok) throw await refusalError(response);
   return response.json() as Promise<MessageResponse>;
 }
 

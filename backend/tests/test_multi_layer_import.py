@@ -1,12 +1,13 @@
 """A file with several layers imports only the layer the commit names."""
 
+import hashlib
 import json
 import shutil
 import subprocess
 import uuid
 import zipfile
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from sqlalchemy import select, text, update
@@ -423,6 +424,55 @@ async def test_a_manifest_source_without_a_layer(
         assert "In a publish manifest, set the source's layer." in body["error_message"]
 
 
+async def test_a_version_2_manifest_names_the_layer_of_its_upload(
+    harness: _Harness,  # noqa: F811
+):
+    path = _gpkg(harness.tmp_path)
+    job_id = await _pending_job(harness, path)
+    key = f"layers-{uuid.uuid4().hex[:8]}"
+    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+    source = {
+        "type": "vector",
+        "uri": f"upload:{job_id}",
+        "checksum": f"sha256:{checksum}",
+        "layer": "stops",
+    }
+    manifest = {
+        "manifest_version": "2",
+        "client": {"id": "geolens-cli", "version": "1.38.0"},
+        "catalog": {"title": "Layers"},
+        "datasets": [
+            {
+                "key": key,
+                "title": key,
+                "sources": [source],
+                "publication": {"intent": "draft"},
+            }
+        ],
+    }
+    with patch(
+        "app.processing.ingest.manifest_service.queue_ingest_job", new=AsyncMock()
+    ):
+        applied = await harness.client.post(
+            "/ingest/manifest/apply", json=manifest, headers=harness.headers
+        )
+    [result] = applied.json()["results"]
+    assert (result["action"], result["job_id"]) == ("create", str(job_id)), result
+    job = await harness.session.get(IngestJob, job_id)
+    await harness.session.refresh(job)
+
+    await ingest_file.func(
+        job_id=str(job.id),
+        file_path=job.file_path,
+        user_id=str(harness.admin_id),
+        attempt_id=str(job.attempt_id),
+    )
+
+    await harness.session.refresh(job)
+    assert (job.status, job.source_layer) == ("complete", "stops"), job.error_message
+    assert (await harness.reload(job.dataset_id)).feature_count == 2
+
+
 @pytest.mark.parametrize(
     ("counts", "expected"),
     [
@@ -478,6 +528,59 @@ async def test_the_one_layer_with_features_is_previewed_and_imported(
     await harness.replace(dataset, replacement)
     assert (await harness.reload(dataset.id)).feature_count == 3
     assert await _left_out(harness, dataset.id) == left_out
+
+
+@pytest.mark.parametrize(
+    ("counts", "worker", "preview"),
+    [
+        ([("parent", 0), ("a", 3), ("b", 2)], 0, 1),
+        ([("parent", 0), ("a", 0)], 0, 0),
+        ([("a", None), ("b", None)], 0, 0),
+        ([("parent", 0), ("a", None), ("b", 2)], 0, 1),
+        ([("parent", 0), ("a", -1)], 0, 1),
+        ([("parent", 0), ("a", 3)], 1, 1),
+        ([("a", 0), ("a", 3), ("b", 2)], 0, 2),
+    ],
+    ids=[
+        "two-filled",
+        "all-empty",
+        "all-unknown",
+        "one-unknown",
+        "not-counted",
+        "one-filled",
+        "repeated-name",
+    ],
+)
+def test_only_the_preview_answers_with_the_first_filled_layer(counts, worker, preview):
+    data = {"layers": [{"name": name, "featureCount": n} for name, n in counts]}
+
+    read, _ = ogr._extract_common_layer_metadata(data, None)
+    shown, _ = ogr._extract_common_layer_metadata(data, None, for_preview=True)
+
+    assert read is data["layers"][worker]
+    assert shown is data["layers"][preview]
+
+
+async def test_an_empty_layer_before_several_filled_ones_is_not_previewed(
+    harness: _Harness,  # noqa: F811
+):
+    """The preview shows a filled layer, and a commit still has to name one."""
+    path = _workbook(harness.tmp_path, Parent=0, Wells=3, Roads=2)
+    job_id = await _pending_job(harness, path)
+
+    shown = await harness.client.post(
+        f"/ingest/preview/{job_id}", headers=harness.headers
+    )
+    assert (shown.json()["layer_name"], shown.json()["feature_count"]) == ("Wells", 3)
+
+    refused = await harness.client.post(
+        f"/ingest/commit/{job_id}", json={"title": "One"}, headers=harness.headers
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "layer_required"
+
+    job = await harness.failed_import(path)
+    assert job.error_code == "layer_required"
 
 
 async def test_a_requested_layer_gives_no_warning_about_the_empty_one(
@@ -743,6 +846,58 @@ async def test_a_manifest_update_never_switches_layers_unasked(
     )
     assert shown.json()["error_code"] == "replacement_layer_missing"
     assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 2)
+
+
+@pytest.mark.parametrize(
+    ("rows", "counted", "body", "outcome"),
+    [
+        (0, True, {}, "replacement_layer_missing"),
+        (3, True, {}, ("Current", 3)),
+        (3, False, {}, ("Current", 3)),
+        (0, True, {"layer_name": "Current"}, "blocked"),
+    ],
+    ids=["empty", "filled", "unknown", "empty-but-chosen"],
+)
+async def test_a_layer_listing_without_counts_never_hides_an_empty_layer(
+    harness: _Harness,  # noqa: F811
+    monkeypatch,
+    rows: int,
+    counted: bool,
+    body: dict,
+    outcome,
+):
+    """ogrinfo's text report lists the layers alone; reading one gives its count."""
+    dataset = await harness.first_import(
+        _workbook(harness.tmp_path, Current=2, Archive=0)
+    )
+    replacement = _workbook(harness.tmp_path, Current=rows, Archive=4)
+    job_id = await harness.upload_job(dataset, replacement)
+    parse = ogr._parse_text_ogrinfo
+    monkeypatch.setattr(
+        ogr,
+        "_extract_common_layer_metadata",
+        Mock(side_effect=json.JSONDecodeError("no JSON", "", 0)),
+    )
+    if not counted:
+        monkeypatch.setattr(
+            ogr,
+            "_parse_text_ogrinfo",
+            lambda out: {**parse(out), "feature_count": None},
+        )
+
+    if outcome == "replacement_layer_missing":
+        with pytest.raises(ogr.LayerRequiredError, match="Current, Archive"):
+            await harness.commit_and_run(dataset, job_id, body)
+    else:
+        await harness.commit_and_run(dataset, job_id, body)
+
+    run = await harness.run_for(job_id)
+    shown = await _sheet(harness, await harness.reload(dataset.id))
+    if isinstance(outcome, tuple):
+        assert (run.status, shown) == ("succeeded", outcome), run.error_code
+    else:
+        assert outcome in (run.status, run.error_code)
+        assert shown == ("Current", 2)
 
 
 async def test_a_restore_leaves_no_layer_on_record(harness: _Harness):  # noqa: F811

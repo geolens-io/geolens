@@ -444,6 +444,7 @@ describe('MapDataPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand map data' }));
     const dialog = await screen.findByRole('dialog', { name: 'Map data' });
+    expect(dialog).toHaveClass('h-dvh', 'max-h-none');
     expect(await within(dialog).findByText('Main St')).toBeInTheDocument();
     expect(within(dialog).queryByRole('separator')).not.toBeInTheDocument();
 

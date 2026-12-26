@@ -1,0 +1,363 @@
+"""Cuts the addresses that hold a credential out of a text someone wrote.
+
+A story, popup or bookmark text leaves the server as its author wrote it, except
+for such an address. Whether an address holds a credential is the decision of
+``app.core.url_redaction``. This module finds where one starts and ends.
+"""
+
+from __future__ import annotations
+
+import re
+from bisect import bisect_left
+from ipaddress import IPv6Address
+
+from app.core.url_redaction import (
+    UNPARSABLE_URL,
+    credential_free_url,
+    redact_url_credentials,
+)
+
+# Where an address starts in a text: any scheme with a slash, which a space or line
+# break may split, or a scheme without one whose address has a query.
+_SCHEME = r"[A-Za-z0-9][A-Za-z0-9+.-]{0,63}\s{0,4}:"
+_WITH_HOST_RE = re.compile(rf"{_SCHEME}\s{{0,4}}/\s{{0,4}}/")
+_ADDRESS_RE = re.compile(
+    rf"{_SCHEME}(?:\s{{0,4}}/|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
+)
+# The same after another address, where "user:password@host?..." may be its rest.
+_NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}/|(?=[^\s\"'<>?@]{{0,2048}}\?))")
+_DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
+_WORD_RE = re.compile(r"\S+")
+_NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
+_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
+_MARKDOWN_LINK_RE = re.compile(rf"!?\[[^\[\]\r\n]*\]\({_WITH_HOST_RE.pattern}")
+_MARKDOWN_TITLE_RE = re.compile(r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)""")
+_CLOSERS = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'", "`": "`"}
+_TAIL = ".,;:!?\"'()[]{}<>*|»”’“…"
+# A tail with one of these ends the address, so no credential goes on after it.
+_ENDS_ADDRESS = frozenset(")]}>\"',;!?*|»”")
+# A host that is complete by itself, and an email address or @name after it.
+_LABEL = r"[^\W_]+(?:-+[^\W_]+)*"
+_HOST_RE = re.compile(
+    rf"(?:(?:{_LABEL}\.)+"
+    r"[^\W\d_]{2,24}|localhost"
+    r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?",
+    re.IGNORECASE,
+)
+_MENTION_RE = re.compile(
+    r"[\"'(<\[*]*(?:(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo):)?"
+    r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*]*"
+)
+_PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
+_NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
+_PLAIN_NUMBER_RE = re.compile(r"\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
+# A piece of a key, which no person writes.
+_RANDOM_RE = re.compile(
+    r"(?=[a-zA-Z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[A-Za-z0-9]{8,}"
+)
+# How many words of a broken credential may look like a person's before one like that.
+_MAX_BETWEEN = 2
+# Further from its scheme than this, a word isn't taken for part of an address.
+_MAX_SPREAD = 300
+# Words like "& password" in prose that one address is read past.
+_MAX_FALSE_STARTS = 20
+
+
+def _joined(address: str) -> str:
+    """The address without its line breaks, and without spaces around its scheme."""
+    # The redactor drops these characters from everything it is given.
+    joined = address.translate({9: None, 10: None, 13: None})
+    return re.sub(
+        r"^([A-Za-z0-9+.-]+)\s*:\s*(/?)\s*(/?)\s*", r"\1:\2\3", joined, count=1
+    )
+
+
+def _holds_credential(address: str) -> bool:
+    # Avoid scanning every possible nested scheme in a long path. Non-ASCII
+    # delimiters may become visible only after the redactor normalises them.
+    if address.isascii() and not any(mark in address for mark in "@?&"):
+        return False
+    joined = _joined(address)
+    if joined[:1].isdigit():
+        # A line break took the start of the scheme, as in "s\\n3://".
+        joined = f"s{joined}"
+    # Without its spaces too, for a parameter name that one splits.
+    return any(
+        redact_url_credentials(form) != form
+        for form in {joined, "".join(joined.split())}
+    )
+
+
+def _is_ipv6_host(authority: str) -> bool:
+    match = re.fullmatch(r"\[([0-9a-fA-F:.]+)\](?::\d{1,5})?", authority)
+    if not match:
+        return False
+    try:
+        IPv6Address(match[1])
+    except ValueError:
+        return False
+    return True
+
+
+def _password_past_authority(address: str) -> bool:
+    """Whether an unencoded ``/``, ``?`` or ``#`` cut a password short."""
+    if "://" not in address or "@" not in address:
+        return False
+    # A numeric password can look like a port. Allow common uses of @ in
+    # path segments, high-resolution tile names and query values.
+    before, _, after = address.partition("://")[2].partition("@")
+    authority = re.split(r"[/?#]", before, maxsplit=1)[0]
+    if (_HOST_RE.fullmatch(authority) or _is_ipv6_host(authority)) and (
+        re.search(r"/$|[?&][^/?&=#]+=[^/?&#]*$", before)
+        or re.match(r"[1-9]x(?:\.(?:png|jpe?g|webp|avif|gif))?(?:[?#]|$)", after, re.I)
+    ):
+        return False
+    return credential_free_url(_joined(address)) == UNPARSABLE_URL
+
+
+def _trimmed(text: str, start: int, end: int) -> int:
+    trimmed = start + len(text[start:end].rstrip(_TAIL))
+    # The braces of a template value belong to the URL, unlike punctuation.
+    if text.startswith("}}", trimmed, end) and text.rfind(
+        "{{", start, trimmed
+    ) > text.rfind("}}", start, trimmed):
+        return trimmed + 2
+    return trimmed
+
+
+def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
+    """The end of the address at ``start``, and whether the text closes it there.
+
+    Brackets, quotes or punctuation separating two addresses close the link.
+    Whitespace may instead be a break inside a credential.
+    """
+    prefix = _DRIVER_PREFIX_RE.search(text[max(0, start - 17) : start])
+    opened = start - len(prefix[0]) if prefix else start
+    opener = text[max(0, opened - 1) : opened]
+    closer = _CLOSERS.get(opener)
+    depth = 0
+    sentence_end = None
+    in_query = False
+    separator = None
+    for i in range(after_scheme, len(text)):
+        char = text[i]
+        if char.isspace():
+            if text.endswith("](", 0, opened) and _MARKDOWN_TITLE_RE.match(text, i):
+                return separator or sentence_end or i, True
+            break
+        if char in ",;" and _WITH_HOST_RE.match(text, i + 1):
+            if not in_query:
+                return i, True
+            # A query value may list several URLs. An ampersand before
+            # another query continues the outer URL's parameters.
+            separator = separator or i
+        elif char == "?":
+            if separator:
+                return separator, True
+            if sentence_end and _WITH_HOST_RE.search(text, sentence_end, i):
+                return sentence_end, True
+            in_query = True
+        elif char == "&":
+            separator = None
+        if char in "?&=@":
+            # A later parameter or userinfo delimiter means the punctuation
+            # belonged to the URL, even when it looked like a sentence end.
+            sentence_end = None
+        elif char in "。！？" and sentence_end is None:
+            sentence_end = i
+        if (char == "<" and _HTML_TAG_RE.match(text, i)) or (
+            char == closer and not depth and not text[i + 1 : i + 2].isalnum()
+        ):
+            return separator or sentence_end or i, True
+        if closer in (")", "]"):
+            depth += (char == opener) - (char == closer and depth > 0)
+    else:
+        i = len(text)
+    boundary = separator or sentence_end
+    return (boundary, True) if boundary is not None else (i, False)
+
+
+def _is_plain(word: str) -> bool:
+    """Whether a word is one a person would write, not a piece of a credential."""
+    core = _HTML_TAG_RE.sub("", f"{word} ").strip(_TAIL + " -–—•#&+/~_„«")
+    if (
+        _PLAIN_NUMBER_RE.fullmatch(core)
+        or _MENTION_RE.fullmatch(word)
+        or re.fullmatch(r"[A-Z]+:\d+", core)
+    ):
+        return True
+    return all(
+        not part.isascii() or _PLAIN_PART_RE.fullmatch(part)
+        for part in re.split(r"[-'’./&:]", core)
+    )
+
+
+def _credential_end(text: str, start: int, end: int) -> int:
+    """Where a credential at the end of the address ``text[start:end]`` ends.
+
+    A space or line break inside the credential leaves its rest as the next
+    words. A word that could be such a rest goes too.
+    """
+    _, *pairs = re.split(r"[?&#]", text[start:end])
+    last = pairs[-1] if pairs else ""
+    if not _holds_credential(f"https://h/?{last}"):
+        return _trimmed(text, start, end)
+    name, _, value = last.partition("=")
+    empty = not value.strip(_TAIL) and (
+        name != last or text[end:].lstrip().startswith("=")
+    )
+    kept = _trimmed(text, start, end)
+    if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
+        return kept
+    between = 0
+    for match in _NEXT_WORD_RE.finditer(text, end):
+        gap, word = match.groups()
+        breaks = len(_LINE_BREAK_RE.findall(gap))
+        wrapped = not gap.strip("\t\r\n")
+        following = _WITH_HOST_RE.search(word)
+        if (
+            between > _MAX_BETWEEN
+            or (following and not following.start())
+            or _MARKDOWN_LINK_RE.match(text, match.start(2))
+        ):
+            break
+        if following:
+            word = word[: following.start()]
+        alone = breaks and text[match.end() : match.end() + 1] in "\r\n"
+        cut_off = match.start() == end == kept
+        if cut_off and breaks > 1 and re.fullmatch(r"\{\{[^{}]+\}\}", value):
+            break
+        if breaks > 1 or (between and not wrapped):
+            belongs = empty or _RANDOM_RE.search(word)
+        else:
+            belongs = empty or not _is_plain(word)
+        if (
+            cut_off
+            and not empty
+            and not breaks
+            and _NAME_RE.fullmatch(word.strip(_TAIL))
+        ):
+            # Capitalised names such as GeoLens and ArcGIS also look like keys.
+            belongs = False
+        elif cut_off:
+            belongs = (
+                belongs
+                or (breaks < 2 and re.search(r"[a-z][A-Z]", word))
+                or (alone and (not _is_plain(word) or breaks < 2 and word.isalpha()))
+            )
+        if belongs:
+            kept = (
+                match.start(2) + len(word.rstrip(_TAIL)) if following else match.end()
+            )
+            between = 0
+        elif breaks > 1:
+            break
+        else:
+            between += 1
+        if following:
+            break
+        empty = empty and not any(char.isalnum() for char in word)
+    return kept
+
+
+def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """The part of ``text`` to cut when a space or line break splits a credential.
+
+    ``text[start:end]`` is an address that holds none by itself.
+    """
+    following = _NEXT_ADDRESS_RE.search(text, end)
+    rest = text[start : len(text) if following is None else following.start()]
+    words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
+    # The host of the last address, where one is nested in another's query.
+    authority = re.split(r":\s*/\s*/\s*", rest[: end - start])[-1]
+    name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
+    has_host = _HOST_RE.fullmatch(name.strip(_TAIL)) is not None
+    at = to = end - start
+    for _ in range(_MAX_FALSE_STARTS):
+        if not _holds_credential(rest):
+            return None
+        # The first word that completes a credential.
+        nth = bisect_left(
+            words, True, key=lambda word: _holds_credential(rest[: word[1]])
+        )
+        if nth == len(words):
+            return None
+        at, to = words[nth]
+        word, before = rest[at:to], rest[:at]
+        wrapped = not re.search(r"[^\S\t\r\n]", before[end - start :])
+        near = at <= _MAX_SPREAD
+        user_info = re.split(r":\s*/\s*/\s*", before)[-1]
+        if "@" in word and not re.search(r"[/?#]", user_info):
+            split = ":" in name or re.search(r":\S", user_info)
+            # A single label could start a wrapped username. Require intervening
+            # prose and no password delimiter before treating it as an intranet host.
+            intranet = (
+                nth > 0
+                and not wrapped
+                and ":" not in user_info
+                and not _LINE_BREAK_RE.search(user_info)
+                and re.fullmatch(_LABEL, name)
+                and all(_is_plain(part) for part in user_info.split())
+            )
+            if not (
+                (has_host or intranet) and (word == "@" or _MENTION_RE.fullmatch(word))
+            ) and (wrapped or (near and (nth <= 2 or split))):
+                return start, start + to
+            # Another sentence's email address, not this address's user info.
+            rest = rest.replace("@", "a")
+        elif (
+            wrapped
+            or re.search("=|%3D", word, re.I)
+            or rest[to:].lstrip().startswith("=")
+        ):
+            whole = wrapped or (near and "?" in before)
+            return start if whole else start + at, start + to
+        else:
+            rest = rest[:at] + "x" * (to - at) + rest[to:]
+    return start + at, start + to
+
+
+def _user_info_end(text: str, start: int, end: int) -> int:
+    """The end of the address, moved on if its password holds an ``@`` and a space."""
+    authority = text[start:end].partition("//")[2]
+    match = _NEXT_WORD_RE.match(text, end)
+    if (
+        match is None
+        or "@" not in authority
+        or "@" not in match[2]
+        or re.search(r"[/?#]", authority)
+    ):
+        return end
+    host = authority.rpartition("@")[2].strip(_TAIL)
+    another = _HOST_RE.fullmatch(host) and _MENTION_RE.fullmatch(match[2])
+    return end if another else match.end()
+
+
+def author_address(text: str) -> str:
+    """What an author wrote for viewers, with each address that holds a credential cut.
+
+    Everything else stays as written, line breaks included. Where a credential
+    can't be told from the words around it, those words go too.
+    """
+    if "/" not in text and "?" not in text:
+        return text
+    kept: list[str] = []
+    done = at = 0
+    while match := _ADDRESS_RE.search(text, at):
+        start = match.start()
+        end, closed = _address_end(text, start, match.end())
+        lost: tuple[int, int] | None = None
+        trimmed = text[start : _trimmed(text, start, end)]
+        if _holds_credential(trimmed) or _password_past_authority(trimmed):
+            lost = start, end if closed else _user_info_end(text, start, end)
+        elif not closed:
+            lost = _broken_address(text, start, end)
+        if lost is None:
+            at = end
+            continue
+        address = text[lost[0] : _trimmed(text, *lost)]
+        at = _trimmed(text, *lost) if closed else _credential_end(text, *lost)
+        kept += [text[done : lost[0]], credential_free_url(_joined(address))]
+        done = at
+    return "".join([*kept, text[done:]])

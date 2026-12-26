@@ -59,6 +59,38 @@ def test_the_proxy_named_is_the_one_the_request_used(proxy_env, env, named):
         assert text == "Network error: ConnectError"
 
 
+@pytest.mark.parametrize(
+    ("url", "no_proxy"),
+    [
+        ("https://x.example.com:8443/api", "x.example.com:8443"),
+        ("https://x.example.com:8443/api", "x.example.com:9443"),
+        ("https://x.example.com:8443/api", "x.example.com"),
+        ("https://x.example.com/api", "x.example.com:443"),
+        ("https://x.example.com/api", "x.example.com:8443"),
+        ("https://[::1]:8443/api", "::1"),
+    ],
+)
+def test_a_port_in_no_proxy_counts_as_it_does_for_the_request(
+    proxy_env, url, no_proxy
+):
+    proxy_env.setenv("HTTPS_PROXY", "http://p.example:1")
+    proxy_env.setenv("NO_PROXY", no_proxy)
+    dialled = []
+
+    def refuse(address, *args, **kwargs):
+        dialled.append(address[0])
+        raise ConnectionRefusedError
+
+    proxy_env.setattr("socket.create_connection", refuse)
+    with httpx.Client() as client, pytest.raises(httpx.ConnectError) as failed:
+        client.get(url)
+
+    assert len(dialled) == 1
+    assert ("p.example:1" in network_error_text(failed.value)) == (
+        dialled == ["p.example"]
+    )
+
+
 def test_a_refused_api_key_is_named_with_the_right_article(runner, tmp_xdg_home):
     refused = runner.invoke(
         app, ["login", _INSTANCE, "--api-key", "kéy", "--no-keyring"]

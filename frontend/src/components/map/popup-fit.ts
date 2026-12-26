@@ -12,12 +12,17 @@ const BOTTOM = 40;
 const TIP_ROOM = 14;
 const GAP = 10;
 const MIN_ROWS_HEIGHT = 24;
+/** Panels drawn in front of the popup. */
+const PANELS = '[data-map-panel]';
 const SIDE_COLUMNS = '.maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right, [data-map-legend]';
 
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
-/** The part of the map left free by the columns of buttons and the legend at its sides. */
-export function freeMapArea(map: Box, columns: readonly Box[]): Box {
+/**
+ * The part of the map left free by the columns at its sides. A column that would
+ * leave less than `minWidth` is covered, so the first ones count most.
+ */
+export function freeMapArea(map: Box, columns: readonly Box[], minWidth = MIN_FREE_WIDTH): Box {
   const short = map.bottom - map.top - TOP - BOTTOM < MIN_FREE_HEIGHT;
   const free = {
     left: map.left + GAP,
@@ -30,7 +35,7 @@ export function freeMapArea(map: Box, columns: readonly Box[]): Box {
     const onLeft = column.left + column.right < map.left + map.right;
     const left = onLeft ? Math.max(free.left, column.right + GAP) : free.left;
     const right = onLeft ? free.right : Math.min(free.right, column.left - GAP);
-    if (right - left < MIN_FREE_WIDTH) continue;
+    if (right - left < minWidth) continue;
     free.left = left;
     free.right = right;
   }
@@ -55,10 +60,11 @@ const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit,
 /**
  * Keeps the popup inside the map and off the columns at its sides. The popup
  * opens above its feature, or below when only that side has room, and its card
- * then slides along, never so far sideways that the tip on the feature comes
- * loose: it covers part of a column instead. MapLibre's own choice uses the
- * size the popup had before its rows arrived, and at a side edge it needs a map
- * twice as wide as the card.
+ * then slides along. It covers part of a column rather than let the tip on the
+ * feature come loose, and lets the tip come loose rather than leave the map while
+ * its feature is in view. MapLibre's own choice uses the size the popup had
+ * before its rows arrived, and at a side edge it needs a map twice as wide as
+ * the card.
  */
 export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const root = popup.getElement();
@@ -73,7 +79,8 @@ export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const columns = [
     { ...edges(box), right: box.left + pixels(covered, '--map-free-start') },
     { ...edges(box), left: box.right - pixels(covered, '--map-free-end') },
-    ...Array.from(frame.querySelectorAll(SIDE_COLUMNS), (el) => el.getBoundingClientRect()),
+    ...[PANELS, SIDE_COLUMNS].flatMap((selector) =>
+      Array.from(frame.querySelectorAll(selector), (el) => el.getBoundingClientRect())),
   ];
   const free = freeMapArea(box, columns);
 
@@ -101,10 +108,15 @@ export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const down = shiftInto(placed.top, placed.bottom, free.top, free.bottom);
   // Away from the tip only as far as the reserved rows, so a feature panned out takes its popup along.
   const y = opensUp ? Math.max(-TOP, down) : Math.min(TOP, down);
-  const beside = freeMapArea(box, columns.filter((c) => c.top < placed.bottom + y && c.bottom > placed.top + y));
-  const x = clamp(
-    shiftInto(placed.left, placed.right, beside.left, beside.right),
-    Math.max(0, (placed.right - placed.left) / 2 - TIP_ROOM),
+  const width = placed.right - placed.left;
+  const beside = freeMapArea(
+    box,
+    columns.filter((c) => c.top < placed.bottom + y && c.bottom > placed.top + y),
+    Math.max(MIN_FREE_WIDTH, width),
   );
+  const aside = clamp(shiftInto(placed.left, placed.right, beside.left, beside.right), Math.max(0, width / 2 - TIP_ROOM));
+  const inside = shiftInto(placed.left + aside, placed.right + aside, box.left, box.right);
+  // Half the card reaches the map's edge from a feature on it; one farther out takes its popup along.
+  const x = Math.round(clamp(aside + inside, width / 2));
   if (x || y) card.style.transform = `translate(${x}px, ${y}px)`;
 }

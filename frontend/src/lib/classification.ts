@@ -1,12 +1,18 @@
-/** Round to 2 decimal places — the shared rounding convention for all breaks. */
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+/**
+ * The rounding for breaks about `step` apart: 2 decimals, or as many as keep
+ * two digits of a step of 0.01 or less, so close breaks don't become one.
+ */
+function breakRounder(step: number): (n: number) => number {
+  if (!(step > 0 && step <= 0.01)) return (n) => Math.round(n * 100) / 100;
+  // toFixed takes at most 100 digits.
+  const digits = Math.min(100, Math.ceil(-Math.log10(step)) + 1);
+  return (n) => Number(n.toFixed(digits));
 }
 
 /**
  * Compute equal-interval class breaks.
  * Returns classCount - 1 break values evenly spaced between min and max,
- * rounded to 2 decimal places.
+ * rounded to 2 decimal places, or more for a small range.
  */
 export function equalIntervalBreaks(
   min: number,
@@ -15,9 +21,10 @@ export function equalIntervalBreaks(
 ): number[] {
   if (classCount < 2) return [];
   const step = (max - min) / classCount;
+  const round = breakRounder(step);
   const breaks: number[] = [];
   for (let i = 1; i < classCount; i++) {
-    breaks.push(round2(min + step * i));
+    breaks.push(round(min + step * i));
   }
   return breaks;
 }
@@ -30,7 +37,7 @@ export function quantileBreaks(quantiles: number[]): number[] {
 /**
  * Jenks natural-breaks classification (Fisher-Jenks dynamic programming).
  *
- * Computes `classCount - 1` ascending break values that minimise the
+ * Computes up to `classCount - 1` ascending break values that minimise the
  * within-class variance (maximise the goodness-of-variance-fit) over the
  * supplied `values`. Self-contained — no external dependency.
  *
@@ -42,11 +49,10 @@ export function quantileBreaks(quantiles: number[]): number[] {
  *
  * Contract:
  * - Returns [] when `classCount < 2`.
- * - Falls back to `equalIntervalBreaks(min, max, classCount)` when there are
- *   fewer distinct values than requested classes (Jenks is undefined there).
- * - `classCount` is clamped to the number of available values.
- * - Returned breaks are the lower limits of classes 2..k, ascending and
- *   rounded to 2 decimals.
+ * - Falls back to `equalIntervalBreaks(min, max, classCount)` for a constant sample.
+ * - Equal values stay together, so fewer classes may be returned.
+ * - Class lower limits are rounded to 2 decimals (more for a small range)
+ *   only when rounding preserves the sample's class assignments.
  */
 export function jenksBreaks(values: number[], classCount: number): number[] {
   if (classCount < 2) return [];
@@ -121,19 +127,21 @@ export function jenksBreaks(values: number[], classCount: number): number[] {
     varianceCombinations[l][1] = variance;
   }
 
-  // Backtrack the lower class limits into break values (lower limit of each
-  // class except the first). Produces k-1 breaks.
+  const round = breakRounder((max - min) / k);
   const breaks: number[] = [];
-  let countNum = n;
+  let limitIndex = n;
   for (let j = k; j >= 2; j--) {
-    const limitIndex = lowerClassLimits[countNum][j] - 1;
-    breaks.push(round2(sorted[limitIndex]));
-    countNum = lowerClassLimits[countNum][j] - 1;
-  }
-  breaks.reverse();
+    limitIndex = lowerClassLimits[limitIndex][j] - 1;
+    if (limitIndex <= 0) break;
+    const previous = sorted[limitIndex - 1];
+    const lower = sorted[limitIndex];
+    if (previous === lower) continue;
 
-  // Ensure strictly ascending (dedupe) — clustered data can collide.
-  return [...new Set(breaks)];
+    // A step includes its lower limit and must exclude the preceding sample.
+    const rounded = round(lower);
+    breaks.push(previous < rounded && rounded <= lower ? rounded : lower);
+  }
+  return breaks.reverse();
 }
 
 /**
@@ -153,7 +161,7 @@ export function jenksBreaks(values: number[], classCount: number): number[] {
  *
  * Returns [] for `classCount < 2` or when `stddev` is not a positive finite
  * number (callers must NOT fabricate σ — gate the option upstream instead).
- * Breaks are rounded to 2 decimals.
+ * Breaks are rounded to 2 decimals, or more for a small σ.
  */
 export function stdDevBreaks(
   mean: number,
@@ -165,10 +173,11 @@ export function stdDevBreaks(
     return [];
   }
   const b = classCount - 1; // number of breaks
+  const round = breakRounder(stddev);
   const breaks: number[] = [];
   for (let i = 0; i < b; i++) {
     const offset = i - (b - 1) / 2;
-    breaks.push(round2(mean + stddev * offset));
+    breaks.push(round(mean + stddev * offset));
   }
   return breaks;
 }

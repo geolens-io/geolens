@@ -197,14 +197,17 @@ async def _should_send_sample_values(session: AsyncSession) -> bool:
 
 
 async def _get_available_basemaps(session: AsyncSession) -> list[str] | None:
-    """Fetch available basemap IDs from admin settings."""
+    """The basemap IDs a picker offers: switched on, with any key they need."""
     try:
         from app.core.persistent_config import BASEMAPS
 
         basemaps = await BASEMAPS.get(session)
         if basemaps and isinstance(basemaps, list):
             return [
-                b.get("id") or b.get("key", "") for b in basemaps if isinstance(b, dict)
+                b["id"]
+                for b in basemaps
+                if b.get("enabled", True)
+                and (b.get("api_key") or "{api_key}" not in b.get("url", ""))
             ]
     except Exception:  # broad: persistent_config lookup is non-fatal; degrade to None on any DB/cache error
         logger.warning("Failed to fetch basemap config, using defaults", exc_info=True)
@@ -711,7 +714,7 @@ async def _validate_and_persist_map(
             center_lng=spec.center_lng,
             center_lat=spec.center_lat,
             zoom=spec.zoom,
-            basemap_style=spec.basemap_style,
+            basemap_style=spec.basemap_style if basemap_ids else None,
             layers=layer_dicts,
             user=user,
         )

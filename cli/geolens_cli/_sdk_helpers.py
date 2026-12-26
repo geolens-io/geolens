@@ -530,7 +530,13 @@ def _proxy_address(exc: Any) -> str | None:
         url = exc.request.url
         proxies = getproxies()
         proxy = proxies.get(url.scheme) or proxies.get("all")
-        if not proxy or proxy_bypass(url.host):
+        # NO_PROXY can name a host with its port. httpx knows no port for a
+        # scheme's default one, so such an entry doesn't match there either.
+        if (
+            not proxy
+            or proxy_bypass(url.host)
+            or (url.port and proxy_bypass(f"{url.host}:{url.port}"))
+        ):
             return None
         parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
         host, port = parts.hostname, parts.port

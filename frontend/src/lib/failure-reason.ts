@@ -16,6 +16,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   abandoned: 'errors.jobFailureRefreshAbandoned',
   analysis_input_unreadable: 'errors.jobFailureAnalysisInputUnreadable',
   analysis_worker_shutdown: 'errors.jobFailureAnalysisWorkerShutdown',
+  archive_missing_shapefile_part: 'errors.uploadArchiveMissingShapefilePart',
   arcgis_layer_too_large: 'errors.jobFailureArcgisLayerTooLarge',
   arcgis_wfs_count_unavailable: 'errors.jobFailureArcgisWfsCountUnavailable',
   arcgis_wfs_repeated: 'errors.jobFailureArcgisWfsRepeated',
@@ -105,6 +106,8 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
   geometry_wkt_invalid: "{{rows}} row(s) contain invalid WKT geometry or coordinates outside finite values",
   geometry_wkt_mixed_dimensions:
     "The WKT column mixes coordinate dimensions ({{dimensions}}), so no geometry was built. Give every row the same dimensions.",
+  archive_missing_shapefile_part:
+    "This ZIP holds {{shapefile}} without {{missing}}. Add the missing file and upload the ZIP again.",
   arcgis_layer_too_large:
     "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
   layer_required:

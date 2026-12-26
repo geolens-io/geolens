@@ -4,6 +4,7 @@ import {
   describeFailureReason,
   fixedFailureReason,
 } from '@/lib/failure-reason';
+import { translateApiErrorDetail } from '@/lib/error-map';
 import { changeTestLanguage } from '@/test/i18n';
 
 describe('describeFailureReason', () => {
@@ -80,6 +81,17 @@ describe('describeFailureReason', () => {
         'pointcloud_decode_failed',
       ),
     ).toBe("Les points du nuage de points ne se décodent pas comme l'indique son en-tête.");
+  });
+
+  it('names the missing Shapefile part in preview and stored job failures', async () => {
+    await changeTestLanguage('es');
+    const code = 'archive_missing_shapefile_part';
+    const message = 'This ZIP holds roads.shp without roads.dbf. Add the missing file and upload the ZIP again.';
+    const detail = { code, message, shapefile: 'roads.shp', missing: 'roads.dbf' };
+    const translated = translateApiErrorDetail(detail, 422);
+    expect(translated).toContain('contiene roads.shp');
+    expect(translated).toContain('roads.dbf');
+    expect(fixedFailureReason(code, message)).toBe(translated);
   });
 
   it("names the columns a replacement lacks in the reader's language", async () => {

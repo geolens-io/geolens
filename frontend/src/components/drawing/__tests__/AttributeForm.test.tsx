@@ -291,6 +291,40 @@ describe('AttributeForm submission', () => {
     expect(input).toHaveValue(250);
   });
 
+  it.each(['attributeForm.skip', 'common:cancel', 'close'])('ignores a click on %s left over from the tap that opened it', async (name) => {
+    const props = formProps();
+    render(<AttributeForm {...props} />);
+    const button = screen.getByRole('button', { name });
+    const calls = () => [props.onSubmit, props.onCancel, props.onOpenChange].flatMap((fn) => fn.mock.calls);
+
+    fireEvent.click(button, { detail: 1 });
+    expect(calls()).toHaveLength(0);
+
+    await userEvent.setup().click(button);
+    expect(calls()).toHaveLength(1);
+  });
+
+  it.each(['attributeForm.skip', 'common:cancel', 'close'])('takes a click on %s without a press once the window has been open for a while', (name) => {
+    const now = vi.spyOn(performance, 'now');
+    try {
+      now.mockReturnValue(1000);
+      const props = formProps();
+      render(<AttributeForm {...props} />);
+      now.mockReturnValue(1700);
+      fireEvent.click(screen.getByRole('button', { name }), { detail: 1 });
+      expect([props.onSubmit, props.onCancel, props.onOpenChange].flatMap((fn) => fn.mock.calls)).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('takes a click without a press from the keyboard', () => {
+    const props = formProps();
+    render(<AttributeForm {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common:cancel' }), { detail: 0 });
+    expect(props.onCancel).toHaveBeenCalledOnce();
+  });
+
   it('blocks Escape dismissal while a save is pending', async () => {
     const save = deferred();
     const onOpenChange = vi.fn();

@@ -454,8 +454,9 @@ export function FeaturePopup({
                     <td className="pe-3 py-1 font-medium font-mono text-xs text-muted-foreground whitespace-nowrap align-top">
                       {fieldTitles.get(key) ?? humanizeKey(key)}
                     </td>
-                    <td className="py-1 text-xs text-foreground">
-                      <span className="flex items-start gap-1">
+                    {/* The floor keeps a long field name from squeezing the values to a letter per line. */}
+                    <td className="py-1 text-xs text-foreground wrap-anywhere">
+                      <span className="flex min-w-24 items-start gap-1">
                         <ValueDisplay
                           value={value}
                           formatValue={(v) => formatValue(v, key)}
@@ -599,7 +600,7 @@ function ValueDisplay({
   const codeLabel = valueLabelFor(labels, value);
   if (codeLabel !== undefined) {
     return (
-      <span className="break-words">
+      <span>
         {codeLabel}{' '}
         {/* The code stays in the accessibility tree and shows on hover and row focus. */}
         <span className="text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -661,7 +662,7 @@ function ValueDisplay({
     const hasUrls = segments.some((s) => s.kind === 'url');
     if (hasUrls) {
       return (
-        <span className="break-words">
+        <span>
           {segments.map((seg, i) =>
             seg.kind === 'url' ? (
               <a
@@ -691,7 +692,7 @@ function ValueDisplay({
   const truncated = truncateGraphemes(formatted, MAX_VALUE_LENGTH, '');
   if (truncated !== formatted && !expanded) {
     return (
-      <span className="break-words">
+      <span>
         {truncated}
         <button
           type="button"
@@ -714,5 +715,5 @@ function ValueDisplay({
     );
   }
 
-  return <span className="break-words">{formatted}</span>;
+  return <span>{formatted}</span>;
 }

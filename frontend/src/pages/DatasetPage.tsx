@@ -190,7 +190,7 @@ function TableHero() {
 export function DatasetPage() {
   const downloadCog = useCogDownload();
   const { t } = useTranslation('dataset');
-  const { can } = usePermissions();
+  const { can, permissions, isError: permissionsError, refetch: retryPermissions } = usePermissions();
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const { data: dataset, isLoading, error, refetch } = useDataset(id ?? '', {
@@ -261,7 +261,8 @@ export function DatasetPage() {
       return acc;
     }, {});
   }, [notOwnerEditor, t]);
-  const capabilities = useDatasetEditCapabilities(capabilityHelperOverrides, canEdit);
+  const permissionsUnknown = !isAnonymous && permissions === null;
+  const capabilities = useDatasetEditCapabilities(capabilityHelperOverrides, permissionsUnknown ? null : canEdit);
   const isDrawing = useDrawingStore((s) => s.isDrawing);
   const isGeometryEditDirty = useDrawingStore((s) => s.isEditDirty);
   const hasUnsavedMapWork = useDrawingStore((s) => s.hasUnsavedMapWork);
@@ -711,6 +712,9 @@ export function DatasetPage() {
         }
       />
 
+      {permissionsUnknown && permissionsError && (
+        <ErrorState message={t('common:errors.permissionsLoadFailed')} onRetry={() => void retryPermissions()} />
+      )}
       {/* Failed re-import warnings may not describe the live dataset. */}
       {datasetJob?.status === 'complete' && (
         <IngestWarningsBanner
