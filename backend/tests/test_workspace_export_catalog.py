@@ -396,6 +396,12 @@ def test_export_shortens_numeric_user_info_split_across_gaps(chunks, gap):
         "redirect={gap}https://b.example/data&sig=SECOND",
         "token=FIRST&redirect={gap}https://b.example/data&sig=SECOND",
         "{gap}redirect{gap}={gap}https://b.example/data{gap}&sig=SECOND",
+        "redirect=a{gap}pp:/maps/city/plan/transport&laye{gap}r=1&sig=SECOND",
+        "redirect=a{gap}pp:/datasets/marine/observations/{gap}station-42&sig=SECOND",
+        "redirect=a{gap}pp:/maps/{gap}city/{gap}plan&lay{gap}er=1&si{gap}g=SECOND",
+        "redirect=a{gap}p{gap}p://maps/{gap}city/{gap}plan&lay{gap}er=1&sig=SECOND",
+        "token=FIRST&redirect=app:/marine/station{gap}-{gap}42&sig=SECOND",
+        "token=FIRST&redirect=a{gap}pp:/maps/{gap}city/{gap}plan&layer=1&sig=SECOND",
         "redirect=h{gap}ttps://b.example/data&sig=SECOND",
         "token=FIRST&redirect={gap}htt{gap}ps://b.example/data&sig=SECOND",
     ],
@@ -484,6 +490,9 @@ def test_wrapped_query_keeps_the_surrounding_text(written, kept, gap):
     [
         '\n<a href="https://other.example/">Details</a>',
         "\nlabel=Overview",
+        " = Research and Development",
+        "\n===",
+        "\n= Research and Development",
         "\n\nMap scale = 1:1000",
     ],
 )

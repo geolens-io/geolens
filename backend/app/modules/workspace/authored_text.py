@@ -30,7 +30,6 @@ _ADDRESS_RE = re.compile(
 # The same after another address, where "user:password@host?..." may be its rest.
 _NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}/|(?=[^\s\"'<>?@]{{0,2048}}\?))")
 _AUTHORITY_START_RE = re.compile(r":\s*/\s*/\s*")
-_QUERY_CONTINUES_RE = re.compile(r"[^?\s]*\s*&([\w.%~\s-]{1,128})=")
 _DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
 _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
@@ -260,35 +259,31 @@ def _paragraph_break(text: str) -> bool:
 
 
 def _query_field(
-    text: str, start: int, end: int, partial: bool = False, value: int | None = None
-) -> tuple[bool, int | None]:
-    """Whether a parameter name is open and where its assigned value starts."""
+    text: str, start: int, end: int, name: int | None = None, value: int | None = None
+) -> tuple[int | None, int | None]:
+    """Start of an open parameter name or of its assigned value."""
     separator = max(text.rfind("?", start, end), text.rfind("&", start, end))
     if separator >= 0:
-        start = separator + 1
-    elif not partial:
-        return False, value
+        name = start = separator + 1
+    elif name is None:
+        return None, value
     # Only the first equals sign assigns a value. Further ones can be padding.
     assignment = text.find("=", start, end)
-    return (True, None) if assignment < 0 else (False, assignment + 1)
+    return (name, None) if assignment < 0 else (None, assignment + 1)
 
 
-def _assigned_url(text: str, value: int | None, following: re.Match[str]) -> bool:
+def _continues_outer_query(text: str, name: int | None, at: int, stop: int) -> bool:
+    """A sensitive parameter before a new query still belongs to the outer URL."""
+    if name is None:
+        fields = text[at:stop].partition("?")[0].partition("&")[2]
+    else:
+        fields = text[name:stop].partition("?")[0]
+    return query_has_credentials("".join(fields.split()))
+
+
+def _assigned_url(text: str, value: int, following: re.Match[str]) -> bool:
     """Whether the next scheme starts a query value, possibly across a wrap."""
-    if value is None:
-        return False
-    # A colon inside a wrapped value can look like a scheme. Only join words
-    # that form a credential name so a later assignment cannot absorb a link.
-    at = following.start()
-    if not _WITH_HOST_RE.match(text, at) and (
-        field := _QUERY_CONTINUES_RE.match(text, at)
-    ):
-        words = field[1].split()
-        if not _paragraph_break(field[0]) and (
-            len(words) == 1 or query_has_credentials("".join(words))
-        ):
-            return True
-    prefix = "".join(text[value:at].split()).lower()
+    prefix = "".join(text[value : following.start()].split()).lower()
     # A wrap inside a standard scheme can leave a scheme-shaped suffix.
     part = following[0].partition(":")[0].strip().lower()
     return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
@@ -337,7 +332,9 @@ def _continued_query_end(
     text: str, start: int, end: int, depth: int, unmatched: dict[str, range]
 ) -> tuple[int, bool]:
     """Find the end and closing delimiter of a query split across words."""
-    partial_name, value = _query_field(text, start, end)
+    name, value = _query_field(text, start, end)
+    pending = False
+    possible_link = False
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         if _paragraph_break(gap):
@@ -346,31 +343,50 @@ def _continued_query_end(
         stop, closed, next_depth = _address_end(text, start, at, depth)
         word = text[at:stop]
         following = _next_address(text, start, at, stop)
-        if _HTML_TAG_RE.match(text, at) or (
-            (following or "&" not in word) and _markup_at(text, at, unmatched)
-        ):
+        if _HTML_TAG_RE.match(text, at):
             break
         awaiting_value = value == end
-        if following:
-            _, assigned = _query_field(text, at, following.start(), partial_name, value)
-            if not _assigned_url(text, assigned, following):
-                break
         assignment = (
-            partial_name or awaiting_value or following or "?" in word or "&" in word
+            name is not None
+            or awaiting_value
+            or following
+            or "?" in word
+            or "&" in word
         )
-        if (
+        markup = (following or "&" not in word) and _markup_at(text, at, unmatched)
+        if following:
+            _, assigned = _query_field(text, at, following.start(), name, value)
+            if markup or assigned is None:
+                break
+            if not _assigned_url(text, assigned, following):
+                # A wrap inside a scheme can look like another link. Don't
+                # read past a second candidate while deciding which it is.
+                if possible_link:
+                    break
+                possible_link = pending = True
+        elif markup or (
             not assignment
             and not depth
             and not ("\t" in gap or _LINE_BREAK_RE.search(gap))
         ):
-            break
+            if name is None and value is None:
+                break
+            pending = True
+
         depth = next_depth
+        # Check each completed parameter once. Ordinary assignments and markup
+        # after a separate link cannot confirm a wrapped query.
+        if pending and "=" in word and _continues_outer_query(text, name, at, stop):
+            pending = possible_link = False
+        name, value = _query_field(text, at, stop, name, value)
+        if pending:
+            if closed or "?" in word:
+                break
+            continue
         if closed:
             return stop, True
-        if assignment:
-            partial_name, value = _query_field(text, at, stop, partial_name, value)
-            if "=" in word or awaiting_value or following:
-                end = stop
+        if assignment and ("=" in word or awaiting_value or following):
+            end = stop
     return end, False
 
 
