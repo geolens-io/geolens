@@ -945,6 +945,11 @@ workers stopped, fix the cause and retry the same version. If you used
 [recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 before you retry.
 
+The 1.37 worker can fail when it restages a service layer with curved
+geometry. After a rollback, wait until 1.38 is running again to retry a
+refresh or replacement from that layer. Review the new results before
+accepting any changes.
+
 Let running imports and analyses finish before you upgrade. The 1.37
 containers are still killed at once when they stop, which leaves their jobs
 marked as running until recovery finds them. From 1.38, `docker compose stop`

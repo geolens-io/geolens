@@ -16,6 +16,46 @@ const MIN_ROWS_HEIGHT = 24;
 const PANELS = '[data-map-panel]';
 const SIDE_COLUMNS = '.maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right, [data-map-legend]';
 
+const mapFrame = (container: Element) => container.closest('[data-map-frame]') ?? container;
+const COLUMN_SELECTOR = `${PANELS}, ${SIDE_COLUMNS}`;
+
+/** Absolute panels can appear or disappear without resizing the popup or map. */
+export function observePopupLayout(root: Element, container: Element, fit: () => void) {
+  const frame = mapFrame(container);
+  // Changing the popup width inside a resize callback can trigger a resize loop.
+  let pending = 0;
+  const schedule = () => {
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(fit);
+  };
+  const sizes = new ResizeObserver(schedule);
+  sizes.observe(root);
+  sizes.observe(container);
+  for (const column of frame.querySelectorAll(COLUMN_SELECTOR)) sizes.observe(column);
+  const updateColumn = (column: Element) => {
+    if (frame.contains(column)) sizes.observe(column);
+    else sizes.unobserve(column);
+    schedule();
+  };
+  const updateTree = (node: Node) => {
+    if (!(node instanceof Element)) return;
+    if (node.matches(COLUMN_SELECTOR)) updateColumn(node);
+    node.querySelectorAll(COLUMN_SELECTOR).forEach(updateColumn);
+  };
+  const changes = new MutationObserver((records) => {
+    for (const record of records) {
+      record.addedNodes.forEach(updateTree);
+      record.removedNodes.forEach(updateTree);
+    }
+  });
+  changes.observe(frame, { childList: true, subtree: true });
+  return () => {
+    changes.disconnect();
+    sizes.disconnect();
+    cancelAnimationFrame(pending);
+  };
+}
+
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
 /**
@@ -74,7 +114,7 @@ export function fitPopup(popup: Popup, map: Pick<Map, 'project'>) {
   const box = container.getBoundingClientRect();
   if (box.width === 0 || box.height === 0) return;
 
-  const frame = container.closest('[data-map-frame]') ?? container;
+  const frame = mapFrame(container);
   const covered = getComputedStyle(container);
   const columns = [
     { ...edges(box), right: box.left + pixels(covered, '--map-free-start') },

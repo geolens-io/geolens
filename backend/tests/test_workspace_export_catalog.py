@@ -263,6 +263,11 @@ def test_a_credential_split_by_a_space_or_line_break_goes_whole(written, kept, g
         "A https://a.example/x?u=https://u:zzSEC RETzz@b.example/ in a text.",
         "A https://a.example/x?token=zzSECRETzz\nzzRet in a text.",
         "A https://a.example/x?token=zzSEC\n RetXYZ in a text.",
+        "A https://a.example/x?token=zzSEC\nretzz in a text.",
+        "A https://a.example/x?token=zzSEC\nret\nzz in a text.",
+        "A https://a.example/x?token=zzSEC\r\n  retzz in a text.",
+        "A https://a.example/x?token=zzSEC\tretzz in a text.",
+        "A https://a.example/x?token=zzSEC\u2028retzz in a text.",
     ],
     ids=lambda _: "case",
 )
@@ -277,6 +282,25 @@ def test_a_break_anywhere_in_a_link_hides_no_credential(written):
 
 
 @pytest.mark.parametrize(
+    ("word", "redacted"),
+    [
+        ("a" * 8000, False),
+        ("abcdefgh١" * 800, False),
+        ("aB12345", False),
+        ("abcd-ABCD1234", False),
+        ("abcdABCD1", True),
+        ("abcdefgh١X", True),
+        ("计划-abcDef12", True),
+    ],
+    ids=lambda _: "case",
+)
+def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
+    written = f"See https://a.example/x?token={SECRET} and {word} for details."
+    kept = "" if redacted else f" and {word}"
+    assert author_address(written) == f"See https://a.example/x{kept} for details."
+
+
+@pytest.mark.parametrize(
     "written",
     [
         "https://a.example/?sources=https://b.example/z,https://c.example/z&layer=3",
@@ -284,6 +308,14 @@ def test_a_break_anywhere_in_a_link_hides_no_credential(written):
         "https://[2001:db8::1]/@team",
         "https://[2001:db8::1]:8443/@team",
         "https://GIS.EXAMPLE:8080\nContact: user@city.example",
+        "https://maps.example:8443\nKontakt: karten@stadt.example",
+        "https://maps.example:8443\nKontakt karten+team@stadt.example",
+        "https://maps.example:8443 or contact maps1@example.org.",
+        "https://maps.example:8443\r\nCorreo:mapas@ciudad.example",
+        "https://maps.example:8443\n(maps@example.org)",
+        "https://maps.example:8443.\ninfo@example.org",
+        "https://maps.example:8443\n\ninfo@example.org",
+        "https://maps.example:8443 is maintained by maps@example.org",
         "See https://GIS.Example:8443/wms?service=WMS&layers=a,b for coverage.",
         "https://GIS.Example:8443/WMS?contact=maps@city.example",
         "See https://intranet or contact maps@example.org.",
@@ -317,6 +349,40 @@ def test_export_keeps_authored_map_links(written):
         (f"https://[2001:db8::1]/@team?token={SECRET}", "<unparsable URL>"),
         ("https://zzSEC\n Ret\nzz@a.example", "https://a.example"),
         ("https://user zzSEC RETzz@a.example", "https://a.example"),
+        ("https://user.example:123\n@maps.example", "https://maps.example"),
+        ("https://user.example:123\r\nextra@maps.example", "https://maps.example"),
+        ("https://user.example:123\nextra\n@maps.example", "https://maps.example"),
+        ("https://user.example:123\tmore@maps.example", "https://maps.example"),
+        ("https://user.example:123\nextra@maps.example.", "https://maps.example."),
+        ("https://élise.example:123\nmore@maps.example", "https://maps.example"),
+        (
+            "See https://maps.example/map?token=zzSEC\nretzz, then continue.",
+            "See https://maps.example/map, then continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\nretzz: continue.",
+            "See https://maps.example/map: continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC in the map.",
+            "See https://maps.example/map in the map.",
+        ),
+        (
+            "Voir https://maps.example/map?token=zzSEC\r\n\r\ntexte de la carte.",
+            "Voir https://maps.example/map\r\n\r\ntexte de la carte.",
+        ),
+        (
+            "图 https://maps.example/map?token=zzSEC\n\n第二段。",
+            "图 https://maps.example/map\n\n第二段。",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\u2029more details.",
+            "See https://maps.example/map\u2029more details.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\nKontakt: karten@example.org",
+            "See https://maps.example/map\nKontakt: karten@example.org",
+        ),
         (
             f"See (https://u:{SECRET})@maps.example/map) today.",
             "See (https://maps.example/map) today.",

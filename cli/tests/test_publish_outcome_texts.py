@@ -12,6 +12,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from rich.text import Text
 
 from geolens_cli.main import app
 from tests.test_publish_unit import (  # noqa: F401 -- fixtures
@@ -154,7 +155,7 @@ def test_status_takes_one_valid_id(invoke, args):
 def test_an_empty_status_id_is_refused_by_its_name(invoke, args, refusal):
     refused = invoke("status", *args)
     assert refused.exit_code == 2, refused.output
-    shown = re.sub(r"[\s│]+", " ", refused.output)
+    shown = re.sub(r"[\s│]+", " ", Text.from_ansi(refused.output).plain)
     assert all(part in shown for part in refusal)
 
 

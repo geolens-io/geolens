@@ -10,7 +10,7 @@ import { truncateGraphemes } from '@/lib/text';
 import { splitTextWithUrls, classifyUrl } from '@/lib/popup-rich-text';
 import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
 import { substitutePopupTemplate } from '@/lib/popup-template';
-import { fitPopup } from '@/components/map/popup-fit';
+import { fitPopup, observePopupLayout } from '@/components/map/popup-fit';
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
@@ -126,7 +126,6 @@ export function FeaturePopup({
     };
   }, []);
 
-  // Fitted again as rows load, another feature shows, or the map moves or changes size.
   // A click on another feature moves the open popup without a map event.
   useEffect(() => {
     const popup = popupRef.current;
@@ -136,12 +135,10 @@ export function FeaturePopup({
     const fit = () => fitPopup(popup, map);
     fit();
     map.on('move', fit);
-    const observer = new ResizeObserver(fit);
-    observer.observe(root);
-    observer.observe(container);
+    const stopObserving = observePopupLayout(root, container, fit);
     return () => {
       map.off('move', fit);
-      observer.disconnect();
+      stopObserving();
     };
   }, [map, longitude, latitude, features, activeIndex]);
 

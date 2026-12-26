@@ -30,7 +30,7 @@ _NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}/|(?=[^\s\"'<>?@]{{0,2048}
 _DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
 _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
-_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+_LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}{_WITH_HOST_RE.pattern}")
@@ -48,17 +48,16 @@ _HOST_RE = re.compile(
     r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?",
     re.IGNORECASE,
 )
+_CONTACT_LABEL = r"(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo)"
+_CONTACT_LINE_RE = re.compile(rf"\b{_CONTACT_LABEL}:?\s+\S*@")
 _MENTION_RE = re.compile(
-    r"[\"'(<\[*]*(?:(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo):)?"
+    rf"[\"'(<\[*]*(?:{_CONTACT_LABEL}:)?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*]*"
 )
 _PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
 _NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
 _PLAIN_NUMBER_RE = re.compile(r"\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
-# A piece of a key, which no person writes.
-_RANDOM_RE = re.compile(
-    r"(?=[a-zA-Z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[A-Za-z0-9]{8,}"
-)
+_KEY_RUN_RE = re.compile(r"[A-Za-z0-9]{8}[A-Za-z\d]*")
 # How many words of a broken credential may look like a person's before one like that.
 _MAX_BETWEEN = 2
 # Further from its scheme than this, a word isn't taken for part of an address.
@@ -230,6 +229,21 @@ def _is_plain(word: str) -> bool:
     )
 
 
+def _has_key_fragment(word: str) -> bool:
+    # Each run starts with eight ASCII characters. A qualifying suffix also
+    # qualifies the whole run, so there is no need to rescan every suffix.
+    return any(
+        re.search("[A-Z]", run) and re.search("[a-z]", run) and re.search(r"\d", run)
+        for run in _KEY_RUN_RE.findall(word)
+    )
+
+
+def _paragraph_break(text: str) -> bool:
+    return "\u2029" in text or any(
+        not line.strip() for line in _LINE_BREAK_RE.split(text)[1:-1]
+    )
+
+
 def _credential_end(text: str, start: int, end: int) -> int:
     """Where a credential at the end of the address ``text[start:end]`` ends.
 
@@ -261,32 +275,28 @@ def _credential_end(text: str, start: int, end: int) -> int:
             break
         if following:
             word = word[: following.start()]
-        alone = breaks and text[match.end() : match.end() + 1] in "\r\n"
-        cut_off = match.start() == end == kept
-        if cut_off and breaks > 1 and re.fullmatch(r"\{\{[^{}]+\}\}", value):
+        cut_off = match.start() == kept
+        if cut_off and not empty and _paragraph_break(gap):
             break
-        if breaks > 1 or (between and not wrapped):
-            belongs = empty or _RANDOM_RE.search(word)
-        else:
-            belongs = empty or not _is_plain(word)
-        if (
-            cut_off
-            and not empty
-            and not breaks
-            and _NAME_RE.fullmatch(word.strip(_TAIL))
-        ):
+        if cut_off and (breaks or wrapped):
+            # A line wrap or tab can split a token into ordinary lowercase words.
+            belongs = empty or not (
+                _MENTION_RE.fullmatch(word)
+                or _CONTACT_LINE_RE.match(text, match.start(2))
+            )
+        elif breaks > 1 or (between and not wrapped):
+            belongs = empty or _has_key_fragment(word)
+        elif cut_off and not empty and _NAME_RE.fullmatch(word.strip(_TAIL)):
             # Capitalised names such as GeoLens and ArcGIS also look like keys.
             belongs = False
-        elif cut_off:
+        else:
             belongs = (
-                belongs
-                or (breaks < 2 and re.search(r"[a-z][A-Z]", word))
-                or (alone and (not _is_plain(word) or breaks < 2 and word.isalpha()))
+                empty
+                or not _is_plain(word)
+                or (cut_off and re.search(r"[a-z][A-Z]", word))
             )
         if belongs:
-            kept = (
-                match.start(2) + len(word.rstrip(_TAIL)) if following else match.end()
-            )
+            kept = match.start(2) + len(word.rstrip(_TAIL))
             between = 0
         elif breaks > 1:
             break
@@ -303,19 +313,32 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
         return False
     # Keep the IPv6 closing bracket and a possible password delimiter.
     authority = name.rstrip(_TAIL.replace("]", "").replace(":", ""))
-    if _HOST_RE.fullmatch(authority) or _is_ipv6_host(authority):
+    host = _HOST_RE.fullmatch(authority)
+    if _is_ipv6_host(authority) or (host and ":" not in authority):
         return True
-    # A single label and numeric port can also start a wrapped username
-    # and password. Require intervening prose with no credential fragments.
-    label, separator, port = authority.partition(":")
+    # Even a dotted username and numeric password look like a host and port.
+    # Require a separate contact label, punctuation or intervening prose.
+    label, _, port = authority.partition(":")
+    if not host and not re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", authority):
+        return False
+    local = word.partition("@")[0]
+    if (
+        name != authority
+        or word[0] in "\"'(<[*"
+        or ":" in local
+        or between.rstrip().endswith(":")
+        or _CONTACT_LINE_RE.search(between + word)
+        or _paragraph_break(between)
+    ):
+        return True
     return bool(
-        re.fullmatch(_LABEL, label)
-        and (not separator or re.fullmatch(r"\d{1,5}", port))
-        and between.strip()
-        and not re.search(r"[\t\r\n:]", between)
-        and _is_plain(label)
+        between.strip()
+        and ":" not in between
+        and "\t" not in between
+        and not _LINE_BREAK_RE.search(between)
+        and (host or _is_plain(label))
         and all(_is_plain(part) for part in between.split())
-        and (not port or _is_plain(word.partition("@")[0]))
+        and (not port or _is_plain(local))
     )
 
 

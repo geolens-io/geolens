@@ -11,7 +11,11 @@ and releases use semantic versioning.
 
 - Preview and import now refuse a zipped Shapefile missing its `.shx` index
   or `.dbf` attributes and name the missing file. This also applies to files
-  imported by URL and dataset replacements.
+  imported by URL and dataset replacements. The import preview returns 422
+  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
+  fields in `detail` name the two files.
+- GeoLens can now check service layers that contain curved geometry, such as
+  circular arcs. This check used to fail during a refresh or replacement.
 
 ## [1.38.0] - 2026-12-26
 
@@ -466,9 +470,10 @@ restart and what to do when an upgrade fails partway.
   GeoLens can match the file by address when the last publish used 1.38.0 or
   later and the address contains no credentials. In that case, changing details
   such as the title triggers warning `A054` because GeoLens didn't read the file
-  again. Changing only visibility or groups skips this warning. GeoLens still
-  refuses a different file or address, a change to `crs`, or an update to data
-  changed in GeoLens since the last publish.
+  again. Changing only visibility or groups skips this warning. A new address
+  requires a matching checksum. GeoLens still refuses a different checksum,
+  a change to `crs` or an update to data changed in GeoLens since the last
+  publish.
 - When a publish changes a dataset's details or sharing without importing its
   data, the dataset's history now names the fields that changed. It used to name
   only the visibility, even when that stayed the same.

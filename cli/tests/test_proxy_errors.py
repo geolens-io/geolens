@@ -67,7 +67,13 @@ def test_the_proxy_named_is_the_one_the_request_used(proxy_env, env, named):
         ("https://x.example.com:8443/api", "x.example.com"),
         ("https://x.example.com/api", "x.example.com:443"),
         ("https://x.example.com/api", "x.example.com:8443"),
+        ("https://127.0.0.1:8443/api", "127.0.0.1"),
+        ("https://127.0.0.1:8443/api", "127.0.0.1:8443"),
+        ("https://127.0.0.1/api", "127.0.0.1:8443"),
         ("https://[::1]:8443/api", "::1"),
+        ("https://[::1]:8443/api", "::1:8443"),
+        ("https://[::1:8443]/api", "::1"),
+        ("https://[::1:8443]/api", "::1:8443"),
     ],
 )
 def test_a_port_in_no_proxy_counts_as_it_does_for_the_request(

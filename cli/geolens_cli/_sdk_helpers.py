@@ -530,13 +530,17 @@ def _proxy_address(exc: Any) -> str | None:
         url = exc.request.url
         proxies = getproxies()
         proxy = proxies.get(url.scheme) or proxies.get("all")
-        # NO_PROXY can name a host with its port. httpx knows no port for a
-        # scheme's default one, so such an entry doesn't match there either.
-        if (
-            not proxy
-            or proxy_bypass(url.host)
-            or (url.port and proxy_bypass(f"{url.host}:{url.port}"))
-        ):
+        if not proxy:
+            return None
+        if ":" in url.host and "no" in proxies:
+            # HTTPX treats a bare IPv6 entry as one address. urllib would
+            # strip a final decimal group as a port, even without brackets.
+            if any(
+                entry.strip().lower() in ("*", url.host)
+                for entry in proxies["no"].split(",")
+            ):
+                return None
+        elif proxy_bypass(f"{url.host}:{url.port}" if url.port else url.host):
             return None
         parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
         host, port = parts.hostname, parts.port
