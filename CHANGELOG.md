@@ -7,16 +7,6 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
-### Fixed
-
-- Preview and import now refuse a zipped Shapefile missing its `.shx` index
-  or `.dbf` attributes and name the missing file. This also applies to files
-  imported by URL and dataset replacements. The import preview returns 422
-  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
-  fields in `detail` name the two files.
-- GeoLens can now check service layers that contain curved geometry, such as
-  circular arcs. This check used to fail during a refresh or replacement.
-
 ## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
@@ -866,6 +856,8 @@ restart and what to do when an upgrade fails partway.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
+- GeoLens can now check service layers that contain curved geometry, such as
+  circular arcs. This check used to fail during a refresh or replacement.
 - A failed refresh updates the dataset's source health. A web service, STAC
   catalog or SQL Server table that stopped answering used to stay "Healthy"
   beside a new "Last checked" time, or keep its old time. It now reads
@@ -888,6 +880,11 @@ restart and what to do when an upgrade fails partway.
   to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
+- Preview and import now refuse a zipped Shapefile missing its `.shx` index
+  or `.dbf` attributes and name the missing file. This also applies to files
+  imported by URL and dataset replacements. The import preview returns 422
+  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
+  fields in `detail` name the two files.
 - An import that still owes the archive of its original, and whose staged
   upload is gone, is no longer retried every four hours without end. After a
   day it goes to review with a reason, and an administrator decides what to do
