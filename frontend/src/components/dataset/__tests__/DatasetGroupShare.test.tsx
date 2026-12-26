@@ -48,6 +48,18 @@ describe('DatasetGroupShare', () => {
     groupAdmin.value = false;
   });
 
+  it('warns when the dataset was made public meanwhile', async () => {
+    mockSet.mockResolvedValue({ visibility: 'public', groups: [] } as never);
+    const user = setup({ visibility: 'restricted', groups: [SURVEYORS] });
+    await user.click(await screen.findByRole('button', { name: 'Remove Surveyors' }));
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('the visibility is now Public.')),
+    );
+    expect(screen.queryByText(/^Groups saved/)).not.toBeInTheDocument();
+  });
+
   it('names the chosen-groups list after the dataset', async () => {
     setup({ visibility: 'restricted', groups: [SURVEYORS] });
     expect(await screen.findByRole('list', { name: 'Groups this dataset is shared with' })).toBeInTheDocument();

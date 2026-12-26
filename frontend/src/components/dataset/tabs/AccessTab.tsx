@@ -65,6 +65,8 @@ interface AccessTabProps {
   /** Owner or admin, whatever their role permits: who the dataset's key list
    * and revoke endpoints serve. Defaults to `canEdit`. */
   canManageKeys?: boolean;
+  /** Reports whether group changes are waiting for "Save groups". */
+  onGroupsDirtyChange?: (dirty: boolean) => void;
 }
 
 /** The visibility values this control can move a dataset TO, in ladder order.
@@ -117,15 +119,25 @@ function TileUrlSection({ tileUrl }: { tileUrl: string }) {
   );
 }
 
-/** Build the curl URL with ?limit=10, safely handling relative URLs. */
-function buildCurlUrl(ogcFeaturesUrl: string): string {
+/** Set the page size on an items URL that may be relative or already have a query. */
+function withLimit(ogcFeaturesUrl: string, limit: number): string {
   try {
     const url = new URL(ogcFeaturesUrl);
-    url.searchParams.set('limit', '10');
+    url.searchParams.set('limit', String(limit));
     return url.toString();
   } catch {
     const separator = ogcFeaturesUrl.includes('?') ? '&' : '?';
-    return `${ogcFeaturesUrl}${separator}limit=10`;
+    return `${ogcFeaturesUrl}${separator}limit=${limit}`;
+  }
+}
+
+/** Whether an address is on this GeoLens server. A key never belongs in a request to another one. */
+function isOnThisServer(address: string, apiBaseUrl: string): boolean {
+  try {
+    const apiBase = new URL(apiBaseUrl, window.location.href);
+    return new URL(address, apiBase).origin === apiBase.origin;
+  } catch {
+    return false;
   }
 }
 
@@ -141,7 +153,7 @@ from urllib.request import Request, urlopen
 import geopandas as gpd
 
 # Loads every feature, 5,000 at a time
-url = "${ogcFeaturesUrl}?limit=5000"
+url = "${withLimit(ogcFeaturesUrl, 5000)}"
 headers = {${needsKey ? '"X-Api-Key": "YOUR_API_KEY"' : ''}}
 features = []
 while url:
@@ -189,11 +201,14 @@ function ApiSnippet({
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
-  const curlUrl = buildCurlUrl(ogcFeaturesUrl);
-  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, needsKey);
+  const curlUrl = withLimit(ogcFeaturesUrl, 10);
+  // Asked about the address as printed: a stored one can read as a path on this server and still print another host.
+  const itemsNeedKey = needsKey && isOnThisServer(curlUrl, apiBaseUrl);
+  const curlKey = itemsNeedKey ? '-H "X-Api-Key: YOUR_API_KEY" ' : '';
+  const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, itemsNeedKey);
 
   const plainText: Record<SnippetTab, string> = {
-    curl: `# Fetch the first 10 features as GeoJSON\ncurl "${curlUrl}"`,
+    curl: `# Fetch the first 10 features as GeoJSON\ncurl ${curlKey}"${curlUrl}"`,
     python: pythonSnippet,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
@@ -202,7 +217,7 @@ function ApiSnippet({
     curl: (
       <>
         <span className={SYN.com}>{'# Fetch the first 10 features as GeoJSON'}</span>{'\n'}
-        curl <span className={SYN.str}>{`"${curlUrl}"`}</span>
+        curl {curlKey}<span className={SYN.str}>{`"${curlUrl}"`}</span>
       </>
     ),
     python: highlightPython(pythonSnippet),
@@ -272,11 +287,15 @@ function ApiSnippet({
           {highlighted[activeTab]}
         </SnippetPre>
       </div>
+      {/* The QGIS example always connects to this server. */}
+      {(activeTab === 'qgis' ? needsKey : itemsNeedKey) && (
+        <p className="mt-2 text-xs text-muted-foreground">{t('distributions.snippetKeyHint')}</p>
+      )}
     </section>
   );
 }
 
-export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }: AccessTabProps) {
+export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit, onGroupsDirtyChange }: AccessTabProps) {
   const { t } = useTranslation('dataset');
   const { endpoints, publicApiBaseUrl } = useDatasetAccessEndpoints(dataset);
   const updateDataset = useUpdateDataset(dataset.id);
@@ -312,7 +331,11 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
       { datasetId: dataset.id, data: { visibility }, starts: { visibility: visibilityStart.current } },
       {
         onSuccess: (result) => {
-          toast.success(t('metadataEdit.visibilityUpdated'));
+          if (result?.visibility && result.visibility !== visibility) {
+            toast.warning(t('groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, result.visibility) }));
+          } else {
+            toast.success(t('metadataEdit.visibilityUpdated'));
+          }
           // When the preflight probe failed, the PATCH response is the only
           // warning surface left; reading it makes "a failed probe never
           // blocks" a fallback instead of a hole.
@@ -465,6 +488,7 @@ export function AccessTab({ dataset, canEdit = false, canManageKeys = canEdit }:
               datasetId={dataset.id}
               visibility={dataset.visibility}
               groups={dataset.groups}
+              onUnsavedChange={onGroupsDirtyChange}
             />
           )}
         </CardContent>

@@ -61,6 +61,10 @@
     "saving": "Guardando…",
     "saved": "Detalles guardados",
     "saveFailed": "No se pudieron guardar los detalles",
+    "combinedFailed": "No se pudieron guardar los detalles y los grupos a la vez. Tus cambios siguen aquí.",
+    "stillShared": "Guardado, pero la historia no es privada: estos grupos aún pueden leerla porque se añadieron entretanto en otro lugar: {{groups}}. Para quitarles el acceso, elimínalos arriba y guarda de nuevo.",
+    "sharingReadFailed": "No se pudo comprobar quién puede leer esta historia. Vuelve a intentarlo para cambiar con quién se comparte. Puedes guardar los demás detalles.",
+    "stillSharedUnknown": "Guardado, pero la historia sigue compartida con al menos un grupo y no se pudo comprobar la lista de grupos.",
     "cover": {
       "heading": "Imagen de portada",
       "hint": "Se muestra en la tarjeta de la historia y sobre su primer capítulo. Cambia al guardar estos detalles.",
@@ -320,8 +324,6 @@
     "effectRestricted": "Al guardar cambian los grupos que pueden leer esta historia.",
     "effectToPrivate": "Al guardar se quita el último grupo. Solo tú y los administradores pueden leer esta historia.",
     "effectKept": "Los grupos no cambian ahora quién puede leer esta historia. Se aplican si la haces privada.",
-    "save": "Guardar grupos",
-    "saving": "Guardando grupos…",
     "saved": "Grupos guardados.",
     "savedRestricted": "Grupos guardados. Esta historia ahora solo se comparte con grupos concretos.",
     "savedPrivate": "Grupos quitados. Solo tú y los administradores pueden leer esta historia.",
@@ -329,12 +331,17 @@
     "sharedMaps_many": "Grupos guardados, y {{count}} de tus mapas ahora se comparten con ellos.",
     "sharedMaps_other": "Grupos guardados, y {{count}} de tus mapas ahora se comparten con ellos.",
     "failed": "No se pudieron guardar los grupos",
+    "mapsCleared": "Ya no hace falta compartir ningún mapa. Revisa los cambios y vuelve a guardar.",
+    "notSaved": "El cambio de grupos aún no se ha guardado.",
     "blockedTitle": "Estos grupos no pueden leer algunos mapas",
     "blockedCanShare": "Algunas personas de estos grupos no pueden abrir los mapas siguientes. Comparte también tus mapas con los grupos o quita las escenas que los usan.",
     "blockedCannotShare": "Algunas personas de estos grupos no pueden abrir los mapas siguientes y no puedes compartirlos todos. Pide al propietario de cada mapa que lo comparta con los grupos o quita las escenas que los usan.",
     "cannotShareMap": "(no puedes compartir este mapa)",
     "shareMaps": "Compartir mis mapas y guardar",
-    "sharingRevokesLinks": "Un mapa privado que compartas así deja de funcionar con su enlace para compartir y sus códigos de inserción, y las capas que los grupos no pueden leer siguen ocultas para ellos."
+    "sharingRevokesLinks": "Un mapa privado que compartas así deja de funcionar con su enlace para compartir y sus códigos de inserción, y las capas que los grupos no pueden leer siguen ocultas para ellos.",
+    "hiddenTitle": "Estos grupos no ven algunos datos",
+    "hiddenDescription": "Los grupos se guardaron, pero algunas personas de ellos no pueden abrir los conjuntos de datos siguientes, así que esas capas les faltan en los mapas de la historia. Cada conjunto de datos debe estar publicado y compartido con los grupos en su pestaña Acceso. Solo su propietario o un administrador puede hacerlo.",
+    "hiddenFrom": "No pueden abrirlo: {{groups}}"
   },
   "readerSettings": {
     "heading": "Ajustes del lector",

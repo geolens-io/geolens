@@ -17,6 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { ApiKeyStoppedNote } from '@/components/admin/ApiKeyStoppedNote';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,7 +33,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useExpiryClock } from '@/hooks/use-expiry-clock';
-import { isApiKeyExpired } from '@/lib/api-key-expiry';
+import { apiKeyStatus } from '@/lib/api-key-expiry';
 import { formatDate } from '@/lib/format';
 import { formatLastUsedRelativeTime } from '@/lib/relative-time';
 import { semanticBadgeColors } from '@/lib/status-colors';
@@ -195,7 +196,7 @@ export function DatasetWriteKeys({
         {keys && keys.length > 0 && (
           <ul className="space-y-2">
             {keys.map((key) => {
-              const expired = isApiKeyExpired(key.expires_at, now);
+              const status = apiKeyStatus(key, now);
               return (
                 <li
                   key={key.id}
@@ -212,9 +213,9 @@ export function DatasetWriteKeys({
                           {t('writeKeys.kindAppend')}
                         </Badge>
                       )}
-                      {expired ? (
+                      {status !== 'active' ? (
                         <Badge className={`px-1.5 ${semanticBadgeColors.destructive}`}>
-                          {t('admin:apiKeys.expired')}
+                          {t(`admin:apiKeys.${status}`)}
                         </Badge>
                       ) : (
                         key.expires_at && (
@@ -230,6 +231,7 @@ export function DatasetWriteKeys({
                       )}
                       {t('admin:apiKeys.created', { date: formatDate(key.created_at) })} · {key.last_used_at && `${t('admin:apiKeys.lastUsed')} `}{formatLastUsedRelativeTime(key.last_used_at, t)}
                     </div>
+                    <ApiKeyStoppedNote apiKey={key} now={now} />
                   </div>
                   <Button
                     variant="ghost"

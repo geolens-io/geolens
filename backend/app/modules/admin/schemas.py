@@ -14,9 +14,11 @@ from pydantic import (
 )
 
 from app.core.text import normalize_nfc
+from app.modules.auth.models import ApiKeyStoppedReason
 from app.modules.auth.schemas import (
     ALL_API_KEY_SCOPE_DESCRIPTION,
     API_KEY_SCOPE_DESCRIPTION,
+    API_KEY_STOPPED_REASON_DESCRIPTION,
     VALID_ROLES,
     UserResponse,
     validate_future_expiry,
@@ -660,7 +662,10 @@ class AdminApiKeyListItem(BaseModel):
         description="Non-secret key identifier; null for legacy keys."
     )
     is_active: bool = Field(
-        description="Whether the key is active. Inactive keys cannot authenticate."
+        description=(
+            "False once the key is revoked. A key that isn't revoked can still "
+            "have stopped: see `stopped_reason`."
+        )
     )
     expires_at: datetime | None = Field(
         default=None,
@@ -677,6 +682,9 @@ class AdminApiKeyListItem(BaseModel):
     created_at: datetime = Field(description="Timestamp when the key was created.")
     last_used_at: datetime | None = Field(
         description="Timestamp of the most recent successful authentication using this key."
+    )
+    stopped_reason: ApiKeyStoppedReason | None = Field(
+        default=None, description=API_KEY_STOPPED_REASON_DESCRIPTION
     )
 
 

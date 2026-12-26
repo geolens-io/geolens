@@ -23,7 +23,9 @@ from app.modules.catalog.maps.service_crud import (
 from app.modules.catalog.maps.service_diff import apply_layer_diff
 from app.modules.catalog.maps.service_group_gaps import (
     DatasetGroupNotJoinedError,
+    HiddenDataset,
     LayersHiddenFromGroupsError,
+    datasets_hidden_in_maps,
 )
 from app.modules.catalog.maps.service_groups import (
     lock_layer_datasets,
@@ -99,6 +101,8 @@ __all__ = [
     "map_groups",
     "map_group_layer_gaps",
     "DatasetGroupNotJoinedError",
+    "HiddenDataset",
+    "datasets_hidden_in_maps",
     "LayersHiddenFromGroupsError",
     "RestrictedWithoutGroupsError",
     "record_map_groups_change",

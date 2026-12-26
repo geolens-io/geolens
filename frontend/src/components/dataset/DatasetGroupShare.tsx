@@ -2,10 +2,11 @@ import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useSetDatasetGroups } from '@/components/dataset/hooks/use-dataset';
+import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
-import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { audienceDiffers, groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
 import { formatMutationError } from '@/lib/error-map';
 import { getVisibilityLabel } from '@/i18n/labels';
 import type { GroupRef } from '@/types/api';
@@ -14,13 +15,16 @@ interface DatasetGroupShareProps {
   datasetId: string;
   visibility: string;
   groups: GroupRef[];
+  /** Reports whether group changes are waiting for "Save groups". */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }
 
-export function DatasetGroupShare({ datasetId, visibility, groups: current }: DatasetGroupShareProps) {
+export function DatasetGroupShare({ datasetId, visibility, groups: current, onUnsavedChange }: DatasetGroupShareProps) {
   const { t } = useTranslation('dataset');
   const save = useSetDatasetGroups();
   const pickerRef = useRef<HTMLInputElement>(null);
   const { selected, dirty, edit, reset, announcement, announce } = useGroupDraft(current);
+  useTableDraft(dirty, onUnsavedChange);
 
   function handleSave() {
     save.mutate(
@@ -28,7 +32,9 @@ export function DatasetGroupShare({ datasetId, visibility, groups: current }: Da
       {
         onSuccess: (result) => {
           reset();
-          announce(t('groupShare.saved', { visibility: getVisibilityLabel(t, result.visibility) }));
+          const now = getVisibilityLabel(t, result.visibility);
+          if (audienceDiffers(visibility, result.visibility)) toast.warning(t('groupShare.audienceDiffers', { visibility: now }));
+          else announce(t('groupShare.saved', { visibility: now }));
           if (result.metadata_warnings?.length) toast.warning(result.metadata_warnings[0]);
           pickerRef.current?.focus();
         },

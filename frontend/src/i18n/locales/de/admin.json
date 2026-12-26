@@ -473,6 +473,12 @@
     "retry": "Erneut versuchen",
     "active": "Aktiv",
     "revoked": "Widerrufen",
+    "stopped": "Unwirksam",
+    "stoppedReason": {
+      "account_changed": "Dieser Schlüssel funktioniert nicht mehr, seit sich Rolle, Passwort, Anmeldemethode oder Status des Kontos geändert hat. Erstellen Sie als Ersatz einen neuen Schlüssel.",
+      "account_inactive": "Dieser Schlüssel funktioniert nicht, weil das Konto nicht aktiv ist.",
+      "withheld": "Dieser Schlüssel funktioniert nicht mehr. Den Grund sehen nur die Person, die ihn erstellt hat, und Administratoren."
+    },
     "created": "Erstellt {{date}}",
     "lastUsed": "Zuletzt verwendet:",
     "neverUsed": "Nie verwendet",

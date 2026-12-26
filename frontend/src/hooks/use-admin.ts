@@ -254,8 +254,10 @@ export function useUpdateUser() {
   return useMutation({
     mutationFn: ({ userId, data }: { userId: string; data: { email?: string | null; is_active?: boolean; status?: 'active' | 'suspended' | 'deactivated'; role?: string } }) =>
       updateUser(userId, data),
-    onSuccess: () => {
+    onSuccess: (_user, { userId }) => {
       qc.invalidateQueries({ queryKey: queryKeys.admin.allUsers });
+      // A role or status change stops the account's API keys.
+      qc.invalidateQueries({ queryKey: queryKeys.admin.apiKeys(userId) });
       toast.success(i18n.t('admin:users.toasts.updated'));
     },
     onError: () => { toast.error(i18n.t('admin:errors.updateUserFailed')); },
@@ -279,11 +281,16 @@ export function useDeactivateUser() {
 }
 
 export function useResetUserPassword() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ userId, password }: { userId: string; password: string }) =>
       resetUserPassword(userId, password),
-    // No invalidation: a reset changes no field the user list renders.
-    onSuccess: () => { toast.success(i18n.t('admin:users.toasts.passwordReset')); },
+    // A reset changes no field the user list renders, but it stops the
+    // account's API keys.
+    onSuccess: (_user, { userId }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.admin.apiKeys(userId) });
+      toast.success(i18n.t('admin:users.toasts.passwordReset'));
+    },
     // Same reasoning as useDeactivateUser: the backend reason is specific
     // (an identity-provider account, a policy refusal), so surface it.
     onError: (err) => {

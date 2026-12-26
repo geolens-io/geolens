@@ -122,10 +122,19 @@ def sync_detailed(
     becomes private. Internal and public stories keep their audience. 404 for
     an unknown group.
 
+    Optional `details` apply as in PATCH, together with the group changes.
+    The server checks the resulting audience and saves both changes or neither.
+
     409 `maps_narrower_than_story` when the published story uses maps some
-    member of a new group can't read: `detail.maps` names the ones you can
-    read, each with `can_share`, and `detail.unreadable_maps` counts the
-    rest; see `confirm`.
+    new reader can't read. `detail.maps` names the ones you can read, each
+    with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+    restricted stories can use `confirm` to share maps with groups. Widening
+    to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):
@@ -167,10 +176,19 @@ def sync(
     becomes private. Internal and public stories keep their audience. 404 for
     an unknown group.
 
+    Optional `details` apply as in PATCH, together with the group changes.
+    The server checks the resulting audience and saves both changes or neither.
+
     409 `maps_narrower_than_story` when the published story uses maps some
-    member of a new group can't read: `detail.maps` names the ones you can
-    read, each with `can_share`, and `detail.unreadable_maps` counts the
-    rest; see `confirm`.
+    new reader can't read. `detail.maps` names the ones you can read, each
+    with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+    restricted stories can use `confirm` to share maps with groups. Widening
+    to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):
@@ -207,10 +225,19 @@ async def asyncio_detailed(
     becomes private. Internal and public stories keep their audience. 404 for
     an unknown group.
 
+    Optional `details` apply as in PATCH, together with the group changes.
+    The server checks the resulting audience and saves both changes or neither.
+
     409 `maps_narrower_than_story` when the published story uses maps some
-    member of a new group can't read: `detail.maps` names the ones you can
-    read, each with `can_share`, and `detail.unreadable_maps` counts the
-    rest; see `confirm`.
+    new reader can't read. `detail.maps` names the ones you can read, each
+    with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+    restricted stories can use `confirm` to share maps with groups. Widening
+    to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):
@@ -250,10 +277,19 @@ async def asyncio(
     becomes private. Internal and public stories keep their audience. 404 for
     an unknown group.
 
+    Optional `details` apply as in PATCH, together with the group changes.
+    The server checks the resulting audience and saves both changes or neither.
+
     409 `maps_narrower_than_story` when the published story uses maps some
-    member of a new group can't read: `detail.maps` names the ones you can
-    read, each with `can_share`, and `detail.unreadable_maps` counts the
-    rest; see `confirm`.
+    new reader can't read. `detail.maps` names the ones you can read, each
+    with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+    restricted stories can use `confirm` to share maps with groups. Widening
+    to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):

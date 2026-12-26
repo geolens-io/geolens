@@ -123,7 +123,8 @@ def sync_detailed(
 
     Requires write access to the dataset. The dataset's owner and admins see
     every key bound to it, anyone else only their own. Expired keys stay
-    listed until revoked.
+    listed until revoked. Only a key's own user and admins are told what about
+    the account stopped it.
 
     Args:
         dataset_id (UUID):
@@ -164,7 +165,8 @@ def sync(
 
     Requires write access to the dataset. The dataset's owner and admins see
     every key bound to it, anyone else only their own. Expired keys stay
-    listed until revoked.
+    listed until revoked. Only a key's own user and admins are told what about
+    the account stopped it.
 
     Args:
         dataset_id (UUID):
@@ -200,7 +202,8 @@ async def asyncio_detailed(
 
     Requires write access to the dataset. The dataset's owner and admins see
     every key bound to it, anyone else only their own. Expired keys stay
-    listed until revoked.
+    listed until revoked. Only a key's own user and admins are told what about
+    the account stopped it.
 
     Args:
         dataset_id (UUID):
@@ -239,7 +242,8 @@ async def asyncio(
 
     Requires write access to the dataset. The dataset's owner and admins see
     every key bound to it, anyone else only their own. Expired keys stay
-    listed until revoked.
+    listed until revoked. Only a key's own user and admins are told what about
+    the account stopped it.
 
     Args:
         dataset_id (UUID):

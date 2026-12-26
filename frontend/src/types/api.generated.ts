@@ -2322,7 +2322,8 @@ export interface paths {
          *
          *     Requires write access to the dataset. The dataset's owner and admins see
          *     every key bound to it, anyone else only their own. Expired keys stay
-         *     listed until revoked.
+         *     listed until revoked. Only a key's own user and admins are told what about
+         *     the account stopped it.
          */
         get: operations["list_dataset_api_keys_datasets__dataset_id__api_keys_get"];
         put?: never;
@@ -6624,10 +6625,19 @@ export interface paths {
          *     becomes private. Internal and public stories keep their audience. 404 for
          *     an unknown group.
          *
+         *     Optional `details` apply as in PATCH, together with the group changes.
+         *     The server checks the resulting audience and saves both changes or neither.
+         *
          *     409 `maps_narrower_than_story` when the published story uses maps some
-         *     member of a new group can't read: `detail.maps` names the ones you can
-         *     read, each with `can_share`, and `detail.unreadable_maps` counts the
-         *     rest; see `confirm`.
+         *     new reader can't read. `detail.maps` names the ones you can read, each
+         *     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+         *     restricted stories can use `confirm` to share maps with groups. Widening
+         *     to internal or public requires maps that already reach that audience.
+         *
+         *     Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+         *     the IDs from `detail.maps`. Group-only requests may omit the IDs for
+         *     compatibility. If the maps change, review the new 409 response. When
+         *     no maps remain, retry without confirmation.
          */
         put: operations["set_story_groups_endpoint_stories__story_id__groups__put"];
         post?: never;
@@ -7077,7 +7087,7 @@ export interface components {
             fingerprint: string | null;
             /**
              * Is Active
-             * @description Whether the key is active. Inactive keys cannot authenticate.
+             * @description False once the key is revoked. A key that isn't revoked can still have stopped: see `stopped_reason`.
              */
             is_active: boolean;
             /**
@@ -7108,6 +7118,11 @@ export interface components {
              * @description Timestamp of the most recent successful authentication using this key.
              */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
         };
         /** AdminApiKeyListResponse */
         AdminApiKeyListResponse: {
@@ -7664,6 +7679,11 @@ export interface components {
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | null;
         };
         /** ApiKeyListResponse */
         ApiKeyListResponse: {
@@ -10314,6 +10334,11 @@ export interface components {
             created_at: string;
             /** Last Used At */
             last_used_at: string | null;
+            /**
+             * Stopped Reason
+             * @description Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.
+             */
+            stopped_reason?: ("revoked" | "expired" | "account_changed" | "account_inactive") | "withheld" | null;
             /**
              * User Id
              * Format: uuid
@@ -18985,6 +19010,13 @@ export interface components {
              * @description Maps this request shared with the story's new groups.
              */
             shared_map_ids?: string[];
+            /**
+             * Hidden Datasets
+             * @description Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
+             */
+            hidden_datasets?: components["schemas"]["StoryHiddenDataset"][];
+            /** @description The updated story when the request included details. */
+            story?: components["schemas"]["StoryResponse"] | null;
         };
         /** StoryGroupsUpdate */
         StoryGroupsUpdate: {
@@ -18998,6 +19030,28 @@ export interface components {
              * @description Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
              */
             confirm?: "share_maps" | null;
+            /** @description Story edits to save in the same transaction as the groups. */
+            details?: components["schemas"]["StoryUpdate"] | null;
+            /**
+             * Confirmed Map Ids
+             * @description The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
+             */
+            confirmed_map_ids?: string[] | null;
+        };
+        /** StoryHiddenDataset */
+        StoryHiddenDataset: {
+            /**
+             * Dataset Id
+             * Format: uuid
+             */
+            dataset_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Group Ids
+             * @description The story's new groups that have a member who can't read it.
+             */
+            group_ids: string[];
         };
         /** StoryListResponse */
         StoryListResponse: {
@@ -47742,6 +47796,16 @@ export interface operations {
                 geometry?: string | null;
                 /** @description Filter by collection membership */
                 collection_id?: string | null;
+                /** @description Filter created_at >= */
+                date_from?: string | null;
+                /** @description Filter created_at <= */
+                date_to?: string | null;
+                /** @description Filter data_vintage_start >= */
+                vintage_start?: string | null;
+                /** @description Filter data_vintage_end <= */
+                vintage_end?: string | null;
+                /** @description As in /search/datasets/ */
+                needs_attention?: boolean;
             };
             header?: never;
             path?: never;
@@ -53253,7 +53317,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Maps the published story uses that some new groups can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`). */
+            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`). */
             409: {
                 headers: {
                     [name: string]: unknown;

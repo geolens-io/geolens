@@ -1221,7 +1221,8 @@ def test_analysis_sql_facade_guard_sees_every_bypass_shape() -> None:
 def test_decomposed_service_modules_stay_within_size_budgets() -> None:
     """Keep split service modules and their stable facades bounded."""
     facade_line_budgets = {
-        "backend/app/modules/catalog/maps/service.py": 160,
+        # Exports what a story asks about its maps' datasets too.
+        "backend/app/modules/catalog/maps/service.py": 164,
         "backend/app/modules/catalog/search/service.py": 80,
         "backend/app/modules/catalog/datasets/domain/service.py": 155,
         "backend/app/processing/ai/chat_service.py": 487,
@@ -1350,8 +1351,9 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/router_sharing.py": 581,
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
-    # The infrastructure view adds the worker probe to the shared health probes.
-    "backend/app/modules/admin/router_operations.py": 354,
+    # Lists the keys of an account and why each stopped. The infrastructure view
+    # adds the worker probe to the shared health probes.
+    "backend/app/modules/admin/router_operations.py": 356,
     "backend/app/modules/settings/router_public.py": 195,
 }
 
@@ -1520,7 +1522,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
-    "backend/app/modules/auth/dependencies.py": 1113,
+    "backend/app/modules/auth/dependencies.py": 1105,
     # Map endpoints share response assembly, visibility and ownership checks,
     # the map_author key's limits on the routes it may write, and the map
     # version layer writes check and return, each passing the caller whose
@@ -1531,8 +1533,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # creates handle idempotent repeats and dry runs.
     "backend/app/modules/catalog/features/router.py": 1844,
     # Native search and OGC Records share visibility, query parsing and pagination;
-    # the collections routes also answer under the desktop entry's gate.
-    "backend/app/modules/catalog/search/router.py": 1507,
+    # the collections routes also answer under the desktop entry's gate, and the
+    # facet counts take the search's dates and needs_attention.
+    "backend/app/modules/catalog/search/router.py": 1519,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
@@ -1579,7 +1582,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it. The drop
     # rule for provenance ids sits beside the table it reads.
-    "backend/app/modules/catalog/authorization.py": 1824,
+    # Story and map warnings batch membership checks against the same authority.
+    "backend/app/modules/catalog/authorization.py": 1843,
 }
 
 

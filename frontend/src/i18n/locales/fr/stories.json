@@ -61,6 +61,10 @@
     "saving": "Enregistrement…",
     "saved": "Détails enregistrés",
     "saveFailed": "Impossible d'enregistrer les détails",
+    "combinedFailed": "Impossible d'enregistrer les détails et les groupes en même temps. Vos modifications sont toujours ici.",
+    "stillShared": "Enregistré, mais le récit n'est pas privé : ces groupes peuvent toujours le lire, car ils ont été ajoutés ailleurs entre-temps : {{groups}}. Pour leur retirer l'accès, supprimez-les ci-dessus et enregistrez à nouveau.",
+    "sharingReadFailed": "Impossible de vérifier qui peut lire ce récit. Réessayez pour modifier le partage. Vous pouvez toujours enregistrer les autres détails.",
+    "stillSharedUnknown": "Enregistré, mais le récit est toujours partagé avec au moins un groupe et la liste des groupes n'a pas pu être vérifiée.",
     "cover": {
       "heading": "Image de couverture",
       "hint": "Affichée sur la fiche de l’histoire et au-dessus de son premier chapitre. Elle change quand vous enregistrez ces détails.",
@@ -320,8 +324,6 @@
     "effectRestricted": "L'enregistrement modifie les groupes qui peuvent lire ce récit.",
     "effectToPrivate": "L'enregistrement retire le dernier groupe. Seuls vous et les administrateurs pouvez lire ce récit.",
     "effectKept": "Les groupes ne changent pas pour l'instant qui peut lire ce récit. Ils s'appliquent si vous le rendez privé.",
-    "save": "Enregistrer les groupes",
-    "saving": "Enregistrement des groupes…",
     "saved": "Groupes enregistrés.",
     "savedRestricted": "Groupes enregistrés. Ce récit est désormais partagé uniquement avec des groupes précis.",
     "savedPrivate": "Groupes retirés. Seuls vous et les administrateurs pouvez lire ce récit.",
@@ -329,12 +331,17 @@
     "sharedMaps_many": "Groupes enregistrés, et {{count}} de vos cartes sont désormais partagées avec eux.",
     "sharedMaps_other": "Groupes enregistrés, et {{count}} de vos cartes sont désormais partagées avec eux.",
     "failed": "Impossible d'enregistrer les groupes",
+    "mapsCleared": "Aucune carte n’a besoin d’être partagée maintenant. Vérifiez vos modifications et enregistrez à nouveau.",
+    "notSaved": "Le changement de groupes n'est pas encore enregistré.",
     "blockedTitle": "Ces groupes ne peuvent pas lire certaines cartes",
     "blockedCanShare": "Certaines personnes de ces groupes ne peuvent pas ouvrir les cartes ci-dessous. Partagez aussi vos cartes avec les groupes, ou retirez les scènes qui les utilisent.",
     "blockedCannotShare": "Certaines personnes de ces groupes ne peuvent pas ouvrir les cartes ci-dessous, et vous ne pouvez pas toutes les partager. Demandez au propriétaire de chaque carte de la partager avec les groupes, ou retirez les scènes qui les utilisent.",
     "cannotShareMap": "(vous ne pouvez pas partager cette carte)",
     "shareMaps": "Partager mes cartes et enregistrer",
-    "sharingRevokesLinks": "Une carte privée partagée ainsi ne fonctionne plus via son lien de partage ni ses codes d'intégration, et les couches que les groupes ne peuvent pas lire leur restent masquées."
+    "sharingRevokesLinks": "Une carte privée partagée ainsi ne fonctionne plus via son lien de partage ni ses codes d'intégration, et les couches que les groupes ne peuvent pas lire leur restent masquées.",
+    "hiddenTitle": "Certaines données sont masquées pour ces groupes",
+    "hiddenDescription": "Les groupes sont enregistrés, mais certaines personnes de ces groupes ne peuvent pas ouvrir les jeux de données ci-dessous : ces couches leur manquent donc sur les cartes du récit. Un jeu de données doit être publié et partagé avec les groupes dans son onglet Accès. Seul son propriétaire ou un administrateur peut le faire.",
+    "hiddenFrom": "Inaccessible à : {{groups}}"
   },
   "readerSettings": {
     "heading": "Réglages du lecteur",

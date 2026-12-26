@@ -596,19 +596,11 @@ async def _resolve_api_key(request: Request, db: AsyncSession) -> User | None:
     if api_key_obj is None:
         return None
     now = datetime.now(timezone.utc)
-    # An expired key behaves like an invalid one (and must not bump
-    # last_used_at below).
-    if api_key_obj.expires_at is not None and api_key_obj.expires_at <= now:
+    # A stopped key behaves like an invalid one, and must not bump
+    # last_used_at below.
+    if api_key_obj.stopped_reason(now) is not None:
         return None
-    # Staleness gate on the owner's key_epoch, the API-key analogue of the JWT
-    # token_version check: a dedicated counter bumped only by security events.
-    # Logout bumps token_version, not key_epoch, so long-lived API keys survive
-    # a web UI sign-out.
     user = api_key_obj.user
-    if user is None or api_key_obj.key_epoch != user.key_epoch:
-        return None
-    if not user.is_active or user.status != "active":
-        return None
     # A dataset key off its scope's routes on its own dataset resolves as no
     # key at all, before the usage bump, so the refusal matches an invalid key
     # and tells the caller nothing about the route or the dataset.

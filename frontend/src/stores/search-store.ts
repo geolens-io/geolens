@@ -139,16 +139,19 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
     if (state.datetime) params.datetime = state.datetime;
     if (state.spatial_predicate && state.spatial_predicate !== 'intersects') params.spatial_predicate = state.spatial_predicate;
     if (!state.exclude_synthetic) params.exclude_synthetic = 'false';
-    // Facets span all types and collections, independently of the result page.
-    if (scope === 'facets') return params;
-
-    if (state.record_type) params.record_type = state.record_type;
-    if (state.collection_id) params.collection_id = state.collection_id;
+    if (state.needs_attention) params.needs_attention = 'true';
+    // Facets count every type and collection: the type buttons and the
+    // collection list are built from them.
+    if (scope !== 'facets') {
+      if (state.record_type) params.record_type = state.record_type;
+      if (state.collection_id) params.collection_id = state.collection_id;
+    }
     if (state.date_from) params.date_from = state.date_from;
     if (state.date_to) params.date_to = state.date_to;
     if (state.vintage_start) params.vintage_start = state.vintage_start;
     if (state.vintage_end) params.vintage_end = state.vintage_end;
-    if (state.needs_attention) params.needs_attention = 'true';
+    if (scope === 'facets') return params;
+
     if (state.sort_by && state.sort_by !== 'relevance') params.sort_by = state.sort_by;
     if (state.offset > 0) params.offset = String(state.offset);
     // A compact view always writes its limit so a shared or reloaded link keeps the page size.

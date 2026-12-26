@@ -107,18 +107,21 @@ export async function publishStory(id: string, revision: number, confirm?: Share
 }
 
 /**
- * Share a story with exactly these groups; an empty list unshares it. Without
- * `confirm`, maps of the published story that some new group can't read come
- * back as a `maps_narrower_than_story` conflict.
+ * Save any supplied details and replace the story's groups in one transaction.
+ * An empty list unshares it. Without `confirm`, maps a new group can't read
+ * cause a `maps_narrower_than_story` conflict on published stories.
+ * Pass the reviewed map IDs with `confirm` to limit sharing to that exact set.
  */
 export async function setStoryGroups(
   id: string,
   groupIds: string[],
   confirm?: ShareBlockingMaps,
+  details?: StoryUpdate,
+  confirmedMapIds?: string[],
 ): Promise<StoryGroupsResponse> {
   return apiFetch<StoryGroupsResponse>(`/stories/${encodeURIComponent(id)}/groups/`, {
     method: 'PUT',
-    body: JSON.stringify({ group_ids: groupIds, ...(confirm ? { confirm } : {}) }),
+    body: JSON.stringify({ group_ids: groupIds, confirm, details, confirmed_map_ids: confirmedMapIds }),
   });
 }
 
@@ -149,7 +152,7 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
 /** The structured refusals story writes answer with that the editor acts on; null for any other error. */
-function storyConflictFromError(err: unknown): StoryConflict | null {
+export function storyConflictFromError(err: unknown): StoryConflict | null {
   if (!(err instanceof ApiError)) return null;
   const detail = err.body as
     | { code?: unknown; maps?: unknown; unreadable_maps?: unknown; revision?: unknown; map_ids?: unknown }

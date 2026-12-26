@@ -26,6 +26,7 @@ import {
 import { Loader2, Trash } from 'lucide-react';
 import { ApiKeyRevealDialog } from '@/components/admin/ApiKeyRevealDialog';
 import { ApiKeyScopeBadge } from '@/components/admin/ApiKeyScopeBadge';
+import { ApiKeyStoppedNote } from '@/components/admin/ApiKeyStoppedNote';
 import { ApiKeyScopeSelect } from '@/components/admin/ApiKeyScopeSelect';
 import { ApiKeyExpirySelect } from '@/components/admin/ApiKeyExpirySelect';
 
@@ -185,12 +186,13 @@ export function MyApiKeySection() {
                   {key.expires_at && (
                     <>
                       {' · '}
-                      {t(isApiKeyExpired(key.expires_at, now) ? 'admin:apiKeys.expiredOn' : 'admin:apiKeys.expiresOn', {
+                      {t(isApiKeyExpired(key, now) ? 'admin:apiKeys.expiredOn' : 'admin:apiKeys.expiresOn', {
                         date: formatDate(key.expires_at),
                       })}
                     </>
                   )}
                 </div>
+                <ApiKeyStoppedNote apiKey={key} now={now} />
               </div>
               {key.is_active && (
                 <Button

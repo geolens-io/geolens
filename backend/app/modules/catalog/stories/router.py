@@ -489,9 +489,8 @@ async def update_story_endpoint(
     await check_story_ownership(db, story, user)
     story, roles = await lock_story(db, story_id, user)
     visibility = body.visibility.value if body.visibility is not None else None
-    # Under the lock, so a policy turned on while the write waited still applies.
+    # Check under the lock so policy changes during the wait still apply.
     await check_public_visibility_allowed(db, user, visibility, user_roles=roles)
-    changes = body.model_dump(exclude_unset=True, mode="json")
     if visibility is not None:
         visibility = await story_visibility_for(db, story.id, visibility)
     if visibility is not None and visibility != story.visibility:
@@ -500,6 +499,21 @@ async def update_story_endpoint(
         except StoryReachError as exc:
             raise reach_conflict(exc) from exc
         story.visibility = visibility
+    response = await save_story_details(db, story, body, user, roles, request)
+    await db.commit()
+    return response
+
+
+async def save_story_details(
+    db: AsyncSession,
+    story: Story,
+    body: StoryUpdate,
+    user: Identity,
+    roles: set[str],
+    request: Request,
+) -> StoryResponse:
+    """Apply story details after the audience change, without committing."""
+    changes = body.model_dump(exclude_unset=True, mode="json")
     if "title" in changes and body.title is not None:
         story.title = body.title
     if "summary" in changes:
@@ -520,7 +534,7 @@ async def update_story_endpoint(
             ip_address=_ip(request),
         ),
     )
-    await db.commit()
+    await db.flush()
     await db.refresh(story)
     document = (
         await render_for(db, story.published, user, roles)

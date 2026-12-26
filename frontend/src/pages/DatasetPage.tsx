@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { PageShell } from '@/components/layout/PageShell';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { ApiError } from '@/api/client';
+import { SignInLink } from '@/components/auth/SignInLink';
 import { useDataset, useSetTargetStatus, useValidation, useDatasetRefreshWatch } from '@/components/dataset/hooks/use-dataset';
 import { useDatasetJobStatus } from '@/components/import/hooks/use-ingest';
 import { IngestWarningsBanner } from '@/components/import/IngestWarningsBanner';
@@ -207,6 +208,9 @@ export function DatasetPage() {
   const [activeDialog, setActiveDialog] = useState<'delete' | 'reupload' | 'vrt' | 'unpublish' | null>(null);
   const setTargetStatus = useSetTargetStatus();
   const token = useAuthStore((s) => s.token);
+  // The API answers 404 for a missing dataset and for a private one, so a
+  // signed-out visitor is offered sign-in either way.
+  const isAnonymous = !token;
   const { data: validationData } = useValidation(token ? relatedId : undefined);
   const { data: featureFlags } = useFeatureFlags();
   const [activeTab, setActiveTab] = useState(getInitialTab);
@@ -433,16 +437,25 @@ export function DatasetPage() {
       titleLevel={errorReplacesPage ? 1 : 2}
       title={notFound ? t('page.errorTitle') : t('common:errors.loadFailed')}
       message={
-        notFound ? t('page.notFoundMessage') : error instanceof Error ? error.message : t('page.errorMessage')
+        notFound
+          ? t(isAnonymous ? 'page.notFoundAnonymous' : 'page.notFoundMessage')
+          : error instanceof Error ? error.message : t('page.errorMessage')
       }
       onRetry={notFound ? undefined : () => refetch()}
       action={
-        <Button variant="outline" size="sm" asChild>
-          <Link to="/">
-            <ArrowLeft className="me-2 size-4 rtl-mirror" />
-            {t('page.backToSearch')}
-          </Link>
-        </Button>
+        <>
+          {notFound && isAnonymous && (
+            <Button size="sm" asChild>
+              <SignInLink>{t('page.signIn')}</SignInLink>
+            </Button>
+          )}
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/">
+              <ArrowLeft className="me-2 size-4 rtl-mirror" />
+              {t('page.backToSearch')}
+            </Link>
+          </Button>
+        </>
       }
     />
   ) : null;

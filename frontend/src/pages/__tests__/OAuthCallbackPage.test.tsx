@@ -104,6 +104,22 @@ describe('OAuthCallbackPage', () => {
     );
   });
 
+  it.each([
+    ['a provider error', '#error=access_denied', 'access_denied'],
+    ['an incomplete answer', '#code=one-time-code', undefined],
+  ])('keeps the destination for the next try after %s', async (_label, hash, oauthError) => {
+    sessionStorage.setItem('geolens-login-redirect', '/datasets/abc');
+    setHash(hash);
+    render(<OAuthCallbackPage />);
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/login', {
+        replace: true,
+        state: { from: '/datasets/abc', oauthError },
+      }),
+    );
+  });
+
   // The callback redirect carries only a one-time code; the session cookie
   // comes from exchanging it, inside the cross-tab cookie lock.
   it('exchanges the fragment code for the session', async () => {

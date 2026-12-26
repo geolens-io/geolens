@@ -1,3 +1,5 @@
+import type { DatasetApiKeyResponse } from '@/types/api';
+
 export type ApiKeyExpiryPreset = 'never' | '30d' | '90d' | '1y';
 
 export const API_KEY_EXPIRY_PRESETS: readonly ApiKeyExpiryPreset[] = ['never', '30d', '90d', '1y'];
@@ -11,18 +13,28 @@ export function expiryPresetToIso(preset: ApiKeyExpiryPreset, now: Date = new Da
   return at.toISOString();
 }
 
-/** An expired key still reports is_active but no longer authenticates. */
-export function isApiKeyExpired(expiresAt: string | null | undefined, now: Date = new Date()): boolean {
-  return !!expiresAt && new Date(expiresAt).getTime() <= now.getTime();
+export type ApiKeyStatus = 'active' | 'expired' | 'revoked' | 'stopped';
+
+interface KeyState {
+  is_active: boolean;
+  expires_at?: string | null;
+  stopped_reason?: DatasetApiKeyResponse['stopped_reason'];
 }
 
-export type ApiKeyStatus = 'active' | 'expired' | 'revoked';
+// The browser clock may lag the server, and a key can expire while the list is open.
+export function isApiKeyExpired(key: KeyState, now: Date): boolean {
+  return key.stopped_reason === 'expired' || (!!key.expires_at && new Date(key.expires_at).getTime() <= now.getTime());
+}
 
-/** Revoked wins over expired: a revoked key stays revoked whatever its expiry says. */
-export function apiKeyStatus(
-  key: { is_active: boolean; expires_at?: string | null },
-  now: Date,
-): ApiKeyStatus {
+/** The owner's account stopped the key: nothing about the key itself did. */
+export function accountStoppedReason(key: KeyState): 'account_changed' | 'account_inactive' | 'withheld' | null {
+  const reason = key.stopped_reason;
+  return reason === 'revoked' || reason === 'expired' ? null : (reason ?? null);
+}
+
+/** Revoked keys stay revoked even after their expiry date. */
+export function apiKeyStatus(key: KeyState, now: Date): ApiKeyStatus {
   if (!key.is_active) return 'revoked';
-  return isApiKeyExpired(key.expires_at, now) ? 'expired' : 'active';
+  if (isApiKeyExpired(key, now)) return 'expired';
+  return accountStoppedReason(key) ? 'stopped' : 'active';
 }

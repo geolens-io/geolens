@@ -198,7 +198,7 @@ export type AdminApiKeyListItem = {
     /**
      * Is Active
      *
-     * Whether the key is active. Inactive keys cannot authenticate.
+     * False once the key is revoked. A key that isn't revoked can still have stopped: see `stopped_reason`.
      */
     is_active: boolean;
     /**
@@ -233,6 +233,12 @@ export type AdminApiKeyListItem = {
      * Timestamp of the most recent successful authentication using this key.
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
 };
 
 /**
@@ -936,6 +942,12 @@ export type ApiKeyListItem = {
      * Last Used At
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | null;
 };
 
 /**
@@ -4438,6 +4450,12 @@ export type DatasetApiKeyListItem = {
      * Last Used At
      */
     last_used_at: string | null;
+    /**
+     * Stopped Reason
+     *
+     * Why the key no longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.
+     */
+    stopped_reason?: 'revoked' | 'expired' | 'account_changed' | 'account_inactive' | 'withheld' | null;
     /**
      * User Id
      *
@@ -15787,6 +15805,16 @@ export type StoryGroupsResponse = {
      * Maps this request shared with the story's new groups.
      */
     shared_map_ids?: Array<string>;
+    /**
+     * Hidden Datasets
+     *
+     * Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
+     */
+    hidden_datasets?: Array<StoryHiddenDataset>;
+    /**
+     * The updated story when the request included details.
+     */
+    story?: StoryResponse | null;
 };
 
 /**
@@ -15805,6 +15833,36 @@ export type StoryGroupsUpdate = {
      * Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
      */
     confirm?: 'share_maps' | null;
+    /**
+     * Story edits to save in the same transaction as the groups.
+     */
+    details?: StoryUpdate | null;
+    /**
+     * Confirmed Map Ids
+     *
+     * The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
+     */
+    confirmed_map_ids?: Array<string> | null;
+};
+
+/**
+ * StoryHiddenDataset
+ */
+export type StoryHiddenDataset = {
+    /**
+     * Dataset Id
+     */
+    dataset_id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Group Ids
+     *
+     * The story's new groups that have a member who can't read it.
+     */
+    group_ids: Array<string>;
 };
 
 /**
@@ -34898,6 +34956,36 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
          * Filter by collection membership
          */
         collection_id?: string | null;
+        /**
+         * Date From
+         *
+         * Filter created_at >=
+         */
+        date_from?: string | null;
+        /**
+         * Date To
+         *
+         * Filter created_at <=
+         */
+        date_to?: string | null;
+        /**
+         * Vintage Start
+         *
+         * Filter data_vintage_start >=
+         */
+        vintage_start?: string | null;
+        /**
+         * Vintage End
+         *
+         * Filter data_vintage_end <=
+         */
+        vintage_end?: string | null;
+        /**
+         * Needs Attention
+         *
+         * As in /search/datasets/
+         */
+        needs_attention?: boolean;
     };
     url: '/search/facets/';
 };
@@ -38168,7 +38256,7 @@ export type SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors = {
      */
     404: ProblemDetail;
     /**
-     * Maps the published story uses that some new groups can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`).
+     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`).
      */
     409: ProblemDetail;
     /**
