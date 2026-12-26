@@ -388,8 +388,10 @@ def _continued_query_end(
     closer = _target_closer(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
+        # A blank line may split a parameter too. Cross it only once a
+        # sensitive assignment confirms the continuation of the query.
         if _paragraph_break(gap):
-            break
+            pending = True
         at = match.start(2)
         stop, closed, next_depth = _address_end(text, start, at, depth)
         word = text[at:stop]
@@ -565,6 +567,20 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     )
 
 
+def _separate_link(text: str, label: re.Match[str], limit: int) -> bool:
+    """Whether the label starts another link rather than continuing user info."""
+    if label.end() == limit or _MARKDOWN_LINK_END_RE.match(text, label.end(), limit):
+        return True
+    close = text.find(")", label.end(), limit)
+    if close >= 0:
+        tail = _LINK_TAIL_RE.match(text, close + 1, limit)
+        if tail and "@" in tail[0]:
+            following = _FOLLOWING_LINK_RE.search(tail[0])
+            if not following or tail[0].index("@") < following.start():
+                return False
+    return not label["emphasis"]
+
+
 def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     """The part of ``text`` to cut when a space or line break splits a credential.
 
@@ -578,11 +594,7 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     if (
         label
         and text[end : label.start()].strip()
-        and (
-            not label["emphasis"]
-            or label.end() == limit
-            or _MARKDOWN_LINK_END_RE.match(text, label.end(), limit)
-        )
+        and _separate_link(text, label, limit)
     ):
         limit = label.start()
     rest = text[start:limit]
@@ -667,6 +679,10 @@ def author_address(text: str) -> str:
         if lost is None:
             at = end
             continue
+        if lost[1] > end and lost[0] == start:
+            # Finishing wrapped user info can uncover the start of a query.
+            end, closed = _continued_query_end(text, start, lost[1], depth, unmatched)
+            lost = start, end
         address = text[lost[0] : _trimmed(text, *lost)]
         at = (
             _trimmed(text, *lost) if closed else _credential_end(text, *lost, unmatched)

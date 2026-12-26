@@ -337,6 +337,9 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "See (https://[2001:db8::1]:8443),maps@example.org.",
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
         "Visit https://maps.example or [Contact](mailto:team@example.org)",
+        "Visit https://maps.example or [Contact](mailto:team@example.org) @team",
+        "Visit https://maps.example or [Contact](mailto:team@example.org)\n@team",
+        "Visit https://maps.example or [Map](local)[@team](mailto:team@example.org)",
         "Visit https://maps.example or [@team](https://team.example.org)",
         "Visit https://maps.example or **[Contact](mailto:team@example.org)**",
         "Visit https://maps.example or _[Contact](mailto:team@example.org)_",
@@ -350,6 +353,43 @@ def test_export_keeps_authored_map_links(written):
     addresses = _Addresses(report := Report(), "map", None, "Texts")
     assert addresses.authored_in([written], "/bookmarks") == [written]
     assert report.entries == []
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028", "\n\n", "\u2029"])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        ("https://person:{gap}SAMPLE [x](y)@maps.example", "<unparsable URL>"),
+        ("https://person:{gap}SAMPLE **[x](y)**@maps.example", "<unparsable URL>"),
+        ("https://person:{gap}SAMPLE ![x](y(z))more@maps.example", "<unparsable URL>"),
+        (
+            "[Map](https://person:{gap}SAMPLE [x](y)@maps.example?id=1{gap}&sig=SECOND)",
+            "[Map](<unparsable URL>)",
+        ),
+        ("https://u:FIRST@maps.example/a?id=1{gap}&sig=SECOND", "{base}"),
+        (
+            "https://u:FIRST@maps.example/a?id=1{gap}[Data](https://data.example?sig=SECOND)",
+            "{base}{gap}[Data](https://data.example)",
+        ),
+        ("{base}?token=FIRST&id=1{gap}&si{gap}g={gap}SECOND", "{base}"),
+        ("{base}?id=1&{gap}%73ig=SECOND", "{base}"),
+        (
+            '<a href="https://u:FIRST@maps.example/a?id=1{gap}&view=2{gap}&sig=SECOND">Map</a>',
+            '<a href="{base}">Map</a>',
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_export_cuts_credentials_across_markup_and_paragraphs(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    values = {"base": "https://maps.example/a", "gap": gap}
+    text = f"See {written.format(**values)} for details."
+    assert addresses.authored_in({"text": text}, "/draft") == {
+        "text": f"See {kept.format(**values)} for details."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
 
 
 @pytest.mark.parametrize("gap", [" ", "\u00a0", "\n", "\r\n", "\t", "\u2028"])
