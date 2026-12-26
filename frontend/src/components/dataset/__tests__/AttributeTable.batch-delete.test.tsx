@@ -119,7 +119,7 @@ describe('AttributeTable batch delete', () => {
     render(<AttributeTable datasetId="ds-1" canEdit />);
     await screen.findByText('row 1');
     expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'row 1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit name, row 1' })).toBeNull();
   });
 
   it('edits and selects only versioned neighbors of ambiguous rows', async () => {
@@ -131,10 +131,10 @@ describe('AttributeTable batch delete', () => {
     const user = userEvent.setup();
     render(<AttributeTable datasetId="ds-1" canEdit />);
     await screen.findByText('row 1');
-    expect(screen.queryByRole('button', { name: 'row 2' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit name, row 2' })).toBeNull();
     const duplicates = screen.getAllByRole('checkbox', { name: 'Select row 2' });
     for (const checkbox of duplicates) expect(checkbox).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'row 1' }));
+    await user.click(screen.getByRole('button', { name: 'Edit name, row 1' }));
     await user.keyboard('new{Enter}');
     expect(apiFetch).toHaveBeenCalledWith('/datasets/ds-1/features/1?table_id=4242&expected_feature_version=one', {
       method: 'PATCH',

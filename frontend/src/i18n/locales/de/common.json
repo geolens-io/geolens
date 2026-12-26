@@ -454,7 +454,7 @@
     "groupMemberNotFound": "Diese Person ist kein Mitglied dieser Gruppe",
     "groupNameTaken": "Eine Gruppe mit dem Namen „{{name}}“ existiert bereits",
     "keywordDuplicate": "Dieser Datensatz hat dieses Schlagwort bereits.",
-    "columnNameInvalid": "„{{name}}“ ist kein gültiger Spaltenname. Er muss mit einem Buchstaben beginnen, darf nur Buchstaben ohne Umlaute, Ziffern und Unterstriche enthalten und höchstens 63 Zeichen lang sein.",
+    "columnNameInvalid": "„{{name}}“ ist kein gültiger Spaltenname. Er muss mit einem Buchstaben beginnen, darf nur die Buchstaben A bis Z, Ziffern und Unterstriche enthalten und höchstens 63 Zeichen lang sein.",
     "columnNameReserved": "GeoLens verwendet den Spaltennamen „{{name}}“ selbst. Wählen Sie einen anderen Namen.",
     "vrtAudienceExceedsSources": "Ein VRT-Datensatz wäre für Personen sichtbar, die nicht alle seine Quelldatensätze sehen können. Schränken Sie die Sichtbarkeit des VRT ein oder verwenden Sie Quellen, die seine Zielgruppe sehen kann.",
     "storyNotFound": "Story nicht gefunden.",

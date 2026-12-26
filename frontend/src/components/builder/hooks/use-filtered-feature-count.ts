@@ -12,6 +12,7 @@
  *   - layer has no filter (the zero-state hint only matters when a filter is set)
  *   - the layer's MapLibre layer id is not yet on the map (the rendered count
  *     would be a false 0 while the source loads)
+ *   - the layer's tiles are still being built for a new render mode or filter
  */
 import { useEffect, useState } from 'react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
@@ -64,8 +65,17 @@ export function useFilteredFeatureCount(
         setCount(null);
         return;
       }
-      const features = map.queryRenderedFeatures(undefined, { layers: presentIds });
-      setCount(features.length);
+      let rendered: number;
+      try {
+        rendered = map.queryRenderedFeatures(undefined, { layers: presentIds }).length;
+      } catch {
+        // Right after a change of render mode the loaded tiles still hold the
+        // old layer type and MapLibre throws. The next idle event counts again.
+        setCount(null);
+        return;
+      }
+      // A 0 from a map that is still loading isn't a result yet.
+      setCount(rendered === 0 && !map.loaded() ? null : rendered);
     }
 
     function handleIdle() {

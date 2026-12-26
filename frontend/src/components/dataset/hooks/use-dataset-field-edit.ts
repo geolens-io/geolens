@@ -20,11 +20,13 @@ export function useDatasetFieldEdit(
 
   const onSave = useCallback(async (value: string) => {
     const data: DatasetUpdateRequest = { [field]: value || null };
+    const from = start.current;
     try {
-      await mutateAsync({ datasetId, data, starts: { [field]: start.current } });
+      await mutateAsync({ datasetId, data, starts: { [field]: from } });
     } catch (err) {
       // The user answers the value in the question, so the next save starts there.
-      if (err instanceof StaleEditError && err.conflicts.length > 0) start.current = err.latest;
+      // By now the editor may be open on another dataset, which keeps its own start.
+      if (err instanceof StaleEditError && err.conflicts.length > 0 && start.current === from) start.current = err.latest;
       throw err;
     }
   }, [mutateAsync, datasetId, field]);

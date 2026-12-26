@@ -95,6 +95,7 @@ describe('AttributeTable coded values', () => {
 
     const cell = screen.getByText('(1)').closest('button')!;
     expect(cell).toHaveTextContent('Active (1)');
+    expect(cell).toHaveAccessibleName('Edit status, Active (1)');
     await user.click(cell);
 
     expect(screen.getByRole('textbox', { name: 'Edit status for feature 1' })).toHaveValue('1');

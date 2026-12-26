@@ -25,7 +25,7 @@ from app.modules.catalog.datasets.domain.models import (
     Record,
 )
 from app.modules.catalog.datasets.domain.schemas import IngestionResult
-from app.modules.catalog.features.service import is_writable_feature_column
+from app.modules.catalog.features.service import is_new_column_name
 from app.modules.catalog.datasets.domain.service_relationships import (
     auto_detect_relationships,
 )
@@ -91,9 +91,8 @@ async def create_empty_dataset(
                 f"Invalid column name: {col.name!r}. "
                 "Must start with a letter or underscore and contain only alphanumeric characters and underscores."
             )
-        # Apply the feature-write name rules at creation: leading underscores are
-        # unwritable, and PostgreSQL truncates names over 63 characters.
-        if not is_writable_feature_column(lower_name):
+        # PostgreSQL truncates names over 63 characters without saying so.
+        if not is_new_column_name(lower_name):
             raise ValueError(
                 f"Invalid column name: {col.name!r}. "
                 "A column name is at most 63 characters, starts with a letter, "

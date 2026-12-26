@@ -263,9 +263,6 @@ class TestRows:
             client, dated.id, _rows({"columns": ["v"], "sort_column": "meta"})
         )
         shape = await _aggregate(client, dated.id, _rows({"columns": ["v", "shape"]}))
-        mixed_case = await _aggregate(
-            client, dated.id, _rows({"columns": ["Label"], "sort_column": "Label"})
-        )
 
         assert unknown.json()["detail"] == {
             "code": "invalid_column",
@@ -279,10 +276,13 @@ class TestRows:
             "code": "invalid_column",
             "message": "Column 'shape' cannot be listed (user-defined)",
         }
-        assert mixed_case.json()["detail"] == {
-            "code": "invalid_column",
-            "message": "Column 'Label' cannot be sorted (text)",
-        }
+
+    async def test_a_mixed_case_column_sorts(self, client: AsyncClient, dated):
+        resp = await _aggregate(
+            client, dated.id, _rows({"columns": ["Label"], "sort_column": "Label"})
+        )
+
+        assert resp.status_code == 200, resp.text
 
     async def test_a_layer_without_geometry_lists_rows_without_a_bbox(
         self, client: AsyncClient, dated

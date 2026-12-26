@@ -53,11 +53,15 @@ function MapStartupReady({ warmup, canvas }: { warmup?: AssetLoader; canvas?: As
 
 function BuilderVisit({ paused }: { paused: boolean }) {
   const [dirty, setDirty] = useState(false);
+  // Hiding destroys the map, so each pause counts a new visit for the page to
+  // build a new one. Counted while rendering, to arrive with the reveal.
+  const [visit, setVisit] = useState({ paused, count: 0 });
+  if (visit.paused !== paused) setVisit({ paused, count: visit.count + (paused ? 0 : 1) });
   return (
     <>
       {paused && dirty && <PausedLeaveGuard />}
       <Activity mode={paused ? 'hidden' : 'visible'}>
-        <MapBuilderPage onDirtyChange={setDirty} />
+        <MapBuilderPage onDirtyChange={setDirty} mapVisit={visit.count} />
       </Activity>
     </>
   );

@@ -9,12 +9,11 @@ import type {
   MapProjection,
 } from '@/types/api';
 import { MAP_COLORS } from '@/lib/map-colors';
+import { GEOLENS_SPRITE_ID } from '@/lib/map-sprite';
 import positronThumb from '@/assets/basemaps/positron.png';
 import darkThumb from '@/assets/basemaps/dark.png';
 import osmThumb from '@/assets/basemaps/osm.png';
 import brightThumb from '@/assets/basemaps/bright.png';
-import { sanitizeNullableNumericFilter } from '@/lib/maplibre-filter-utils';
-import { expressionReadsColumn } from '@/lib/maplibre-expressions';
 
 export const LIGHT_PRESET_ID = 'openfreemap-positron';
 export const DARK_PRESET_ID = 'openfreemap-dark';
@@ -139,16 +138,21 @@ const FALLBACK_THUMBNAIL = `data:image/svg+xml,${encodeURIComponent(
   '</svg>'
 )}`;
 
-const MISSING_REMOTE_STYLE_IMAGES = new Set(['circle-11', 'wood-pattern', 'road_', 'us-state_']);
+const MISSING_REMOTE_STYLE_IMAGES = new Set(['circle-11', 'wood-pattern']);
+// The preset sprites have a road shield per network and length of the road
+// number, but not for every length. Such a number is drawn without its shield.
+const ROAD_SHIELD_IMAGE_RE = /^(?:road|us-(?:highway|interstate|state))_\d*$/;
 
 export function isKnownMissingRemoteStyleImage(id: string): boolean {
-  return MISSING_REMOTE_STYLE_IMAGES.has(id);
+  return MISSING_REMOTE_STYLE_IMAGES.has(id) || ROAD_SHIELD_IMAGE_RE.test(id);
 }
 
 /** Structural subset of the MapLibre Map image API used by the handler below. */
 interface StyleImageHost {
   hasImage(id: string): boolean;
   addImage(id: string, image: { width: number; height: number; data: Uint8Array }): unknown;
+  getSprite(): { id: string; url: string }[];
+  setSprite(sprite: string | null): unknown;
 }
 
 /**
@@ -164,6 +168,10 @@ interface StyleImageHost {
  *   image (e.g. `circle_11_black` and other basemap sprites outside the known
  *   set) to keep the public/preview console clean.
  *
+ * A GeoLens icon the map lacks was uploaded after the map loaded its sprite, so
+ * the sprite is loaded again, once for each icon. MapLibre then redraws the
+ * tiles that asked for it.
+ *
  * maplibre-gl v6 made `styleimagemissing` notify-only: the response batch is
  * assembled before the event fires, so `addImage()` from a listener only takes
  * effect on a LATER request for the same id, which reads as an intermittent
@@ -175,7 +183,14 @@ export function makeStyleImageMissingResolver(
   map: StyleImageHost,
   { knownImagesOnly }: { knownImagesOnly: boolean },
 ): (id: string) => void {
+  const requested = new Set<string>();
   return (id: string) => {
+    if (id.startsWith(`${GEOLENS_SPRITE_ID}:`) && !requested.has(id)) {
+      requested.add(id);
+      // MapLibre types the parameter as one address and takes the list form too.
+      map.setSprite(map.getSprite() as unknown as string);
+      return;
+    }
     if (knownImagesOnly && !isKnownMissingRemoteStyleImage(id)) return;
     if (!map.hasImage(id)) {
       map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) });
@@ -456,17 +471,19 @@ function withPaint(layer: StyleLayer, paint: Record<string, unknown>) {
   return { ...layer, paint: { ...(layer.paint ?? {}), ...paint } };
 }
 
-function withVisibility(layer: StyleLayer, visible: boolean) {
-  return withLayout(layer, { visibility: visible ? 'visible' : 'none' });
+/** A shown layer keeps its published visibility, so one the style hides stays hidden. */
+function withVisibility(layer: StyleLayer, shown: boolean, published: unknown) {
+  return withLayout(layer, { visibility: shown ? published ?? 'visible' : 'none' });
 }
 
 function applyProminence(
   layer: StyleLayer,
   mode: MapBasemapVisibilityMode,
   subtlePaint: Record<string, unknown>,
+  published: unknown,
 ) {
-  if (mode === 'hidden') return withVisibility(layer, false);
-  const visibleLayer = withVisibility(layer, true);
+  if (mode === 'hidden') return withVisibility(layer, false, published);
+  const visibleLayer = withVisibility(layer, true, published);
   return mode === 'subtle' ? withPaint(visibleLayer, subtlePaint) : visibleLayer;
 }
 
@@ -517,74 +534,47 @@ export const OPACITY_PAINT_KEYS_BY_TYPE: Record<string, readonly string[]> = {
   heatmap: ['heatmap-opacity'],
 };
 
-// Write absolute master-opacity values, composed with prominence stamps applied
-// earlier in the same call. Live paint is never read: applyBasemapConfigToMap
-// feeds map.getStyle() (post-mutation) as input, so multiplying into it would
-// compound prior stamps and leave the slider monotonically downward. The
-// `prominenceStamps` map names the keys applyProminence set this call; other
-// keys default to 1.0. Writing `stamp * master` or `master` always lets the next
-// setPaintProperty diff restore values when the slider returns to 1.0.
-function applyMasterOpacity(
-  layer: StyleLayer,
-  masterOpacity: number,
-  prominenceStamps: Record<string, number> = {},
-): StyleLayer {
+/**
+ * Multiply the master opacity into the layer's own opacity. The input has to be
+ * the style's published paint, since live paint already carries the last master
+ * opacity. Expressions stay as they are.
+ */
+function applyMasterOpacity(layer: StyleLayer, masterOpacity: number): StyleLayer {
   if (!Number.isFinite(masterOpacity) || masterOpacity < 0) return layer;
-  const type = typeof layer.type === 'string' ? layer.type : '';
-  const keys = OPACITY_PAINT_KEYS_BY_TYPE[type];
-  if (!keys || keys.length === 0) return layer;
-  const existingPaint = (layer.paint ?? {}) as Record<string, unknown>;
-  const nextPaint: Record<string, unknown> = { ...existingPaint };
+  const keys = OPACITY_PAINT_KEYS_BY_TYPE[layer.type ?? ''] ?? [];
+  const paint: Record<string, unknown> = {};
   for (const key of keys) {
-    const stamp = prominenceStamps[key];
-    if (typeof stamp === 'number' && Number.isFinite(stamp)) {
-      // applyProminence stamped this key this call — compose against the
-      // fresh stamp (not the possibly-stale live paint).
-      nextPaint[key] = stamp * masterOpacity;
-    } else {
-      const existing = existingPaint[key];
-      // Expression / non-number existing values: leave untouched (safest —
-      // multiplying into an interpolate/step expression requires AST surgery).
-      if (existing != null && typeof existing !== 'number') continue;
-      // Numeric or absent: write absolute master (MapLibre default is 1.0).
-      // This guarantees the slider is reversible — at master=1 we write 1.0,
-      // not skip, so the diff loop in map-sync resets any prior compounded
-      // value back to default.
-      nextPaint[key] = masterOpacity;
-    }
+    const own = layer.paint?.[key] ?? 1;
+    if (typeof own === 'number') paint[key] = own * masterOpacity;
   }
-  return { ...layer, paint: nextPaint } as StyleLayer;
+  return withPaint(layer, paint);
 }
 
 function applyBasemapLayerConfig(
   layer: StyleLayer,
   config: MapBasemapConfig,
 ): StyleLayer {
+  const published = layer.layout?.visibility;
   let next = applyLandWaterTone(layer, config.land_water_tone);
   next = applyBackgroundColor(next, config.background_color);
   next = applyReliefContrast(next, config.relief_contrast);
 
   if (isBuildingLayer(next)) {
-    next = withVisibility(next, config.building_visibility);
+    next = withVisibility(next, config.building_visibility, published);
   }
-  // Paint keys applyProminence stamped this call, so applyMasterOpacity composes
-  // against them rather than live paint. Only `subtle` mode stamps paint.
-  const prominenceStamps: Record<string, number> = {};
   const roadLayer = isRoadLayer(next);
   const boundaryLayer = isBoundaryLayer(next);
   if (roadLayer) {
     const subtle = next.type === 'line'
       ? { 'line-opacity': 0.35 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.35 };
-    next = applyProminence(next, config.road_visibility, subtle);
-    if (config.road_visibility === 'subtle') Object.assign(prominenceStamps, subtle);
+    next = applyProminence(next, config.road_visibility, subtle, published);
   }
   if (boundaryLayer) {
     const subtle = next.type === 'line'
       ? { 'line-opacity': 0.4 }
       : { 'text-opacity': 0.45, 'icon-opacity': 0.45 };
-    next = applyProminence(next, config.boundary_visibility, subtle);
-    if (config.boundary_visibility === 'subtle') Object.assign(prominenceStamps, subtle);
+    next = applyProminence(next, config.boundary_visibility, subtle, published);
   }
   const sublayerHidden =
     (roadLayer && config.road_visibility === 'hidden') ||
@@ -595,18 +585,20 @@ function applyBasemapLayerConfig(
       'icon-opacity': 0.45,
       'text-halo-width': 0.8,
     };
-    next = applyProminence(next, config.label_mode, subtle);
-    if (config.label_mode === 'subtle') Object.assign(prominenceStamps, subtle);
+    next = applyProminence(next, config.label_mode, subtle, published);
   }
 
-  // Master opacity is applied LAST so it composes on top of per-sublayer
-  // prominence stamps. config.opacity is optional on MapBasemapConfig but always
-  // set by normalizeBasemapConfig.
-  next = applyMasterOpacity(next, config.opacity ?? 1, prominenceStamps);
+  // Last, so it also dims the prominence set above.
+  next = applyMasterOpacity(next, config.opacity ?? 1);
 
   return next;
 }
 
+/**
+ * `style` carries the published paint and visibility, without an earlier config
+ * applied to it. Switching the labels off hides every symbol layer, whichever
+ * other setting covers it, so no road or boundary icon stays behind.
+ */
 export function applyBasemapConfigToStyle(
   style: StyleSpecification,
   value: Partial<MapBasemapConfig> | null | undefined,
@@ -615,23 +607,16 @@ export function applyBasemapConfigToStyle(
   const config = normalizeBasemapConfig(value, showBasemapLabels);
   return {
     ...style,
-    layers: style.layers.map((layer) =>
-      applyBasemapLayerConfig(layer as StyleLayer, config) as StyleSpecification['layers'][number],
-    ) as StyleSpecification['layers'],
+    layers: style.layers.map((layer) => {
+      const next = applyBasemapLayerConfig(layer as StyleLayer, config);
+      return layer.type === 'symbol' && !showBasemapLabels ? withLayout(next, { visibility: 'none' }) : next;
+    }) as StyleSpecification['layers'],
   };
 }
 
 function hasMissingStyleImageReference(value: unknown): boolean {
-  if (typeof value === 'string') {
-    return isKnownMissingRemoteStyleImage(value);
-  }
-  if (Array.isArray(value)) {
-    if (value.some((entry) => hasMissingStyleImageReference(entry))) return true;
-    return value[0] === 'concat'
-      && value.includes('_')
-      && expressionReadsColumn(value, 'network');
-  }
-  return false;
+  if (Array.isArray(value)) return value.some(hasMissingStyleImageReference);
+  return typeof value === 'string' && MISSING_REMOTE_STYLE_IMAGES.has(value);
 }
 
 function stripMissingStyleImage(value: unknown): unknown {
@@ -639,6 +624,10 @@ function stripMissingStyleImage(value: unknown): unknown {
   return value;
 }
 
+/**
+ * Remove references to sprite images a preset style doesn't ship. Filters stay
+ * as published: a basemap's `!= 1` also matches features without the attribute.
+ */
 export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecification {
   return {
     ...style,
@@ -659,13 +648,6 @@ export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecifica
               (nextLayer.layout as Record<string, unknown>)['icon-image'],
             ),
           },
-        } as StyleSpecification['layers'][number];
-      }
-
-      if ('filter' in nextLayer && nextLayer.filter) {
-        nextLayer = {
-          ...nextLayer,
-          filter: sanitizeNullableNumericFilter(nextLayer.filter),
         } as StyleSpecification['layers'][number];
       }
 

@@ -11,6 +11,7 @@ from app.processing.ai.chat_style_guards import (
     finish_data_driven_result,
     outline_only_error,
     record_polygon_mode,
+    tile_column_error,
 )
 from app.processing.ai.schemas import ChatMapLayer
 
@@ -94,6 +95,8 @@ async def _build_data_driven_style(
             return {
                 "error": f"Column '{column}' not found in layer. Available columns: {', '.join(sorted(col_names)[:10])}"
             }
+    if error := tile_column_error(column):
+        return {"error": error}
 
     # Defense in depth: queries stay within the validated layer set.
     allowed_tables = {layer.dataset_table_name for layer in layers}

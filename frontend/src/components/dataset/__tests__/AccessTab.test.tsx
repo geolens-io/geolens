@@ -254,6 +254,8 @@ describe('AccessTab', () => {
     expect(code).toContain('url = "https://catalog.example.com/api/collections/ds-1/items?limit=5000"');
     expect(code).toContain('while url:');
     expect(code).toContain('link["rel"] == "next"');
+    // GeoPandas before 1.2 refuses a CRS for a list without features.
+    expect(code).toContain('if features\n    else gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")');
     expect(code).toContain(headers);
     expect(screen.getByRole('region', { name: 'Python code example' }).textContent).toBe(code);
   });

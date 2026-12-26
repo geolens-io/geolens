@@ -624,7 +624,7 @@
     "groupMemberNotFound": "That person is not a member of this group",
     "groupNameTaken": "A group named \"{{name}}\" already exists",
     "keywordDuplicate": "This dataset already has that keyword.",
-    "columnNameInvalid": "\"{{name}}\" can't be a column name. Start with a letter, use only letters, digits and underscores, and keep it to 63 characters.",
+    "columnNameInvalid": "\"{{name}}\" can't be a column name. Start with a letter, use only the letters A to Z, digits and underscores, and keep it to 63 characters.",
     "columnNameReserved": "GeoLens uses the column name \"{{name}}\" itself. Choose another name.",
     "vrtAudienceExceedsSources": "A VRT dataset would reach people who cannot see all of its source datasets. Narrow the VRT's visibility or use sources its audience can see.",
     "storyNotFound": "Story not found.",

@@ -323,7 +323,7 @@ export const BulkActionBar = memo(function BulkActionBar({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-8 gap-1.5 px-2 shrink-0"
+                className="h-8 w-8 p-0 shrink-0"
                 aria-label={t('bulkActions.visibilityAriaLabel', { count: N })}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -336,20 +336,17 @@ export const BulkActionBar = memo(function BulkActionBar({
                 ) : (
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span className="hidden sm:inline text-xs">
-                  {t('bulkActions.visibility')}
-                </span>
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">{t('bulkActions.visibility')}</TooltipContent>
           </Tooltip>
 
-          {/* Opacity slider group (inline) */}
+          {/* The slider gives up its width first, so the menu after it always fits the panel. */}
           <div
-            className="flex items-center gap-1 shrink-0"
+            className="flex flex-1 items-center gap-2 min-w-0"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span className="hidden sm:inline text-xs text-muted-foreground">
+            <span className="hidden sm:inline shrink-0 text-xs text-muted-foreground">
               {t('bulkActions.opacity')}
             </span>
             <Slider
@@ -357,7 +354,7 @@ export const BulkActionBar = memo(function BulkActionBar({
               min={0}
               max={100}
               step={1}
-              className="w-20"
+              className="flex-1 min-w-8"
               aria-label={t('bulkActions.opacityAriaLabel', { count: N })}
               onValueChange={(v) => {
                 onBulkOpacity(selectedIds, v[0] / 100);

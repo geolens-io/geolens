@@ -12,7 +12,7 @@ interface FilterChipProps {
 export function FilterChip({ label, onRemove, onSelect }: FilterChipProps) {
   const { t } = useTranslation('search');
   return (
-    <Badge variant="secondary" className="max-w-full gap-1 whitespace-normal pe-1">
+    <Badge variant="secondary" className="max-w-full gap-1 whitespace-normal [overflow-wrap:anywhere] pe-1">
       {onSelect ? (
         <button
           type="button"

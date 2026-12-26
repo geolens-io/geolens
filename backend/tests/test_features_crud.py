@@ -2156,7 +2156,7 @@ class TestColumnAddedAfterRegistration:
         assert resp.status_code == 400, resp.text
         assert "refresh" not in resp.json()["detail"]
 
-    async def test_a_column_a_refresh_cannot_make_writable_gets_no_hint(
+    async def test_a_column_with_an_unusual_name_gets_the_hint_too(
         self,
         client: AsyncClient,
         admin_auth_header: dict,
@@ -2165,16 +2165,16 @@ class TestColumnAddedAfterRegistration:
     ):
         await test_db_session.execute(
             text(
-                f'ALTER TABLE data.{test_layer.table_name} ADD COLUMN "OwnerNote" TEXT'
+                f'ALTER TABLE data.{test_layer.table_name} ADD COLUMN "Owner Note" TEXT'
             )
         )
         test_layer.source_format = None
         await test_db_session.commit()
 
-        resp = await self._post(client, admin_auth_header, test_layer, "OwnerNote")
+        resp = await self._post(client, admin_auth_header, test_layer, "Owner Note")
 
         assert resp.status_code == 400, resp.text
-        assert "refresh" not in resp.json()["detail"]
+        assert "Owner Note exists in the table" in resp.json()["detail"]
 
     async def test_a_created_dataset_gets_no_hint(
         self,

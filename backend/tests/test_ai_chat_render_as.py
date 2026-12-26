@@ -526,3 +526,20 @@ async def test_a_flat_fill_colour_on_an_outline_only_layer_warns():
     )
 
     assert "outline only" in result["warnings"][0]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["categorical", "graduated"])
+@pytest.mark.parametrize("column", ["Straßen Name", "2020"])
+async def test_a_column_tiles_leave_out_cannot_style_a_layer(mode, column):
+    layer = _layer(column_info=[{"name": column, "type": "integer"}])
+
+    result = await _run(
+        "set_data_driven_style",
+        {"layer_id": "layer-1", "mode": mode, "column": column},
+        [layer],
+    )
+
+    assert list(result) == ["error"]
+    assert f"column '{column}'" in result["error"]
+    assert "Choose another column" in result["error"]

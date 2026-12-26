@@ -409,7 +409,7 @@ export interface BuilderStyleConfig {
   heightScale?: number;
   /** Minimum zoom at which the companion fill-extrusion layer is shown. */
   extrusionMinZoom?: number;
-  /** Opacity for the companion fill-extrusion layer. Defaults to the layer opacity cap. */
+  /** The most opaque the companion fill-extrusion layer draws, 0.85 when absent. A lower layer opacity wins. */
   extrusionOpacity?: number;
   /** Arrow glyph color for line arrow render mode. */
   arrowColor?: string;
@@ -438,10 +438,8 @@ export interface BuilderStyleConfig {
    */
   clusterColorRamp?: Array<{ count: number; color: string }>;
   symbol?: SymbolStyleConfig;
-  /** Line-gradient builder intent. Stops authored in the UI are serialized to a
-   *  canonical interpolate-linear-line-progress expression for paint['line-gradient'].
-   *  A non-empty plain object makes lineGradientNeededFor() enable lineMetrics on
-   *  the backing vector source. */
+  /** A saved line gradient. Vector tiles can't carry one, so the map draws the
+   *  line in one plain color from it. */
   lineGradient?: {
     /** Optional per-stop UUID for stable React keys. Persisted in the JSONB
      *  builder shape only; never emitted to the paint expression. Stops without

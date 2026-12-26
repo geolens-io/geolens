@@ -100,14 +100,14 @@ describe('BarChartEditor forms', () => {
     expect(onChange).toHaveBeenLastCalledWith({ ...byFields, fields: ['height', 'area'] });
   });
 
-  it('keeps money and names the rows endpoint cannot sort by out of the by-feature value choices', async () => {
+  it('keeps money, which the rows endpoint cannot sort by, out of the by-feature value choices', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const withMoney = [
       { name: 'kind', type: 'text' },
       { name: 'price', type: 'money' },
-      { name: 'Height', type: 'integer' },
       { name: 'height', type: 'integer' },
+      { name: 'Höhe (m)', type: 'integer' },
     ];
     const { unmount } = render(<BarChartEditor config={config} onChange={onChange} columns={withMoney} idPrefix="w" />);
     await user.click(screen.getByRole('combobox', { name: 'Bars show' }));
@@ -124,14 +124,14 @@ describe('BarChartEditor forms', () => {
       />,
     );
     await user.click(screen.getByRole('combobox', { name: 'Value field' }));
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['height']);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['height', 'Höhe (m)']);
   });
 
   it('offers only listable columns as the by-feature label', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const mixed = [
-      { name: 'Height', type: 'text' },
+      { name: 'Höhe (m)', type: 'text' },
       { name: 'zone', type: 'user-defined' },
       { name: 'kind', type: 'text' },
       { name: 'size', type: 'integer' },
@@ -145,7 +145,7 @@ describe('BarChartEditor forms', () => {
       />,
     );
     await user.click(screen.getByRole('combobox', { name: 'Label field' }));
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['kind', 'size']);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Höhe (m)', 'kind', 'size']);
   });
 
   it('lists a saved field the layer lost so it can be removed', async () => {

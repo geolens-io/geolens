@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { StyleSpecification } from 'maplibre-gl';
+import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
+import type { FilterSpecification, StyleSpecification } from 'maplibre-gl';
 import {
   toMaplibreStyle,
   sanitizeMaplibreStyle,
@@ -218,10 +219,16 @@ describe('toMaplibreStyle pmtiles archives', () => {
 });
 
 describe('sanitizeMaplibreStyle', () => {
-  it('identifies only known missing remote style images', () => {
-    expect(isKnownMissingRemoteStyleImage('road_')).toBe(true);
-    expect(isKnownMissingRemoteStyleImage('us-state_')).toBe(true);
-    expect(isKnownMissingRemoteStyleImage('custom-marker')).toBe(false);
+  it.each([
+    ['circle-11', true],
+    ['road_', true],
+    ['road_7', true],
+    ['us-highway_4', true],
+    ['us-state_', true],
+    ['custom-marker', false],
+    ['road_closed', false],
+  ])('knows whether %s can be missing from a preset sprite', (id, known) => {
+    expect(isKnownMissingRemoteStyleImage(id)).toBe(known);
   });
 
   it('removes unsupported fill-pattern references from remote styles', () => {
@@ -293,103 +300,54 @@ describe('sanitizeMaplibreStyle', () => {
     });
   });
 
-  it('removes Positron road shield icon expressions before MapLibre loads the style', () => {
+  it.each([
+    ['road', ['concat', 'road_', ['get', 'ref_length']]],
+    ['network', ['concat', ['get', 'network'], '_', ['get', 'ref_length']]],
+  ])('keeps the %s shields the sprite ships', (_kind, iconImage) => {
     const style = {
       version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'road_shield',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'transportation_name',
-          layout: {
-            'icon-image': ['concat', 'road_', ['get', 'network']],
-            'text-field': ['get', 'ref'],
-          },
-        },
-      ],
-    } as StyleSpecification;
-
-    const result = sanitizeMaplibreStyle(style);
-
-    expect(result.layers[0]).toMatchObject({
-      id: 'road_shield',
-      layout: {
-        'icon-image': '',
-        'text-field': ['get', 'ref'],
-      },
-    });
+      sources: {},
+      layers: [{ id: 'shield', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation_name', layout: { 'icon-image': iconImage } }],
+    } as unknown as StyleSpecification;
+    expect(sanitizeMaplibreStyle(style).layers[0]).toMatchObject({ layout: { 'icon-image': iconImage } });
   });
 
-  it('removes Positron network-derived highway shield expressions', () => {
+  // The numeric filter forms of the OpenFreeMap presets.
+  it.each([
+    ['water', ['all', ['!=', ['get', 'intermittent'], 1], ['!=', ['get', 'brunnel'], 'tunnel']]],
+    ['water-intermittent', ['==', ['get', 'intermittent'], 1]],
+    ['waterway-other', ['all', ['match', ['get', 'class'], ['canal', 'river'], false, true], ['==', ['get', 'intermittent'], 0]]],
+    ['highway-motorway', ['all', ['match', ['get', 'brunnel'], ['bridge', 'tunnel'], false, true], ['==', ['get', 'class'], 'motorway'], ['!=', ['get', 'ramp'], 1]]],
+    ['highway-shield-non-us', ['all', ['<=', ['get', 'ref_length'], 6], ['match', ['get', 'network'], ['us-highway', 'us-interstate'], false, true]]],
+    ['boundary_3', ['all', ['==', ['typeof', ['get', 'admin_level']], 'number'], ['>=', ['get', 'admin_level'], 3], ['<=', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1], ['!', ['has', 'claimed_by']]]],
+    ['label_city', ['all', ['==', ['get', 'class'], 'city'], ['!=', ['get', 'capital'], 2]]],
+    ['poi_r7', ['all', ['>=', ['get', 'rank'], 7], ['<', ['get', 'rank'], 20]]],
+    ['negated', ['!', ['==', ['get', 'ramp'], 1]]],
+  ])('draws the same %s features as the published style', (id, filter) => {
     const style = {
       version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'road_shield_us',
-          type: 'symbol',
-          source: 'openmaptiles',
-          'source-layer': 'transportation_name',
-          layout: {
-            'icon-image': ['concat', ['get', 'network'], '_', ['get', 'ref_length']],
-            'text-field': ['get', 'ref'],
-          },
-        },
-      ],
-    } as StyleSpecification;
+      sources: {},
+      layers: [{ id, type: 'line', source: 'openmaptiles', 'source-layer': 'any', filter }],
+    } as unknown as StyleSpecification;
+    const layer = sanitizeMaplibreStyle(style).layers[0] as { filter: FilterSpecification };
 
-    const result = sanitizeMaplibreStyle(style);
-
-    expect(result.layers[0]).toMatchObject({
-      id: 'road_shield_us',
-      layout: {
-        'icon-image': '',
-        'text-field': ['get', 'ref'],
-      },
-    });
-  });
-
-  it('wraps remote style numeric filters so null feature values do not warn', () => {
-    const style = {
-      version: 8,
-      sources: {
-        openmaptiles: {
-          type: 'vector',
-          tiles: ['https://example.com/{z}/{x}/{y}.pbf'],
-        },
-      },
-      layers: [
-        {
-          id: 'boundary_3',
-          type: 'line',
-          source: 'openmaptiles',
-          'source-layer': 'boundary',
-          filter: ['all', ['>=', ['get', 'admin_level'], 3], ['<=', ['get', 'admin_level'], 6]],
-          paint: { 'line-color': '#aaa' },
-        },
-      ],
-    } as StyleSpecification;
-
-    const result = sanitizeMaplibreStyle(style);
-    const layer = result.layers[0] as StyleSpecification['layers'][number] & { filter?: unknown };
-
-    expect(layer.filter).toEqual([
-      'all',
-      ['all', ['!=', ['typeof', ['get', 'admin_level']], 'null'], ['>=', ['to-number', ['get', 'admin_level'], -1_000_000_000_000], 3]],
-      ['all', ['!=', ['typeof', ['get', 'admin_level']], 'null'], ['<=', ['to-number', ['get', 'admin_level'], 1_000_000_000_000], 6]],
+    const features = [
+      {}, { class: 'motorway' }, { class: 'city' }, { class: 'river' }, { brunnel: 'tunnel' }, { network: 'us-highway' },
+    ].flatMap((base) => [
+      base,
+      ...['intermittent', 'ramp', 'ref_length', 'admin_level', 'maritime', 'capital', 'rank'].flatMap((name) =>
+        [null, 0, 1, 2, 6, 7, 20, '1'].map((value) => ({ ...base, [name]: value }))),
     ]);
+    const drawn = (spec: FilterSpecification) => {
+      const { filter: passes } = featureFilter(spec, 'filter');
+      return features.filter((properties) => passes({ zoom: 10 }, { type: 2, properties } as never));
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(drawn(layer.filter)).toEqual(drawn(filter as FilterSpecification));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -591,49 +549,14 @@ describe('applyBasemapConfigToStyle master opacity', () => {
     expect(layer.paint['line-opacity']).toBeCloseTo(0.175, 5);
   });
 
-  it('opacity=1 writes absolute 1.0 so previously-dimmed values are reset (CR-01)', () => {
-    // Master opacity is always absolute (never multiplicative
-    // against live paint). At opacity=1 we write 1.0 explicitly so the map-sync
-    // diff loop can reset any previously-stamped value back to MapLibre default.
-    // Without this, a slider drag down then back up would leave the basemap
-    // stuck at the lower value (the original bug).
+  it.each([[1, 0.1], [0.5, 0.05]])('multiplies the opacity the style publishes by %s', (opacity, expected) => {
     const style: StyleSpecification = {
       version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-opacity': 0.8 } }],
+      sources: { v: { type: 'vector', tiles: ['x'] } },
+      layers: [{ id: 'landcover-wood', type: 'fill', source: 'v', 'source-layer': 'landcover', paint: { 'fill-opacity': 0.1 } }],
     };
-    const next = applyBasemapConfigToStyle(style, { opacity: 1 });
-    const layer = next.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBe(1);
-  });
-
-  it('master opacity is reversible when reapplied (does not compound — CR-01 regression)', () => {
-    // Regression test: applying opacity 0.5 then opacity 1
-    // against the same (already-mutated) style must restore raster-opacity to 1,
-    // not stay at 0.5. The previous design multiplied against live paint and
-    // short-circuited at >=1, leaving the slider monotonic-downward.
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-    };
-    const afterFirst = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const afterSecond = applyBasemapConfigToStyle(afterFirst, { opacity: 1 });
-    const layer = afterSecond.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('compound master-opacity drags compose against fresh stamps not stale paint (CR-01 regression)', () => {
-    // Second drag: 0.5 → 0.8 must produce 0.8 (absolute), not 0.5 * 0.8 = 0.4.
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-    };
-    const afterFirst = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const afterSecond = applyBasemapConfigToStyle(afterFirst, { opacity: 0.8 });
-    const layer = afterSecond.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(layer.paint['raster-opacity']).toBeCloseTo(0.8, 5);
+    const [layer] = applyBasemapConfigToStyle(style, { opacity }).layers as unknown as { paint: { 'fill-opacity': number } }[];
+    expect(layer.paint['fill-opacity']).toBeCloseTo(expected, 5);
   });
 
   it('leaves expression-valued *-opacity untouched (no AST surgery)', () => {
@@ -683,115 +606,6 @@ describe('applyBasemapConfigToStyle master opacity', () => {
   });
 });
 
-describe('applyBasemapConfigToStyle prominence reversibility (builder-audit #338 COMPLEX-01)', () => {
-  // Lock the prose invariants in basemap-utils.ts (master-opacity and
-  // prominence-stamp composition) with CI-enforced regression tests: a subtle+dimmed pass
-  // followed by a full+opacity-1 pass must restore the canonical *-opacity
-  // defaults (1.0) across line, symbol, and raster layer types. A future edit
-  // that adds a new stamp, a new opacity key, or reorders applyMasterOpacity
-  // relative to applyProminence will fail here rather than ship the
-  // monotonic-slider bug the comments describe.
-
-  it('line: road subtle (master 0.5) then full (master 1.0) restores line-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { v: { type: 'vector', tiles: ['x'] } },
-      layers: [
-        { id: 'road-primary', type: 'line', source: 'v', 'source-layer': 'transportation', paint: {} },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { road_visibility: 'subtle', opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as { paint: { 'line-opacity': number } };
-    expect(dimmedLayer.paint['line-opacity']).toBeCloseTo(0.35 * 0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { road_visibility: 'full', opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as { paint: { 'line-opacity': number } };
-    expect(restoredLayer.paint['line-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('symbol: label subtle (master 0.5) then full (master 1.0) restores text/icon-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { v: { type: 'vector', tiles: ['x'] } },
-      layers: [
-        {
-          id: 'place_label',
-          type: 'symbol',
-          source: 'v',
-          'source-layer': 'place',
-          layout: { 'text-field': ['get', 'name'], 'icon-image': 'dot' },
-          paint: {},
-        },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { label_mode: 'subtle', opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as {
-      paint: { 'text-opacity': number; 'icon-opacity': number };
-    };
-    expect(dimmedLayer.paint['text-opacity']).toBeCloseTo(0.55 * 0.5, 5);
-    expect(dimmedLayer.paint['icon-opacity']).toBeCloseTo(0.45 * 0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { label_mode: 'full', opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as {
-      paint: { 'text-opacity': number; 'icon-opacity': number };
-    };
-    expect(restoredLayer.paint['text-opacity']).toBeCloseTo(1, 5);
-    expect(restoredLayer.paint['icon-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('raster: master 0.5 then master 1.0 restores raster-opacity to 1', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: { osm: { type: 'raster', tiles: ['x'], tileSize: 256 } },
-      layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: {} }],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, { opacity: 0.5 });
-    const dimmedLayer = dimmed.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(dimmedLayer.paint['raster-opacity']).toBeCloseTo(0.5, 5);
-
-    const restored = applyBasemapConfigToStyle(dimmed, { opacity: 1 });
-    const restoredLayer = restored.layers[0] as unknown as { paint: { 'raster-opacity': number } };
-    expect(restoredLayer.paint['raster-opacity']).toBeCloseTo(1, 5);
-  });
-
-  it('mixed style: subtle+master 0.5 then full+master 1.0 restores every opacity key across all three types', () => {
-    const style: StyleSpecification = {
-      version: 8,
-      sources: {
-        v: { type: 'vector', tiles: ['x'] },
-        osm: { type: 'raster', tiles: ['x'], tileSize: 256 },
-      },
-      layers: [
-        { id: 'road-primary', type: 'line', source: 'v', 'source-layer': 'transportation', paint: {} },
-        {
-          id: 'place_label',
-          type: 'symbol',
-          source: 'v',
-          'source-layer': 'place',
-          layout: { 'text-field': ['get', 'name'], 'icon-image': 'dot' },
-          paint: {},
-        },
-        { id: 'osm', type: 'raster', source: 'osm', paint: {} },
-      ],
-    };
-    const dimmed = applyBasemapConfigToStyle(style, {
-      road_visibility: 'subtle',
-      label_mode: 'subtle',
-      opacity: 0.5,
-    });
-    const restored = applyBasemapConfigToStyle(dimmed, {
-      road_visibility: 'full',
-      label_mode: 'full',
-      opacity: 1,
-    });
-    const [line, symbol, raster] = restored.layers as unknown as Array<{ paint: Record<string, number> }>;
-    expect(line.paint['line-opacity']).toBeCloseTo(1, 5);
-    expect(symbol.paint['text-opacity']).toBeCloseTo(1, 5);
-    expect(symbol.paint['icon-opacity']).toBeCloseTo(1, 5);
-    expect(raster.paint['raster-opacity']).toBeCloseTo(1, 5);
-  });
-});
-
 // Shared missing-style-image resolver; knownImagesOnly parameterizes
 // the builder-vs-viewer/dataset divergence instead of three inline copies.
 // v6 passes the bare id, not an event object.
@@ -800,8 +614,25 @@ describe('makeStyleImageMissingResolver', () => {
     return {
       hasImage: vi.fn(() => has),
       addImage: vi.fn(),
+      getSprite: vi.fn(() => [{ id: 'geolens', url: 'https://example.com/geolens?v=1' }]),
+      setSprite: vi.fn(),
     };
   }
+
+  it.each([true, false])('loads the sprite again, once, for a GeoLens icon the map lacks (knownImagesOnly: %s)', (knownImagesOnly) => {
+    const map = fakeImageHost();
+    const resolve = makeStyleImageMissingResolver(map, { knownImagesOnly });
+    resolve('geolens:star');
+    expect(map.setSprite).toHaveBeenCalledWith([{ id: 'geolens', url: 'https://example.com/geolens?v=1' }]);
+    expect(map.addImage).not.toHaveBeenCalled();
+
+    // An icon that no longer exists must not keep the sprite loading.
+    resolve('geolens:star');
+    expect(map.setSprite).toHaveBeenCalledTimes(1);
+
+    resolve('circle_11_black');
+    expect(map.setSprite).toHaveBeenCalledTimes(1);
+  });
 
   it('stubs any missing image when knownImagesOnly is false (viewer/dataset surfaces)', () => {
     const map = fakeImageHost();

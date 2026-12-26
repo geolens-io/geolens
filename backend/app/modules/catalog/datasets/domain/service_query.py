@@ -372,13 +372,15 @@ class InvalidSortColumn(ValueError):
 
 
 def _projected_columns(column_info: list[dict]) -> list[dict]:
-    """Return the column_info entries to project, with `gid` always present."""
+    """Return the column_info entries to project, with `gid` always present.
+
+    Any spelling is accepted: a name is trusted because column_info lists it,
+    and every use quotes it with ``quote_ident_for_text``.
+    """
     projected = [
         c
         for c in column_info
-        if SAFE_TABLE_NAME_RE.match(c["name"])
-        and c.get("type") != "USER-DEFINED"
-        and c["name"] not in _GEOM_COLUMN_NAMES
+        if c.get("type") != "USER-DEFINED" and c["name"] not in _GEOM_COLUMN_NAMES
     ]
     if not any(c["name"] == "gid" for c in projected):
         projected.insert(0, {"name": "gid", "type": "integer"})
@@ -392,11 +394,7 @@ def _build_select_cols(column_info: list[dict]) -> list[str]:
 
 def is_sortable_column(name: str, data_type: str | None) -> bool:
     """Whether a column with this name and type can be a row list's sort."""
-    return (
-        bool(SAFE_TABLE_NAME_RE.match(name))
-        and name not in _GEOM_COLUMN_NAMES
-        and data_type in _SORTABLE_TYPES
-    )
+    return name not in _GEOM_COLUMN_NAMES and data_type in _SORTABLE_TYPES
 
 
 def sortable_columns(column_info: list[dict]) -> list[str]:
@@ -408,10 +406,11 @@ def sortable_columns(column_info: list[dict]) -> list[str]:
     ]
 
 
-# The cursor row's sort value, read inside the page query. Quoted uppercase
-# names can't collide with a projected column, which is always lowercase.
-_ANCHOR_CTE = '"Anchor"'
-_ANCHOR = '"Anchor"."V"'
+# The cursor row's sort value, read inside the page query as a scalar subquery:
+# joining the CTE would put its column beside the table's unqualified ones, and
+# a table may have a column of any name.
+_ANCHOR_CTE = "_anchor"
+_ANCHOR = f"(SELECT {_ANCHOR_CTE}.v FROM {_ANCHOR_CTE})"
 
 
 def nulls_last_keyset(
@@ -434,7 +433,8 @@ def nulls_last_keyset(
 
 def _sorted_keyset(col: str, *, descending: bool) -> str:
     keyset = nulls_last_keyset(col, _ANCHOR, "gid", ":after_gid", descending=descending)
-    return f"gid > 0 AND {keyset}"
+    # A cursor row deleted since the last page leaves the CTE empty, and so the page.
+    return f"gid > 0 AND EXISTS (SELECT 1 FROM {_ANCHOR_CTE}) AND {keyset}"
 
 
 # A number's text form needn't be its label key (1e16 reads back as "1e+16",
@@ -508,24 +508,22 @@ def _build_where_filters(
     if gid is not None:
         where_clauses.append("gid = CAST(:row_gid AS bigint)")
         bind_params["row_gid"] = gid
-    for col_name, search_term in (filters or {}).items():
-        if not SAFE_TABLE_NAME_RE.match(col_name):
-            continue
+    for index, (col_name, search_term) in enumerate((filters or {}).items()):
         if col_name not in column_types:
             continue
-        param_key = f"f_{col_name}"
-        # Quoted, for the same reason as _build_select_cols.
+        # Numbered: a column name needn't be a legal bind name.
+        param_key, codes_key = f"f_{index}", f"fc_{index}"
         as_text = f"CAST({quote_ident_for_text(col_name)} AS text)"
         clause = f"{as_text} ILIKE :{param_key}"
         bind_params[param_key] = f"%{search_term}%"
         if codes := label_codes.get(col_name):
-            lhs, codes_ref = as_text, f"CAST(:fc_{col_name} AS text[])"
+            lhs, codes_ref = as_text, f"CAST(:{codes_key} AS text[])"
             if (col_type := column_types[col_name]) in _NUMBER_TYPES:
                 codes = [code for code in codes if _is_number_text(code, col_type)]
                 lhs = quote_ident_for_text(col_name)
                 codes_ref = f"CAST({codes_ref} AS {col_type}[])"
             clause += f" OR {lhs} = ANY({codes_ref})"
-            bind_params[f"fc_{col_name}"] = codes
+            bind_params[codes_key] = codes
         where_clauses.append(f"({clause})")
     return " WHERE " + " AND ".join(where_clauses), bind_params
 
@@ -553,18 +551,16 @@ async def _select_rows(
         "gid >= :after_gid" if gid is not None and not after_gid else "gid > :after_gid"
     )
     order_sql = "gid"
-    with_sql = join_sql = ""
+    with_sql = ""
     if sort_col is not None:
         direction = "DESC" if descending else "ASC"
         order_sql = f"{sort_col} {direction} NULLS LAST, gid"
         if after_gid:
-            # A cursor row deleted since the last page leaves the CTE empty, so
-            # the join returns an empty page.
+            # A view can repeat a gid, and the anchor must be one value.
             with_sql = (
-                f'WITH {_ANCHOR_CTE} AS (SELECT {sort_col} AS "V"'
-                f" FROM {table_ref} WHERE gid = :after_gid) "
+                f"WITH {_ANCHOR_CTE} AS (SELECT {sort_col} AS v"
+                f" FROM {table_ref} WHERE gid = :after_gid LIMIT 1) "
             )
-            join_sql = f" CROSS JOIN {_ANCHOR_CTE}"
             keyset = _sorted_keyset(sort_col, descending=descending)
     where_sql, bind_params = _build_where_filters(
         filters,
@@ -584,7 +580,7 @@ async def _select_rows(
     result = await db.execute(
         text(
             # codeql[py/sql-injection]
-            f"{with_sql}SELECT {select_sql} FROM {table_ref}{join_sql}{where_sql} ORDER BY {order_sql} LIMIT :limit"
+            f"{with_sql}SELECT {select_sql} FROM {table_ref}{where_sql} ORDER BY {order_sql} LIMIT :limit"
         ).bindparams(*cql2_binds, **bind_params)
     )
     return [

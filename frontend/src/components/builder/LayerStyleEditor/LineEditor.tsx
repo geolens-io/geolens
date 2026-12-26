@@ -1,12 +1,12 @@
 import { StyleColorPicker } from '../StyleColorPicker';
 import { SliderRow } from '../HeatmapStyleControls';
-import { LineGradientControls } from '../LineGradientControls';
 import { ZoomExpressionEditor } from '../ZoomExpressionEditor';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { MAP_COLORS } from '@/lib/map-colors';
 import { Button } from '@/components/ui/button';
 import { LINE_DASH_PRESETS, LINE_DASH_SERIALIZED, LINE_DEFAULTS, getPaintValue, getEditableNumericPaintValue } from './utils';
+import { withoutLineGradient } from '../layer-adapters/line-adapter';
 import type { BaseStyleEditorProps } from './types';
 import type { BuilderStyleConfig } from '@/types/api';
 
@@ -25,7 +25,9 @@ export function LineEditor({
   const builder = styleConfig?.builder ?? {};
   const isArrow = styleConfig?.render_mode === 'arrow';
   const pickedArrowColor = (builder as BuilderStyleConfig).arrowColor;
-  const lineColor = typeof paint['line-color'] === 'string' ? paint['line-color'] as string : undefined;
+  const hasGradient = paint['line-gradient'] != null;
+  const drawnColor = withoutLineGradient(paint)['line-color'];
+  const lineColor = typeof drawnColor === 'string' ? drawnColor : undefined;
   const currentDashValue = paint['line-dasharray'] ?? (layer.layout as Record<string, unknown>)?.['line-dasharray'];
   const isCustomDash =
     currentDashValue !== undefined && !LINE_DASH_SERIALIZED.includes(JSON.stringify(currentDashValue));
@@ -48,13 +50,22 @@ export function LineEditor({
               {t('style.widthByColumn', { column: layer.style_config?.column })}
             </div>
           )}
-          <LineGradientControls
-            paint={paint}
-            styleConfig={styleConfig}
-            onPaintProp={onPaintProp}
-            onBuilderChange={onBuilderChange}
-            t={t}
+          <StyleColorPicker
+            label={t('style.lineGradient.color')}
+            color={lineColor ?? LINE_DEFAULTS['line-color']}
+            onChange={(hex) => {
+              if (!hasGradient) {
+                onPaintProp('line-color', hex);
+                return;
+              }
+              // The stored gradient would keep deciding the colour, so a pick replaces it.
+              const { 'line-gradient': _gradient, ...rest } = paint;
+              onBuilderChange({ lineGradient: undefined }, { ...rest, 'line-color': hex });
+            }}
           />
+          {hasGradient && (
+            <p className="text-xs text-muted-foreground">{t('style.lineGradient.notDrawn')}</p>
+          )}
         </>
       )}
       <ZoomExpressionEditor

@@ -3,9 +3,7 @@ import type { MapBasemapConfig } from '@/types/api';
 import { applySublayerOverrides } from '@/lib/builder/basemap-style-mutation';
 import {
   applyBasemapConfigToMap,
-  reorderBasemapAboveData,
-  reorderBasemapLabels,
-  reorderDataLayers,
+  restackLayers,
   syncLayersToMap,
   type SyncLayerInput,
 } from '../map-sync';
@@ -16,9 +14,7 @@ vi.mock('../map-sync', async (importOriginal) => {
   return {
     ...actual,
     applyBasemapConfigToMap: vi.fn(),
-    reorderBasemapAboveData: vi.fn(),
-    reorderBasemapLabels: vi.fn(),
-    reorderDataLayers: vi.fn(),
+    restackLayers: vi.fn(),
     syncLayersToMap: vi.fn(),
   };
 });
@@ -30,16 +26,37 @@ vi.mock('@/lib/builder/basemap-style-mutation', () => ({
 const syncLayersToMapMock = vi.mocked(syncLayersToMap);
 const applyBasemapConfigToMapMock = vi.mocked(applyBasemapConfigToMap);
 const applySublayerOverridesMock = vi.mocked(applySublayerOverrides);
-const reorderBasemapLabelsMock = vi.mocked(reorderBasemapLabels);
-const reorderDataLayersMock = vi.mocked(reorderDataLayers);
-const reorderBasemapAboveDataMock = vi.mocked(reorderBasemapAboveData);
+const restackLayersMock = vi.mocked(restackLayers);
 
-function map(styleLoaded = true) {
+function map() {
   return {
-    isStyleLoaded: vi.fn(() => styleLoaded),
+    isStyleLoaded: vi.fn(() => true),
     getLayer: vi.fn(),
     moveLayer: vi.fn(),
   } as unknown as MaplibreMap;
+}
+
+// A map whose style is still loading; `parse` finishes it as `style.load` does.
+function unparsedMap(methods: Record<string, unknown> = {}) {
+  let parsed = false;
+  const waiting = new Set<() => void>();
+  return {
+    map: {
+      isStyleLoaded: vi.fn(() => false),
+      getStyle: vi.fn(() => (parsed ? { version: 8, sources: {}, layers: [] } : undefined)),
+      getLayer: vi.fn(),
+      moveLayer: vi.fn(),
+      once: vi.fn((event: string, listener: () => void) => { if (event === 'style.load') waiting.add(listener); }),
+      off: vi.fn((_event: string, listener: () => void) => { waiting.delete(listener); }),
+      ...methods,
+    } as unknown as MaplibreMap,
+    parse: () => {
+      parsed = true;
+      const due = [...waiting];
+      waiting.clear();
+      for (const listener of due) listener();
+    },
+  };
 }
 
 const ATMOSPHERE = ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0];
@@ -116,11 +133,9 @@ describe('map composition sync', () => {
   it('syncs layers before applying basemap appearance and caller callbacks', () => {
     const callOrder: string[] = [];
     syncLayersToMapMock.mockImplementation(() => { callOrder.push('layers'); });
-    reorderBasemapLabelsMock.mockImplementation(() => { callOrder.push('labels'); });
+    restackLayersMock.mockImplementation(() => { callOrder.push('restack'); });
     applyBasemapConfigToMapMock.mockImplementation(() => { callOrder.push('basemap-config'); });
     applySublayerOverridesMock.mockImplementation(() => { callOrder.push('sublayer-overrides'); });
-    reorderDataLayersMock.mockImplementation(() => { callOrder.push('data-restack'); });
-    reorderBasemapAboveDataMock.mockImplementation(() => { callOrder.push('basemap-position'); });
 
     const basemapConfig: MapBasemapConfig = {
       label_mode: 'subtle',
@@ -174,14 +189,16 @@ describe('map composition sync', () => {
       'viewer-source-',
       1, // Master opacity (config.opacity undefined → 1)
     );
-    expect(reorderDataLayersMock).toHaveBeenCalledWith(expect.anything(), layers, 'viewer-');
+    expect(restackLayersMock).toHaveBeenCalledWith(expect.anything(), layers, {
+      idPrefix: 'viewer-',
+      showBasemapLabels: false,
+      basemapPosition: 'top',
+    });
     expect(callOrder).toEqual([
       'layers',
-      'labels',
+      'restack',
       'basemap-config',
       'sublayer-overrides',
-      'data-restack',
-      'basemap-position',
       'after',
     ]);
   });
@@ -200,49 +217,27 @@ describe('map composition sync', () => {
     // No saved projection → explicit mercator, so a globe→mercator edit resets.
     applyMapBasemapAppearance({ map: target, basemapConfig: null, idPrefix: 'viewer-' });
     expect(setProjection).toHaveBeenLastCalledWith({ type: 'mercator' });
-
-    // setProjection is attempted even while isStyleLoaded() is false — it
-    // only needs the style parsed, and gating on idle left a saved globe map
-    // visibly in mercator during slow tile loads.
-    setProjection.mockClear();
-    applyMapBasemapAppearance({
-      map: { isStyleLoaded: vi.fn(() => false), setProjection, getLayer: vi.fn(), moveLayer: vi.fn() } as unknown as MaplibreMap,
-      basemapConfig: { projection: 'globe' } as MapBasemapConfig,
-    });
-    expect(setProjection).toHaveBeenCalledWith({ type: 'globe' });
   });
 
-  it('retries an unparsed-style projection on style.load and cancels stale retries', () => {
-    // A style that is not parsed yet makes setProjection throw.
-    let styleParsed = false;
-    const setProjection = vi.fn(() => {
-      if (!styleParsed) throw new Error('Style is not done loading');
-    });
-    const once = vi.fn();
-    const off = vi.fn();
-    const loading = { isStyleLoaded: vi.fn(() => false), setProjection, once, off, getLayer: vi.fn(), moveLayer: vi.fn() } as unknown as MaplibreMap;
+  it('draws the settings on style.load when the style is still loading, using only the latest', () => {
+    const setProjection = vi.fn();
+    const setSky = vi.fn();
+    const loading = unparsedMap({ setProjection, setSky });
+    const first = { projection: 'globe', background_color: '#111111' } as MapBasemapConfig;
+    const latest = { projection: 'mercator', background_color: '#222222' } as MapBasemapConfig;
 
-    applyMapBasemapAppearance({
-      map: loading,
-      basemapConfig: { projection: 'globe' } as MapBasemapConfig,
-    });
-    expect(once).toHaveBeenCalledWith('style.load', expect.any(Function));
-    const globeRetry = once.mock.calls[0][1] as () => void;
+    applyMapBasemapAppearance({ map: loading.map, basemapConfig: first });
+    applyMapBasemapAppearance({ map: loading.map, basemapConfig: latest });
+    expect(setProjection).not.toHaveBeenCalled();
+    expect(applyBasemapConfigToMapMock).not.toHaveBeenCalled();
+    expect(restackLayersMock).not.toHaveBeenCalled();
 
-    // A newer application cancels the stale retry, so a projection change
-    // during the load window can't be reverted.
-    applyMapBasemapAppearance({
-      map: loading,
-      basemapConfig: { projection: 'mercator' } as MapBasemapConfig,
-    });
-    expect(off).toHaveBeenCalledWith('style.load', globeRetry);
-
-    // Once the style parses, the latest retry applies the latest value.
-    styleParsed = true;
-    setProjection.mockClear();
-    (once.mock.calls[1][1] as () => void)();
-    expect(setProjection).toHaveBeenCalledTimes(1);
-    expect(setProjection).toHaveBeenCalledWith({ type: 'mercator' });
+    loading.parse();
+    expect(setProjection.mock.calls).toEqual([[{ type: 'mercator' }]]);
+    expect(setSky).toHaveBeenCalledTimes(1);
+    expect(applyBasemapConfigToMapMock.mock.calls.map(([, config]) => config)).toEqual([latest]);
+    expect(applySublayerOverridesMock).toHaveBeenCalledTimes(1);
+    expect(restackLayersMock).toHaveBeenCalledTimes(1);
   });
 
   it('applies the globe atmosphere with the projection and resets it on mercator', () => {
@@ -263,16 +258,6 @@ describe('map composition sync', () => {
     // An empty object is a silent no-op there and would strand the globe sky.
     applyMapBasemapAppearance({ map: target, basemapConfig: null, idPrefix: 'viewer-' });
     expect(setSky).toHaveBeenLastCalledWith(undefined);
-
-    // Sky is attempted on the same not-yet-idle path as the projection.
-    setSky.mockClear();
-    applyMapBasemapAppearance({
-      map: { isStyleLoaded: vi.fn(() => false), setProjection, setSky, getLayer: vi.fn(), moveLayer: vi.fn() } as unknown as MaplibreMap,
-      basemapConfig: { projection: 'globe' } as MapBasemapConfig,
-    });
-    expect(setSky).toHaveBeenCalledWith(
-      expect.objectContaining({ 'atmosphere-blend': expect.anything() }),
-    );
   });
 
   it('layers the atmosphere over a style-provided sky and restores it', () => {
@@ -324,65 +309,6 @@ describe('map composition sync', () => {
 
     expect(target.setSky).toHaveBeenLastCalledWith(undefined);
     expect(target.sky()).toBeUndefined();
-  });
-
-  it('retries the globe sky on style.load with the projection', () => {
-    // The projection throws first on an unparsed style, so the sky never runs
-    // until the retry — proving it rides the same deferral.
-    let styleParsed = false;
-    const setProjection = vi.fn(() => {
-      if (!styleParsed) throw new Error('Style is not done loading');
-    });
-    const setSky = vi.fn();
-    const once = vi.fn();
-    const off = vi.fn();
-    const loading = {
-      isStyleLoaded: vi.fn(() => false), setProjection, setSky, once, off,
-      getLayer: vi.fn(),
-      moveLayer: vi.fn(),
-    } as unknown as MaplibreMap;
-
-    applyMapBasemapAppearance({
-      map: loading,
-      basemapConfig: { projection: 'globe' } as MapBasemapConfig,
-    });
-    expect(setSky).not.toHaveBeenCalled();
-
-    styleParsed = true;
-    (once.mock.calls[0][1] as () => void)();
-    expect(setSky).toHaveBeenCalledWith(
-      expect.objectContaining({ 'atmosphere-blend': expect.anything() }),
-    );
-
-    // A sky call that is itself the one to throw defers the same way.
-    let skyParsed = false;
-    const throwingSky = vi.fn(() => {
-      if (!skyParsed) throw new Error('Style is not done loading');
-    });
-    const skyOnce = vi.fn();
-    const skyLoading = {
-      isStyleLoaded: vi.fn(() => false),
-      setProjection: vi.fn(),
-      setMissingStyleImageResolver: vi.fn(),
-      setSky: throwingSky,
-      getLayer: vi.fn(),
-      moveLayer: vi.fn(),
-      once: skyOnce,
-      off: vi.fn(),
-    } as unknown as MaplibreMap;
-
-    applyMapBasemapAppearance({
-      map: skyLoading,
-      basemapConfig: { projection: 'globe' } as MapBasemapConfig,
-    });
-    expect(skyOnce).toHaveBeenCalledWith('style.load', expect.any(Function));
-
-    skyParsed = true;
-    throwingSky.mockClear();
-    (skyOnce.mock.calls[0][1] as () => void)();
-    expect(throwingSky).toHaveBeenCalledWith(
-      expect.objectContaining({ 'atmosphere-blend': expect.anything() }),
-    );
   });
 
   it('marks the container for globe and unmarks it on mercator', () => {
@@ -447,19 +373,8 @@ describe('map composition sync', () => {
   });
 
   it('does not wait for a parsed style to update the backdrop', () => {
-    // The backdrop is DOM, not style state. Riding the projection's retry
-    // would strand it behind any setProjection throw — the whole style.load
-    // window on the way in, and forever if the throw had another cause.
     const container = document.createElement('div');
-    const unparsed = {
-      isStyleLoaded: vi.fn(() => false),
-      setProjection: vi.fn(() => { throw new Error('Style is not done loading'); }),
-      getContainer: vi.fn(() => container),
-      getLayer: vi.fn(),
-      moveLayer: vi.fn(),
-      once: vi.fn(),
-      off: vi.fn(),
-    } as unknown as MaplibreMap;
+    const { map: unparsed } = unparsedMap({ getContainer: vi.fn(() => container) });
 
     applyMapBasemapAppearance({
       map: unparsed,
@@ -496,36 +411,5 @@ describe('map composition sync', () => {
         basemapConfig: { projection: 'globe' } as MapBasemapConfig,
       }),
     ).not.toThrow();
-  });
-
-  it('lets sublayer override retry logic handle unloaded styles', () => {
-    const basemapConfig: MapBasemapConfig = {
-      label_mode: 'full',
-      road_visibility: 'full',
-      boundary_visibility: 'full',
-      building_visibility: true,
-      land_water_tone: 'default',
-      relief_contrast: null,
-      sublayer_overrides: {
-        label: { opacity: 0.4 },
-      },
-    };
-
-    applyMapBasemapAppearance({
-      map: map(false),
-      basemapConfig,
-      idPrefix: 'viewer-',
-    });
-
-    expect(applySublayerOverridesMock).toHaveBeenCalledWith(
-      expect.anything(),
-      basemapConfig.sublayer_overrides,
-      'viewer-source-',
-      1, // Master opacity (config.opacity undefined → 1)
-    );
-    expect(applyBasemapConfigToMapMock).not.toHaveBeenCalled();
-    expect(reorderBasemapLabelsMock).not.toHaveBeenCalled();
-    expect(reorderDataLayersMock).not.toHaveBeenCalled();
-    expect(reorderBasemapAboveDataMock).not.toHaveBeenCalled();
   });
 });

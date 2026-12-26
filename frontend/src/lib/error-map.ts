@@ -525,7 +525,7 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
   // holds an apostrophe with double quotes.
   const invalidColumnName = message.match(/^Invalid column name: (['"])(.*)\1/s);
   if (invalidColumnName) {
-    return { key: 'errors.columnNameInvalid', values: { name: invalidColumnName[2] } };
+    return { key: 'errors.columnNameInvalid', values: { name: unescapePython(invalidColumnName[2]) } };
   }
   const reservedColumnName = message.match(/^Column name (['"])(.*?)\1 is reserved/s);
   if (reservedColumnName) {
@@ -666,6 +666,17 @@ export function describeFieldErrors(
     }) as string;
   }
   return { fields, unmatched };
+}
+
+/** The text inside a Python string literal, as `repr()` writes it. */
+function unescapePython(literal: string): string {
+  return literal.replace(
+    /\\(?:x(..)|u(.{4})|U(.{8})|(.))/g,
+    (_, x?: string, u?: string, U?: string, char = '') => {
+      const code = x ?? u ?? U;
+      return code ? String.fromCodePoint(parseInt(code, 16)) : { n: '\n', r: '\r', t: '\t' }[char as string] ?? char;
+    },
+  );
 }
 
 /**

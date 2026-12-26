@@ -395,7 +395,7 @@ describe('DatasetPage editable affordance integration', () => {
     save.mockRejectedValueOnce(new ApiError('Conflict', 409, { code }));
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     await user.click(await screen.findByRole('tab', { name: tab }, { timeout: 10_000 }));
-    await user.click(screen.getByRole('button', { name: data ? '100' : 'Residents' }));
+    await user.click(screen.getByRole('button', { name: data ? 'Edit population, 100' : 'Residents' }));
     const draft = data ? '250' : 'Estimated residents';
     await user.keyboard('{Control>}a{/Control}' + draft + '{Enter}');
     const discard = data ? 'Discard draft and refresh' : 'Discard draft';
@@ -425,7 +425,7 @@ describe('DatasetPage editable affordance integration', () => {
     }));
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     await user.click(await screen.findByRole('tab', { name: tab }, { timeout: 10_000 }));
-    await user.click(screen.getByRole('button', { name: data ? '100' : 'Residents' }));
+    await user.click(screen.getByRole('button', { name: data ? 'Edit population, 100' : 'Residents' }));
     await user.keyboard('{Control>}a{/Control}250{Enter}');
     if (data) await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('tab', { name: 'Metadata' }));
@@ -469,7 +469,7 @@ describe('DatasetPage editable affordance integration', () => {
     expect(screen.getByRole('heading', { name: status === 404 ? 'Dataset not found' : 'Failed to load' })).toBeVisible();
     expect(document.title).not.toContain('World Countries');
     expect(screen.queryByRole('tab')).toBeNull();
-    expect(screen.queryByRole('button', { name: '100' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit population, 100' })).toBeNull();
     return { user, refetch, show };
   }
 
@@ -523,7 +523,7 @@ describe('DatasetPage editable affordance integration', () => {
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
     await user.click(dataTab);
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('250{Enter}');
     await screen.findByRole('button', { name: 'Discard draft and refresh' });
     await user.click(screen.getByRole('tab', { name: 'Structure' }));
@@ -539,13 +539,13 @@ describe('DatasetPage editable affordance integration', () => {
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
     await user.click(dataTab);
-    expect(screen.queryByRole('button', { name: '149' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit population, 149' })).toBeNull();
     const scroller = screen.getByRole('table').parentElement!;
     scroller.scrollTo = (options?: number | ScrollToOptions) => {
       if (typeof options === 'object') scroller.scrollTop = Math.min(options.top ?? 0, 45 * 44);
     };
     fireEvent.scroll(scroller, { target: { scrollTop: 45 * 44 } });
-    await user.click(await screen.findByRole('button', { name: '149' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit population, 149' }));
     await user.keyboard('not a count{Enter}');
     expect(screen.getByDisplayValue('not a count')).toBeInvalid();
     await user.click(screen.getByRole('tab', { name: 'Structure' }));
@@ -567,7 +567,7 @@ describe('DatasetPage editable affordance integration', () => {
     table.saveRow.mockResolvedValue({});
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('1209');
     goTo('#structure');
     expect(screen.queryByDisplayValue('1209')).toBeNull();
@@ -576,10 +576,10 @@ describe('DatasetPage editable affordance integration', () => {
     expect(screen.getByDisplayValue('1209')).not.toHaveFocus();
     expect(table.saveRow).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '101' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 101' }));
     expect(screen.getByDisplayValue('1209')).toHaveFocus();
     expect(table.saveRow).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '101' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 101' }));
     expect(table.saveRow).toHaveBeenCalledOnce();
     expect(table.saveRow.mock.calls[0].slice(0, 4)).toEqual(['dataset-1', 1, undefined, { population: 1209 }]);
   });
@@ -589,7 +589,7 @@ describe('DatasetPage editable affordance integration', () => {
     table.rowCount = 2;
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
-    await user.click(screen.getByRole('button', { name: '100' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
     await user.keyboard('not a count{Enter}');
     await user.click(screen.getByRole('checkbox', { name: 'Select row 2' }));
     await user.click(screen.getByRole('button', { name: 'Delete 1 row' }));
@@ -645,13 +645,13 @@ describe('DatasetPage editable affordance integration', () => {
     render(<DatasetPage />, { route: '/datasets/dataset-1' });
     const dataTab = await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 });
     await user.click(dataTab);
-    await user.click(screen.getByRole('button', { name: '101' }));
+    await user.click(screen.getByRole('button', { name: 'Edit population, 101' }));
     await user.keyboard('not a count{Enter}');
     await user.click(screen.getByRole('tab', { name: 'Structure' }));
     await user.click(dataTab);
     const scroller = screen.getByRole('table').parentElement!;
     fireEvent.scroll(scroller, { target: { scrollTop: 45 * 44 } });
-    await user.click(await screen.findByRole('button', { name: '149' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit population, 149' }));
     expect(scroller.scrollTop).toBe(44);
     fireEvent.scroll(scroller);
     const draft = await screen.findByDisplayValue('not a count');
@@ -780,7 +780,7 @@ describe('DatasetPage editable affordance integration', () => {
         </QueryClientProvider>,
       );
       await user.click(await screen.findByRole('tab', { name: 'Data' }, { timeout: 10_000 }));
-      await user.click(screen.getByRole('button', { name: '100' }));
+      await user.click(screen.getByRole('button', { name: 'Edit population, 100' }));
       await user.keyboard('250');
       return router;
     }

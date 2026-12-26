@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -51,7 +51,7 @@ from app.platform.timestamptz_text import utc_timestamptz_text
 if TYPE_CHECKING:
     from app.modules.catalog.datasets.domain.models import Dataset
 
-_COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+_NEW_COLUMN_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
 def _parse_int(raw: str) -> int:
@@ -176,13 +176,6 @@ GEOJSON_TYPE_MAP: dict[str, set[str]] = {
 _MULTI_TYPES = {"MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON"}
 
 
-class UnwritablePropertyError(ValueError):
-    """A real column that the stricter feature-write name rules cannot address.
-
-    Reject such names, including _notes and :id, to prevent silent data loss.
-    """
-
-
 class UnknownPropertyError(ValueError):
     """A property key that is not in the dataset's stored column list."""
 
@@ -207,44 +200,40 @@ class RepeatedFeatureIdError(Exception):
         self.gids = gids
 
 
-def is_writable_feature_column(name: str) -> bool:
-    """Whether the feature write path can address a column by this name.
+def is_new_column_name(name: str) -> bool:
+    """Whether ``create_empty_dataset`` may build a column by this name.
 
-    The canonical predicate: ``create_empty_dataset`` refuses to build a column
-    that would fail it, and the write guards refuse to half-write one that
-    already exists.
+    Imported and registered tables can have any column name, and feature
+    writes accept each one the dataset's column list holds.
     """
-    return bool(_COLUMN_NAME_RE.match(name))
+    return bool(_NEW_COLUMN_NAME_RE.match(name))
 
 
 def _reject_unknown_properties(
-    properties: dict | None,
-    column_info: list[dict],
-    *,
-    replaces_all: bool = False,
+    properties: dict | None, column_info: list[dict]
 ) -> None:
-    """Raise if a property key names no real attribute column, or an unwritable one.
+    """Raise if a property key names no attribute column of the dataset.
 
     A silently dropped unknown key is a PUT footgun (not
     written, and replace nulls the column) — reject as a 400 instead.
-
-    A real but unwritable column is refused too. ``replaces_all``
-    writes EVERY known column, so one unwritable column blocks the whole PUT.
     """
     allowed = {c["name"] for c in column_info}
-    if properties:
-        unknown = sorted(k for k in properties if k not in allowed)
-        if unknown:
-            raise UnknownPropertyError(unknown)
-    named = allowed if replaces_all else {k for k in (properties or {}) if k in allowed}
-    unwritable = sorted(n for n in named if not is_writable_feature_column(n))
-    if unwritable:
-        raise UnwritablePropertyError(
-            f"Unwritable property columns: {', '.join(unwritable)}. "
-            "A writable column name is at most 63 characters, starts with a "
-            "lowercase letter, and holds only lowercase letters, digits and "
-            "underscores."
-        )
+    unknown = sorted(k for k in (properties or {}) if k not in allowed)
+    if unknown:
+        raise UnknownPropertyError(unknown)
+
+
+def _bind_properties(values: Mapping[str, object], params: dict) -> dict[str, str]:
+    """Add each value to ``params``; return its placeholder per quoted column.
+
+    ``values`` is keyed by names from the dataset's column list. Binds are
+    numbered because a column name needn't be a legal bind name.
+    """
+    placeholders = {}
+    for index, (name, value) in enumerate(values.items()):
+        params[f"prop_{index}"] = value
+        placeholders[quote_ident_for_text(name)] = f":prop_{index}"
+    return placeholders
 
 
 def _geometry_sql(dataset_geometry_type: str) -> str:
@@ -415,7 +404,7 @@ async def unknown_property_detail(
     if not registered:
         return detail
     live = {name for name, *_ in await _table_columns(db, table_name)}
-    present = [c for c in error.columns if c in live and is_writable_feature_column(c)]
+    present = [c for c in error.columns if c in live]
     if not present:
         return detail
     return (
@@ -543,7 +532,7 @@ async def _property_filter_predicates(
     property_filters: dict,
     allowed_columns: set[str],
 ) -> tuple[list[str], dict, list]:
-    """Compose the `"col" = :prop_col` predicates for the property filters.
+    """Compose the `"col" = :prop_<n>` predicates for the property filters.
 
     Returns (where_clauses, raw_string_binds, typed_binds). The
     live schema decides how each value is typed, costing one
@@ -557,11 +546,11 @@ async def _property_filter_predicates(
     clauses: list[str] = []
     raw_binds: dict = {}
     typed_binds: list = []
-    for col, val in property_filters.items():
-        if col not in allowed_columns or not _COLUMN_NAME_RE.match(col):
+    for index, (col, val) in enumerate(property_filters.items()):
+        if col not in allowed_columns:
             continue
-        param_name = f"prop_{col}"
-        clauses.append(f'"{col}" = :{param_name}')
+        param_name = f"prop_{index}"
+        clauses.append(f"{quote_ident_for_text(col)} = :{param_name}")
         bind = _property_filter_bind(param_name, col, live_types.get(col), val)
         if bind is None:
             raw_binds[param_name] = val
@@ -1517,14 +1506,9 @@ async def _insert_row(
         vals.append(geom_4326_expr)
     params: dict = {"geojson": geojson_str}
 
-    if properties:
-        allowed = {c["name"] for c in column_info}
-        for key, value in properties.items():
-            if key in allowed and _COLUMN_NAME_RE.match(key):
-                param_name = f"prop_{key}"
-                cols.append(f'"{key}"')
-                vals.append(f":{param_name}")
-                params[param_name] = value
+    placeholders = _bind_properties(properties, params)
+    cols.extend(placeholders)
+    vals.extend(placeholders.values())
 
     sql = (
         f"INSERT INTO {get_catalog_port().quote_table(table_name)} ({', '.join(cols)}) "
@@ -1556,9 +1540,7 @@ async def replace_feature(
         raise ValueError(_MEASURED_LAYER_EDIT_ERROR)
     _validate_geometry_type(geometry.get("type", ""), dataset_geometry_type)
     normalized_geom = _validate_geometry_structure(geometry)
-    # Replace nulls every known column, so an unwritable one makes
-    # the documented semantics unachievable even when the request omits it.
-    _reject_unknown_properties(properties, column_info, replaces_all=True)
+    _reject_unknown_properties(properties, column_info)
     properties = _coerce_temporal_properties(properties, column_info)
 
     geojson_str = to_geojson(normalized_geom)
@@ -1571,17 +1553,11 @@ async def replace_feature(
         sets.append(f"geom_4326 = {geom_4326_expr}")
     params: dict = {"geojson": geojson_str, "gid": gid}
 
-    allowed = {c["name"] for c in column_info}
-    written: list[str] = []
-    for col_name in allowed:
-        if _COLUMN_NAME_RE.match(col_name):
-            param = f"prop_{col_name}"
-            sets.append(f'"{col_name}" = :{param}')
-            params[param] = properties.get(col_name)
-            written.append(col_name)
+    written = {c["name"]: properties.get(c["name"]) for c in column_info}
+    sets += [f"{col} = {ref}" for col, ref in _bind_properties(written, params).items()]
 
     sql = _update_capturing_prior_bounds(
-        get_catalog_port().quote_table(table_name), sets, written
+        get_catalog_port().quote_table(table_name), sets, list(written)
     )
     result = await db.execute(text(sql).bindparams(**params))
     prior = result.first()
@@ -1592,7 +1568,7 @@ async def replace_feature(
     if row is None:
         raise RuntimeError(f"Feature {gid} not found immediately after replace")
     return FeatureWrite(
-        row, _prior_bounds_from_row(prior), _changed_values(written, prior)
+        row, _prior_bounds_from_row(prior), _changed_values(list(written), prior)
     )
 
 
@@ -1635,25 +1611,21 @@ async def update_feature(
             sets.append(f"geom_4326 = {geom_4326_expr}")
         params["geojson"] = geojson_str
 
-    written: list[str] = []
+    written: dict = {}
     if properties is not None:
         _reject_unknown_properties(properties, column_info)
-        properties = _coerce_temporal_properties(properties, column_info)
-        allowed = {c["name"] for c in column_info}
-        for key, value in properties.items():
-            if key in allowed and _COLUMN_NAME_RE.match(key):
-                param = f"prop_{key}"
-                sets.append(f'"{key}" = :{param}')
-                params[param] = value
-                written.append(key)
+        written = _coerce_temporal_properties(properties, column_info)
+        sets += [
+            f"{col} = {ref}" for col, ref in _bind_properties(written, params).items()
+        ]
 
     if not sets:
         raise ValueError("Nothing to update")
 
     sql = _update_capturing_prior_bounds(
-        get_catalog_port().quote_table(table_name), sets, written
+        get_catalog_port().quote_table(table_name), sets, list(written)
     )
-    # codeql[py/sql-injection] every assigned column is an existing column_info name matching _COLUMN_NAME_RE; values travel as bound params; table via quote_table
+    # codeql[py/sql-injection] every assigned column is an existing column_info name quoted by quote_ident_for_text; values travel as bound params; table via quote_table
     result = await db.execute(text(sql).bindparams(**params))
     prior = result.first()
     if prior is None:
@@ -1663,7 +1635,7 @@ async def update_feature(
     if row is None:
         raise RuntimeError(f"Feature {gid} not found immediately after update")
     return FeatureWrite(
-        row, _prior_bounds_from_row(prior), _changed_values(written, prior)
+        row, _prior_bounds_from_row(prior), _changed_values(list(written), prior)
     )
 
 

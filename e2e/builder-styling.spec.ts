@@ -1,4 +1,7 @@
+import type { Page } from '@playwright/test';
 import { test, expect, getAuthToken } from './helpers/session';
+import { authHeaders, createMap, deleteMap } from './helpers/maps';
+import { readMapLayer } from './helpers/stories';
 import path from 'path';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
@@ -214,5 +217,56 @@ test.describe.serial('Builder Data-Driven Styling', () => {
     await expect(editor).toBeVisible({ timeout: 5_000 });
     await editor.getByRole('tab', { name: /^Labels/i }).click();
     await expect(editor.getByRole('switch', { name: 'Enable labels' })).toBeChecked();
+  });
+});
+
+test.describe('Saved basemap settings', () => {
+  /** Serves every page a one-source vector basemap whose tiles stay unanswered until released. */
+  async function stubBasemap(page: Page) {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const style = {
+      version: 8,
+      sources: { stub: { type: 'vector', tiles: [`${BASE_URL}/e2e-basemap/{z}/{x}/{y}.pbf`], maxzoom: 14 } },
+      layers: [
+        { id: 'background', type: 'background', paint: { 'background-color': '#eeeeee' } },
+        { id: 'water', type: 'fill', source: 'stub', 'source-layer': 'water', paint: { 'fill-color': '#0000ff' } },
+        { id: 'road', type: 'line', source: 'stub', 'source-layer': 'road' },
+      ],
+    };
+    await page.route('**/api/settings/basemaps/', (route) => route.fulfill({
+      json: [{ id: 'e2e-stub', label: 'Stub', url: `${BASE_URL}/e2e-basemap/styles/stub.json`, enabled: true, is_preset: false }],
+    }));
+    await page.route('**/e2e-basemap/styles/stub.json', (route) => route.fulfill({ json: style }));
+    await page.route('**/e2e-basemap/**/*.pbf', async (route) => {
+      await released;
+      await route.fulfill({ status: 204 }).catch(() => {});
+    });
+    return release;
+  }
+
+  test('are drawn for the author and a reader before the basemap tiles arrive', async ({ page, request }) => {
+    const id = await createMap(request, `Basemap Settings E2E ${Date.now()}`);
+    const release = await stubBasemap(page);
+    try {
+      const saved = await request.put(`${BASE_URL}/api/maps/${id}`, {
+        headers: authHeaders(),
+        data: {
+          basemap_style: 'e2e-stub',
+          basemap_config: { background_color: '#ff00aa', road_visibility: 'hidden', opacity: 0.35 },
+        },
+      });
+      expect(saved.ok(), `Update map failed: ${saved.status()} ${await saved.text()}`).toBe(true);
+
+      for (const url of [`/maps/${id}`, `/maps/${id}?preview=viewer`]) {
+        await page.goto(url);
+        await expect.poll(() => readMapLayer(page, 'road'), { timeout: 30_000 }).toMatchObject({ visibility: 'none' });
+        expect((await readMapLayer(page, 'background'))?.paint['background-color']).toBe('#ff00aa');
+        expect((await readMapLayer(page, 'water'))?.paint['fill-opacity']).toBe(0.35);
+      }
+    } finally {
+      release();
+      await deleteMap(request, id);
+    }
   });
 });

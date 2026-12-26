@@ -1,7 +1,7 @@
 import { Component, memo, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { demChipGlyph, LayerTypeIcon, RasterGlyphChip } from '@/components/map/layer-icons';
-import { HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
+import { ClusterStepsLegend, HeatmapLegend, LegendClassesList } from '@/components/map/LegendEntries';
 import type { MapLayerResponse } from '@/types/api';
 import { inferGeometryType } from '@/lib/geo-utils';
 import { legendEntryName, legendFacts } from '@/components/map/legend-facts';
@@ -241,6 +241,11 @@ function LegendLayerBody({
             <span className="font-medium text-foreground truncate">
               {entryName}
             </span>
+          </div>
+        )}
+        {facts?.cluster?.steps && (
+          <div className="mt-1">
+            <ClusterStepsLegend steps={facts.cluster.steps} />
           </div>
         )}
       </div>
