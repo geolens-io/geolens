@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { breakLabel, formatBreakValue } from '@/lib/legend-utils';
 import { patternPreviewStyle } from '@/lib/fill-pattern-preview';
+import { SpriteIcon } from './SpriteIcon';
 import { lineStrokeParts } from './line-dash';
 import { rampGradient } from './legend-facts';
-import type { LegendClasses, LegendRamp, LegendSwatch } from './legend-facts';
+import type { LegendClasses, LegendFacts, LegendRamp, LegendSwatch } from './legend-facts';
 
 // Swatch colours are data, so forced colors must not repaint them; the edge keeps
 // a swatch visible against the system background. In dark mode a faint edge keeps
@@ -15,6 +16,8 @@ const DARK_DOT_EDGE = 'dark:not-forced-colors:stroke-white/25 dark:not-forced-co
 export const FORCED_EDGE = 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText]';
 // Dark-mode edge only outside forced colours, where the system edge must win.
 export const SWATCH_EDGE = `dark:not-forced-colors:outline-1 dark:not-forced-colors:outline-white/25 ${FORCED_EDGE}`;
+// Outlines a line, dashes included, so a pale colour stays visible on the legend.
+export const LINE_EDGE = 'not-forced-colors:[filter:drop-shadow(0_0_0.5px_var(--foreground))]';
 // Underlays are drawn first and only shown in forced colors: a system-coloured
 // halo behind a glyph keeps it visible whatever data colour it carries.
 export const UNDERLAY = 'hidden forced-colors:block';
@@ -122,7 +125,17 @@ interface GeometrySwatchProps {
   style?: LegendSwatch | null;
 }
 
-export function GeometrySwatch(props: GeometrySwatchProps) {
+const MAX_SWATCH_STROKE = 2;
+
+/** The swatch with its stroke thin enough to leave the fill colour, which tells classes apart, in view. */
+function capStroke(s?: LegendSwatch | null): LegendSwatch | null {
+  if (!s?.stroke || s.stroke.width <= MAX_SWATCH_STROKE) return s ?? null;
+  return { ...s, stroke: { ...s.stroke, width: MAX_SWATCH_STROKE } };
+}
+
+export function GeometrySwatch({ style, ...rest }: GeometrySwatchProps) {
+  if (style?.icon) return <SpriteIcon icon={style.icon} opacity={style.opacity} />;
+  const props = { ...rest, style: capStroke(style) };
   const geometry = (props.geometryType ?? '').toUpperCase();
   // Dots back themselves, and a line is thinner than its cell, so a backing
   // would read as a box of its own.
@@ -157,7 +170,7 @@ function SwatchGlyph({ geometryType, color, style: s }: GeometrySwatchProps) {
   if (gt.includes('LINE')) {
     const parts = lineStrokeParts(s?.dash ?? undefined, 2.5);
     return (
-      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle} aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 14 14" className={`shrink-0 ${KEEP_DATA_COLOR} ${LINE_EDGE}`} style={opacityStyle} aria-hidden="true">
         {parts.map((part, i) => (
           <line key={`u${i}`} x1="1" y1="7" x2="13" y2="7" strokeWidth={4.5 * part.scale} strokeLinecap={part.cap} strokeDasharray={part.array} strokeDashoffset={part.offset} className={`${UNDERLAY} stroke-[CanvasText]`} />
         ))}
@@ -218,15 +231,16 @@ interface ClassListProps {
   otherLabel: string;
 }
 
-/** Colour classes: a swatch per class, labelled by its category or break range. */
+/** Colour and icon classes: a swatch per class, labelled by its category or break range. */
 function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: ClassListProps) {
   return (
     <ul className="space-y-0.5">
       {items.map((item, i) => {
         const label = item.label ?? (item.other ? otherLabel : breakLabel(i, breaks));
+        const swatch = s && item.icon ? { ...s, icon: { rotate: s.icon?.rotate ?? 0, id: item.icon } } : s;
         return (
           <li key={i} className="flex items-center gap-1.5">
-            <GeometrySwatch geometryType={geometryType} color={item.color} style={s} />
+            <GeometrySwatch geometryType={geometryType} color={item.color} style={swatch} />
             <span className="text-muted-foreground min-w-0 break-words" title={label}>{label}</span>
           </li>
         );
@@ -237,11 +251,12 @@ function ColorClassList({ items, breaks, geometryType, style: s, otherLabel }: C
 
 /** A size item's label: the value a continuous size draws it at, else its class range. */
 function sizeLabel(i: number, breaks: number[], stops?: number[]): string {
-  return stops ? formatBreakValue(stops[i]) : breakLabel(i, breaks);
+  return stops ? formatBreakValue(stops[i], stops) : breakLabel(i, breaks);
 }
 
 /** Radius classes as circles of each class's size. */
-function RadiusClassList({ items, breaks, stops, style: s }: ClassListProps) {
+function RadiusClassList({ items, breaks, stops, style }: ClassListProps) {
+  const s = capStroke(style);
   const opacityStyle = swatchOpacityStyle(s);
   const fit = haloFit(items, s);
   return (
@@ -278,7 +293,7 @@ function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
     <ul className="space-y-0.5">
       {items.map((item, i) => (
         <li key={i} className="flex items-center gap-1.5">
-          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR}`} style={opacityStyle}>
+          <svg width="24" height="16" className={`shrink-0 ${KEEP_DATA_COLOR} ${LINE_EDGE}`} style={opacityStyle}>
             {(item.size ?? 0) > 0 && (
               <>
                 <line x1="0" y1="8" x2="24" y2="8" strokeWidth={Math.min(item.size ?? 0, 8) + 3} strokeLinecap="round" className={`${UNDERLAY} stroke-[CanvasText]`} />
@@ -294,7 +309,7 @@ function WidthClassList({ items, breaks, stops, style: s }: ClassListProps) {
   );
 }
 
-const CLASS_LISTS = { color: ColorClassList, radius: RadiusClassList, width: WidthClassList };
+const CLASS_LISTS = { color: ColorClassList, icon: ColorClassList, radius: RadiusClassList, width: WidthClassList };
 
 interface LegendClassesListProps {
   classes: LegendClasses[];
@@ -337,6 +352,16 @@ export const LegendClassesList = memo(function LegendClassesList({ classes, geom
   );
 });
 
+/** The classes a cluster's circles are coloured by, under a title that says they count points. */
+export function ClusterStepsLegend({ steps }: { steps: NonNullable<NonNullable<LegendFacts['cluster']>['steps']> }) {
+  const { t } = useTranslation('common');
+  return (
+    <div className="space-y-1">
+      <div className="text-mini font-medium text-muted-foreground">{t('viewer.legend.cluster.pointsPerCluster')}</div>
+      <LegendClassesList classes={[steps.classes]} geometryType="POINT" style={steps.swatch} />
+    </div>
+  );
+}
 
 interface HeatmapLegendProps {
   name: string;

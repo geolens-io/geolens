@@ -47,6 +47,7 @@ const BasemapSublayerEditorFooter = lazy(() =>
 );
 import { useBasemaps } from '@/hooks/use-settings';
 import {
+  basemapChoices,
   basemapThumbnail,
   BLANK_BASEMAP_ID,
 } from '@/lib/basemap-utils';
@@ -130,7 +131,7 @@ function focusLayersButton() {
   document.querySelector<HTMLElement>('[data-testid="rail-layers-btn"], [data-row-id]')?.focus();
 }
 
-export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
+export function MapBuilderPage({ onDirtyChange, mapVisit }: { onDirtyChange?: (dirty: boolean) => void; mapVisit?: number }) {
   const { id } = useParams<{ id: string }>();
   // The intent is read once at mount, so useBuilderSave can defer the first
   // auto-capture until the layer-add effect has synced, whichever of the API
@@ -580,8 +581,12 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
         // older maplibre / test env — swallow safely
       }
     };
-    if (mapInstance.isStyleLoaded?.()) apply();
-    else mapInstance.once?.('idle', apply);
+    if (mapInstance.isStyleLoaded?.()) {
+      apply();
+      return;
+    }
+    mapInstance.once?.('idle', apply);
+    return () => { mapInstance.off?.('idle', apply); };
   }, [mapInstance, localProjection]);
 
   // '?' opens the shortcut cheat-sheet, except while typing in a field or when
@@ -626,7 +631,9 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
       };
     }
     const presetId = basemapState.basemapStyle;
-    const presetName = presetId
+    // A custom basemap's id is generated, so only its label is a name.
+    const custom = basemaps.find((b) => b.id === presetId && !b.is_preset);
+    const presetName = custom?.label || presetId
       .replace(/^(openfreemap-|carto-|mapbox-|maptiler-|esri-|stamen-|stadia-)/, '')
       .replace(/-/g, ' ')
       .replace(/\b\w/g, (c) => c.toUpperCase()) || t('search.basemap', { defaultValue: 'Basemap' });
@@ -640,7 +647,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
       sublayers: basemapState.sublayers,
       hasCustomAppearance: hasCustomBasemapAppearance(layers.basemapConfig, layers.showBasemapLabels),
     };
-  }, [basemapState, basemapVisible, layers.basemapConfig, layers.showBasemapLabels, t]);
+  }, [basemapState, basemapVisible, basemaps, layers.basemapConfig, layers.showBasemapLabels, t]);
 
   const isBasemapExpanded = layers.groupMeta?.['basemap-group']?.expanded ?? false;
 
@@ -1605,12 +1612,12 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
   if (editorScene === 'basemap-group' && basemapGroup) {
     // The scene renders its own "No basemap" card; including 'blank' would
     // duplicate it.
-    const presets = basemaps
-      .filter((b) => b.id !== BLANK_BASEMAP_ID)
+    const presets = basemapChoices(basemaps, basemapState.basemapStyle)
       .map((b) => ({
         id: b.id,
         name: b.label,
         provider: '',
+        switchedOff: !b.enabled,
         thumbnailUrl: basemapThumbnail(b.id),
       }));
     sceneContent = (
@@ -2225,6 +2232,7 @@ export function MapBuilderPage({ onDirtyChange }: { onDirtyChange?: (dirty: bool
                   initialViewState={layers.initialViewState}
                   terrainConfig={basemapState.terrainConfig}
                   onMapRef={handleMapRef}
+                  mapVisit={mapVisit}
                   showBasemapLabels={basemapState.showBasemapLabels}
                   basemapConfig={basemapState.config}
                 />

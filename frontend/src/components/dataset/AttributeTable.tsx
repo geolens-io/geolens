@@ -219,6 +219,7 @@ function InlineCellEditor({
   error,
   onSave,
   onCancel,
+  onKeyClose,
   isSaving,
   compact,
 }: {
@@ -234,6 +235,8 @@ function InlineCellEditor({
   error?: string | null;
   onSave: (value: string) => void;
   onCancel: () => void;
+  /** Enter or Escape was pressed, so focus belongs back on the cell. */
+  onKeyClose: () => void;
   isSaving: boolean;
   compact: boolean;
 }) {
@@ -276,6 +279,7 @@ function InlineCellEditor({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === 'Escape') onKeyClose();
     if (e.key === 'Enter') {
       e.preventDefault();
       commit();
@@ -380,6 +384,11 @@ export function AttributeTable({
   const editorRef = useRef<HTMLInputElement>(null);
   const caretRef = useRef<EditCaret>(null);
   const savingCellRef = useRef<EditingCell | null>(null);
+  // The cell last closed with a key, where the rows were scrolled to, its button, and what was focused for it.
+  const closedCell = useRef<EditingCell | null>(null);
+  const closedScrollTop = useRef<number | undefined>(undefined);
+  const closedButton = useRef<HTMLButtonElement>(null);
+  const refocused = useRef<HTMLElement | null>(null);
   // Per row, the versions this person's saves replaced and the last one returned,
   // so their next edit or delete of the row isn't taken for a conflict.
   const ownSaves = useRef(new Map<number, { replaced: Set<string>; latest: string }>());
@@ -391,6 +400,7 @@ export function AttributeTable({
     requestScopeRef.current = { datasetId, authIdentity };
     draftRef.current = '';
     savingCellRef.current = null;
+    closedCell.current = null;
     ownSaves.current = new Map();
     rowSaves.current = new Map();
     setConflicts([]);
@@ -416,10 +426,8 @@ export function AttributeTable({
 
   // Strip empty values for the API call
   const activeFilters = useMemo(() => {
-    const f: Record<string, string> = {};
-    for (const [k, v] of Object.entries(debouncedFilters)) {
-      if (v) f[k] = v;
-    }
+    // fromEntries keeps a column named "__proto__", which an assignment would drop.
+    const f = Object.fromEntries(Object.entries(debouncedFilters).filter(([, v]) => v));
     return Object.keys(f).length > 0 ? f : undefined;
   }, [debouncedFilters]);
 
@@ -779,8 +787,14 @@ export function AttributeTable({
     if (!dataColumns) return [];
     // An API without the field offers no sorting rather than a failing one.
     const sortable = new Set(data?.sortable_columns ?? []);
+    // Translated once per column: a page can hold hundreds of empty cells.
+    const editEmptyLabels = new Map(
+      dataColumns.map((col) => [col.name, t('attributes.editEmptyCell', { column: col.name })]),
+    );
     return dataColumns.map((col) => ({
-      accessorKey: col.name,
+      // Not accessorKey: that reads "a.b" as a path and renames the column "a_b".
+      id: col.name,
+      accessorFn: (row) => row[col.name],
       header: () => (
         <>
           {titleByName.get(col.name) ?? col.name}
@@ -808,6 +822,11 @@ export function AttributeTable({
         } = cellRenderRef.current;
         const rowData = info.row.original;
         const gid = rowData.gid as number;
+        // The API lists a column it can't send, such as an enum, but leaves it
+        // out of the rows; an empty cell would read as no value.
+        if (!Object.hasOwn(rowData, col.name)) {
+          return <span className="text-muted-foreground italic">{t('attributes.cannotShow')}</span>;
+        }
         const editable = cellsEditable && page.has(gid) && !NON_EDITABLE_COLUMNS.has(col.name);
 
         if (editable && currentEdit && currentEdit.rowGid === gid && currentEdit.column === col.name) {
@@ -832,6 +851,11 @@ export function AttributeTable({
                 setEditError(null);
                 setEditingCell(null);
               }}
+              onKeyClose={() => {
+                closedCell.current = currentEdit;
+                closedScrollTop.current = parentRef.current?.scrollTop;
+                refocused.current = null;
+              }}
               isSaving={isSaving}
               compact={isCompact}
             />
@@ -845,6 +869,7 @@ export function AttributeTable({
         if (editable && !hasConflict) {
           // The code shows beside its label on hover and focus, and screen
           // readers always read it.
+          const value = codeLabel === undefined ? cellValue : `${codeLabel} (${storedValue})`;
           const shown = codeLabel === undefined ? cellValue : (
             <>
               {codeLabel}{' '}
@@ -855,7 +880,9 @@ export function AttributeTable({
           );
           return (
             <button
+              ref={closedCell.current?.rowGid === gid && closedCell.current.column === col.name ? closedButton : undefined}
               type="button"
+              aria-label={value ? t('attributes.editCell', { column: col.name, value }) : editEmptyLabels.get(col.name)}
               className="group/cell flex items-center gap-1 rounded-sm px-0.5 -mx-0.5 text-start hover:bg-muted/50 w-full"
               onClick={() => {
                 if (returnToDraft()) return;
@@ -990,6 +1017,29 @@ export function AttributeTable({
     }
   }, [rowHeight]);
   useEffect(() => scrollToRow(selectedIndex), [selectedIndex, scrollToRow]);
+
+  // Closing an editor removes the focused input. Rows are keyed by position, so
+  // after a refetch the element with focus may also belong to another row.
+  useLayoutEffect(() => {
+    const cell = closedCell.current;
+    const region = parentRef.current;
+    if (!active || !cell || !region || editingCell || conflicts.length > 0) return;
+    const from = document.activeElement;
+    if (from !== document.body && from !== refocused.current) {
+      closedCell.current = null;
+      return;
+    }
+    const target = closedButton.current ?? region;
+    if (from === target) return;
+    // Follow a row that a refetch moved, not one the user scrolled away from.
+    if (target === region && (from !== document.body || region.scrollTop === closedScrollTop.current)) {
+      scrollToRow(rows.findIndex((row) => row.original.gid === cell.rowGid));
+    }
+    target.focus({ preventScroll: target === region || from === region });
+    refocused.current = target;
+    // The blur this caused cleared it.
+    closedCell.current = cell;
+  });
 
   function returnToDraft() {
     if (!canEdit || !editingCell || !holdsDraft()) return false;
@@ -1251,6 +1301,7 @@ export function AttributeTable({
         role="region"
         aria-label={t('attributes.tableLabel')}
         tabIndex={0} // eslint-disable-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-focusable
+        onBlur={() => { closedCell.current = null; }}
         className={cn(
           'relative min-h-0 overflow-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           // Scrolling to an open editor clears the sticky header and its filter row.
@@ -1336,7 +1387,7 @@ export function AttributeTable({
                   {!NON_FILTERABLE_COLUMNS.has(header.column.id) ? (
                     <Input
                       aria-label={t('attributes.filterColumn', { column: header.column.id })}
-                      value={columnFilters[header.column.id] ?? ''}
+                      value={Object.hasOwn(columnFilters, header.column.id) ? columnFilters[header.column.id] : ''}
                       onChange={(e) => handleFilterChange(header.column.id, e.target.value)}
                       readOnly={canEdit && holdsDraft()}
                       onClick={returnToDraft}

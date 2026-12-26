@@ -16,7 +16,7 @@ const saveDraft = vi.fn();
 // Mimics the real MapBuilderPage: it owns a more specific title once it
 // mounts (there, from the map's own name once loaded).
 vi.mock('../MapBuilderPage', () => ({
-  MapBuilderPage: ({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) => {
+  MapBuilderPage: ({ onDirtyChange, mapVisit }: { onDirtyChange?: (dirty: boolean) => void; mapVisit?: number }) => {
     useDocumentTitle('Cached Map Title');
     const [title, setTitle] = useState('');
     const [visible, setVisible] = useState(true);
@@ -29,7 +29,7 @@ vi.mock('../MapBuilderPage', () => ({
       return () => window.removeEventListener('keydown', save);
     }, [title, visible]);
     return (
-      <div data-testid="builder-page">
+      <div data-testid="builder-page" data-map-visit={mapVisit}>
         <input aria-label="Map name" value={title} onChange={(e) => setTitle(e.target.value)} />
         {createPortal(<button onClick={() => setVisible(!visible)}>Toggle layer</button>, document.body)}
       </div>
@@ -328,6 +328,19 @@ describe('MapViewerGate', () => {
     expect(await screen.findByRole('textbox')).toHaveValue('Unsaved title');
     fireEvent.keyDown(window, { ctrlKey: true, key: 's' });
     expect(saveDraft).toHaveBeenCalledWith('Unsaved title', false);
+  });
+
+  it('asks for a new map after each pause', async () => {
+    const { check } = await editedMap();
+    const visit = () => screen.getByTestId('builder-page').dataset.mapVisit;
+    const visits = [visit()];
+    for (let pause = 0; pause < 2; pause += 1) {
+      check(500);
+      expect(visit()).toBe(visits.at(-1));
+      check();
+      visits.push(visit());
+    }
+    expect(new Set(visits).size).toBe(3);
   });
 
   it.each([401, 403, 404])('drops the draft on a %s even with cached edit rights', async (status) => {

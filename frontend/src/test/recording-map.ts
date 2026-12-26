@@ -45,9 +45,12 @@ export class RecordingMap {
   private readonly sources = new Map<string, RecordedSource>();
   private readonly images = new Map<string, unknown>();
   private readonly sprites: { id: string; url: string }[] = [];
+  private readonly listeners: [event: string, listener: () => void][] = [];
   private readonly onceListeners: [event: string, listener: () => void][] = [];
-  /** What `isStyleLoaded` reports; false models a style swap in progress. */
+  /** What `isStyleLoaded` reports; false models tiles still loading. */
   styleLoaded = true;
+  /** False models a style that is still loading, which `getStyle` reports as undefined. */
+  styleParsed = true;
 
   /** The fake as the code under test takes it. */
   get map(): MaplibreMap {
@@ -214,6 +217,8 @@ export class RecordingMap {
   }
 
   getStyle() {
+    // MapLibre types the style as always there.
+    if (!this.styleParsed) return undefined as never;
     return {
       version: 8,
       sources: Object.fromEntries([...this.sources].map(([id, source]) => [id, source.serialize()])),
@@ -244,7 +249,12 @@ export class RecordingMap {
   }
 
   isStyleLoaded() {
-    return this.styleLoaded;
+    return this.styleParsed && this.styleLoaded;
+  }
+
+  on(event: string, listener: () => void) {
+    this.listeners.push([event, listener]);
+    return this.map;
   }
 
   once(event: string, listener: () => void) {
@@ -260,8 +270,9 @@ export class RecordingMap {
     return this.map;
   }
 
-  /** Run and drop the `once` listeners for an event, as MapLibre does when it fires one. */
+  /** Run an event's `on` listeners, then run and drop its `once` listeners, as MapLibre does. */
   fire(event: string) {
+    for (const [name, listener] of [...this.listeners]) if (name === event) listener();
     const due = this.onceListeners.filter(([name]) => name === event);
     for (const entry of due) this.onceListeners.splice(this.onceListeners.indexOf(entry), 1);
     for (const [, listener] of due) listener();

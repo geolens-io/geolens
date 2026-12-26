@@ -188,6 +188,13 @@ def _current_images(map_obj: Map, current: str) -> frozenset[str]:
     )
 
 
+def may_be_shown(storage_key: str, current: str) -> bool:
+    """Whether a reader may be shown the stored image on a map whose
+    fingerprint is ``current``: one stamped with other datasets is withheld
+    from everyone, and an unstamped one may still be shown."""
+    return captured_fingerprint(storage_key) in (None, current)
+
+
 def legacy_sibling_to_clear(
     replaced: str | None, sibling: str | None, current: str
 ) -> str | None:

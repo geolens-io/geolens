@@ -46,11 +46,12 @@ from app.modules.catalog.maps.manifest_columns import (
     named_columns,
     rename_layer_columns,
 )
-from app.modules.catalog.maps.manifest_layers import plan_layer_stack
+from app.modules.catalog.maps.manifest_layers import lost_ramp, plan_layer_stack
 from app.modules.catalog.maps.manifest_republish import (
     ManagedNotes,
     loss_lines,
     managed_notes,
+    note_kept_order,
     planned_view,
     publish_line,
     store_manifest_thumbnail,
@@ -68,6 +69,7 @@ from app.modules.catalog.maps.manifest_messages import (
     KEY_NOT_WRITABLE,
     DATASET_NOT_READY,
     LAYER_REMOVED,
+    MAP_RENAMED,
     STYLE_KEY_DROPPED,
     COLUMN_MISSING,
     OTHER_REFUSAL,
@@ -77,6 +79,7 @@ from app.modules.catalog.maps.manifest_messages import (
     error_result as _error_result,
     listed as _listed,
     message as _message,
+    renamed,
     problem as _problem,
     short as _short,
 )
@@ -145,10 +148,6 @@ MAP_APPLY_FAILED = "This map could not be published. Try again."
 MAP_BUSY = "Another change to this map is in progress. Try again shortly."
 
 log = structlog.get_logger()
-
-KEY_THUMBNAIL_REFUSED = (
-    "The thumbnail wasn't stored: A publish key can't replace a map's thumbnail"
-)
 
 # Shape-checks a layer whose dataset didn't resolve; never stored.
 _NO_DATASET = uuid.UUID(int=0)
@@ -440,7 +439,7 @@ def _check_layer(
                 # can't be read, so it tells a caller nothing about datasets
                 # they can't see.
                 f"{label}{DATASET_UNAVAILABLE}",
-                fix="Wait for its job.",
+                fix="Publish again once the dataset is ready.",
                 layer=layer.key,
             )
         )
@@ -520,6 +519,14 @@ def _check_layer(
             )
         )
         return messages, None
+    if dataset is not None or pending:
+        messages += lost_ramp(
+            checked,
+            layer.key,
+            label,
+            # None on a dataset that isn't a raster.
+            is_dem=bool(dataset.is_dem) if dataset is not None else None,
+        )
     if dataset is None or dataset.columns is None:
         return messages, checked
     columns = dataset.columns
@@ -674,7 +681,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     map_obj, writable = await _writable_map(
         session, entry.key, user, lock=not request.dry_run
     )
-    messages: list[dict[str, Any]] = []
+    messages = renamed(map_obj.name if map_obj else None, entry.name)
     if not request.may_edit_maps:
         messages.append(
             _message(
@@ -710,7 +717,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 OTHER_REFUSAL,
                 "error",
                 f"{entry.basemap_style!r} isn't a basemap on this server.",
-                fix="Choose a basemap from GET /capabilities.",
+                fix="Choose one of the basemaps this server offers.",
             )
         )
     layers: list[MapLayerInput] = []
@@ -856,6 +863,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
                 remove_missing=entry.styling != "keep",
                 moved=moves.layers,
             )
+            stored_keys = {layer.manifest_key for layer, _ in stored}
+            note_kept_order(entry, plan.layers, plan.layer_keys, stored_keys, messages)
             plan.moves_dataset = _moves_a_dataset(stored, plan.layers)
         except ValidationError:
             messages.append(
@@ -906,8 +915,8 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     )
     failed = any(message["severity"] == "error" for message in messages)
     if failed:
-        # A map in error writes nothing, so it keeps no part over another.
-        messages[:] = [m for m in messages if m["code"] != PART_KEPT]
+        # A map in error writes nothing, so it keeps no part and no new name.
+        messages[:] = [m for m in messages if m["code"] not in (PART_KEPT, MAP_RENAMED)]
     elif styling_applied and "view" not in kept_parts and entry.view is not None:
         plan.camera = planned_view(entry.view, messages)
     plan.result = {
@@ -1137,10 +1146,8 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
         async with links_retired_last(session):
             result = await _write_map(session, entry, request, plan)
             cleared: list[str] = []
-            had_thumbnail = False
             if plan.moves_dataset:
                 locked = await lock_map_for_asset_write(session, result["map_id"])
-                had_thumbnail = locked.thumbnail_uri is not None
                 cleared = await clear_map_images(session, result["map_id"], locked)
         await session.commit()
     except (HTTPException, CatalogLockConflict) as exc:
@@ -1156,23 +1163,18 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
         await session.rollback()
         log.exception("manifest_map_image_cleanup_failed", map_key=entry.key)
     # A thumbnail shows the manifest's styling, view and basemap, so it goes
-    # with them. A publish key may not replace a thumbnail, judged on the one
-    # the move cleared.
+    # with them.
     if (
         entry.thumbnail is not None
         and plan.styling_applied
         and not plan.kept_parts & {"view", "basemap"}
     ):
-        refused = (
-            KEY_THUMBNAIL_REFUSED
-            if request.is_key and had_thumbnail
-            else await store_manifest_thumbnail(
-                session,
-                result["map_id"],
-                entry.thumbnail,
-                request.user,
-                plan.published_at,
-            )
+        refused = await store_manifest_thumbnail(
+            session,
+            result["map_id"],
+            entry.thumbnail,
+            request.user,
+            plan.published_at,
         )
         if refused is not None:
             warning = _message(THUMBNAIL_NOT_STORED, "warning", refused)

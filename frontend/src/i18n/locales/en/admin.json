@@ -103,7 +103,6 @@
       "title": "Reset password",
       "description": "Set a new password for \"{{username}}\" and tell them what it is.",
       "passwordLabel": "New password",
-      "passwordPlaceholder": "Minimum 12 characters",
       "hint": "The old password stops working, and so do the account's existing sessions and API keys.",
       "selfWarning": "This is your own account, so saving signs you out here too.",
       "submit": "Reset password",
@@ -139,8 +138,7 @@
     },
     "placeholders": {
       "username": "Username",
-      "email": "user@example.com",
-      "password": "Minimum 12 characters"
+      "email": "user@example.com"
     },
     "roles": {
       "viewer": "Viewer",
@@ -474,7 +472,7 @@
     "scopeFull": "Full access",
     "scopeReadOnly": "Read only",
     "scopePublish": "Publish",
-    "scopePublishDescription": "Adds your own data and maps, edits your datasets' details and replaces uploaded datasets, keeping their previous versions. It can't make anything public or widen a dataset's visibility, update an existing map, replace raster datasets or ones bound to a service, STAC item or table, write features, or delete anything.",
+    "scopePublishDescription": "Adds your own data and maps, updates maps you published from a desktop program or a manifest, edits your datasets' details and replaces uploaded datasets, keeping their previous versions. It can't make anything public or widen a dataset's visibility, change any other map, replace raster datasets or ones bound to a service, STAC item or table, write features, or delete anything.",
     "scopeMapAuthor": "Map author",
     "scopeMapAuthorDescription": "Reads what you could read without admin rights, creates private maps from those datasets, and sets the camera, basemap, layer styles and popups on the maps it created. It can't change any other map, delete anything, share or change visibility, edit datasets, or reach admin pages.",
     "scopeDatasetWrite": "One dataset",

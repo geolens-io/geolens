@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -230,9 +231,9 @@ async def test_a_builder_edit_keeps_every_styling_field_and_answers_a070(
 
     for result in (checked, kept):
         assert (result.action, result.styling) == ("update", "kept")
-        assert _codes(result) == [("A070", "info", None)]
-        assert "since the last publish that replaced it" in result.messages[0].message
-        assert f"Updated layer style by {admin.username}," in result.messages[0].message
+        assert _codes(result) == [("A078", "warning", None), ("A070", "info", None)]
+        assert "since the last publish that replaced it" in result.messages[1].message
+        assert f"Updated layer style by {admin.username}," in result.messages[1].message
     assert await _state(test_db_session, created.map_id) == before
     map_obj = await _map_row(test_db_session, created.map_id)
     assert (map_obj.name, map_obj.description) == ("New name", "New description")
@@ -470,7 +471,11 @@ async def test_a_builder_save_counts_only_when_it_moves_the_view_or_basemap(
     [result] = (await _apply(test_db_session, admin, entry)).maps
 
     assert (result.styling, _parts_kept(result)) == ("applied", kept)
-    assert [code for code, _, _ in _codes(result)] == ["A075"] * len(kept)
+    renames = ["A078"] if "name" in changes else []
+    assert [code for code, _, _ in _codes(result)] == renames + ["A075"] * len(kept)
+    if renames:
+        assert "'Renamed in GeoLens'" in result.messages[0].message
+        assert "'Springfield parks'" in result.messages[0].message
 
 
 _FITTED = {"center_lng": -89.654321, "center_lat": 39.781235, "zoom": 11.234568}
@@ -968,6 +973,28 @@ async def _dry_run_then_apply(session, user, entry):
     return applied
 
 
+async def test_a_publish_that_renames_the_map_names_both(test_db_session, clean_tables):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    first = _publish(dataset_id, name="Cafés 2025")
+    assert (await _dry_run_then_apply(test_db_session, admin, first)).messages == []
+    # The same name as a macOS file name spells it.
+    same = _publish(dataset_id, name=unicodedata.normalize("NFD", "Cafés 2025"))
+    assert (await _dry_run_then_apply(test_db_session, admin, same)).messages == []
+
+    renamed = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, name="Cafés 2026")
+    )
+
+    [warning] = renamed.messages
+    assert (warning.code, warning.severity) == ("A078", "warning")
+    assert warning.message == (
+        "This publish renames the map 'Cafés 2025' in GeoLens to 'Cafés 2026' "
+        "and updates its layers."
+    )
+    assert (await _map_row(test_db_session, renamed.map_id)).name == "Cafés 2026"
+
+
 async def _written(session, map_id) -> list[tuple[bool, bool, bool, bool]]:
     return [
         tuple(
@@ -1092,10 +1119,7 @@ async def test_a_part_edited_in_geolens_stays_while_the_rest_applies(
     assert (result.styling, _parts_kept(result)) == ("applied", [part])
     assert result.messages[0].model_dump(mode="json")["part"] == part
     assert result.messages[0].message.startswith(f"The map's {part} w")
-    assert (
-        result.messages[0].fix
-        == f'Send styling "replace" to replace the map\'s {part}.'
-    )
+    assert result.messages[0].fix.endswith(f", or change the {part} in GeoLens.")
     assert "The layers' styling was applied." in result.messages[0].message
     assert f"by {admin.username}," in result.messages[0].message
     assert _parts(await _map_row(test_db_session, created.map_id)) == {
@@ -1804,6 +1828,42 @@ async def _raster(session, owner_id, *, band_count, is_dem=False):
 
 
 @pytest.mark.parametrize(
+    ("is_dem", "style_config", "warned"),
+    [
+        (True, {"builder": {"colormap": "viridis"}}, True),
+        (True, {"builder": {"colormap": "gray"}}, False),
+        (
+            True,
+            {"builder": {"colormap": "viridis", "hypso_enabled": True}},
+            False,
+        ),
+        (True, {"render_mode": "hillshade", "builder": {"colormap": "viridis"}}, False),
+        (False, {"builder": {"colormap": "viridis"}}, False),
+    ],
+    ids=["ramp", "gray", "tinted", "hillshade", "not-elevation"],
+)
+async def test_a_ramp_sent_for_an_elevation_raster_is_reported(
+    test_db_session, clean_tables, is_dem, style_config, warned
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _raster(test_db_session, admin.id, band_count=1, is_dem=is_dem)
+    entry = _entry(
+        "qgis-map-terrain",
+        _layer("terrain", dataset_id=str(dataset_id), style_config=style_config),
+    )
+
+    result = await _dry_run_then_apply(test_db_session, admin, entry)
+
+    assert result.action == "create"
+    assert [(m.code, m.severity, m.layer) for m in result.messages] == (
+        [("A062", "info", "terrain")] if warned else []
+    )
+    if warned:
+        assert "its color ramp isn't shown" in result.messages[0].message
+        assert "Elevation tint" in result.messages[0].fix
+
+
+@pytest.mark.parametrize(
     ("band_count", "is_dem", "misfit"),
     [
         (1, False, None),
@@ -2331,11 +2391,11 @@ async def test_a_widening_move_refuses_a_map_whose_dashboard_it_cant_rewrite(
     assert _SECRET_CATEGORY not in anonymous.text
 
 
-async def test_a_publish_key_cant_replace_the_thumbnail_a_move_cleared(
+async def test_a_publish_key_replaces_the_thumbnail_a_move_cleared(
     client, test_db_session, admin_auth_header, clean_tables
 ):
-    """The move clears the old images, which may show the dataset it left;
-    a key that couldn't have replaced the thumbnail doesn't store one."""
+    """The move clears the old images, which may show the dataset it left,
+    so the key's own picture replaces nothing."""
     admin = await _admin(test_db_session)
     first = await _dataset(test_db_session, admin.id)
     second = await _dataset_of(test_db_session, admin.id)
@@ -2356,9 +2416,8 @@ async def test_a_publish_key_cant_replace_the_thumbnail_a_move_cleared(
         )
     ).maps
 
-    assert (result.action, _codes(result)) == ("update", [("A072", "warning", None)])
-    assert "publish key" in result.messages[0].message
-    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri is None
+    assert (result.action, _codes(result)) == ("update", [])
+    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri
 
 
 async def test_a_layer_hidden_in_geolens_stays_hidden_when_its_move_doesnt_fit(
@@ -3712,6 +3771,35 @@ async def test_notes_are_one_line_per_item_whatever_the_client_sends(
     assert notes.split("\n")[1] == "---"
 
 
+async def test_a_kept_map_says_when_a_new_layer_lands_below_its_place(
+    client, test_db_session, admin_auth_header, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    [created] = (await _apply(test_db_session, admin, _publish(dataset_id))).maps
+    await _edit_paint_in_the_builder(
+        client, admin_auth_header, test_db_session, created.map_id
+    )
+    layers = _publish(dataset_id)["layers"]
+    ring = _layer("ring", dataset_id=str(dataset_id))
+    moved = "The layers in the map also kept their places"
+
+    unchanged = await _dry_run_then_apply(test_db_session, admin, _publish(dataset_id))
+    on_top = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, layers=[ring, *layers])
+    )
+    reordered = await _dry_run_then_apply(
+        test_db_session, admin, _publish(dataset_id, layers=[*layers[::-1], ring])
+    )
+
+    assert [m.code for m in unchanged.messages] == ["A070"]
+    assert moved not in unchanged.messages[0].message
+    assert [m.code for m in on_top.messages] == ["A070"]
+    assert f"{moved}, so a new layer can be lower" in on_top.messages[0].message
+    assert [m.code for m in reordered.messages] == ["A070"]
+    assert reordered.messages[0].message.endswith(f"{moved}.")
+
+
 # ---------------------------------------------------------------------------
 # Thumbnail
 # ---------------------------------------------------------------------------
@@ -3761,6 +3849,36 @@ async def test_a_publish_key_adds_a_thumbnail_but_never_replaces_one(
     assert _codes(second) == [("A072", "warning", None)]
     assert "publish key" in second.messages[0].message
     assert (await _map_row(test_db_session, first.map_id)).thumbnail_uri is not None
+
+
+async def test_a_publish_key_gives_a_map_whose_datasets_changed_a_new_thumbnail(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    first = await _dataset(test_db_session, admin.id)
+    second = await _dataset(test_db_session, admin.id)
+    await _as_publish_key(test_db_session, admin)
+
+    def publish(*datasets):
+        return _entry(
+            "qgis-map-parks",
+            *(
+                _layer(f"layer-{n}", dataset_id=str(dataset_id))
+                for n, dataset_id in enumerate(datasets)
+            ),
+            thumbnail=_PNG,
+        )
+
+    [created] = (await _apply(test_db_session, admin, publish(first))).maps
+    before = (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+    [added] = (await _apply(test_db_session, admin, publish(first, second))).maps
+    after = (await _map_row(test_db_session, created.map_id)).thumbnail_uri
+    [again] = (await _apply(test_db_session, admin, publish(first, second))).maps
+
+    assert (before is not None, added.messages) == (True, [])
+    assert after not in (None, before)
+    assert _codes(again) == [("A072", "warning", None)]
+    assert (await _map_row(test_db_session, created.map_id)).thumbnail_uri == after
 
 
 async def test_a_republish_that_removes_a_layer_stores_its_thumbnail(

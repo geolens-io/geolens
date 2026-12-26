@@ -25,13 +25,13 @@ export function isFiniteNumber(value: unknown): value is number {
 
 /**
  * Shared low-level pair walker for the `[..., a0, b0, a1, b1, ...]` tail of
- * step / interpolate / line-gradient expressions. Zips from `startIndex` in
+ * step / interpolate expressions. Zips from `startIndex` in
  * steps of 2 and returns one entry per first-element; `hasSecond` is false for
  * a dangling final element (odd-length tail).
  *
  * It applies NO number-check, early-break or stop convention; each caller layers
  * its own (parseStepOrInterpolate drops the first interpolate stop as the "< X"
- * bucket; parseZoomExpression and lineGradientExpressionToStops keep all stops).
+ * bucket; parseZoomExpression keeps all stops).
  */
 interface ExpressionPair {
   first: unknown;

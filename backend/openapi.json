@@ -14677,6 +14677,7 @@
             "title": "Description"
           },
           "sources": {
+            "description": "The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.",
             "items": {
               "$ref": "#/components/schemas/ManifestSource"
             },
@@ -14919,6 +14920,7 @@
             "type": "string"
           },
           "name": {
+            "description": "The map's name. Publishing another name renames the map the key already names, with warning A078.",
             "maxLength": 255,
             "minLength": 1,
             "title": "Name",
@@ -15166,7 +15168,7 @@
                 "type": "null"
               }
             ],
-            "description": "The builder's style description. Unknown top-level keys are dropped with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.",
+            "description": "The builder's style description. Unknown top-level keys are dropped with info A062. A color ramp on an elevation raster, which GeoLens draws as shaded relief, isn't shown, with info A062. A symbol's icon and its categories' icons are icon names; any other value is refused with A099.",
             "title": "Style Config"
           },
           "paint": {
@@ -15770,7 +15772,7 @@
           "checksum": {
             "anyOf": [
               {
-                "description": "Declared SHA-256 digest of the source bytes, as 'sha256:<64 lowercase hex characters>'. Required on an `upload:` source, where apply checks it against the uploaded file and refuses the entry when they differ. On any other source apply uses it only as a change-detection input alongside the rest of the entry; it is not verified against the fetched bytes. Bump it when the file under a stable URI changes, to force apply to reclassify the entry as an update instead of skipping it. An update of a raster_cog entry replaces the raster's data on the same dataset. A publish key can't replace a raster, because a replaced raster can't be restored: apply reports that entry as an error (A054 in version 2) and queues nothing.",
+                "description": "Declared SHA-256 digest of the source bytes, as 'sha256:<64 lowercase hex characters>'. Required on an `upload:` source, where apply checks it against the uploaded file and refuses the entry when they differ. On any other source apply uses it only as a change-detection input alongside the rest of the entry; it is not verified against the fetched bytes. Bump it when the file under a stable URI changes, to force apply to reclassify the entry as an update instead of skipping it. An update of a raster_cog entry replaces the raster's data on the same dataset. A publish key can't replace a raster, because a replaced raster can't be restored: apply reports that entry as an error (A054 in version 2) and queues nothing. In version 2, a publish key's entry whose checksum is that of the file the raster was made from updates the dataset's details and sharing and leaves its data alone, unless the data was changed in GeoLens since the last publish.",
                 "maxLength": 71,
                 "minLength": 71,
                 "pattern": "^sha256:[0-9a-f]{64}$",
@@ -49924,7 +49926,7 @@
     },
     "/datasets/{dataset_id}/export": {
       "get": {
-        "description": "Export a dataset as a downloadable file.\n\nSupports GeoPackage, GeoJSON, Shapefile (zipped), CSV, GeoParquet,\nFlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,\nspatial filtering, and attribute filtering. GeoParquet, KML and KMZ are\nalways emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless\n``target_crs`` names another CRS; KML styling is not exported. PMTiles renders zooms 0..N where N is extent-budgeted (ceiling 14).",
+        "description": "Export a dataset as a downloadable file.\n\nSupports GeoPackage, GeoJSON, Shapefile (zipped), CSV, GeoParquet,\nFlatGeobuf, PMTiles, KML, and KMZ formats. Optional CRS reprojection,\nspatial filtering, and attribute filtering. GeoParquet, KML and KMZ are\nalways emitted in EPSG:4326 (OGC:CRS84), and GeoJSON is unless\n``target_crs`` names another CRS; KML styling is not exported. PMTiles\nrenders zooms 0..N where N is extent-budgeted (ceiling 14).\n\nShapefile text is UTF-8. The format cuts a text value at 254 bytes and a\ncolumn name at 10; an accented letter takes two and a Chinese character\nthree. Names that become the same get a number.",
         "operationId": "export_dataset_endpoint_datasets__dataset_id__export_get",
         "parameters": [
           {

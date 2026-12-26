@@ -29,7 +29,7 @@ export function KeywordsEditor({ recordId, canEdit }: KeywordsEditorProps) {
       toast.success(t('keywords.added'));
       setInput('');
     } catch {
-      toast.error(t('keywords.addFailed'));
+      // useCreateKeyword raises the error toast.
     }
   };
 

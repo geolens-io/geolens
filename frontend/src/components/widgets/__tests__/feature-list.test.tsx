@@ -274,7 +274,7 @@ describe('feature list editor', () => {
   it('offers only listable columns as title and subtitle', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
-    const all = [...columns, { name: 'status', type: 'USER-DEFINED' }, { name: 'Mixed', type: 'text' }];
+    const all = [...columns, { name: 'status', type: 'USER-DEFINED' }, { name: 'Straßen Name', type: 'text' }];
     renderWithProviders(<FeatureListEditor config={config} onChange={vi.fn()} columns={all} idPrefix="w" />);
     screen.getByRole('combobox', { name: 'Subtitle column' }).focus();
     await user.keyboard('{Enter}');
@@ -284,6 +284,7 @@ describe('feature list editor', () => {
       'tags',
       'extra',
       'built',
+      'Straßen Name',
     ]);
   });
 
@@ -305,16 +306,17 @@ describe('feature list editor', () => {
       { name: 'Label', type: 'text' },
       { name: 'title', type: 'text' },
     ]);
-    expect(picked).toEqual({ title_column: 'title' });
+    expect(picked).toEqual({ title_column: 'Label' });
   });
 
   it('mirrors the server rule for a sortable column', () => {
     expect(isListableColumn('name', 'text')).toBe(true);
     expect(isListableColumn('status', 'USER-DEFINED')).toBe(false);
-    expect(isListableColumn('Mixed', 'text')).toBe(false);
+    expect(isListableColumn('Straßen Name', 'text')).toBe(true);
     expect(isSortableColumn('name', 'text')).toBe(true);
     expect(isSortableColumn('built', 'integer')).toBe(true);
-    for (const [name, type] of [['tags', 'ARRAY'], ['extra', 'jsonb'], ['geom', 'text'], ['Name', 'text'], ['x', null]] as const) {
+    expect(isSortableColumn('Fläche (m²)', 'double precision')).toBe(true);
+    for (const [name, type] of [['tags', 'ARRAY'], ['extra', 'jsonb'], ['geom', 'text'], ['x', null]] as const) {
       expect(isSortableColumn(name, type)).toBe(false);
     }
   });

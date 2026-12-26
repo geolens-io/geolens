@@ -1,5 +1,5 @@
 """An anonymous page on any origin can read the public stories, maps, rows,
-aggregates and capabilities.
+aggregates, capabilities and feature flags.
 
 ``DynamicCORSMiddleware`` answers these native reads with the same
 credential-free wildcard it gives the standards routes and search. What these
@@ -112,6 +112,8 @@ async def public_ids(client: AsyncClient, admin_auth_header: dict, points) -> di
 
 _READS = [
     "/capabilities/",
+    "/settings/feature-flags/",
+    "/settings/feature-flags",
     "/stories/",
     "/stories/{story}",
     "/maps/{map}",
@@ -179,7 +181,27 @@ async def test_a_credential_gets_no_wildcard(
 
 
 # Served to anyone; the route never looks a key up.
-_KEYLESS = frozenset(t for t in _READS if t.startswith("/maps/sprites/"))
+_KEYLESS = frozenset(
+    t for t in _READS if t.startswith(("/maps/sprites/", "/settings/feature-flags"))
+)
+
+
+@pytest.mark.parametrize(
+    "path", ["/settings/feature-flags/", "/settings/feature-flags"]
+)
+async def test_a_page_that_sends_a_key_reads_the_public_feature_flags(
+    client: AsyncClient, path
+):
+    plain = await client.get(path)
+
+    keyed = await client.get(
+        path, headers={"Origin": _FOREIGN_ORIGIN, "X-Api-Key": "not-a-real-key"}
+    )
+
+    assert (keyed.status_code, keyed.json()) == (200, plain.json())
+    assert keyed.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in keyed.headers
+    assert _listed(keyed.headers["access-control-allow-methods"]) == {"get", "options"}
 
 
 @pytest.mark.parametrize("template", _ALL)
@@ -310,6 +332,9 @@ async def test_the_wildcard_covers_only_the_read_method(
     "path",
     [
         # Same router prefixes, not listed.
+        "/settings/branding/",
+        "/settings/map-defaults/",
+        "/settings/feature-flags/extra",
         "/maps/",
         "/stories/frame-hosts/",
         f"/maps/{_SOME_ID}/share/",

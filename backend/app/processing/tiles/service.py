@@ -35,6 +35,7 @@ _CLUSTER_RESERVED_COLUMNS = {
 # [a-zA-Z0-9_], but names are re-validated before SQL substitution to defend
 # against a future allowlist that accepts admin-provided values directly.
 _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+is_tile_column_name = _COLUMN_NAME_RE.match
 
 # Per-zoom column-projection budget. Below this zoom no attribute columns are
 # projected by default, bounding MVT tile size for wide-table datasets (a

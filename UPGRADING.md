@@ -962,6 +962,14 @@ shares, exFAT disks and NFS exports, backups keep running as root and the log
 says what to change. If your backups live in a host directory, read
 [Backups run without root](#backups-run-without-root).
 
+Shapefile exports hold UTF-8 text instead of Latin-1. Change a script that reads
+the `.dbf` as Latin-1. If your columns have names outside Latin-1, such as Greek
+or Chinese, export those datasets again: earlier files left the columns out
+without a message. An accented letter now takes two of the ten bytes in a column
+name, so names with accents can be cut that were whole before, or cut shorter:
+`propriété` becomes `propriét`, and `Départemen` becomes `Départeme`. Update
+scripts and joins that use such a name.
+
 The bundled database runs with `jit = off`. If you run your own PostgreSQL, turn
 JIT off for the GeoLens database, because compiling a large catalog search can
 take seconds: `ALTER DATABASE geolens SET jit = off;`, with your database's
@@ -980,11 +988,17 @@ If you publish the same version 2 manifest on a schedule, the first run after
 the upgrade undoes sharing changes made in GeoLens on datasets whose entries
 name `visibility` or `groups`. That can remove people's access or give it back.
 It never gives access back on a dataset whose data was changed in GeoLens since
-its last publish: such an entry only takes access away, and warning `A053` says
-that narrower sharing was kept. Run the manifest with `dry_run` first. Affected
-datasets answer `update`, and warning `A057` marks the ones more people could
-open. To manage sharing in GeoLens, leave both fields out of the entry.
-`visibility: private` without `groups` also ends a group share made in GeoLens.
+its last publish: such an entry only takes access away. Run the manifest with
+`dry_run` first. Affected datasets answer `update`, and warning `A057` marks the
+ones more people could open. To manage sharing in GeoLens, leave both fields out
+of the entry. `visibility: private` without `groups` also ends a group share
+made in GeoLens.
+
+An unchanged entry whose dataset's data was changed in GeoLens since its last
+publish now carries warning `A053` on every run, whether or not it names
+`visibility` or `groups`. GeoLens keeps its data, and any narrower sharing. A
+script that stops at warnings needs to accept it. A publish that changes a map's
+name carries the new warning `A078`.
 
 Sharing that can't be put back stays as it is. The entry answers `skip` with a
 warning: `A056` when one of the owner's shared maps needs the access or a publish
@@ -1001,6 +1015,18 @@ When the CLI can't read a server reply, some commands now exit 5 instead of
 started. `geolens admin users import` has no `status`: check `unconfirmed`,
 which names the user who may already exist. The 1.38.0 changelog lists the
 other exception.
+
+3D building layers now follow Layer opacity, on shared maps too. A 3D layer
+changes only if its saved 3D opacity is above its Layer opacity; it then looks
+more transparent. In the builder, 3D mode saved 85%, so look for 3D layers with
+Layer opacity below 85%, and raise it to 85% to get the old 3D look back. That
+also makes the flat shape at lower zooms less transparent. An API client, a
+manifest or an imported style may have saved another 3D opacity; raise Layer
+opacity to that value, in the manifest if it publishes the map.
+
+During a rolling upgrade, GeoLens can show the wrong uploaded icons on maps for
+up to an hour, because a 1.37 server's icon picture stays in the browser's cache
+that long.
 
 ## PostgreSQL 18.7 in the bundled database
 

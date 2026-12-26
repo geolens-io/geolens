@@ -103,7 +103,6 @@
       "title": "Réinitialiser le mot de passe",
       "description": "Définissez un nouveau mot de passe pour « {{username}} » et communiquez-le à cette personne.",
       "passwordLabel": "Nouveau mot de passe",
-      "passwordPlaceholder": "Minimum 12 caractères",
       "hint": "L'ancien mot de passe cesse de fonctionner, tout comme les sessions et les clés d'API du compte.",
       "selfWarning": "Il s'agit de votre propre compte, donc l'enregistrement vous déconnectera ici aussi.",
       "submit": "Réinitialiser le mot de passe",
@@ -139,8 +138,7 @@
     },
     "placeholders": {
       "username": "Nom d'utilisateur",
-      "email": "utilisateur@exemple.com",
-      "password": "Minimum 12 caractères"
+      "email": "utilisateur@exemple.com"
     },
     "roles": {
       "viewer": "Lecteur",
@@ -450,7 +448,7 @@
     "scopeFull": "Accès complet",
     "scopeReadOnly": "Lecture seule",
     "scopePublish": "Publication",
-    "scopePublishDescription": "Ajoute vos propres données et cartes, modifie les informations de vos jeux de données et remplace les jeux de données téléversés en conservant leurs versions précédentes. Elle ne peut rien rendre public ni élargir la visibilité d'un jeu de données, mettre à jour une carte existante, remplacer les jeux de données raster ou liés à un service, un élément STAC ou une table, écrire des entités ni rien supprimer.",
+    "scopePublishDescription": "Ajoute vos propres données et cartes, met à jour les cartes que vous avez publiées depuis un logiciel de bureau ou un manifeste, modifie les informations de vos jeux de données et remplace les jeux de données téléversés en conservant leurs versions précédentes. Elle ne peut rien rendre public ni élargir la visibilité d'un jeu de données, modifier aucune autre carte, remplacer les jeux de données raster ou liés à un service, un élément STAC ou une table, écrire des entités ni rien supprimer.",
     "scopeMapAuthor": "Auteur de cartes",
     "scopeMapAuthorDescription": "Lit ce que vous pourriez lire sans droits d'administrateur, crée des cartes privées à partir de ces jeux de données et définit la caméra, le fond de carte, les styles des couches et les fenêtres contextuelles des cartes qu'elle a créées. Elle ne peut modifier aucune autre carte, rien supprimer, partager ni changer la visibilité, modifier les jeux de données ni accéder aux pages d'administration.",
     "scopeDatasetWrite": "Un jeu de données",

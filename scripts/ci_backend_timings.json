@@ -436,7 +436,6 @@
 "tests/test_features_geojson_z.py": 14.4,
 "tests/test_features_incremental_metadata.py": 9.6,
 "tests/test_features_property_filter_types.py": 12.4,
-"tests/test_features_unwritable_columns.py": 5.0,
 "tests/test_file_replacement_review.py": 208.0,
 "tests/test_filter_grammar.py": 0.4,
 "tests/test_first_signin_password_change.py": 11.7,

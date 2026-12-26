@@ -53,8 +53,8 @@ export function ReportProblemHost() {
         <Tooltip>
           <TooltipTrigger asChild>
             <span
-              // Clear map attribution and move onto the builder rail only when it has room.
-              className="fixed bottom-10 right-4 [@media(min-height:32rem)]:right-[var(--report-button-right,1rem)] z-40 inline-flex"
+              // Clear map attribution and the pending edits bar, and move onto the builder rail only when it has room.
+              className="fixed bottom-[max(2.5rem,calc(var(--pending-edits-clearance,0px)+0.5rem))] right-4 [@media(min-height:32rem)]:right-[var(--report-button-right,1rem)] z-40 inline-flex"
             >
               <button
                 type="button"

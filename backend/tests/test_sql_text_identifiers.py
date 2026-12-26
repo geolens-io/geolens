@@ -21,7 +21,6 @@ HAND_QUOTED_ALLOWLIST: dict[str, int] = {
     "app/modules/catalog/datasets/api/router_tiles3d.py": 1,
     "app/modules/catalog/datasets/domain/_sql_safety.py": 1,
     "app/modules/catalog/datasets/domain/column_stats.py": 1,
-    "app/modules/catalog/features/service.py": 4,
     "app/modules/catalog/layers/service.py": 1,
     "app/modules/catalog/link_preview.py": 1,
     "app/modules/catalog/maps/_router_helpers.py": 1,

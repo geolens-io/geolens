@@ -338,6 +338,13 @@ export async function listMapIcons(): Promise<MapIconListResponse> {
   return apiFetch<MapIconListResponse>('/maps/icons');
 }
 
+/** Where each icon sits on the public sprite sheet the map draws icons from, by icon name. */
+export type MapSpriteIndex = Record<string, { x: number; y: number; width: number; height: number }>;
+
+export async function getMapSprite(): Promise<MapSpriteIndex> {
+  return apiFetch<MapSpriteIndex>('/maps/sprites/geolens.json');
+}
+
 export async function uploadMapIcon(file: File): Promise<MapIconResponse> {
   const formData = new FormData();
   formData.append('file', file);

@@ -40,7 +40,7 @@ import {
   filterSpec,
   normalizeRasterBounds,
   setDynamicLayoutProperty,
-  setDynamicPaintProperty,
+  setBasemapPaintProperty,
 } from './layer-adapters/shared';
 // Re-export the single isTerrainCapableDemLayer predicate from map-stack so the
 // legend, the delete-time terrain-clear check and the 3D mesh resolver
@@ -283,8 +283,8 @@ export function toSyncInput(layer: MapLayerResponse): SyncLayerInput {
   };
 }
 
-/** Move basemap symbol/label layers above data layers, or hide them. */
-export function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePrefix = 'source-') {
+/** Move basemap symbol layers above data layers. */
+function reorderBasemapLabels(map: MaplibreMap, sourcePrefix = 'source-') {
   const style = map.getStyle();
   if (!style?.layers) return;
 
@@ -294,13 +294,7 @@ export function reorderBasemapLabels(map: MaplibreMap, show: boolean, sourcePref
   );
 
   for (const layer of basemapSymbolLayers) {
-    if (!map.getLayer(layer.id)) continue;
-    if (show) {
-      map.setLayoutProperty(layer.id, 'visibility', 'visible');
-      map.moveLayer(layer.id);
-    } else {
-      map.setLayoutProperty(layer.id, 'visibility', 'none');
-    }
+    if (map.getLayer(layer.id)) map.moveLayer(layer.id);
   }
 }
 
@@ -312,7 +306,7 @@ function basemapStyleLayers(style: StyleSpecification, sourcePrefix: string) {
 }
 
 /**
- * What this module knows about one basemap-owned layer's paint.
+ * What this module knows about one basemap-owned layer.
  *
  * applyBasemapConfigToMap feeds `map.getStyle()`, the LIVE and already-mutated
  * style, into applyBasemapConfigToStyle, and the appearance helpers
@@ -324,6 +318,9 @@ function basemapStyleLayers(style: StyleSpecification, sourcePrefix: string) {
  * the writer can express.
  */
 interface BasemapLayerPaintState {
+  /** The visibility the style publishes, kept until the style generation moves.
+   *  Showing a layer returns to it, so a layer the style hides stays hidden. */
+  readonly visibility: unknown;
   /** The layer's paint before this module overrode it. */
   pristine: Record<string, unknown>;
   /** The paint this module believes is live: `pristine` with everything it has
@@ -358,11 +355,14 @@ const generationListenerAttached = new WeakSet<MaplibreMap>();
  * is rewritten by the symbol adapter's `addSprite`; `layers` and `sources`
  * change on every data-layer add).
  *
- * MUST be called from the map-creation path (BuilderMap and ViewerMap
- * `onLoad`), never lazily from an appearance pass, so it is the
- * earliest-registered `style.load` listener and has bumped the counter by the
- * time BuilderMap's persistent handler triggers an appearance pass on the new
- * style.
+ * MUST be called when the map is created (useBasemapAppearance), never lazily
+ * from an appearance pass, so it is the earliest-registered `style.load`
+ * listener and has bumped the counter by the time another listener triggers an
+ * appearance pass on the new style.
+ *
+ * After a lost WebGL context or a worker restart, MapLibre reloads a copy of
+ * the live style with our changes in it. That is the same generation: taking
+ * its opacities as the originals would dim the basemap again each time.
  *
  * Idempotent: a second call for the same map is a no-op, so a remount that
  * reuses the instance cannot double-count.
@@ -372,9 +372,23 @@ export function registerBasemapStyleGeneration(map: MaplibreMap): void {
   generationListenerAttached.add(map);
   const counter = basemapStyleGenerations.get(map) ?? { value: 0 };
   basemapStyleGenerations.set(map, counter);
-  // Partial map mocks in tests lack `on`, hence the optional call.
-  map.on?.('style.load', () => {
-    counter.value += 1;
+  // Partial map mocks in tests lack `on`.
+  if (!map.on) return;
+  let loaded = map.getStyle() !== undefined;
+  let copied = false;
+  let reloadingCopy = false;
+  map.on('styledataloading', () => {
+    loaded = false;
+    reloadingCopy = false;
+  });
+  // The copy starts loading before MapLibre reports the context as restored. A
+  // style that was still loading when the workers restarted has no changes of
+  // ours in its copy, so that copy counts as new.
+  map.on('webglcontextlost', () => { copied = loaded; });
+  map.on('webglcontextrestored', () => { reloadingCopy = copied; });
+  map.on('style.load', () => {
+    if (!reloadingCopy) counter.value += 1;
+    loaded = true;
   });
 }
 
@@ -415,21 +429,23 @@ function basemapPaintStateFor(map: MaplibreMap): Map<string, BasemapLayerPaintSt
  * Per KEY rather than per layer on purpose: applySublayerOverrides runs right
  * after this helper and rewrites the `*-opacity` keys, so a layer-level check
  * would discard that layer's whole snapshot every pass and re-baseline the tint
- * as pristine. Those opacity keys are harmless to re-snapshot because
- * applyMasterOpacity writes them absolutely on every pass and never consults
- * their pristine value.
+ * as pristine. For the same reason an opacity keeps its first snapshot until
+ * the style generation moves: the master opacity multiplies it, so taking an
+ * override as the original would dim the layer again on every pass.
  */
 function reconcileBasemapPaintState(
   state: BasemapLayerPaintState | undefined,
   livePaint: Record<string, unknown>,
+  liveVisibility: unknown,
 ): BasemapLayerPaintState {
   if (!state) {
-    return { pristine: { ...livePaint }, expected: { ...livePaint }, stamped: new Set() };
+    return { visibility: liveVisibility, pristine: { ...livePaint }, expected: { ...livePaint }, stamped: new Set() };
   }
   for (const [key, live] of Object.entries(livePaint)) {
     if (key in state.expected && state.expected[key] === live) continue;
-    state.pristine[key] = live;
     state.expected[key] = live;
+    if (key.endsWith('-opacity')) continue;
+    state.pristine[key] = live;
     state.stamped.delete(key);
   }
   for (const key of Object.keys(state.expected)) {
@@ -440,6 +456,15 @@ function reconcileBasemapPaintState(
     delete state.expected[key];
     state.stamped.delete(key);
   }
+  return state;
+}
+
+/** The state of a layer read from the live style, first taken before anything writes to it. */
+function basemapLayerState(map: MaplibreMap, layer: StyleSpecification['layers'][number]): BasemapLayerPaintState {
+  const states = basemapPaintStateFor(map);
+  const { paint, layout } = layer as { paint?: Record<string, unknown>; layout?: Record<string, unknown> };
+  const state = reconcileBasemapPaintState(states.get(layer.id), paint ?? {}, layout?.visibility);
+  states.set(layer.id, state);
   return state;
 }
 
@@ -500,20 +525,14 @@ export function applyBasemapConfigToMap(
     ...style,
     layers: basemapStyleLayers(style, sourcePrefix),
   };
-  // Capture the pristine paint the FIRST time each basemap layer is seen
-  // (before this call writes anything), then build `next` from pristine rather
-  // than from the live style, so reverting an override is expressible.
-  // Reconcile first, so a key the live style no longer agrees with this module
-  // about is re-snapshotted before it is read.
-  const paintStates = basemapPaintStateFor(map);
+  // Build `next` from the published paint and visibility rather than from the
+  // live style, so reverting an override is expressible. Reading the state also
+  // re-snapshots a key the live style no longer agrees with this module about.
   const pristineLayers = basemapOnlyStyle.layers.map((layer) => {
-    const livePaint = ('paint' in layer
-      ? (layer.paint as Record<string, unknown> | undefined)
-      : undefined) ?? {};
-    const state = reconcileBasemapPaintState(paintStates.get(layer.id), livePaint);
-    paintStates.set(layer.id, state);
-    return { ...layer, paint: { ...state.pristine } };
+    const { pristine, visibility } = basemapLayerState(map, layer);
+    return { ...layer, layout: { ...layer.layout, visibility }, paint: { ...pristine } };
   }) as StyleSpecification['layers'];
+  const paintStates = basemapPaintStateFor(map);
   const nextStyle = applyBasemapConfigToStyle(
     { ...basemapOnlyStyle, layers: pristineLayers },
     basemapConfig,
@@ -527,9 +546,11 @@ export function applyBasemapConfigToMap(
 
     const currentLayout = 'layout' in current ? current.layout as Record<string, unknown> | undefined : undefined;
     const nextLayout = 'layout' in next ? next.layout as Record<string, unknown> | undefined : undefined;
-    if (currentLayout?.visibility !== nextLayout?.visibility && nextLayout?.visibility != null) {
+    // A style may leave visibility out, which means visible.
+    const nextVisibility = nextLayout?.visibility ?? 'visible';
+    if ((currentLayout?.visibility ?? 'visible') !== nextVisibility) {
       try {
-        setDynamicLayoutProperty(map, current.id, 'visibility', nextLayout.visibility);
+        setDynamicLayoutProperty(map, current.id, 'visibility', nextVisibility);
       } catch (error) {
         if (import.meta.env.DEV) console.warn('[map-sync] basemap layout sync failed', current.id, error);
       }
@@ -557,7 +578,7 @@ export function applyBasemapConfigToMap(
         continue;
       }
       try {
-        setDynamicPaintProperty(map, current.id, key, target);
+        setBasemapPaintProperty(map, current.id, key, target);
         // Recorded only on success: a throw leaves the live value untouched, so
         // the expectation must stay whatever it already was.
         if (state) state.expected[key] = target;
@@ -1146,17 +1167,28 @@ export function syncLayersToMap(
     + (options?.basemapPosition !== undefined ? `|bp:${options.basemapPosition}` : '')
     + `|${map.getStyle()?.layers?.map(({ id }) => id).join(',') ?? ''}`;
   if (orderKey() !== lastOrderKeyRef.current) {
-    // Target z-order: data geometries → basemap labels → data labels
-    reorderDataGeometry(map, renderableLayers, prefix);
-    if (options?.showBasemapLabels !== undefined) {
-      reorderBasemapLabels(map, options.showBasemapLabels, sourcePrefix);
-    }
-    reorderDataLabels(map, renderableLayers, prefix);
-    // Basemap-above-data inversion runs LAST so it overrides the standard
-    // data-above-basemap ordering when position='top'.
-    reorderBasemapAboveData(map, options?.basemapPosition, sourcePrefix);
+    restackLayers(map, renderableLayers, options);
     lastOrderKeyRef.current = orderKey();
   }
+}
+
+/**
+ * Stack data geometries, then basemap labels, then data labels. Position 'top'
+ * runs last, so it lifts the basemap's roads, boundaries and labels over the data.
+ */
+export function restackLayers(
+  map: MaplibreMap,
+  layers: Pick<SyncLayerInput, 'id'>[],
+  options?: Pick<SyncOptions, 'idPrefix' | 'showBasemapLabels' | 'basemapPosition'>,
+) {
+  const prefix = options?.idPrefix;
+  const sourcePrefix = prefix ? `${prefix}source-` : 'source-';
+  reorderDataGeometry(map, layers, prefix);
+  // Hiding the labels is up to applyBasemapConfigToMap, the one place that
+  // writes a basemap layer's visibility.
+  if (options?.showBasemapLabels) reorderBasemapLabels(map, sourcePrefix);
+  reorderDataLabels(map, layers, prefix);
+  reorderBasemapAboveData(map, options?.basemapPosition, sourcePrefix);
 }
 
 /** Move data geometry layers (fill/line/circle + outlines) to the top of the stack.

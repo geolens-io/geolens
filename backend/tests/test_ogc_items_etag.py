@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import text
 from httpx import AsyncClient
 
+from app.standards.ogc.utils import _items_revision
 from tests.factories import get_user_id
 from tests.test_ogc_features_filter import filter_dataset  # noqa: F401
 from tests.test_ogc_features import _cleanup_table, _create_test_table_and_dataset
@@ -277,3 +278,20 @@ async def test_a_star_precondition_never_hides_an_invalid_typed_value(
 
     assert bare.status_code == 400
     assert starred.status_code == 400
+
+
+async def test_a_tag_from_before_a_change_in_row_selection_gets_the_page_again(
+    client: AsyncClient, points
+) -> None:
+    url = f"/collections/{points.id}/items?name=x"
+
+    def without_the_marker(dataset):
+        revision = _items_revision(dataset)
+        return revision[revision.index(str(dataset.id)) :]
+
+    with patch("app.standards.ogc.utils._items_revision", without_the_marker):
+        before = await _etag(client, url)
+
+    resp = await client.get(url, headers={"If-None-Match": before})
+
+    assert resp.status_code == 200

@@ -2,6 +2,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SliderRow } from '../HeatmapStyleControls';
 import { IconPicker } from '../IconPicker';
+import { SpriteIcon } from '@/components/map/SpriteIcon';
 import type { BaseStyleEditorProps } from './types';
 import { useMapIcons } from '@/hooks/use-maps';
 import type { SymbolStyleConfig } from '@/types/api';
@@ -145,9 +146,10 @@ export function SymbolEditor({
             return (
               <div key={String(value)} className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{String(value)}</span>
+                  <SpriteIcon icon={{ id: mapped, rotate: symbolConfig.iconRotation ?? 0 }} />
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={String(value)}>{String(value)}</span>
                   <Input
-                    className="h-7 text-xs"
+                    className="h-7 w-32 shrink-0 text-xs"
                     value={mapped}
                     aria-label={t('style.symbol.categoryIcon', { value: String(value) })}
                     aria-invalid={unknown || undefined}

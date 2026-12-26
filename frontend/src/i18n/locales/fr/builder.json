@@ -101,7 +101,7 @@
       "selected": "Sélectionnée",
       "disabled": "Désactivée",
       "unsupported": "Non compatible",
-      "copy": "Copie {{index}} sur {{count}}",
+      "copy": "{{index}} sur {{count}}",
       "plugins_one": "{{count}} plugin",
       "plugins_other": "{{count}} plugins",
       "landWaterTone": {
@@ -180,6 +180,7 @@
     "line": "Ligne",
     "point": "Point",
     "fillOpacity": "Opacité du remplissage",
+    "fillOpacityFlatHelp": "Pour la forme plate en dessous du zoom {{zoom}}. Les formes 3D n'utilisent que l'opacité de la couche.",
     "lineOpacity": "Opacité de la ligne",
     "pointOpacity": "Opacité du point",
     "layerOpacity": "Opacité de la couche",
@@ -253,7 +254,8 @@
       "grid": "Grille"
     },
     "pattern": "Motif",
-    "extrusionRange": "Plage : {{min}}–{{max}}, {{count}} entités",
+    "extrusionRange_one": "{{min}}–{{max}} dans un échantillon de {{count}} valeur",
+    "extrusionRange_other": "{{min}}–{{max}} dans un échantillon de {{count}} valeurs",
     "heightColumn": "Colonne de hauteur",
     "heightColumnRemoved": "La colonne de hauteur « {{column}} » a été supprimée lors de la réimportation. Sélectionnez une nouvelle colonne ou effacez ce paramètre.",
     "lineEnds": "Extrémités de ligne",
@@ -383,22 +385,8 @@
       "accent": "Accentuation"
     },
     "lineGradient": {
-      "label": "Couleur de la ligne",
-      "solid": "Couleur unie",
-      "gradient": "Dégradé",
-      "addStop": "Ajouter un arrêt",
-      "removeStop": "Supprimer l'arrêt",
-      "position": "Position",
-      "color": "Couleur",
-      "invalidPosition": "La position doit être comprise entre 0 et 1",
-      "duplicatePosition": "Les positions des arrêts doivent être croissantes",
-      "customExpression": "Expression personnalisée — passez à l'éditeur avancé",
-      "advanced": "Expression avancée",
-      "advancedHint": "Collez une expression line-gradient MapLibre. Les expressions canoniques reconnues rempliront à nouveau le panneau des arrêts.",
-      "applyExpression": "Appliquer",
-      "cancelExpression": "Annuler",
-      "parseError": "JSON invalide",
-      "structureError": "L'expression doit être un tableau commençant par un opérateur connu"
+      "color": "Couleur de la ligne",
+      "notDrawn": "Cette ligne a un dégradé enregistré qui ne peut pas encore être affiché. La carte utilise l'une de ses couleurs. Choisir une couleur supprime le dégradé."
     },
     "validatorUnavailable": "Ce JSON n'a pas pu être validé — simplifiez la valeur et réessayez.",
     "resetConfirmMessage": "Réinitialiser le style de cette couche ? Le mode de rendu et le style basé sur les données seront perdus.",
@@ -502,6 +490,7 @@
     "selectColumn": "Sélectionner une colonne",
     "noTextColumns": "Aucune colonne de texte ni entière",
     "noNumericColumns": "Aucune colonne numérique",
+    "columnsNotInTiles": "Non disponible pour le style : {{columns}}. Les tuiles de la carte ne contiennent que les colonnes dont le nom utilise A-Z, a-z, 0-9 et des tirets bas et ne commence pas par un chiffre.",
     "noTextColumnsHelp": "Les styles catégoriels nécessitent une colonne de texte ou entière. Passez au mode gradué ou ajoutez un attribut texte.",
     "noNumericColumnsHelp": "Les styles gradués nécessitent une colonne numérique. Passez au mode catégoriel ou ajoutez un attribut numérique.",
     "numericColumnsAvailable_one": "{{count}} colonne numérique disponible en mode gradué.",
@@ -998,7 +987,9 @@
       "notPoint": "Seuls les jeux de données ponctuels peuvent être regroupés.",
       "notVector": "Seuls les jeux de données vectoriels peuvent être regroupés.",
       "unsupportedRecordType": "Ce type de jeu de données ne prend pas en charge le regroupement."
-    }
+    },
+    "basemapSwitchedOffTitle": "Fond de carte désactivé",
+    "basemapSwitchedOffDescription": "Un administrateur a désactivé le fond de carte de cette carte. Vos couches de données restent modifiables. Choisissez un autre fond de carte."
   },
   "layerMutations": {
     "layerFallback": "Couche",
@@ -1426,7 +1417,7 @@
     "kebabCopyStyle": "Copier le style",
     "kebabPasteStyle": "Coller le style",
     "kebabPasteStyleHint": "Copiez d'abord un style depuis une couche compatible",
-    "disambiguation": "{{label}}",
+    "disambiguation": "Copie {{label}}",
     "audienceHidden": "Masqué pour les visiteurs de cette carte",
     "drawsNothing": "Non affiché — activez l'ombrage ou le terrain 3D"
   },
@@ -1445,7 +1436,8 @@
     "sublayersSectionLabel": "SOUS-COUCHES",
     "swapBasemap": "Remplacer le fond de carte",
     "toggleExpand": "Réduire/développer le groupe de fond de carte",
-    "presetSectionAria": "Fond de carte prédéfini"
+    "presetSectionAria": "Fond de carte prédéfini",
+    "switchedOff": "Désactivé par un administrateur"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "Retour au groupe de fond de carte",
@@ -1532,8 +1524,8 @@
       "off": "Désactivé"
     },
     "confirmDelete": {
-      "message": "Êtes-vous sûr ? Cette action est irréversible.",
-      "messageDissolvesGroup": "Êtes-vous sûr ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
+      "message": "Supprimer « {{name}} » ? Cette action est irréversible.",
+      "messageDissolvesGroup": "Supprimer « {{name}} » ? Cette action est irréversible et le groupe « {{group}} » sera également supprimé.",
       "widgets_one": "{{count}} widget du tableau de bord sera aussi supprimé.",
       "widgets_other": "{{count}} widgets du tableau de bord seront aussi supprimés.",
       "delete": "Supprimer",

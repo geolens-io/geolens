@@ -11,6 +11,8 @@ pin the output.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 import struct
 import uuid
@@ -26,8 +28,10 @@ from defusedxml.ElementTree import fromstring, tostring
 from PIL import Image, ImageColor, ImageDraw, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.async_io import run_in_thread_draining
+from app.core.version import app_version
 from app.modules.catalog.maps.models import MapIconAsset
 from app.modules.catalog.maps.service import MapAssetPublication
 from app.modules.catalog.maps.schemas import MapIconResponse
@@ -278,16 +282,23 @@ def _asset_response(asset: MapIconAsset) -> MapIconResponse:
 
 
 async def _load_icon_catalog(
-    session: AsyncSession,
+    session: AsyncSession, *order: InstrumentedAttribute
 ) -> tuple[list[MapIconResponse], list[MapIconAsset]]:
     """The icon catalog, as sprite responses plus the uploaded rows behind them.
+
+    The sprite's cells follow the upload order by default: a new icon then goes
+    at the end, and an index read before it still fits the picture read after it.
 
     The sheet render needs those rows, and this query already loads all of
     them. Re-reading by id costs a second query with a bind parameter per
     icon: past 32k uploads, more parameters than the driver accepts, on a
     route with no auth.
     """
-    result = await session.execute(select(MapIconAsset).order_by(MapIconAsset.name))
+    result = await session.execute(
+        select(MapIconAsset).order_by(
+            *(order or (MapIconAsset.created_at, MapIconAsset.id))
+        )
+    )
     uploaded = list(result.scalars().all())
     icons = [_builtin_response(icon) for icon in DEFAULT_ICONS]
     icons += [_asset_response(asset) for asset in uploaded]
@@ -295,8 +306,20 @@ async def _load_icon_catalog(
 
 
 async def list_icons(session: AsyncSession) -> list[MapIconResponse]:
-    icons, _uploaded = await _load_icon_catalog(session)
+    icons, _uploaded = await _load_icon_catalog(session, MapIconAsset.name)
     return icons
+
+
+async def sprite_etag(session: AsyncSession) -> str:
+    """The entity-tag of the sprite index and sheet, from the icon rows alone.
+
+    It holds the release too, since another release may draw the same icons
+    differently.
+    """
+    icons, _uploaded = await _load_icon_catalog(session)
+    drawn = repr((app_version(), _sprite_signature(icons)))
+    # An entity-tag is a quoted string, as a JSON string of hex digits is.
+    return json.dumps(hashlib.sha256(drawn.encode()).hexdigest())
 
 
 async def create_icon_asset(
@@ -651,7 +674,7 @@ async def build_sprite_index(
 ) -> SpriteIndex:
     global _sprite_index_cache
 
-    icons = await list_icons(session)
+    icons, _uploaded = await _load_icon_catalog(session)
     signature = _sprite_signature(icons)
     if _sprite_index_cache is not None and _sprite_index_cache.signature == signature:
         return _copy_sprite_index(_sprite_index_cache.index)

@@ -27,13 +27,14 @@ from app.modules.catalog.maps.service_layers import touch_map
 from app.modules.catalog.maps.sharing import (
     current_image_fingerprint,
     legacy_sibling_to_clear,
+    may_be_shown,
 )
 from app.modules.catalog.write_recheck import (
     refuse_stale_write,
     stale_write_error,
     system_write,
 )
-from app.platform.request_credential import refuse_publish_key
+from app.platform.request_credential import is_publish_key, refuse_publish_key
 from app.platform.storage.publication import asset_publication as map_asset_publication
 from app.platform.storage.titiler_url import (
     resolve_current_storage_key as _map_asset_storage_key,
@@ -137,7 +138,13 @@ async def store_map_image(
             detail="Map not found",
         )
     await check_map_ownership(map_obj, user, db)
-    if getattr(map_obj, spec.uri_field):
+    stored_key = getattr(map_obj, spec.uri_field)
+    # A publish key may give a card its picture back, not replace one in use.
+    if (
+        stored_key
+        and is_publish_key(db)
+        and may_be_shown(stored_key, await current_image_fingerprint(db, map_id))
+    ):
         refuse_publish_key(
             db, f"A publish key can't replace a map's {spec.publish_key_target}"
         )
@@ -218,7 +225,7 @@ async def store_map_image(
         if await current_image_fingerprint(db, map_id) != fingerprint:
             raise stale_write_error()
         previous_key = getattr(locked, spec.uri_field)
-        if previous_key:
+        if previous_key and may_be_shown(previous_key, fingerprint):
             refuse_publish_key(
                 db, f"A publish key can't replace a map's {spec.publish_key_target}"
             )

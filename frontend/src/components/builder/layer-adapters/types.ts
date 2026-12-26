@@ -9,7 +9,7 @@ type AdapterStyleConfig = Partial<StyleConfig> & {
 };
 
 /**
- * Detection rule for source-level `lineMetrics: true` (see map-sync.ts `lineGradientNeededFor`):
+ * Detection rule for source-level `lineMetrics: true` (see `needsLineMetrics` in layer-description.ts):
  *   1. `paint['line-gradient']` is set (any non-null/non-undefined value).
  *   2. `style_config.builder.lineGradient` is a non-empty plain object (authoring intent).
  *      Arrays are explicitly rejected — both frontend and backend require dict-shape for parity

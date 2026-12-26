@@ -1268,16 +1268,16 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_update.py": 494,
         # Layer rows are shaped for the reader: visible datasets and VRT extents.
         "backend/app/modules/catalog/maps/service_shared.py": 416,
-        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 666,
+        "backend/app/modules/catalog/datasets/domain/service_relationships.py": 660,
         # A metadata edit judges its visibility and status change as one move, and a
         # manifest saves its per-column text beside the attribute edit it reuses;
         # the shared-map guard also judges stated grants, as a manifest job's
         # publication will meet it. The time period is judged as it would be stored.
-        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 803,
+        "backend/app/modules/catalog/datasets/domain/service_metadata.py": 802,
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 793,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 789,
         # Delete decides drop or detach for the live relation under its lock.
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 545,
         # Chat splits retain tool execution, per-call access and result-serialization
@@ -1346,7 +1346,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_json.py": 1672,
     "backend/app/modules/catalog/maps/style_import.py": 604,
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
-    "backend/app/modules/catalog/maps/router_assets.py": 190,
+    "backend/app/modules/catalog/maps/router_assets.py": 207,
     "backend/app/modules/catalog/maps/router_sharing.py": 581,
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
@@ -1363,20 +1363,20 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # The service takes the key lock before classification and checks ownership
     # again under the catalog locks before it publishes the sharing a changed or
     # repeated entry names.
-    "backend/app/processing/ingest/manifest_service.py": 1634,
+    "backend/app/processing/ingest/manifest_service.py": 1648,
     # A version 2 entry's fields as an apply decides them and as its job's
     # publish applies them, side by side: an apply or dry run of a replacement
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held. An entry
     # that shares with fewer groups than it names still reports the ones left off.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1429,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1433,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1262,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1264,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1143,
+    "backend/app/processing/ingest/manifest_schemas.py": 1168,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1403,7 +1403,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/standards/ogc/filtering.py": 1343,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
-    "backend/app/modules/auth/router.py": 1567,
+    "backend/app/modules/auth/router.py": 1589,
     # The app object, its middleware and exception handlers, route registration
     # and the lifespan stay together to keep their order; the capability 401
     # mapping stays here because this module is already reviewed for embed tokens.
@@ -1531,7 +1531,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Single and batch feature writes share the dataset guards, error mapping
     # and catalog refresh. Edits and deletes check optional row versions, and
     # creates handle idempotent repeats and dry runs.
-    "backend/app/modules/catalog/features/router.py": 1864,
+    "backend/app/modules/catalog/features/router.py": 1844,
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate.
     "backend/app/modules/catalog/search/router.py": 1507,
@@ -1573,7 +1573,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # extension's. Updates read the old values of the columns they write
     # under the same row lock as the prior envelope, compared and cut in SQL.
     # The row browser imports version checks through this service.
-    "backend/app/modules/catalog/features/service.py": 2171,
+    "backend/app/modules/catalog/features/service.py": 2143,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

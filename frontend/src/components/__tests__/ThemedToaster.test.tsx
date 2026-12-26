@@ -23,13 +23,14 @@ describe('ThemedToaster', () => {
     expect(regionLabel()).toMatch(/^通知 /);
   });
 
-  it('lifts toasts above the map attribution, on mobile too', async () => {
+  it('lifts toasts above the map attribution and the pending edits bar, on mobile too', async () => {
     render(<ThemedToaster />);
     act(() => { toast('Heads up'); });
     await waitFor(() => expect(document.querySelector('[data-sonner-toaster]')).not.toBeNull());
     const style = document.querySelector<HTMLElement>('[data-sonner-toaster]')?.getAttribute('style') ?? '';
-    expect(style).toContain('--offset-bottom: max(24px, calc(var(--map-attribution-clearance, 0px) + 12px))');
-    expect(style).toContain('--mobile-offset-bottom: max(16px, calc(var(--map-attribution-clearance, 0px) + 12px))');
+    const clearance = 'calc(max(var(--map-attribution-clearance, 0px), var(--pending-edits-clearance, 0px)) + 12px)';
+    expect(style).toContain(`--offset-bottom: max(24px, ${clearance})`);
+    expect(style).toContain(`--mobile-offset-bottom: max(16px, ${clearance})`);
   });
 
   it('names the close button in the interface language', async () => {

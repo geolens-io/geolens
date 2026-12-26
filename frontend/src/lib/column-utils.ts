@@ -50,14 +50,14 @@ const SORTABLE_TYPES = new Set([
 ]);
 const GEOMETRY_COLUMN_NAMES = new Set(['geom', 'geom_4326', 'wkb_geometry']);
 
-/** True for a column the rows endpoint accepts as a sort: a plain lowercase name of an orderable type. */
+/** True for a column the rows endpoint accepts as a sort: one of an orderable type, whatever its name. */
 export function isSortableColumn(name: string, type: string | null | undefined): boolean {
-  return /^[a-z0-9_]+$/.test(name) && !GEOMETRY_COLUMN_NAMES.has(name) && SORTABLE_TYPES.has((type ?? '').toLowerCase());
+  return !GEOMETRY_COLUMN_NAMES.has(name) && SORTABLE_TYPES.has((type ?? '').toLowerCase());
 }
 
-/** True for a column the rows endpoint lists: a plain lowercase name that isn't geometry or a user-defined type. */
+/** True for a column the rows endpoint lists: any that isn't geometry or a user-defined type. */
 export function isListableColumn(name: string, type: string | null | undefined): boolean {
-  return /^[a-z0-9_]+$/.test(name) && !GEOMETRY_COLUMN_NAMES.has(name) && (type ?? '').toLowerCase() !== 'user-defined';
+  return !GEOMETRY_COLUMN_NAMES.has(name) && (type ?? '').toLowerCase() !== 'user-defined';
 }
 
 /** Check if a column type string represents a Postgres boolean. */

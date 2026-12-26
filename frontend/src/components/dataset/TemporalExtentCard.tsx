@@ -1,6 +1,5 @@
-import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
+import { useDatasetFieldEdit } from '@/components/dataset/hooks/use-dataset-field-edit';
 import type { DatasetEditCapabilities } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InlineEdit } from '@/components/dataset/InlineEdit';
@@ -13,6 +12,7 @@ interface TemporalExtentCardProps {
   dataVintageStart?: string | null;
   dataVintageEnd?: string | null;
   capabilities: DatasetEditCapabilities;
+  onUnsavedChange?: (open: boolean) => void;
 }
 
 export function TemporalExtentCard({
@@ -20,29 +20,11 @@ export function TemporalExtentCard({
   dataVintageStart,
   dataVintageEnd,
   capabilities,
+  onUnsavedChange,
 }: TemporalExtentCardProps) {
   const { t } = useTranslation('dataset');
-  const updateDataset = useUpdateDataset();
-
-  const handleSaveVintageStart = useCallback(
-    async (value: string) => {
-      await updateDataset.mutateAsync({
-        datasetId,
-        data: { data_vintage_start: value || null },
-      });
-    },
-    [datasetId, updateDataset],
-  );
-
-  const handleSaveVintageEnd = useCallback(
-    async (value: string) => {
-      await updateDataset.mutateAsync({
-        datasetId,
-        data: { data_vintage_end: value || null },
-      });
-    },
-    [datasetId, updateDataset],
-  );
+  const vintageStart = useDatasetFieldEdit(datasetId, 'data_vintage_start');
+  const vintageEnd = useDatasetFieldEdit(datasetId, 'data_vintage_end');
 
   return (
     <Card data-field-anchor="temporal_extent">
@@ -62,8 +44,10 @@ export function TemporalExtentCard({
                 displayValue={dataVintageStart ? formatDate(dataVintageStart) : undefined}
                 inputType="date"
                 allowClear
-                keepRefusedDraft
-                onSave={handleSaveVintageStart}
+                onEditStart={vintageStart.onEditStart}
+                onUnsavedChange={onUnsavedChange}
+                holdWhileSaving
+                onSave={vintageStart.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_start.editable}
                 placeholder={t('metadata.noTemporalExtent')}
@@ -81,8 +65,10 @@ export function TemporalExtentCard({
                 displayValue={dataVintageEnd ? formatDate(dataVintageEnd) : undefined}
                 inputType="date"
                 allowClear
-                keepRefusedDraft
-                onSave={handleSaveVintageEnd}
+                onEditStart={vintageEnd.onEditStart}
+                onUnsavedChange={onUnsavedChange}
+                holdWhileSaving
+                onSave={vintageEnd.onSave}
                 as="p"
                 canEdit={capabilities.data_vintage_end.editable}
                 placeholder={t('metadata.noTemporalExtent')}

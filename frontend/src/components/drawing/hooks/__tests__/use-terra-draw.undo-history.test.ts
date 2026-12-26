@@ -34,7 +34,26 @@ class FakeTerraDraw {
   addFeatures = vi.fn();
   clear = vi.fn();
   selectFeature = vi.fn();
-  setMode = vi.fn();
+  mode = 'select';
+  getMode = () => this.mode;
+  setMode = vi.fn((mode: string) => { this.mode = mode; });
+  undo = vi.fn(() => true);
+
+  /** One finished edit: `moves` change events, then finish, ending at `x`. */
+  edit(x: number, { moves = 1, id = 'feat-1' } = {}) {
+    for (let i = moves - 1; i >= 0; i--) {
+      this.getSnapshot.mockReturnValue(pointAt(x - i / 100, id));
+      this.emit('change');
+    }
+    this.getSnapshotFeature.mockReturnValue(pointAt(x, id)[0] as GeoJSON.Feature);
+    this.emit('finish', id, { action: 'dragFeature', mode: 'select' });
+  }
+}
+
+function pointAt(x: number, id = 'feat-1') {
+  return [{
+    type: 'Feature', id, properties: { mode: 'point' }, geometry: { type: 'Point', coordinates: [x, 0] },
+  }] as unknown[];
 }
 
 let lastInstance: FakeTerraDraw | null = null;
@@ -51,14 +70,16 @@ vi.mock('terra-draw', () => ({
   TerraDrawCircleMode: vi.fn(),
   TerraDrawFreehandMode: vi.fn(),
   TerraDrawSelectMode: vi.fn(),
+  TerraDrawModeUndoRedo: vi.fn(),
 }));
 
 vi.mock('terra-draw-maplibre-gl-adapter', () => ({
   TerraDrawMapLibreGLAdapter: vi.fn(),
 }));
 
-function fakeMap(): MaplibreMap {
+function fakeMap(container = document.createElement('div')): MaplibreMap {
   return {
+    getCanvasContainer: () => container,
     getStyle: () => ({ layers: [], sources: {} }),
     removeLayer: vi.fn(),
     removeSource: vi.fn(),
@@ -70,30 +91,123 @@ afterEach(() => {
 });
 
 describe('useTerraDraw — undo history bound (fix #1778)', () => {
-  it('caps history growth instead of retaining one snapshot per change event forever', () => {
+  it('undoes one whole drag per step, however many moves it took', () => {
     const map = fakeMap();
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
     const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
 
-    // Simulate a long drag/freehand trace: far more `change` events than the
-    // 50-entry cap, with no 'finish' in between (mirrors the reported class:
-    // one full store snapshot pushed per mousemove-derived update).
-    act(() => {
-      for (let i = 0; i < 200; i++) td.emit('change');
+    act(() => td.edit(1, { moves: 30 }));
+    act(() => td.edit(2, { moves: 30 }));
+
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    expect(result.current.canUndo).toBe(true);
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it('keeps a drag released outside the map apart from the next one', () => {
+    const container = document.createElement('div');
+    const map = fakeMap(container);
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+
+    const press = () => container.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
+    press();
+    td.getSnapshot.mockReturnValue(pointAt(1));
+    act(() => td.emit('change'));
+    press();
+    act(() => td.edit(2, { moves: 3 }));
+
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
+  });
+
+  it('starts a new step for a change after an undo in mid-drag', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    act(() => td.edit(1));
+    td.getSnapshot.mockReturnValue(pointAt(2));
+    act(() => td.emit('change'));
+    act(() => result.current.undo());
+    // Undo ignores the events of its own restore until the next microtask.
+    return Promise.resolve().then(() => {
+      td.getSnapshot.mockReturnValue(pointAt(3));
+      act(() => td.emit('change'));
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
     });
+  });
 
-    // Count how many undo steps are actually available. An unbounded ring
-    // would allow 199 undos (200 pushes); a ring capped at 50 allows at
-    // most 49.
+  it('can undo while a drag is still under way', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    td.getSnapshot.mockReturnValue(pointAt(1));
+    act(() => td.emit('change'));
+    expect(result.current.canUndo).toBe(true);
+  });
+
+  it('records no step for a change that moves nothing, such as a deselection', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    act(() => td.emit('change'));
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it('hands undo in an unfinished sketch to Terra Draw, and drops the sketch where it has no steps', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue([]);
+    act(() => result.current.setMode('polygon'));
+    td.getSnapshot.mockReturnValue(pointAt(0, 'sketch'));
+    act(() => td.emit('change'));
+    expect(result.current.canUndo).toBe(true);
+
+    td.setMode.mockClear();
+    act(() => result.current.undo());
+    expect(td.undo).toHaveBeenCalledTimes(1);
+    expect(td.setMode).not.toHaveBeenCalled();
+    expect(td.clear).not.toHaveBeenCalled();
+
+    td.undo.mockReturnValue(false);
+    act(() => result.current.undo());
+    expect(td.setMode).toHaveBeenCalledWith('polygon');
+
+    td.getSnapshot.mockReturnValue([]);
+    act(() => td.emit('change'));
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it('caps the history at 50 edits', () => {
+    const map = fakeMap();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
+    const td = lastInstance!;
+    act(() => {
+      for (let i = 1; i <= 200; i++) td.edit(i);
+    });
     let undoCount = 0;
     while (result.current.canUndo && undoCount < 500) {
-      act(() => {
-        result.current.undo();
-      });
+      act(() => result.current.undo());
       undoCount++;
     }
-    expect(undoCount).toBeLessThanOrEqual(49);
-    expect(undoCount).toBeGreaterThan(0);
+    expect(undoCount).toBe(49);
   });
 
   it.each<[string, number[][], number[][]]>([
@@ -162,16 +276,9 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), onEditFinish));
     const td = lastInstance!;
 
-    // Push enough 'change' snapshots (as if dragging a feature) to make undo available.
     act(() => {
-      td.emit('change');
-      td.emit('change');
-    });
-    expect(result.current.canUndo).toBe(true);
-
-    // Commit the drag — this is the 'finish' event with a drag action.
-    act(() => {
-      td.emit('finish', 'feat-1', { action: 'dragFeature', mode: 'select' });
+      td.edit(1);
+      td.edit(2);
     });
 
     expect(onEditFinish).toHaveBeenCalledWith('feat-1', expect.anything());
@@ -194,9 +301,8 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
     const td = lastInstance!;
 
     act(() => {
-      td.emit('change');
-      td.emit('change');
-      td.emit('finish', 'feat-1', { action: 'dragFeature', mode: 'select' });
+      td.edit(3);
+      td.edit(4);
     });
     expect(result.current.canUndo).toBe(true);
 
@@ -231,9 +337,9 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
 
     // Three snapshots recorded (ring length 3).
     act(() => {
-      td.emit('change');
-      td.emit('change');
-      td.emit('change');
+      td.edit(5);
+      td.edit(6);
+      td.edit(7);
     });
     expect(result.current.canUndo).toBe(true);
 
@@ -267,8 +373,8 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
     const td = lastInstance!;
 
     act(() => {
-      td.emit('change');
-      td.emit('change');
+      td.edit(8);
+      td.edit(9);
     });
     expect(result.current.canUndo).toBe(true);
 
@@ -278,8 +384,8 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
     expect(onHistoryBaseline).not.toHaveBeenCalled();
 
     act(() => {
-      td.emit('change');
-      td.emit('change');
+      td.edit(10);
+      td.edit(11);
     });
     act(() => {
       result.current.clear();
@@ -287,8 +393,8 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
     expect(onHistoryBaseline).not.toHaveBeenCalled();
 
     act(() => {
-      td.emit('change');
-      td.emit('change');
+      td.edit(12);
+      td.edit(13);
     });
     act(() => {
       result.current.setMode('point');
@@ -304,7 +410,7 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
 
     // No selectFeature()/setMode() call — no baseline captured.
     act(() => {
-      td.emit('change');
+      td.edit(14);
     });
     // With no captured baseline, one ring entry is as far
     // as undo can verifiably go — canUndo is false, same as before this fix.
@@ -316,29 +422,28 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
     expect(onHistoryBaseline).not.toHaveBeenCalled();
   });
 
-  // After more than MAX_UNDO_HISTORY (50) change
-  // events in one drag, the ring's shift() evicts the original pre-edit
+  // After more than MAX_UNDO_HISTORY (50)
+  // edits, the ring's shift() evicts the original pre-edit
   // snapshot. Undo must still reach the TRUE original geometry — not
   // whatever the ring's own (now-not-original) oldest surviving entry is —
   // and onHistoryBaseline must fire exactly once, on that final step.
-  it('undoing past an evicted ring restores the TRUE pre-edit baseline, not a stale ring entry (60 changes, cap 50)', () => {
+  it('undoing past an evicted ring restores the TRUE pre-edit baseline, not a stale ring entry (60 edits, cap 50)', () => {
     const map = fakeMap();
     const onHistoryBaseline = vi.fn();
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null, onHistoryBaseline));
     const td = lastInstance!;
 
-    const baselineSnapshot = [{ properties: { mode: 'point', tag: 'baseline' } }] as unknown[];
+    const baselineSnapshot = pointAt(0);
     td.getSnapshot.mockReturnValue(baselineSnapshot);
     act(() => {
       result.current.selectFeature('feat-1');
     });
 
-    // 60 change events — the ring (cap 50) evicts its oldest 10 entries, so
-    // its surviving oldest entry ("change-11") is NOT the true baseline.
+    // 60 edits: the ring (cap 50) evicts its oldest 10 entries, so its
+    // surviving oldest entry (edit 11) is not the true baseline.
     for (let i = 1; i <= 60; i++) {
-      td.getSnapshot.mockReturnValue([{ properties: { mode: 'point', tag: `change-${i}` } }] as unknown[]);
       act(() => {
-        td.emit('change');
+        td.edit(i);
       });
     }
     expect(result.current.canUndo).toBe(true);
@@ -372,9 +477,9 @@ describe('useTerraDraw — onHistoryBaseline (fix round2/round3 #1795)', () => {
 
     // No selectFeature()/setMode() call anywhere in this test.
     act(() => {
-      td.emit('change');
-      td.emit('change');
-      td.emit('change');
+      td.edit(16);
+      td.edit(17);
+      td.edit(18);
     });
     expect(result.current.canUndo).toBe(true);
 
@@ -409,32 +514,29 @@ describe('useTerraDraw — undo() re-selects the previously selected feature (fi
     td.addFeatures.mockImplementation((f: unknown) => { callLog.push(`addFeatures:${JSON.stringify(f)}`); });
     td.selectFeature.mockImplementation((id: string | number) => { callLog.push(`selectFeature:${id}`); });
 
-    const withFeature = (tag: string) => [{ id: 'feat-1', properties: { mode: 'point', tag } }] as unknown[];
 
-    td.getSnapshot.mockReturnValue(withFeature('baseline'));
+    td.getSnapshot.mockReturnValue(pointAt(0));
     act(() => {
       result.current.selectFeature('feat-1');
     });
     expect(td.selectFeature).toHaveBeenCalledWith('feat-1');
     callLog.length = 0;
 
-    td.getSnapshot.mockReturnValue(withFeature('change-1'));
-    act(() => { td.emit('change'); });
-    td.getSnapshot.mockReturnValue(withFeature('change-2'));
-    act(() => { td.emit('change'); });
+    act(() => td.edit(1));
+    act(() => td.edit(2));
 
     act(() => {
       result.current.undo();
     });
 
-    expect(td.addFeatures).toHaveBeenCalledWith(withFeature('change-1'));
+    expect(td.addFeatures).toHaveBeenCalledWith(pointAt(1));
     expect(td.selectFeature).toHaveBeenCalledWith('feat-1');
     // Terra Draw's own select state/edit handles only exist AFTER the
     // feature is back on the canvas — selectFeature must run after
     // addFeatures, both of which run after clear().
     expect(callLog).toEqual([
       'clear',
-      `addFeatures:${JSON.stringify(withFeature('change-1'))}`,
+      `addFeatures:${JSON.stringify(pointAt(1))}`,
       'selectFeature:feat-1',
     ]);
   });
@@ -447,16 +549,14 @@ describe('useTerraDraw — undo() re-selects the previously selected feature (fi
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
     const td = lastInstance!;
 
-    const withFeature = (tag: string) => [{ id: 'feat-1', properties: { mode: 'point', tag } }] as unknown[];
 
-    td.getSnapshot.mockReturnValue(withFeature('baseline'));
+    td.getSnapshot.mockReturnValue(pointAt(0));
     act(() => {
       result.current.selectFeature('feat-1');
     });
     (td.selectFeature as ReturnType<typeof vi.fn>).mockClear();
 
-    td.getSnapshot.mockReturnValue(withFeature('change-1'));
-    act(() => { td.emit('change'); });
+    act(() => td.edit(1));
 
     // One change only — ring length 1. This undo pops the ring to empty and
     // falls back to the TRUE baseline, not a ring entry.
@@ -464,7 +564,7 @@ describe('useTerraDraw — undo() re-selects the previously selected feature (fi
       result.current.undo();
     });
 
-    expect(td.addFeatures).toHaveBeenCalledWith(withFeature('baseline'));
+    expect(td.addFeatures).toHaveBeenCalledWith(pointAt(0));
     expect(td.selectFeature).toHaveBeenCalledWith('feat-1');
     expect(result.current.canUndo).toBe(false);
   });
@@ -475,17 +575,15 @@ describe('useTerraDraw — undo() re-selects the previously selected feature (fi
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null, undefined, onSelectionLost));
     const td = lastInstance!;
 
-    td.getSnapshot.mockReturnValue([{ id: 'feat-1', properties: { mode: 'point', tag: 'baseline' } }] as unknown[]);
+    td.getSnapshot.mockReturnValue(pointAt(0));
     act(() => {
       result.current.selectFeature('feat-1');
     });
     (td.selectFeature as ReturnType<typeof vi.fn>).mockClear();
 
     // The restored ring entries never contain feat-1 (only a different feature).
-    td.getSnapshot.mockReturnValue([{ id: 'other-feat', properties: { mode: 'point', tag: 'change-1' } }] as unknown[]);
-    act(() => { td.emit('change'); });
-    td.getSnapshot.mockReturnValue([{ id: 'other-feat', properties: { mode: 'point', tag: 'change-2' } }] as unknown[]);
-    act(() => { td.emit('change'); });
+    act(() => td.edit(1, { id: 'other-feat' }));
+    act(() => td.edit(2, { id: 'other-feat' }));
 
     act(() => {
       result.current.undo();
@@ -521,7 +619,7 @@ describe('useTerraDraw — selecting a feature does not seed the undo ring (fix 
 
     // Simulate the real selection path: draw.selectFeature() synchronously
     // fires a `change` event, same as terra-draw's actual select mode does.
-    td.getSnapshot.mockReturnValue([{ id: 'feat-1', properties: { mode: 'point', tag: 'seed' } }] as unknown[]);
+    td.getSnapshot.mockReturnValue(pointAt(0));
     td.selectFeature.mockImplementation(() => { td.emit('change'); });
 
     act(() => {
@@ -543,7 +641,7 @@ describe('useTerraDraw — selecting a feature does not seed the undo ring (fix 
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null, onHistoryBaseline));
     const td = lastInstance!;
 
-    const baselineSnapshot = [{ id: 'feat-1', properties: { mode: 'point', tag: 'baseline' } }] as unknown[];
+    const baselineSnapshot = pointAt(0);
     td.getSnapshot.mockReturnValue(baselineSnapshot);
     // Selection itself synchronously seeds a `change` event.
     td.selectFeature.mockImplementation(() => { td.emit('change'); });
@@ -554,8 +652,7 @@ describe('useTerraDraw — selecting a feature does not seed the undo ring (fix 
 
     // One drag.
     td.selectFeature.mockImplementation(() => {});
-    td.getSnapshot.mockReturnValue([{ id: 'feat-1', properties: { mode: 'point', tag: 'dragged' } }] as unknown[]);
-    act(() => { td.emit('change'); });
+    act(() => td.edit(1));
     expect(result.current.canUndo).toBe(true);
 
     act(() => {

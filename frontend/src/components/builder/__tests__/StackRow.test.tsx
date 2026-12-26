@@ -341,8 +341,8 @@ describe('StackRow', () => {
     // the destructive `Delete` button inside it is clicked. The
     // confirm is a role="group" (non-modal), labelled by its role="alert"
     // message, no longer an alertdialog it couldn't honor.
-    const confirm = screen.getByRole('group', { name: 'Are you sure? This cannot be undone.' });
-    expect(within(confirm).getByRole('alert')).toHaveTextContent('Are you sure? This cannot be undone.');
+    const confirm = screen.getByRole('group', { name: 'Delete "Population"? This cannot be undone.' });
+    expect(within(confirm).getByRole('alert')).toHaveTextContent('Delete "Population"? This cannot be undone.');
     fireEvent.click(within(confirm).getByRole('button', { name: /^Delete$/ }));
 
     expect(onRemove).toHaveBeenCalledOnce();
@@ -359,11 +359,11 @@ describe('StackRow', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: /Layer options for/i }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole('menuitem', { name: /Delete layer/i }));
 
-    const confirm = screen.getByRole('group', { name: 'Are you sure? This cannot be undone.' });
+    const confirm = screen.getByRole('group', { name: 'Delete "Population"? This cannot be undone.' });
     fireEvent.keyDown(within(confirm).getByRole('button', { name: /Keep layer/i }), { key: 'Escape' });
 
     expect(onRemove).not.toHaveBeenCalled();
-    expect(screen.queryByRole('group', { name: 'Are you sure? This cannot be undone.' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Delete "Population"? This cannot be undone.' })).not.toBeInTheDocument();
     expect(document.activeElement?.id).toBe('stack-row-esc-layer');
   });
 
@@ -479,13 +479,15 @@ describe('StackRow', () => {
       const layerB = makeLayer({ id: 'dup-b', dataset_name: 'Counties' });
 
       const { rerender } = render(
-        <StackRow {...defaultProps({ layer: layerA })} disambiguationLabel="Copy 1 of 2" />
+        <StackRow {...defaultProps({ layer: layerA })} disambiguationLabel="1 of 2" />
       );
       const badgeA = screen.getByTestId('stack-row-disambiguation');
       expect(badgeA).toHaveTextContent('Copy 1 of 2');
+      expect(badgeA).toHaveAttribute('title', 'Copy 1 of 2');
+      expect(within(badgeA).getByText('1 of 2')).not.toHaveClass('truncate');
 
       rerender(
-        <StackRow {...defaultProps({ layer: layerB })} disambiguationLabel="Copy 2 of 2" />
+        <StackRow {...defaultProps({ layer: layerB })} disambiguationLabel="2 of 2" />
       );
       const badgeB = screen.getByTestId('stack-row-disambiguation');
       expect(badgeB).toHaveTextContent('Copy 2 of 2');
@@ -1050,6 +1052,19 @@ describe('categorical subtitle (ux #840)', () => {
     const layer = makeLayer({ dataset_geometry_type: 'POINT', paint: fallPaint, style_config: categoricalConfig });
     render(<StackRow {...defaultProps({ layer })} />);
     expect(screen.getByTestId('stack-row-categories')).toHaveTextContent('fall · 2 categories');
+  });
+
+  it('names the column that picks the icon, not one a leftover classification stores', () => {
+    const layer = makeLayer({
+      dataset_geometry_type: 'POINT',
+      style_config: {
+        ...categoricalConfig,
+        render_mode: 'symbol',
+        symbol: { iconImage: 'marker', categoryColumn: 'kind', categories: [{ value: 'school', icon: 'star' }, { value: 'park', icon: 'tree' }] },
+      } as MapLayerResponse['style_config'],
+    });
+    render(<StackRow {...defaultProps({ layer })} />);
+    expect(screen.getByTestId('stack-row-categories')).toHaveTextContent('kind · 2 categories');
   });
 
   it('counts the categories a builder style lists, not the colour of every other value', () => {

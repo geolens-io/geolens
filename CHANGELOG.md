@@ -440,11 +440,44 @@ restart and what to do when an upgrade fails partway.
   in GeoLens. Before, GeoLens answered `skip` and the change stayed, so a group
   the entry left out could keep access. The answer is `update`; the data and
   other edits made in GeoLens are left alone. If the data was changed in GeoLens
-  since the last publish, the entry only takes access away, and warning `A053`
-  says that narrower sharing was kept. If the sharing can't be put back, the
-  answer is still `skip`, with the reason as a warning. While another change
-  holds the dataset, the answer is `dataset_busy`. An entry that names neither
-  field keeps the current sharing.
+  since the last publish, the entry only takes access away. If the sharing can't
+  be put back, the answer is still `skip`, with the reason as a warning. While
+  another change holds the dataset, the answer is `dataset_busy`. An entry that
+  names neither field keeps the current sharing.
+- Publishing an unchanged version 2 manifest entry again now warns with `A053`
+  if the dataset's data was changed in GeoLens since the last publish. Before,
+  GeoLens only said "unchanged", though the data no longer matched yours. The
+  warning says that your data wasn't sent again, that GeoLens kept its version,
+  and how to use yours instead. A dry run says the same.
+- A publish key can now change a raster's title, description, tags, collection,
+  status or groups through a version 2 manifest. It was refused with `A054`,
+  because the entry counted as a replacement of the raster. GeoLens now compares
+  the file's checksum with the file the raster was made from, updates the details
+  if they match and leaves the data alone. A different file, another `crs`, or
+  data changed in GeoLens since the last publish is still refused.
+- When a publish changes a dataset's details or sharing without importing its
+  data, the dataset's history now names the fields that changed. It used to name
+  only the visibility, even when that stayed the same.
+- A publish key's publish that adds, removes or moves a layer no longer leaves
+  the map's card without a picture. Such a change withholds or clears the stored
+  picture, and the key was refused with `A072` when it sent a new one. A publish
+  key may now replace a thumbnail or preview image that GeoLens no longer shows
+  because the map's datasets changed; one still in use stays refused.
+- When a publish keeps the map's styling (`A070`) and the layers end in another
+  order than the one sent, the message now says that they kept their places. If
+  you added a layer, it also says that the new one can be lower than you put it.
+- A version 2 publish that changes the name of an existing map now says so in new
+  warning `A078`, with both names, in a dry run too. It used to rename the map
+  and update its layers without a word.
+- The warnings of a version 2 publish use plain words that fit any desktop
+  program. They no longer name an "Organization" level, a `styling` value, an API
+  route or a sign-in that a program with an API key doesn't have. The codes are
+  the same.
+- Publishing an elevation raster with a color ramp now answers info `A062` on its
+  layer, in a dry run too: GeoLens draws elevation as shaded relief and doesn't
+  show the ramp. Before, the map turned gray and no message said why.
+  A dry run that also creates the dataset can't tell yet whether the raster holds
+  elevations, and says so.
 - One version 2 publish can now lower the sharing of a dataset and of the maps in
   the same request that show it. It used to refuse the dataset with `A056`. A map
   loses readers first and keeps that sharing even if the dataset is then refused
@@ -595,9 +628,14 @@ restart and what to do when an upgrade fails partway.
 - Under `umask 077`, fresh installs and prebuilt upgrades now give containers
   read access to the release files they mount. See
   [recovery for existing checkouts](UPGRADING.md#unreadable-bind-mounts).
+- A web page on another origin that sends an API key can now read
+  `GET /settings/feature-flags/`, as `GET /capabilities/` already allowed. The
+  answer holds four instance settings and nothing about a user. It takes no
+  cookies, and the other settings routes stay closed.
 - API key descriptions now list the read-only POST routes and explain how
-  a publish key can update a map through a version 2 manifest. Permissions
-  are unchanged.
+  a publish key can update a map through a version 2 manifest. Settings no
+  longer says that a publish key can't update an existing map. Permissions are
+  unchanged.
 - `scripts/upgrade.sh` keeps the first verified dump and its database revision
   across retries. A failed or unconfirmed migration leaves the API and worker
   stopped. [Archive the rollback record](RUNBOOK.md#archive-the-rollback-record)
@@ -609,6 +647,16 @@ restart and what to do when an upgrade fails partway.
   so the next attempt takes a new dump that includes later edits. The printed
   rollback steps now start the old worker only after you check
   [retention rules and queued jobs](RUNBOOK.md#start-the-old-worker-last).
+- `install.sh --help` prints the options instead of starting an installation,
+  and an unknown option stops it with exit code 2.
+- An installer or `scripts/upgrade.sh` run that is interrupted, also by a closed
+  terminal or pipe, releases its lock unless a migration may still be running.
+  In that case the next run says how to check and how to clear the lock.
+- `scripts/upgrade.sh` restarts the previous release on a first attempt if it is
+  interrupted, or its output pipe closes, after it stopped the API and worker
+  and before it saves the rollback record for the migration. Once the migration
+  has succeeded, an output pipe that closed before the new release starts no
+  longer stops the upgrade.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
@@ -712,6 +760,16 @@ restart and what to do when an upgrade fails partway.
 - Published Maps also lists a map that only an embed token opens.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
+- Every form that takes a new password says what makes a strong one, and a
+  refusal says what is missing. The browser no longer names 8 characters as the
+  minimum.
+- A new map opens at the default view set in Settings > Map. The builder no
+  longer offers a basemap an administrator switched off, except on a map that
+  already uses it, where it is marked as switched off. A custom basemap appears
+  by its name.
+- Sign-in says when an account waits for its email address to be confirmed, or
+  when you declined at the sign-in provider. A refused configuration import
+  names the setting or provider.
 - Most French and Spanish counts of features and rows use their wording for a
   million, such as "de lignes" and "de filas". So do some counts of other
   things, such as matching maps on the search page.
@@ -950,6 +1008,43 @@ restart and what to do when an upgrade fails partway.
   layer's circle style instead of the default circles.
 - A name typed for a layer in the legend survives a reload on heatmaps and on
   layers with no other styling.
+- A line with a gradient no longer draws solid black. Map tiles can't carry a
+  gradient, so the map, the legend and the arrows use one plain color from it,
+  and the builder no longer offers gradients for lines. The saved gradient stays
+  until you pick a color.
+- A layer drawn with icons shows those icons in the legend, the layer list and
+  the exported PNG, not a blue dot. With icons by value, the legend lists each
+  value with its icon, and the style editor shows the value beside its field.
+- Layer opacity works on every 3D building layer, on the map, in the legend and
+  in `style.json`. A 3D layer whose saved 3D opacity is above its Layer opacity
+  used to ignore it and now looks more transparent. In the builder, 3D mode saved
+  85%, so this affects layers with Layer opacity below 85%, and 85% gives the old
+  3D look back. An API client, a manifest or an imported style may have saved
+  another value. If a manifest publishes the map, change the opacity there. A 3D
+  layer whose saved 3D opacity is below its Layer opacity keeps it until you move
+  Layer opacity. From then on Layer opacity decides, up to 85%. The style editor
+  says that Fill opacity is for the flat shape at lower zooms.
+- A thick outline no longer covers the class color in a legend swatch.
+- The builder's legend lists the points per cluster behind each cluster color,
+  as the shared map's legend does.
+- The **More actions** button for several selected layers is no longer cut off,
+  and opening it no longer pushes the layer panel sideways.
+- In the layer list, the badge on layers with the same name reads **1 of 2**
+  and is no longer cut off, and the delete confirmation names the layer. The
+  style editor rounds class breaks as the legend does, and both add decimals or
+  write large numbers out where rounded breaks would read the same. It also says
+  that a height column's range comes from a sample. Pale line colors have a thin outline in
+  the legend, and the label settings' Column and Anchor lists have names for
+  screen readers.
+- **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
+- An uploaded icon shows on the map at once. The icon picture was cached for an
+  hour, so a new icon drew nothing in the builder, the shared map or another
+  program that reads the map's `style.json`, and an open builder never loaded
+  it. The icon addresses now answer `Cache-Control: no-cache` with an `ETag`,
+  and new icons go at the end of the picture, so existing ones keep their place.
+  For up to an hour after the upgrade, another program that still holds the old
+  picture can show the wrong uploaded icon. So can GeoLens itself when 1.37 and
+  1.38 servers run side by side during the upgrade.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

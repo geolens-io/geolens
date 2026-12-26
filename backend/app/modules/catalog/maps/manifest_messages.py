@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.core.text import normalize_nfc
+
 NO_MAP_PERMISSION = "A003"
 PUBLIC_REFUSED = "A020"
 TABLE_LAYER = "A032"
@@ -16,6 +18,7 @@ SHARE_LINK_NOT_CREATED = "A074"
 PART_KEPT = "A075"
 VIEW_CLAMPED = "A076"
 SHARING_LOWERED_FIRST = "A077"
+MAP_RENAMED = "A078"
 KEY_NOT_WRITABLE = "A050"
 DATASET_NOT_READY = "A052"
 SHARING_KEPT = "A056"
@@ -35,6 +38,7 @@ MAX_REPORTED_ERRORS = 5
 # Names in a message come from the caller, so a message lists only so many.
 _MAX_LISTED_NAMES = 20
 _MAX_LISTED_NAME_LENGTH = 64
+_MAX_MAP_NAME_LENGTH = 255
 # A schema error may quote the caller's keys too.
 MAX_ERROR_LENGTH = 300
 
@@ -82,6 +86,25 @@ def message(
         "layer": layer,
         "part": part,
     }
+
+
+def renamed(current: str | None, name: str) -> list[dict[str, Any]]:
+    """The A078 for a publish that gives the caller's own map ``current``
+    another name. Empty for a new map or an unchanged name."""
+    # Maps store names in NFC, and a name taken from a file may not be.
+    if current is None or normalize_nfc(name) == normalize_nfc(current):
+        return []
+    # Whole names: two that differ only at the end would read the same cut.
+    was, now = (short(value, _MAX_MAP_NAME_LENGTH) for value in (current, name))
+    return [
+        message(
+            MAP_RENAMED,
+            "warning",
+            f"This publish renames the map {was!r} in GeoLens to {now!r} and "
+            "updates its layers.",
+            fix="To keep that map as it is, publish as a new map.",
+        )
+    ]
 
 
 def error_result(key: str, text: str) -> dict[str, Any]:

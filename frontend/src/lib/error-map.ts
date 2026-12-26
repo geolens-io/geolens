@@ -14,6 +14,7 @@ interface ApiErrorDescriptor {
  */
 const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Dataset not found': 'errors.datasetNotFound',
+  'Duplicate keyword for this record': 'errors.keywordDuplicate',
   'Dataset quota exceeded': 'errors.sharedDatasetQuotaExceeded',
   'Storage quota exceeded': 'errors.sharedStorageQuotaExceeded',
   'Collection not found': 'errors.collectionNotFound',
@@ -25,8 +26,22 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
     'errors.storyNewerVersion',
   'Incorrect username or password': 'errors.incorrectCredentials',
   'Current password is incorrect': 'errors.currentPasswordIncorrect',
+  'Username already taken': 'errors.usernameTaken',
+  'Email already registered': 'errors.emailTaken',
   'Choose a new password that differs from the current one': 'errors.passwordUnchanged',
   'Your account is awaiting approval': 'errors.awaitingApproval',
+  'Confirm your email address before you sign in': 'errors.awaitingEmailConfirmation',
+  'Configuration locked to environment variables': 'errors.configurationLocked',
+  'Cannot disable password login while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot reset password login to disabled while no SSO provider is enabled — enable an OAuth provider first':
+    'errors.passwordLoginNeedsProvider',
+  'Configuration import would disable every login method; enable password login or at least one SSO provider.':
+    'errors.passwordLoginNeedsProvider',
+  'Cannot disable the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
+  'Cannot delete the last SSO provider while password login is disabled — enable another OAuth provider or re-enable password login first':
+    'errors.lastSignInProvider',
   'Account not active': 'errors.accountNotActive',
   'Insufficient permissions': 'errors.insufficientPermissions',
   'Not authorized to modify this map': 'errors.notAuthorized',
@@ -380,6 +395,14 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
     return { key: 'errors.validationUrlCredentialStac' };
   }
 
+  // A configuration import names what it refuses in the sentence only.
+  const importedSetting = message.match(/^Validation failed for setting '([^']+)'/);
+  if (importedSetting) return { key: 'errors.configSettingInvalid', values: { setting: importedSetting[1] } };
+  const importedProvider = message.match(/^OAuth provider at index (\d+) /);
+  if (importedProvider) {
+    return { key: 'errors.configProviderInvalid', values: { position: formatInteger(String(Number(importedProvider[1]) + 1)) } };
+  }
+
   const groupName = message.match(/^A group named '(.*)' already exists$/s);
   if (groupName) return { key: 'errors.groupNameTaken', values: { name: groupName[1] } };
 
@@ -496,6 +519,17 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
     }
   }
 
+  // create_empty_dataset's refusals of a column name. Python quotes a name that
+  // holds an apostrophe with double quotes.
+  const invalidColumnName = message.match(/^Invalid column name: (['"])(.*)\1/s);
+  if (invalidColumnName) {
+    return { key: 'errors.columnNameInvalid', values: { name: unescapePython(invalidColumnName[2]) } };
+  }
+  const reservedColumnName = message.match(/^Column name (['"])(.*?)\1 is reserved/s);
+  if (reservedColumnName) {
+    return { key: 'errors.columnNameReserved', values: { name: reservedColumnName[2] } };
+  }
+
   // The write door's unknown-column refusal adds this tail only for columns
   // that exist in the live table but not in the stored column list.
   const columnsNeedRefresh = message.match(
@@ -569,6 +603,14 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
       : { key: 'errors.validationMaxLength', values: { field, limit } };
   }
 
+  if (type === 'password_too_few_classes' || type === 'password_too_many_bytes') {
+    const [key, name] = type === 'password_too_few_classes'
+      ? ['errors.passwordTooFewClasses', 'min_classes'] as const
+      : ['errors.passwordTooManyBytes', 'max_length'] as const;
+    const limit = contextValue(value.ctx, name);
+    if (limit !== undefined) return { key, values: { field, limit } };
+  }
+
   const comparisonKeys: Record<string, [ApiErrorDescriptor['key'], string]> = {
     greater_than: ['errors.validationGreaterThan', 'gt'],
     greater_than_equal: ['errors.validationGreaterThanOrEqual', 'ge'],
@@ -589,7 +631,7 @@ function validationDescriptor(entry: unknown): ApiErrorDescriptor | undefined {
   // pydantic's own HttpUrl parsing inside a field validator (STAC's
   // `_validate_stac_http_url`, among others) yields pydantic-core's error type
   // rather than `value_error`; without this branch the URL scheme problem is hidden.
-  if (type === 'url_scheme') {
+  if (type === 'url_scheme' || type === 'url_parsing') {
     return { key: 'errors.validationUrlSchemeInvalid', values: { field } };
   }
   return { key: 'errors.validationInvalidField', values: { field } };
@@ -622,6 +664,17 @@ export function describeFieldErrors(
     }) as string;
   }
   return { fields, unmatched };
+}
+
+/** The text inside a Python string literal, as `repr()` writes it. */
+function unescapePython(literal: string): string {
+  return literal.replace(
+    /\\(?:x(..)|u(.{4})|U(.{8})|(.))/g,
+    (_, x?: string, u?: string, U?: string, char = '') => {
+      const code = x ?? u ?? U;
+      return code ? String.fromCodePoint(parseInt(code, 16)) : { n: '\n', r: '\r', t: '\t' }[char as string] ?? char;
+    },
+  );
 }
 
 /**
@@ -857,13 +910,38 @@ export function describeUploadRefusal(detail: unknown, status: number): string {
 }
 
 /**
- * Compose a mutation's error toast: a translated fallback, plus the already
- * localized message carried by ApiError/Error when one exists.
+ * Why a save was refused: one sentence per refused field in `labels`, or the
+ * error's own message when it names none of them. A rule of the server's own
+ * arrives as a bare `value_error`; `rules` holds the sentence for a field that
+ * has just one such rule.
  */
-export function formatMutationError(fallbackKey: string, err: unknown): string {
-  const base = i18n.t(fallbackKey) as string;
-  if (err instanceof Error && err.message) {
-    return `${base}: ${err.message}`;
+export function describeRefusal(
+  err: unknown,
+  labels: Record<string, string>,
+  rules: Record<string, string> = {},
+): string {
+  const entries = (err as { fieldErrors?: unknown } | null)?.fieldErrors;
+  const { fields } = describeFieldErrors(entries, labels);
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const field = fieldFromLocation(entry?.loc);
+    if (field && entry.type === 'value_error' && Object.hasOwn(rules, field)) fields[field] = rules[field];
   }
-  return base;
+  const reasons = Object.values(fields);
+  if (reasons.length > 0) return reasons.join(' ');
+  return err instanceof Error ? err.message : '';
+}
+
+/**
+ * Compose a mutation's error toast: a translated fallback, plus the already
+ * localized message carried by ApiError/Error when one exists. With `labels`,
+ * the message names the refused fields (see describeRefusal).
+ */
+export function formatMutationError(
+  fallbackKey: string,
+  err: unknown,
+  labels: Record<string, string> = {},
+): string {
+  const base = i18n.t(fallbackKey) as string;
+  const reason = describeRefusal(err, labels);
+  return reason ? `${base}: ${reason}` : base;
 }

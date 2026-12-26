@@ -375,6 +375,25 @@ describe('useBuilderLayers — handleBulkOpacity (POL-09)', () => {
     expect(recording.layer('layer-a-outline')?.paint['line-layer-opacity']).toBe(0.7);
   });
 
+  it('raises 3D shapes whose stored opacity was a copy of the layer opacity', async () => {
+    const layers = [makeMockLayer({
+      id: 'a',
+      dataset_geometry_type: 'Polygon',
+      opacity: 0.3,
+      style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.3 } },
+      sort_order: 0,
+    })];
+    const { recording, mapRef } = drawnMapRef(layers);
+    const { result } = renderBuilderLayers(makeMapData(layers), mapRef);
+    await waitForInit();
+
+    act(() => {
+      result.current.handleBulkOpacity(new Set(['a']), 0.7);
+    });
+
+    expect(recording.layer('layer-a-extrusion')?.paint['fill-extrusion-opacity']).toBe(0.7);
+  });
+
   it('routes DEM hillshade bulk opacity through hillshade color paint, not raster-opacity', async () => {
     const layer = makeMockLayer({
       id: 'dem',

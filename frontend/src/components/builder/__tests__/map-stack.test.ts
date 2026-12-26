@@ -212,19 +212,19 @@ describe('buildMapStack', () => {
           datasetKey: 'counties',
           datasetOccurrence: 1,
           datasetCount: 2,
-          disambiguationLabel: 'Copy 1 of 2',
+          disambiguationLabel: '1 of 2',
         },
       },
     });
     expect(topData?.badges.map((badge) => badge.label)).toEqual(
-      expect.arrayContaining(['POLYGON', 'Hidden', 'Legend hidden', 'Labels', 'Copy 1 of 2']),
+      expect.arrayContaining(['POLYGON', 'Hidden', 'Legend hidden', 'Labels', '1 of 2']),
     );
     expect(bottomData).toMatchObject({
       orderLabel: 'Data 2 of 2 (bottom)',
       metadata: {
         duplicate: {
           datasetOccurrence: 2,
-          disambiguationLabel: 'Copy 2 of 2',
+          disambiguationLabel: '2 of 2',
         },
       },
     });
@@ -468,8 +468,8 @@ describe('computeDisambiguationLabels', () => {
       makeLayer({ id: 'a', display_name: 'Counties' }),
       makeLayer({ id: 'b', display_name: 'Counties' }),
     ]);
-    expect(labels.get('a')).toBe('Copy 1 of 2');
-    expect(labels.get('b')).toBe('Copy 2 of 2');
+    expect(labels.get('a')).toBe('1 of 2');
+    expect(labels.get('b')).toBe('2 of 2');
   });
 
   it('does not badge differently-named layers off the same dataset (line + casing)', () => {

@@ -24,8 +24,8 @@ TABLE_ABSENT = frozenset({"42P01"})  # undefined_table
 WRONG_OBJECT_TYPE = "42809"
 
 # The relation doesn't take the write: a join view without a trigger, a
-# materialized view, or a computed column of a view.
-READ_ONLY_RELATION = frozenset({"55000", WRONG_OBJECT_TYPE, "0A000"})
+# materialized view, a computed column of a view, or a generated column (428C9).
+READ_ONLY_RELATION = frozenset({"55000", WRONG_OBJECT_TYPE, "0A000", "428C9"})
 
 # The caller sent something the table cannot answer — a bad filter column or an
 # unparseable literal. These are 4xx, not 5xx.

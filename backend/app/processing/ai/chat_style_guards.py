@@ -6,6 +6,7 @@ from app.processing.ai.schemas import (
     validate_paint_property_names_with_feedback,
     validate_paint_with_feedback,
 )
+from app.processing.tiles.service import is_tile_column_name
 
 
 _OUTLINE_COLOR_KEYS = ("_outline-color", "fill-outline-color")
@@ -49,6 +50,16 @@ def outline_only_error(layer: ChatMapLayer, color_prop: str) -> str | None:
             "Switch it to fill or fill-stroke with set_render_as first."
         )
     return None
+
+
+def tile_column_error(column: str) -> str | None:
+    if is_tile_column_name(column):
+        return None
+    return (
+        f"The map can't be coloured by column '{column}': map tiles leave "
+        "it out because its name has characters other than A-Z, a-z, 0-9 and "
+        "underscores, or starts with a digit. Choose another column."
+    )
 
 
 def finish_data_driven_result(result: dict, layers: list[ChatMapLayer]) -> dict:

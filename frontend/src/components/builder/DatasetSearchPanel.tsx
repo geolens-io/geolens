@@ -297,7 +297,7 @@ export function DatasetSearchPanel({
   // still return data while `token` clears synchronously in the auth store.
   const token = useAuthStore((s) => s.token);
   const { can } = usePermissions();
-  const canImport = !!token && can('upload');
+  const canImport = !!token && (can('upload') || can('create_layers'));
   const [query, setQuery] = useState<string>(initialQuery ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -606,8 +606,6 @@ export function DatasetSearchPanel({
         ))}
       </div>
 
-      {/* Gate the footer Import CTA on can('upload'),
-          matching the catalog search panel. */}
       {canImport && (
         <div className="mt-3 flex justify-end border-t border-border/60 px-1 pt-3">
           <Button asChild variant="ghost" size="sm" className="h-8 gap-1 text-xs">

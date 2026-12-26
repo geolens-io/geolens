@@ -17,13 +17,40 @@ RELEASE_VERSION=""
 # (delegate to scripts/upgrade.sh) instead of just restarting the current
 # version. Without it, a re-run that detects a newer release only PRINTS a
 # notice and restarts the installed version (no surprise upgrades over
-# `curl | sh`). Parsed here so it is available before main() runs.
+# `curl | sh`). main() parses it, so curl has delivered the whole script before
+# an early exit could close its pipe.
 DO_UPGRADE=false
-for _arg in "$@"; do
-  case "$_arg" in
-    --upgrade) DO_UPGRADE=true ;;
-  esac
-done
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh [--upgrade]
+
+Installs and starts GeoLens in ./geolens, or in the current directory if that is
+a GeoLens checkout. On an existing install it restarts the installed version.
+
+  --upgrade   upgrade an existing install to the newest release
+  -h, --help  show this text
+
+With a pipe, put options after "sh -s --":
+  curl -fsSL https://getgeolens.com/install.sh | sh -s -- --upgrade
+
+Environment: GEOLENS_INSTALL_DIR, GEOLENS_REF, GEOLENS_REPO_URL,
+GEOLENS_ADMIN_USERNAME, GEOLENS_ADMIN_PASSWORD
+EOF
+}
+
+parse_options() {
+  for _arg in "$@"; do
+    case "$_arg" in
+      --upgrade) DO_UPGRADE=true ;;
+      -h|--help) usage; exit 0 ;;
+      *)
+        printf 'Error: Unknown option: %s\n' "$_arg" >&2
+        usage >&2
+        exit 2 ;;
+    esac
+  done
+}
 
 compose() {
   case "$COMPOSE_FILE" in
@@ -59,8 +86,15 @@ resolve_latest_remote_tag() {
   esac
 }
 
-# Restore terminal echo if interrupted between stty -echo / stty echo.
-trap 'stty echo </dev/tty 2>/dev/null; exit 130' INT TERM
+# Dash runs an EXIT trap only for signals that have a handler of their own.
+# Restore terminal echo only if this script's hidden prompt turned it off: a
+# background run shares the terminal with other programs. Ignoring TTOU keeps
+# stty from stopping such a run.
+echo_off=false
+trap_signals() {
+  trap '[ "$echo_off" = false ] || (trap "" TTOU; stty echo </dev/tty) 2>/dev/null || :; exit 130' HUP INT PIPE TERM
+}
+trap_signals
 
 say() {
   printf '%s\n' "$*"
@@ -111,24 +145,49 @@ fresh_checkout() (
   done
 )
 
+# install.sh and upgrade.sh print the same steps. The container list covers
+# every Compose project, because the interrupted run may have used another name.
+lock_steps() {
+  _project="$(sed -n 's/^project=//p' "$PROJECT_ROOT/backups/pre-upgrade/rollback.txt" 2>/dev/null)" || _project=""
+  case "$_project" in
+    ''|*[!a-z0-9_-]*) _project="not recorded (the default is the directory name)" ;;
+  esac
+  cat >&2 <<EOF
+An installer or upgrade that is still running, or was interrupted, holds this lock:
+  $PROJECT_ROOT/backups/pre-upgrade/in-progress
+Compose project: $_project
+Remove it only when both checks show that nothing is still running.
+  1. No installer, upgrade or Compose command for this directory:
+       ps -ef | grep -E '[i]nstall\.sh|[u]pgrade\.sh|[d]ocker[ -]compose'
+     An installer started with "curl ... | sh" is listed only as "sh", so also check
+     the terminal that started it.
+  2. No migration in that Compose project, the first column of the list:
+       docker ps -a --format '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.service"}} {{.Status}}' | grep -E ' (migrate|api) '
+     Wait while a migrate container is "Up" or an api container is "health: starting".
+     An api that keeps restarting may run the migrations again on each start. In that
+     case remove the lock only if migrate shows "Exited (0)" from the interrupted run
+     and used the same database as the api. Otherwise keep the lock.
+     No containers is normal if a first install stopped before it created any. In any
+     other case a missing container is inconclusive: ask the database operator whether
+     the migration has ended.
+Then clear the lock from $PROJECT_ROOT:
+  rmdir backups/pre-upgrade/in-progress
+See RUNBOOK.md section 10 from this script's release for recovery after an upgrade.
+EOF
+}
+
 release_install_lock() {
+  # A second signal must not end the script between these steps.
+  trap '' HUP INT PIPE TERM
   trap - EXIT
   # An interrupted up can leave a migration running after Compose exits.
   if [ "$install_starting" = true ]; then
-    warn "A migration may still be running. Keep $install_lock until you confirm the outcome."
-    warn "From $PROJECT_ROOT, use the same Compose project and database settings to check status."
-    # Older installs may omit COMPOSE_FILE. Read custom file lists from .env.
-    case "$COMPOSE_FILE" in
-      docker-compose.yml|docker-compose.prod.yml) status_file=" -f $COMPOSE_FILE" ;;
-      *) status_file="" ;;
-    esac
-    warn "  (unset COMPOSE_FILE GEOLENS_VERSION && docker compose --project-directory .$status_file ps -a migrate api worker)"
-    warn "A missing container is inconclusive. Ask the database operator to verify the migration has stopped. See RUNBOOK.md section 10 from this installer's release."
-    warn "Only after confirming no installer, upgrade or migration is running, run this from the install directory."
-    warn "  rmdir backups/pre-upgrade/in-progress"
+    { warn "A migration may still be running." && lock_steps; } || :
   else
     rmdir "$install_lock" || fail "Could not release $install_lock. See RUNBOOK.md section 10 from this installer's release."
   fi
+  # exec passes ignored signals on, and upgrade.sh could not trap them again.
+  trap_signals
 }
 
 # Share the upgrade lock from before the first .env write through startup.
@@ -138,10 +197,22 @@ claim_install_lock() {
   install_lock="$recovery/in-progress"
   hint="Follow RUNBOOK.md section 10 and use the staged helper in UPGRADING.md for recovery, both from this installer's release."
   [ ! -L "$recovery" ] || fail "Refusing a symlink at $recovery. $hint"
-  (umask 077 && mkdir -p "$recovery" && mkdir "$install_lock") \
-    || fail "Cannot claim $install_lock. Another install or upgrade may be running. $hint"
+  # Hold a signal back until the trap that releases the lock is in place. The
+  # child ignores it, so mkdir can't take the lock and still report a failure.
+  signaled=false
+  trap 'signaled=true' HUP INT PIPE TERM
+  if ! (trap '' HUP INT PIPE TERM; umask 077 && mkdir -p "$recovery" && mkdir "$install_lock"); then
+    [ "$signaled" = false ] || exit 130
+    if [ -e "$install_lock" ] || [ -L "$install_lock" ]; then
+      lock_steps || :
+      fail "Another install or upgrade may be running. Nothing was changed."
+    fi
+    fail "Could not create $install_lock."
+  fi
   install_starting=false
   trap release_install_lock EXIT
+  trap_signals
+  [ "$signaled" = false ] || exit 130
   if [ -e "$recovery/rollback.txt" ] || [ -L "$recovery/rollback.txt" ]; then
     fail "An upgrade is still open in $recovery/rollback.txt. $hint"
   fi
@@ -567,7 +638,9 @@ ensure_admin_credentials() {
     # headless `curl | sh` install would otherwise do for an internet-facing app.
     admin_password="${GEOLENS_ADMIN_PASSWORD:-}"
     if [ -z "$admin_password" ] && [ "$HAS_TTY" = "true" ]; then
+      echo_off=true
       admin_password="$(prompt_value 'Admin password (blank = generate a strong one)' '' true)"
+      echo_off=false
     fi
     if [ -z "$admin_password" ]; then
       admin_password="$(generate_password)"
@@ -800,6 +873,8 @@ offer_upgrade() {
 # partially-fetched checkout. All function and constant definitions above are
 # parse-only (no side effects), so they are safe to stream.
 main() {
+  parse_options "$@"
+
   # A trailing slash dereferences a symlink and moves the staging path
   # inside the destination instead of beside it.
   while [ "$INSTALL_DIR" != / ] && [ "${INSTALL_DIR%/}" != "$INSTALL_DIR" ]; do

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { LegendPlugin } from '../LegendPlugin';
+import { SAVED_LAYERS } from '@/test/fixtures/saved-layers';
 import type { PluginContext } from '../../types';
 import type { MapLayerResponse, MapTerrainConfig } from '@/types/api';
 
@@ -38,6 +39,16 @@ const activeTerrain: MapTerrainConfig = {
   source_dataset_id: 'dem-1',
   exaggeration: 1.5,
 };
+
+describe('LegendPlugin clusters', () => {
+  it('explains the cluster circle colours with their point counts, as the shared map does', () => {
+    render(<LegendPlugin ctx={createCtx({ layers: [SAVED_LAYERS.serverCluster, SAVED_LAYERS.boundedCluster] })} />);
+
+    expect(screen.getAllByText('Points per cluster')).toHaveLength(1);
+    expect(screen.getByText('< 100')).toBeInTheDocument();
+    expect(screen.getByText('\u2265 100')).toBeInTheDocument();
+  });
+});
 
 const demTerrainStyle = { render_mode: 'terrain' } as MapLayerResponse['style_config'];
 const demHillshadeStyle = { render_mode: 'hillshade' } as MapLayerResponse['style_config'];

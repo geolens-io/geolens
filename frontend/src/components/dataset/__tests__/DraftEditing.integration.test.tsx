@@ -52,9 +52,9 @@ describe('multiline draft handoff', () => {
     await user.type(screen.getByRole('textbox'), 'new summary');
     if (tabToButton) await user.tab();
     await user.click(screen.getByTestId('pending-edits-save'));
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({
       datasetId: 'dataset-a', data: { summary: 'new summary' },
-    }));
+    })));
     await waitFor(() => expect(screen.queryByTestId('pending-edits-bar')).not.toBeInTheDocument());
   });
 
