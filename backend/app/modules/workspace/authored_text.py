@@ -15,6 +15,7 @@ from urllib.parse import uses_netloc
 from app.core.url_redaction import (
     UNPARSABLE_URL,
     credential_free_url,
+    query_has_credentials,
     redact_url_credentials,
 )
 
@@ -28,6 +29,8 @@ _ADDRESS_RE = re.compile(
 )
 # The same after another address, where "user:password@host?..." may be its rest.
 _NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}/|(?=[^\s\"'<>?@]{{0,2048}}\?))")
+_AUTHORITY_START_RE = re.compile(r":\s*/\s*/\s*")
+_QUERY_CONTINUES_RE = re.compile(r"[^?\s]*\s*&([\w.%~\s-]{1,128})=")
 _DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
 _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
@@ -274,7 +277,18 @@ def _assigned_url(text: str, value: int | None, following: re.Match[str]) -> boo
     """Whether the next scheme starts a query value, possibly across a wrap."""
     if value is None:
         return False
-    prefix = "".join(text[value : following.start()].split()).lower()
+    # A colon inside a wrapped value can look like a scheme. Only join words
+    # that form a credential name so a later assignment cannot absorb a link.
+    at = following.start()
+    if not _WITH_HOST_RE.match(text, at) and (
+        field := _QUERY_CONTINUES_RE.match(text, at)
+    ):
+        words = field[1].split()
+        if not _paragraph_break(field[0]) and (
+            len(words) == 1 or query_has_credentials("".join(words))
+        ):
+            return True
+    prefix = "".join(text[value:at].split()).lower()
     # A wrap inside a standard scheme can leave a scheme-shaped suffix.
     part = following[0].partition(":")[0].strip().lower()
     return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
@@ -293,9 +307,30 @@ def _markup_at(text: str, at: int, unmatched: dict[str, range]) -> bool:
     return False
 
 
-def _next_address(text: str, start: int) -> re.Pattern[str]:
-    # Only a scheme with an authority can have user information in the next word.
-    return _NEXT_ADDRESS_RE if _WITH_HOST_RE.match(text, start) else _ADDRESS_RE
+def _open_authority(prefix: str) -> bool:
+    parts = _AUTHORITY_START_RE.split(prefix)
+    if len(parts) == 1:
+        return False
+    # A password may itself contain an unencoded path or query delimiter.
+    tail = parts[-1]
+    authority = re.split(r"[/?#]", tail, maxsplit=1)[0]
+    return tail == authority or (":" in authority and "@" not in tail)
+
+
+def _next_address(
+    text: str, start: int, at: int, stop: int | None = None
+) -> re.Match[str] | None:
+    # A separate address may itself have a break in its scheme.
+    limit = len(text) if stop is None else stop
+    following = _ADDRESS_RE.match(text, at) or _ADDRESS_RE.search(text, at, limit)
+    if (
+        following
+        and not _NEXT_ADDRESS_RE.match(text, following.start())
+        and _open_authority(text[start : following.start()])
+    ):
+        # A nested URL can still be in its authority after the outer query began.
+        return _NEXT_ADDRESS_RE.search(text, at, limit)
+    return following
 
 
 def _continued_query_end(
@@ -303,7 +338,6 @@ def _continued_query_end(
 ) -> tuple[int, bool]:
     """Find the end and closing delimiter of a query split across words."""
     partial_name, value = _query_field(text, start, end)
-    candidate = _next_address(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         if _paragraph_break(gap):
@@ -311,8 +345,7 @@ def _continued_query_end(
         at = match.start(2)
         stop, closed, next_depth = _address_end(text, start, at, depth)
         word = text[at:stop]
-        # A separate address may itself have a break in its scheme.
-        following = candidate.match(text, at) or candidate.search(text, at, stop)
+        following = _next_address(text, start, at, stop)
         if _HTML_TAG_RE.match(text, at) or (
             (following or "&" not in word) and _markup_at(text, at, unmatched)
         ):
@@ -361,13 +394,12 @@ def _credential_end(
     if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
         return kept
     between = 0
-    candidate = _next_address(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap, word = match.groups()
         breaks = len(_LINE_BREAK_RE.findall(gap))
         wrapped = not gap.strip("\t\r\n")
         at = match.start(2)
-        following = candidate.match(text, at) or candidate.search(text, at, match.end())
+        following = _next_address(text, start, at, match.end())
         if (
             between > _MAX_BETWEEN
             or (following and following.start() == at)
@@ -457,11 +489,11 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
 
     ``text[start:end]`` is an address that holds none by itself.
     """
-    following = _next_address(text, start).search(text, end)
+    following = _next_address(text, start, end)
     rest = text[start : len(text) if following is None else following.start()]
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
     # The host of the last address, where one is nested in another's query.
-    authority = re.split(r":\s*/\s*/\s*", rest[: end - start])[-1]
+    authority = _AUTHORITY_START_RE.split(rest[: end - start])[-1]
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     at = to = end - start
     for _ in range(_MAX_FALSE_STARTS):
@@ -478,7 +510,7 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
         between = before[end - start :]
         wrapped = not re.search(r"[^\S\t\r\n]", between)
         near = at <= _MAX_SPREAD
-        user_info = re.split(r":\s*/\s*/\s*", before)[-1]
+        user_info = _AUTHORITY_START_RE.split(before)[-1]
         if "@" in word and not re.search(r"[/?#]", user_info):
             split = ":" in name or re.search(r":\S", user_info)
             if not _mention_after_host(name, between, word) and (

@@ -427,7 +427,19 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         ('<a href="{base}?id=1{gap}&token=FIRST">Map</a>', '<a href="{base}">Map</a>'),
         ("<a href='{base}?{gap}sig={gap}SECOND'>Map</a>", "<a href='{base}'>Map</a>"),
         ("<p>{base}?id=1{gap}&sig=SECOND</p>", "<p>{base}</p>"),
+        (
+            "See {base}?redirect=a{gap}pp:/path&sig=SECOND for details.",
+            "See {base} for details.",
+        ),
+        ("See {base}?redirect=a{gap}pp:/path{gap}&sig=SECOND.", "See {base}."),
+        ("See {base}?redirect=a{gap}pp:/path&si{gap}g=SECOND.", "See {base}."),
+        ("See {base}?time=2026-12-26T{gap}15:30:00Z&sig=SECOND?", "See {base}?"),
         ("[Map]({base}{gap}?token=FIRST)", "[Map]({base})"),
+        (
+            "{base}?token=FIRST{gap}https://other.example/R&D",
+            "{base}{gap}https://other.example/R&D",
+        ),
+        ("{base}?token=FIRST{gap}app:/R&D", "{base}{gap}app:/R&D"),
         (
             '[Map]({base}/(one two{gap}"title"){gap}?token=FIRST)',
             '[Map]({base}/(one two"title"))',
@@ -466,6 +478,26 @@ def test_wrapped_query_keeps_the_surrounding_text(written, kept, gap):
     ]
 
 
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    "after",
+    [
+        '\n<a href="https://other.example/">Details</a>',
+        "\nlabel=Overview",
+        "\n\nMap scale = 1:1000",
+    ],
+)
+def test_export_keeps_an_app_link_before_an_unrelated_assignment(gap, after):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    base = "https://maps.example/x"
+    rest = f"{gap}app:/R&D{after}"
+    draft = {"text": f"{base}?token={SECRET}{rest}"}
+    assert addresses.authored_in(draft, "/draft") == {"text": base + rest}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
 @pytest.mark.parametrize("value", ["1\n2\n3", "1\n{name}"])
 def test_a_wrapped_value_before_a_second_credential_stays_in_the_query(value):
     written = f"See https://maps.example/a?token=FIRST&id={value}&sig=SECOND today."
@@ -493,8 +525,55 @@ def test_export_keeps_nested_delimiters_across_wrapped_links(
     ]
 
 
+@pytest.mark.parametrize("gap", [" ", "\t", "\n", "\r\n", "\u2028"])
+@pytest.mark.parametrize(
+    "inner",
+    ["https://", "{gap}https://", "ht{gap}tps://", "https:{gap}//", "https:/{gap}/"],
+)
+def test_export_cuts_wrapped_user_info_in_a_nested_authority(gap, inner):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    scheme = inner.format(gap=gap)
+    link = f"app:/view?redirect={scheme}u{gap}ser:{SECRET}@maps.example?k=1"
+    draft = {"text": f"See {link} for details."}
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": "See <unparsable URL> for details."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "app:/view?redirect=https://maps.example/x",
+        "https://maps.example/?redirect=app:/x",
+    ],
+)
+def test_a_query_after_a_nested_path_is_a_separate_address(prefix):
+    assert author_address(f"{prefix} a:b@maps.example?token={SECRET}") == (
+        f"{prefix} <unparsable URL>"
+    )
+
+
+@pytest.mark.parametrize("separator", ["/", "?", "#"])
+def test_wrapped_password_after_a_literal_separator_is_still_removed(separator):
+    written = f"https://user:p{separator}\ns:{SECRET}@maps.example?k=1"
+    assert author_address(written) == "<unparsable URL>"
+
+
 @pytest.mark.parametrize("count", [32, 256])
-@pytest.mark.parametrize("candidate", ["a:b?", "a :b?", "a: /b?", "a:b@maps.example?"])
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "a:b?",
+        "a :b?",
+        "a: /b?",
+        "a:b@maps.example?",
+        "app:/view?redirect=https://maps.example/x",
+        "https://maps.example/x?redirect=app:/view",
+    ],
+)
 def test_each_query_address_is_scanned_a_bounded_number_of_times(
     monkeypatch, count, candidate
 ):
