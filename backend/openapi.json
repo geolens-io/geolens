@@ -11047,7 +11047,7 @@
           },
           "collections": {
             "default": [],
-            "description": "Collections containing matched records",
+            "description": "Collections containing matched records. With include_other_collections=true, these counts ignore collection_id.",
             "items": {
               "$ref": "#/components/schemas/CollectionFacetItem"
             },
@@ -72217,7 +72217,7 @@
     },
     "/search/facets/": {
       "get": {
-        "description": "Return record_type facet counts for the given filters.",
+        "description": "Return facet counts for the given filters.",
         "operationId": "search_facets_endpoint_search_facets__get",
         "parameters": [
           {
@@ -72398,7 +72398,7 @@
             }
           },
           {
-            "description": "Filter by collection membership; the collections group ignores it",
+            "description": "Filter by collection membership",
             "in": "query",
             "name": "collection_id",
             "required": false,
@@ -72412,7 +72412,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by collection membership; the collections group ignores it",
+              "description": "Filter by collection membership",
               "title": "Collection Id"
             }
           },
@@ -72501,6 +72501,18 @@
               "default": false,
               "description": "As in /search/datasets/",
               "title": "Needs Attention",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Ignore collection_id only when counting the collections facet",
+            "in": "query",
+            "name": "include_other_collections",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Ignore collection_id only when counting the collections facet",
+              "title": "Include Other Collections",
               "type": "boolean"
             }
           }

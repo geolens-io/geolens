@@ -6003,7 +6003,7 @@ export const searchDatasetsEndpointSearchDatasetsGet = <ThrowOnError extends boo
 /**
  * Get search facet counts
  *
- * Return record_type facet counts for the given filters.
+ * Return facet counts for the given filters.
  */
 export const searchFacetsEndpointSearchFacetsGet = <ThrowOnError extends boolean = false>(options?: Options<SearchFacetsEndpointSearchFacetsGetData, ThrowOnError>): RequestResult<SearchFacetsEndpointSearchFacetsGetResponses, SearchFacetsEndpointSearchFacetsGetErrors, ThrowOnError> => (options?.client ?? client).get<SearchFacetsEndpointSearchFacetsGetResponses, SearchFacetsEndpointSearchFacetsGetErrors, ThrowOnError>({
     security: [

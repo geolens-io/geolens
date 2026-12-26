@@ -808,6 +808,7 @@ async def set_dataset_groups_endpoint(
             expected_visibility=body.expected_visibility,
         )
     except UnknownGroupsError as exc:
+        exc.refuse_if_stale(body.expected_group_ids)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={

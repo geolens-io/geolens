@@ -35,6 +35,7 @@ async def get_facet_counts(
     user_roles: set[str],
     filters: SearchFilters,
     *,
+    include_other_collections: bool = False,
     embedding: QueryEmbedding | None = UNRESOLVED,
 ) -> FacetCounts:
     """Return multi-group facet counts over the query's candidate set.
@@ -42,8 +43,8 @@ async def get_facet_counts(
     Returns dict with keys: record_type, keywords, source_organization, srid,
     collections. The candidate set is the one /search/datasets/ counts, minus
     the result-only filters: record_type is never applied, so the type counts
-    cover every type. The collections group ignores collection_id, so it still
-    offers the other collections once one is chosen.
+    cover every type. With include_other_collections, only the collections
+    group ignores collection_id. All other filters still apply.
     """
 
     async def candidate_cte(name: str, filters: SearchFilters) -> CTE:
@@ -66,7 +67,7 @@ async def get_facet_counts(
 
     filtered_cte = await candidate_cte("filtered_ids", filters)
     collections_cte = filtered_cte
-    if filters.collection_id is not None:
+    if include_other_collections and filters.collection_id is not None:
         collections_cte = await candidate_cte(
             "any_collection_ids", replace(filters, collection_id=None)
         )

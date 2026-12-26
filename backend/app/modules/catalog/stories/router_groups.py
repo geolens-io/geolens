@@ -107,6 +107,7 @@ async def set_story_groups_endpoint(
     try:
         await lock_story_groups(db, story, body.group_ids)
     except UnknownGroupsError as exc:
+        exc.refuse_if_stale(body.expected_group_ids)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={

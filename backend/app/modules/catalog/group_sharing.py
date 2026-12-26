@@ -59,6 +59,15 @@ class UnknownGroupsError(LookupError):
         super().__init__("Group not found")
         self.group_ids = sorted(group_ids)
 
+    def refuse_if_stale(self, expected_group_ids: Iterable[uuid.UUID] | None) -> None:
+        """A missing group the caller meant to keep requires a refresh.
+        Any unknown addition still gets the usual 404.
+        """
+        if expected_group_ids is not None and set(self.group_ids).issubset(
+            expected_group_ids
+        ):
+            raise stale_write_error() from self
+
 
 class GroupNotJoinedError(PermissionError):
     """A non-admin owner named a group they don't belong to."""

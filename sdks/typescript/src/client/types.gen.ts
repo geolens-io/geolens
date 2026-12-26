@@ -6395,7 +6395,7 @@ export type FacetCountResponse = {
     /**
      * Collections
      *
-     * Collections containing matched records
+     * Collections containing matched records. With include_other_collections=true, these counts ignore collection_id.
      */
     collections?: Array<CollectionFacetItem>;
 };
@@ -34975,7 +34975,7 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
         /**
          * Collection Id
          *
-         * Filter by collection membership; the collections group ignores it
+         * Filter by collection membership
          */
         collection_id?: string | null;
         /**
@@ -35008,6 +35008,12 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
          * As in /search/datasets/
          */
         needs_attention?: boolean;
+        /**
+         * Include Other Collections
+         *
+         * Ignore collection_id only when counting the collections facet
+         */
+        include_other_collections?: boolean;
     };
     url: '/search/facets/';
 };

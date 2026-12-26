@@ -5447,7 +5447,7 @@ export interface paths {
         };
         /**
          * Get search facet counts
-         * @description Return record_type facet counts for the given filters.
+         * @description Return facet counts for the given filters.
          */
         get: operations["search_facets_endpoint_search_facets__get"];
         put?: never;
@@ -11828,7 +11828,7 @@ export interface components {
             srid: components["schemas"]["FacetValueCount"][];
             /**
              * Collections
-             * @description Collections containing matched records
+             * @description Collections containing matched records. With include_other_collections=true, these counts ignore collection_id.
              * @default []
              */
             collections: components["schemas"]["CollectionFacetItem"][];
@@ -47818,7 +47818,7 @@ export interface operations {
                 spatial_predicate?: "intersects" | "within";
                 /** @description GeoJSON geometry for spatial filter */
                 geometry?: string | null;
-                /** @description Filter by collection membership; the collections group ignores it */
+                /** @description Filter by collection membership */
                 collection_id?: string | null;
                 /** @description Filter created_at >= */
                 date_from?: string | null;
@@ -47830,6 +47830,8 @@ export interface operations {
                 vintage_end?: string | null;
                 /** @description As in /search/datasets/ */
                 needs_attention?: boolean;
+                /** @description Ignore collection_id only when counting the collections facet */
+                include_other_collections?: boolean;
             };
             header?: never;
             path?: never;

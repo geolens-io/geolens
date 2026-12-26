@@ -894,9 +894,11 @@ restart and what to do when an upgrade fails partway.
 - Opening a search link applies its filters before the first request, so
   results from an earlier search no longer show first.
 - The numbers beside the catalog filters follow the chosen dates and collection.
-  They used to count datasets outside them too. The collection list still offers
-  the other collections: in `GET /api/search/facets/`, `collections` no longer
-  narrows to `collection_id`.
+  They used to count datasets outside them too. The collection picker uses
+  the new `include_other_collections=true` option on `GET /api/search/facets/`
+  to show alternatives even when the chosen collection has no matches. Only
+  the `collections` counts ignore `collection_id` with this option. By default,
+  all counts still respect `collection_id`.
 - On tablets and phones, a new area picked in the filter sheet had no effect
   while a drawn polygon was applied. It now replaces the polygon.
   (thanks @Nitjsefnie, #4748)

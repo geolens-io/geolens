@@ -1161,6 +1161,30 @@ async def test_a_stale_group_list_is_refused_and_a_removed_group_stays_out(
     assert [g["id"] for g in plain.json()["groups"]] == [mine]
 
 
+async def test_a_deleted_group_is_stale_when_kept_and_unknown_when_added(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    item, mine, owner = owned["story"], owned["mine"], owned["owner"]
+    second = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    shared = await _share(client, item, [mine], owner)
+    assert shared.status_code == 200, shared.text
+    deleted = await client.delete(f"/admin/groups/{mine}", headers=admin_auth_header)
+    assert deleted.status_code == 204, deleted.text
+
+    stale = await _share(client, item, [mine, second], owner, expected_group_ids=[mine])
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    refreshed = await client.get(f"/stories/{item}/draft", headers=owner)
+    assert refreshed.json()["groups"] == []
+    unknown = await _share(client, item, [mine, second], owner, expected_group_ids=[])
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["detail"]["group_ids"] == [mine]
+    retried = await _share(client, item, [second], owner, expected_group_ids=[])
+    assert retried.status_code == 200, retried.text
+    assert [g["id"] for g in retried.json()["groups"]] == [second]
+
+
 async def test_a_group_save_that_expects_another_visibility_is_refused(
     client: AsyncClient, admin_auth_header: dict, owned
 ):

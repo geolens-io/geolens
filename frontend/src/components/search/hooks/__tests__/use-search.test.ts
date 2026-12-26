@@ -56,14 +56,16 @@ describe('useFacets', () => {
   it('reuses fresh facets across result-only changes and refreshes for filters and identity', async () => {
     mockFetchFacets.mockResolvedValue({} as never);
     const state = useSearchStore.getState();
-    const filters = {
+    const search = {
       q: 'marsh', geometry: '{"type":"Point","coordinates":[0,0]}', spatial_predicate: 'within',
       geometry_type: 'Point', keywords: 'coast,water', srid: '4326', source_organization: 'Agency',
       datetime: '2024-01-01/..', exclude_synthetic: 'false',
       collection_id: 'c1', date_from: '2024-01-01', date_to: '2024-03-01',
       vintage_start: '2023-01-01', vintage_end: '2023-12-31',
     };
-    state.restoreParams(filters);
+    state.restoreParams(search);
+    expect(state.toParams()).toEqual(search);
+    const filters = { ...search, include_other_collections: 'true' };
     const { result } = renderHook(() => useFacets());
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockFetchFacets.mock.calls[0][0]).toEqual(filters);
@@ -86,6 +88,7 @@ describe('useFacets', () => {
     await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(4));
     act(() => state.resetFilters());
     await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(5));
+    expect(mockFetchFacets.mock.calls[4][0]).not.toHaveProperty('include_other_collections');
     act(() => state.clearIdentityScopedFilters());
     await waitFor(() => expect(mockFetchFacets).toHaveBeenCalledTimes(6));
   });

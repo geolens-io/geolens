@@ -142,7 +142,10 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
     if (state.needs_attention) params.needs_attention = 'true';
     // Facets count every type, so that each type button shows its own number.
     if (state.record_type && scope !== 'facets') params.record_type = state.record_type;
-    if (state.collection_id) params.collection_id = state.collection_id;
+    if (state.collection_id) {
+      params.collection_id = state.collection_id;
+      if (scope === 'facets') params.include_other_collections = 'true';
+    }
     if (state.date_from) params.date_from = state.date_from;
     if (state.date_to) params.date_to = state.date_to;
     if (state.vintage_start) params.vintage_start = state.vintage_start;
