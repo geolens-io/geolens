@@ -24,7 +24,7 @@ from app.core.url_redaction import (
 _SCHEME = r"[A-Za-z0-9][A-Za-z0-9+.-]{0,63}\s{0,4}:"
 _SLASHES = r"(?:\s{0,4}/){1,2}"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}\s{{0,4}}/\s{{0,4}}/")
-_LINK_TAIL_RE = re.compile(r"[^\s<>]*(?:[\t\r\n]+@[^\s<>]*)?")
+_LINK_TAIL_RE = re.compile(r"[^\s<>]*(?:[\t\r\n\x85\u2028\u2029]+@[^\s<>]*)?")
 _ADDRESS_RE = re.compile(
     rf"{_SCHEME}(?:{_SLASHES}|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
 )
@@ -41,8 +41,10 @@ _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
 # A mailto target can end before its emphasis does. An @ after the
 # markup could still complete the preceding address's user info.
+_MARKDOWN_MAILTO_RE = re.compile(
+    r"(?i:mailto:)[^@)\r\n]+@[^)\r\n]+\)[*_~`]*(?=[^*_~`@\w])"
+)
 _MARKDOWN_LINK_END_RE = re.compile(
-    r"(?i:mailto:)[^@)\r\n]+@[^)\r\n]+\)(?=[^*~`@\w])|"
     rf"[^)\r\n]*\)(?:[*_~`]+(?![*_~`@])|\s*{_MARKDOWN_LABEL})"
 )
 _EMPHASIS = r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)"
@@ -146,6 +148,14 @@ def _trimmed(text: str, start: int, end: int) -> int:
     return trimmed
 
 
+def _complete_host(host: str) -> bool:
+    return bool(
+        _HOST_RE.fullmatch(host)
+        or _is_ipv6_host(host)
+        or re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", host)
+    )
+
+
 def _continued_until(text: str, start: int, close: int) -> int:
     """The earliest possible end of the link after a candidate closing mark."""
     tail = _LINK_TAIL_RE.match(text, close + 1)
@@ -155,16 +165,12 @@ def _continued_until(text: str, start: int, close: int) -> int:
     end = following.start() if following else tail.end()
     # A complete host and port can precede a separate contact address.
     # A password can also contain the punctuation enclosing the link.
-    if text[close + 1] in ",;\t\r\n" and _MENTION_RE.fullmatch(
-        text[close + 1 : end].lstrip(",;\t\r\n")
+    if (text[close + 1] in ",;" or text[close + 1].isspace()) and _MENTION_RE.fullmatch(
+        text[close + 1 : end].lstrip(",;").lstrip()
     ):
         address = _joined(text[start:close]).partition("://")[2]
         host = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
-        if (
-            _HOST_RE.fullmatch(host)
-            or _is_ipv6_host(host)
-            or re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", host)
-        ):
+        if _complete_host(host):
             return close
     # An unmatched closing mark can be a literal part of the path or token.
     # Reconsider the last one before whitespace, markup or a separate URL.
@@ -386,6 +392,9 @@ def _continued_query_end(
     candidate_value = None
     possible_link = False
     closer = _target_closer(text, start)
+    # A space in a path can precede a signed query. Once user info
+    # confirms a credential, shortening won't look for a second one.
+    user_info = text.find("@", start, end) >= 0
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         # A blank line may split a parameter too. Cross it only once a
@@ -424,7 +433,12 @@ def _continued_query_end(
             and not depth
             and not ("\t" in gap or _LINE_BREAK_RE.search(gap))
         ):
-            if name is None and value is None:
+            if (
+                closer is None
+                and name is None
+                and value is None
+                and (markup or not user_info)
+            ):
                 break
             pending = True
 
@@ -567,18 +581,35 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     )
 
 
-def _separate_link(text: str, label: re.Match[str], limit: int) -> bool:
-    """Whether the label starts another link rather than continuing user info."""
-    if label.end() == limit or _MARKDOWN_LINK_END_RE.match(text, label.end(), limit):
-        return True
+def _link_limit(text: str, start: int, end: int, name: str) -> int:
+    """Boundary before the next independent address or Markdown link."""
+    following = _next_address(text, start, end)
+    limit = len(text) if following is None else following.start()
+    label = _MARKDOWN_LINK_RE.search(text, end, limit)
+    if not label:
+        return limit
+    complete = _complete_host(name.rstrip(".,;!?"))
+    if not complete and not text[end : label.start()].strip():
+        return limit
+    if label.end() == limit or (
+        complete and _MARKDOWN_MAILTO_RE.match(text, label.end(), limit)
+    ):
+        return label.start()
+
+    # An emphasis closer can be part of a password. Until the authority
+    # is complete, an @ can follow even across multiple wrapped words.
     close = text.find(")", label.end(), limit)
     if close >= 0:
         tail = _LINK_TAIL_RE.match(text, close + 1, limit)
-        if tail and "@" in tail[0]:
-            following = _FOLLOWING_LINK_RE.search(tail[0])
-            if not following or tail[0].index("@") < following.start():
-                return False
-    return not label["emphasis"]
+        stop = tail.end() if complete and tail else limit
+        marker = text.find("@", close + 1, stop)
+        if marker >= 0:
+            next_link = _FOLLOWING_LINK_RE.search(text, close + 1, stop)
+            if not next_link or marker < next_link.start():
+                return limit
+    if not label["emphasis"] or _MARKDOWN_LINK_END_RE.match(text, label.end(), limit):
+        return label.start()
+    return limit
 
 
 def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
@@ -586,22 +617,12 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
 
     ``text[start:end]`` is an address that holds none by itself.
     """
-    following = _next_address(text, start, end)
-    limit = len(text) if following is None else following.start()
-    # An @ in a separate label or mailto link isn't part of the host.
-    # Without prose or a clear target, emphasis can be part of wrapped user info.
-    label = _MARKDOWN_LINK_RE.search(text, end, limit)
-    if (
-        label
-        and text[end : label.start()].strip()
-        and _separate_link(text, label, limit)
-    ):
-        limit = label.start()
+    # The host of the last address, where one is nested in another's query.
+    authority = _AUTHORITY_START_RE.split(text[start:end])[-1]
+    name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
+    limit = _link_limit(text, start, end, name)
     rest = text[start:limit]
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
-    # The host of the last address, where one is nested in another's query.
-    authority = _AUTHORITY_START_RE.split(rest[: end - start])[-1]
-    name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     at = to = end - start
     for _ in range(_MAX_FALSE_STARTS):
         if not _holds_credential(rest):
@@ -649,9 +670,12 @@ def _user_info_end(text: str, start: int, end: int) -> int:
         or re.search(r"[/?#]", authority)
     ):
         return end
-    host = authority.rpartition("@")[2].strip(_TAIL)
-    another = _HOST_RE.fullmatch(host) and _MENTION_RE.fullmatch(match[2])
-    return end if another else match.end()
+    host = authority.rpartition("@")[2]
+    if _HOST_RE.fullmatch(host.strip(_TAIL)) and _MENTION_RE.fullmatch(match[2]):
+        return end
+    if _link_limit(text, start, end, host) == match.start(2):
+        return end
+    return match.end()
 
 
 def author_address(text: str) -> str:

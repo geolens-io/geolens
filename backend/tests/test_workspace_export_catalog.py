@@ -392,6 +392,89 @@ def test_export_cuts_credentials_across_markup_and_paragraphs(written, kept, gap
     ]
 
 
+@pytest.mark.parametrize(
+    "gap", [" ", "\t", "\n", "\r\n", "\x85", "\u2028", "\u2029", "\n\n"]
+)
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (
+            '<a href="https://user:{gap}SAMPLE [x](y)@maps.example">Map</a>',
+            '<a href="<unparsable URL>">Map</a>',
+        ),
+        (
+            "[Map](https://user:{gap}SAMPLE [x](y)@maps.example)[Contact](mailto:team@example.org)",
+            "[Map](<unparsable URL>)[Contact](mailto:team@example.org)",
+        ),
+        (
+            "[Map](https://user:{gap}SAMPLE [x](y)@maps.example)[Data](https://data.example?sig=SECOND)",
+            "[Map](<unparsable URL>)[Data](https://data.example)",
+        ),
+        (
+            '[Map](https://user:{gap}SAMPLE [x](y)@maps.example{gap}?sig=SECOND "Title")',
+            '[Map](<unparsable URL> "Title")',
+        ),
+        (
+            '<a href="https://u:FIRST@maps.example/Map Service{gap}?sig=SECOND">Visit</a>',
+            '<a href="https://maps.example/Map Service{space}">Visit</a>',
+        ),
+        (
+            "[Map](https://u:FIRST@maps.example/City Map Service{gap}?id=1{gap}&sig=SECOND)",
+            "[Map](https://maps.example/City Map Service{space})",
+        ),
+        (
+            "https://u:FIRST@maps.example/Map Service{gap}?sig=SECOND",
+            "https://maps.example/Map Service{space}",
+        ),
+        (
+            "https://person:\nSAMPLE [x](y)@maps.example/Map Service{gap}?sig=SECOND",
+            "<unparsable URL>",
+        ),
+        ("https://u:zz@SAMPLE{gap}more@maps.example", "https://maps.example"),
+        ("https://person:{gap}SAMPLE **[x](y)**more@maps.example", "<unparsable URL>"),
+        (
+            "https://person:\nSAMPLE **[x](y)**{gap}more@maps.example",
+            "<unparsable URL>",
+        ),
+        ("https://person:\nSAMPLE [x](y){gap}@maps.example", "<unparsable URL>"),
+        ("https://person:\nSAMPLE _[x](y)_more{gap}@maps.example", "<unparsable URL>"),
+        (
+            "https://person:\nSAMPLE _[x](y)_{gap}more{gap}@maps.example",
+            "<unparsable URL>",
+        ),
+        (
+            "https://u:FIRST@maps.example{gap}[Contact](mailto:team@example.org)",
+            "https://maps.example{gap}[Contact](mailto:team@example.org)",
+        ),
+        (
+            "https://maps.example.{gap}**[@team](https://team.example?sig=SECOND)**",
+            "https://maps.example.{gap}**[@team](https://team.example)**",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_export_keeps_each_wrapped_link_inside_its_delimiters(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    draft = {"text": written.format(gap=gap)}
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": kept.format(gap=gap, space=" " if gap == " " else "")
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    "host", ["maps.example.", "maps.example:8443", "intranet", "[::1]"]
+)
+@pytest.mark.parametrize("gap", [" ", "\n", "\n\n", "\u2029"])
+def test_export_keeps_a_contact_link_after_a_complete_host(host, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    draft = {"text": f"Visit https://{host}{gap}[Contact](mailto:team@example.org)"}
+    assert addresses.authored_in(draft, "/draft") == draft
+    assert report.entries == []
+
+
 @pytest.mark.parametrize("gap", [" ", "\u00a0", "\n", "\r\n", "\t", "\u2028"])
 @pytest.mark.parametrize(
     "written",
