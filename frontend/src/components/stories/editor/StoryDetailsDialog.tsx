@@ -128,12 +128,12 @@ function StoryDetailsForm({
   const detailBaseline = useRef<StoryDraftResponse | StoryResponse>(story);
   const [title, setTitle] = useState(story.title);
   const [summary, setSummary] = useState(story.summary ?? '');
-  const [visibility, setVisibility] = useState<string>(story.visibility);
-  const [picked, setPicked] = useState(false);
-  // Private is sent even when the page's copy already has it, since the story
-  // may have been opened up elsewhere. A wider level that was only put back
-  // isn't: it could reopen a story someone else has closed.
-  const sendsVisibility = picked && (visibility !== story.visibility || visibility === 'private');
+  const [visibilityBaseline, setVisibilityBaseline] = useState(story.visibility);
+  const [picked, setPicked] = useState<StoryVisibility | null>(null);
+  const visibility = picked ?? visibilityBaseline;
+  // Honor an explicit Private even if another editor has since opened the story.
+  // Restoring a wider setting only undoes the edit, even across a chapter autosave.
+  const sendsVisibility = picked !== null && (picked !== visibilityBaseline || picked === 'private');
   const [cover, setCover] = useState<string | null>(story.cover_asset_id ?? null);
   // Saving mid-upload would keep the old cover and close the dialog, cancelling the upload.
   const [coverUploading, setCoverUploading] = useState(false);
@@ -150,7 +150,7 @@ function StoryDetailsForm({
 
   const currentGroups = story.groups ?? [];
   const groups = useGroupDraft(currentGroups);
-  useTableDraft(groups.dirty || visibility !== story.visibility, onSharingUnsavedChange);
+  useTableDraft(groups.dirty || visibility !== visibilityBaseline, onSharingUnsavedChange);
 
   /** Takes over the server's groups, and returns them. */
   async function readGroups(signal?: AbortSignal): Promise<GroupRef[] | null> {
@@ -158,10 +158,10 @@ function StoryDetailsForm({
     const draft = await getStoryDraft(story.id);
     if (signal?.aborted || !same()) return null;
     const read = draft.groups ?? [];
+    setVisibilityBaseline(draft.visibility);
     const known = new Set(currentGroups.map((g) => g.id));
     if (draft.visibility !== story.visibility || read.length !== known.size || read.some((g) => !known.has(g.id))) {
       onGroupsSaved({ visibility: draft.visibility, groups: read });
-      setVisibility((picked) => (picked === story.visibility ? draft.visibility : picked));
     }
     return read;
   }
@@ -200,7 +200,7 @@ function StoryDetailsForm({
     const baseline = detailBaseline.current;
     if (title.trim() !== baseline.title.trim()) body.title = title.trim();
     if (summary.trim() !== (baseline.summary ?? '').trim()) body.summary = summary.trim() || null;
-    if (sendsVisibility) body.visibility = visibility as StoryVisibility;
+    if (sendsVisibility) body.visibility = picked;
     if (cover !== (baseline.cover_asset_id ?? null)) body.cover_asset_id = cover;
 
     const details = Object.keys(body).length ? body : undefined;
@@ -240,8 +240,8 @@ function StoryDetailsForm({
         applySavedStory(result);
         answered = result.visibility;
       }
-      setVisibility(answered);
-      setPicked(false);
+      setVisibilityBaseline(answered);
+      setPicked(null);
       // Someone else may have shared the story after this dialog read its groups.
       if (!savedGroups && visibility === 'private' && answered === 'restricted') {
         const read = await readGroups().catch(() => null);
@@ -322,12 +322,11 @@ function StoryDetailsForm({
             // Picking Private takes the groups off, so they have to be here first.
             disabled={!sharingReady || saving}
             onValueChange={(value) => {
-              setVisibility(value);
-              setPicked(true);
+              setPicked(value as StoryVisibility);
               setFailure(null);
               // The groups are what keeps a restricted story open to anyone, so
               // picking Private takes them off, in sight, before the save.
-              if (value === 'private' && story.visibility === 'restricted') groups.edit([]);
+              if (value === 'private' && visibilityBaseline === 'restricted') groups.edit([]);
             }}
           >
             <SelectTrigger id={visibilityId} className="w-full">
@@ -335,9 +334,9 @@ function StoryDetailsForm({
             </SelectTrigger>
             <SelectContent>
               {/* A story shared with groups reads back as restricted, which this dialog can't set. */}
-              {!VISIBILITIES.includes(story.visibility as StoryVisibility) && (
-                <SelectItem value={story.visibility} disabled>
-                  {getVisibilityLabel(t, story.visibility)}
+              {visibilityBaseline === 'restricted' && (
+                <SelectItem value={visibilityBaseline} disabled>
+                  {getVisibilityLabel(t, visibilityBaseline)}
                 </SelectItem>
               )}
               {VISIBILITIES.map((value) => (

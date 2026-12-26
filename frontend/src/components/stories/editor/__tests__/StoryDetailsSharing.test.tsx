@@ -339,6 +339,52 @@ describe('sharing in the story details dialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it.each(['public', 'private'] as const)(
+    'keeps a story closed after a visibility undo and autosave when the page loaded it as %s',
+    async (visibility) => {
+      serve({ ...STORY, visibility: 'public' });
+      const user = userEvent.setup();
+      const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+      const { rerender } = render(<StoryDetailsDialog story={{ ...STORY, visibility }} {...props} />);
+      await pickVisibility(user, 'Private');
+      await pickVisibility(user, 'Public');
+      await addGroup(user, 'Surveyors');
+
+      server = { ...server, visibility: 'private', revision: 2 };
+      rerender(<StoryDetailsDialog story={server} {...props} />);
+      await saveDetails(user);
+
+      expect(writes()).toEqual([groupWrite(['g-1'])]);
+      expect(server).toMatchObject({ visibility: 'restricted', groups: [SURVEYORS] });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Restricted.');
+      expect(props.onOpenChange).not.toHaveBeenCalled();
+
+      await pickVisibility(user, 'Public');
+      await saveDetails(user);
+      expect(writes()).toEqual([
+        groupWrite(['g-1']),
+        { path: '/stories/s1', method: 'PATCH', body: { visibility: 'public' } },
+      ]);
+      expect(server.visibility).toBe('public');
+    },
+  );
+
+  it('takes the groups off when the author picks Private from Restricted after an autosave', async () => {
+    serve(RESTRICTED);
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={RESTRICTED} {...props} />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Who can read it' })).toBeEnabled());
+    server = { ...server, visibility: 'public', revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Restricted');
+    await pickVisibility(user, 'Private');
+    await saveDetails(user);
+    expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]);
+    expect(server.visibility).toBe('private');
+  });
+
   it('names the hidden data as well as a visibility changed meanwhile', async () => {
     const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
     unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];
