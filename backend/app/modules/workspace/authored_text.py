@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from html import escape, unescape
 from ipaddress import IPv6Address
 from urllib.parse import uses_netloc
 
@@ -37,6 +38,11 @@ _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
+_ATTRIBUTE_VALUE_RE = {
+    '"': re.compile(r'[^"<]*(?=")'),
+    "'": re.compile(r"[^'<]*(?=')"),
+    ">": re.compile(r"[^<>\s]*(?=[>\s])"),
+}
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
 # A mailto target can end before its emphasis does. An @ after the
@@ -172,14 +178,20 @@ def _continued_until(text: str, start: int, close: int) -> int:
         host = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
         if _complete_host(host):
             return close
-    # An unmatched closing mark can be a literal part of the path or token.
-    # Reconsider the last one before whitespace, markup or a separate URL.
+    # Prose can follow a Markdown target without a space. Another unmatched
+    # closer or a credential delimiter can still make this one part of a token.
+    marker = max(text.rfind("@", close, end), text.rfind("=", close, end))
+    if (
+        marker < 0
+        and _target_closer(text, start) == ")"
+        and text.count("(", close + 1, end) >= text.count(")", close + 1, end)
+    ):
+        return close
     last = text.rfind(text[close], close, end)
     if last > close:
         return last
     if not following and text[close + 1].isalnum():
         return end
-    marker = max(text.rfind("@", close, end), text.rfind("=", close, end))
     return max(close, marker + 1)
 
 
@@ -416,6 +428,10 @@ def _continued_query_end(
             or "&" in word
         )
         markup = (following or "&" not in word) and _markup_at(text, at, unmatched)
+        # In a link target, a colon can belong to a path segment such
+        # as city:roads. Only a scheme with a slash starts a new URL.
+        if closer and following and following[0].endswith(":") and not markup:
+            following = None
         if following:
             _, assigned = _query_field(text, at, following.start(), name, value)
             if markup or assigned is None:
@@ -678,6 +694,38 @@ def _user_info_end(text: str, start: int, end: int) -> int:
     return match.end()
 
 
+def _cut_attribute(text: str, start: int, after_scheme: int) -> tuple[int, str] | None:
+    """Check the address after HTML character references become URL delimiters."""
+    before = start - 1
+    while before >= 0 and text[before].isspace():
+        before -= 1
+    closer = (
+        ">" if before >= 0 and text[before] == "=" else _target_closer(text, before + 1)
+    )
+    pattern = _ATTRIBUTE_VALUE_RE.get(closer or "")
+    match = pattern and pattern.match(text, after_scheme)
+    if not match or "&" not in match[0]:
+        return None
+    joined = _joined(text[start : match.end()])
+    try:
+        decoded = unescape(joined)
+    except ValueError:
+        # An oversized decimal character reference cannot be decoded safely.
+        cut = UNPARSABLE_URL
+    else:
+        if decoded == joined or not (
+            _holds_credential(decoded) or _password_past_authority(decoded)
+        ):
+            return None
+        cut = credential_free_url(_joined(decoded))
+    if closer == ">":
+        # A decoded space would start a new attribute in an unquoted value.
+        cut = escape(cut).replace(" ", "&#32;")
+    elif cut != UNPARSABLE_URL:
+        cut = escape(cut)
+    return match.end(), cut
+
+
 def author_address(text: str) -> str:
     """What an author wrote for viewers, with each address that holds a credential cut.
 
@@ -691,6 +739,11 @@ def author_address(text: str) -> str:
     done = at = 0
     while match := _ADDRESS_RE.search(text, at):
         start = match.start()
+        if attribute := _cut_attribute(text, start, match.end()):
+            at, cut = attribute
+            kept += [text[done:start], cut]
+            done = at
+            continue
         end, closed, depth = _address_end(text, start, match.end())
         if not closed:
             end, closed = _continued_query_end(text, start, end, depth, unmatched)

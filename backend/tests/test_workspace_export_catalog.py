@@ -304,6 +304,8 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
 @pytest.mark.parametrize(
     "written",
     [
+        '<a href="https://maps.example/a?id=1\n&amp;layer=2&#38;view=map">A &amp; B</a>',
+        "Show https://maps.example/a?id=1&amp;sig=example as written.",
         "https://a.example/?sources=https://b.example/z,https://c.example/z&layer=3",
         "Tiles: https://gis.example:8080/{z}/{x}/{y}@2x.png",
         "https://[2001:db8::1]/@team",
@@ -888,8 +890,64 @@ def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
 
 
 @pytest.mark.parametrize(
+    "query",
+    [
+        "?id=1\n&amp;sig=SECOND",
+        "?id=1&amp;sig=SECOND",
+        "?id=1\r\n&#38;s&#105;g=SECOND",
+        "?id=1&#x26;%73i\ng&#61;SECOND",
+        "&quest;id=1\n&amp;si&#x67;&equals;SECOND",
+        "&#63;id=1&amp;layer=2\n&#38;sig=SECOND",
+    ],
+)
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_export_checks_the_html_attribute_as_the_reader_sees_it(query, quote):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    start = f"<a href={quote}https://maps.example/a"
+    end = f"{quote}>Visit</a>"
+    draft = {"text": start + query + end}
+    assert addresses.authored_in(draft, "/draft") == {"text": start + end}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
     ("written", "kept"),
     [
+        (
+            "请查看[地图](https://maps.example/a?sig=SECOND)了解详情。",
+            "请查看[地图](https://maps.example/a)了解详情。",
+        ),
+        (
+            "请查看[地图](https://maps.example/a?id=1\n&sig=SECOND)了解详情。",
+            "请查看[地图](https://maps.example/a)了解详情。",
+        ),
+        (
+            '<a href="https://maps.example/layers/\ncity:roads?sig=SECOND">Visit</a>',
+            '<a href="https://maps.example/layers/city:roads">Visit</a>',
+        ),
+        (
+            "[Roads](https://maps.example/layers/\ncity:roads?layer=1\n&sig=SECOND)"
+            "[Contact](mailto:team@example.org)",
+            "[Roads](https://maps.example/layers/city:roads)[Contact](mailto:team@example.org)",
+        ),
+        (
+            "请查看[地图](https://maps.example/a?sig=SECOND)了解详情(地图)。",
+            "请查看[地图](https://maps.example/a)了解详情(地图)。",
+        ),
+        (
+            '<a href="\nhttps://maps.example/a?id=1\n&amp;sig=SECOND">Visit</a>',
+            '<a href="\nhttps://maps.example/a">Visit</a>',
+        ),
+        (
+            '<a href=https://maps.example/A&#32;B?id=1&amp;sig=SECOND title="A">Visit</a>',
+            '<a href=https://maps.example/A&#32;B title="A">Visit</a>',
+        ),
+        (
+            '<a href="https://maps.example/A&amp;B&quot;C?layer=1&amp;sig=SECOND">Visit</a>',
+            '<a href="https://maps.example/A&amp;B&quot;C">Visit</a>',
+        ),
         (f"Open app:/open?token={SECRET} now.", "Open <unparsable URL> now."),
         (
             "Visit https://maps.example or [@team](https://team.example.org?sig=SECOND)",
