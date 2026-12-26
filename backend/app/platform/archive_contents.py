@@ -90,6 +90,7 @@ def _read_members(path: str) -> tuple[dict[str, list[PurePosixPath]], int]:
         ]
     formats: dict[str, list[PurePosixPath]] = defaultdict(list)
     geodatabases: set[PurePosixPath] = set()
+    csv_types: list[PurePosixPath] = []
     others = 0
     for name in names:
         member = PurePosixPath(name)
@@ -107,10 +108,19 @@ def _read_members(path: str) -> tuple[dict[str, list[PurePosixPath]], int]:
             formats[TILESET].append(member)
         elif label := _FORMAT_BY_SUFFIX.get(suffix):
             formats[label].append(member)
+        elif suffix == ".csvt":
+            csv_types.append(member)
         elif suffix not in _SHAPEFILE_PARTS and not member.name.lower().endswith(
             ".shp.xml"
         ):
             others += 1
+    if csv_types:
+        csv_files = {
+            (m.parent, m.stem.casefold())
+            for m in formats.get("CSV", [])
+            if m.suffix.lower() == ".csv"
+        }
+        others += sum((m.parent, m.stem.casefold()) not in csv_files for m in csv_types)
     if DBF in formats and SHAPEFILE in formats:
         shapes = {(m.parent, m.stem.casefold()) for m in formats[SHAPEFILE]}
         for table in formats.pop(DBF):
