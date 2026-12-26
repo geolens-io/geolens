@@ -1211,7 +1211,7 @@ async def groups_lacking_datasets(
             )
             reads = _own_binds(audience.users, f"a{index}_")
             arm = _groups_with_a_member_outside(groups, reads)
-            arms.append([arm.add_columns(literal(dataset_id))])
+            arms.append([arm.add_columns(literal(dataset_id, type_=Uuid))])
         for statement in _audience_statements(arms):
             for group_id, dataset_id in (await db.execute(statement)).all():
                 lacking[dataset_id].add(group_id)

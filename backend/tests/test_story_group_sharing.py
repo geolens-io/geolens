@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import Uuid, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from fastapi import HTTPException
@@ -674,6 +674,7 @@ class _StoryLayers(_Recording):
         if "title" in statement.selected_columns:
             return SimpleNamespace(all=lambda: self.rows)
         if self.missing and self.missing[1] in self.params[-1].values():
+            assert isinstance(statement.selected_columns[1].type, Uuid)
             return SimpleNamespace(all=lambda: [self.missing])
         return self
 
@@ -683,6 +684,8 @@ class _StoryLayers(_Recording):
 
 
 async def test_full_story_layer_warnings_bound_parameters_and_round_trips():
+    from asyncpg.pgproto.pgproto import UUID as DriverUUID
+
     from app.modules.catalog.maps.schemas import _MAX_LAYERS_PER_MAP
     from app.modules.catalog.stories.schemas import MAX_STORY_CHAPTERS
 
@@ -691,7 +694,8 @@ async def test_full_story_layer_warnings_bound_parameters_and_round_trips():
     groups = {uuid.uuid4() for _ in range(100)}
     rows = [
         SimpleNamespace(
-            id=uuid.UUID(int=i + 1),
+            # SQLAlchemy infers a different bind type for the driver's UUID subclass.
+            id=DriverUUID(str(uuid.uuid4())),
             record_id=uuid.uuid4(),
             created_by=actor.id,
             title=str(i),
