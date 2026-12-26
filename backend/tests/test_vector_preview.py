@@ -195,6 +195,23 @@ async def test_a_zip_of_a_newer_version_is_not_an_internal_error(tmp_path):
     assert left_out_formats(str(path), driver="ESRI Shapefile", layers=["a"]) == []
 
 
+async def test_undecodable_zip_names_keep_the_original_preview_failure(tmp_path):
+    path = Path(_zip(tmp_path / "names.zip", "café.shp"))
+    path.write_bytes(path.read_bytes().replace("é".encode(), b"\xff\xff"))
+
+    with pytest.raises(HTTPException) as caught:
+        await preview_vector_file(
+            mock.AsyncMock(side_effect=RuntimeError("no driver")),
+            str(path),
+            None,
+            job_id=uuid.uuid4(),
+            downloaded=path,
+        )
+    assert caught.value.status_code == 422
+    assert caught.value.detail["code"] == "preview_failed"
+    assert not path.exists()
+
+
 async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
     """A truncated archive has no readable contents to name."""
     path = tmp_path / "cut.zip"
@@ -228,6 +245,19 @@ async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
         ((*_SHP, "other.shp"), "ESRI Shapefile", ["other"], "other", []),
         ((*_SHP, "readme.txt"), "ESRI Shapefile", ["secret-zones"], None, []),
         (("a.gdb/a.gdbtable", "b.csv"), "OpenFileGDB", ["zones"], None, ["CSV"]),
+        (("a.gdb/a.gdbtable", "b.ODS", "Thumbs.db"), "OpenFileGDB", ["zones"], None, ["ODS"]),
+        (("a.gdb/a.gdbtable", "zones.shz", "zones.dbf"), "OpenFileGDB", ["zones"], None, ["DBF", "Shapefile"]),
+        (("a.gdb/a.gdbtable", "b.xlsm", "c.psv", "d.sqlite3"), "OpenFileGDB", ["zones"], None, ["CSV", "Excel", "SQLite"]),
+        (("a.gdb/a.gdbtable", "b.gmt", "c.dgn", "d.mvt", "e.pmtiles"), "OpenFileGDB", ["zones"], None, ["DGN", "GMT", "MVT", "PMTiles"]),
+        (("a.ods", "b.csv"), "ODS", ["Sheet1"], None, ["CSV"]),
+        (("a.gpx", "b.csv"), "GPX", ["tracks"], None, ["CSV"]),
+        (("a.tab", "a.dat", "a.map", "a.id", "b.csv"), "MapInfo File", ["a"], None, ["CSV"]),
+        (("a.sqlite", "b.csv"), "SQLite", ["a"], None, ["CSV"]),
+        (("a.dxf", "b.csv"), "DXF", ["entities"], None, ["CSV"]),
+        (("a.dgn", "b.csv"), "DGN", ["elements"], None, ["CSV"]),
+        (("a.gmt", "b.csv"), "OGR_GMT", ["a"], None, ["CSV"]),
+        (("a.pmtiles", "b.csv"), "PMTiles", ["zones"], None, ["CSV"]),
+        (("0/0/0.mvt", "metadata.json", "b.csv"), "MVT", ["zones"], None, ["CSV"]),
         (("a.csv", "b.csv"), "CSV", ["a", "b"], None, []),
         ((*_SHP, "a.geojson"), None, ["a"], None, []),
     ],

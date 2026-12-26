@@ -52,8 +52,9 @@ class PreviewResponse:
             latitude range in geometry read as EPSG:4326. This advisory check uses available bounds and a limited sample of
             geometry. False means no problem was detected. Without srid_override, the import removes geometry outside that
             range. The preview skips table coordinate columns. Default: False.
-        left_out_formats (list[str] | Unset): For a ZIP that is imported only in part, the names of the data formats
-            left out, such as GeoJSON. Empty when nothing is left out.
+        left_out_formats (list[str] | Unset): Data formats GeoLens detected but left out of a ZIP import, such as
+            GeoJSON. An empty list means no omissions were detected. This can also happen when the ZIP directory is
+            unreadable or a format or driver is unrecognized.
     """
 
     job_id: UUID

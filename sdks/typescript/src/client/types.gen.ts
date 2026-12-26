@@ -11956,7 +11956,7 @@ export type PreviewResponse = {
     /**
      * Left Out Formats
      *
-     * For a ZIP that is imported only in part, the names of the data formats left out, such as GeoJSON. Empty when nothing is left out.
+     * Data formats GeoLens detected but left out of a ZIP import, such as GeoJSON. An empty list means no omissions were detected. This can also happen when the ZIP directory is unreadable or a format or driver is unrecognized.
      */
     left_out_formats?: Array<string>;
 };

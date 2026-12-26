@@ -21,10 +21,11 @@ GEOTIFF = "GeoTIFF"
 
 # zipfile raises NotImplementedError for a member that asks for a newer ZIP
 # version than it supports.
-_UNREADABLE = (OSError, zipfile.BadZipFile, NotImplementedError)
+_UNREADABLE = (OSError, zipfile.BadZipFile, NotImplementedError, UnicodeError)
 
 _FORMAT_BY_SUFFIX = {
     ".shp": SHAPEFILE,
+    ".shz": SHAPEFILE,
     ".dbf": DBF,
     ".gpkg": "GeoPackage",
     ".geojson": "GeoJSON",
@@ -36,16 +37,24 @@ _FORMAT_BY_SUFFIX = {
     ".kmz": "KMZ",
     ".csv": "CSV",
     ".tsv": "CSV",
+    ".psv": "CSV",
     ".fgb": "FlatGeobuf",
     ".parquet": "GeoParquet",
     ".gml": "GML",
     ".gpx": "GPX",
     ".dxf": "DXF",
+    ".dgn": "DGN",
+    ".gmt": "GMT",
+    ".mvt": "MVT",
+    ".pmtiles": "PMTiles",
     ".tab": "MapInfo",
     ".mif": "MapInfo",
     ".xlsx": "Excel",
+    ".xlsm": "Excel",
     ".xls": "Excel",
+    ".ods": "ODS",
     ".sqlite": "SQLite",
+    ".sqlite3": "SQLite",
     ".tif": GEOTIFF,
     ".tiff": GEOTIFF,
     ".laz": "LAZ",
@@ -60,6 +69,7 @@ _FORMATS_BY_DRIVER = {
     "ESRI Shapefile": {SHAPEFILE, DBF},
     "OpenFileGDB": {GEODATABASE},
     "GPKG": {"GeoPackage"},
+    "SQLite": {"SQLite"},
     "GeoJSON": {"GeoJSON", "JSON"},
     "GeoJSONSeq": {"GeoJSON", "JSON"},
     "ESRIJSON": {"GeoJSON", "JSON"},
@@ -72,6 +82,14 @@ _FORMATS_BY_DRIVER = {
     "GML": {"GML"},
     "XLSX": {"Excel"},
     "XLS": {"Excel"},
+    "ODS": {"ODS"},
+    "MapInfo File": {"MapInfo"},
+    "DXF": {"DXF"},
+    "DGN": {"DGN"},
+    "GPX": {"GPX"},
+    "OGR_GMT": {"GMT"},
+    "MVT": {"MVT"},
+    "PMTiles": {"PMTiles"},
 }
 # One file is one layer in these, named after the file, so a file without its
 # layer was not read.
@@ -124,7 +142,11 @@ def _read_members(path: str) -> tuple[dict[str, list[PurePosixPath]], int]:
         }
         others += sum((m.parent, m.stem.casefold()) not in csv_files for m in csv_types)
     if DBF in formats and SHAPEFILE in formats:
-        shapes = {(m.parent, m.stem.casefold()) for m in formats[SHAPEFILE]}
+        shapes = {
+            (m.parent, m.stem.casefold())
+            for m in formats[SHAPEFILE]
+            if m.suffix.lower() == ".shp"
+        }
         for table in formats.pop(DBF):
             if (table.parent, table.stem.casefold()) not in shapes:
                 formats[DBF].append(table)
@@ -223,6 +245,11 @@ def left_out_formats(
     except _UNREADABLE:
         return []
     left = {label for label in formats if label not in read}
+    # A directory of vector tiles can carry its layer definitions in metadata.json.
+    if driver == "MVT" and all(
+        m.name.lower() == "metadata.json" for m in formats.get("JSON", [])
+    ):
+        left.discard("JSON")
     if driver in _ONE_LAYER_PER_FILE and layers is not None:
         files = [(m, label) for label in read for m in formats.get(label, [])]
         left.update(_missing_layers(files, layers))
