@@ -141,6 +141,8 @@ _SHP = ("secret-zones.shp", "secret-zones.shx", "secret-zones.dbf")
         (("notes.txt", "scan.pdf"), "archive_no_data", None),
         ((), "archive_no_data", None),
         (("city/tileset.json", "city/0.b3dm"), "archive_holds_tileset", None),
+        (("secret.3tz",), "archive_mixed_content", "3D Tiles"),
+        (("sub/secret.3TZ", "a.csv"), "archive_mixed_content", "3D Tiles, CSV"),
         (("only.geojson",), "preview_failed", None),
         (("roads.csv", "roads.csvt"), "preview_failed", None),
         (("in/ROADS.v2.CsVt", "in/roads.v2.CSV"), "preview_failed", None),
@@ -168,6 +170,9 @@ async def test_an_unreadable_zip_is_refused_by_what_it_holds(
     detail = caught.value.detail
     assert detail["code"] == code
     assert detail.get("formats") == formats
+    if any(name.lower().endswith(".3tz") for name in names):
+        assert "unpack" in detail["message"].lower()
+        assert ".3tz" in detail["message"]
     assert "secret" not in detail["message"] and "/vsizip" not in detail["message"]
 
 
@@ -209,6 +214,7 @@ async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
     ("names", "driver", "layers", "layer_name", "left_out"),
     [
         ((*_SHP, "a.geojson", "b.tif"), "ESRI Shapefile", ["secret-zones"], None, ["GeoJSON", "GeoTIFF"]),
+        ((*_SHP, "city.3tz"), "ESRI Shapefile", ["secret-zones"], None, ["3D Tiles"]),
         ((*_SHP, "sub/other.shp"), "ESRI Shapefile", ["secret-zones"], None, ["Shapefile"]),
         ((*_SHP, "lookup.dbf", "sub/other.shp"), "ESRI Shapefile", ["secret-zones", "lookup"], None, ["Shapefile"]),
         ((*_SHP, "lookup.dbf", "sub/secret-zones.shp"), "ESRI Shapefile", ["secret-zones", "lookup"], None, ["Shapefile"]),
@@ -326,6 +332,43 @@ async def test_the_preview_says_when_the_crs_needs_the_user(
     )
     assert result["crs_required"] is crs_required
     assert result["coordinates_outside_lonlat"] is outside
+
+
+@pytest.mark.parametrize("extent", [None, [7, 47, 7, 47]])
+async def test_ogr_preview_samples_points_only_when_bounds_are_missing(extent):
+    from app.processing.ingest import ogr
+
+    field = {
+        "type": "Point",
+        "coordinateSystem": {"projjson": {"id": {"authority": "EPSG", "code": 4326}}},
+    }
+    if extent is not None:
+        field["extent"] = extent
+    point = {"type": "Point", "coordinates": [700 if extent is None else 7, 47]}
+    layer = {
+        "name": "places",
+        "geometryFields": [field],
+        "features": [{"geometry": point, "properties": {"id": 1}}],
+    }
+    report = {"driverShortName": "FlatGeobuf", "layers": [layer]}
+    proc = mock.AsyncMock(returncode=0)
+    proc.communicate.return_value = (json.dumps(report).encode(), b"")
+    with (
+        mock.patch("asyncio.create_subprocess_exec", return_value=proc),
+        mock.patch.object(
+            ogr, "geojson_sample_extents", wraps=ogr.geojson_sample_extents
+        ) as sample,
+    ):
+        result = await preview_vector_file(
+            ogr.run_ogrinfo_preview,
+            "places.fgb",
+            None,
+            job_id=uuid.uuid4(),
+            downloaded=None,
+        )
+    assert result["coordinates_outside_lonlat"] is (extent is None)
+    if extent is not None:
+        sample.assert_not_called()
 
 
 @pytest.mark.parametrize("format", ["geojson", "parquet"])

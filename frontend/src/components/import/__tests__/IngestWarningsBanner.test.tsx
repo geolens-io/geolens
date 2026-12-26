@@ -27,6 +27,19 @@ describe('IngestWarningsBanner', () => {
     expect(screen.getByText('12 features lost their geometry entirely')).toBeVisible();
   });
 
+  it('counts a table collision once alongside a separate data warning', async () => {
+    const user = userEvent.setup();
+    const message = "Table name 'sample' already exists, using 'sample_2'";
+    render(<IngestWarningsBanner compact job={{
+      ...job([{ kind: 'zm_dropped', details: { features: 4 } }]),
+      warning_message: message,
+    }} />);
+
+    await user.click(screen.getByRole('button', { name: /2 data warnings/ }));
+    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.getByText('4 features lost their Z or M values')).toBeVisible();
+  });
+
   it('keeps an archive failure explicit in the compact summary', () => {
     render(<IngestWarningsBanner compact job={{ ...job([]), archive_failed: true }} />);
     expect(screen.getByRole('button', { name: /Original file unavailable/ })).toBeInTheDocument();

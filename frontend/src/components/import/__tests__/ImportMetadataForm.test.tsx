@@ -236,6 +236,28 @@ describe('ImportMetadataForm', () => {
   // User override: switching modes
   // ---------------------------------------------------------------------------
 
+  it('restores a partial manual selection without submitting draft fields', async () => {
+    const user = userEvent.setup();
+    const onDraftChange = vi.fn();
+    const onCommit = vi.fn();
+    const props = { ...defaultProps, previewColumns: sampleColumns, onDraftChange, onCommit };
+    const { unmount } = render(<ImportMetadataForm {...props} />);
+    await selectGeomMode(user, 'metadata.manualOverride');
+    await user.click(screen.getByLabelText('metadata.xColumn'));
+    await user.click(await screen.findByRole('option', { name: 'id' }));
+    unmount();
+
+    render(<ImportMetadataForm {...props} initialRequest={onDraftChange.mock.lastCall?.[0]} />);
+    expect(screen.getByLabelText('metadata.xColumn')).toHaveTextContent('id');
+    await user.click(screen.getByLabelText('metadata.yColumn'));
+    await user.click(await screen.findByRole('option', { name: 'Latitude' }));
+    await user.click(screen.getByRole('button', { name: 'metadata.importDataset' }));
+    expect(onCommit).toHaveBeenCalledWith({
+      title: 'test-data', summary: null, visibility: 'private', srid_override: null,
+      x_column: 'id', y_column: 'Latitude',
+    });
+  });
+
   it('enables dropdowns when switching from auto to manual', async () => {
     const user = userEvent.setup();
     render(

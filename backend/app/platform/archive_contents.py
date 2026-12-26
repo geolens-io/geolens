@@ -10,6 +10,7 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 
+from app.core.tiles3d import TILESET_ARCHIVE_SUFFIX, TILESET_ENTRY_POINT
 from app.core.upload_errors import UnsafeUploadError
 
 SHAPEFILE = "Shapefile"
@@ -49,6 +50,7 @@ _FORMAT_BY_SUFFIX = {
     ".tiff": GEOTIFF,
     ".laz": "LAZ",
     ".las": "LAS",
+    TILESET_ARCHIVE_SUFFIX: TILESET,
     ".zip": "ZIP",
 }
 
@@ -104,7 +106,7 @@ def _read_members(path: str) -> tuple[dict[str, list[PurePosixPath]], int]:
             geodatabases.add(PurePosixPath(*member.parts[: depth + 1]))
             continue
         suffix = member.suffix.lower()
-        if member.name.lower() == "tileset.json":
+        if member.name.lower() == TILESET_ENTRY_POINT:
             formats[TILESET].append(member)
         elif label := _FORMAT_BY_SUFFIX.get(suffix):
             formats[label].append(member)
@@ -144,6 +146,13 @@ def unreadable_archive_refusal(path: str) -> UnsafeUploadError | None:
     except _UNREADABLE:
         return None
     if TILESET in formats:
+        if not any(m.name.lower() == TILESET_ENTRY_POINT for m in formats[TILESET]):
+            return UnsafeUploadError(
+                "Unpack this ZIP and upload each .3tz file as a 3D Tiles tileset. "
+                "Upload any other datasets separately.",
+                code="archive_mixed_content",
+                values={"formats": ", ".join(sorted(formats))},
+            )
         return UnsafeUploadError(
             "This ZIP holds a 3D Tiles tileset. Upload it again as a 3D Tiles "
             "tileset instead of as geospatial files.",

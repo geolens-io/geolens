@@ -6,7 +6,7 @@ import type { IngestJobWarning, JobStatusResponse } from '@/types/api';
 interface IngestWarningsBannerProps {
   job: Pick<
     JobStatusResponse,
-    'warnings' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
+    'warnings' | 'warning_message' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
   >;
   className?: string;
   compact?: boolean;
@@ -162,11 +162,12 @@ function SourcePartsSkippedBody({
 /** What the banner lists for a job. A publish manifest's warnings are read by the publishing client. */
 function bannerContent(job: IngestWarningsBannerProps['job']) {
   const warnings = (job.warnings ?? []).filter((warning) => !warning.kind.startsWith('manifest_'));
+  const message = job.warning_message?.trim();
   const temporalErrors = job.temporal_parse_errors ?? {};
   const skipped = job.source_parts_skipped;
-  const count = warnings.length + Number(!!skipped) + Number(!!job.archive_failed)
+  const count = warnings.length + Number(!!message) + Number(!!skipped) + Number(!!job.archive_failed)
     + Number(Object.keys(temporalErrors).length > 0);
-  return { warnings, temporalErrors, skipped, count };
+  return { warnings, message, temporalErrors, skipped, count };
 }
 
 /** Whether the banner shows anything for a job. */
@@ -182,7 +183,7 @@ export function IngestWarningsBanner({
   const { t } = useTranslation('import');
   const [expanded, setExpanded] = useState(!compact);
   const detailsId = useId();
-  const { warnings, temporalErrors, skipped, count } = bannerContent(job);
+  const { warnings, message, temporalErrors, skipped, count } = bannerContent(job);
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
@@ -227,6 +228,7 @@ export function IngestWarningsBanner({
             </button>
           ) : <p className="font-semibold">{t('warnings.bannerTitle')}</p>}
           <div id={detailsId} hidden={!expanded} className="space-y-3">
+            {message && <p>{message}</p>}
             {warnings.map((warning, idx) => {
               if (warning.kind === 'reserved_rename') {
                 return (

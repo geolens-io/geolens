@@ -13,8 +13,9 @@ import { Badge } from '@/components/ui/badge';
 import { getGeometryTypeLabel } from '@/i18n/labels';
 import { stripExtension } from './utils';
 
-type GeometryMode = 'auto' | 'manual' | 'none';
-type GeometryType = 'latlng' | 'wkt';
+type GeometrySelection = NonNullable<ImportDraft['geometrySelection']>;
+type GeometryMode = GeometrySelection['mode'];
+type GeometryType = GeometrySelection['type'];
 
 interface ImportMetadataFormProps {
   defaultName: string;
@@ -45,7 +46,7 @@ interface ImportMetadataFormProps {
   } | null;
   /** Reports the geometry and CRS the form would commit, whenever either changes. */
   onGeometryDraftChange?: (draft: GeometryDraft) => void;
-  /** Reports the request the form would commit, on mount and whenever it changes. */
+  /** Reports the editable form state on mount and whenever it changes. */
   onDraftChange?: (request: ImportDraft) => void;
 }
 
@@ -124,7 +125,9 @@ export function ImportMetadataForm({
   const hasDetected =
     detectedGeometryColumns &&
     (detectedGeometryColumns.x_column || detectedGeometryColumns.wkt_column);
+  const selection = initialRequest?.geometrySelection;
   const [geomMode, setGeomMode] = useState<GeometryMode>(() => {
+    if (selection) return selection.mode;
     if (!initialRequest) return hasDetected ? 'auto' : 'none';
     const { x_column, y_column, geom_column } = initialRequest;
     if (!x_column && !geom_column) return 'none';
@@ -134,6 +137,7 @@ export function ImportMetadataForm({
     return hasDetected && matchesDetected ? 'auto' : 'manual';
   });
   const [geomType, setGeomType] = useState<GeometryType>(() => {
+    if (selection) return selection.type;
     if (initialRequest?.geom_column) return 'wkt';
     if (initialRequest?.x_column) return 'latlng';
     return detectedGeometryColumns?.wkt_column && !detectedGeometryColumns?.x_column
@@ -141,13 +145,13 @@ export function ImportMetadataForm({
       : 'latlng';
   });
   const [xColumn, setXColumn] = useState(
-    initialRequest?.x_column ?? detectedGeometryColumns?.x_column ?? '',
+    selection?.xColumn ?? initialRequest?.x_column ?? detectedGeometryColumns?.x_column ?? '',
   );
   const [yColumn, setYColumn] = useState(
-    initialRequest?.y_column ?? detectedGeometryColumns?.y_column ?? '',
+    selection?.yColumn ?? initialRequest?.y_column ?? detectedGeometryColumns?.y_column ?? '',
   );
   const [wktColumn, setWktColumn] = useState(
-    initialRequest?.geom_column ?? detectedGeometryColumns?.wkt_column ?? '',
+    selection?.wktColumn ?? initialRequest?.geom_column ?? detectedGeometryColumns?.wkt_column ?? '',
   );
 
   // Columns eligible for Lat/Lng selection: numeric types preferred,
@@ -237,7 +241,13 @@ export function ImportMetadataForm({
 
   const requestCallbackRef = useRef(onDraftChange);
   const draftRequest = buildRequest();
-  const draftKey = JSON.stringify(invalidSrid ? { ...draftRequest, invalidSrid: sridOverride } : draftRequest);
+  const draftKey = JSON.stringify({
+    ...draftRequest,
+    ...(invalidSrid && { invalidSrid: sridOverride }),
+    ...(showGeomSection && {
+      geometrySelection: { mode: geomMode, type: geomType, xColumn, yColumn, wktColumn },
+    }),
+  } satisfies ImportDraft);
   useEffect(() => {
     requestCallbackRef.current = onDraftChange;
   });

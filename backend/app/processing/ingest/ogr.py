@@ -1168,7 +1168,9 @@ async def run_ogrinfo_preview(
                 features = target_layer.get("features", [])
                 metadata["sample_rows"] = [f.get("properties", {}) for f in features]
                 metadata = await flag_unresolved_crs(file_path, metadata)
-                if metadata["extent"] and needs_sample_extents(file_path, metadata):
+                if metadata["geometry_type"] is not None and needs_sample_extents(
+                    file_path, metadata
+                ):
                     metadata["sample_extents"] = await run_in_thread_draining(
                         geojson_sample_extents, features
                     )

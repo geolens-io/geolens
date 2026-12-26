@@ -322,8 +322,17 @@ export type CommitImportRequest = Omit<components['schemas']['CommitRequest'], '
   strict_cog?: boolean;
 };
 
-// Keep an invalid entry editable across remounts without putting it in srid_override.
-export type ImportDraft = CommitImportRequest & { invalidSrid?: string };
+// A remounted form also needs the inputs that aren't part of a valid request.
+export type ImportDraft = CommitImportRequest & {
+  invalidSrid?: string;
+  geometrySelection?: {
+    mode: 'auto' | 'manual' | 'none';
+    type: 'latlng' | 'wkt';
+    xColumn: string;
+    yColumn: string;
+    wktColumn: string;
+  };
+};
 
 export type CommitImportResponse = components['schemas']['CommitResponse'];
 

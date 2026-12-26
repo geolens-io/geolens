@@ -72,6 +72,18 @@ describe('BulkTrackingList', () => {
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('complete', ['table']));
   });
 
+  it('shows a completed job’s table name collision in the summary and details', () => {
+    const message = "Table name 'sample' already exists, using 'sample_2'";
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', rows_processed: 3, warnings: [], warning_message: message } },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry()]} onReset={vi.fn()} />);
+
+    expect(screen.getByText(/finished with warnings/)).toBeVisible();
+    expect(screen.getByText('Warnings')).toBeVisible();
+    expect(screen.getByText(message)).toBeVisible();
+  });
+
   it('shows the warnings of a finished file instead of calling it ready', () => {
     mockUseQueries.mockReturnValue([
       {

@@ -135,7 +135,13 @@ class PreviewResponse(BaseModel):
     )
     coordinates_outside_lonlat: bool = Field(
         default=False,
-        description="True when the file's own geometry is read as EPSG:4326 but has coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range. Coordinate columns of a table are not checked here.",
+        description=(
+            "True when the preview detects coordinates outside the longitude and "
+            "latitude range in geometry read as EPSG:4326. This advisory check uses "
+            "available bounds and a limited sample of geometry. False means no "
+            "problem was detected. Without srid_override, the import removes "
+            "geometry outside that range. The preview skips table coordinate columns."
+        ),
     )
     left_out_formats: list[str] = Field(
         default_factory=list,

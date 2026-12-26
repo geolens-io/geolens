@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { getIngestSourceLabel } from '@/i18n/labels';
@@ -106,7 +106,6 @@ export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgre
   const { data: job, isLoading, isError, error, refetch, isFetching } = useJobStatus(jobId);
   const retryMutation = useRetryJob();
   const cancelMutation = useCancelJob();
-  const warningShownRef = useRef(false);
 
   // Warn before tab close / refresh while an import is still running:
   // navigating away abandons the in-progress ingest. Mirrors the builder's
@@ -123,17 +122,6 @@ export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgre
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [jobInProgress]);
-
-  useEffect(() => {
-    warningShownRef.current = false;
-  }, [jobId]);
-
-  useEffect(() => {
-    if (job?.status === 'complete' && job.warning_message && !warningShownRef.current) {
-      warningShownRef.current = true;
-      toast.warning(job.warning_message);
-    }
-  }, [job?.status, job?.warning_message]);
 
   // A failing GET /jobs/{id} leaves `job` undefined whenever there is no data
   // yet, which would fall into the isLoading/!job branch below and render an
