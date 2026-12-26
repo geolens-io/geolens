@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -433,9 +434,11 @@ function StoryDetailsForm({
         </ul>
       </ConfirmDialog>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-          {t('common:cancel')}
-        </Button>
+        <DialogClose asChild>
+          <Button type="button" variant="outline" disabled={saving}>
+            {t('common:cancel')}
+          </Button>
+        </DialogClose>
         <Button type="submit" disabled={!canSave}>
           {saving ? t('details.saving') : t('details.save')}
         </Button>

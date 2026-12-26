@@ -528,12 +528,13 @@ describe('sharing in the story details dialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it('asks before Escape or X drops a sharing change', async () => {
+  it('asks before Escape, X or Cancel drops a sharing change', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await removeGroup(user, 'Surveyors');
     for (const leave of [
       () => user.keyboard('{Escape}'),
       () => user.click(screen.getByRole('button', { name: 'Close' })),
+      () => user.click(screen.getByRole('button', { name: 'Cancel' })),
     ]) {
       await leave();
       const question = await screen.findByRole('alertdialog', { name: 'Close without saving who has access?' });
@@ -542,6 +543,17 @@ describe('sharing in the story details dialog', () => {
     }
     await user.keyboard('{Escape}');
     await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(writes()).toEqual([]);
+  });
+
+  it('asks before Cancel discards a visibility change alone', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    await pickVisibility(user, 'Public');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    const question = await screen.findByRole('alertdialog', { name: 'Close without saving who has access?' });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(within(question).getByRole('button', { name: 'Discard changes' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(writes()).toEqual([]);
   });
