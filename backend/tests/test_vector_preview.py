@@ -26,6 +26,35 @@ _CEILING = IngestCeilingError(
 )
 
 
+def test_published_sdk_preview_keeps_layers_and_detected_columns(monkeypatch):
+    sdk = Path(__file__).resolve().parents[2] / "sdks" / "python"
+    if not (sdk / "geolens").is_dir():
+        pytest.skip("The API container mounts only the backend.")
+    monkeypatch.syspath_prepend(str(sdk))
+    from geolens.models.layer_preview import LayerPreview
+    from geolens.models.preview_response import PreviewResponse
+    from geolens.models.preview_response_detected_geometry_columns_type_0 import (
+        PreviewResponseDetectedGeometryColumnsType0,
+    )
+
+    columns = {"lat": "latitude", "lon": "longitude"}
+    preview = PreviewResponse(
+        uuid.uuid4(),
+        "samples.xlsx",
+        [],
+        4326,
+        None,
+        5,
+        [],
+        "stations",
+        False,
+        [LayerPreview("stations")],
+        PreviewResponseDetectedGeometryColumnsType0.from_dict(columns),
+    ).to_dict()
+    assert preview["layers"] == [{"name": "stations"}]
+    assert preview["detected_geometry_columns"] == columns
+
+
 async def _run(preview, downloaded=None):
     return await preview_vector_file(
         preview,

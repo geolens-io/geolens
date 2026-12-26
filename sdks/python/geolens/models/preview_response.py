@@ -40,6 +40,12 @@ class PreviewResponse:
         crs_unresolved (bool | Unset): True when the file declares a CRS that could not be resolved to an EPSG code,
             such as a link that was not followed or a name that is not known. crs is then null, and the import needs
             srid_override. Default: False.
+        layers (list[LayerPreview] | None | Unset): List of all layers in multi-layer sources (e.g. GeoPackage). Null
+            for single-layer files.
+        detected_geometry_columns (None | PreviewResponseDetectedGeometryColumnsType0 | Unset): Auto-detected lat/lon or
+            geometry columns for CSV/Excel sources. Null for native geospatial formats.
+        attachments_omitted (bool | None | Unset): True when the file is a geodatabase whose attachment tables were left
+            out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
         crs_required (bool | Unset): True when the file has geometry but no CRS that GeoLens can use, so the import
             fails unless srid_override gives one. Default: False.
         coordinates_outside_lonlat (bool | Unset): True when the file's own geometry is read as EPSG:4326 but has
@@ -47,12 +53,6 @@ class PreviewResponse:
             outside that range. Coordinate columns of a table are not checked here. Default: False.
         left_out_formats (list[str] | Unset): For a ZIP that is imported only in part, the names of the data formats
             left out, such as GeoJSON. Empty when nothing is left out.
-        layers (list[LayerPreview] | None | Unset): List of all layers in multi-layer sources (e.g. GeoPackage). Null
-            for single-layer files.
-        detected_geometry_columns (None | PreviewResponseDetectedGeometryColumnsType0 | Unset): Auto-detected lat/lon or
-            geometry columns for CSV/Excel sources. Null for native geospatial formats.
-        attachments_omitted (bool | None | Unset): True when the file is a geodatabase whose attachment tables were left
-            out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
     """
 
     job_id: UUID
@@ -64,14 +64,14 @@ class PreviewResponse:
     sample_rows: list[PreviewResponseSampleRowsItem]
     layer_name: str
     crs_unresolved: bool | Unset = False
-    crs_required: bool | Unset = False
-    coordinates_outside_lonlat: bool | Unset = False
-    left_out_formats: list[str] | Unset = UNSET
     layers: list[LayerPreview] | None | Unset = UNSET
     detected_geometry_columns: (
         None | PreviewResponseDetectedGeometryColumnsType0 | Unset
     ) = UNSET
     attachments_omitted: bool | None | Unset = UNSET
+    crs_required: bool | Unset = False
+    coordinates_outside_lonlat: bool | Unset = False
+    left_out_formats: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,14 +107,6 @@ class PreviewResponse:
 
         crs_unresolved = self.crs_unresolved
 
-        crs_required = self.crs_required
-
-        coordinates_outside_lonlat = self.coordinates_outside_lonlat
-
-        left_out_formats: list[str] | Unset = UNSET
-        if not isinstance(self.left_out_formats, Unset):
-            left_out_formats = self.left_out_formats
-
         layers: list[dict[str, Any]] | None | Unset
         if isinstance(self.layers, Unset):
             layers = UNSET
@@ -143,6 +135,14 @@ class PreviewResponse:
         else:
             attachments_omitted = self.attachments_omitted
 
+        crs_required = self.crs_required
+
+        coordinates_outside_lonlat = self.coordinates_outside_lonlat
+
+        left_out_formats: list[str] | Unset = UNSET
+        if not isinstance(self.left_out_formats, Unset):
+            left_out_formats = self.left_out_formats
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -159,18 +159,18 @@ class PreviewResponse:
         )
         if crs_unresolved is not UNSET:
             field_dict["crs_unresolved"] = crs_unresolved
-        if crs_required is not UNSET:
-            field_dict["crs_required"] = crs_required
-        if coordinates_outside_lonlat is not UNSET:
-            field_dict["coordinates_outside_lonlat"] = coordinates_outside_lonlat
-        if left_out_formats is not UNSET:
-            field_dict["left_out_formats"] = left_out_formats
         if layers is not UNSET:
             field_dict["layers"] = layers
         if detected_geometry_columns is not UNSET:
             field_dict["detected_geometry_columns"] = detected_geometry_columns
         if attachments_omitted is not UNSET:
             field_dict["attachments_omitted"] = attachments_omitted
+        if crs_required is not UNSET:
+            field_dict["crs_required"] = crs_required
+        if coordinates_outside_lonlat is not UNSET:
+            field_dict["coordinates_outside_lonlat"] = coordinates_outside_lonlat
+        if left_out_formats is not UNSET:
+            field_dict["left_out_formats"] = left_out_formats
 
         return field_dict
 
@@ -236,12 +236,6 @@ class PreviewResponse:
 
         crs_unresolved = d.pop("crs_unresolved", UNSET)
 
-        crs_required = d.pop("crs_required", UNSET)
-
-        coordinates_outside_lonlat = d.pop("coordinates_outside_lonlat", UNSET)
-
-        left_out_formats = cast(list[str], d.pop("left_out_formats", UNSET))
-
         def _parse_layers(data: object) -> list[LayerPreview] | None | Unset:
             if data is None:
                 return data
@@ -300,6 +294,12 @@ class PreviewResponse:
             d.pop("attachments_omitted", UNSET)
         )
 
+        crs_required = d.pop("crs_required", UNSET)
+
+        coordinates_outside_lonlat = d.pop("coordinates_outside_lonlat", UNSET)
+
+        left_out_formats = cast(list[str], d.pop("left_out_formats", UNSET))
+
         preview_response = cls(
             job_id=job_id,
             source_filename=source_filename,
@@ -310,12 +310,12 @@ class PreviewResponse:
             sample_rows=sample_rows,
             layer_name=layer_name,
             crs_unresolved=crs_unresolved,
-            crs_required=crs_required,
-            coordinates_outside_lonlat=coordinates_outside_lonlat,
-            left_out_formats=left_out_formats,
             layers=layers,
             detected_geometry_columns=detected_geometry_columns,
             attachments_omitted=attachments_omitted,
+            crs_required=crs_required,
+            coordinates_outside_lonlat=coordinates_outside_lonlat,
+            left_out_formats=left_out_formats,
         )
 
         preview_response.additional_properties = d

@@ -16008,23 +16008,6 @@ export interface components {
              */
             crs_unresolved: boolean;
             /**
-             * Crs Required
-             * @description True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.
-             * @default false
-             */
-            crs_required: boolean;
-            /**
-             * Coordinates Outside Lonlat
-             * @description True when the file's own geometry is read as EPSG:4326 but has coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range. Coordinate columns of a table are not checked here.
-             * @default false
-             */
-            coordinates_outside_lonlat: boolean;
-            /**
-             * Left Out Formats
-             * @description For a ZIP that is imported only in part, the names of the data formats left out, such as GeoJSON. Empty when nothing is left out.
-             */
-            left_out_formats?: string[];
-            /**
              * Geometry Type
              * @description Detected geometry type (Point, LineString, Polygon, MultiPolygon, etc.), or null for non-spatial data.
              */
@@ -16063,6 +16046,23 @@ export interface components {
              * @description True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
              */
             attachments_omitted?: boolean | null;
+            /**
+             * Crs Required
+             * @description True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.
+             * @default false
+             */
+            crs_required: boolean;
+            /**
+             * Coordinates Outside Lonlat
+             * @description True when the file's own geometry is read as EPSG:4326 but has coordinates outside the range of longitude and latitude. Without srid_override, the import removes geometry outside that range. Coordinate columns of a table are not checked here.
+             * @default false
+             */
+            coordinates_outside_lonlat: boolean;
+            /**
+             * Left Out Formats
+             * @description For a ZIP that is imported only in part, the names of the data formats left out, such as GeoJSON. Empty when nothing is left out.
+             */
+            left_out_formats?: string[];
         };
         /**
          * PreviousVersionResponse
