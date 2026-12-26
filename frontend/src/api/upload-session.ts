@@ -3,7 +3,7 @@ import { commitFanOut } from './datasets';
 import { ApiError } from './client';
 import { useAuthStore } from '@/stores/auth-store';
 import { randomId } from '@/lib/random-id';
-import { detectedGeometryRequest, inferImportedKind, isFilePreview, layerCrsReview, needsCrs, stripExtension } from '@/lib/import-preview';
+import { detectedGeometryRequest, inferImportedKind, isFilePreview, keepLayerChoices, layerCrsReview, needsCrs, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
   ImportDraft,
@@ -198,7 +198,9 @@ export function startUploadEntry(
  */
 export function startLayerPreview(id: string, jobId: string, layerName: string): void {
   const entry = current?.entries.get(id);
-  if (entry?.status !== 'preview') return;
+  if (entry?.status !== 'preview' || entry.jobId !== jobId) return;
+  const previous = entry.previewData;
+  const choices = previous?.job_id === jobId && isFilePreview(previous) ? previous.layers : null;
 
   entry.status = 'previewing';
   notify();
@@ -206,7 +208,7 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
   void (async () => {
     try {
       const preview = await previewFile(jobId, layerName);
-      entry.previewData = preview;
+      entry.previewData = keepLayerChoices(preview, jobId, layerName, choices);
       entry.status = 'preview';
       entry.error = null;
       // The draft's CRS and geometry columns belong to the previous layer.

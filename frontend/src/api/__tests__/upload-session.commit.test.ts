@@ -87,6 +87,28 @@ describe('upload commit policy', () => {
     expect(peekUploadBatch()?.canTrack).toBe(true);
   });
 
+  test('a targeted fallback keeps the selected layer for defaults without enabling fan-out', async () => {
+    await startMultiLayerEntry();
+    mockPreviewFile.mockResolvedValueOnce({
+      job_id: 'job-multi', source_filename: 'survey.gpkg', layer_name: 'stations',
+      layers: null, geometry_type: 'Point', crs: 4326, crs_required: false,
+    });
+    startLayerPreview('multi', 'job-multi', 'stations');
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await expect(commitUploadFanOut('multi')).resolves.toBeNull();
+    expect(mockCommitFanOut).not.toHaveBeenCalled();
+    mockCommitImport.mockResolvedValueOnce({});
+    await commitUploadEntries();
+    expect(mockCommitImport).toHaveBeenCalledWith('job-multi', { title: 'survey', layer_name: 'stations' });
+  });
+
+  test('a selection from another job cannot change the reviewed file', async () => {
+    await startMultiLayerEntry();
+    startLayerPreview('multi', 'old-job', 'stations');
+    expect(mockPreviewFile).toHaveBeenCalledTimes(1);
+    expect(statusOf('multi')).toBe('preview');
+  });
+
   test('batch defaults use preview filenames and selected layers and skip refused requests', async () => {
     await startMultiLayerEntry();
     await startReviewedEntry('e2', 'job-2');

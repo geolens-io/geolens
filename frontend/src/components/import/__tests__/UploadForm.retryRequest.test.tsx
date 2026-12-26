@@ -227,6 +227,29 @@ describe('review drafts', () => {
     expect(mockCommitImport).toHaveBeenLastCalledWith('a.zip', { title: 'a', srid_override: 3857 });
   });
 
+  test('a named preview without a layer list keeps the choice and override but leaves siblings unchecked', async () => {
+    const user = userEvent.setup();
+    const file = { ...PREVIEW, source_filename: 'survey.zip' };
+    droppedFiles = [new File([''], 'survey.zip')];
+    mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+    mockPreviewFile.mockResolvedValueOnce({
+      ...file, layers: [{ name: 'roads', crs_required: false }, { name: 'paths', crs_required: false }],
+    }).mockResolvedValueOnce({ ...file, layer_name: 'paths', crs_required: true, layers: null });
+    mockCommitImport.mockResolvedValue({});
+    const view = render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    await screen.findByLabelText('metadata.nameLabel');
+    const id = peekUploadBatch()!.entries[0].id;
+    await act(async () => startLayerPreview(id, 'job-1', 'paths'));
+    await user.type(await screen.findByLabelText('metadata.crsLabel'), '2056');
+    expect(screen.getByTestId(`ingest-all-layers-${id}`)).toHaveAccessibleDescription(/bulk.layersUncheckedCrs/);
+    view.unmount();
+
+    render(<UploadForm />);
+    await user.click(await screen.findByRole('button', { name: 'metadata.importDataset' }));
+    expect(mockCommitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths', srid_override: 2056 }));
+  });
+
   test('a kept review commits the layer it shows', async () => {
     const user = userEvent.setup();
     mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });

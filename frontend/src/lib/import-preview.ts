@@ -19,6 +19,26 @@ export function isFilePreview(data: AnyPreview): data is FilePreviewResponse {
   return 'layers' in data || 'layer_name' in data;
 }
 
+/** A named GDAL fallback can report only the chosen layer. Keep the picker
+ * for this job without treating its siblings as checked by the new preview. */
+export function keepLayerChoices(
+  preview: AnyPreview,
+  jobId: string,
+  selected: string,
+  choices: FilePreviewResponse['layers'],
+): AnyPreview {
+  if (!isFilePreview(preview) || preview.job_id !== jobId || preview.layer_name !== selected
+      || preview.layers?.length || !choices || choices.length < 2
+      || !choices.some((layer) => layer.name === selected)) return preview;
+  return {
+    ...preview,
+    layers: choices.map((layer) => ({
+      ...layer,
+      crs_required: layer.name === selected ? preview.crs_required ?? null : null,
+    })),
+  };
+}
+
 export function leftOutFormats(preview: AnyPreview | null): string[] {
   return preview && isFilePreview(preview) ? preview.left_out_formats ?? [] : [];
 }

@@ -70,6 +70,28 @@ test('a file URL review comes back with its layer and edits', async () => {
   expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
 });
 
+test('a File URL layer choice survives a named preview with no list and a tab switch', async () => {
+  Element.prototype.hasPointerCapture = vi.fn();
+  Element.prototype.scrollIntoView = vi.fn();
+  const user = userEvent.setup();
+  api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  api.previewFile.mockResolvedValueOnce(PREVIEW).mockResolvedValue({
+    ...PREVIEW, layer_name: 'paths', layers: null, crs: null, crs_required: true,
+  });
+  commitImport.mockResolvedValue({});
+  startUrlImport('https://files.example.test/roads.gpkg');
+  const view = render(<UrlImportForm />);
+  await user.click(await screen.findByRole('combobox', { name: 'Layer' }));
+  await user.click(await screen.findByRole('option', { name: /paths/ }));
+  await user.type(await screen.findByLabelText('CRS Override'), '2056');
+  view.unmount();
+
+  render(<UrlImportForm />);
+  await user.click(await screen.findByRole('button', { name: 'Import Dataset' }));
+  expect(commitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths', srid_override: 2056 }));
+  expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
+});
+
 test('a file URL import refused while the tab was closed comes back with its layer and edits', async () => {
   api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
   api.previewFile.mockResolvedValue({ ...PREVIEW, layer_name: 'paths' });

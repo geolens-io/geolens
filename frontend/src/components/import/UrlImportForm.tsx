@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Link as LinkIcon } from 'lucide-react';
 import { ApiError } from '@/api/client';
-import { previewFile, commitImport, getJobStatus, cancelJob } from '@/api/ingest';
+import { commitImport, getJobStatus, cancelJob } from '@/api/ingest';
 import {
   clearUrlImport,
   attachUrlImportCommit,
   peekUrlImport,
+  previewUrlImport,
   setUrlImportDraft,
   startUrlImport,
   urlImportDraft,
@@ -71,12 +72,6 @@ function isGoneError(err: unknown): boolean {
   return err instanceof ApiError && [404, 410].includes(err.status);
 }
 
-/** Preview the layer whose form values were kept, or else the server's default. */
-function previewKeptLayer(jobId: string) {
-  const layer = peekUrlImport()?.draft?.layer;
-  return layer ? previewFile(jobId, layer) : previewFile(jobId);
-}
-
 /**
  * Import a dataset straight from an HTTP(S) file URL.
  *
@@ -92,7 +87,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   const [url, setUrl] = useState(initialUrl);
   const [filename, setFilename] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewFile>> | null>(null);
+  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewUrlImport>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Survives a resume, where previewData does not.
   const [isRaster, setIsRaster] = useState(false);
@@ -212,7 +207,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
       setStep('previewing');
       setError(null);
       try {
-        const preview = await previewKeptLayer(id);
+        const preview = await previewUrlImport(id);
         if (!mountedRef.current) return;
         setPreviewData(preview);
         setStep('review');
@@ -335,7 +330,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
           err instanceof ApiError ? err.message : t('urlImport.commitFailed');
         setError(msg);
         try {
-          const preview = await previewKeptLayer(committingJobId);
+          const preview = await previewUrlImport(committingJobId);
           if (!mountedRef.current) return;
           setPreviewData(preview);
           setStep('review');
@@ -391,7 +386,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
     setStep('previewing');
     setError(null);
     try {
-      const preview = await previewFile(jobId, layerName);
+      const preview = await previewUrlImport(jobId, layerName);
       setPreviewData(preview);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : t('urlImport.previewFailed');

@@ -1,6 +1,7 @@
-import { uploadFromUrl } from './ingest';
+import { previewFile, uploadFromUrl } from './ingest';
+import { isFilePreview, keepLayerChoices } from '@/lib/import-preview';
 import { useAuthStore } from '@/stores/auth-store';
-import type { CommitImportRequest, CommitImportResponse, UrlUploadKind, UploadResponse } from '@/types/api';
+import type { CommitImportRequest, CommitImportResponse, FilePreviewResponse, UrlUploadKind, UploadResponse } from '@/types/api';
 
 /**
  * The in-flight URL import, owned OUTSIDE React.
@@ -56,6 +57,8 @@ export interface UrlImportSession {
    * Null for an anonymous session, which matches no signed-in identity.
    */
   ownerId: string | null;
+  /** The last list offered for this job, for named previews that omit it. */
+  layers: FilePreviewResponse['layers'];
   /** What the review form holds, and which layer of a multi-layer file it is for. */
   draft: { layer: string | null; request: CommitImportRequest } | null;
 }
@@ -96,6 +99,7 @@ export function startUrlImport(
     commit: null,
     isRaster: false,
     ownerId: useAuthStore.getState().user?.id ?? null,
+    layers: null,
     draft: null,
   };
   current = session;
@@ -110,6 +114,16 @@ export function startUrlImport(
     },
   );
   return session;
+}
+
+/** Preview an explicit choice, the draft's layer on resume, or the server's default. */
+export async function previewUrlImport(jobId: string, selected?: string) {
+  const session = peekUrlImport();
+  const layer = selected ?? (session?.jobId === jobId ? session.draft?.layer : null);
+  const preview = layer ? await previewFile(jobId, layer) : await previewFile(jobId);
+  if (session?.jobId !== jobId || preview.job_id !== jobId || !isFilePreview(preview)) return preview;
+  if (preview.layers?.length) session.layers = preview.layers;
+  return layer ? keepLayerChoices(preview, jobId, layer, session.layers) : preview;
 }
 
 /**
