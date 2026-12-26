@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueries } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, CheckCircle2, Layers, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { leftOutFormats } from '@/lib/import-preview';
+import { isFilePreview, leftOutFormats } from '@/lib/import-preview';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { JobProgress } from './JobProgress';
@@ -74,12 +74,26 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     return [job.dataset_id];
   });
 
+  const archives = new Map<string, { name: string | null; formats: string[] }>();
+  for (const { previewData, jobId } of trackable) {
+    if (previewData && isFilePreview(previewData) && previewData.job_id !== jobId && previewData.left_out_formats?.length) {
+      archives.set(previewData.job_id, { name: previewData.source_filename, formats: previewData.left_out_formats });
+    }
+  }
+  const archiveNotices = Array.from(archives, ([id, archive]) => (
+    <p key={id} className="px-4 py-3 text-sm [overflow-wrap:anywhere]">
+      {archive.name && <strong>{archive.name}</strong>}{' '}
+      {t('complete.archiveLeftOut', { formats: archive.formats.join(', ') })}
+    </p>
+  ));
+
   const completedEntries = trackable.flatMap((entry, index) => {
     const job = jobQueries[index]?.data;
     if (job?.status !== 'complete' || !job.dataset_id) return [];
     const formats = leftOutFormats(entry.previewData);
     return [{
-      omitted: formats.length > 0 ? t('complete.archiveLeftOut', { formats: formats.join(', ') }) : null,
+      omitted: formats.length > 0 && entry.previewData?.job_id === entry.jobId
+        ? t('complete.archiveLeftOut', { formats: formats.join(', ') }) : null,
       warnings: formats.length > 0 || hasIngestWarnings(job),
       datasetId: job.dataset_id,
       title: entry.submittedTitle ?? job.source_filename ?? entry.fileName,
@@ -203,6 +217,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
               </div>
             ))}
           </dl>
+
+          {archiveNotices}
 
           {/* Completed dataset rows */}
           <div>
@@ -332,6 +348,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
           </div>
         </div>
       )}
+
+      {archiveNotices}
 
       {/* Completed entries summary */}
       {completedEntries.length > 0 && (

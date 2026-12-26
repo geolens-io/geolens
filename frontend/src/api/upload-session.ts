@@ -391,7 +391,8 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
             fileName: title,
             status: 'committed',
             jobId: r.new_job_id,
-            previewData: null,
+            // The ZIP belongs to the parent job, even after its review row is gone.
+            previewData: preview.left_out_formats?.length ? preview : null,
             kind: null,
             error: null,
             progress: null,
