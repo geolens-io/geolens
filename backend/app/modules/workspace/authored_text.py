@@ -21,8 +21,7 @@ from app.core.url_redaction import (
 # break may split, or a scheme without one whose address has a query.
 _SCHEME = r"[A-Za-z0-9][A-Za-z0-9+.-]{0,63}\s{0,4}:"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}\s{{0,4}}/\s{{0,4}}/")
-_USER_INFO_RE = re.compile(r"(?<=/)/[^\s/?#<>\[]*[\t\r\n]*@")
-_URL_CONTINUATION_RE = re.compile(r"@|[?&][^\s/?#&=@<>\[\]()]+[=@]")
+_LINK_TAIL_RE = re.compile(r"[^\s<>]*(?:[\t\r\n]+@[^\s<>]*)?")
 _ADDRESS_RE = re.compile(
     rf"{_SCHEME}(?:\s{{0,4}}/|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
 )
@@ -33,7 +32,9 @@ _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
-_MARKDOWN_LINK_RE = re.compile(rf"!?\[[^\[\]\r\n]*\]\({_WITH_HOST_RE.pattern}")
+_MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
+_MARKDOWN_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}{_WITH_HOST_RE.pattern}")
+_FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
 _MARKDOWN_TITLE_RE = re.compile(r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)""")
 _CLOSERS = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'", "`": "`"}
 _TAIL = ".,;:!?\"'()[]{}<>*|»”’“…"
@@ -128,6 +129,37 @@ def _trimmed(text: str, start: int, end: int) -> int:
     return trimmed
 
 
+def _continued_until(text: str, start: int, close: int) -> int:
+    """The earliest possible end of the link after a candidate closing mark."""
+    tail = _LINK_TAIL_RE.match(text, close + 1)
+    if not tail or not tail[0]:
+        return close
+    following = _FOLLOWING_LINK_RE.search(text, close + 1, tail.end())
+    end = following.start() if following else tail.end()
+    # A complete host and port can precede a separate contact address.
+    # A password can also contain the punctuation enclosing the link.
+    if text[close + 1] in ",;\t\r\n" and _MENTION_RE.fullmatch(
+        text[close + 1 : end].lstrip(",;\t\r\n")
+    ):
+        address = _joined(text[start:close]).partition("://")[2]
+        host = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
+        if (
+            _HOST_RE.fullmatch(host)
+            or _is_ipv6_host(host)
+            or re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", host)
+        ):
+            return close
+    # An unmatched closing mark can be a literal part of the path or token.
+    # Reconsider the last one before whitespace, markup or a separate URL.
+    last = text.rfind(text[close], close, end)
+    if last > close:
+        return last
+    if not following and text[close + 1].isalnum():
+        return end
+    marker = max(text.rfind("@", close, end), text.rfind("=", close, end))
+    return max(close, marker + 1)
+
+
 def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
     """The end of the address at ``start``, and whether the text closes it there.
 
@@ -138,21 +170,13 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
     opened = start - len(prefix[0]) if prefix else start
     opener = text[max(0, opened - 1) : opened]
     closer = _CLOSERS.get(opener)
-    user_info_end = after_scheme
+    continued_until = after_scheme
     depth = 0
     sentence_end = None
     in_query = False
     separator = None
     for i in range(after_scheme, len(text)):
         char = text[i]
-        # User info can contain closing punctuation. Without a password
-        # delimiter, a separator before an email or @name ends the link.
-        if (
-            char == "/"
-            and (user_info := _USER_INFO_RE.match(text, i))
-            and (":" in user_info[0] or not re.search(r"[\s,;]", user_info[0]))
-        ):
-            user_info_end = user_info.end()
         if char.isspace():
             if text.endswith("](", 0, opened) and _MARKDOWN_TITLE_RE.match(text, i):
                 return separator or sentence_end or i, True
@@ -164,10 +188,10 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
             # another query continues the outer URL's parameters.
             separator = separator or i
         elif char == "?":
-            if separator:
-                return separator, True
-            if sentence_end and _WITH_HOST_RE.search(text, sentence_end, i):
-                return sentence_end, True
+            if separator or (
+                sentence_end and _WITH_HOST_RE.search(text, sentence_end, i)
+            ):
+                return separator or sentence_end, True
             in_query = True
         elif char == "&":
             separator = None
@@ -177,15 +201,13 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
             sentence_end = None
         elif char in "。！？" and sentence_end is None:
             sentence_end = i
-        if (char == "<" and _HTML_TAG_RE.match(text, i)) or (
-            char == closer
-            and i >= user_info_end
-            and not depth
-            and not text[i + 1 : i + 2].isalnum()
-            and not _URL_CONTINUATION_RE.match(text, i + 1)
-        ):
+        if char == "<" and _HTML_TAG_RE.match(text, i):
             return separator or sentence_end or i, True
-        if closer in (")", "]") and i >= user_info_end:
+        if char == closer and not depth and i >= continued_until:
+            continued_until = _continued_until(text, start, i)
+            if continued_until == i:
+                return separator or sentence_end or i, True
+        if closer in (")", "]") and i >= continued_until:
             depth += (char == opener) - (char == closer and depth > 0)
     else:
         i = len(text)
