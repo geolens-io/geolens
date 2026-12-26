@@ -230,6 +230,10 @@ def test_only_the_link_with_a_credential_is_cut(written, kept):
             "A https://a.example in a text.",
         ),
         (
+            "A https://user:123{gap}more{gap}RETzz@a.example in a text.",
+            "A https://a.example in a text.",
+        ),
+        (
             "A https://u:zz@SEC{gap}RETzz@a.example/x in a text.",
             "A https://a.example/x in a text.",
         ),
@@ -283,6 +287,11 @@ def test_a_break_anywhere_in_a_link_hides_no_credential(written):
         "See https://GIS.Example:8443/wms?service=WMS&layers=a,b for coverage.",
         "https://GIS.Example:8443/WMS?contact=maps@city.example",
         "See https://intranet or contact maps@example.org.",
+        "See https://intranet or contact maps+team@example.org.",
+        "See https://intranet. Contact maps@example.org.",
+        "See https://intranet:8443 or contact maps@example.org.",
+        "See https://[2001:db8::1] or contact maps@example.org.",
+        "See https://[2001:db8::1]:8443. Contact maps@example.org.",
     ],
 )
 def test_export_keeps_authored_map_links(written):

@@ -261,6 +261,27 @@ def _credential_end(text: str, start: int, end: int) -> int:
     return kept
 
 
+def _mention_after_host(name: str, between: str, word: str) -> bool:
+    if word != "@" and not _MENTION_RE.fullmatch(word):
+        return False
+    # Keep the IPv6 closing bracket and a possible password delimiter.
+    authority = name.rstrip(_TAIL.replace("]", "").replace(":", ""))
+    if _HOST_RE.fullmatch(authority) or _is_ipv6_host(authority):
+        return True
+    # A single label and numeric port can also start a wrapped username
+    # and password. Require intervening prose with no credential fragments.
+    label, separator, port = authority.partition(":")
+    return bool(
+        re.fullmatch(_LABEL, label)
+        and (not separator or re.fullmatch(r"\d{1,5}", port))
+        and between.strip()
+        and not re.search(r"[\t\r\n:]", between)
+        and _is_plain(label)
+        and all(_is_plain(part) for part in between.split())
+        and (not port or _is_plain(word.partition("@")[0]))
+    )
+
+
 def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     """The part of ``text`` to cut when a space or line break splits a credential.
 
@@ -272,7 +293,6 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     # The host of the last address, where one is nested in another's query.
     authority = re.split(r":\s*/\s*/\s*", rest[: end - start])[-1]
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
-    has_host = _HOST_RE.fullmatch(name.strip(_TAIL)) is not None
     at = to = end - start
     for _ in range(_MAX_FALSE_STARTS):
         if not _holds_credential(rest):
@@ -285,24 +305,15 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
             return None
         at, to = words[nth]
         word, before = rest[at:to], rest[:at]
-        wrapped = not re.search(r"[^\S\t\r\n]", before[end - start :])
+        between = before[end - start :]
+        wrapped = not re.search(r"[^\S\t\r\n]", between)
         near = at <= _MAX_SPREAD
         user_info = re.split(r":\s*/\s*/\s*", before)[-1]
         if "@" in word and not re.search(r"[/?#]", user_info):
             split = ":" in name or re.search(r":\S", user_info)
-            # A single label could start a wrapped username. Require intervening
-            # prose and no password delimiter before treating it as an intranet host.
-            intranet = (
-                nth > 0
-                and not wrapped
-                and ":" not in user_info
-                and not _LINE_BREAK_RE.search(user_info)
-                and re.fullmatch(_LABEL, name)
-                and all(_is_plain(part) for part in user_info.split())
-            )
-            if not (
-                (has_host or intranet) and (word == "@" or _MENTION_RE.fullmatch(word))
-            ) and (wrapped or (near and (nth <= 2 or split))):
+            if not _mention_after_host(name, between, word) and (
+                wrapped or (near and (nth <= 2 or split))
+            ):
                 return start, start + to
             # Another sentence's email address, not this address's user info.
             rest = rest.replace("@", "a")
