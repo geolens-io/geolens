@@ -87,6 +87,22 @@ describe('upload commit policy', () => {
     expect(peekUploadBatch()?.canTrack).toBe(true);
   });
 
+  test.each(['', 'unlisted'])('a file with no listed layer selected (%s) is left in review for individual and default commits', async (layerName) => {
+    mockUploadFile.mockResolvedValueOnce({ job_id: 'job-multi' });
+    mockPreviewFile.mockResolvedValueOnce({
+      job_id: 'job-multi', layer_name: layerName, layers: [{ name: 'roads' }, { name: 'stations' }],
+    });
+    startUploadEntry('multi', new File([''], 'survey.zip'), false);
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await startReviewedEntry('other', 'job-2');
+    await mockCommitImport.withImplementation(async () => ({}), async () => {
+      await expect(commitUploadEntry('multi', { title: 'Survey' })).resolves.toBe(false);
+      await commitUploadEntries();
+      expect(mockCommitImport.mock.calls).toEqual([['job-2', { title: 'other' }]]);
+      expect(statusOf('multi')).toBe('preview');
+    });
+  });
+
   test('a targeted fallback keeps the selected layer for defaults without enabling fan-out', async () => {
     await startMultiLayerEntry();
     mockPreviewFile.mockResolvedValueOnce({

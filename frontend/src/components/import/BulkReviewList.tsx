@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from 'react-i18next';
 import { Layers, X, ChevronDown, ChevronRight, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { layerCrsReview, leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
+import { layerCrsReview, leftOutFormats, MAX_IMPORT_SRID, needsLayerChoice } from '@/lib/import-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -254,6 +254,7 @@ function ReviewFormBlock({
       <ImportMetadataForm
         defaultName={preview.source_filename ?? entry.fileName}
         {...crsFormProps(preview, t)}
+        needsLayerChoice={needsLayerChoice(preview)}
         onCommit={(req) => onCommitSingle(entry.id, req)}
         isCommitting={isCommitting}
         initialRequest={initialRequest}
@@ -324,6 +325,7 @@ export function BulkReviewList({
   };
   const pillStatus = (e: FileEntry) => {
     if (e.status !== 'preview') return e.status;
+    if (needsLayerChoice(e.previewData)) return 'needs-layer';
     if (lacksCrs(e)) return 'needs-crs';
     return e.previewData && isFilePreview(e.previewData)
       && coordinatesNeedCheck(e.previewData, drafts[e.id]?.srid) ? 'check-crs' : e.status;
@@ -346,7 +348,7 @@ export function BulkReviewList({
   const { readyCount, rasterReadyCount, vectorCount, rasterCount, tableCount, tilesetCount, pointcloudCount, hasMultiLayerFile } = useMemo(() => {
     let ready = 0, rasterReady = 0, vec = 0, ras = 0, tab = 0, tiles = 0, clouds = 0, multiLayer = false;
     for (const e of entries) {
-      if (e.status === 'preview' && !lacksCrs(e)) {
+      if (e.status === 'preview' && !needsLayerChoice(e.previewData) && !lacksCrs(e)) {
         ready++;
         if (e.previewData && isRasterPreview(e.previewData)) rasterReady++;
       }
@@ -565,12 +567,13 @@ export function BulkReviewList({
                             would re-enable the commit button against a
                             request that cannot be recalled. */}
                         <Select
-                          value={entry.previewData.layer_name}
+                          value={needsLayerChoice(entry.previewData) ? '' : entry.previewData.layer_name}
+                          required
                           onValueChange={(v) => onSheetChange?.(entry.id, v)}
                           disabled={entry.status === 'committing'}
                         >
                           <SelectTrigger id={`sheet-${entry.id}`} className="w-full max-w-xs">
-                            <SelectValue />
+                            <SelectValue placeholder={t('layerPicker.title')} />
                           </SelectTrigger>
                           <SelectContent>
                             {entry.previewData.layers.map((layer) => (
@@ -696,7 +699,7 @@ export function BulkReviewList({
               {t('bulk.defaultsConfirmDescription')}
               {entries.some((e) => pillStatus(e) === 'check-crs') && ` ${t('bulk.defaultsConfirmCheckCrs')}`}
               {entries.map((entry) => {
-                if (entry.status !== 'preview' || lacksCrs(entry)) return null;
+                if (entry.status !== 'preview' || needsLayerChoice(entry.previewData) || lacksCrs(entry)) return null;
                 const formats = leftOutFormats(entry.previewData);
                 return formats.length > 0 && (
                   <span key={entry.id} className="mt-2 block [overflow-wrap:anywhere]">

@@ -28,6 +28,7 @@ vi.mock('@/api/datasets', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
+      if (key === 'bulk.sheetOption') return opts?.name;
       if (typeof opts?.defaultValue === 'string') return opts.defaultValue;
       return key;
     },
@@ -227,20 +228,29 @@ describe('review drafts', () => {
     expect(mockCommitImport).toHaveBeenLastCalledWith('a.zip', { title: 'a', srid_override: 3857 });
   });
 
-  test('a named preview without a layer list keeps the choice and override but leaves siblings unchecked', async () => {
+  test.each(['', 'roads'])('a named preview without a list keeps the choice and override from "%s"', async (initialLayer) => {
+    Element.prototype.hasPointerCapture = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
     const user = userEvent.setup();
     const file = { ...PREVIEW, source_filename: 'survey.zip' };
     droppedFiles = [new File([''], 'survey.zip')];
     mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
     mockPreviewFile.mockResolvedValueOnce({
-      ...file, layers: [{ name: 'roads', crs_required: false }, { name: 'paths', crs_required: false }],
+      ...file, layer_name: initialLayer,
+      layers: ['roads', 'paths'].map((name) => ({ name, crs_required: initialLayer ? false : null })),
     }).mockResolvedValueOnce({ ...file, layer_name: 'paths', crs_required: true, layers: null });
     mockCommitImport.mockResolvedValue({});
     const view = render(<UploadForm />);
     await user.click(screen.getByTestId('simulate-drop'));
     await screen.findByLabelText('metadata.nameLabel');
     const id = peekUploadBatch()!.entries[0].id;
-    await act(async () => startLayerPreview(id, 'job-1', 'paths'));
+    const picker = screen.getByLabelText('bulk.layerLabel');
+    if (!initialLayer) {
+      expect(screen.getByRole('button', { name: 'metadata.importDataset' })).toBeDisabled();
+      expect(picker).toHaveTextContent('layerPicker.title');
+    }
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: /paths/ }));
     await user.type(await screen.findByLabelText('metadata.crsLabel'), '2056');
     expect(screen.getByTestId(`ingest-all-layers-${id}`)).toHaveAccessibleDescription(/bulk.layersUncheckedCrs/);
     view.unmount();

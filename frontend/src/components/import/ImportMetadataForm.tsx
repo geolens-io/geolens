@@ -22,6 +22,7 @@ interface ImportMetadataFormProps {
   detectedCrs: number | null;
   onCommit: (metadata: CommitImportRequest) => void;
   isCommitting: boolean;
+  needsLayerChoice?: boolean;
   /** Replaces the CRS help text when the source has no CRS to override. */
   crsHelpText?: string;
   /** The import fails without a CRS, so the form can't be sent until one is entered. */
@@ -87,6 +88,7 @@ export function ImportMetadataForm({
   detectedCrs,
   onCommit,
   isCommitting,
+  needsLayerChoice = false,
   crsHelpText,
   crsRequired = false,
   canReplaceCrs = false,
@@ -203,7 +205,7 @@ export function ImportMetadataForm({
   const invalidSrid = badInput || (sridOverride !== '' &&
     (!/^\d+$/.test(sridOverride) || parsedSrid < 1 || parsedSrid > MAX_IMPORT_SRID));
   const draftSrid = invalidSrid || !sridOverride ? null : parsedSrid;
-  const crsBlocksCommit = invalidSrid || (crsRequired && !draftSrid);
+  const commitBlocked = needsLayerChoice || invalidSrid || (crsRequired && !draftSrid);
   const warnOutsideLonLat = coordinatesOutsideLonLat && (draftSrid === null || draftSrid === 4326);
   useEffect(() => {
     draftCallbackRef.current?.({ geometry: draftGeometry, srid: draftSrid, ...(invalidSrid && { invalidSrid }) });
@@ -257,7 +259,7 @@ export function ImportMetadataForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submittingRef.current || crsBlocksCommit) return;
+    if (submittingRef.current || commitBlocked) return;
     submittingRef.current = true;
     // Reset after the commit callback completes (or fails)
     queueMicrotask(() => { submittingRef.current = false; });
@@ -626,7 +628,7 @@ export function ImportMetadataForm({
             </>
           )}
 
-          <Button type="submit" disabled={isCommitting || !name.trim() || crsBlocksCommit}>
+          <Button type="submit" disabled={isCommitting || !name.trim() || commitBlocked}>
             {isCommitting && <Loader2 className="size-4 animate-spin" />}
             {isCommitting ? t('metadata.importing') : t('metadata.importDataset')}
           </Button>

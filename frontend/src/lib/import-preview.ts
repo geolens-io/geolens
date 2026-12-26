@@ -19,6 +19,12 @@ export function isFilePreview(data: AnyPreview): data is FilePreviewResponse {
   return 'layers' in data || 'layer_name' in data;
 }
 
+/** A text-only preview can list layers without selecting one. */
+export function needsLayerChoice(preview: AnyPreview | null): boolean {
+  if (!preview || !isFilePreview(preview) || !preview.layers || preview.layers.length < 2) return false;
+  return !preview.layer_name || !preview.layers.some((layer) => layer.name === preview.layer_name);
+}
+
 /** A named GDAL fallback can report only the chosen layer. Keep the picker
  * for this job without treating its siblings as checked by the new preview. */
 export function keepLayerChoices(

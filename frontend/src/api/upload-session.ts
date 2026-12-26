@@ -3,7 +3,7 @@ import { commitFanOut } from './datasets';
 import { ApiError } from './client';
 import { useAuthStore } from '@/stores/auth-store';
 import { randomId } from '@/lib/random-id';
-import { detectedGeometryRequest, inferImportedKind, isFilePreview, keepLayerChoices, layerCrsReview, needsCrs, stripExtension } from '@/lib/import-preview';
+import { detectedGeometryRequest, inferImportedKind, isFilePreview, keepLayerChoices, layerCrsReview, needsCrs, needsLayerChoice, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
   ImportDraft,
@@ -270,7 +270,7 @@ function commitEntry(
   via: 'single' | 'all',
 ): Promise<boolean> {
   const entry = current?.entries.get(id);
-  if (!entry) return Promise.resolve(false);
+  if (!entry || needsLayerChoice(entry.previewData)) return Promise.resolve(false);
   const preview = entry.previewData;
   const layerName = preview && isFilePreview(preview) && (preview.layers?.length ?? 0) > 1
     ? preview.layer_name : undefined;
@@ -332,6 +332,7 @@ export async function commitUploadEntries(
 ): Promise<void> {
   const entries = Array.from(current?.entries.values() ?? []).filter(
     (entry) => entry.status === 'preview' && entry.jobId
+      && !needsLayerChoice(entry.previewData)
       && entry.draft?.invalidSrid == null
       && (!needsCrs(entry.previewData) || entry.draft?.srid_override),
   );

@@ -25,9 +25,8 @@ import type { CommitImportRequest, CommitImportResponse, FilePreviewResponse, Ur
  * Phases:
  *   - fetch   `promise`, subscribed by every mount.
  *   - commit  `commit`, subscribed by every mount.
- *   - preview not stored: it is re-derived from `jobId` on each mount and is
- *     idempotent while the job is `pending`. If it stops being safely
- *     repeatable, it needs a promise here like the other two.
+ *   - a layer change stays with the session until its review form saves a
+ *     draft. Other previews are re-derived from the job on each mount.
  */
 export interface UrlImportSession {
   /** Identifies the import so a remount can tell "mine" from a stale one. */
@@ -59,6 +58,7 @@ export interface UrlImportSession {
   ownerId: string | null;
   /** The last list offered for this job, for named previews that omit it. */
   layers: FilePreviewResponse['layers'];
+  layerChange: ReturnType<typeof previewFile> | null;
   /** What the review form holds, and which layer of a multi-layer file it is for. */
   draft: { layer: string | null; request: CommitImportRequest } | null;
 }
@@ -100,6 +100,7 @@ export function startUrlImport(
     isRaster: false,
     ownerId: useAuthStore.getState().user?.id ?? null,
     layers: null,
+    layerChange: null,
     draft: null,
   };
   current = session;
@@ -116,14 +117,31 @@ export function startUrlImport(
   return session;
 }
 
-/** Preview an explicit choice, the draft's layer on resume, or the server's default. */
+/** Resume a layer change even when the original review form has unmounted. */
 export async function previewUrlImport(jobId: string, selected?: string) {
   const session = peekUrlImport();
-  const layer = selected ?? (session?.jobId === jobId ? session.draft?.layer : null);
-  const preview = layer ? await previewFile(jobId, layer) : await previewFile(jobId);
-  if (session?.jobId !== jobId || preview.job_id !== jobId || !isFilePreview(preview)) return preview;
-  if (preview.layers?.length) session.layers = preview.layers;
-  return layer ? keepLayerChoices(preview, jobId, layer, session.layers) : preview;
+  if (session?.jobId !== jobId) return selected ? previewFile(jobId, selected) : previewFile(jobId);
+  if (!selected && session.layerChange) {
+    try {
+      return await session.layerChange;
+    } catch (error) {
+      if (session !== current) throw error;
+      // Rebuild the previous review from its draft if the layer change failed.
+    }
+  }
+  const layer = selected ?? session.draft?.layer;
+  const request = (layer ? previewFile(jobId, layer) : previewFile(jobId)).then((preview) => {
+    if (session !== current || preview.job_id !== jobId || !isFilePreview(preview)) return preview;
+    if (preview.layers?.length) session.layers = preview.layers;
+    return layer ? keepLayerChoices(preview, jobId, layer, session.layers) : preview;
+  });
+  if (selected) {
+    session.layerChange = request;
+    request.catch(() => {
+      if (session.layerChange === request) session.layerChange = null;
+    });
+  }
+  return request;
 }
 
 /**
@@ -147,7 +165,9 @@ export function attachUrlImportCommit(
 
 /** Keep what the review form holds, so a later mount starts from it. */
 export function setUrlImportDraft(layer: string | null, request: CommitImportRequest): void {
-  if (current) current.draft = { layer, request };
+  if (!current) return;
+  current.draft = { layer, request };
+  current.layerChange = null;
 }
 
 /** The kept form values, unless they were filled in for another layer. */

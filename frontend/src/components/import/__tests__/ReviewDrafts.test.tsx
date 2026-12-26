@@ -1,9 +1,9 @@
 /** The File URL and Service URL reviews keep unsent settings while their tab is closed. */
-import { render, screen, waitFor } from '@/test/test-utils';
+import { act, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { UrlImportForm } from '../UrlImportForm';
 import { ServiceUrlForm } from '../ServiceUrlForm';
-import { clearUrlImport, startUrlImport } from '@/api/url-import-session';
+import { clearUrlImport, previewUrlImport, startUrlImport } from '@/api/url-import-session';
 import { clearServiceImport, startServicePreview } from '@/api/service-url-session';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -70,18 +70,23 @@ test('a file URL review comes back with its layer and edits', async () => {
   expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
 });
 
-test('a File URL layer choice survives a named preview with no list and a tab switch', async () => {
+test.each(['', 'roads'])('a File URL named preview without a list keeps the choice from "%s" across a tab switch', async (initialLayer) => {
   Element.prototype.hasPointerCapture = vi.fn();
   Element.prototype.scrollIntoView = vi.fn();
   const user = userEvent.setup();
   api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
-  api.previewFile.mockResolvedValueOnce(PREVIEW).mockResolvedValue({
+  api.previewFile.mockResolvedValueOnce({ ...PREVIEW, layer_name: initialLayer }).mockResolvedValue({
     ...PREVIEW, layer_name: 'paths', layers: null, crs: null, crs_required: true,
   });
   commitImport.mockResolvedValue({});
   startUrlImport('https://files.example.test/roads.gpkg');
   const view = render(<UrlImportForm />);
-  await user.click(await screen.findByRole('combobox', { name: 'Layer' }));
+  const picker = await screen.findByRole('combobox', { name: 'Layer' });
+  if (!initialLayer) {
+    expect(screen.getByRole('button', { name: 'Import Dataset' })).toBeDisabled();
+    expect(picker).toHaveTextContent('Select Layer');
+  }
+  await user.click(picker);
   await user.click(await screen.findByRole('option', { name: /paths/ }));
   await user.type(await screen.findByLabelText('CRS Override'), '2056');
   view.unmount();
@@ -90,6 +95,52 @@ test('a File URL layer choice survives a named preview with no list and a tab sw
   await user.click(await screen.findByRole('button', { name: 'Import Dataset' }));
   expect(commitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths', srid_override: 2056 }));
   expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
+});
+
+test.each([
+  [true, true], [true, false], [false, true], [false, false],
+])('a File URL selection survives a tab switch (success: %s, return before response: %s)', async (success, earlyReturn) => {
+  Element.prototype.hasPointerCapture = vi.fn();
+  Element.prototype.scrollIntoView = vi.fn();
+  const user = userEvent.setup();
+  let resolve!: (preview: typeof PREVIEW) => void;
+  let reject!: (error: Error) => void;
+  const choice = new Promise<typeof PREVIEW>((ok, fail) => { resolve = ok; reject = fail; });
+  api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  api.previewFile.mockResolvedValueOnce(PREVIEW).mockReturnValueOnce(choice)
+    .mockImplementation(async (_job, layer) => ({ ...PREVIEW, layer_name: layer }));
+  startUrlImport('https://files.example.test/roads.gpkg');
+  const view = render(<UrlImportForm />);
+  await editTitle('Edited roads');
+  await user.click(screen.getByRole('combobox', { name: 'Layer' }));
+  await user.click(await screen.findByRole('option', { name: /paths/ }));
+  view.unmount();
+  if (earlyReturn) {
+    render(<UrlImportForm />);
+    await screen.findByText('Analyzing file...');
+  }
+  await act(async () => {
+    if (success) resolve({ ...PREVIEW, layer_name: 'paths' });
+    else reject(new Error('Preview failed'));
+  });
+
+  if (!earlyReturn) render(<UrlImportForm />);
+  const picker = await screen.findByRole('combobox', { name: 'Layer' });
+  expect(api.previewFile).toHaveBeenCalledTimes(success ? 2 : 3);
+  expect(picker).toHaveTextContent(success ? /paths/ : /roads/);
+  expect(screen.getByLabelText('Name *')).toHaveValue(success ? 'roads' : 'Edited roads');
+});
+
+test('a failed layer change does not retry an abandoned job on behalf of a returning tab', async () => {
+  api.uploadFromUrl.mockResolvedValueOnce({ job_id: 'job-1', status: 'pending' })
+    .mockResolvedValueOnce({ job_id: 'job-2', status: 'pending' });
+  api.previewFile.mockRejectedValueOnce(new Error('Preview failed')).mockResolvedValue(PREVIEW);
+  await startUrlImport('https://files.example.test/roads.gpkg').promise;
+  const changing = previewUrlImport('job-1', 'paths');
+  const resuming = previewUrlImport('job-1');
+  const next = startUrlImport('https://files.example.test/lakes.gpkg');
+  await Promise.allSettled([changing, resuming, next.promise]);
+  expect(api.previewFile).toHaveBeenCalledTimes(1);
 });
 
 test('a file URL import refused while the tab was closed comes back with its layer and edits', async () => {

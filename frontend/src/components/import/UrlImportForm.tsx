@@ -15,6 +15,7 @@ import {
   type UrlImportSession,
 } from '@/api/url-import-session';
 import { useJobStatus, useUploadConfig } from '@/components/import/hooks/use-ingest';
+import { needsLayerChoice } from '@/lib/import-preview';
 import { describeFailureReason } from '@/lib/failure-reason';
 import type {
   CommitImportRequest,
@@ -387,8 +388,10 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
     setError(null);
     try {
       const preview = await previewUrlImport(jobId, layerName);
+      if (!mountedRef.current) return;
       setPreviewData(preview);
     } catch (err) {
+      if (!mountedRef.current) return;
       const msg = err instanceof ApiError ? err.message : t('urlImport.previewFailed');
       setError(msg);
       toast.error(msg);
@@ -401,7 +404,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
     // gates its submit on `isCommitting`), but the handler guards too, as the
     // layer picker and reset do: the UI half only holds for the tree that
     // rendered it.
-    if (!jobId || !previewData || commitInFlight) return;
+    if (!jobId || !previewData || commitInFlight || needsLayerChoice(previewData)) return;
 
     setStep('committing');
     setError(null);
@@ -486,6 +489,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   if ((step === 'review' || step === 'committing') && previewData) {
     const raster = isRasterPreview(previewData);
     const fp = isFilePreview(previewData) ? previewData : null;
+    const missingLayer = needsLayerChoice(fp);
     const draftLayer = fp && (fp.layers?.length ?? 0) > 1 ? fp.layer_name : null;
     return (
       <div className="space-y-4">
@@ -493,9 +497,9 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
         {fp && (fp.layers?.length ?? 0) > 1 && (
           <div className="space-y-2">
             <Label htmlFor="url-import-layer">{t('urlImport.layerLabel')}</Label>
-            <Select value={fp.layer_name} onValueChange={handleLayerChange} disabled={commitInFlight}>
+            <Select required value={missingLayer ? '' : fp.layer_name} onValueChange={handleLayerChange} disabled={commitInFlight}>
               <SelectTrigger id="url-import-layer" className="w-full">
-                <SelectValue />
+                <SelectValue placeholder={t('layerPicker.title')} />
               </SelectTrigger>
               <SelectContent>
                 {fp.layers?.map((layer) => (
@@ -514,6 +518,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
           {...(raster ? crsFormProps(previewData, t) : fp ? crsFormProps(fp, t) : { detectedCrs: null })}
           onCommit={handleCommit}
           isCommitting={commitInFlight}
+          needsLayerChoice={missingLayer}
           isRaster={raster}
           isTileset={isTilesetPreview(previewData)}
           previewData={raster ? previewData : undefined}
