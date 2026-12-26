@@ -36,6 +36,7 @@ def _get_kwargs(
     vintage_start: datetime.date | None | Unset = UNSET,
     vintage_end: datetime.date | None | Unset = UNSET,
     needs_attention: bool | Unset = False,
+    include_other_collections: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -154,6 +155,8 @@ def _get_kwargs(
 
     params["needs_attention"] = needs_attention
 
+    params["include_other_collections"] = include_other_collections
+
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
@@ -235,10 +238,11 @@ def sync_detailed(
     vintage_start: datetime.date | None | Unset = UNSET,
     vintage_end: datetime.date | None | Unset = UNSET,
     needs_attention: bool | Unset = False,
+    include_other_collections: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
-     Return record_type facet counts for the given filters.
+     Return facet counts for the given filters.
 
     Args:
         q (None | str | Unset): Full-text search query
@@ -258,6 +262,8 @@ def sync_detailed(
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
         vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
         needs_attention (bool | Unset): As in /search/datasets/ Default: False.
+        include_other_collections (bool | Unset): Ignore collection_id only when counting the
+            collections facet Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -284,6 +290,7 @@ def sync_detailed(
         vintage_start=vintage_start,
         vintage_end=vintage_end,
         needs_attention=needs_attention,
+        include_other_collections=include_other_collections,
     )
 
     response = client.get_httpx_client().request(
@@ -313,10 +320,11 @@ def sync(
     vintage_start: datetime.date | None | Unset = UNSET,
     vintage_end: datetime.date | None | Unset = UNSET,
     needs_attention: bool | Unset = False,
+    include_other_collections: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
-     Return record_type facet counts for the given filters.
+     Return facet counts for the given filters.
 
     Args:
         q (None | str | Unset): Full-text search query
@@ -336,6 +344,8 @@ def sync(
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
         vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
         needs_attention (bool | Unset): As in /search/datasets/ Default: False.
+        include_other_collections (bool | Unset): Ignore collection_id only when counting the
+            collections facet Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -363,6 +373,7 @@ def sync(
         vintage_start=vintage_start,
         vintage_end=vintage_end,
         needs_attention=needs_attention,
+        include_other_collections=include_other_collections,
     ).parsed
 
 
@@ -386,10 +397,11 @@ async def asyncio_detailed(
     vintage_start: datetime.date | None | Unset = UNSET,
     vintage_end: datetime.date | None | Unset = UNSET,
     needs_attention: bool | Unset = False,
+    include_other_collections: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
-     Return record_type facet counts for the given filters.
+     Return facet counts for the given filters.
 
     Args:
         q (None | str | Unset): Full-text search query
@@ -409,6 +421,8 @@ async def asyncio_detailed(
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
         vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
         needs_attention (bool | Unset): As in /search/datasets/ Default: False.
+        include_other_collections (bool | Unset): Ignore collection_id only when counting the
+            collections facet Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -435,6 +449,7 @@ async def asyncio_detailed(
         vintage_start=vintage_start,
         vintage_end=vintage_end,
         needs_attention=needs_attention,
+        include_other_collections=include_other_collections,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -462,10 +477,11 @@ async def asyncio(
     vintage_start: datetime.date | None | Unset = UNSET,
     vintage_end: datetime.date | None | Unset = UNSET,
     needs_attention: bool | Unset = False,
+    include_other_collections: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
-     Return record_type facet counts for the given filters.
+     Return facet counts for the given filters.
 
     Args:
         q (None | str | Unset): Full-text search query
@@ -485,6 +501,8 @@ async def asyncio(
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
         vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
         needs_attention (bool | Unset): As in /search/datasets/ Default: False.
+        include_other_collections (bool | Unset): Ignore collection_id only when counting the
+            collections facet Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -513,5 +531,6 @@ async def asyncio(
             vintage_start=vintage_start,
             vintage_end=vintage_end,
             needs_attention=needs_attention,
+            include_other_collections=include_other_collections,
         )
     ).parsed

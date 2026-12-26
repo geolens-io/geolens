@@ -268,14 +268,24 @@ export async function updateDataset(
   });
 }
 
-/** Share a dataset with exactly these groups; an empty list unshares it. */
+/**
+ * Share a dataset with exactly these groups; an empty list unshares it. Answers
+ * 409 `stale_write` when it is shared with others than `expectedGroupIds`
+ * or has another visibility than `expectedVisibility` by now.
+ */
 export async function setDatasetGroups(
   id: string,
   groupIds: string[],
+  expectedGroupIds: string[],
+  expectedVisibility: string,
 ): Promise<DatasetGroupsResponse> {
   return apiFetch<DatasetGroupsResponse>(`/datasets/${encodeURIComponent(id)}/groups/`, {
     method: 'PUT',
-    body: JSON.stringify({ group_ids: groupIds }),
+    body: JSON.stringify({
+      group_ids: groupIds,
+      expected_group_ids: expectedGroupIds,
+      expected_visibility: expectedVisibility,
+    }),
   });
 }
 

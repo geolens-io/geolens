@@ -27,7 +27,8 @@ class FacetCountResponse:
         keywords (list[FacetValueCount] | Unset): Top keyword tags with counts
         source_organization (list[FacetValueCount] | Unset): Top organizations with counts
         srid (list[FacetValueCount] | Unset): Top SRIDs with counts
-        collections (list[CollectionFacetItem] | Unset): Collections containing matched records
+        collections (list[CollectionFacetItem] | Unset): Collections containing matched records. With
+            include_other_collections=true, these counts ignore collection_id.
     """
 
     record_type: FacetCountResponseRecordType

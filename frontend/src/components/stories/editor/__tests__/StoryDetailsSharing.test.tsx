@@ -62,11 +62,22 @@ function writes() {
   }));
 }
 
-function groupWrite(ids: string[], details?: StoryUpdate, reviewed?: string[]) {
+function groupWrite(
+  before: StoryDraftResponse,
+  ids: string[],
+  details?: StoryUpdate,
+  reviewed?: string[],
+) {
   return {
     path: '/stories/s1/groups/',
     method: 'PUT',
-    body: { group_ids: ids, details, ...(reviewed && { confirm: 'share_maps', confirmed_map_ids: reviewed }) },
+    body: {
+      group_ids: ids,
+      details,
+      ...(reviewed && { confirm: 'share_maps', confirmed_map_ids: reviewed }),
+      expected_group_ids: (before.groups ?? []).map((g) => g.id),
+      expected_visibility: before.visibility,
+    },
   };
 }
 
@@ -77,6 +88,16 @@ function serve(story: StoryDraftResponse) {
   requests.mockImplementation(async (_path, init) => {
     const body = JSON.parse(String(init?.body));
     const patch = init?.method === 'PATCH';
+    if (!patch) {
+      const held = (server.groups ?? []).map((g) => g.id);
+      const expected = body.expected_group_ids;
+      if (
+        (expected && (held.length !== expected.length || held.some((id) => !expected.includes(id)))) ||
+        (body.expected_visibility && body.expected_visibility !== server.visibility)
+      ) {
+        throw new ApiError('Conflict', 409, { code: 'stale_write' });
+      }
+    }
     const details = patch ? body : body.details;
     const groups = patch ? server.groups : [SURVEYORS, PLANNERS].filter((g) => body.group_ids.includes(g.id));
     const visibility = details?.visibility ?? server.visibility;
@@ -158,7 +179,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([])]);
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [])]);
     expect(toast.success).toHaveBeenCalledWith('Groups removed. Only you and admins can read this story.');
   });
 
@@ -192,7 +213,7 @@ describe('sharing in the story details dialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "Couldn't save the details and groups together. Your edits are still here.",
     );
-    const write = groupWrite(['g-1'], { summary: 'For surveyors' });
+    const write = groupWrite(STORY, ['g-1'], { summary: 'For surveyors' });
     expect(writes()).toEqual([write]);
     expect(server).toMatchObject({ summary: 'Confidential', groups: [] });
     expect(summary).toHaveValue('For surveyors');
@@ -214,7 +235,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the details and groups together.");
-    expect(writes()).toEqual([groupWrite(['g-1'], { title: 'Hurricanes!' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' })]);
     expect(screen.getByLabelText('Title')).toHaveValue('Hurricanes!');
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
@@ -229,7 +250,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite(['g-1'], { title: 'Hurricanes of 2026' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], { title: 'Hurricanes of 2026' })]);
     expect(toast.success).toHaveBeenCalledWith('Details saved', {
       description: 'Groups saved. This story is now shared with specific groups only.',
     });
@@ -256,7 +277,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite(['g-1'], details)]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], details)]);
     expect(server).toMatchObject({ ...fresh, ...details, groups: [SURVEYORS] });
   });
 
@@ -291,16 +312,20 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]);
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], { visibility: 'private' })]);
     expect(server.visibility).toBe('private');
   });
 
-  it('closes a restricted story that was made public meanwhile when Private is picked', async () => {
+  it('requires a retry to close a restricted story made public meanwhile', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await pickVisibility(user, 'Private');
     server = { ...server, visibility: 'public' };
     await saveDetails(user);
 
+    expect(await screen.findByRole('alert')).toHaveTextContent('The visibility is now Public.');
+    expect(server).toEqual({ ...RESTRICTED, visibility: 'public' });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await saveDetails(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(server.visibility).toBe('private');
   });
@@ -317,12 +342,9 @@ describe('sharing in the story details dialog', () => {
     expect(server.visibility).toBe('private');
   });
 
-  it.each([
-    ['its last group is removed', (user: User) => removeGroup(user, 'Surveyors')],
-    ['its title is changed', (user: User) => user.type(screen.getByLabelText('Title'), '!')],
-  ])('says that a restricted story was made public meanwhile when %s', async (_label, change) => {
+  it('says that a restricted story was made public meanwhile when its title is saved', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
-    await change(user);
+    await user.type(screen.getByLabelText('Title'), '!');
     server = { ...server, visibility: 'public' };
     await saveDetails(user);
 
@@ -366,7 +388,8 @@ describe('sharing in the story details dialog', () => {
   it.each(['public', 'private'] as const)(
     'keeps a story closed after a visibility undo and autosave when the page loaded it as %s',
     async (visibility) => {
-      serve({ ...STORY, visibility: 'public' });
+      const published = { ...STORY, visibility: 'public' } as const;
+      serve(published);
       const user = userEvent.setup();
       const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
       const { rerender } = render(<StoryDetailsDialog story={{ ...STORY, visibility }} {...props} />);
@@ -378,34 +401,67 @@ describe('sharing in the story details dialog', () => {
       rerender(<StoryDetailsDialog story={server} {...props} />);
       await saveDetails(user);
 
-      expect(writes()).toEqual([groupWrite(['g-1'])]);
-      expect(server).toMatchObject({ visibility: 'restricted', groups: [SURVEYORS] });
-      expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Restricted.');
+      expect(writes()).toEqual([groupWrite(published, ['g-1'])]);
+      expect(server).toMatchObject({ visibility: 'private', groups: [] });
+      expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+      expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Private');
       expect(props.onOpenChange).not.toHaveBeenCalled();
 
       await pickVisibility(user, 'Public');
       await saveDetails(user);
       expect(writes()).toEqual([
-        groupWrite(['g-1']),
-        { path: '/stories/s1', method: 'PATCH', body: { visibility: 'public' } },
+        groupWrite(published, ['g-1']),
+        groupWrite(STORY, ['g-1'], { visibility: 'public' }),
       ]);
       expect(server.visibility).toBe('public');
     },
   );
 
-  it('takes the groups off when the author picks Private from Restricted after an autosave', async () => {
+  it.each([
+    { change: 'visibility', removed: false, undo: false },
+    { change: 'the same removal', removed: true, undo: false },
+    { change: 'the same removal and a partial undo', removed: true, undo: true },
+  ])('checks the audience before saving a summary after autosave with $change', async ({ removed, undo }) => {
+    serve(RESTRICTED);
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={RESTRICTED} {...props} />);
+    await removeGroup(user, 'Surveyors');
+    if (undo) await addGroup(user, 'Planners');
+    await user.type(screen.getByLabelText('Summary'), 'Confidential');
+    server = { ...(removed ? STORY : RESTRICTED), visibility: 'public', revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+    if (undo) await removeGroup(user, 'Planners');
+    await saveDetails(user);
+
+    expect(server.summary).toBeNull();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
+    expect(screen.getByLabelText('Summary')).toHaveValue('Confidential');
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('checks Restricted before saving Private after autosave (group removed: %s)', async (removed) => {
     serve(RESTRICTED);
     const user = userEvent.setup();
     const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
     const { rerender } = render(<StoryDetailsDialog story={RESTRICTED} {...props} />);
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Who can read it' })).toBeEnabled());
-    server = { ...server, visibility: 'public', revision: 2 };
-    rerender(<StoryDetailsDialog story={server} {...props} />);
+    const next = removed ? STORY : RESTRICTED;
+    const refreshed = { ...next, visibility: 'public', revision: 2 } as const;
+    server = refreshed;
+    rerender(<StoryDetailsDialog story={refreshed} {...props} />);
 
     expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Restricted');
     await pickVisibility(user, 'Private');
     await saveDetails(user);
-    expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The visibility is now Public.');
+    expect(server).toEqual(refreshed);
+    await saveDetails(user);
+    expect(writes()).toEqual([
+      groupWrite({ ...next, visibility: 'restricted' }, [], { visibility: 'private' }),
+      groupWrite(refreshed, [], { visibility: 'private' }),
+    ]);
     expect(server.visibility).toBe('private');
   });
 
@@ -429,7 +485,13 @@ describe('sharing in the story details dialog', () => {
     else expect(screen.getByText(/Saving removes the last group/)).toBeInTheDocument();
     await saveDetails(user);
 
-    expect(writes()).toEqual([groupWrite(ids, { visibility: 'private' })]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The visibility is now Restricted.');
+    expect(server).toEqual({ ...RESTRICTED, revision: 2 });
+    await saveDetails(user);
+    expect(writes()).toEqual([
+      groupWrite({ ...RESTRICTED, visibility: 'public' }, ids, { visibility: 'private' }),
+      groupWrite(RESTRICTED, ids, { visibility: 'private' }),
+    ]);
     expect(server).toMatchObject({ visibility: added ? 'restricted' : 'private', groups: added ? [PLANNERS] : [] });
   });
 
@@ -464,30 +526,75 @@ describe('sharing in the story details dialog', () => {
       expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
       if (keep) expect(screen.getByRole('button', { name: 'Remove City planners' })).toBeEnabled();
       else expect(screen.getByText(/Saving removes the last group/)).toBeInTheDocument();
+      const before = server;
       await saveDetails(user);
-      expect(writes()).toEqual([groupWrite(keep ? ['g-2'] : [], { visibility: 'private' })]);
+      expect(await screen.findByRole('alert')).toHaveTextContent('The visibility is now Restricted.');
+      expect(server).toEqual(before);
+      await saveDetails(user);
+      const ids = keep ? ['g-2'] : [];
+      expect(writes()).toEqual([
+        groupWrite({ ...before, visibility: 'public' }, ids, { visibility: 'private' }),
+        groupWrite(before, ids, { visibility: 'private' }),
+      ]);
+      expect(server.groups?.map((group) => group.id)).toEqual(ids);
     },
   );
 
-  it('names the hidden data as well as a visibility changed meanwhile', async () => {
+  it.each([
+    { visibility: 'public', label: 'Public', refreshFails: false },
+    { visibility: 'internal', label: 'Internal', refreshFails: true },
+  ] as const)('keeps an undone $label choice out of a retry after a stale group save', async (scenario) => {
+    const { visibility, label, refreshFails } = scenario;
+    const original = { ...STORY, visibility };
+    const { user } = openDialog(original);
+    await pickVisibility(user, 'Private');
+    await pickVisibility(user, label);
+    await addGroup(user, 'Surveyors');
+    server = { ...server, visibility: 'private' };
+    if (refreshFails) vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Busy', 503));
+    await saveDetails(user);
+
+    expect(writes()).toEqual([groupWrite(original, ['g-1'])]);
+    expect(server.visibility).toBe('private');
+    if (refreshFails) {
+      expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled();
+      await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    }
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Private');
+
+    await saveDetails(user);
+    expect(writes()).toEqual([groupWrite(original, ['g-1']), groupWrite(STORY, ['g-1'])]);
+    expect(server.visibility).toBe('restricted');
+  });
+
+  it('shows hidden data after retrying a group change at the new visibility', async () => {
     const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
     unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];
+    await user.type(screen.getByLabelText('Title'), '!');
     await addGroup(user, 'Surveyors');
     server = { ...server, visibility: 'private' };
     await saveDetails(user);
 
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(server).toEqual(STORY);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await saveDetails(user);
     const notice = await screen.findByRole('alertdialog', { name: 'Some data is hidden from these groups' });
     expect(within(notice).getByRole('link', { name: 'Private parcels' })).toBeInTheDocument();
+    expect(server).toMatchObject({ title: 'Hurricanes!', groups: [SURVEYORS], visibility: 'restricted' });
     await user.click(within(notice).getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Saved, but the visibility is now Restricted.');
-    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('shows the visibility returned by a combined save and applies both updates to the editor', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await removeGroup(user, 'Surveyors');
     await user.type(screen.getByLabelText('Summary'), ' Outlook ');
-    server = { ...server, visibility: 'public', title: ' Storms ', cover_asset_id: 'storms' };
+    requests.mockImplementationOnce(async () => {
+      server = { ...STORY, title: ' Storms ', summary: 'Outlook', cover_asset_id: 'storms', visibility: 'public' };
+      return { visibility: server.visibility, groups: [], story: { ...server, document: null } };
+    });
     await saveDetails(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Public.');
@@ -501,7 +608,7 @@ describe('sharing in the story details dialog', () => {
 
     await saveDetails(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([], { summary: 'Outlook' })]);
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], { summary: 'Outlook' })]);
     expect(server).toMatchObject({ title: ' Storms ', cover_asset_id: 'storms' });
   });
 
@@ -518,13 +625,14 @@ describe('sharing in the story details dialog', () => {
   });
 
   it('narrows the visibility and removes groups together', async () => {
-    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal', groups: [SURVEYORS] });
+    const internal = { ...RESTRICTED, visibility: 'internal' } as const;
+    const { user, onOpenChange } = openDialog(internal);
     await pickVisibility(user, 'Private');
     await removeGroup(user, 'Surveyors');
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]);
+    expect(writes()).toEqual([groupWrite(internal, [], { visibility: 'private' })]);
     expect(server.visibility).toBe('private');
   });
 
@@ -535,17 +643,25 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([], { visibility: 'internal' })]);
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], { visibility: 'internal' })]);
     expect(toast.success).toHaveBeenCalledWith('Details saved', { description: 'Groups saved.' });
   });
 
-  it('reports success when the visibility picked replaces one changed meanwhile', async () => {
+  it('keeps the visibility picked when someone else changed it before the groups were saved', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await removeGroup(user, 'Surveyors');
     await pickVisibility(user, 'Public');
     server = { ...server, visibility: 'internal' };
     await saveDetails(user);
 
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    // The field still shows Public, so the alert names what the story is now.
+    expect(alert).toHaveTextContent('The visibility is now Internal.');
+    expect(server).toEqual({ ...RESTRICTED, visibility: 'internal' });
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
+
+    await saveDetails(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(server.visibility).toBe('public');
     expect(toast.success).toHaveBeenCalledWith('Details saved', { description: 'Groups saved.' });
@@ -558,7 +674,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite(['g-1'], { visibility: 'internal' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], { visibility: 'internal' })]);
   });
 
   it('keeps the confidential summary and group removal together after a refusal', async () => {
@@ -568,7 +684,7 @@ describe('sharing in the story details dialog', () => {
     await pickVisibility(user, 'Private');
     await saveDetails(user);
 
-    const write = groupWrite([], { summary: 'Confidential', visibility: 'private' });
+    const write = groupWrite(RESTRICTED, [], { summary: 'Confidential', visibility: 'private' });
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the details and groups together.");
     expect(writes()).toEqual([write]);
     expect(server).toEqual(RESTRICTED);
@@ -584,6 +700,136 @@ describe('sharing in the story details dialog', () => {
     expect(server).toMatchObject({ groups: [], summary: 'Confidential', visibility: 'private' });
   });
 
+  it('keeps out a group an admin removed while the dialog was open', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await addGroup(user, 'Planners');
+    server = { ...server, visibility: 'private', groups: [] };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(server.groups).toEqual([]);
+    // The server's list, with the author's own addition still in it.
+    expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Planners' })).toBeInTheDocument();
+
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(server.groups).toEqual([PLANNERS]);
+  });
+
+  it('does not reopen a story an admin made private while the dialog was open', async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
+    await addGroup(user, 'Planners');
+    server = { ...server, visibility: 'private' };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(server.groups).toEqual([]);
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Private');
+
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(server.visibility).toBe('restricted');
+  });
+
+  it('requires a fresh read after a stale save when the group refresh fails', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await removeGroup(user, 'Surveyors');
+    await pickVisibility(user, 'Public');
+    await user.type(screen.getByLabelText('Summary'), 'Updated');
+    const internal = { ...RESTRICTED, visibility: 'internal' } as const;
+    server = internal;
+    vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Busy', 503));
+    await saveDetails(user);
+
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled();
+    expect(screen.queryByText(/You can still save other details/)).not.toBeInTheDocument();
+    expect(server).toEqual(internal);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/The visibility is now Internal/)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const details = { summary: 'Updated', visibility: 'public' } as const;
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], details), groupWrite(internal, [], details)]);
+    expect(server).toMatchObject({ ...details, groups: [] });
+  });
+
+  it.each([false, true])('checks the audience again after the same group removal (failed refresh: %s)', async (fails) => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await user.type(screen.getByLabelText('Summary'), 'Confidential');
+    await pickVisibility(user, 'Private');
+    server = STORY;
+    if (fails) vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Busy', 503));
+    await saveDetails(user);
+
+    if (fails) {
+      expect(screen.getByRole('button', { name: 'Save details' })).toBeDisabled();
+      await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    }
+    expect(await screen.findByText('The visibility is now Private.')).toBeInTheDocument();
+    expect(server.summary).toBeNull();
+    server = RESTRICTED;
+    await saveDetails(user);
+
+    const details = { summary: 'Confidential', visibility: 'private' } as const;
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], details), groupWrite(STORY, [], details)]);
+    expect(server).toEqual(RESTRICTED);
+    expect(await screen.findByText('The visibility is now Restricted.')).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await saveDetails(user);
+    expect(server).toMatchObject({ ...details, groups: [] });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it.each(['restricted', 'internal'] as const)('checks the %s audience after a conflict and a partial undo', async (visibility) => {
+    const original = { ...RESTRICTED, visibility };
+    const refreshed = visibility === 'restricted' ? STORY : { ...STORY, visibility };
+    const { user, onOpenChange } = openDialog(original);
+    await removeGroup(user, 'Surveyors');
+    await user.type(screen.getByLabelText('Summary'), 'Confidential');
+    server = refreshed;
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    await addGroup(user, 'Planners');
+    await removeGroup(user, 'Planners');
+    server = original;
+    await saveDetails(user);
+
+    const details = { summary: 'Confidential' };
+    expect(writes()).toEqual([groupWrite(original, [], details), groupWrite(refreshed, [], details)]);
+    expect(server).toEqual(original);
+    expect(screen.getByRole('button', { name: 'Remove Surveyors' })).toBeEnabled();
+    expect(screen.getByLabelText('Summary')).toHaveValue('Confidential');
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('shows a group an admin added while the author was making the story private', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await user.type(screen.getByLabelText('Summary'), 'Confidential');
+    await pickVisibility(user, 'Private');
+    server = { ...server, groups: [SURVEYORS, PLANNERS] };
+    await saveDetails(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Couldn't save the details and groups together.");
+    expect(server).toEqual({ ...RESTRICTED, groups: [SURVEYORS, PLANNERS] });
+    expect(alert).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Remove Planners' })).toBeInTheDocument();
+
+    await removeGroup(user, 'Planners');
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(server).toMatchObject({ summary: 'Confidential', visibility: 'private', groups: [] });
+  });
+
   it('shows maps blocking a wider visibility and keeps the group removal pending', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     requests.mockRejectedValueOnce(blockedBy([{ id: 'm1', name: 'Private tracks', can_share: false }]));
@@ -594,7 +840,7 @@ describe('sharing in the story details dialog', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/Widen their visibility first/);
     expect(server).toEqual(RESTRICTED);
-    expect(writes()).toEqual([groupWrite([], { visibility: 'public' })]);
+    expect(writes()).toEqual([groupWrite(RESTRICTED, [], { visibility: 'public' })]);
     expect(within(alert).getByRole('link', { name: 'Private tracks' })).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
@@ -610,13 +856,13 @@ describe('sharing in the story details dialog', () => {
     const question = await screen.findByRole('alertdialog', { name: "Some maps can't be read by these groups" });
     expect(within(question).getByRole('link', { name: 'Private tracks' })).toHaveAttribute('href', '/maps/m1');
     expect(within(question).getByText(/stops working through its share link and embed codes/)).toBeInTheDocument();
-    expect(writes()).toEqual([groupWrite(['g-1'], { title: 'Hurricanes!' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' })]);
     await user.click(within(question).getByRole('button', { name: 'Share my maps and save' }));
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(writes()).toEqual([
-      groupWrite(['g-1'], { title: 'Hurricanes!' }),
-      groupWrite(['g-1'], { title: 'Hurricanes!' }, ['m1']),
+      groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' }),
+      groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' }, ['m1']),
     ]);
     expect(toast.success).toHaveBeenCalledWith('Details saved', {
       description: 'Groups saved, and 1 of your maps is now shared with them.',
@@ -647,9 +893,9 @@ describe('sharing in the story details dialog', () => {
 
     const details = { title: 'Hurricanes!' };
     expect(writes()).toEqual([
-      groupWrite(['g-1'], details),
-      groupWrite(['g-1'], details, ['m1']),
-      groupWrite(['g-1'], details, ['m2', 'm3']),
+      groupWrite(STORY, ['g-1'], details),
+      groupWrite(STORY, ['g-1'], details, ['m1']),
+      groupWrite(STORY, ['g-1'], details, ['m2', 'm3']),
     ]);
     expect(server).toMatchObject({ ...details, groups: [SURVEYORS] });
   });
@@ -672,7 +918,7 @@ describe('sharing in the story details dialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(server).toEqual(STORY);
     await saveDetails(user);
-    expect(writes().at(-1)).toEqual(groupWrite(['g-1'], { title: 'Hurricanes!' }));
+    expect(writes().at(-1)).toEqual(groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' }));
     expect(server).toMatchObject({ title: 'Hurricanes!', groups: [SURVEYORS] });
   });
 
@@ -687,8 +933,8 @@ describe('sharing in the story details dialog', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Nope');
     expect(writes()).toEqual([
-      groupWrite(['g-1'], { title: 'Hurricanes!' }),
-      groupWrite(['g-1'], { title: 'Hurricanes!' }, ['m1']),
+      groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' }),
+      groupWrite(STORY, ['g-1'], { title: 'Hurricanes!' }, ['m1']),
     ]);
     expect(toast.success).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
@@ -794,7 +1040,7 @@ describe('sharing in the story details dialog', () => {
 
     refuse(new ApiError('Nope', 500));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nope');
-    expect(writes()).toEqual([groupWrite(['g-1'], { visibility: 'internal' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-1'], { visibility: 'internal' })]);
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   });
 
@@ -813,7 +1059,7 @@ describe('sharing in the story details dialog', () => {
     await removeGroup(user, 'Planners');
     await saveDetails(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([])]);
+    expect(writes()).toEqual([groupWrite({ ...RESTRICTED, groups: [PLANNERS] }, [])]);
     expect(server.visibility).toBe('private');
   });
 
@@ -869,7 +1115,7 @@ describe('sharing in the story details dialog', () => {
     await act(async () => answer(RESTRICTED));
     await saveDetails(user);
 
-    expect(writes()).toEqual([groupWrite(['g-2'])]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-2'])]);
   });
 
   it('offers no visibility until the groups are read, so Private takes them all off', async () => {
@@ -883,7 +1129,7 @@ describe('sharing in the story details dialog', () => {
     answer(RESTRICTED);
     await pickVisibility(user, 'Private');
     await saveDetails(user);
-    await waitFor(() => expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]));
+    await waitFor(() => expect(writes()).toEqual([groupWrite(RESTRICTED, [], { visibility: 'private' })]));
     expect(server.visibility).toBe('private');
   });
 
@@ -903,8 +1149,17 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite(['g-2'], { summary: 'For planners' })]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-2'], { summary: 'For planners' })]);
     expect(server.groups).toEqual([PLANNERS]);
+  });
+
+  it('saves only the details after the author undoes a group change', async () => {
+    const { user } = openDialog(STORY);
+    await addGroup(user, 'Surveyors');
+    await removeGroup(user, 'Surveyors');
+    await user.type(screen.getByLabelText('Title'), '!');
+    await saveDetails(user);
+    expect(writes()).toEqual([{ path: '/stories/s1', method: 'PATCH', body: { title: 'Hurricanes!' } }]);
   });
 
   it('saves only the changed details when sharing cannot be refreshed', async () => {
@@ -925,7 +1180,7 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite(['g-2'])]);
+    expect(writes()).toEqual([groupWrite(STORY, ['g-2'])]);
   });
 
   it('closes without a question when the sharing is unchanged', async () => {

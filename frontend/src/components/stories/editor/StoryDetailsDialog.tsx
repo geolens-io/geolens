@@ -29,6 +29,7 @@ import { AssetImage } from '@/components/widgets/image/AssetImage';
 import { useGroupCloseGuard } from '@/hooks/use-group-close-guard';
 import { audienceDiffers, useGroupDraft } from '@/hooks/use-group-draft';
 import { getVisibilityLabel } from '@/i18n/labels';
+import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import { describeRefusal, formatMutationError } from '@/lib/error-map';
 import type {
   GroupRef,
@@ -59,6 +60,7 @@ interface SaveFailure {
   maps?: MapsBlockingStory;
   stillShared?: GroupRef[];
   changed?: string;
+  expectedVisibility?: string;
 }
 
 interface StoryDetailsDialogProps {
@@ -152,15 +154,37 @@ function StoryDetailsForm({
   const groups = useGroupDraft(currentGroups);
   useTableDraft(groups.dirty || sendsVisibility, onSharingUnsavedChange);
 
-  /** Takes over the server's groups, and returns them. */
+  // Another editor can satisfy part of the group edit. Matching the refreshed
+  // list alone doesn't mean the author has undone the whole change.
+  const [beforeEdit, setBeforeEdit] = useState<{ groups: GroupRef[]; visibility: StoryDraftResponse['visibility'] } | null>(null);
+  const checkAudience = beforeEdit !== null;
+  const originalAudience = beforeEdit ?? { groups: currentGroups, visibility: visibilityBaseline };
+
+  function groupsDiffer(next: GroupRef[]) {
+    const known = new Set(currentGroups.map((g) => g.id));
+    return next.length !== known.size || next.some((g) => !known.has(g.id));
+  }
+
+  function editGroups(next: GroupRef[]) {
+    const undone =
+      originalAudience.visibility === visibilityBaseline &&
+      originalAudience.visibility === story.visibility &&
+      !groupsDiffer(originalAudience.groups) &&
+      !groupsDiffer(next);
+    setBeforeEdit(undone ? null : originalAudience);
+    groups.edit(next);
+  }
+
+  /** Refresh the groups and visibility, keeping any pending edits. */
   async function readGroups(signal?: AbortSignal): Promise<GroupRef[] | null> {
     const same = captureAccount();
     const draft = await getStoryDraft(story.id);
     if (signal?.aborted || !same()) return null;
     const read = draft.groups ?? [];
+    // An undone selection could look like a new edit against the refreshed visibility.
+    if (!sendsVisibility) setPicked(null);
     setVisibilityBaseline(draft.visibility);
-    const known = new Set(currentGroups.map((g) => g.id));
-    if (draft.visibility !== story.visibility || read.length !== known.size || read.some((g) => !known.has(g.id))) {
+    if (draft.visibility !== story.visibility || groupsDiffer(read)) {
       onGroupsSaved({ visibility: draft.visibility, groups: read });
     }
     return read;
@@ -182,7 +206,7 @@ function StoryDetailsForm({
 
   const sharingReady = groupRead === 'ready';
   const sharingFailed = groupRead === 'failed' || groupRead === 'stillShared';
-  const detailsOnly = !groups.dirty && !sendsVisibility;
+  const detailsOnly = !checkAudience && !sendsVisibility;
   const canSave = !!title.trim() && !saving && !coverUploading && (sharingReady || (sharingFailed && detailsOnly));
 
   function applySavedStory(saved: StoryResponse) {
@@ -215,13 +239,15 @@ function StoryDetailsForm({
     setFailure(null);
     setSaving(true);
     try {
-      if (groups.dirty) {
+      if (checkAudience) {
         savedGroups = await setStoryGroups(
           story.id,
           groups.selected.map((g) => g.id),
           reviewed ? 'share_maps' : undefined,
           details,
           reviewed?.maps.map((map) => map.id),
+          currentGroups.map((g) => g.id),
+          visibilityBaseline,
         );
         if (!same()) return;
         if (details) {
@@ -232,6 +258,7 @@ function StoryDetailsForm({
           applySavedStory(savedGroups.story);
         }
         groups.reset();
+        setBeforeEdit(null);
         onGroupsSaved(savedGroups);
         answered = savedGroups.visibility;
       } else {
@@ -259,8 +286,15 @@ function StoryDetailsForm({
     } catch (err) {
       if (!same()) return;
       const conflict = storyConflictFromError(err);
-      if (conflict?.code === 'maps_narrower_than_story') {
-        if (groups.dirty && groups.selected.length && body.visibility !== 'public' && body.visibility !== 'internal') {
+      if (checkAudience && isStaleWriteError(err)) {
+        const read = await readGroups().catch(() => null);
+        if (!same()) return;
+        if (!read) setGroupRead('failed');
+        const reason = [details && t('details.combinedFailed'), t('dataset:groupShare.changedElsewhere')]
+          .filter(Boolean).join(' ');
+        setFailure({ reason, expectedVisibility: sendsVisibility ? visibilityBaseline : undefined });
+      } else if (conflict?.code === 'maps_narrower_than_story') {
+        if (checkAudience && groups.selected.length && body.visibility !== 'public' && body.visibility !== 'internal') {
           if (conflict.maps.length || conflict.unreadableMaps) {
             setGroupMaps(conflict);
             setFailure({ reason: details ? t('details.combinedFailed') : t('groups.notSaved') });
@@ -271,11 +305,11 @@ function StoryDetailsForm({
         } else {
           setFailure({ maps: conflict });
         }
-      } else if (groups.dirty && details) {
+      } else if (checkAudience && details) {
         const reason = [t('details.combinedFailed'), describeRefusal(err, {})].filter(Boolean).join(' ');
         setFailure({ reason });
       } else {
-        const key = groups.dirty ? 'stories:groups.failed' : 'stories:details.saveFailed';
+        const key = checkAudience ? 'stories:groups.failed' : 'stories:details.saveFailed';
         setFailure({ reason: formatMutationError(key, err) });
       }
       return;
@@ -324,10 +358,9 @@ function StoryDetailsForm({
             onValueChange={(value) => {
               setPicked(value as StoryVisibility);
               setFailure(null);
-              if (value === 'private' && visibilityBaseline === 'restricted') {
-                groups.edit([]);
-              } else if (value === 'private' && story.visibility === 'restricted') {
-                groups.edit(groups.additions);
+              if (value === 'private' && (visibilityBaseline === 'restricted' || story.visibility === 'restricted')) {
+                setBeforeEdit(originalAudience);
+                groups.edit(visibilityBaseline === 'restricted' ? [] : groups.additions);
               }
             }}
           >
@@ -353,7 +386,9 @@ function StoryDetailsForm({
         {sharingFailed ? (
           <div className="space-y-2">
             <p role="alert" className="text-sm text-destructive">
-              {groupRead === 'stillShared' ? t('details.stillSharedUnknown') : t('details.sharingReadFailed')}
+              {groupRead === 'stillShared'
+                ? t('details.stillSharedUnknown')
+                : detailsOnly ? t('details.sharingReadFailed') : t('editor.reloadFailed')}
             </p>
             <Button type="button" variant="outline" size="sm" onClick={() => setReadAttempt((n) => n + 1)}>
               {t('common:actions.retry')}
@@ -363,7 +398,7 @@ function StoryDetailsForm({
           <StoryGroupShare
             visibility={visibility}
             hadGroups={currentGroups.length > 0}
-            draft={groups}
+            draft={{ ...groups, edit: editGroups }}
             busy={saving || !sharingReady}
             onEdit={() => setFailure(null)}
             inputRef={pickerRef}
@@ -375,6 +410,10 @@ function StoryDetailsForm({
       {failure && (
         <div role="alert" className="space-y-2 rounded-md border border-destructive/40 p-3 text-sm">
           {failure.reason && <p>{failure.reason}</p>}
+          {/* The field keeps showing the author's pick through a failed refresh and retry. */}
+          {failure.expectedVisibility && failure.expectedVisibility !== visibilityBaseline && (
+            <p>{t('dataset:groupShare.visibilityNow', { visibility: getVisibilityLabel(t, visibilityBaseline) })}</p>
+          )}
           {failure.changed && (
             <p>
               {t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, failure.changed) })}

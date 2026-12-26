@@ -547,10 +547,14 @@ async def search_facets_endpoint(
     ),
     vintage_end: date | None = Query(None, description="Filter data_vintage_end <="),
     needs_attention: bool = Query(False, description="As in /search/datasets/"),
+    include_other_collections: bool = Query(
+        False,
+        description="Ignore collection_id only when counting the collections facet",
+    ),
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> FacetCountResponse:
-    """Return record_type facet counts for the given filters."""
+    """Return facet counts for the given filters."""
     _finalize_semantic_search_claim(request)
     geometry_geojson, bbox_parsed = parse_spatial_params(geometry, bbox)
 
@@ -578,16 +582,19 @@ async def search_facets_endpoint(
         needs_attention=needs_attention,
     )
 
-    facet_cache_key: str | None = None
-    if search_cache.is_anon_cacheable(user):
-        facet_cache_key = await search_cache.build_cache_key(
+    async def anonymous_cache_key() -> str | None:
+        return await search_cache.build_cache_key(
             db,
             endpoint="facets",
             filters=facet_filters,
             user_roles=user_roles,
-            public_api_url=None,
+            include_other_collections=include_other_collections,
             semantic_enabled=await SEMANTIC_SEARCH_ENABLED.get(db),
         )
+
+    facet_cache_key: str | None = None
+    if search_cache.is_anon_cacheable(user):
+        facet_cache_key = await anonymous_cache_key()
         cached = (
             await search_cache.get_cached(facet_cache_key)
             if facet_cache_key is not None
@@ -606,19 +613,13 @@ async def search_facets_endpoint(
         user_roles = refreshed_roles
         if facet_cache_key is not None:
             # The fill's key reads the semantic flag in the response's snapshot.
-            facet_cache_key = await search_cache.build_cache_key(
-                db,
-                endpoint="facets",
-                filters=facet_filters,
-                user_roles=user_roles,
-                public_api_url=None,
-                semantic_enabled=await SEMANTIC_SEARCH_ENABLED.get(db),
-            )
+            facet_cache_key = await anonymous_cache_key()
     result = await get_facet_counts(
         db,
         user,
         user_roles,
         facet_filters,
+        include_other_collections=include_other_collections,
         embedding=embedding,
     )
     if facet_cache_key is not None:

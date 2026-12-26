@@ -822,6 +822,23 @@ restart and what to do when an upgrade fails partway.
 - REST feature links keep the page size, filters and `include_geometry=false`.
   STAC search links preserve invalid IDs. A POST search keeps its request
   body when an ID is empty or contains a comma.
+- The story editor saves details and group access together. If the save
+  fails, the editor keeps both drafts. A group removed in the same save
+  cannot see the new details. `PUT /api/stories/{story_id}/groups/` now
+  accepts an optional `details` object and returns the updated `story` when
+  it does. To share maps during a combined save, send the map IDs from the
+  preview in `confirmed_map_ids`. If that list changes, the server returns
+  409 and asks for a fresh review. Group-only requests still work.
+- Saving the groups of a dataset or story no longer undoes a change someone
+  else made to its groups or visibility since the page loaded. It used to give
+  a group back the access an administrator had just removed. The page now says
+  that the sharing changed, shows it as it is and keeps your own change to save
+  again. `PUT /api/datasets/{dataset_id}/groups/` and
+  `PUT /api/stories/{story_id}/groups/` take optional `expected_group_ids` and
+  `expected_visibility`, and answer 409 `stale_write` when either no longer
+  matches. Requests without them work as before.
+- The Access tab of a private dataset says that the groups in its list can't
+  open it, and one button shares it with them again.
 - After a group regains access to a dataset, newly signed vector, cluster and
   raster tile requests no longer return 403 while cached permissions expire.
 - Vector and cluster tiles, cache seeding and the infrastructure panel honor
@@ -876,6 +893,12 @@ restart and what to do when an upgrade fails partway.
   and failed at the first sign-in. Keys that already worked are unchanged.
 - Opening a search link applies its filters before the first request, so
   results from an earlier search no longer show first.
+- The numbers beside the catalog filters follow the chosen dates and collection.
+  They used to count datasets outside them too. The collection picker uses
+  the new `include_other_collections=true` option on `GET /api/search/facets/`
+  to show alternatives even when the chosen collection has no matches. Only
+  the `collections` counts ignore `collection_id` with this option. By default,
+  all counts still respect `collection_id`.
 - On tablets and phones, a new area picked in the filter sheet had no effect
   while a drawn polygon was applied. It now replaces the polygon.
   (thanks @Nitjsefnie, #4748)

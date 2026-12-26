@@ -39,6 +39,7 @@ from app.modules.catalog.group_sharing import (
     level_with_groups,
     lock_share_groups,
     plan_share_groups,
+    refuse_changed_share,
     refuse_publish_key_widening_share,
     refuse_unjoined_groups,
     write_group_grants,
@@ -111,6 +112,8 @@ async def set_dataset_groups(
     warnings_out: list[str] | None = None,
     keep_current: bool = False,
     audience_before: str | None = CURRENT_LEVEL,
+    expected_group_ids: Iterable[uuid.UUID] | None = None,
+    expected_visibility: str | None = None,
 ) -> bool:
     """Share ``dataset`` with exactly ``group_ids``, or with them besides its
     current groups when ``keep_current``; return whether anything changed.
@@ -123,6 +126,8 @@ async def set_dataset_groups(
     Call after ``check_dataset_write_access``. Raises ``UnknownGroupsError``
     for a group that doesn't exist or belongs to another tenant,
     ``GroupNotJoinedError`` when a non-admin adds a group they aren't in,
+    409 ``stale_write`` when the dataset's groups or visibility aren't the
+    expected ones,
     403 ``api_key_scope`` when a publish key's change lets more people read
     the dataset than at ``audience_before``: its stored visibility, the
     level before a publish that just wrote one, or None for a dataset this
@@ -140,6 +145,12 @@ async def set_dataset_groups(
     # Loaded before the lock: judge the row as committed, not as first read.
     await session.refresh(record, ["visibility", "record_status", "created_by"])
     current = set(await session.scalars(granted))
+    refuse_changed_share(
+        current,
+        record.visibility,
+        expected_group_ids=expected_group_ids,
+        expected_visibility=expected_visibility,
+    )
     if keep_current:
         wanted |= current
     added, removed = wanted - current, current - wanted

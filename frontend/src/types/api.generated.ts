@@ -2948,7 +2948,10 @@ export interface paths {
          *     one left with no group or role grant becomes private; internal and public
          *     datasets keep their audience. 404 for an unknown group, and 422 when the
          *     change would hide the dataset from viewers of the owner's shared maps or
-         *     let a VRT reach people who cannot see all of its sources.
+         *     let a VRT reach people who cannot see all of its sources. With
+         *     `expected_group_ids` and `expected_visibility`, a dataset with other
+         *     groups or another visibility by now answers 409 `stale_write` and nothing
+         *     is written.
          */
         put: operations["set_dataset_groups_endpoint_datasets__dataset_id__groups__put"];
         post?: never;
@@ -5444,7 +5447,7 @@ export interface paths {
         };
         /**
          * Get search facet counts
-         * @description Return record_type facet counts for the given filters.
+         * @description Return facet counts for the given filters.
          */
         get: operations["search_facets_endpoint_search_facets__get"];
         put?: never;
@@ -6627,6 +6630,10 @@ export interface paths {
          *
          *     Optional `details` apply as in PATCH, together with the group changes.
          *     The server checks the resulting audience and saves both changes or neither.
+         *
+         *     If the current groups differ from `expected_group_ids` or the visibility
+         *     differs from `expected_visibility`, the server returns 409 `stale_write`
+         *     without saving changes. Both checks are optional.
          *
          *     409 `maps_narrower_than_story` when the published story uses maps some
          *     new reader can't read. `detail.maps` names the ones you can read, each
@@ -10408,6 +10415,16 @@ export interface components {
              * @description Every group the dataset is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.
              */
             group_ids: string[];
+            /**
+             * Expected Group Ids
+             * @description The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+             */
+            expected_group_ids?: string[] | null;
+            /**
+             * Expected Visibility
+             * @description The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`.
+             */
+            expected_visibility?: ("private" | "restricted" | "internal" | "public") | null;
         };
         /** DatasetListResponse */
         DatasetListResponse: {
@@ -11811,7 +11828,7 @@ export interface components {
             srid: components["schemas"]["FacetValueCount"][];
             /**
              * Collections
-             * @description Collections containing matched records
+             * @description Collections containing matched records. With include_other_collections=true, these counts ignore collection_id.
              * @default []
              */
             collections: components["schemas"]["CollectionFacetItem"][];
@@ -19037,6 +19054,13 @@ export interface components {
              * @description The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
              */
             confirmed_map_ids?: string[] | null;
+            /**
+             * Expected Group Ids
+             * @description The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+             */
+            expected_group_ids?: string[] | null;
+            /** @description The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`. */
+            expected_visibility?: components["schemas"]["StoredStoryVisibility"] | null;
         };
         /** StoryHiddenDataset */
         StoryHiddenDataset: {
@@ -35204,7 +35228,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Conflict — resource state prevents the operation */
+            /** @description Groups that aren't `expected_group_ids` or a visibility that isn't `expected_visibility` any more (`detail.code` `stale_write`), or another change holding the dataset's lock (no `detail.code`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -47806,6 +47830,8 @@ export interface operations {
                 vintage_end?: string | null;
                 /** @description As in /search/datasets/ */
                 needs_attention?: boolean;
+                /** @description Ignore collection_id only when counting the collections facet */
+                include_other_collections?: boolean;
             };
             header?: never;
             path?: never;
@@ -53317,7 +53343,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`). */
+            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, a change to the expected groups or visibility (`stale_write`), or another change holding the story's lock (no `detail.code`). */
             409: {
                 headers: {
                     [name: string]: unknown;

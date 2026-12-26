@@ -1238,7 +1238,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/maps/service_crud.py": 905,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
-        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 400,
+        "backend/app/modules/catalog/datasets/domain/service_sharing.py": 411,
         # Page search, its counts and the window refill share one candidate and semantic-window selection.
         "backend/app/modules/catalog/search/service_datasets.py": 397,
         # Shared-map audience decisions stay behind the permission extension seam,
@@ -1512,7 +1512,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # to a table, never to a view, materialized view or foreign table.
     "backend/app/processing/ingest/tasks_postgis_refresh.py": 734,
     # Dataset request and verification response families share this public contract.
-    "backend/app/modules/catalog/datasets/domain/schemas.py": 2112,
+    "backend/app/modules/catalog/datasets/domain/schemas.py": 2122,
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
@@ -1535,7 +1535,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate, and the
     # facet counts take the search's dates and needs_attention.
-    "backend/app/modules/catalog/search/router.py": 1519,
+    "backend/app/modules/catalog/search/router.py": 1520,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,

@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@/test/test-utils';
+import { act, render, renderHook, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
-import { setDatasetGroups } from '@/api/datasets';
+import { getDataset, setDatasetGroups, updateDataset } from '@/api/datasets';
+import { useDataset, useUpdateDataset } from '@/components/dataset/hooks/use-dataset';
 import { listMyGroups } from '@/api/groups';
 import { ApiError } from '@/api/client';
 import { translateApiErrorDetail } from '@/lib/error-map';
@@ -9,7 +10,9 @@ import { DatasetGroupShare } from '../DatasetGroupShare';
 
 vi.mock('@/api/datasets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/datasets')>()),
+  getDataset: vi.fn(),
   setDatasetGroups: vi.fn(),
+  updateDataset: vi.fn(),
 }));
 vi.mock('@/api/groups', () => ({ listMyGroups: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { warning: vi.fn() } }));
@@ -48,16 +51,89 @@ describe('DatasetGroupShare', () => {
     groupAdmin.value = false;
   });
 
-  it('warns when the dataset was made public meanwhile', async () => {
-    mockSet.mockResolvedValue({ visibility: 'public', groups: [] } as never);
-    const user = setup({ visibility: 'restricted', groups: [SURVEYORS] });
-    await user.click(await screen.findByRole('button', { name: 'Remove Surveyors' }));
+  it('keeps out a group an admin removed while the page was open', async () => {
+    let held = [SURVEYORS];
+    vi.mocked(getDataset).mockImplementation(async () =>
+      ({ id: 'ds-1', visibility: held.length ? 'restricted' : 'private', groups: held }) as never);
+    mockSet.mockImplementation(async (_id, ids, expected) => {
+      if (held.map((g) => g.id).join() !== expected.join()) {
+        throw new ApiError('Conflict', 409, { code: 'stale_write' });
+      }
+      held = [SURVEYORS, PLANNERS].filter((g) => ids.includes(g.id));
+      return { visibility: held.length ? 'restricted' : 'private', groups: held };
+    });
+    function Page() {
+      const { data } = useDataset('ds-1');
+      return data ? <DatasetGroupShare datasetId="ds-1" visibility={data.visibility} groups={data.groups ?? []} /> : null;
+    }
+    const user = userEvent.setup();
+    render(<Page />);
+    await pick(user, 'Planners');
+    held = [];
     await user.click(screen.getByRole('button', { name: 'Save groups' }));
 
-    await waitFor(() =>
-      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('the visibility is now Public.')),
-    );
-    expect(screen.queryByText(/^Groups saved/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(held).toEqual([]);
+    // The server's list, with the person's own addition still in it.
+    expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Planners' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+    await waitFor(() => expect(held).toEqual([PLANNERS]));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not reopen a dataset an admin made private while the page was open', async () => {
+    let now = 'restricted';
+    vi.mocked(getDataset).mockImplementation(async () =>
+      ({ id: 'ds-1', visibility: now, groups: [SURVEYORS] }) as never);
+    mockSet.mockImplementation(async (_id, _ids, _expected, visibility) => {
+      if (visibility !== now) throw new ApiError('Conflict', 409, { code: 'stale_write' });
+      now = 'restricted';
+      return { visibility: now, groups: [SURVEYORS, PLANNERS] };
+    });
+    function Page() {
+      const { data } = useDataset('ds-1');
+      return data ? <DatasetGroupShare datasetId="ds-1" visibility={data.visibility} groups={data.groups ?? []} /> : null;
+    }
+    const user = userEvent.setup();
+    render(<Page />);
+    await pick(user, 'Planners');
+    now = 'private';
+    await user.click(screen.getByRole('button', { name: 'Save groups' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The groups or the visibility changed in the meantime/);
+    expect(now).toBe('private');
+    expect(screen.getByText(/Saving makes this dataset Restricted/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove Planners' }));
+    expect(screen.getByText(/This dataset is Private, so these groups can't open it/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Share with these groups again' }));
+    await waitFor(() => expect(now).toBe('restricted'));
+  });
+
+  it('shows a visibility the person just saved before the dataset is read again', async () => {
+    vi.mocked(getDataset)
+      .mockResolvedValueOnce({ id: 'ds-1', visibility: 'restricted', groups: [SURVEYORS] } as never)
+      .mockReturnValue(new Promise(() => {}));
+    vi.mocked(updateDataset).mockResolvedValue({ id: 'ds-1', visibility: 'private' } as never);
+    const { result } = renderHook(() => ({ dataset: useDataset('ds-1'), update: useUpdateDataset('ds-1') }));
+    await waitFor(() => expect(result.current.dataset.data?.visibility).toBe('restricted'));
+
+    await act(() => result.current.update.mutateAsync({ datasetId: 'ds-1', data: { visibility: 'private' } }));
+
+    await waitFor(() => expect(result.current.dataset.data?.visibility).toBe('private'));
+  });
+
+  it('says that the groups of a private dataset are shut out, and shares it again in one click', async () => {
+    mockSet.mockResolvedValue({ visibility: 'restricted', groups: [SURVEYORS] });
+    const user = setup({ visibility: 'private', groups: [SURVEYORS] });
+
+    expect(await screen.findByText(/This dataset is Private, so these groups can't open it/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Share with these groups again' }));
+
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('ds-1', ['g-1'], ['g-1'], 'private'));
+    expect(await screen.findByText('Groups saved. This dataset is now Restricted.')).toBeInTheDocument();
   });
 
   it('names the chosen-groups list after the dataset', async () => {
@@ -75,7 +151,7 @@ describe('DatasetGroupShare', () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save groups' }));
 
-    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('ds-1', ['g-1']));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('ds-1', ['g-1'], [], 'private'));
     expect(await screen.findByText('Groups saved. This dataset is now Restricted.')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Add a group' })).toHaveFocus();
   });
@@ -98,7 +174,7 @@ describe('DatasetGroupShare', () => {
     expect(screen.getByText(/The dataset becomes Private/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save groups' }));
 
-    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('ds-1', []));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('ds-1', [], ['g-1'], 'restricted'));
     expect(await screen.findByText('Groups saved. This dataset is now Private.')).toBeInTheDocument();
   });
 
@@ -141,7 +217,7 @@ describe('DatasetGroupShare', () => {
   });
 
   it('keeps Save disabled until the list changes', async () => {
-    setup({ groups: [SURVEYORS] });
+    setup({ visibility: 'restricted', groups: [SURVEYORS] });
     expect(await screen.findByRole('button', { name: 'Save groups' })).toBeDisabled();
   });
 

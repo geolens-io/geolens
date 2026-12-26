@@ -341,6 +341,9 @@ from .dataset_chat_request import DatasetChatRequest
 from .dataset_delete_request import DatasetDeleteRequest
 from .dataset_groups_response import DatasetGroupsResponse
 from .dataset_groups_update import DatasetGroupsUpdate
+from .dataset_groups_update_expected_visibility_type_0 import (
+    DatasetGroupsUpdateExpectedVisibilityType0,
+)
 from .dataset_list_response import DatasetListResponse
 from .dataset_meta import DatasetMeta
 from .dataset_meta_visibility_type_0 import DatasetMetaVisibilityType0
@@ -1518,6 +1521,7 @@ __all__ = (
     "DatasetDeleteRequest",
     "DatasetGroupsResponse",
     "DatasetGroupsUpdate",
+    "DatasetGroupsUpdateExpectedVisibilityType0",
     "DatasetListResponse",
     "DatasetMeta",
     "DatasetMetaVisibilityType0",

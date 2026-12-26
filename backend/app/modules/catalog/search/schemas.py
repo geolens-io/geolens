@@ -312,7 +312,11 @@ class FacetCountResponse(BaseModel):
     )
     srid: list[FacetValueCount] = Field(default=[], description="Top SRIDs with counts")
     collections: list[CollectionFacetItem] = Field(
-        default=[], description="Collections containing matched records"
+        default=[],
+        description=(
+            "Collections containing matched records. With include_other_collections=true, "
+            "these counts ignore collection_id."
+        ),
     )
 
 

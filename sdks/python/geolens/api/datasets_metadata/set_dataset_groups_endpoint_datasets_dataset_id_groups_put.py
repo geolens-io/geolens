@@ -121,7 +121,10 @@ def sync_detailed(
     one left with no group or role grant becomes private; internal and public
     datasets keep their audience. 404 for an unknown group, and 422 when the
     change would hide the dataset from viewers of the owner's shared maps or
-    let a VRT reach people who cannot see all of its sources.
+    let a VRT reach people who cannot see all of its sources. With
+    `expected_group_ids` and `expected_visibility`, a dataset with other
+    groups or another visibility by now answers 409 `stale_write` and nothing
+    is written.
 
     Args:
         dataset_id (UUID):
@@ -162,7 +165,10 @@ def sync(
     one left with no group or role grant becomes private; internal and public
     datasets keep their audience. 404 for an unknown group, and 422 when the
     change would hide the dataset from viewers of the owner's shared maps or
-    let a VRT reach people who cannot see all of its sources.
+    let a VRT reach people who cannot see all of its sources. With
+    `expected_group_ids` and `expected_visibility`, a dataset with other
+    groups or another visibility by now answers 409 `stale_write` and nothing
+    is written.
 
     Args:
         dataset_id (UUID):
@@ -198,7 +204,10 @@ async def asyncio_detailed(
     one left with no group or role grant becomes private; internal and public
     datasets keep their audience. 404 for an unknown group, and 422 when the
     change would hide the dataset from viewers of the owner's shared maps or
-    let a VRT reach people who cannot see all of its sources.
+    let a VRT reach people who cannot see all of its sources. With
+    `expected_group_ids` and `expected_visibility`, a dataset with other
+    groups or another visibility by now answers 409 `stale_write` and nothing
+    is written.
 
     Args:
         dataset_id (UUID):
@@ -237,7 +246,10 @@ async def asyncio(
     one left with no group or role grant becomes private; internal and public
     datasets keep their audience. 404 for an unknown group, and 422 when the
     change would hide the dataset from viewers of the owner's shared maps or
-    let a VRT reach people who cannot see all of its sources.
+    let a VRT reach people who cannot see all of its sources. With
+    `expected_group_ids` and `expected_visibility`, a dataset with other
+    groups or another visibility by now answers 409 `stale_write` and nothing
+    is written.
 
     Args:
         dataset_id (UUID):

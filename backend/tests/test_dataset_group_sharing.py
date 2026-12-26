@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
@@ -38,10 +40,12 @@ from tests.test_vrt_source_authz_1172 import (
 pytestmark = pytest.mark.usefixtures("_init_tile_pool_for_tests")
 
 
-async def _share(client: AsyncClient, dataset_id, group_ids: list[str], headers):
+async def _share(
+    client: AsyncClient, dataset_id, group_ids: list[str], headers, **extra
+):
     return await client.put(
         f"/datasets/{dataset_id}/groups/",
-        json={"group_ids": group_ids},
+        json={"group_ids": group_ids, **extra},
         headers=headers,
     )
 
@@ -559,3 +563,180 @@ async def test_an_admins_restricted_key_lists_only_the_admins_own_groups(
     assert as_key.json()["total"] < as_admin.json()["total"]
     assert owned["other"] in {g["id"] for g in as_full.json()["groups"]}
     assert as_full.json()["total"] == as_admin.json()["total"]
+
+
+async def test_a_stale_group_list_is_refused_and_a_removed_group_stays_out(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    """An admin takes a group out while the owner still has the old list open."""
+    item, mine, owner = owned["dataset"], owned["mine"], owned["owner"]
+    second = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    third = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    shared = await _share(client, item, [mine, second], owner)
+    assert shared.status_code == 200, shared.text
+    removed = await _share(client, item, [second], admin_auth_header)
+    assert removed.status_code == 200, removed.text
+
+    stale = await _share(
+        client, item, [mine, second, third], owner, expected_group_ids=[mine, second]
+    )
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    member_read = await client.get(f"/datasets/{item}", headers=owned["member"])
+    assert member_read.status_code == 404
+
+    # Read again, the owner's own change goes through; the order doesn't count.
+    retried = await _share(
+        client, item, [second, third], owner, expected_group_ids=[second]
+    )
+    assert retried.status_code == 200, retried.text
+    reordered = await _share(
+        client, item, [second], owner, expected_group_ids=[third, second]
+    )
+    assert reordered.status_code == 200, reordered.text
+    assert [g["id"] for g in reordered.json()["groups"]] == [second]
+
+    # A caller that names no expected groups replaces them as before.
+    plain = await _share(client, item, [mine], owner)
+    assert plain.status_code == 200, plain.text
+    assert [g["id"] for g in plain.json()["groups"]] == [mine]
+
+
+async def test_a_deleted_group_is_stale_when_kept_and_unknown_when_added(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    item, mine, owner = owned["dataset"], owned["mine"], owned["owner"]
+    second = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    shared = await _share(client, item, [mine], owner)
+    assert shared.status_code == 200, shared.text
+    deleted = await client.delete(f"/admin/groups/{mine}", headers=admin_auth_header)
+    assert deleted.status_code == 204, deleted.text
+
+    stale = await _share(client, item, [mine, second], owner, expected_group_ids=[mine])
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    refreshed = await client.get(f"/datasets/{item}", headers=owner)
+    assert refreshed.json()["groups"] == []
+    unknown = await _share(client, item, [mine, second], owner, expected_group_ids=[])
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["detail"]["group_ids"] == [mine]
+    retried = await _share(client, item, [second], owner, expected_group_ids=[])
+    assert retried.status_code == 200, retried.text
+    assert [g["id"] for g in retried.json()["groups"]] == [second]
+
+
+async def test_a_group_save_that_expects_another_visibility_is_refused(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    """An admin makes the dataset private, which keeps its groups, while the
+    owner still sees it restricted."""
+    item, mine, owner = owned["dataset"], owned["mine"], owned["owner"]
+    url = f"/datasets/{item}"
+    second = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    assert (await _share(client, item, [mine], owner)).status_code == 200
+    closed = await client.patch(
+        url, json={"visibility": "private"}, headers=admin_auth_header
+    )
+    assert closed.status_code == 200, closed.text
+
+    stale = await _share(
+        client,
+        item,
+        [mine, second],
+        owner,
+        expected_group_ids=[mine],
+        expected_visibility="restricted",
+    )
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    assert (await client.get(url, headers=owned["member"])).status_code == 404
+    kept = (await client.get(url, headers=owner)).json()
+    assert (kept["visibility"], [g["id"] for g in kept["groups"]]) == (
+        "private",
+        [mine],
+    )
+
+    # Read again, sharing it is the owner's own decision.
+    retried = await _share(
+        client,
+        item,
+        [mine, second],
+        owner,
+        expected_group_ids=[mine],
+        expected_visibility="private",
+    )
+    assert retried.status_code == 200, retried.text
+    assert (await client.get(url, headers=owned["member"])).status_code == 200
+
+
+@pytest.mark.parametrize("change", ["groups", "visibility"])
+async def test_expected_sharing_is_compared_once_the_row_is_locked(
+    client: AsyncClient, owned, test_db_session, change
+):
+    # That module imports this one.
+    from tests.test_map_group_sharing import _blocked_or_done
+
+    item, mine, owner = owned["dataset"], owned["mine"], owned["owner"]
+    assert (await _share(client, item, [mine], owner)).status_code == 200
+    factory = async_sessionmaker(test_db_session.bind, expire_on_commit=False)
+    async with factory() as holder:
+        await holder.execute(
+            select(Dataset.id)
+            .where(Dataset.id == uuid.UUID(str(item)))
+            .with_for_update()
+        )
+        dataset_id = uuid.UUID(str(item))
+        await holder.execute(
+            delete(DatasetGroupGrant).where(DatasetGroupGrant.dataset_id == dataset_id)
+            if change == "groups"
+            else sa.update(Record)
+            .where(
+                Record.id
+                == select(Dataset.record_id)
+                .where(Dataset.id == dataset_id)
+                .scalar_subquery()
+            )
+            .values(visibility="private")
+        )
+        saving = asyncio.create_task(
+            _share(
+                client,
+                item,
+                [mine],
+                owner,
+                expected_group_ids=[mine],
+                expected_visibility="restricted",
+            )
+        )
+        await _blocked_or_done(holder, saving)
+        assert not saving.done()
+        await holder.commit()
+        refused = await saving
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "stale_write"
+
+
+async def test_saving_the_kept_groups_shares_a_private_dataset_again(
+    client: AsyncClient, owned
+):
+    """Private shuts the groups out and keeps their grants until they are saved."""
+    item, mine, owner = owned["dataset"], owned["mine"], owned["owner"]
+    url = f"/datasets/{item}"
+    assert (await _share(client, item, [mine], owner)).status_code == 200
+    closed = await client.patch(url, json={"visibility": "private"}, headers=owner)
+    assert closed.status_code == 200, closed.text
+    assert (await client.get(url, headers=owned["member"])).status_code == 404
+    kept = (await client.get(url, headers=owner)).json()
+    assert (kept["visibility"], [g["id"] for g in kept["groups"]]) == (
+        "private",
+        [mine],
+    )
+
+    again = await _share(client, item, [mine], owner, expected_group_ids=[mine])
+
+    assert again.json()["visibility"] == "restricted"
+    assert (await client.get(url, headers=owned["member"])).status_code == 200

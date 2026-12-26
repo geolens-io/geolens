@@ -92,6 +92,7 @@ def search_cache_key(
     public_app_url: str | None = None,
     semantic_enabled: bool | None = None,
     preferred_languages: tuple[str, ...] = (),
+    include_other_collections: bool = False,
 ) -> str:
     """Build a deterministic ``catalog:search:<endpoint>:<sha1 of canonical JSON>`` key.
 
@@ -110,6 +111,8 @@ def search_cache_key(
         "public_app_url": public_app_url or "",
         "preferred_languages": preferred_languages,
     }
+    if endpoint == "facets" and filters.collection_id is not None:
+        payload["include_other_collections"] = include_other_collections
     if semantic_enabled is not None:
         payload["semantic_enabled"] = bool(semantic_enabled)
     digest = hashlib.sha1(

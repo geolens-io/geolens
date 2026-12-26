@@ -1,5 +1,6 @@
 """Facet counts per caller and filter, and one candidate selection per request."""
 
+import asyncio
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -105,13 +106,20 @@ async def seeded(client: AsyncClient, admin_auth_header: dict, test_db_session):
     }
 
 
-def _expected(seeded: dict, caller: str, matches) -> dict:
-    """The facet payload for the seed rows ``caller`` sees and ``matches`` keeps."""
+def _expected(seeded: dict, caller: str, matches, in_any_collection=None) -> dict:
+    """The facet payload for the seed rows ``caller`` sees and ``matches`` keeps.
+
+    ``in_any_collection`` is ``matches`` without its collection filter, which
+    the collections group ignores only on request.
+    """
     slug = seeded["slug"]
     rows = [s for s in _SEEDS if _visible(s, caller) and matches(s)]
     keywords = Counter(slug for _ in rows)
     keywords.update(f"{slug}-{kw}" for s in rows for kw in s.keywords)
-    collections = Counter(s.collection for s in rows if s.collection)
+    listed = [
+        s for s in _SEEDS if _visible(s, caller) and (in_any_collection or matches)(s)
+    ]
+    collections = Counter(s.collection for s in listed if s.collection)
     return {
         "record_type": dict(Counter(s.record_type for s in rows)),
         "keywords": dict(keywords),
@@ -159,6 +167,16 @@ def _cases(seeded: dict):
             {"q": slug, "bbox": _WEST_BBOX, "collection_id": c1},
             lambda s: s.extent == _WEST and s.collection == "c1",
         ),
+        (
+            {
+                "q": slug,
+                "bbox": _WEST_BBOX,
+                "collection_id": c1,
+                "include_other_collections": True,
+            },
+            lambda s: s.extent == _WEST and s.collection == "c1",
+            lambda s: s.extent == _WEST,
+        ),
     )
 
 
@@ -168,12 +186,12 @@ async def test_facet_counts_per_caller_and_filter(
     client: AsyncClient, seeded: dict, caller: str
 ):
     """Each facet group counts exactly the rows the caller may see and the filters keep."""
-    for params, matches in _cases(seeded):
+    for params, *matches in _cases(seeded):
         resp = await client.get(
             "/search/facets/", params=params, headers=seeded["headers"][caller]
         )
         assert resp.status_code == 200, resp.text
-        expected = _expected(seeded, caller, matches)
+        expected = _expected(seeded, caller, *matches)
         # Non-vacuity: every case keeps at least one row for every caller.
         assert expected["record_type"], params
         assert _actual(resp.json()) == expected, params
@@ -197,8 +215,9 @@ def _statements():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("chosen", [False, True])
 async def test_facets_select_candidates_once_per_request(
-    client: AsyncClient, seeded: dict
+    client: AsyncClient, seeded: dict, chosen: bool
 ):
     """The visibility, text and spatial filters are evaluated once for all five groups.
 
@@ -206,6 +225,8 @@ async def test_facets_select_candidates_once_per_request(
     and its count over every statement is the number of candidate selections.
     """
     params = {"q": seeded["slug"], "bbox": _WEST_BBOX}
+    if chosen:
+        params["collection_id"] = str(seeded["collections"]["c1"].id)
     with _statements() as seen:
         resp = await client.get("/search/facets/", params=params)
     assert resp.status_code == 200, resp.text
@@ -222,3 +243,66 @@ async def test_facets_select_candidates_once_per_request(
     assert "websearch_to_tsquery" in statement and "ST_Intersects" in statement
     # PostgreSQL evaluates an inlined CTE once per reference.
     assert "AS MATERIALIZED" in statement, statement
+
+
+@pytest.mark.anyio
+async def test_include_other_collections_changes_only_the_collection_list(
+    client: AsyncClient, seeded: dict
+):
+    ids = {name: str(c.id) for name, c in seeded["collections"].items()}
+    headers = seeded["headers"]["admin"]
+
+    async def facets(params: dict) -> dict:
+        resp = await client.get("/search/facets/", params=params, headers=headers)
+        assert resp.status_code == 200, resp.text
+        return _actual(resp.json())
+
+    for chosen, srid in (("c1", 2263), ("c1", None), ("c2", None)):
+        params = {"keywords": seeded["slug"], "collection_id": ids[chosen]}
+        if srid:
+            params["srid"] = srid
+        default = await facets(params)
+        picker = await facets({**params, "include_other_collections": True})
+        listed = await client.get("/search/datasets/", params=params, headers=headers)
+        assert sum(default["record_type"].values()) == listed.json()["numberMatched"]
+        assert default == _expected(
+            seeded,
+            "admin",
+            lambda s: s.collection == chosen and (not srid or s.srid == srid),
+        )
+        assert picker == {
+            **default,
+            "collections": _expected(
+                seeded, "admin", lambda s: not srid or s.srid == srid
+            )["collections"],
+        }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("picker_first", [False, True])
+async def test_include_other_collections_separates_anonymous_cache_entries(
+    client: AsyncClient, seeded: dict, picker_first: bool
+):
+    """Only c1 has public matches. Selecting c2 leaves the picker as the only way to see them."""
+    params = {
+        "keywords": seeded["slug"],
+        "collection_id": str(seeded["collections"]["c2"].id),
+    }
+
+    async def check(picker: bool):
+        query = {**params, "include_other_collections": True} if picker else params
+        resp = await client.get("/search/facets/", params=query)
+        assert resp.status_code == 200, resp.text
+        assert _actual(resp.json()) == _expected(
+            seeded, "anonymous", lambda s: False, (lambda s: True) if picker else None
+        )
+
+    unfiltered = await client.get(
+        "/search/facets/", params={"keywords": seeded["slug"]}
+    )
+    assert _actual(unfiltered.json()) == _expected(seeded, "anonymous", lambda s: True)
+    await check(picker_first)
+    await check(not picker_first)
+    with _statements() as seen:
+        await asyncio.gather(check(True), check(False))
+    assert not any("records.visibility" in statement for statement in seen)
