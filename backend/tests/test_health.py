@@ -285,6 +285,48 @@ async def test_infrastructure_reports_uncached_ttl_after_oidc_query_failure(
         await TILE_CACHE_TTL.reset(test_db_session)
 
 
+@pytest.mark.anyio
+async def test_infrastructure_reports_whether_a_worker_runs(
+    client, admin_auth_header, test_db_session
+):
+    from sqlalchemy import text
+
+    async def worker_status(age: str | None) -> dict:
+        await test_db_session.execute(text("DELETE FROM catalog.procrastinate_workers"))
+        if age is not None:
+            await test_db_session.execute(
+                text(
+                    "INSERT INTO catalog.procrastinate_workers (last_heartbeat)"
+                    " VALUES (now() - CAST(:age AS text)::interval)"
+                ),
+                {"age": age},
+            )
+        await test_db_session.commit()
+        response = await client.get("/admin/infrastructure/", headers=admin_auth_header)
+        assert response.status_code == 200
+        return response.json()["health"]["worker"]
+
+    try:
+        assert (await worker_status("5 seconds"))["status"] == "ok"
+        assert (await worker_status("5 minutes"))["status"] == "stopped"
+        assert (await worker_status(None))["status"] == "stopped"
+        assert "worker" not in (await client.get("/health")).json().get("providers", {})
+    finally:
+        await test_db_session.execute(text("DELETE FROM catalog.procrastinate_workers"))
+        await test_db_session.commit()
+
+
+@pytest.mark.anyio
+async def test_a_worker_probe_that_fails_does_not_say_stopped():
+    from app.observability.health.service import check_worker_health
+
+    async def unreachable():
+        raise ConnectionError("no answer")
+
+    with patch("app.observability.health.service._worker_reported", unreachable):
+        assert (await check_worker_health())["status"] == "error"
+
+
 def test_infrastructure_response_schema():
     """InfrastructureResponse validates correctly."""
     resp = InfrastructureResponse(

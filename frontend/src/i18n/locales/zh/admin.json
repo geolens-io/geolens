@@ -192,7 +192,8 @@
       "user": "用户",
       "status": "状态",
       "clear": "清除",
-      "awaitingReview": "等待审核"
+      "awaitingReview": "等待审核",
+      "archiveHeld": "归档待处理"
     },
     "noJobs": "未找到任务",
     "table": {
@@ -271,8 +272,11 @@
         "upload_changed": "列出文件后，这些文件已发生变化。请检查列表并重新输入名称。",
         "upload_changed_id": "文件列表已更新。请检查列表并重新输入数据集 ID。"
       },
-      "retryTimedOut": "GeoLens 未能及时响应。归档复制可能仍在进行，请几分钟后再查看此作业。"
-    }
+      "retryTimedOut": "GeoLens 未能及时响应。归档复制可能仍在进行，请几分钟后再查看此作业。",
+      "badge": "已完成，归档待处理",
+      "recordedAt": "任务记录的位置："
+    },
+    "noMatches": "没有符合这些筛选条件的任务"
   },
   "audit": {
     "title": "审计日志",
@@ -340,7 +344,10 @@
     "autoRefresh": "每 30 秒自动刷新",
     "noCdn": "无 CDN",
     "oidc": "OIDC",
-    "refresh": "刷新基础设施状态"
+    "refresh": "刷新基础设施状态",
+    "worker": "后台工作进程",
+    "workerStopped": "未运行：导入和其他任务将等待其启动",
+    "workerUnknown": "状态未知：检查失败"
   },
   "ai": {
     "title": "AI",
@@ -451,6 +458,10 @@
     "providers": {
       "anthropic": "Anthropic",
       "openaiCompatible": "OpenAI 兼容"
+    },
+    "regenerateAllConfirm": {
+      "title": "重新生成所有嵌入？",
+      "description": "这会将每条目录记录的文本再次发送给您的嵌入提供商，可能会产生费用。替换嵌入期间，语义搜索仍可使用。"
     }
   },
   "apiKeys": {
@@ -613,7 +624,7 @@
     },
     "permissions": {
       "title": "角色权限",
-      "description": "配置每个角色可用的能力。管理员的 manage_users 和 manage_settings 权限无法禁用。",
+      "description": "选择每个角色可以执行的操作。只有管理员可以管理用户和设置以及导出工作区。",
       "capabilityHeader": "能力",
       "capabilityForRole": "{{capability}}（{{role}}）",
       "capabilities": {
@@ -714,7 +725,8 @@
       "longitude": "经度",
       "zoomLevel": "缩放级别",
       "preview": "预览",
-      "saved": "地图默认设置已保存"
+      "saved": "地图默认设置已保存",
+      "rangeNote": "超出范围的值将保存为最接近的限值：纬度 -90 至 90，经度 -180 至 180，缩放级别 0 至 22。"
     },
     "plugins": {
       "title": "地图插件",
@@ -909,6 +921,26 @@
       "sameOriginHint": "某些视频播放器需要保留自身来源才能播放。无论网站把框架带到哪里，框架都会保留该来源，因此它打开的任何其他已批准网站也会获得该来源。仅对您愿意连同所有已批准网站一并信任的网站启用。",
       "remove": "移除 {{host}}",
       "reloadHint": "已打开的页面需重新加载后才会使用此列表。"
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "重置所有角色权限？",
+      "rolePermissions": "所有角色会立即恢复默认权限，并对所有用户生效。您在此表中保存的更改将丢失。",
+      "basemaps": "这还会立即为所有人删除全部自定义底图及其 API 密钥。使用已删除底图的地图将失去背景。",
+      "corsOrigins": "这会立即删除您输入的来源。除非默认值包含这些来源，否则其网站将无法再从浏览器调用 API。",
+      "storyFrameHosts": "这会立即删除所有已批准的网站。来自这些网站的嵌入内容和视频将不再显示在故事中。",
+      "publicVisibility": "默认值会立即生效，无需点击保存。这可能会允许非管理员公开数据集和地图。",
+      "uploadExtensions": "默认列表会立即替换您的列表，无需点击保存。您排除的文件类型可能会再次被接受。",
+      "previousVersions": "默认保留版本数会立即生效，无需点击保存。如果该值低于您的设置，每个数据集下次替换时会删除超出的版本，且无法恢复。",
+      "sampleValues": "默认值会立即生效，无需点击保存。您数据中的示例值可能会再次发送给 AI 提供方。",
+      "publicUrl": "默认地址会立即生效，无需点击保存。新的分享链接、嵌入和 API 链接都会使用该地址；如果用户无法通过该地址访问本站，这些链接将失效。",
+      "aiDestination": "默认值会立即生效，无需点击保存。AI 请求及其中的目录文本随后可能会发送到其他服务。",
+      "loosens": "默认值会立即生效，无需点击保存。这可能会取消您为所有人设置的限制或规则。",
+      "values": "当前：{{current}}。默认：{{standard}}。",
+      "on": "开启",
+      "off": "关闭",
+      "empty": "空",
+      "noLimit": "无限制",
+      "rateLimit": "默认值会立即生效，无需点击保存。这可能会放行更多请求，或拒绝未超出您当前限制的用户。"
     }
   },
   "saml": {
@@ -1012,7 +1044,8 @@
       "title": "删除 {{name}}？",
       "description_one": "该用户组有 {{count}} 位成员。他们将立即失去对共享给该组的数据集、地图和故事的访问权限。此操作无法撤销。",
       "description_other": "该用户组有 {{count}} 位成员。他们将立即失去对共享给该组的数据集、地图和故事的访问权限。此操作无法撤销。",
-      "deleting": "正在删除..."
+      "deleting": "正在删除...",
+      "description_zero": "该组没有成员。此操作无法撤消。"
     },
     "members": {
       "title": "{{name}} 的成员",

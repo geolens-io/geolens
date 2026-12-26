@@ -11,11 +11,19 @@ Requirements:
 """
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete, update
 
-from tests.factories import create_map_via_api
+from app.core.config import settings
+from app.core.db.models import AppSetting
+from app.core.persistent_config import RESTRICT_PUBLIC_VISIBILITY
+from app.modules.catalog.maps.models import Map
+from app.modules.embed_tokens.models import EmbedToken
+from tests.conftest import _create_test_user
+from tests.factories import create_map_via_api, get_user_id
 
 PASSWORD = "TestPass1234!"  # Meets 12-char + 3-class policy
 
@@ -91,28 +99,31 @@ async def test_default_sort_is_unchanged_created_at_descending(
     assert [row["map_id"] for row in payload["tokens"]] == list(reversed(created))
 
 
-async def _add_embed_token(session, map_id: str, *, is_active: bool) -> None:
+async def _add_embed_token(
+    session,
+    map_id: str,
+    *,
+    is_active: bool,
+    expires_in: timedelta = timedelta(days=30),
+    created_by: uuid.UUID | None = None,
+) -> None:
     """Attach one embed token to a map, bypassing the edition-gated mint API.
 
     At most ONE ACTIVE token per map: `uq_embed_tokens_one_active_per_map` is a
-    partial unique index on map_id WHERE is_active. The listing's count filters
-    on is_active, so embed_token_count is only ever 0 or 1 — the sort separates
-    "has a live embed" from "does not" rather than ranking volumes.
+    partial unique index on map_id WHERE is_active. The listing's count
+    leaves out revoked and expired tokens, so embed_token_count is only ever 0
+    or 1, and the sort separates "has a live embed" from "does not".
     """
-    import uuid as _uuid
-    from datetime import datetime, timedelta, timezone
-
-    from app.modules.embed_tokens.models import EmbedToken
-
-    raw = _uuid.uuid4().hex
+    raw = uuid.uuid4().hex
     session.add(
         EmbedToken(
-            map_id=_uuid.UUID(map_id),
+            map_id=uuid.UUID(map_id),
             token_hash=raw + raw[:24],
             token_hint=raw[:8],
             scoped_dataset_ids=[],
-            expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+            expires_at=datetime.now(timezone.utc) + expires_in,
             is_active=is_active,
+            created_by=created_by,
         )
     )
     await session.commit()
@@ -422,3 +433,98 @@ async def test_service_layer_rejects_unmapped_sort_key(test_db_session):
         await list_share_tokens(test_db_session, sort="basemap_style")
     with pytest.raises(ValueError, match="Unsupported sort order"):
         await list_share_tokens(test_db_session, order="sideways")
+
+
+@pytest.mark.anyio
+async def test_lists_a_private_map_that_an_embed_token_opens(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """A private map is listed while an active embed token opens it, and counted."""
+    token = f"memb{uuid.uuid4().hex[:10]}"
+    embedded = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    await create_map_via_api(client, admin_auth_header, name=f"{token} b")
+    await _add_embed_token(test_db_session, embedded["id"], is_active=True)
+
+    listed = await _list(client, admin_auth_header, search=token)
+    assert _names(listed) == [f"{token} a"]
+    assert listed["total"] == 1
+    assert listed["tokens"][0]["embed_token_count"] == 1
+    assert listed["tokens"][0]["token"] is None
+
+
+@pytest.mark.anyio
+async def test_an_expired_embed_token_neither_lists_nor_counts(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """An expired token opens nothing: its private map isn't listed, and a public map counts 0."""
+    token = f"mexp{uuid.uuid4().hex[:10]}"
+    private = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    public_id = await _publish(client, admin_auth_header, f"{token} b")
+    for map_id in (private["id"], public_id):
+        await _add_embed_token(
+            test_db_session, map_id, is_active=True, expires_in=-timedelta(days=1)
+        )
+
+    listed = await _list(client, admin_auth_header, search=token)
+    assert _names(listed) == [f"{token} b"]
+    assert listed["total"] == 1
+    assert listed["tokens"][0]["embed_token_count"] == 0
+
+
+@pytest.fixture
+async def public_visibility_restricted(test_db_session):
+    """Leaves publishing to admins only, as committed in the settings table."""
+    key = RESTRICT_PUBLIC_VISIBILITY.key
+    test_db_session.add(AppSetting(key=key, value={"v": True}))
+    await test_db_session.commit()
+    yield
+    await test_db_session.execute(delete(AppSetting).where(AppSetting.key == key))
+    await test_db_session.commit()
+
+
+@pytest.mark.anyio
+async def test_lists_only_maps_that_still_admit_their_embed_token(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    public_visibility_restricted,
+):
+    """A private map is listed for an admin's token, not for an editor's token
+    the public-visibility rule blocks. A public map counts either."""
+    token = f"madm{uuid.uuid4().hex[:10]}"
+    admin_id = await get_user_id(test_db_session, settings.geolens_admin_username)
+    _, editor_id = await _create_test_user(client, admin_auth_header, "editor")
+    blocked = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    admitted = await create_map_via_api(client, admin_auth_header, name=f"{token} b")
+    public_id = await _publish(client, admin_auth_header, f"{token} c")
+    for map_id, minter in (
+        (blocked["id"], uuid.UUID(editor_id)),
+        (admitted["id"], admin_id),
+        (public_id, uuid.UUID(editor_id)),
+    ):
+        await _add_embed_token(
+            test_db_session, map_id, is_active=True, created_by=minter
+        )
+
+    listed = await _list(client, admin_auth_header, search=token, sort="map_name")
+    assert sorted(_names(listed)) == [f"{token} b", f"{token} c"]
+    assert listed["total"] == 2
+    assert [row["embed_token_count"] for row in listed["tokens"]] == [1, 1]
+
+
+@pytest.mark.anyio
+async def test_a_map_shared_with_groups_is_not_listed_for_an_embed_token(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """A map shared with groups admits no embed token, so none lists it."""
+    token = f"mgrp{uuid.uuid4().hex[:10]}"
+    shared = await create_map_via_api(client, admin_auth_header, name=token)
+    await _add_embed_token(test_db_session, shared["id"], is_active=True)
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == uuid.UUID(shared["id"]))
+        .values(visibility="restricted")
+    )
+    await test_db_session.commit()
+
+    assert (await _list(client, admin_auth_header, search=token))["total"] == 0

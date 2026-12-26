@@ -163,7 +163,8 @@
     "browse": "Durchsuchen",
     "toUpload": "zum Hochladen",
     "subtext": "GeoLens erkennt Geometrie, KRS und Schema, bevor es in den Katalog übernommen wird. Stapel bis zu {{max}} Dateien.",
-    "tilesetSubtext": "GeoLens prüft jedes Archiv und liest dessen tileset.json, bevor etwas gespeichert wird."
+    "tilesetSubtext": "GeoLens prüft jedes Archiv und liest dessen tileset.json, bevor etwas gespeichert wird.",
+    "batchLimitOne": "Eine Datei auf einmal"
   },
   "stac": {
     "label": "STAC-API-URL · Katalog-Stammendpunkt einfügen",

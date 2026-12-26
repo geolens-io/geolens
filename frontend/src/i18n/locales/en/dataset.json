@@ -781,7 +781,7 @@
     "success": "Dataset published successfully.",
     "unpublished": "Dataset moved to draft.",
     "failed": "Failed to update publish status.",
-    "validationBlocker": "Cannot publish — resolve these issues first:"
+    "validationBlocker": "Can't publish yet. The Metadata tab lists what is missing."
   },
   "relatedDatasets": {
     "title": "Related Datasets",

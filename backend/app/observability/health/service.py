@@ -131,6 +131,46 @@ async def check_health(*, include_errors: bool = False) -> dict[str, Any]:
     }
 
 
+# Procrastinate renews a worker's row every 10 seconds and deletes it on a clean stop.
+WORKER_HEARTBEAT_STALE_SECS = 60
+
+
+async def _worker_reported() -> bool:
+    from app.core.db import engine  # late-bind for tests
+
+    async with engine.connect() as conn:
+        return await conn.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM catalog.procrastinate_workers"
+                " WHERE last_heartbeat > now() - make_interval(secs => :stale))"
+            ),
+            {"stale": WORKER_HEARTBEAT_STALE_SECS},
+        )
+
+
+async def check_worker_health() -> dict[str, Any]:
+    """Whether a background worker is running: ``stopped`` when none has
+    reported lately, ``error`` when the question can't be answered.
+
+    Kept out of ``check_health``: ``/health`` answers for the API process, and
+    a stopped worker must not restart it.
+    """
+    reported = False
+
+    async def ask() -> None:
+        nonlocal reported
+        reported = await _worker_reported()
+
+    token = _include_probe_errors.set(True)
+    try:
+        result = await _probe("worker", ask())
+    finally:
+        _include_probe_errors.reset(token)
+    if result["status"] == "ok" and not reported:
+        result["status"] = "stopped"
+    return result
+
+
 async def check_readiness() -> dict[str, str]:
     """Readiness: whether this process can reach the database.
 

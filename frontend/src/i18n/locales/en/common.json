@@ -694,7 +694,7 @@
       "datasetsUsed": "Datasets",
       "unlimited": "Unlimited",
       "overLimit": "Over limit",
-      "fileStorageNote": "Counts uploaded file size only",
+      "fileStorageNote": "Counts stored files such as rasters. Imported vector data and tables are not counted.",
       "usageUnavailable": "Unavailable"
     }
   },
@@ -823,7 +823,8 @@
       "notIncludedData": "Datasets and maps",
       "notIncludedSecrets": "Provider secrets and certificates (client secrets and identity-provider signing certificates)",
       "notIncludedListLabel": "What this export leaves out",
-      "backupNote": "For a full backup that can restore all of this, see the <1>backup and restore guide</1>."
+      "backupNote": "For a full backup that can restore all of this, see the <1>backup and restore guide</1>.",
+      "basemapKeys": "The file does contain the API keys of custom basemaps. Those keys are also visible to anyone who can open a map, because the browser uses them to load tiles."
     },
     "validate": {
       "title": "Validate Connectivity",

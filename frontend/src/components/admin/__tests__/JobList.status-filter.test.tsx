@@ -68,6 +68,13 @@ describe('JobList status filter from the URL (#1185)', () => {
     expect(statusFilter()).toHaveTextContent('Cancelled');
   });
 
+  it('queries the jobs whose archive is on hold when the route carries ?status=archive_held', () => {
+    render(<JobList />, { route: '/admin/jobs?status=archive_held' });
+
+    expect(lastQuery()?.status).toBe('archive_held');
+    expect(statusFilter()).toHaveTextContent('Archive on hold');
+  });
+
   it('queries every job when the route carries no status', () => {
     render(<JobList />, { route: '/admin/jobs' });
 

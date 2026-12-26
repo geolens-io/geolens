@@ -362,4 +362,16 @@ describe('GroupList', () => {
       await waitFor(() => expect(opener).toHaveFocus());
     });
   });
+
+  it('says that nobody loses access when an empty group is deleted', async () => {
+    api.listGroups.mockResolvedValue(listOf({ ...GROUP, member_count: 0 }));
+    const user = userEvent.setup();
+    render(<GroupList />);
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for group Planning' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('This group has no members.');
+    expect(dialog).not.toHaveTextContent('lose access');
+  });
 });

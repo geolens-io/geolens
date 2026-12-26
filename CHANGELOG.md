@@ -731,6 +731,33 @@ restart and what to do when an upgrade fails partway.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
+- In Admin settings, "Reset to Defaults" for role permissions, "Regenerate All"
+  for embeddings and resets that remove custom basemaps, allowed origins or
+  story sites now ask before they act on the whole installation.
+- The Permissions tab offers managing users and settings to administrators
+  only, as the server does, so a save is no longer lost to a right that can't be
+  given. The import page, the Create menu, collections and the dataset page now
+  follow the rights an administrator set for a role instead of its name. A role
+  that may create layers but not upload keeps the STAC and database sources.
+- Admin > Jobs finds the jobs whose original waits on an archive hold: a status
+  filter lists them, the list marks them "Complete, archive on hold", and the
+  open row names the place where the job records the upload.
+- When the server refuses a change on the General, Authentication, Storage or
+  Network settings, or a sign-in provider, the form names and marks the field.
+- Admin > Config Operations says that the exported file contains the API keys of
+  custom basemaps.
+- The admin overview reports whether a background worker runs, and no longer
+  says "All Systems Operational" while imports wait for one.
+- Small repairs on the admin pages: creating a user says whether the username or
+  the email is in use, approving a sign-up preselects the role set for new
+  sign-ups, an empty job list says whether filters caused it, Settings > Map
+  states the limits of the default view, embeddings can't be started without
+  their API key, and deleting an empty group no longer speaks of its members.
+- In Admin settings, a reset asks first when it deletes something, changes a
+  public address, the AI service, a request rate limit or a per-user limit, or
+  loosens a sign-up, publishing or sharing rule. For simple values it names the
+  present value and the default.
+- Published Maps also lists a map that only an embed token opens.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Every form that takes a new password says what makes a strong one, and a

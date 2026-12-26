@@ -7253,6 +7253,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Archive Upload Path
+             * @description Where the job records its staged original, for a published job whose archive is held for review: a file path or a storage key. Null for every other job.
+             */
+            archive_upload_path?: string | null;
+            /**
              * Created By
              * @description ID of the user who initiated the job.
              */
@@ -12754,7 +12759,7 @@ export interface components {
             config: components["schemas"]["InfrastructureConfig"];
             /**
              * Health
-             * @description Health probe results keyed by provider name (db, storage, cache, llm, embedding).
+             * @description Health probe results keyed by service name (database, storage, cache, worker).
              */
             health: {
                 [key: string]: components["schemas"]["ProviderHealth"];
@@ -16216,7 +16221,7 @@ export interface components {
         ProviderHealth: {
             /**
              * Status
-             * @description Provider health status: 'ok' or 'error'.
+             * @description Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately.
              */
             status: string;
             /**
@@ -17462,7 +17467,7 @@ export interface components {
             label: string;
             /**
              * Default Value
-             * @description Runtime default the setting resets to. Reported only for embedding_dims, so the UI can tell whether a reset changes the live width.
+             * @description Runtime default the setting resets to. Reported for embedding_dims and for overridden settings other than the public addresses.
              */
             default_value?: unknown;
         };
@@ -22365,7 +22370,7 @@ export interface operations {
     list_admin_jobs_admin_jobs__get: {
         parameters: {
             query?: {
-                /** @description Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. */
+                /** @description Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. 'archive_held' lists completed jobs whose original could not be archived and waits for an administrator. */
                 status?: string | null;
                 user_id?: string | null;
                 search?: string | null;

@@ -163,7 +163,8 @@
     "browse": "Examinar",
     "toUpload": "para cargar",
     "subtext": "GeoLens detectará geometría, CRS y esquema antes de enviarlo al catálogo. Lotes de hasta {{max}} archivos.",
-    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada."
+    "tilesetSubtext": "GeoLens comprueba cada archivo y lee su tileset.json antes de almacenar nada.",
+    "batchLimitOne": "Un archivo a la vez"
   },
   "stac": {
     "label": "URL de API STAC · pegue el endpoint raíz del catálogo",

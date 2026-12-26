@@ -317,5 +317,8 @@ export function useSettingsForm<K extends string>(
     }
   }, [resets, retryRefresh, refreshDirty]);
 
-  return { values, setters, dirty, hasDirty, discard: syncFromSettings, onReset };
+  /** Whether the field was edited since its latest reset was sent, even back to the same value. */
+  const editedDuringReset = useCallback((key: string) => Boolean(resets.get(key)?.editedBy), [resets]);
+
+  return { values, setters, dirty, hasDirty, discard: syncFromSettings, onReset, editedDuringReset };
 }

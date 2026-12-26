@@ -32,6 +32,13 @@ describe('FileDropzone instructions text (#1853)', () => {
     await i18n.changeLanguage('en');
   });
 
+  it('states a limit of one file in the singular', () => {
+    render(<FileDropzone onFilesAccepted={() => {}} remainingQuota={1} />);
+
+    expect(screen.getByText(/One file at a time/)).toBeInTheDocument();
+    expect(screen.queryByText(/files per batch/)).not.toBeInTheDocument();
+  });
+
   it('does not repeat the browse verb in English', () => {
     render(<FileDropzone onFilesAccepted={() => {}} />);
 

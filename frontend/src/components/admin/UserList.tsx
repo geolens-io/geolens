@@ -73,6 +73,8 @@ import { RoleSelect } from './RoleSelect';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { useAuthStore } from '@/stores/auth-store';
+import { useSettingsAdmin } from '@/hooks/use-settings-admin';
+import { useAllSettings } from '@/hooks/use-settings';
 
 const PAGE_SIZE = 20;
 
@@ -136,7 +138,14 @@ export function UserList() {
   const [editingUser, setEditingUser] = useState<UserResponse | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserResponse | null>(null);
   const [approvingUser, setApprovingUser] = useState<UserResponse | null>(null);
-  const [approveRole, setApproveRole] = useState('viewer');
+  const { data: appSettings } = useAllSettings({ enabled: useSettingsAdmin() });
+  const signupRole = Object.values(appSettings?.tabs ?? {})
+    .flat()
+    .find((s) => s.key === 'registration_default_role')?.value;
+  // Null until the administrator opens the role list, so settings that load while
+  // the dialog is open set the preselected role, but never replace a choice.
+  const [chosenRole, setChosenRole] = useState<string | null>(null);
+  const approveRole = chosenRole ?? (typeof signupRole === 'string' ? signupRole : 'viewer');
   const [rejectingUser, setRejectingUser] = useState<UserResponse | null>(null);
   const [deactivatingUser, setDeactivatingUser] = useState<UserResponse | null>(null);
   const [resettingPasswordUser, setResettingPasswordUser] = useState<UserResponse | null>(null);
@@ -195,7 +204,7 @@ export function UserList() {
 
   function handleApprove(user: UserResponse) {
     setApprovingUser(user);
-    setApproveRole('viewer');
+    setChosenRole(null);
   }
 
   function handleReject(user: UserResponse) {
@@ -513,7 +522,12 @@ export function UserList() {
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="approve-role">{t('users.approveDialog.roleLabel')}</Label>
-            <RoleSelect id="approve-role" value={approveRole} onChange={setApproveRole} />
+            <RoleSelect
+              id="approve-role"
+              value={approveRole}
+              onChange={setChosenRole}
+              onOpen={() => setChosenRole((chosen) => chosen ?? approveRole)}
+            />
           </div>
           {approveUser.error && (
             <p className="text-sm text-destructive">

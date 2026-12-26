@@ -326,6 +326,12 @@ class AdminJobResponse(BaseModel):
     user_metadata: dict[str, Any] | None = Field(
         description="Metadata captured with the job: the fields supplied at upload and commit (title, summary, tags, visibility, file_type, vrt_type, etc.) and outcomes such as warnings. Heterogeneous shape across ingest paths. Worker bookkeeping, such as staging keys and unpublished artifacts, is left out; null when nothing else is recorded.",
     )
+    archive_upload_path: str | None = Field(
+        default=None,
+        description="Where the job records its staged original, for a published "
+        "job whose archive is held for review: a file path or a storage key. "
+        "Null for every other job.",
+    )
     created_by: uuid.UUID | None = Field(
         description="ID of the user who initiated the job."
     )
@@ -578,7 +584,9 @@ class BackfillResponse(BaseModel):
 
 
 class ProviderHealth(BaseModel):
-    status: str = Field(description="Provider health status: 'ok' or 'error'.")
+    status: str = Field(
+        description="Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately."
+    )
     latency_ms: float = Field(
         description="Latency of the most recent health probe in milliseconds."
     )
@@ -612,7 +620,7 @@ class InfrastructureResponse(BaseModel):
         description="Snapshot of active infrastructure configuration."
     )
     health: dict[str, ProviderHealth] = Field(
-        description="Health probe results keyed by provider name (db, storage, cache, llm, embedding)."
+        description="Health probe results keyed by service name (database, storage, cache, worker)."
     )
     oidc_providers: dict[str, ProviderHealth] = Field(
         default={},

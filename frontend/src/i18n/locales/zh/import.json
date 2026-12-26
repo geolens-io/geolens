@@ -192,7 +192,8 @@
     "sizeLimitDynamic": "每个文件最大 {{size}} MB",
     "batchLimit": "每批最多 {{max}} 个文件",
     "fileRejected": "{{filename}}：{{reason}}",
-    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。"
+    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。",
+    "batchLimitOne": "每次一个文件"
   },
   "stac": {
     "label": "STAC API URL · 粘贴目录根端点",

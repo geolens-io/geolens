@@ -51,6 +51,14 @@ vi.mock('@/components/layout/BBoxPreview', () => ({
   BBoxPreview: () => <div data-testid="bbox-preview-stub" />,
 }));
 
+const capabilities = vi.hoisted(() => ({ manageCollections: false }));
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({
+    can: (capability: string) => capability === 'manage_collections' && capabilities.manageCollections,
+  }),
+}));
+vi.mock('@/hooks/use-can-mutate', () => ({ useCanMutate: () => true }));
+
 const mockUseParams = vi.mocked(useParams);
 
 beforeEach(() => {
@@ -86,5 +94,13 @@ describe('CollectionDetailPage semantics', () => {
 
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(container.querySelector('[data-slot="tabs"]')).toBeNull();
+  });
+
+  it.each([true, false])('lets the owner change members only with Manage Collections (%s)', (granted) => {
+    capabilities.manageCollections = granted;
+    render(<CollectionDetailPage />);
+
+    expect(screen.queryAllByTestId('collection-membership-manager-stub')).toHaveLength(granted ? 1 : 0);
+    capabilities.manageCollections = false;
   });
 });

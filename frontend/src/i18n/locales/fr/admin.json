@@ -192,7 +192,8 @@
       "user": "Utilisateur",
       "status": "Statut",
       "clear": "Effacer",
-      "awaitingReview": "En attente de révision"
+      "awaitingReview": "En attente de révision",
+      "archiveHeld": "Archivage en attente"
     },
     "noJobs": "Aucune tâche trouvée",
     "table": {
@@ -271,8 +272,11 @@
         "upload_changed": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau le nom.",
         "upload_changed_id": "Les fichiers ont changé depuis leur affichage. Vérifiez la liste et saisissez de nouveau l’identifiant du jeu de données."
       },
-      "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes."
-    }
+      "retryTimedOut": "GeoLens n'a pas répondu à temps. La copie vers l'archive est peut-être encore en cours ; revérifiez cette tâche dans quelques minutes.",
+      "badge": "Terminée, archivage en attente",
+      "recordedAt": "La tâche l'enregistre à :"
+    },
+    "noMatches": "Aucune tâche ne correspond à ces filtres"
   },
   "audit": {
     "title": "Journal d'audit",
@@ -430,7 +434,11 @@
     "sectionApiKeys": "Statut des clés API",
     "sectionInference": "Inférence (LLM)",
     "sectionSemanticSearch": "Recherche sémantique et embeddings",
-    "usedForInference": "Inférence"
+    "usedForInference": "Inférence",
+    "regenerateAllConfirm": {
+      "title": "Régénérer tous les embeddings ?",
+      "description": "Cela renvoie le texte de toutes les fiches du catalogue à votre fournisseur d'embeddings, qui peut le facturer. La recherche sémantique continue de fonctionner pendant le remplacement des embeddings."
+    }
   },
   "apiKeys": {
     "title": "Clés API",
@@ -576,7 +584,7 @@
     },
     "permissions": {
       "title": "Permissions par rôle",
-      "description": "Configurez les capacités disponibles pour chaque rôle. Les permissions manage_users et manage_settings de l'administrateur ne peuvent pas être désactivées.",
+      "description": "Choisissez ce que chaque rôle peut faire. La gestion des utilisateurs et des paramètres et l'export de l'espace de travail sont réservés aux administrateurs.",
       "capabilityHeader": "Capacité",
       "capabilityForRole": "{{capability}} pour {{role}}",
       "capabilities": {
@@ -669,7 +677,8 @@
       "longitude": "Longitude",
       "zoomLevel": "Niveau de zoom",
       "preview": "Aperçu",
-      "saved": "Paramètres de carte enregistrés"
+      "saved": "Paramètres de carte enregistrés",
+      "rangeNote": "Une valeur hors limites est enregistrée à la limite la plus proche : latitude de -90 à 90, longitude de -180 à 180, zoom de 0 à 22."
     },
     "plugins": {
       "title": "Plugins de carte",
@@ -888,6 +897,26 @@
       "sameOriginHint": "Certains lecteurs vidéo ont besoin de leur propre origine pour lire. Le cadre garde cette origine où que le site l’emmène, donc tout autre site approuvé qu’il ouvre la reçoit aussi. À activer seulement pour un site auquel vous confiez tous les sites approuvés.",
       "remove": "Retirer {{host}}",
       "reloadHint": "Les pages déjà ouvertes prennent en compte la liste après un rechargement."
+    },
+    "resetConfirm": {
+      "rolePermissionsTitle": "Réinitialiser toutes les permissions par rôle ?",
+      "rolePermissions": "Chaque rôle retrouve ses permissions par défaut, immédiatement et pour tous les utilisateurs. Les modifications enregistrées dans ce tableau sont perdues.",
+      "basemaps": "Cela supprime aussi tous les fonds de carte personnalisés avec leurs clés API, immédiatement et pour tout le monde. Les cartes qui utilisent un fond supprimé perdent leur arrière-plan.",
+      "corsOrigins": "Cela supprime immédiatement les origines saisies. Les sites web de ces origines ne peuvent plus appeler l'API depuis le navigateur, sauf si la valeur par défaut les contient.",
+      "storyFrameHosts": "Cela supprime immédiatement tous les sites approuvés. Les intégrations et les vidéos de ces sites n'apparaissent plus dans les récits.",
+      "publicVisibility": "La valeur par défaut s'applique immédiatement, sans cliquer sur Enregistrer. Elle peut permettre à des personnes non administratrices de rendre publics des jeux de données et des cartes.",
+      "uploadExtensions": "La liste par défaut remplace immédiatement la vôtre, sans cliquer sur Enregistrer. Des types de fichiers que vous aviez exclus peuvent être de nouveau acceptés.",
+      "previousVersions": "Le nombre de versions conservées par défaut s'applique immédiatement, sans enregistrer. S'il est inférieur au vôtre, le prochain remplacement de chaque jeu de données supprime les versions en trop, sans restauration possible.",
+      "sampleValues": "La valeur par défaut s'applique immédiatement, sans enregistrer. Des exemples de valeurs de vos données peuvent de nouveau être envoyés au fournisseur d'IA.",
+      "publicUrl": "L'adresse par défaut s'applique immédiatement, sans enregistrer. Les nouveaux liens de partage, les intégrations et les liens d'API l'utilisent et ne fonctionnent pas si ce site n'est pas accessible à cette adresse.",
+      "aiDestination": "La valeur par défaut s'applique immédiatement, sans enregistrer. Les requêtes d'IA, avec le texte du catalogue qu'elles contiennent, peuvent alors être envoyées à un autre service.",
+      "loosens": "La valeur par défaut s'applique immédiatement, sans enregistrer. Elle peut lever une limite ou une règle que vous avez fixée pour tout le monde.",
+      "values": "Actuel : {{current}}. Par défaut : {{standard}}.",
+      "on": "activé",
+      "off": "désactivé",
+      "empty": "vide",
+      "noLimit": "sans limite",
+      "rateLimit": "La valeur par défaut s'applique immédiatement, sans enregistrer. Elle peut laisser passer plus de requêtes ou refuser des personnes qui respectent votre limite actuelle."
     }
   },
   "infrastructure": {
@@ -909,7 +938,10 @@
     "autoRefresh": "Actualisation automatique toutes les 30s",
     "noCdn": "Pas de CDN",
     "oidc": "OIDC",
-    "refresh": "Actualiser le statut de l'infrastructure"
+    "refresh": "Actualiser le statut de l'infrastructure",
+    "worker": "Processus d'arrière-plan",
+    "workerStopped": "Arrêté : les imports et autres tâches attendent son démarrage",
+    "workerUnknown": "État inconnu : la vérification a échoué"
   },
   "saml": {
     "title": "SSO SAML",
@@ -1012,7 +1044,8 @@
       "title": "Supprimer {{name}} ?",
       "description_one": "Ce groupe compte {{count}} membre. Il perd aussitôt l’accès aux jeux de données, aux cartes et aux récits partagés avec le groupe. Cette action est irréversible.",
       "description_other": "Ce groupe compte {{count}} membres. Ils perdent aussitôt l’accès aux jeux de données, aux cartes et aux récits partagés avec le groupe. Cette action est irréversible.",
-      "deleting": "Suppression..."
+      "deleting": "Suppression...",
+      "description_zero": "Ce groupe n'a aucun membre. Cette action est irréversible."
     },
     "members": {
       "title": "Membres de {{name}}",

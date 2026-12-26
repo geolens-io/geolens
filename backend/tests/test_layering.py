@@ -1246,7 +1246,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # stated grants, without writing them, and a publish's dry run judges its
         # own maps as planned. A public map's layer changes meet the same
         # public-dataset check as publishing it.
-        "backend/app/modules/catalog/maps/service_public.py": 1230,
+        "backend/app/modules/catalog/maps/service_public.py": 1233,
         # Record assembly keeps one format and asset branch per record type.
         "backend/app/modules/catalog/search/service_records.py": 654,
         # Embedding resolution (and its connection release), the vector arm and the RRF
@@ -1350,7 +1350,8 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/router_sharing.py": 581,
     "backend/app/modules/catalog/search/query_params.py": 232,
     "backend/app/modules/catalog/search/router_saved.py": 113,
-    "backend/app/modules/admin/router_operations.py": 348,
+    # The infrastructure view adds the worker probe to the shared health probes.
+    "backend/app/modules/admin/router_operations.py": 354,
     "backend/app/modules/settings/router_public.py": 195,
 }
 
@@ -1498,8 +1499,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
     # OAuth destination validation, account linking and role reconciliation share one
-    # boundary.
-    "backend/app/modules/auth/oauth/service.py": 1204,
+    # boundary; a refused endpoint names its field.
+    "backend/app/modules/auth/oauth/service.py": 1211,
     # Admin mutations share locking and audit outcomes; the catalog stats measure
     # live and kept-version storage.
     "backend/app/modules/admin/service.py": 1099,

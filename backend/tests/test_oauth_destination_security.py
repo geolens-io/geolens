@@ -390,6 +390,9 @@ async def test_internal_endpoint_returns_validation_error_from_settings_api(
 
     assert response.status_code == 422
     assert "private/internal" in response.json()["detail"]
+    assert response.json()["errors"] == [
+        {"loc": ["body", "token_url"], "type": "value_error", "ctx": {}}
+    ]
 
 
 @pytest.mark.anyio

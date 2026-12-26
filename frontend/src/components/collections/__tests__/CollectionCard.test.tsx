@@ -1,8 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/test/test-utils';
 import { useAuthStore } from '@/stores/auth-store';
 import type { CollectionResponse } from '@/types/api';
 import { CollectionCard } from '../CollectionCard';
+
+const capabilities = vi.hoisted(() => ({ held: ['manage_collections'] }));
+vi.mock('@/hooks/use-permissions', () => ({
+  usePermissions: () => ({ can: (capability: string) => capabilities.held.includes(capability) }),
+}));
 
 const collection = {
   id: 'c-1',
@@ -26,7 +31,10 @@ describe('CollectionCard date', () => {
 });
 
 describe('CollectionCard with no countable datasets', () => {
-  beforeEach(() => useAuthStore.setState({ token: null, user: null }));
+  beforeEach(() => {
+    capabilities.held = ['manage_collections'];
+    useAuthStore.setState({ token: null, user: null });
+  });
 
   it('tells a visitor only that there is nothing they can open', () => {
     render(<CollectionCard collection={collection} />);
@@ -55,5 +63,16 @@ describe('CollectionCard with no countable datasets', () => {
 
     expect(screen.getByText('Empty')).toBeInTheDocument();
     expect(screen.queryByText('No datasets you can open')).not.toBeInTheDocument();
+  });
+
+  it('tells an owner whose role lost Manage Collections only that there is nothing they can open', () => {
+    capabilities.held = [];
+    useAuthStore.setState({
+      token: 'token',
+      user: { id: 'owner-1', username: 'owner', roles: ['editor'] } as never,
+    });
+    render(<CollectionCard collection={collection} />);
+
+    expect(screen.queryByText('Empty')).not.toBeInTheDocument();
   });
 });
