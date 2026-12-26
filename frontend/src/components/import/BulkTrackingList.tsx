@@ -81,7 +81,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     }
   }
   const archiveNotices = Array.from(archives, ([id, archive]) => (
-    <p key={id} className="px-4 py-3 text-sm [overflow-wrap:anywhere]">
+    <p key={id} role="status" className="px-4 py-3 text-sm [overflow-wrap:anywhere]">
       {archive.name && <strong>{archive.name}</strong>}{' '}
       {t('complete.archiveLeftOut', { formats: archive.formats.join(', ') })}
     </p>
@@ -244,7 +244,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                   </div>
                 </div>
                 <StatusPill status={entry.warnings || hasNoRows(entry.job) ? 'warnings' : 'complete'} />
-                {entry.omitted && <p className="col-span-full text-sm">{entry.omitted}</p>}
+                {entry.omitted && <p role="status" className="col-span-full text-sm">{entry.omitted}</p>}
                 {hasNoRows(entry.job) && <EmptyDatasetNotice className="col-span-full" />}
                 <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
@@ -373,7 +373,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <ArrowRight className="ms-1 size-3 rtl-mirror" />
                   </Link>
                 </Button>
-                {entry.omitted && <p className="w-full text-sm">{entry.omitted}</p>}
+                {entry.omitted && <p role="status" className="w-full text-sm">{entry.omitted}</p>}
                 {hasNoRows(entry.job) && <EmptyDatasetNotice className="w-full" />}
                 <IngestWarningsBanner job={entry.job} className="w-full" compact />
               </div>

@@ -134,20 +134,29 @@ describe('BulkTrackingList', () => {
     expect(screen.queryByText(/dataset ready/i)).not.toBeInTheDocument();
   });
 
-  it('keeps a ZIP omission with its completed dataset even without worker warnings', () => {
+  it.each(['running', 'complete'])('keeps a ZIP omission with its completed dataset while the batch is %s', (status) => {
+    const running = status === 'running';
     mockUseQueries.mockReturnValue([
       { data: { status: 'complete', dataset_id: 'd1', source_filename: 'survey.zip', rows_processed: 1 } },
+      ...(running ? [{ data: { status: 'running' } }] : []),
     ] as never);
     const previewData = {
       job_id: 'job-1', source_filename: 'survey.zip', columns: [], geometry_type: 'Point',
       crs: 4326, layer_name: 'sites', layers: null, sample_rows: [], feature_count: 1,
       left_out_formats: ['GeoJSON'],
     };
-    render(<BulkTrackingList entries={[makeEntry({ fileName: 'survey.zip', previewData })]} onReset={vi.fn()} />);
+    const entries = [makeEntry({ fileName: 'survey.zip', previewData })];
+    if (running) entries.push(makeEntry({ jobId: 'job-2' }));
+    render(<BulkTrackingList entries={entries} onReset={vi.fn()} />);
 
-    expect(screen.getByText(/finished with warnings/)).toBeVisible();
-    expect(screen.getByText('Warnings')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent(/left out these formats from the ZIP: GeoJSON/);
     expect(screen.getByText(/GeoJSON/)).toBeVisible();
+    if (running) {
+      expect(screen.getByText('1 dataset added')).toBeVisible();
+    } else {
+      expect(screen.getByText(/finished with warnings/)).toBeVisible();
+      expect(screen.getByText('Warnings')).toBeVisible();
+    }
     expect(screen.queryByText('Ready')).not.toBeInTheDocument();
   });
 

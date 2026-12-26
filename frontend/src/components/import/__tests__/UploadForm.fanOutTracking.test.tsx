@@ -30,7 +30,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('shows omitted ZIP formats once per archive when reattaching to queued layers', async () => {
+it.each(['running', 'complete'])('shows omitted ZIP formats once per archive when reattaching to a %s batch', async (status) => {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   for (const id of ['first', 'second']) {
     vi.mocked(uploadFile).mockResolvedValueOnce({ job_id: id, status: 'pending', message: '' });
@@ -48,15 +48,25 @@ it('shows omitted ZIP formats once per archive when reattaching to queued layers
     await commitUploadFanOut(id);
     for (const layer of ['roads', 'parks']) {
       const jobId = `${id}-${layer}`;
+      if (status === 'running' && jobId === 'second-parks') continue;
       client.setQueryData(queryKeys.ingest.jobStatus(jobId), { status: 'complete', dataset_id: jobId, rows_processed: 1 });
     }
   }
 
   render(<QueryClientProvider client={client}><UploadForm /></QueryClientProvider>);
-  expect(await screen.findByText('4 datasets added to the catalog')).toBeVisible();
+  if (status === 'running') {
+    expect(await screen.findByText('3 complete · 1 in progress · 0 queued')).toBeVisible();
+  } else {
+    expect(await screen.findByText('4 datasets added to the catalog')).toBeVisible();
+    expect(screen.getByText(/finished with warnings/)).toBeVisible();
+  }
+  const notices = screen.getAllByRole('status');
+  expect(notices).toHaveLength(2);
+  for (const notice of notices) {
+    expect(notice).toHaveTextContent('city.zip The import left out these formats from the ZIP: GeoJSON');
+  }
   expect(screen.getAllByText(/left out these formats from the ZIP: GeoJSON/)).toHaveLength(2);
   expect(screen.getAllByText('city.zip')).toHaveLength(2);
-  expect(screen.getByText(/finished with warnings/)).toBeVisible();
   expect(screen.queryByText('Ready')).not.toBeInTheDocument();
 });
 
