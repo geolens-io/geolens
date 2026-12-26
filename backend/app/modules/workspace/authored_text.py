@@ -38,7 +38,10 @@ _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
-_MARKDOWN_LINK_RE = re.compile(rf"(?<=\s){_MARKDOWN_LABEL}")
+_MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
+_MARKDOWN_LINK_END_RE = re.compile(
+    rf"[^)\r\n]*\)(?:[*_~`]+(?![*_~`@])|\s*{_MARKDOWN_LABEL})"
+)
 _EMPHASIS = r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)"
 _EMPHASIS_RE = re.compile(_EMPHASIS)
 _LINE_END_RE = re.compile(r"[\r\n]")
@@ -567,9 +570,17 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     following = _next_address(text, start, end)
     limit = len(text) if following is None else following.start()
     # An @ in a separate label or mailto link isn't part of the host.
-    # Without intervening prose it can still complete wrapped user info.
+    # Without prose or a clear target, emphasis can be part of wrapped user info.
     label = _MARKDOWN_LINK_RE.search(text, end, limit)
-    if label and text[end : label.start()].strip():
+    if (
+        label
+        and text[end : label.start()].strip()
+        and (
+            not label["emphasis"]
+            or label.end() == limit
+            or _MARKDOWN_LINK_END_RE.match(text, label.end(), limit)
+        )
+    ):
         limit = label.start()
     rest = text[start:limit]
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]

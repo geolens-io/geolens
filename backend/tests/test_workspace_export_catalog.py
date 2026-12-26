@@ -338,6 +338,10 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
         "Visit https://maps.example or [Contact](mailto:team@example.org)",
         "Visit https://maps.example or [@team](https://team.example.org)",
+        "Visit https://maps.example or **[Contact](mailto:team@example.org)**",
+        "Visit https://maps.example or _[Contact](mailto:team@example.org)_",
+        "Visit https://maps.example or **[@team](https://team.example.org)**",
+        "Visit https://maps.example or _[@team](https://team.example.org)_",
     ],
 )
 def test_export_keeps_authored_map_links(written):
@@ -765,6 +769,10 @@ def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
         (
             "Visit https://maps.example or [@team](https://team.example.org?sig=SECOND)",
             "Visit https://maps.example or [@team](https://team.example.org)",
+        ),
+        (
+            "Visit https://maps.example or **[@team](https://team.example.org?sig=SECOND)**",
+            "Visit https://maps.example or **[@team](https://team.example.org)**",
         ),
         (
             "See https://maps.example/a?view=map for the map.\n"
