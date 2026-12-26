@@ -185,6 +185,21 @@ def test_apply_uploads_a_local_source_then_sends_the_upload_reference(
     )
 
 
+def test_apply_sends_the_layer_a_source_names(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
+) -> None:
+    document = _v2_document()
+    document["datasets"][0]["sources"][0]["layer"] = "stops"
+    path = _write_manifest(tmp_path, document)
+    sdk = _install_sdk(monkeypatch, _response())
+
+    result = runner.invoke(app, ["apply", str(path)])
+
+    assert result.exit_code == 0, result.output
+    [source] = sdk.client.httpx_client.calls[0]["json"]["datasets"][0]["sources"]
+    assert (source["layer"], source["uri"]) == ("stops", f"upload:{JOB_ID}")
+
+
 def test_dry_run_uploads_too(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
 ) -> None:

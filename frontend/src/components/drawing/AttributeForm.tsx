@@ -19,6 +19,9 @@ import {
   serializeAttributeInputValue,
 } from '@/lib/attribute-values';
 
+/** How long after opening a click may still belong to the tap that opened it. */
+const LEFTOVER_CLICK_MS = 700;
+
 /** System columns that should never appear in the attribute form */
 const SYSTEM_COLUMNS = new Set(['gid', 'geom', 'geom_4326']);
 
@@ -30,7 +33,8 @@ interface Column {
 interface AttributeFormProps {
   open: boolean;
   session?: object | string | null;
-  onOpenChange: (open: boolean) => void;
+  /** On a close, `hasChanges` says whether typed values would be lost. */
+  onOpenChange: (open: boolean, hasChanges?: boolean) => void;
   columns: Column[];
   onSubmit: (properties: Record<string, unknown>) => void | Promise<void>;
   onCancel: () => void;
@@ -63,6 +67,8 @@ export function AttributeForm({
   useEffect(() => {
     if (open && conflictMessage) conflictRef.current?.focus();
   }, [open, conflictMessage]);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const ignoreClicksUntilRef = useRef(0);
   const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -143,11 +149,14 @@ export function AttributeForm({
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && (submittingRef.current || conflictMessage)) return;
-        onOpenChange(nextOpen);
+        // A click beside the window takes the focus out of it. If the parent
+        // asks first, the focus has to come back here.
+        if (!contentRef.current?.contains(document.activeElement)) contentRef.current?.focus();
+        onOpenChange(nextOpen, draft.changes.size > 0);
       }}
     >
       <DialogContent
-        className={conflictMessage ? 'max-h-[90dvh] overflow-y-auto' : undefined}
+        ref={contentRef}
         showCloseButton={!conflictMessage}
         onEscapeKeyDown={(event) => {
           if (conflictMessage || submittingRef.current) {
@@ -156,6 +165,18 @@ export function AttributeForm({
           }
         }}
         onInteractOutside={(event) => { if (conflictMessage) event.preventDefault(); }}
+        // The tap that finishes a sketch opens this window, and its click then
+        // lands on whatever button appeared under the finger. Such a click has
+        // no press inside the window. In Firefox a screen reader's click has
+        // none either, so only the first moment counts; keyboard clicks have
+        // detail 0.
+        onOpenAutoFocus={() => { ignoreClicksUntilRef.current = performance.now() + LEFTOVER_CLICK_MS; }}
+        onPointerDownCapture={() => { ignoreClicksUntilRef.current = 0; }}
+        onClickCapture={(event) => {
+          if (event.detail === 0 || performance.now() >= ignoreClicksUntilRef.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
       >
         <DialogHeader>
           <DialogTitle>{isEditing ? t('attributeForm.titleEdit') : t('attributeForm.titleNew')}</DialogTitle>

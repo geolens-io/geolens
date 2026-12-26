@@ -7,6 +7,16 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Preview and import now refuse a zipped Shapefile missing its `.shx` index
+  or `.dbf` attributes and name the missing file. This also applies to files
+  imported by URL and dataset replacements. The import preview returns 422
+  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
+  fields in `detail` name the two files.
+- GeoLens can now check service layers that contain curved geometry, such as
+  circular arcs. This check used to fail during a refresh or replacement.
+
 ## [1.38.0] - 2026-12-26
 
 1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
@@ -444,17 +454,26 @@ restart and what to do when an upgrade fails partway.
   be put back, the answer is still `skip`, with the reason as a warning. While
   another change holds the dataset, the answer is `dataset_busy`. An entry that
   names neither field keeps the current sharing.
-- Publishing an unchanged version 2 manifest entry again now warns with `A053`
+- Publishing an unchanged version 2 manifest entry again now says so with `A053`
   if the dataset's data was changed in GeoLens since the last publish. Before,
   GeoLens only said "unchanged", though the data no longer matched yours. The
-  warning says that your data wasn't sent again, that GeoLens kept its version,
-  and how to use yours instead. A dry run says the same.
+  message has severity `info`, because nothing is overwritten: it says that your
+  data wasn't sent again, that GeoLens kept its version, and how to use yours
+  instead. A dry run says the same. `A053` is still a warning when a publish
+  replaces data changed in GeoLens, or keeps narrower sharing than the entry
+  names.
 - A publish key can now change a raster's title, description, tags, collection,
   status or groups through a version 2 manifest. It was refused with `A054`,
   because the entry counted as a replacement of the raster. GeoLens now compares
   the file's checksum with the file the raster was made from, updates the details
-  if they match and leaves the data alone. A different file, another `crs`, or
-  data changed in GeoLens since the last publish is still refused.
+  if they match and leaves the data alone. If both entries omit the checksum,
+  GeoLens can match the file by address when the last publish used 1.38.0 or
+  later and the address contains no credentials. In that case, changing details
+  such as the title triggers warning `A054` because GeoLens didn't read the file
+  again. Changing only visibility or groups skips this warning. A new address
+  requires a matching checksum. GeoLens still refuses a different checksum,
+  a change to `crs` or an update to data changed in GeoLens since the last
+  publish.
 - When a publish changes a dataset's details or sharing without importing its
   data, the dataset's history now names the fields that changed. It used to name
   only the visibility, even when that stayed the same.
@@ -956,6 +975,18 @@ restart and what to do when an upgrade fails partway.
   opened audit log row has enough contrast.
 - The message shown when a session ends says that unsaved changes are lost. It
   used to say you could pick up where you left off.
+- Create Account names the field the server refused and says why.
+- Create Account and sign-in say when the server accepts only certain email
+  domains, instead of "Access denied".
+- Escape, a click beside the attribute window or its X no longer drops a new
+  shape, or values typed for a stored feature, without asking.
+- A window taller than the screen, such as the attributes of a feature with many
+  columns, now scrolls. Its buttons used to be out of reach.
+- On a touch screen, the tap that finishes a shape no longer presses a button of
+  the attribute window that opens.
+- A new map made without naming a basemap starts on the first one that is
+  switched on, also when an administrator switched OpenFreeMap Positron off.
+- AI-generated maps no longer use a basemap that is switched off.
 - A feature popup stays inside the map and opens in front of the legend and the
   map buttons. Near the top edge its title and close button could be out of
   sight, and on a phone the map buttons could cover the close button.
@@ -1060,6 +1091,12 @@ restart and what to do when an upgrade fails partway.
   the legend, and the label settings' Column and Anchor lists have names for
   screen readers.
 - **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
+- Equal interval, natural breaks and standard deviation keep their classes on
+  columns with a small range, such as rates and shares. Every break was rounded
+  to two decimals, so all features could end up in one color. A layer saved that
+  way gets its classes when you change the method or the number of classes.
+- The OpenStreetMap basemap stays visible past zoom 19. The map was empty there
+  and showed "Map tile error".
 - An uploaded icon shows on the map at once. The icon picture was cached for an
   hour, so a new icon drew nothing in the builder, the shared map or another
   program that reads the map's `style.json`, and an open builder never loaded

@@ -853,8 +853,23 @@ def _layer_needs_crs(path: str, driver: str | None, layer: dict) -> bool | None:
     )
 
 
+def _first_layer_with_features(layers: list[dict]) -> str | None:
+    """The first listed layer that isn't known to be empty, or None.
+
+    GDAL opens the first layer of a repeated name, so only that one counts.
+    """
+    counts: dict[str, int | None] = {}
+    for layer in layers:
+        counts.setdefault(layer["name"], layer["feature_count"])
+    return next((name for name, count in counts.items() if count != 0), None)
+
+
 def _extract_common_layer_metadata(
-    data: dict, layer_name: str | None, *, file_path: str | None = None
+    data: dict,
+    layer_name: str | None,
+    *,
+    file_path: str | None = None,
+    for_preview: bool = False,
 ) -> tuple[dict, dict]:
     """Extract the target layer and common metadata from parsed ogrinfo JSON.
 
@@ -876,7 +891,9 @@ def _extract_common_layer_metadata(
     a second ogrinfo subprocess.
 
     With no ``layer_name`` the target is the layer an import would use
-    (``only_layer_with_features``), else the first.
+    (``only_layer_with_features``), else the first. ``for_preview`` takes the
+    first with features before that. When several layers have features, the
+    importer still requires a choice.
 
     Raises KeyError if the JSON has no ``layers`` entry so callers can
     fall through to their fallback path.
@@ -901,6 +918,8 @@ def _extract_common_layer_metadata(
 
     target_layer = layers[0]
     wanted = layer_name or only_layer_with_features(all_layers or [])
+    if for_preview and not wanted:
+        wanted = _first_layer_with_features(all_layers or [])
     if wanted:
         for lyr in all_found:
             if lyr.get("name") == wanted:
@@ -1196,7 +1215,7 @@ async def run_ogrinfo_preview(
         try:
             data = json.loads(stdout.decode(errors="replace"))
             target_layer, metadata = _extract_common_layer_metadata(
-                data, layer_name, file_path=file_path
+                data, layer_name, file_path=file_path, for_preview=True
             )
             # A named layer the report lacks goes to the targeted fallback,
             # which fails as ogrinfo does for a missing layer.

@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import delete, func, select, update
@@ -642,6 +643,7 @@ async def test_groups_are_only_removed_on_data_changed_in_geolens(
         [warning] = answer.messages
         assert "isn't sent again" in warning.message
         assert ("narrower sharing" in warning.message) is kept_back
+        assert warning.severity == ("warning" if kept_back else "info")
     task.defer_async.assert_not_awaited()
     assert await _record(test_db_session, dataset_id) == (expected_level, "published")
     assert await _dataset_grants(test_db_session, dataset_id) == {
@@ -744,9 +746,10 @@ _NOT_SENT = "Your data isn't sent again, and GeoLens keeps its version."
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
 @pytest.mark.parametrize("visibility", [None, "private"], ids=["unnamed", "named"])
-async def test_a_repeated_publish_warns_when_geolens_changed_the_data(
+async def test_only_a_publish_that_replaces_data_changed_in_geolens_warns(
     test_db_session, clean_tables, visibility, dry_run
 ):
+    """A repeated publish overwrites nothing, so it only notes the change."""
     _stage_fixture()
     user = await _admin(test_db_session)
     entry = _entry(f"repeat-edited-{uuid.uuid4().hex[:6]}", visibility=visibility)
@@ -761,12 +764,26 @@ async def test_a_repeated_publish_warns_when_geolens_changed_the_data(
     result, task = await _queue_update(test_db_session, user, entry, dry_run=dry_run)
 
     assert (result.action, result.errors) == ("skip", []), result
-    [warning] = result.messages
-    assert (warning.code, warning.severity) == ("A053", "warning")
-    assert _NOT_SENT in warning.message
-    assert "publish again" in warning.fix
+    [note] = result.messages
+    assert (note.code, note.severity) == ("A053", "info")
+    assert _NOT_SENT in note.message
+    assert "publish again" in note.fix
     task.defer_async.assert_not_awaited()
     assert await _state(test_db_session, dataset_id) == before
+
+    [source] = entry["sources"]
+    uri = f"{uuid.uuid4().hex}.geojson"
+    (Path(settings.upload_staging_dir) / uri).write_text(
+        '{"type": "FeatureCollection", "features": []}'
+    )
+    changed = {**entry, "sources": [{**source, "uri": uri}]}
+    replaced, _task = await _queue_update(
+        test_db_session, user, changed, dry_run=dry_run
+    )
+    assert replaced.action == "update", replaced
+    [warning] = replaced.messages
+    assert (warning.code, warning.severity) == ("A053", "warning")
+    assert _NOT_SENT not in warning.message
 
 
 async def test_a_repeated_version_1_publish_answers_the_same_on_changed_data(

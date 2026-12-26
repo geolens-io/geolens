@@ -2042,6 +2042,156 @@ describe('DatasetMap new feature saved without an attribute form', () => {
   });
 });
 
+describe('DatasetMap closing the attribute window', () => {
+  const question = () => screen.queryByRole('alertdialog');
+  const form = () => screen.getByRole('dialog', { hidden: true });
+  const site = () => within(form()).getByLabelText('site');
+
+  const strayCloses: [string, (user: ReturnType<typeof userEvent.setup>) => Promise<void>][] = [
+    ['Escape', (user) => user.keyboard('{Escape}')],
+    ['a click beside it', (user) => user.click(document.querySelector('[data-slot="dialog-overlay"]')!)],
+    ['its X', (user) => user.click(screen.getByRole('button', { name: 'Close' }))],
+  ];
+
+  beforeEach(() => {
+    drawingState.isDrawing = true;
+    drawingState.activeMode = 'polygon';
+    drawingState.targetDatasetId = 'dataset-1';
+    drawingState.selectedFeature = null;
+    drawingState.isEditDirty = false;
+    drawingState.clearSelectedFeature.mockClear();
+    drawingState.setHasUnsavedMapWork.mockClear();
+    createFeatureMutateAsync.mockReset();
+  });
+
+  afterEach(() => {
+    drawingState.selectedFeature = null;
+    createFeatureMutateAsync.mockReset();
+    createFeatureMutateAsync.mockResolvedValue({});
+  });
+
+  function renderMap() {
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Point"
+        datasetId="dataset-1"
+        recordType="vector_dataset"
+        columnInfo={[{ name: 'site', type: 'text' }]}
+        canEdit
+      />,
+    );
+  }
+
+  async function drawAndType(user: ReturnType<typeof userEvent.setup>) {
+    renderMap();
+    act(() => {
+      terraDrawState.handleDrawFinish?.({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [1, 1] },
+        properties: {},
+      });
+    });
+    await user.type(site(), 'North');
+  }
+
+  it.each(strayCloses)('asks before %s drops a new shape, and keeps it on Cancel', async (_name, close) => {
+    const user = userEvent.setup();
+    await drawAndType(user);
+    await close(user);
+
+    expect(question()).toHaveTextContent('Your geometry changes have not been saved.');
+    expect(site()).toHaveValue('North');
+    await user.click(within(question()!).getByRole('button', { name: 'Cancel' }));
+    expect(question()).toBeNull();
+    expect(site()).toHaveValue('North');
+    expect(form().contains(document.activeElement)).toBe(true);
+    expect(drawingState.setHasUnsavedMapWork).toHaveBeenLastCalledWith(true);
+
+    createFeatureMutateAsync.mockResolvedValueOnce({});
+    await user.click(within(form()).getByRole('button', { name: 'Save' }));
+    expect(createFeatureMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      geometry: { type: 'Point', coordinates: [1, 1] },
+      properties: { site: 'North' },
+    }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(strayCloses)('drops a new shape after %s once the question is confirmed', async (_name, close) => {
+    const user = userEvent.setup();
+    await drawAndType(user);
+    await close(user);
+    await user.click(within(question()!).getByRole('button', { name: 'Discard changes' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(question()).toBeNull();
+    expect(drawingState.setHasUnsavedMapWork).toHaveBeenLastCalledWith(false);
+    expect(createFeatureMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('drops a new shape at once on the form\'s own Cancel', async () => {
+    const user = userEvent.setup();
+    await drawAndType(user);
+    await user.click(within(form()).getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(question()).toBeNull();
+    expect(drawingState.setHasUnsavedMapWork).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps the shape and values after a refused save, and still asks', async () => {
+    const user = userEvent.setup();
+    createFeatureMutateAsync.mockRejectedValueOnce(new Error('refused'));
+    await drawAndType(user);
+    await user.click(within(form()).getByRole('button', { name: 'Save' }));
+
+    expect(question()).toBeNull();
+    expect(site()).toHaveValue('North');
+    await user.keyboard('{Escape}');
+    expect(question()).toBeInTheDocument();
+    expect(site()).toHaveValue('North');
+  });
+
+  function openStoredFeature() {
+    drawingState.activeMode = 'select';
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-1', properties: { site: 'North' } };
+    renderMap();
+    drawingState.clearSelectedFeature.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
+  }
+
+  it.each(strayCloses)('asks before %s drops values typed for a stored feature', async (_name, close) => {
+    const user = userEvent.setup();
+    openStoredFeature();
+    await user.type(site(), ' End');
+    // Away from the input, where the map's own Escape shortcut also listens.
+    act(() => within(form()).getByRole('button', { name: 'Save' }).focus());
+    await close(user);
+
+    expect(question()).toHaveTextContent('What you entered has not been saved.');
+    await user.click(within(question()!).getByRole('button', { name: 'Cancel' }));
+    expect(site()).toHaveValue('North End');
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+
+    await close(user);
+    await user.click(within(question()!).getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+  });
+
+  it.each(strayCloses)('closes a stored feature without a question on %s when nothing was typed', async (_name, close) => {
+    const user = userEvent.setup();
+    openStoredFeature();
+    act(() => within(form()).getByRole('button', { name: 'Save' }).focus());
+    await close(user);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(question()).toBeNull();
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+  });
+});
+
 describe('DatasetMap non-spatial behavior', () => {
   beforeEach(() => {
     drawingState.isDrawing = false;

@@ -26,6 +26,7 @@ from app.modules.workspace.checks import check_package
 from app.modules.workspace.export_catalog import (
     Objects,
     Report,
+    _Addresses,
     author_address,
     service_address,
 )
@@ -100,6 +101,982 @@ def test_an_authors_address_changes_only_when_it_holds_a_credential():
     )
     assert SECRET not in author_address(f"https://u:{SECRET}@example.org/page")
     assert SECRET not in author_address(f"https://example.org/?api_key={SECRET}")
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "See https://example.org/page for more.\n\nThe second paragraph.",
+        "See https://example.org/page for more.\r\n\r\nThe second paragraph.",
+        "First.\n\n  See\thttps://example.org/page?id=3&layer=a#top.\nLast. ",
+        "[Map](https://example.org/a_(b)?id=1#x)\n- [List](http://localhost:8080/)\n",
+        "Web: https://example.org\ninfo@example.org\nTel. 030 1234",
+        "https://gis.city.example:6443\nContact: gis@city.example",
+        "Server https://gis.city.example:6443 is run by Ana (ana@city.example)",
+        "https://city.example:8443/@team",
+        "https://city.example:8443/feedback?to=gis@city.example",
+        "http://localhost:3000/@fs/x.js",
+        "https://city.example\nHours: 9:00-17:00 @ City Hall",
+        "https://example.org and https://b.example\n\nWrite to me@example.org",
+        "https://example.org/x?id=3 explains login & password.\nMore.",
+        '<a href="https://example.org/?id=3">Map</a>\n<p>me@example.org</p>',
+    ],
+    ids=lambda _: "case",
+)
+def test_a_text_with_plain_links_stays_as_written(written):
+    assert author_address(written) == written
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (
+            "Read https://a.example/x?token={s} today.\n\nThe second paragraph.",
+            "Read https://a.example/x today.\n\nThe second paragraph.",
+        ),
+        (
+            "See https://a.example/x?token={s} GeoLens portal",
+            "See https://a.example/x GeoLens portal",
+        ),
+        (
+            "See https://a.example/x?token={s} OpenStreetMap data",
+            "See https://a.example/x OpenStreetMap data",
+        ),
+        (
+            "See https://a.example/x?token={s} ArcGIS portal",
+            "See https://a.example/x ArcGIS portal",
+        ),
+        (
+            '[Map](https://a.example/x?token={s} "GeoLens map")',
+            '[Map](https://a.example/x "GeoLens map")',
+        ),
+        (
+            "Use `https://a.example/x?token={s}` here.",
+            "Use `https://a.example/x` here.",
+        ),
+        (
+            "Template https://a.example/{{{{path}}}}?token={{{{token}}}}.",
+            "Template https://a.example/{{path}}.",
+        ),
+        (
+            "See https://ana.lee:123/rest@host for details.",
+            "See <unparsable URL> for details.",
+        ),
+        (
+            "https://city.example:8443/@team?token={s}",
+            "<unparsable URL>",
+        ),
+        (
+            "Maps: https://a.example/x?id=3&sig={s}.\nSecond line, 2024.",
+            "Maps: https://a.example/x.\nSecond line, 2024.",
+        ),
+        (
+            "https://a.example/?id=1#b, https://u:{s}@b.example/y and "
+            "https://c.example/?key={s}; https://d.example/?id=2",
+            "https://a.example/?id=1#b, https://b.example/y and "
+            "https://c.example/; https://d.example/?id=2",
+        ),
+        (
+            "The file s3://key:{s}@bucket/d.tif holds it.",
+            "The file s3://bucket/d.tif holds it.",
+        ),
+        (
+            "Open [the map](https://a.example/x?token={s}) and "
+            "[the list](https://a.example/y?id=3).",
+            "Open [the map](https://a.example/x) and "
+            "[the list](https://a.example/y?id=3).",
+        ),
+        (
+            '<a href="https://a.example/x?token={s}">Map</a> <b>new</b>',
+            '<a href="https://a.example/x">Map</a> <b>new</b>',
+        ),
+        (
+            "An app:/open?token={s} link, a https://[::1/?key={s} one.",
+            "An <unparsable URL> link, a <unparsable URL> one.",
+        ),
+        (
+            "By https://a.example/go?u=https%3A%2F%2Fb.example%2F%3Ftoken%3D{s} only.",
+            "By https://a.example/go only.",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_only_the_link_with_a_credential_is_cut(written, kept):
+    assert author_address(written.format(s=SECRET)) == kept
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", " "])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (
+            "A https://a.example/x?token=zzSEC{gap}RETzz9 in a text.",
+            "A https://a.example/x in a text.",
+        ),
+        (
+            "A https://a.example/x?token=zzSEC{gap}RETzz9,https://c.example/z?id=3.",
+            "A https://a.example/x,https://c.example/z?id=3.",
+        ),
+        (
+            "A https://a.example/x?token=zzSEC{gap}RETzz9;https://c.example/z?sig=zzSECRETzz.",
+            "A https://a.example/x;https://c.example/z.",
+        ),
+        (
+            "A https://u:zzSEC{gap}RETzz@a.example/x in a text.",
+            "A https://a.example/x in a text.",
+        ),
+        (
+            "A https://u:zzSEC{gap}more{gap}RETzz@a.example in a text.",
+            "A https://a.example in a text.",
+        ),
+        (
+            "A https://user:123{gap}more{gap}RETzz@a.example in a text.",
+            "A https://a.example in a text.",
+        ),
+        (
+            "A https://u:zz@SEC{gap}RETzz@a.example/x in a text.",
+            "A https://a.example/x in a text.",
+        ),
+        (
+            "A https://a.example/x?id=a{gap}b&token=zzSECRETzz in a text.",
+            "A https://a.example/x in a text.",
+        ),
+        (
+            "A https://a.example/x?token={gap}zzSECRETzz in a text.",
+            "A https://a.example/x in a text.",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_a_credential_split_by_a_space_or_line_break_goes_whole(written, kept, gap):
+    assert author_address(written.format(gap=gap)) == kept
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "A https://a.example/x?tok\nen=zzSECRETzz in a text.",
+        "A https:\n//u:zzSECRETzz@a.example/x in a text.",
+        "A https://a.example/x?id=3\n&token=zzSECRETzz in a text.",
+        "A https://a.example/x?api_k ey=zzSECRETzz in a text.",
+        "A https ://a.example/x?key=zzSECRETzz in a text.",
+        "A https://a.example/x?u=https://u:zzSEC RETzz@b.example/ in a text.",
+        "A https://a.example/x?token=zzSECRETzz\nzzRet in a text.",
+        "A https://a.example/x?token=zzSEC\n RetXYZ in a text.",
+        "A https://a.example/x?token=zzSEC\nretzz in a text.",
+        "A https://a.example/x?token=zzSEC\nret\nzz in a text.",
+        "A https://a.example/x?token=zzSEC\n_ret_zz in a text.",
+        "A https://a.example/x?token=zzSEC\r\n  retzz in a text.",
+        "A https://a.example/x?token=zzSEC\tretzz in a text.",
+        "A https://a.example/x?token=zzSEC\u2028retzz in a text.",
+    ],
+    ids=lambda _: "case",
+)
+def test_a_break_anywhere_in_a_link_hides_no_credential(written):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    assert addresses.authored_in({"text": written}, "/draft") == {
+        "text": "A https://a.example/x in a text."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("word", "redacted"),
+    [
+        ("a" * 8000, False),
+        ("abcdefgh١" * 800, False),
+        ("aB12345", False),
+        ("abcd-ABCD1234", False),
+        ("abcdABCD1", True),
+        ("abcdefgh١X", True),
+        ("计划-abcDef12", True),
+    ],
+    ids=lambda _: "case",
+)
+def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
+    written = f"See https://a.example/x?token={SECRET} and {word} for details."
+    kept = "" if redacted else f" and {word}"
+    assert author_address(written) == f"See https://a.example/x{kept} for details."
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "https://a.example/?sources=https://b.example/z,https://c.example/z&layer=3",
+        "Tiles: https://gis.example:8080/{z}/{x}/{y}@2x.png",
+        "https://[2001:db8::1]/@team",
+        "https://[2001:db8::1]:8443/@team",
+        "https://GIS.EXAMPLE:8080\nContact: user@city.example",
+        "https://maps.example:8443\nKontakt: karten@stadt.example",
+        "https://maps.example:8443\nKontakt karten+team@stadt.example",
+        "https://maps.example:8443 or contact maps1@example.org.",
+        "See https://maps.example:8443 or write to maps2@city.example.",
+        "See https://maps.example:8443 or write to maps+data@city.example.",
+        "https://maps.example:8443\r\nCorreo:mapas@ciudad.example",
+        "https://maps.example:8443\n(maps@example.org)",
+        "https://maps.example:8443.\ninfo@example.org",
+        "https://maps.example:8443\n\ninfo@example.org",
+        "https://maps.example:8443 is maintained by maps@example.org",
+        "See https://GIS.Example:8443/wms?service=WMS&layers=a,b for coverage.",
+        "https://GIS.Example:8443/WMS?contact=maps@city.example",
+        "See https://intranet or contact maps@example.org.",
+        "See https://intranet or contact maps+team@example.org.",
+        "See https://intranet. Contact maps@example.org.",
+        "See https://intranet:8443 or contact maps@example.org.",
+        "See https://[2001:db8::1] or contact maps@example.org.",
+        "See https://[2001:db8::1]:8443. Contact maps@example.org.",
+        "See (https://maps.example/map) or contact maps@example.org.",
+        "See (https://intranet)\n@team",
+        "See (https://maps.example),maps@example.org.",
+        "See (https://maps.example:8443),maps@example.org.",
+        "(See (https://maps.example:8443),maps@example.org.)",
+        "See (https://maps.example:8443);maps@example.org.",
+        "See (https://intranet:8443);@maps.",
+        "See (https://[2001:db8::1]:8443),maps@example.org.",
+        "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
+        "Visit https://maps.example or [Contact](mailto:team@example.org)",
+        "Visit https://maps.example or [@team](https://team.example.org)",
+        "Visit https://maps.example or **[Contact](mailto:team@example.org)**",
+        "Visit https://maps.example or _[Contact](mailto:team@example.org)_",
+        "Visit https://maps.example or **[Contact](mailto:team@example.org) for help**",
+        "Visit https://maps.example or _[Contact](mailto:team@example.org)._",
+        "Visit https://maps.example or **[@team](https://team.example.org)**",
+        "Visit https://maps.example or _[@team](https://team.example.org)_",
+    ],
+)
+def test_export_keeps_authored_map_links(written):
+    addresses = _Addresses(report := Report(), "map", None, "Texts")
+    assert addresses.authored_in([written], "/bookmarks") == [written]
+    assert report.entries == []
+
+
+@pytest.mark.parametrize("gap", [" ", "\u00a0", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Map: https://maps.example:8443{gap}Contact us at maps@city.example.",
+        "See https://maps.example:8443{gap}for map 2 write to maps@city.example.",
+        "See https://maps.example:8443{gap}or write to maps2@city.example.",
+        "See https://MAPS.example:8443 or write{gap}to Maps+Data@city.example.",
+        "See https://maps.example:8443 for details,{gap}write to maps@city.example.",
+        "Map: https://maps.example:8443{gap}Questions: write to maps@city.example.",
+    ],
+)
+def test_export_keeps_contact_prose_across_a_wrap(written, gap):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {"template": written.format(gap=gap)}
+    assert addresses.authored_in(popup, "/popup_config") == popup
+    assert report.entries == []
+
+
+@pytest.mark.parametrize(
+    "gap",
+    list(" \t\n\r\x85\u00a0\u2028\u2029") + ["\r\n", "\n\n", " \n\t"],
+)
+@pytest.mark.parametrize(
+    "chunks", [("45",), ("45", "67"), ("45", "67", "89"), ("45", "67", "89", "")]
+)
+def test_export_shortens_numeric_user_info_split_across_gaps(chunks, gap):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    digits = gap.join(chunks)
+    popup = {"template": f"https://user.example:123{gap}{digits}@maps.example"}
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": "https://maps.example"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028", " "])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "token=FIRST&id=3{gap}&sig=SECOND",
+        "token=FIRST&si{gap}g=SECOND",
+        "token=FIRST&id=1{gap}23&sig=SECOND",
+        "token=FIRST&id={gap}3&%73ig=SECOND",
+        "token=FIRST&id=3{gap}&si{gap}g=SECOND",
+        "token=FIRST&id=3{gap}&sig={gap}second",
+        "token=FIRST&id=3{gap}&view=1{gap}&api_key=SECOND",
+        "redirect=demo:/ city{gap}?view=1&legend=app:/map&sig=SECOND",
+        "token=FIRST&redirect=app:/ view{gap}?sig=SECOND",
+        "token=FIRST&redirect=app:/maps/tra ffi{gap}c?id=1&sig=SECOND#view",
+        "redirect={gap}https://b.example/data&sig=SECOND",
+        "token=FIRST&redirect={gap}https://b.example/data&sig=SECOND",
+        "{gap}redirect{gap}={gap}https://b.example/data{gap}&sig=SECOND",
+        "redirect=a{gap}pp:/maps/city/plan/transport&laye{gap}r=1&sig=SECOND",
+        "redirect=a{gap}pp:/datasets/marine/observations/{gap}station-42&sig=SECOND",
+        "redirect=a{gap}pp:/maps/{gap}city/{gap}plan&lay{gap}er=1&si{gap}g=SECOND",
+        "redirect=a{gap}p{gap}p://maps/{gap}city/{gap}plan&lay{gap}er=1&sig=SECOND",
+        "token=FIRST&redirect=app:/marine/station{gap}-{gap}42&sig=SECOND",
+        "token=FIRST&redirect=a{gap}pp:/maps/{gap}city/{gap}plan&layer=1&sig=SECOND",
+        "redirect=a{gap}pp:/maps/traffic&legend=a{gap}pp:/maps/legend&sig=SECOND",
+        "redirect=a{gap}pp:/maps/traffic&legend=a{gap}pp:/maps/legend"
+        "&details=a{gap}pp:/maps/key&lay{gap}er=1&sig=SECOND",
+        "redirect=h{gap}ttps://b.example/data&sig=SECOND",
+        "token=FIRST&redirect={gap}htt{gap}ps://b.example/data&sig=SECOND",
+    ],
+    ids=lambda _: "case",
+)
+def test_export_cuts_the_whole_wrapped_query(query, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    text = f"See https://maps.example/a?{query.format(gap=gap)} for details."
+    draft = {"text": text, "title": "Overview", "links": [text]}
+    kept = "See https://maps.example/a for details."
+
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": kept,
+        "title": "Overview",
+        "links": [kept],
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened"),
+        ("/draft/links/0", "address_shortened"),
+    ]
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        ("https://u:FIRST@maps.example/a?{gap}sig=SECOND", "{base}"),
+        ("https://u:FIRST@maps.example/a{gap}?sig=SECOND", "{base}"),
+        ('<a href="{base}?id=1{gap}&token=FIRST">Map</a>', '<a href="{base}">Map</a>'),
+        ("<a href='{base}?{gap}sig={gap}SECOND'>Map</a>", "<a href='{base}'>Map</a>"),
+        ("<p>{base}?id=1{gap}&sig=SECOND</p>", "<p>{base}</p>"),
+        (
+            "See {base}?redirect=a{gap}pp:/path&sig=SECOND for details.",
+            "See {base} for details.",
+        ),
+        ("See {base}?redirect=a{gap}pp:/path{gap}&sig=SECOND.", "See {base}."),
+        ("See {base}?redirect=a{gap}pp:/path&si{gap}g=SECOND.", "See {base}."),
+        ("See {base}?time=2026-12-26T{gap}15:30:00Z&sig=SECOND?", "See {base}?"),
+        ("[Map]({base}{gap}?token=FIRST)", "[Map]({base})"),
+        (
+            "{base}?token=FIRST{gap}https://other.example/R&D",
+            "{base}{gap}https://other.example/R&D",
+        ),
+        ("{base}?token=FIRST{gap}app:/R&D", "{base}{gap}app:/R&D"),
+        (
+            '[Map]({base}/(one two{gap}"title"){gap}?token=FIRST)',
+            '[Map]({base}/(one two"title"))',
+        ),
+        (
+            '[Map]({base}?token=FIRST{gap}"Map title")',
+            '[Map]({base}{gap}"Map title")',
+        ),
+        (
+            "[Map]({base}?id=1{gap}&token=FIRST)[List](https://b.example/list)",
+            "[Map]({base})[List](https://b.example/list)",
+        ),
+        (
+            '[Map]({base}?redirect={gap}https://b.example/data{gap}&sig=SECOND "Title")',
+            '[Map]({base} "Title")',
+        ),
+        (
+            "{base}?id=1{gap}https://b.example/data?sig=SECOND today.",
+            "{base}?id=1{gap}https://b.example/data today.",
+        ),
+        (
+            "{base}?token=FIRST={gap}https://b.example/data?sig=SECOND today.",
+            "{base}{gap}https://b.example/data today.",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_wrapped_query_keeps_the_surrounding_text(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    values = {"base": "https://maps.example/a", "gap": gap}
+    assert addresses.authored_in([written.format(**values)], "/draft/links") == [
+        kept.format(**values)
+    ]
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/links/0", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (
+            "{base}?redirect=a{gap}pp:/maps/traffic&time=2026-12-26T{gap}12:00:00Z&sig=SECOND?",
+            "{base}?",
+        ),
+        (
+            "{base}?redirect=a{gap}pp:/maps/traffic&time=2026-12-26T{gap}12{gap}:00:00Z&sig=SECOND?",
+            "{base}?",
+        ),
+        (
+            "<a href = '{base}?token=FIRST&redirect=a{gap}pp:/maps?view=1{gap}&layer=1'>Map</a>",
+            "<a href = '{base}'>Map</a>",
+        ),
+        (
+            '<a href="{base}?token=FIRST&redirect=a{gap}pp:/maps/city/plan/transport&layer=1">Map</a>',
+            '<a href="{base}">Map</a>',
+        ),
+        (
+            "[Map]({base}?token=FIRST&redirect=a{gap}pp:/maps/city/plan/transport&layer=1)",
+            "[Map]({base})",
+        ),
+        (
+            '[Map]({base}?token=FIRST&redirect=a{gap}pp:/maps/{gap}city#view "Map title")',
+            '[Map]({base} "Map title")',
+        ),
+    ],
+)
+def test_export_keeps_wrapped_query_values_in_one_link(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    values = {"base": "https://maps.example/a", "gap": gap}
+    draft = {"text": written.format(**values)}
+    assert addresses.authored_in(draft, "/draft") == {"text": kept.format(**values)}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    ("second", "kept"),
+    [
+        ("https://other.example/table", "https://other.example/table"),
+        ("https:{gap}//other.example/table", "https://other.example/table"),
+        ("https:/{gap}/other.example/table", "https://other.example/table"),
+        ("app:/view", "<unparsable URL>"),
+    ],
+)
+def test_export_keeps_prose_before_a_separately_wrapped_query(gap, second, kept):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    prefix = "See https://maps.example/a?id=1 for the map.\nFor the data use "
+    text = (
+        f"{prefix}{second.format(gap=gap)}{gap}?layer=transport&format=geojson&limit=100000"
+        f"{gap}&sig=SECOND for access."
+    )
+    kept_gap = " " if gap == " " and kept.startswith("https://") else ""
+    assert addresses.authored_in({"text": text}, "/draft") == {
+        "text": f"{prefix}{kept}{kept_gap} for access."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    "after",
+    [
+        '\n<a href="https://other.example/">Details</a>',
+        "\nlabel=Overview",
+        " = Research and Development",
+        "\n===",
+        "\n= Research and Development",
+        "\n\nMap scale = 1:1000",
+    ],
+)
+def test_export_keeps_an_app_link_before_an_unrelated_assignment(gap, after):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    base = "https://maps.example/x"
+    rest = f"{gap}app:/R&D{after}"
+    draft = {"text": f"{base}?token={SECRET}{rest}"}
+    assert addresses.authored_in(draft, "/draft") == {"text": base + rest}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("value", ["1\n2\n3", "1\n{name}"])
+def test_a_wrapped_value_before_a_second_credential_stays_in_the_query(value):
+    written = f"See https://maps.example/a?token=FIRST&id={value}&sig=SECOND today."
+    assert author_address(written) == "See https://maps.example/a today."
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"), [("[Map](", ")"), ("[", "]"), ("(", ")")]
+)
+@pytest.mark.parametrize(
+    ("gap", "kept_gap"),
+    [("\n", ""), ("\r\n", ""), ("\t", ""), ("\u2028", ""), (" ", " "), (" \n\t", " ")],
+)
+def test_export_keeps_nested_delimiters_across_wrapped_links(
+    opening, closing, gap, kept_gap
+):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    start = f"See {opening}https://maps.example/{opening[-1]}one"
+    finish = f"{closing} for details."
+    written = f"{start}{gap}two{closing}\n?token={SECRET}{finish}"
+    kept = f"{start}{kept_gap}two{closing}{finish}"
+    assert addresses.authored_in([written], "/links") == [kept]
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/links/0", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\t", "\n", "\r\n", "\u2028"])
+@pytest.mark.parametrize(
+    "inner",
+    ["https://", "{gap}https://", "ht{gap}tps://", "https:{gap}//", "https:/{gap}/"],
+)
+def test_export_cuts_wrapped_user_info_in_a_nested_authority(gap, inner):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    scheme = inner.format(gap=gap)
+    link = f"app:/view?redirect={scheme}u{gap}ser:{SECRET}@maps.example?k=1"
+    draft = {"text": f"See {link} for details."}
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": "See <unparsable URL> for details."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "app:/view?redirect=https://maps.example/x",
+        "https://maps.example/?redirect=app:/x",
+    ],
+)
+def test_a_query_after_a_nested_path_is_a_separate_address(prefix):
+    assert author_address(f"{prefix} a:b@maps.example?token={SECRET}") == (
+        f"{prefix} <unparsable URL>"
+    )
+
+
+@pytest.mark.parametrize("separator", ["/", "?", "#"])
+def test_wrapped_password_after_a_literal_separator_is_still_removed(separator):
+    written = f"https://user:p{separator}\ns:{SECRET}@maps.example?k=1"
+    assert author_address(written) == "<unparsable URL>"
+
+
+@pytest.mark.parametrize("count", [32, 256])
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "a:b?",
+        "a :b?",
+        "a: /b?",
+        "a:b@maps.example?",
+        "app:/view?redirect=https://maps.example/x",
+        "https://maps.example/x?redirect=app:/view",
+        "See https://maps.example/a\n?id=1 for the map.",
+        "See app:/view\n?id=1 for the map.",
+        "See app:/view\n?id=readonly for the map.",
+    ],
+)
+def test_each_query_address_is_scanned_a_bounded_number_of_times(
+    monkeypatch, count, candidate
+):
+    from app.modules.workspace import authored_text
+
+    address_end = authored_text._address_end
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return address_end(*args, **kwargs)
+
+    monkeypatch.setattr(authored_text, "_address_end", counted)
+    written = f"{candidate} " * count
+    assert author_address(written) == written
+    assert calls <= (2 * len(written.split()) if "\n" in candidate else 3 * count)
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\t"])
+def test_query_candidates_leave_later_credentials_for_redaction(gap):
+    prefix = "a:b? " * 10
+    written = f"{prefix}a:b?{gap}token={SECRET}"
+    assert author_address(written) == prefix + "<unparsable URL>"
+    written = f"{prefix}https://u{gap}ser:{SECRET}@maps.example?q=1"
+    assert author_address(written) == prefix + "https://maps.example"
+    written = f"{prefix}https://maps.example/?token={gap}a:b?x={SECRET}"
+    assert author_address(written) == prefix + "https://maps.example/"
+    written = f"https://maps.example/?token={SECRET}{gap}a:b?token={SECRET}"
+    assert author_address(written) == f"https://maps.example/{gap}<unparsable URL>"
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["https://a.example/?q " + "_a " * 4000, "https://a.example/ _r " * 4000],
+    ids=["one-link", "many-links"],
+)
+def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch, written):
+    from app.modules.workspace import authored_text
+
+    pattern = authored_text._MARKUP_RE
+    scanned = 0
+
+    class CountingPattern:
+        def match(self, text, start):
+            nonlocal scanned
+            # Every opener here is unmatched, so the regex exhausts the suffix.
+            scanned += len(text) - start
+            return pattern.match(text, start)
+
+    monkeypatch.setattr(authored_text, "_MARKUP_RE", CountingPattern())
+    assert author_address(written) == written
+    assert scanned <= 2 * len(written)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        "{name} — {id}",
+        "**[Map details](https://maps.example/list)**",
+        "*[Map](https://maps.example/list)*",
+        "- [Map](https://maps.example/list)",
+        "## Map details",
+        "**Notes** for {name}",
+        "_Map notes_ for {name}",
+        "**Map notes** for {name}",
+        "~~Map notes~~ for {name}",
+        "`Map notes` for {name}",
+        "<b>{name}</b> — {id}",
+    ],
+)
+def test_popup_keeps_markup_following_a_signed_link(markup):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {"template": f"View https://example.org/x?token={SECRET}\n{markup}"}
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": f"View https://example.org/x\n{markup}"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
+
+
+def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {
+        "template": (
+            "View https://maps.example/a?token=FIRST&id=3\n&sig=SECOND\n"
+            "**[Map details](https://maps.example/list?id=3&key=THIRD)**"
+        )
+    }
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": "View https://maps.example/a\n**[Map details](https://maps.example/list)**"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (f"Open app:/open?token={SECRET} now.", "Open <unparsable URL> now."),
+        (
+            "Visit https://maps.example or [@team](https://team.example.org?sig=SECOND)",
+            "Visit https://maps.example or [@team](https://team.example.org)",
+        ),
+        (
+            "Visit https://maps.example or **[@team](https://team.example.org?sig=SECOND)**",
+            "Visit https://maps.example or **[@team](https://team.example.org)**",
+        ),
+        (
+            "See https://maps.example/a?view=map for the map.\n"
+            "For the data use app:/view\n?layer=city\n&sig=SECOND today.",
+            "See https://maps.example/a?view=map for the map.\n"
+            "For the data use <unparsable URL> today.",
+        ),
+        (
+            "See https://maps.example/a?id=readonly and then open "
+            "demo:/\n/view\n?layer=city\n&sig=SECOND today.",
+            "See https://maps.example/a?id=readonly and then open demo://view today.",
+        ),
+        ("https://ana.lee:123/rest@2x.example", "<unparsable URL>"),
+        (f"https://[2001:db8::1]/@team?token={SECRET}", "<unparsable URL>"),
+        ("https://zzSEC\n Ret\nzz@a.example", "https://a.example"),
+        ("https://user zzSEC RETzz@a.example", "https://a.example"),
+        ("https://user.example:123\n@maps.example", "https://maps.example"),
+        ("https://user.example:123\r\nextra@maps.example", "https://maps.example"),
+        ("https://user.example:123\nextra\n@maps.example", "https://maps.example"),
+        ("https://user.example:123\n45 67 89@maps.example", "https://maps.example"),
+        ("https://user.example:123 more RETzz@maps.example", "https://maps.example"),
+        ("https://user.example:123\tmore@maps.example", "https://maps.example"),
+        ("https://user.example:123\nextra@maps.example.", "https://maps.example."),
+        ("https://élise.example:123\nmore@maps.example", "https://maps.example"),
+        (
+            "See https://maps.example/a?token=FIRST= today.",
+            "See https://maps.example/a today.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\nretzz, then continue.",
+            "See https://maps.example/map, then continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\n1234. Continue.",
+            "See https://maps.example/map. Continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\nretzz: continue.",
+            "See https://maps.example/map: continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC in the map.",
+            "See https://maps.example/map in the map.",
+        ),
+        (
+            "Voir https://maps.example/map?token=zzSEC\r\n\r\ntexte de la carte.",
+            "Voir https://maps.example/map\r\n\r\ntexte de la carte.",
+        ),
+        (
+            "图 https://maps.example/map?token=zzSEC\n\n第二段。",
+            "图 https://maps.example/map\n\n第二段。",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\u2029more details.",
+            "See https://maps.example/map\u2029more details.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\nKontakt: karten@example.org",
+            "See https://maps.example/map\nKontakt: karten@example.org",
+        ),
+        (
+            f"See (https://u:{SECRET})@maps.example/map) today.",
+            "See (https://maps.example/map) today.",
+        ),
+        (
+            f"[Map](https://u:{SECRET})!@maps.example/map) today.",
+            "[Map](https://maps.example/map) today.",
+        ),
+        (
+            f"See 'https://u:{SECRET}'@maps.example/map' today.",
+            "See 'https://maps.example/map' today.",
+        ),
+        (
+            f"See (https://a.example/go?u=https://u:{SECRET})@maps.example/map) today.",
+            "See (https://a.example/go) today.",
+        ),
+        (
+            f"See (https://u:{SECRET})\n@maps.example/map) today.",
+            "See (https://maps.example/map) today.",
+        ),
+        (
+            f"See (https://maps.example/a)?token={SECRET}) today.",
+            "See (https://maps.example/a)) today.",
+        ),
+        (
+            f"See (https://maps.example/plan%28east).pdf?token={SECRET}) today.",
+            "See (https://maps.example/plan%28east).pdf) today.",
+        ),
+        (
+            f"See (https://maps.example/plan%28east)[1].pdf?token={SECRET}) today.",
+            "See (https://maps.example/plan%28east)[1].pdf) today.",
+        ),
+        (
+            f"[Plan](https://maps.example/%28a)/v2/file?x=y&sig={SECRET})"
+            f"[List](https://maps.example/list?key={SECRET})",
+            "[Plan](https://maps.example/%28a)/v2/file)[List](https://maps.example/list)",
+        ),
+        (
+            f"See (https://maps.example/%28a)-draft?token={SECRET}),maps@example.org.",
+            "See (https://maps.example/%28a)-draft),maps@example.org.",
+        ),
+        (
+            "See (https://maps.example/map?token=zzSEC)RETzz) today.",
+            "See (https://maps.example/map) today.",
+        ),
+        (
+            "See (https://maps.example/map?token=zzSEC)RETzz today.",
+            "See (https://maps.example/map today.",
+        ),
+        (
+            "See (https://maps.example/map?token=zzSEC)-RETzz),maps@example.org.",
+            "See (https://maps.example/map),maps@example.org.",
+        ),
+        (
+            f'<a href="https://maps.example/%28a).pdf?token={SECRET}">Plan</a>',
+            '<a href="https://maps.example/%28a).pdf">Plan</a>',
+        ),
+        (
+            f"See (https://maps.example:8443),https://other.example/data?token={SECRET}.",
+            "See (https://maps.example:8443),https://other.example/data.",
+        ),
+        (
+            f"[Map](https://a.example/map?token={SECRET})&[Data](https://a.example/data)",
+            "[Map](https://a.example/map)&[Data](https://a.example/data)",
+        ),
+        (
+            f"See [https://[2001:db8::1]/map?token={SECRET}] here.",
+            "See [https://[2001:db8::1]/map] here.",
+        ),
+        (
+            "https://maps.example/map?token={{token}} [GeoJSON](https://maps.example/data)",
+            "https://maps.example/map [GeoJSON](https://maps.example/data)",
+        ),
+        (
+            f"https://maps.example/map?token={SECRET}\n[GeoJSON file](https://maps.example/data?sig={SECRET})",
+            "https://maps.example/map\n[GeoJSON file](https://maps.example/data)",
+        ),
+        (
+            "Map https://a.example/map?token={{token}}\n\nGeoJSON\n\nDownload the file.",
+            "Map https://a.example/map\n\nGeoJSON\n\nDownload the file.",
+        ),
+        (
+            f"Layers: https://a.example/x?token={SECRET},https://b.example/q?id=3.",
+            "Layers: https://a.example/x,https://b.example/q?id=3.",
+        ),
+        (
+            f"https://a.example/x?token={SECRET};https://b.example/q?sig={SECRET}",
+            "https://a.example/x;https://b.example/q",
+        ),
+        (
+            f"Layers: https://a.example/x?token={SECRET},https://b.example/q.",
+            "Layers: https://a.example/x,https://b.example/q.",
+        ),
+        (
+            f"https://a.example/?sources=https://b.example/z,https://c.example/z&token={SECRET}",
+            "https://a.example/",
+        ),
+        (
+            f"https://a.example/?sources=https://b.example/z;https://c.example/z&token={SECRET}",
+            "https://a.example/",
+        ),
+        (
+            f'[Map](https://a.example/x?token={SECRET} "GeoJSON file")',
+            '[Map](https://a.example/x "GeoJSON file")',
+        ),
+        (
+            f"[Map](https://a.example/x?token={SECRET} 'GeoTIFF file')",
+            "[Map](https://a.example/x 'GeoTIFF file')",
+        ),
+        (
+            f"图 https://a.example/x?token={SECRET}。另见https://b.example/?id=2。",
+            "图 https://a.example/x。另见https://b.example/?id=2。",
+        ),
+        (
+            f"图 https://a.example/x?token={SECRET}。另见https://b.example/?sig={SECRET}。",
+            "图 https://a.example/x。另见https://b.example/。",
+        ),
+        (
+            f"<p>图 https://a.example/x?token={SECRET}。</p>",
+            "<p>图 https://a.example/x。</p>",
+        ),
+        (
+            f"WMS: https://GIS.example:8080/wms?service=WMS&token={SECRET} (EPSG:4326).",
+            "WMS: https://GIS.example:8080/wms (EPSG:4326).",
+        ),
+        (
+            f"https://a.example/x?title=图。地图&token={SECRET}",
+            "https://a.example/x",
+        ),
+        (
+            f"图 https://a.example/x?token={SECRET}。第二段",
+            "图 https://a.example/x。第二段",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_export_reports_each_changed_text_once(written, kept):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    assert addresses.authored_in([{"text": written}], "/draft") == [{"text": kept}]
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/0/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        lambda text: {"popup": {"template": text}},
+        lambda text: {"label_prefix": text, "button": {"label": text}},
+        lambda text: {"builder": {"categories": [{"value": 1, "label": text}]}},
+        lambda text: {"rules": [["==", ["get", "a"], text], 3, None]},
+        lambda text: {
+            "chapters": [
+                {
+                    "title": text,
+                    "blocks": [
+                        {"config": {"title": text, "alt": text, "caption": text}}
+                    ],
+                }
+            ]
+        },
+    ],
+    ids=["template", "label", "deep", "list", "story"],
+)
+def test_every_text_in_a_config_keeps_its_words(place):
+    """Wherever the text sits, only its signed link is cut, and that is reported."""
+    addresses = _Addresses(report := Report(), "map", None, "Texts")
+    plain = (
+        "Größe „Zürich“ <b>fett</b> [Seite](https://example.org/p?id=3&lang=de#top)"
+        "\n\nZeile zwei: 中文说明 {name}\tEnde"
+    )
+    signed = "Zeile [Datei](https://example.org/x.pdf{}) und mehr\n\nZeile zwei"
+
+    assert addresses.authored_in(place(plain), "/config") == place(plain)
+    assert report.entries == []
+
+    cut = addresses.authored_in(
+        place(signed.format(f"?id=3&token={SECRET}")), "/config"
+    )
+    assert cut == place(signed.format(""))
+    assert {e["code"] for e in report.entries} == {"address_shortened"}
+    assert len(report.entries) == json.dumps(cut).count("example.org")
+
+
+async def test_texts_with_links_arrive_as_written(world, test_db_session):
+    """One signed link among them is cut, and each cut is in the report."""
+    admin, made = world
+    dataset = await vector_dataset(test_db_session, admin)
+    made["datasets"].append(dataset.id)
+    plain = "See https://example.org/p?id=3#top.\r\n\r\nThe second paragraph.\n"
+    signed = "First https://example.org/p?token={}.\n\nThe second paragraph."
+    cut = signed.replace("?token={}", "")
+    signed = signed.format(SECRET)
+    map_ = Map(
+        name="Texts",
+        created_by=admin,
+        bookmarks=[{"name": plain}, {"name": signed}],
+    )
+    test_db_session.add(map_)
+    await test_db_session.flush()
+    layer = MapLayer(
+        map_id=map_.id,
+        dataset_id=dataset.id,
+        sort_order=0,
+        paint={},
+        layout={},
+        label_config={"plain": plain, "signed": signed},
+        popup_config={"plain": plain, "signed": signed},
+    )
+    story = Story(
+        title="Texts",
+        created_by=admin,
+        draft={"chapters": [{"blocks": [{"text": plain}, {"text": signed}]}]},
+    )
+    test_db_session.add_all([layer, story])
+    await test_db_session.flush()
+    map_id, layer_id, story_id = map_.id, layer.id, story.id
+    made["maps"].append(map_id)
+    made["stories"].append(story_id)
+    await test_db_session.commit()
+
+    report = Report()
+    scope = await resolve_scope(test_db_session, [map_id, story_id])
+    catalog = await read_catalog(test_db_session, scope)
+    objects = Objects(catalog, uuid.uuid4(), report)
+    map_object = objects.map(catalog.maps[0], {})
+    story_object = objects.story(catalog.stories[0], {})
+
+    assert map_object["bookmarks"] == [{"name": plain}, {"name": cut}]
+    [layer_object] = map_object["layers"]
+    texts = {"plain": plain, "signed": cut}
+    assert layer_object["label_config"] == texts
+    assert layer_object["popup_config"] == texts
+    [chapter] = story_object["draft"]["chapters"]
+    assert chapter["blocks"] == [{"text": plain}, {"text": cut}]
+    where = f"/layers/{layer_id}"
+    assert {e["field"] for e in report.entries if e["code"] == "address_shortened"} == {
+        "/bookmarks/1/name",
+        f"{where}/label_config/signed",
+        f"{where}/popup_config/signed",
+        "/draft/chapters/0/blocks/1/text",
+    }
 
 
 @pytest.mark.parametrize(

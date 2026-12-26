@@ -123,11 +123,7 @@ export function KeyboardShortcutsSheet({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* DialogContent has no max height or overflow of its own and is
-          vertically centred, so a sheet taller than the viewport would clip at
-          both ends with nothing to scroll. Fifteen rows plus wrapped
-          translations reach that on a short window or with enlarged text. */}
-      <DialogContent className="sm:max-w-sm max-h-[85vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>
             {t('a11y.shortcuts.title', { defaultValue: 'Keyboard shortcuts' })}

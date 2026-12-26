@@ -89,10 +89,12 @@ describe('PluginHost', () => {
     expect(screen.getByTestId('plugin-a')).toHaveTextContent('A: 0 layers');
   });
 
-  it('starts the top-left anchor to the right of the zoom column', () => {
+  it('starts the top-left anchor to the right of the zoom column, marked as a map panel', () => {
     usePluginStore.getState().open(PLUGIN_A_ID);
     render(<TestPluginHost ctx={testCtx} />);
     const anchor = document.querySelector<HTMLElement>('[data-plugin-anchor="top-left"]')!;
+    // The feature popup steps aside for it.
+    expect(anchor).toHaveAttribute('data-map-panel');
     // The builder's zoom control sits at left 10px and is ~29px wide.
     expect(parseFloat(anchor.style.left)).toBeGreaterThanOrEqual(10 + 29);
   });

@@ -57,6 +57,7 @@ from app.processing.ingest.manifest_dataset_fields import (
     note_more_visible,
     note_raced_warnings,
     public_refused_message,
+    raster_not_read_message,
     refuse_a_share_its_job_refuses,
     resolve_entry_collection,
     resolve_entry_groups,
@@ -76,6 +77,7 @@ from app.processing.ingest.manifest_schemas import (
 from app.processing.ingest.manifest_sources import (
     ManifestPreparedSource,
     parse_manifest_crs,
+    same_address,
 )
 from app.processing.ingest.publication import require_submitter_can_write
 from app.processing.raster.models import RasterAsset
@@ -174,7 +176,8 @@ async def same_raster_for_publish_key(
     existing: Any,
 ) -> bool:
     """Whether a publish key sent the very raster ``existing`` was made from,
-    in the CRS ``completed_job``, the last publish of the key, read it in.
+    in the CRS ``completed_job``, the last publish of the key, read it in: by
+    its checksum, or by that publish's address when neither has a checksum.
 
     Such a key may not replace a raster, so an entry that changes only the
     dataset's details is published without its data. Whether GeoLens changed
@@ -185,9 +188,12 @@ async def same_raster_for_publish_key(
         and existing.record.record_type == "raster_dataset"
     ):
         return False
+    stored = completed_job.user_metadata or {}
     crs = parse_manifest_crs(dataset.metadata.crs if dataset.metadata else None)
-    if crs != (completed_job.user_metadata or {}).get("srid_override"):
+    if crs != stored.get("srid_override"):
         return False
+    if same_address(prepared.source, stored):
+        return True
     applied = await db.scalar(
         select(RasterAsset.source_sha256).where(RasterAsset.dataset_id == existing.id)
     )
@@ -296,6 +302,8 @@ async def update_sharing(
     await resolve_entry_groups(db, dataset, user, fields, existing)
     metadata = job_metadata(dataset)
     await refuse_a_share_its_job_refuses(db, user, dataset, fields, existing, metadata)
+    if details and same_address(prepared.source, completed_job.user_metadata or {}):
+        fields.messages.append(raster_not_read_message(dataset))
     if request.dry_run:
         note_more_visible(dataset, fields, existing)
         result = ManifestApplyEntryResult(
@@ -416,10 +424,12 @@ async def note_data_not_sent(
     completed_job: IngestJob,
     existing: Any,
 ) -> None:
-    """Add warning A053 to a repeated entry whose dataset changed in GeoLens
+    """Add info A053 to a repeated entry whose dataset changed in GeoLens
     since ``completed_job``, the last publish of its key: "unchanged" is said
-    of the entry, and the two no longer match. Nothing is added when an A053
-    is there already, or when the job recorded no data version to compare."""
+    of the entry, and the two no longer match. It is no warning, since clients
+    stop at those and this publish overwrites nothing. Nothing is added when an
+    A053 is there already, or when the job recorded no data version to
+    compare."""
     if any(m.code == EDITED_SINCE_PUBLISH for m in fields.messages):
         return
     if not await changed_since_publish(db, completed_job, existing):
@@ -431,7 +441,7 @@ async def note_data_not_sent(
     fields.messages.append(
         ManifestMessage(
             code=EDITED_SINCE_PUBLISH,
-            severity="warning",
+            severity="info",
             message=(
                 f"Your data for {dataset.title!r} is the same as at the last "
                 "publish, but the dataset was changed in GeoLens since then. "
@@ -510,8 +520,8 @@ async def restore_sharing(
     sharing, and importing would overwrite changes made in GeoLens, which a
     repeated entry leaves alone. Data that isn't known to be what the job
     left can hold more than the entry shares, so it then only takes access
-    away, and warning A053 says so. An apply compares and
-    decides holding the catalog rows, which every writer of the dataset's
+    away, and warning A053 says when narrower sharing was kept. An apply
+    compares and decides holding the catalog rows, which every writer of the dataset's
     sharing or data version takes. Commits only what it publishes, or a dry
     run.
     """

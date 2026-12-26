@@ -309,6 +309,7 @@ export const DatasetMap = memo(function DatasetMap({
   const autoSaveInFlightRef = useRef<Geometry | null>(null);
   const [editingAttributes, setEditingAttributes] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [discardsAttributes, setDiscardsAttributes] = useState(false);
   const discardActionRef = useRef<(() => void) | null>(null);
 
   const isDrawing = useDrawingStore((s) => s.isDrawing);
@@ -489,8 +490,9 @@ export const DatasetMap = memo(function DatasetMap({
     };
   }, []);
 
-  const requestDiscardConfirmation = useCallback((action: () => void) => {
+  const requestDiscardConfirmation = useCallback((action: () => void, onlyAttributes = false) => {
     discardActionRef.current = action;
+    setDiscardsAttributes(onlyAttributes);
     setDiscardConfirmOpen(true);
   }, []);
 
@@ -593,6 +595,8 @@ export const DatasetMap = memo(function DatasetMap({
         // stopping propagation; without this check it would also deselect or
         // open a discard dialog for a feature the user can't see.
         if (isEditableTarget(e.target)) return;
+        // An open dialog has already used this Escape.
+        if (e.defaultPrevented) return;
         // Discarding now would end the session under the write in flight.
         if (isFeatureMutationPending || selectedFeature?.conflicted) return;
         const hasSketchInProgress = canUndo && useDrawingStore.getState().activeMode !== 'select';
@@ -1292,7 +1296,7 @@ export const DatasetMap = memo(function DatasetMap({
         conflictMessage={pendingGeometry && hasCreateConflict(pendingGeometry) ? t('map.attributeConflict') : undefined}
         open={canEdit && pendingGeometry !== null && pendingGeometry !== autoSavingGeometry}
         onOpenChange={(open) => {
-          if (!open) setPendingGeometry(null);
+          if (!open) requestDiscardConfirmation(handleAttributeCancel);
         }}
         columns={columnInfo ?? []}
         onSubmit={handleAttributeSubmit}
@@ -1303,8 +1307,11 @@ export const DatasetMap = memo(function DatasetMap({
       <AttributeForm
         session={editingAttributes ? selectedFeature?.tdId : null}
         open={canEdit && editingAttributes && selectedFeature !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditingAttributes(false);
+        onOpenChange={(open, hasChanges) => {
+          if (open) return;
+          const close = () => setEditingAttributes(false);
+          if (hasChanges) requestDiscardConfirmation(close, true);
+          else close();
         }}
         columns={columnInfo ?? []}
         onSubmit={async (properties) => {
@@ -1360,7 +1367,11 @@ export const DatasetMap = memo(function DatasetMap({
           <AlertDialogHeader>
             <AlertDialogTitle>{t('map.discardChangesTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {canEdit ? t('map.discardChangesDescription') : t('map.discardChangesAccessLostDescription')}
+              {!canEdit
+                ? t('map.discardChangesAccessLostDescription')
+                : discardsAttributes
+                  ? t('search:create.discardDescription')
+                  : t('map.discardChangesDescription')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

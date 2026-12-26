@@ -56,6 +56,13 @@ describe('ViewerChatPanel', () => {
     expect(lift()).toBe('');
   });
 
+  it('marks the open panel, so the feature popup steps aside for it', async () => {
+    setAvailable(true);
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: /ask ai/i }));
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-map-panel');
+  });
+
   it('publishes no lift when no AI provider is available', () => {
     setAvailable(false);
     renderPanel();

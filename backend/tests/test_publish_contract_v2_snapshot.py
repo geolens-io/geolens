@@ -29,7 +29,6 @@ NOT_IN_CONNECTOR_SCHEMA = {
     "datasets[].sources[].title": "The dataset entry carries the title.",
     "datasets[].sources[].description": "The dataset entry carries the description.",
     "datasets[].sources[].format": "The server reads the format from the uploaded file.",
-    "datasets[].sources[].layer": "A connector uploads one layer per file.",
 }
 
 # Patterns the connector schema may not share with the model. Every other
