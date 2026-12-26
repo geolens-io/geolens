@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useNavigate } from 'react-router';
 import { existingDatasetOf, toastDuplicateSource } from './duplicate-source';
 import { Globe, Check } from 'lucide-react';
+import { classifyApiError } from '@/lib/error-map';
 import { cn } from '@/lib/utils';
 import { formatDateTimeSmart, formatNumber } from '@/lib/format';
 import { getGeometryTypeLabel } from '@/i18n/labels';
@@ -87,8 +88,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
   const [previewData, setPreviewData] = useState<ServicePreviewResponse | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The probe's 403 is the only failure that blames the credential; matching
-  // on the message lets any later setError() clear it without extra resets.
+  // Match the displayed message so a later error clears the field association.
   const [credentialRefusal, setCredentialRefusal] = useState<string | null>(null);
   const credentialInvalid = error !== null && error === credentialRefusal;
 
@@ -431,7 +431,8 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
       setProbeResult(result);
       setStep('layer-select');
     } catch (err) {
-      const refused = err instanceof ApiError && err.status === 403;
+      const refused = err instanceof ApiError && err.status === 403
+        && classifyApiError(err.body, err.status).key === 'errors.serviceRequiresAuth';
       const sentCredential = isArcGisShaped ? Boolean(currentToken) : Boolean(auth);
       const msg = refused && sentCredential
         ? t('serviceUrl.credentialRefused')
