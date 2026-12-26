@@ -6,7 +6,7 @@ import type { IngestJobWarning, JobStatusResponse } from '@/types/api';
 interface IngestWarningsBannerProps {
   job: Pick<
     JobStatusResponse,
-    'warnings' | 'archive_failed' | 'temporal_parse_errors'
+    'warnings' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
   >;
   className?: string;
   compact?: boolean;
@@ -120,6 +120,45 @@ function ZmDroppedBody({
   );
 }
 
+function SourcePartsSkippedBody({
+  skipped,
+}: {
+  skipped: NonNullable<JobStatusResponse['source_parts_skipped']>;
+}) {
+  const { t } = useTranslation('import');
+  const {
+    empty_layers: emptyLayers,
+    ignored_files: ignoredFiles,
+    attributes_at_risk: attributesAtRisk,
+  } = skipped;
+  return (
+    <div className="space-y-1">
+      <p className="font-medium">{t('warnings.sourcePartsSkipped.title')}</p>
+      {attributesAtRisk && (
+        <p className="text-xs text-muted-foreground">
+          {t('warnings.sourcePartsSkipped.attributesAtRisk')}
+        </p>
+      )}
+      <ul className="mt-1 list-disc ps-4 text-xs">
+        {emptyLayers.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.emptyLayers', {
+              names: emptyLayers.join(', '),
+            })}
+          </li>
+        )}
+        {ignoredFiles.length > 0 && (
+          <li>
+            {t('warnings.sourcePartsSkipped.ignoredFiles', {
+              names: ignoredFiles.join(', '),
+            })}
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 export function IngestWarningsBanner({
   job,
   className,
@@ -134,14 +173,16 @@ export function IngestWarningsBanner({
   );
   const temporalErrors = job.temporal_parse_errors ?? {};
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
-  const hasAny =
-    warnings.length > 0 || job.archive_failed || hasTemporalErrors;
-  const count = warnings.length + Number(!!job.archive_failed) + Number(hasTemporalErrors);
+  const skipped = job.source_parts_skipped;
+  const count = warnings.length + Number(!!skipped) + Number(!!job.archive_failed) + Number(hasTemporalErrors);
+  const hasAny = count > 0;
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
     (warning.kind === 'mercator_clip' && warning.details.dropped_features > 0),
-  ) || hasTemporalErrors;
+  ) ||
+    !!(skipped?.attributes_at_risk || skipped?.ignored_files.length) ||
+    hasTemporalErrors;
 
   if (!hasAny) {
     return null;
@@ -202,6 +243,7 @@ export function IngestWarningsBanner({
               }
               return null;
             })}
+            {skipped && <SourcePartsSkippedBody skipped={skipped} />}
             {job.archive_failed && (
               <div className="space-y-1">
                 <p className="font-medium">{t('warnings.archiveFailed.title')}</p>

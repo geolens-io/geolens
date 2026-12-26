@@ -14,6 +14,10 @@ RESERVED_COLUMN_NAMES: frozenset[str] = frozenset(
     {"gid", "geom", "geometry", "geom_4326", "fid", "ogc_fid"}
 )
 
+# The row key ogr2ogr writes. Under the name ``gid``, GDAL would take a source
+# field of that name for the key and lose every value that can't be one.
+LOADED_ROW_KEY = "_geolens_gid"
+
 # The names every PostgreSQL table already has a column under.
 POSTGRES_SYSTEM_COLUMNS: frozenset[str] = frozenset(
     {"tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"}

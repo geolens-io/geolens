@@ -36,6 +36,7 @@ from app.platform.jobs.models import (
     ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
     ADMITTED_RAW_SOURCE_METADATA_KEY,
     HELD_RUN_SUBMITTER_METADATA_KEY,
+    SOURCE_PARTS_SKIPPED_METADATA_KEY,
     IngestJob,
     held_run_submitter,
 )
@@ -225,6 +226,7 @@ _CARRIED_KEYS = frozenset(
         "srid_override",
         ADMITTED_PUBLIC_VISIBILITY_METADATA_KEY,
         ADMITTED_RAW_SOURCE_METADATA_KEY,
+        SOURCE_PARTS_SKIPPED_METADATA_KEY,
     }
 )
 

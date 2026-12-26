@@ -138,12 +138,14 @@ async def probe_import_geometry(
         raise DatabaseImportError.from_source(exc) from None
 
 
-async def _rename_reserved(session, job, table: str) -> None:
+async def _rename_reserved(
+    session, job, table: str, live_columns: list[dict] | None = None
+) -> None:
     from app.processing.ingest.metadata import rename_reserved_columns
     from app.processing.ingest.warnings import make_reserved_rename_warning
 
     renames = await rename_reserved_columns(
-        session, table, schema=_current_tenant_schema()
+        session, table, schema=_current_tenant_schema(), live_columns=live_columns
     )
     if renames:
         _append_job_warning(job, make_reserved_rename_warning(renames))
@@ -454,7 +456,7 @@ class _DatabaseRefresh(_LiveComparison):
 
         schema = _current_tenant_schema()
         _append_zm_dropped_warning(job, self.zm_dropped)
-        await _rename_reserved(session, job, self.staging_table)
+        await _rename_reserved(session, job, self.staging_table, dataset.column_info)
         staged = await _run_staging_pipeline(
             session,
             table_name=self.staging_table,

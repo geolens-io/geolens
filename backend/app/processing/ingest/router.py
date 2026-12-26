@@ -959,13 +959,21 @@ async def commit_import(
     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
     size and a point cloud's size are checked against the storage quota again
     here. The dataset-count cap is checked here, not at upload: an account at
-    its cap gets a 422 and the job stays pending.
+    its cap gets a 422 and the job stays pending. So does a commit without
+    layer_name when the preview listed several layers (code layer_required),
+    unless exactly one of them has features; commit-fan-out imports each layer
+    as its own dataset.
     """
     job = await get_job_or_404(db, job_id, user)
 
     if (job.user_metadata or {}).get(MANIFEST_UPLOAD_CREDIT_FIELD):
         raise HTTPException(status_code=400, detail=MANIFEST_UPLOAD_ONLY)
-    if job.status != "pending":
+    from app.platform.jobs.models import COMMIT_ATTEMPTED_METADATA_KEY
+
+    # A dispatched job stays pending until its worker starts.
+    if job.status != "pending" or (job.user_metadata or {}).get(
+        COMMIT_ATTEMPTED_METADATA_KEY
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Job already processed",

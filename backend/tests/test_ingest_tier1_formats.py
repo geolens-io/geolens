@@ -301,12 +301,12 @@ class TestZipDataFormat:
 
 
 class TestSourcePathResolution:
-    """GDAL opens a KMZ natively; wrapping it in /vsizip/ breaks it."""
+    """Which staged paths GDAL opens through /vsizip/."""
 
     def test_zip_is_wrapped(self):
         assert _resolve_source_path("/staging/a.zip") == "/vsizip//staging/a.zip"
 
-    def test_kmz_is_not_wrapped(self):
+    def test_a_kmz_that_cannot_be_read_is_not_wrapped(self):
         assert _resolve_source_path("/staging/a.kmz") == "/staging/a.kmz"
 
     def test_fgb_is_not_wrapped(self):

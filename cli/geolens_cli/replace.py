@@ -265,6 +265,29 @@ def layer_summaries(preview: Any) -> list[dict[str, Any]]:
     return summaries
 
 
+def replacement_layer(preview: Any, layers: list[dict[str, Any]]) -> Optional[str]:
+    """The layer the dataset's data came from, when the preview read it with rows."""
+    previous = _set(getattr(preview, "previous_source_layer", None))
+    counts = [entry["feature_count"] for entry in layers if entry["name"] == previous]
+    if not previous or preview.layer_name != previous or len(counts) != 1 or counts[0] == 0:
+        return None
+    return str(previous)
+
+
+def layer_refusal(preview: Any, layers: list[dict[str, Any]]) -> str:
+    """Why a replacement of several layers needs ``--layer``, with the layers to pick."""
+    previous = _set(getattr(preview, "previous_source_layer", None))
+    listed = _publish.multi_layer_refusal_message(layers)
+    if not previous or any(
+        entry["name"] == previous and entry["feature_count"] != 0 for entry in layers
+    ):
+        return listed
+    return (
+        f"The dataset's data came from layer {previous!r}, which this file lacks or "
+        f"holds without features.\n{listed}"
+    )
+
+
 def _set(value: Any) -> Any:
     from geolens.types import Unset
 
@@ -338,17 +361,6 @@ def review_lines(summary: dict[str, Any]) -> list[str]:
     for reason in summary.get("review_reasons", []):
         lines.append(f"Needs review: {reason['message']}")
     return lines
-
-
-def multi_layer_refusal_message(layers: list[dict[str, Any]]) -> str:
-    """Build the refusal text listing every layer, so the user can pick one."""
-    lines = [
-        f"  {entry['name']} ({entry['feature_count']} features)"
-        for entry in layers
-    ]
-    return "This file has more than one layer; pass --layer to choose one:\n" + "\n".join(
-        lines
-    )
 
 
 _REFUSAL_MESSAGES: dict[str, str] = {

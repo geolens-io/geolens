@@ -69,7 +69,7 @@ ARCHIVE_MEMBER_DRIVERS: tuple[str, ...] = (
 # Declared upload extension -> the drivers that may be attempted for it,
 # shared by every vector GDAL subprocess on the upload path.
 #
-# ``.kmz`` is a zipped KML LIBKML opens directly (not via ``/vsizip``), so it
+# ``.kmz`` is a zipped KML, opened by LIBKML or at its root KML member, so it
 # gets the KML pair, not the archive union. ``.parquet`` is absent on
 # purpose: it never reaches a GDAL subprocess (no Arrow driver on this
 # build; ``ingest/parquet.py`` handles it in-process). ``.tif``/``.tiff`` go
@@ -113,21 +113,69 @@ GEODATABASE_DRIVER = "OpenFileGDB"
 # A file geodatabase keeps a feature class's attachments in `<name>__ATTACH`
 # and the link back to it in `<name>__ATTACHREL`; neither is a dataset.
 _GDB_ATTACHMENT_SUFFIXES = ("__ATTACH", "__ATTACHREL")
+_SQLITE_DRIVERS = ("GPKG", "SQLite")
 
 
 def offered_layers(driver: str | None, layers: list[dict]) -> list[dict]:
-    """The layers to offer: a geodatabase's without its attachment tables.
+    """The layers to offer: no geodatabase attachment tables, no QGIS tables.
 
-    The suffixes mean attachment only in a geodatabase. One that holds nothing
-    else keeps them so it still previews.
+    The suffixes mean attachment only in a geodatabase. A file that holds
+    nothing else keeps them all so it still previews.
     """
-    if driver != GEODATABASE_DRIVER:
+    if driver == GEODATABASE_DRIVER:
+        kept = [
+            lyr
+            for lyr in layers
+            if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
+        ]
+    elif driver in _SQLITE_DRIVERS:
+        kept = [lyr for lyr in layers if not _is_qgis_table(lyr)]
+    else:
         return layers
-    return [
-        lyr
-        for lyr in layers
-        if not lyr.get("name", "").upper().endswith(_GDB_ATTACHMENT_SUFFIXES)
-    ] or layers
+    return kept or layers
+
+
+def only_layer_with_features(layers: list) -> str | None:
+    """The layer to use when none was chosen: the one listed layer with features.
+
+    None when several have features or none has, when any count is unknown, and
+    when the name isn't unique, since GDAL would then open the first of them.
+    """
+    names = [entry.get("name") for entry in layers if isinstance(entry, dict)]
+    counts = [entry.get("feature_count") for entry in layers if isinstance(entry, dict)]
+    if len(counts) < len(layers) or not all(
+        isinstance(count, int) and count >= 0 for count in counts
+    ):
+        return None
+    filled = [name for name, count in zip(names, counts, strict=True) if count]
+    return filled[0] if len(filled) == 1 and names.count(filled[0]) == 1 else None
+
+
+# The tables QGIS keeps its styles and its projects in, with columns that tell
+# them from a user's own table of that name.
+_QGIS_TABLES = {
+    "layer_styles": {"styleQML", "styleSLD"},
+    "qgis_projects": {"metadata", "content"},
+}
+
+
+def is_qgis_project_table(info: dict) -> bool:
+    """Whether ``run_ogrinfo`` metadata describes the table QGIS keeps projects in."""
+    return (
+        info["layer_name"] == "qgis_projects"
+        and not info["geometry_type"]
+        and _QGIS_TABLES["qgis_projects"]
+        <= {column["name"] for column in info.get("columns") or ()}
+    )
+
+
+def _is_qgis_table(layer: dict) -> bool:
+    columns = _QGIS_TABLES.get(layer.get("name", ""))
+    return (
+        columns is not None
+        and not layer.get("geometryFields")
+        and columns <= {field.get("name") for field in layer.get("fields", [])}
+    )
 
 
 def attachments_omitted_unread(driver: str | None, file_path: str) -> bool | None:

@@ -9,7 +9,7 @@ from typing import Any
 from app.core.failure_reason import FixedReason
 
 
-# The staging table's `gid` (`-lco FID=gid`) is a 32-bit serial.
+# The staging table's row key is a 32-bit serial.
 _ARCGIS_MAX_IMPORT_FEATURES = (1 << 31) - 1
 ARCGIS_LAYER_TOO_LARGE = FixedReason(
     "The ArcGIS layer reports {count} features, more than an import can hold "
@@ -211,7 +211,7 @@ async def verify_arcgis_staged_oid_coverage(
 ) -> dict[str, Any]:
     """Compare staged source OIDs with one bounded, preplanned ArcGIS set.
 
-    The `gid` primary key is GeoLens-local (`-lco FID=gid`) and must never be
+    The `gid` primary key is GeoLens-local and must never be
     treated as upstream identity. This returns compact evidence; raw source
     IDs remain only in worker memory.
     """

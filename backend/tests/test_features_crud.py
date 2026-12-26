@@ -504,6 +504,7 @@ class TestUpdateFeature:
         assert resp.status_code == 200, resp.text
         data = resp.json()
         assert data["properties"]["name"] == "New Name"
+        assert data["properties"]["status"] == "draft"
         # Geometry should be unchanged
         assert data["geometry"]["coordinates"] == pytest.approx(
             original_coords, abs=0.0001

@@ -52,9 +52,8 @@ class MercatorClipDetail(BaseModel):
 
     dropped_features: int = Field(ge=0)
     clipped_features: int = Field(ge=0)
-    # True when the clip was skipped because the Mercator safe envelope
-    # degenerates under ST_Transform (e.g. EPSG:4807 collapses it to a line);
-    # counts are 0/0 then. Defaults False so older warnings validate.
+    # True only in a stored warning about a check that was skipped, with counts
+    # 0/0. New jobs give no warning then.
     clip_skipped: bool = False
     # Defaults False so older warnings keep the check-your-source wording.
     polar_only: bool = False
@@ -239,6 +238,29 @@ class JobRetentionPaused(BaseModel):
     days: int = Field(description="How many days of rows the rule kept.")
 
 
+class JobSourcePartsSkipped(BaseModel):
+    """What an import left out of its file without being asked to."""
+
+    empty_layers: list[str] = Field(
+        description="Layers without features beside the one imported, when no "
+        "layer was chosen. At most 20 names, then an ellipsis."
+    )
+    ignored_files: list[str] = Field(
+        description="KML files in a KMZ that were not read. At most 20 names, "
+        "then an ellipsis."
+    )
+    attributes_at_risk: bool = Field(
+        description="True for a KMZ whose links or file names make GDAL read it "
+        "as a whole, which can lose attributes of placemarks in folders, and "
+        "placemarks of the main document itself."
+    )
+
+
+_SOURCE_PARTS_SKIPPED_DESCRIPTION = (
+    "Set when the import left out parts of its file without being asked to. "
+    "Null otherwise."
+)
+
 _RETENTION_PAUSED_DESCRIPTION = (
     "Set when this job replaced the dataset's data and paused its row "
     "retention, because the new data has rows older than the rule keeps. No "
@@ -300,10 +322,13 @@ class JobStatusResponse(BaseModel):
         "job the accept queued, which publishes it. Poll that id from here on. "
         "Null otherwise.",
     )
-    # A field of its own, since a released client can refuse a reply whose
+    # Fields of their own, since a released client can refuse a reply whose
     # ``warnings`` hold a kind it doesn't know.
     retention_paused: JobRetentionPaused | None = Field(
         default=None, description=_RETENTION_PAUSED_DESCRIPTION
+    )
+    source_parts_skipped: JobSourcePartsSkipped | None = Field(
+        default=None, description=_SOURCE_PARTS_SKIPPED_DESCRIPTION
     )
 
     model_config = ConfigDict(from_attributes=True)
@@ -423,6 +448,9 @@ class JobStatusBatchEntry(BaseModel):
     )
     retention_paused: JobRetentionPaused | None = Field(
         default=None, description=_RETENTION_PAUSED_DESCRIPTION
+    )
+    source_parts_skipped: JobSourcePartsSkipped | None = Field(
+        default=None, description=_SOURCE_PARTS_SKIPPED_DESCRIPTION
     )
 
 

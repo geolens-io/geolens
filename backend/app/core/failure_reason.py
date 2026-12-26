@@ -71,8 +71,8 @@ class FixedReason(str):
     def fill(self, **values: object) -> FixedReason:
         """This sentence, as a template, with ``values`` filled in, under its code.
 
-        No redaction pass reads the values, so fill in only what this code
-        produced: counts and identifiers, never source text.
+        No redaction pass reads the values, so fill in counts and identifiers
+        this code produced; put source text through ``redact_failure_reason`` first.
         """
         return type(self)(self.format(**values), code=self.code)
 

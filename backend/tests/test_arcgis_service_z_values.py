@@ -211,7 +211,7 @@ class TestRealGdalStagesZ:
                         text(
                             "SELECT ST_NDims(_geolens_geom), "
                             "ST_SRID(_geolens_geom), ST_ZMax(_geolens_geom) "
-                            f'FROM "data"."{table}" ORDER BY gid LIMIT 1'
+                            f'FROM "data"."{table}" ORDER BY _geolens_gid LIMIT 1'
                         )
                     )
                     staged[(name, keep_z)] = list(result.one())

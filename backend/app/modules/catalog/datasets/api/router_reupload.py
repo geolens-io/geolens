@@ -3,6 +3,7 @@
 import asyncio
 import math
 import uuid
+from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,6 +62,7 @@ from app.platform.source_geometry_columns import (
     declared_build_type,
     recorded_geometry_selection,
 )
+from app.platform.source_layer import recorded_source_layer, same_layer
 from app.platform.jobs.defer_guard import (
     defer_with_orphan_guard,
     make_ingest_job_failed_rollback,
@@ -75,7 +77,6 @@ from app.platform.jobs.ledger import hold
 from app.platform.jobs.models import (
     ADMITTED_CAPABILITY_METADATA_KEY,
     IngestJob,
-    published_more_than_sharing,
 )
 from app.platform.refresh.credentials import (
     CredentialStoreUnavailable,
@@ -792,6 +793,18 @@ def _with_declared_native_types(columns: list[dict], meta: dict | None) -> list[
     ]
 
 
+async def _read_replacement(
+    path: str, *, layer_name: str | None, recorded_layer: str | None
+) -> dict:
+    """Preview the layer the worker would replace the data from, if it is known."""
+    read = get_catalog_port().run_ogrinfo_preview
+    info = await read(path, layer_name=layer_name)
+    own = None if layer_name else same_layer(info.get("all_layers"), recorded_layer)
+    if own and own != info["layer_name"]:
+        info = await read(path, layer_name=own)
+    return info
+
+
 @router.post(
     "/{dataset_id}/reupload/{job_id}/preview",
     response_model=ReuploadPreviewResponse,
@@ -810,10 +823,12 @@ async def reupload_preview(
     """Preview the schema diff between old dataset and new upload.
 
     When the uploaded file contains multiple layers, the response includes
-    ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
-    (pre-selection hint from the most-recent completed IngestJob for this
-    dataset).  Pass ``layer_name`` in the request body to target a specific
-    layer; omit it to get the default first-layer metadata.
+    ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+    the layer this dataset's data came from. Pass ``layer_name`` in the request
+    body to target a specific layer. Without it the preview describes that
+    previous layer if the file has it with features, else the only layer with
+    features, else the first. A commit without ``layer_name`` replaces the data
+    only from the previous layer, and its job fails otherwise.
     """
     dataset = await get_dataset(db, dataset_id)
     if dataset is None:
@@ -879,6 +894,7 @@ async def reupload_preview(
         current_version=dataset.current_version,
         ref=dataset.origin_ref,
     )
+    recorded_layer = await recorded_source_layer(db, dataset_id)
     await db.rollback()
 
     # Resolve S3 key to local file for ogrinfo
@@ -895,7 +911,7 @@ async def reupload_preview(
     layer_name = request.layer_name if request else None
 
     info = await preview_vector_file(
-        get_catalog_port().run_ogrinfo_preview,
+        partial(_read_replacement, recorded_layer=recorded_layer),
         file_path,
         layer_name,
         job_id=job_id,
@@ -998,24 +1014,6 @@ async def reupload_preview(
         live_geometry=prior_geometry,
     )
 
-    # Read the most-recent completed IngestJob's source_layer to provide a
-    # pre-selection hint for the frontend layer-select UI.
-    from sqlalchemy import desc
-
-    prior_result = await db.execute(
-        select(IngestJob)
-        .where(
-            IngestJob.dataset_id == dataset_id,
-            IngestJob.status == "complete",
-            IngestJob.source_layer.isnot(None),
-            published_more_than_sharing(),
-        )
-        .order_by(desc(IngestJob.completed_at))
-        .limit(1)
-    )
-    prior_job = prior_result.scalar_one_or_none()
-    previous_source_layer = prior_job.source_layer if prior_job else None
-
     return ReuploadPreviewResponse(
         job_id=job_pk,
         source_filename=job_source_filename,
@@ -1030,7 +1028,7 @@ async def reupload_preview(
         layer_name=info["layer_name"],
         schema_diff=schema_diff,
         all_layers=all_layers,
-        previous_source_layer=previous_source_layer,
+        previous_source_layer=recorded_layer,
         review_reasons=review_reasons,
         review_fingerprint=review_fingerprint,
     )

@@ -792,8 +792,12 @@ def wait_for_apply_jobs(
                 raise ApplyWaitFailed(waited, poll.exit_code)
             result["final_status"] = "complete" if poll.succeeded else poll.status
             result["run_id"] = poll.run_id
+            if poll.dataset_id and not result.get("dataset_id"):
+                result["dataset_id"] = poll.dataset_id
             if poll.error_message:
                 result["error_message"] = poll.error_message
+            if result.get("message"):
+                result["message"] = _message_cell(result)
             if poll.status == "blocked":
                 result["review_reasons"] = _refresh.blocked_review_reasons(poll)
 
@@ -874,10 +878,16 @@ def _cell(result: Mapping[str, Any], key: str) -> str:
     return str(value)
 
 
-def _message_key(result: Mapping[str, Any]) -> str:
-    """A failed or cancelled follow-up shows why in place of the queued message."""
-    failed = result.get("final_status") in {"failed", "cancelled"}
-    return "error_message" if failed and result.get("error_message") else "message"
+def _message_cell(result: Mapping[str, Any]) -> str:
+    """The server's message, or how the wait ended where that says queued."""
+    final = result.get("final_status")
+    if final in {"failed", "cancelled"} and result.get("error_message"):
+        return _cell(result, "error_message")
+    if final == "complete" and result.get("action") == "create":
+        return "Dataset imported."
+    if final == "complete" and result.get("action") == "update":
+        return "Dataset is up to date."
+    return _cell(result, "message")
 
 
 def render_apply_summary(
@@ -924,15 +934,15 @@ def render_apply_summary(
                 continue
             table.add_row(
                 *(
-                    Text(_cell(result, key))
-                    for key in (
-                        "dataset_key",
-                        "action",
-                        "dataset_id",
-                        "job_id",
-                        *(("final_status",) if waited else ()),
-                        *(("run_id",) if with_run else ()),
-                        _message_key(result),
+                    Text(cell)
+                    for cell in (
+                        _cell(result, "dataset_key"),
+                        _cell(result, "action"),
+                        _cell(result, "dataset_id"),
+                        _cell(result, "job_id"),
+                        *((_cell(result, "final_status"),) if waited else ()),
+                        *((_cell(result, "run_id"),) if with_run else ()),
+                        _message_cell(result),
                     )
                 )
             )

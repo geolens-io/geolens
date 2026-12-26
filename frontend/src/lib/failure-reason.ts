@@ -38,6 +38,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   geometry_xy_not_finite: 'errors.jobFailureGeometryXyNotFinite',
   geometry_xy_not_numeric: 'errors.jobFailureGeometryXyNotNumeric',
   geometry_xy_outside_wgs84: 'errors.jobFailureGeometryXyOutsideWgs84',
+  layer_required: 'errors.jobFailureLayerRequired',
   missing_crs: 'errors.jobFailureMissingCrs',
   missing_crs_database: 'errors.jobFailureMissingCrsDatabase',
   missing_crs_raster: 'errors.jobFailureMissingCrsRaster',
@@ -48,10 +49,12 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   pointcloud_no_crs: 'errors.uploadPointCloudNoCrs',
   pointcloud_not_copc: 'errors.uploadPointCloudNotCopc',
   public_visibility_restricted: 'errors.jobFailurePublicVisibilityRestricted',
+  qgis_project_table: 'errors.jobFailureQgisProjectTable',
   raster_multiple_images: 'errors.jobFailureRasterMultipleImages',
   raster_too_large: 'errors.uploadRasterTooLarge',
   refresh_origin_unsupported: 'errors.jobFailureRefreshOriginUnsupported',
   registered_table_reupload_unsupported: 'errors.reuploadRegisteredTableUnsupported',
+  replacement_layer_missing: 'errors.jobFailureReplacementLayerMissing',
   review_required: 'errors.jobFailureReviewRequired',
   scheduled_claim_expired: 'errors.jobFailureScheduledClaimExpired',
   scheduled_execution_timeout: 'errors.jobFailureScheduledExecutionTimeout',
@@ -64,6 +67,7 @@ const FIXED_FAILURE_CODE_KEYS: Record<string, `errors.${string}`> = {
   source_count_mismatch: 'errors.jobFailureSourceCountMismatch',
   stale_never_committed: 'errors.jobFailureStaleNeverCommitted',
   stale_never_queued: 'errors.jobFailureStaleNeverQueued',
+  text_not_utf8: 'errors.jobFailureTextNotUtf8',
   transfer_orphaned: 'errors.jobFailureTransferOrphaned',
   transfer_refused: 'errors.jobFailureTransferRefused',
   upload_abandoned: 'errors.jobFailureUploadAbandoned',
@@ -103,6 +107,12 @@ const FIXED_FAILURE_SENTENCES: Record<string, string> = {
     "The WKT column mixes coordinate dimensions ({{dimensions}}), so no geometry was built. Give every row the same dimensions.",
   arcgis_layer_too_large:
     "The ArcGIS layer reports {{count}} features, more than an import can hold ({{limit}}).",
+  layer_required:
+    "The file holds {{layers}} layers and none was chosen, so nothing was imported. Layers: {{names}}. Upload it again and choose one, or import each layer as its own dataset. In a publish manifest, set the source's layer.",
+  qgis_project_table:
+    "The table qgis_projects holds QGIS projects, not data, so nothing was imported. Choose another layer, or upload a file that has one.",
+  replacement_layer_missing:
+    "The dataset's data came from layer {{layer}}, which this file lacks or holds without features, so nothing was replaced. Layers in the file: {{names}}. Upload it again and choose the layer to use. In a publish manifest, set the source's layer.",
   raster_multiple_images:
     "The file holds {{images}} images (TIFF pages, a thumbnail page included, or subdatasets), so it was not imported: save each image you need as its own file and upload it on its own.",
   raster_too_large:

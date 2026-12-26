@@ -123,6 +123,12 @@
       "features_many": "{{count}} features lost their Z or M values",
       "features_other": "{{count}} features lost their Z or M values"
     },
+    "sourcePartsSkipped": {
+      "title": "Parts of the file were left out",
+      "emptyLayers": "Layers without features: {{names}}",
+      "ignoredFiles": "KML files that were not read: {{names}}",
+      "attributesAtRisk": "The KMZ can only be read as a whole, so attributes of placemarks in folders, and placemarks of the main document, may be missing. Compare the dataset with the file. If something is missing, unpack the KMZ and import each KML file on its own."
+    },
     "archiveFailed": {
       "title": "Original file archive failed",
       "description": "The dataset was imported successfully, but copying the original source file to durable storage failed. The dataset is still queryable; re-upload if you need the original file restored."

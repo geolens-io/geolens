@@ -67,7 +67,6 @@ class TestConstructDatasetUrl:
         url = construct_dataset_url(
             "https://x.example.com",
             dataset_id="ds-abc-123",
-            job_id="job-9",
         )
         assert url == "https://x.example.com/datasets/ds-abc-123"
 
@@ -77,20 +76,13 @@ class TestConstructDatasetUrl:
         url = construct_dataset_url(
             "https://x.example.com/",
             dataset_id="ds-abc-123",
-            job_id="job-9",
         )
         assert url == "https://x.example.com/datasets/ds-abc-123"
 
-    def test_falls_back_to_job_search_when_no_dataset_id(self) -> None:
+    def test_no_dataset_has_no_page(self) -> None:
         from geolens_cli.publish import construct_dataset_url
 
-        url = construct_dataset_url(
-            "https://x.example.com",
-            dataset_id=None,
-            job_id="job-9",
-        )
-        assert "job_id=job-9" in url
-        assert url.startswith("https://x.example.com/datasets")
+        assert construct_dataset_url("https://x.example.com", dataset_id=None) is None
 
     def test_fix588_drops_the_canonical_api_suffix_for_the_web_url(self) -> None:
         """The stored instance is always /api-suffixed; the printed URL must
@@ -99,23 +91,16 @@ class TestConstructDatasetUrl:
 
         assert (
             construct_dataset_url(
-                "http://localhost:8080/api", dataset_id="ds-1", job_id="j"
+                "http://localhost:8080/api", dataset_id="ds-1",
             )
             == "http://localhost:8080/datasets/ds-1"
         )
         # subpath deployments keep their prefix
         assert (
             construct_dataset_url(
-                "https://x.example.com/geolens/api", dataset_id="ds-1", job_id="j"
+                "https://x.example.com/geolens/api", dataset_id="ds-1",
             )
             == "https://x.example.com/geolens/datasets/ds-1"
-        )
-        # no-dataset-id fallback strips it too
-        assert (
-            construct_dataset_url(
-                "http://localhost:8080/api", dataset_id=None, job_id="j9"
-            )
-            == "http://localhost:8080/datasets?job_id=j9"
         )
 
     def test_fix588_leaves_a_host_named_api_alone(self) -> None:
@@ -124,18 +109,18 @@ class TestConstructDatasetUrl:
         # Path-segment aware: 'api' as the HOST is not a trailing /api path.
         assert (
             construct_dataset_url(
-                "https://api.example.com", dataset_id="ds-1", job_id="j"
+                "https://api.example.com", dataset_id="ds-1",
             )
             == "https://api.example.com/datasets/ds-1"
         )
         assert (
-            construct_dataset_url("http://api", dataset_id="ds-1", job_id="j")
+            construct_dataset_url("http://api", dataset_id="ds-1",)
             == "http://api/datasets/ds-1"
         )
         # …but a real /api path segment on such a host still goes
         assert (
             construct_dataset_url(
-                "https://api.example.com/api", dataset_id="ds-1", job_id="j"
+                "https://api.example.com/api", dataset_id="ds-1",
             )
             == "https://api.example.com/datasets/ds-1"
         )
@@ -181,8 +166,8 @@ class TestHandleCommitAlreadyProcessed:
         # phrase so the user can grep their shell history.
         output.error.assert_called_once()
         msg = output.error.call_args[0][0]
-        assert "job-dupe" in msg
         assert "already committed" in msg
+        assert "geolens status --job job-dupe" in msg
 
 
 class TestIsDuplicateCommitResponse:
@@ -469,7 +454,7 @@ class TestPublishCli:
             in result.output
         )
 
-    def test_publish_no_wait_emits_job_search_url(
+    def test_publish_no_wait_says_queued_and_how_to_follow_it(
         self,
         runner,
         tmp_xdg_home,
@@ -482,7 +467,6 @@ class TestPublishCli:
 
         instance = "https://x.example.com"
         _seed_login(instance, mock_keyring)
-        # --no-wait skips the job-status poll; URL falls back to job-search form
         patch_sdk_for_publish(
             upload=_ok_upload(),
             preview=_ok_preview(),
@@ -491,7 +475,11 @@ class TestPublishCli:
 
         result = runner.invoke(app, ["publish", str(sample_geojson), "--no-wait"])
         assert result.exit_code == 0, result.output
-        assert "job_id=00000000-0000-0000-0000-000000000001" in result.output
+        assert "Published" not in result.output
+        assert "/datasets" not in result.output
+        assert (
+            "geolens status --job 00000000-0000-0000-0000-000000000001" in result.output
+        )
 
     def test_publish_409_exits_generic(
         self,
@@ -805,7 +793,7 @@ class TestPublishWaitTerminalOutcomes:
         assert result.exit_code == 1, result.output
         assert "Published:" not in result.output
         assert "failed" in result.output
-        assert "job record" in result.output
+        assert "geolens status --job" in result.output
 
     def test_wait_job_failed_with_tags_does_not_claim_a_dataset_was_created(
         self,
@@ -1234,7 +1222,7 @@ class TestPublishWaitTerminalOutcomes:
         assert result.exit_code == 1, result.output
         assert "Published:" not in result.output
         assert "failed" in result.output
-        assert "job record" in result.output
+        assert "geolens status --job" in result.output
         assert "still running" not in result.output
         assert "has not finished" not in result.output
 

@@ -17,7 +17,7 @@ the detail text.
 ``CommitResponse`` only carries ``{job_id, message, status}``, so the
 dataset URL is constructed via a follow-up ``GET /jobs/{job_id}`` poll
 that resolves ``job_id`` to ``dataset_id``. With ``--no-wait``, the URL
-falls back to a job-search form ``<instance>/datasets?job_id=<id>``.
+is None while the dataset doesn't exist.
 
 ``CommitRequest`` has no ``tags`` field, so ``--tags`` and ``--collection`` are
 applied AFTER the commit resolves a dataset id (see
@@ -47,6 +47,7 @@ from ._sdk_helpers import (
     long_request_timeout,
     poll_until,
 )
+from .refresh import describe_failure_reason
 
 #: Upload returns 201 Created (UploadResponse).
 UPLOAD_OK_STATUS = 201
@@ -149,6 +150,7 @@ def build_commit_request(
     *,
     title: str,
     description: Optional[str],
+    layer_name: Optional[str] = None,
 ) -> Any:
     """Construct a ``CommitRequest`` from the publish CLI flags.
 
@@ -161,22 +163,88 @@ def build_commit_request(
     from geolens.types import UNSET
 
     summary: Any = description if description is not None else UNSET
-    return CommitRequest(title=title, summary=summary)
+    return CommitRequest(
+        title=title,
+        summary=summary,
+        layer_name=layer_name if layer_name is not None else UNSET,
+    )
+
+
+def multi_layer_refusal_message(layers: list[dict[str, Any]]) -> str:
+    """Build the refusal text listing every layer, so the user can pick one."""
+    lines = [
+        f"  {entry['name']}"
+        + (
+            f" ({entry['feature_count']} features)"
+            if isinstance(entry["feature_count"], int)
+            else ""
+        )
+        for entry in layers
+    ]
+    return "This file has more than one layer; pass --layer to choose one:\n" + "\n".join(
+        lines
+    )
+
+
+#: Printed under the refusal ``replace`` shares, which has no such option.
+_EVERY_LAYER_HINT = (
+    "To publish every layer, run this once per layer, or import the file in the "
+    "web app, which can make each layer its own dataset."
+)
+
+
+def only_layer_with_features(layers: list[dict[str, Any]]) -> Optional[str]:
+    """The one listed layer with features, as the server picks it, or None.
+
+    None when several have features or none has, when any count is unknown, and
+    when the name isn't unique.
+    """
+    if not all(
+        isinstance(entry["feature_count"], int) and entry["feature_count"] >= 0
+        for entry in layers
+    ):
+        return None
+    filled = [entry["name"] for entry in layers if entry["feature_count"] > 0]
+    names = [entry["name"] for entry in layers]
+    return filled[0] if len(filled) == 1 and names.count(filled[0]) == 1 else None
+
+
+def previewed_layers(preview: Any) -> list[dict[str, Any]]:
+    """The layers a preview listed; empty unless the file has several."""
+    listed = getattr(preview, "layers", None)
+    return [
+        {"name": item.name, "feature_count": getattr(item, "feature_count", None)}
+        for item in (listed if isinstance(listed, list) else [])
+    ]
+
+
+def layer_refusal_message(preview: Any, layer: Optional[str]) -> Optional[str]:
+    """Why this preview can't be committed with ``--layer`` as given, or None.
+
+    A commit makes one dataset, so a file with several layers needs a choice
+    unless only one of them has features.
+    """
+    layers = previewed_layers(preview)
+    if layer is None:
+        if not layers or only_layer_with_features(layers):
+            return None
+        return f"{multi_layer_refusal_message(layers)}\n{_EVERY_LAYER_HINT}"
+    # Rasters, tilesets and point clouds have no layers to choose from.
+    only = getattr(preview, "layer_name", None)
+    if not isinstance(only, str):
+        return "--layer applies only to vector files."
+    names = [entry["name"] for entry in layers] or [only]
+    if layer in names:
+        return None
+    return f"This file has no layer {layer!r}. Its layers: {', '.join(names)}"
 
 
 def construct_dataset_url(
     instance: str,
     *,
     dataset_id: Optional[str | UUID],
-    job_id: str | UUID,
-) -> str:
-    """Build the user-facing URL for the freshly published dataset.
-
-      - If ``dataset_id`` was resolved (via ``GET /jobs/{job_id}`` poll),
-        emit the canonical ``<instance>/datasets/<dataset_id>`` URL.
-      - Otherwise, fall back to ``<instance>/datasets?job_id=<job_id>``
-        which the GeoLens record list can filter on. The user can also
-        re-resolve manually via ``GET /jobs/<job_id>`` later.
+) -> Optional[str]:
+    """The dataset's page, or None while the dataset doesn't exist yet.
 
     The stored instance is always ``/api``-suffixed
     (``normalize_instance_url`` canonicalizes it that way for credential
@@ -184,10 +252,47 @@ def construct_dataset_url(
     the browser page. Drop that one trailing PATH segment — parsed, not string-
     trimmed, so a host literally named ``api`` is untouched.
     """
-    base = _web_origin(instance)
-    if dataset_id:
-        return f"{base}/datasets/{dataset_id}"
-    return f"{base}/datasets?job_id={job_id}"
+    return f"{_web_origin(instance)}/datasets/{dataset_id}" if dataset_id else None
+
+
+def queued_text(kind: str, job_id: str | UUID) -> str:
+    return f"{kind} queued as job {job_id}. Check it with: geolens status --job {job_id}"
+
+
+def job_failed_text(kind: str, job_id: str | UUID, error: Optional[str]) -> str:
+    """Why a job failed, or where to read it when the reply gave no reason."""
+    if error:
+        return f"{kind} job {job_id} failed: {error}"
+    return f"{kind} job {job_id} failed. Check it with: geolens status --job {job_id}"
+
+
+def visibility_text(visibility: str) -> str:
+    """Who can see a dataset that was just published."""
+    who = {
+        "private": "only you and administrators can see it",
+        "internal": "every signed-in user can see it",
+        "public": "anyone can see it",
+        "restricted": "only the groups it is shared with can see it",
+    }.get(visibility)
+    return f"Visibility: {visibility}" + (f" ({who})" if who else "")
+
+
+def dataset_visibility(client: Any, dataset_id: str) -> Optional[str]:
+    """The dataset's visibility, or None when it can't be read."""
+    from geolens.api.datasets import get_single_dataset_datasets_dataset_id_get
+
+    transport = client.get_httpx_client()
+    original_timeout = transport.timeout
+    transport.timeout = _SNAPSHOT_REQUEST_TIMEOUT_SECONDS
+    try:
+        response = get_single_dataset_datasets_dataset_id_get.sync_detailed(
+            dataset_id=UUID(dataset_id), client=client
+        )
+        return str(response.parsed.visibility)
+    except Exception:  # broad: a courtesy read must not fail finished work
+        return None
+    finally:
+        transport.timeout = original_timeout
 
 
 def _web_origin(instance: str) -> str:
@@ -247,6 +352,8 @@ class PollOutcome:
 
     dataset_id: Optional[str] = None
     status: Optional[str] = None
+    # The failed job's own reason.
+    error_message: Optional[str] = None
     stopped_because: Optional[str] = None
     detail: Optional[str] = None
     http_status: Optional[int] = None
@@ -396,7 +503,14 @@ def resolve_dataset_id(
             if dataset_id:
                 return PollOutcome(dataset_id=str(dataset_id), status=status)
             if status in _TERMINAL_NO_DATASET_STATUSES:
-                return PollOutcome(status=status, stopped_because="terminal")
+                error = getattr(parsed, "error_message", None)
+                return PollOutcome(
+                    status=status,
+                    stopped_because="terminal",
+                    error_message=describe_failure_reason(error)
+                    if isinstance(error, str) and error
+                    else None,
+                )
             # Capped to the time remaining so a long interval cannot oversleep
             # the deadline.
             remaining = deadline - monotonic()
@@ -443,7 +557,10 @@ def is_duplicate_commit_response(resp: Any) -> bool:
 
 def handle_commit_already_processed(job_id: str, output: Any) -> None:
     """Commit is not idempotent. Print + exit cleanly."""
-    output.error(f"Job {job_id} was already committed (resume not supported in MVP)")
+    output.error(
+        f"Job {job_id} was already committed. See what became of it with: "
+        f"geolens status --job {job_id}. Publishing the file again would import it twice."
+    )
     raise typer.Exit(EXIT_GENERIC)
 
 

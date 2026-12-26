@@ -3398,10 +3398,12 @@ export interface paths {
          * @description Preview the schema diff between old dataset and new upload.
          *
          *     When the uploaded file contains multiple layers, the response includes
-         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``
-         *     (pre-selection hint from the most-recent completed IngestJob for this
-         *     dataset).  Pass ``layer_name`` in the request body to target a specific
-         *     layer; omit it to get the default first-layer metadata.
+         *     ``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,
+         *     the layer this dataset's data came from. Pass ``layer_name`` in the request
+         *     body to target a specific layer. Without it the preview describes that
+         *     previous layer if the file has it with features, else the only layer with
+         *     features, else the first. A commit without ``layer_name`` replaces the data
+         *     only from the previous layer, and its job fails otherwise.
          */
         post: operations["reupload_preview_datasets__dataset_id__reupload__job_id__preview_post"];
         delete?: never;
@@ -3779,7 +3781,10 @@ export interface paths {
          *     Only callable on jobs with status 'pending'. A 3D Tiles tileset's unpacked
          *     size and a point cloud's size are checked against the storage quota again
          *     here. The dataset-count cap is checked here, not at upload: an account at
-         *     its cap gets a 422 and the job stays pending.
+         *     its cap gets a 422 and the job stays pending. So does a commit without
+         *     layer_name when the preview listed several layers (code layer_required),
+         *     unless exactly one of them has features; commit-fan-out imports each layer
+         *     as its own dataset.
          */
         post: operations["commit_import_ingest_commit__job_id__post"];
         delete?: never;
@@ -9596,7 +9601,7 @@ export interface components {
             nodata_override?: number | string | null;
             /**
              * Layer Name
-             * @description Multi-layer source only: name of the specific layer to ingest.
+             * @description Name of the layer to ingest. Required when more than one layer of the source has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When exactly one layer has features, that one is used.
              */
             layer_name?: string | null;
             /**
@@ -12825,6 +12830,27 @@ export interface components {
              */
             days: number;
         };
+        /**
+         * JobSourcePartsSkipped
+         * @description What an import left out of its file without being asked to.
+         */
+        JobSourcePartsSkipped: {
+            /**
+             * Empty Layers
+             * @description Layers without features beside the one imported, when no layer was chosen. At most 20 names, then an ellipsis.
+             */
+            empty_layers: string[];
+            /**
+             * Ignored Files
+             * @description KML files in a KMZ that were not read. At most 20 names, then an ellipsis.
+             */
+            ignored_files: string[];
+            /**
+             * Attributes At Risk
+             * @description True for a KMZ whose links or file names make GDAL read it as a whole, which can lose attributes of placemarks in folders, and placemarks of the main document itself.
+             */
+            attributes_at_risk: boolean;
+        };
         /** JobStatusBatchEntry */
         JobStatusBatchEntry: {
             /**
@@ -12861,6 +12887,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** JobStatusBatchRequest */
         JobStatusBatchRequest: {
@@ -12945,6 +12973,8 @@ export interface components {
             accepted_by_job_id?: string | null;
             /** @description Set when this job replaced the dataset's data and paused its row retention, because the new data has rows older than the rule keeps. No row was deleted. Retention stays off until someone saves the rule again, under Structure > Retention or with `PUT /datasets/{dataset_id}/retention/`. Null otherwise, also when a rule was paused for another reason: the dataset's `paused_retention` covers every pause. */
             retention_paused?: components["schemas"]["JobRetentionPaused"] | null;
+            /** @description Set when the import left out parts of its file without being asked to. Null otherwise. */
+            source_parts_skipped?: components["schemas"]["JobSourcePartsSkipped"] | null;
         };
         /** KeywordCreate */
         KeywordCreate: {
@@ -16754,7 +16784,10 @@ export interface components {
              * @description Deprecated: use the auth object with method bearer.
              */
             token?: string | null;
-            /** Layer Name */
+            /**
+             * Layer Name
+             * @description The file's layer to replace the data from. For a file with several layers it defaults to the preview's `previous_source_layer`.
+             */
             layer_name?: string | null;
             /** @description Structured credential for a protected service. Mutually exclusive with the token field. */
             auth?: components["schemas"]["ServiceAuthRequest"] | null;
@@ -16819,7 +16852,10 @@ export interface components {
             all_layers?: {
                 [key: string]: unknown;
             }[] | null;
-            /** Previous Source Layer */
+            /**
+             * Previous Source Layer
+             * @description The layer the dataset's current data came from, when recorded. A commit of a file with several layers and no `layer_name` replaces the data from this layer, or fails when the file lacks it or holds it without features.
+             */
             previous_source_layer?: string | null;
             /**
              * Review Reasons

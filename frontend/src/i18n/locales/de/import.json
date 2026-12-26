@@ -123,6 +123,12 @@
       "features_many": "{{count}} Objekte haben ihre Z- oder M-Werte verloren",
       "features_other": "{{count}} Objekte haben ihre Z- oder M-Werte verloren"
     },
+    "sourcePartsSkipped": {
+      "title": "Teile der Datei wurden ausgelassen",
+      "emptyLayers": "Layer ohne Objekte: {{names}}",
+      "ignoredFiles": "Nicht gelesene KML-Dateien: {{names}}",
+      "attributesAtRisk": "Die KMZ-Datei kann nur als Ganzes gelesen werden. Daher können Attribute von Ortsmarken in Ordnern und Ortsmarken des Hauptdokuments fehlen. Vergleichen Sie den Datensatz mit der Datei. Falls etwas fehlt, entpacken Sie die KMZ-Datei und importieren Sie jede KML-Datei einzeln."
+    },
     "archiveFailed": {
       "title": "Archivierung der Originaldatei fehlgeschlagen",
       "description": "Der Datensatz wurde erfolgreich importiert, aber das Kopieren der Originalquelldatei in den dauerhaften Speicher ist fehlgeschlagen. Der Datensatz ist weiterhin abfragbar; laden Sie die Datei erneut hoch, wenn das Original wiederhergestellt werden soll."

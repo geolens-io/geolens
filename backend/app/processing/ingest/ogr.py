@@ -22,8 +22,10 @@ from app.core.runtime.staging import (
 )
 from app.processing.ingest.shapefile_source import (
     declares_dbf_encoding,
+    kmz_parts,
     zip_dataset_root,
 )
+from app.platform.column_names import LOADED_ROW_KEY
 from app.platform.service_items import materialise_oapif_items, recognise_esri_oapif
 from app.platform.service_endpoints import (
     assert_endpoints_stay_on_origin,
@@ -45,7 +47,7 @@ from app.core.service_tokens import (
     register_credential_secret,
     requires_header_token_policy,
 )
-from app.core.upload_errors import IngestCeilingError
+from app.core.upload_errors import IngestCeilingError, UnsafeUploadError
 from app.core.url_redaction import redact_url_credentials, scrub_secret_value
 from app.platform.arcgis_wfs import (
     CapabilitiesUnreadableError,
@@ -67,9 +69,12 @@ from app.processing.ingest.arcgis_errors import (
     fetch_arcgis_error_detail,
 )
 from app.processing.ingest.gdal_drivers import (
+    GEODATABASE_DRIVER,
     attachments_omitted_unread,
+    is_qgis_project_table,
     local_input_driver_args,
     offered_layers,
+    only_layer_with_features,
 )
 from app.processing.ingest.geojson_crs import flag_unresolved_crs
 from app.core.async_io import run_in_thread_draining
@@ -136,6 +141,24 @@ _GDAL_FAILURE_CLASSES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+_NOT_UTF8_RE = re.compile(
+    r'Non UTF-8 content found|invalid byte sequence for encoding "UTF8": 0x(?!00)'
+)
+_TEXT_NOT_UTF8 = FixedReason(
+    "The text in this file isn't UTF-8, so nothing was imported. Save the file as "
+    "UTF-8 and upload it again. In Excel, choose the file type CSV UTF-8. For a "
+    "Shapefile, check that the .cpg file names the encoding its text uses.",
+    code="text_not_utf8",
+)
+
+# A project can hold the passwords of its data sources.
+_QGIS_PROJECT_TABLE = FixedReason(
+    "The table qgis_projects holds QGIS projects, not data, so nothing was "
+    "imported. Choose another layer, or upload a file that has one.",
+    code="qgis_project_table",
+)
+_UNKNOWN_KML_ENCODING_RE = re.compile(r"ERROR parsing km[lz] .*:unknown encoding")
+
 # Human-readable label per uploaded extension, used only to phrase the
 # friendly "could not open" message below. Unknown/missing extensions fall
 # back to a generic "spatial data" phrasing.
@@ -193,8 +216,12 @@ def _raise_gdal_failure(
         stderr=scrub_pg_destination_echo(stderr_text),
         original_filename=original_filename,
     )
+    if _UNKNOWN_KML_ENCODING_RE.search(stderr_text):
+        raise SourceRefusedError(_TEXT_NOT_UTF8)
     if _is_unopenable_source_stderr(stderr_text):
         raise IngestionError(_friendly_open_failure_message(original_filename))
+    if _NOT_UTF8_RE.search(stderr_text):
+        raise IngestionError(_TEXT_NOT_UTF8)
     raise IngestionError(_gdal_failure_reason(tool, returncode, stderr_text))
 
 
@@ -479,6 +506,8 @@ class OgrinfoResult(TypedDict, total=False):
     sample_rows: list[dict]
     all_layers: list[dict] | None
     attachments_omitted: bool | None
+    # The file holds a layer that all_layers doesn't offer.
+    layers_omitted: bool
     driver: str | None
     crs_id: str | None
     crs_unresolved: bool
@@ -493,12 +522,25 @@ class WfsCountMismatchError(IngestionError):
     total. Final: retrying under another layer name can't make it whole."""
 
 
+class LayerRequiredError(IngestionError):
+    """A multi-layer source reached a loader with no layer chosen.
+
+    Its only argument is the ``FixedReason`` to store."""
+
+
 class MissingCrsError(IngestionError):
     """A spatial source declares no CRS and no override was given.
 
     A subclass so a re-upload's failure classifier can give it a stable code
     without matching on the generic handler's message text.
     """
+
+
+class SourceRefusedError(IngestionError, UnsafeUploadError):
+    """A source refused with a fixed reason, which the previews show as well."""
+
+    def __init__(self, reason: FixedReason) -> None:
+        super().__init__(reason, code=reason.code)
 
 
 class IngestBudgetExceededError(IngestionError, IngestCeilingError):
@@ -685,10 +727,12 @@ def _tenant_reader_subprocess_env(
 
 
 def _resolve_source_path(file_path: str) -> str:
-    """Wrap file path with /vsizip/ if it is a zip file."""
+    """The path GDAL opens: inside the archive for a zip, and for most KMZ files."""
     if file_path.endswith(".zip"):
         folder = zip_dataset_root(file_path)
         return f"/vsizip/{file_path}" + (f"/{folder}" if folder else "")
+    if file_path.lower().endswith(".kmz") and (root := kmz_parts(file_path).root):
+        return f"/vsizip/{file_path}/{root}"
     return file_path
 
 
@@ -774,7 +818,7 @@ def _extract_common_layer_metadata(
     Returns ``(target_layer, metadata_dict)`` where metadata_dict carries
     the fields common to both ``run_ogrinfo`` and ``run_ogrinfo_preview``:
     srid, geometry_type, layer_name, feature_count, columns, all_layers,
-    attachments_omitted, driver, and crs_id (the ``authority:code`` GDAL
+    layers_omitted, attachments_omitted, driver, and crs_id (the ``authority:code`` GDAL
     gives the layer's CRS, None when it gives none).
 
     ``columns`` is a list of ``{"name": str, "type": str}`` mirroring the
@@ -788,6 +832,9 @@ def _extract_common_layer_metadata(
     lets shapefile ingest reuse the DBF-collision detector without spawning
     a second ogrinfo subprocess.
 
+    With no ``layer_name`` the target is the layer an import would use
+    (``only_layer_with_features``), else the first.
+
     Raises KeyError if the JSON has no ``layers`` entry so callers can
     fall through to their fallback path.
     """
@@ -796,10 +843,24 @@ def _extract_common_layer_metadata(
         raise KeyError("no layers in ogrinfo JSON output")
     layers = offered_layers(data.get("driverShortName"), all_found)
 
+    # all_layers lists every layer in the report when it holds more than one;
+    # run_ogrinfo_preview asks for them all even when a layer is named.
+    all_layers = None
+    if len(layers) > 1:
+        all_layers = [
+            {
+                "name": lyr.get("name", ""),
+                "feature_count": lyr.get("featureCount"),
+                "field_count": len(lyr.get("fields", [])),
+            }
+            for lyr in layers
+        ]
+
     target_layer = layers[0]
-    if layer_name:
+    wanted = layer_name or only_layer_with_features(all_layers or [])
+    if wanted:
         for lyr in all_found:
-            if lyr.get("name") == layer_name:
+            if lyr.get("name") == wanted:
                 target_layer = lyr
                 break
 
@@ -823,27 +884,16 @@ def _extract_common_layer_metadata(
         for f in target_layer.get("fields", [])
     ]
 
-    # all_layers lists every layer in the report when it holds more than one;
-    # run_ogrinfo_preview asks for them all even when a layer is named.
-    all_layers = None
-    if len(layers) > 1:
-        all_layers = [
-            {
-                "name": lyr.get("name", ""),
-                "feature_count": lyr.get("featureCount", 0),
-                "field_count": len(lyr.get("fields", [])),
-            }
-            for lyr in layers
-        ]
-
-    return target_layer, {
+    metadata = {
         "srid": srid,
         "geometry_type": geometry_type,
         "layer_name": target_layer.get("name", ""),
         "feature_count": target_layer.get("featureCount"),
         "columns": columns,
         "all_layers": all_layers,
-        "attachments_omitted": len(layers) < len(all_found),
+        "layers_omitted": len(layers) < len(all_found),
+        "attachments_omitted": len(layers) < len(all_found)
+        and data.get("driverShortName") == GEODATABASE_DRIVER,
         "driver": data.get("driverShortName"),
         "crs_id": (
             f"{crs_ident['authority']}:{crs_ident['code']}"
@@ -851,6 +901,13 @@ def _extract_common_layer_metadata(
             else None
         ),
     }
+    _refuse_project_table(metadata)
+    return target_layer, metadata
+
+
+def _refuse_project_table(metadata: dict) -> None:
+    if is_qgis_project_table(metadata):
+        raise SourceRefusedError(_QGIS_PROJECT_TABLE)
 
 
 # A field line of ``ogrinfo -so``: ``name: Type (width.precision)``, with an
@@ -859,7 +916,21 @@ _TEXT_FIELD_RE = re.compile(
     r"^(?P<name>.+?): (?P<type>[A-Za-z0-9]+)(?:\((?P<subtype>[A-Za-z0-9]+)\))? "
     r"\(\d+(?:\.\d+)?\)$"
 )
+# A line of the layer list ``ogrinfo`` prints when no layer is named:
+# ``1: roads (Point)``.
+_TEXT_LAYER_RE = re.compile(r"^\d+: (?P<name>.+?)(?: \([^()]*\))?$")
 _TEXT_DRIVER_RE = re.compile(r"using driver `(?P<driver>[^']+)' successful")
+
+
+def _text_layer_list(output: str) -> list[dict] | None:
+    """The layers a text report lists, without counts, when there are several."""
+    found = [_TEXT_LAYER_RE.match(line.strip()) for line in output.splitlines()]
+    layers = [
+        {"name": match.group("name"), "feature_count": None, "field_count": None}
+        for match in found
+        if match
+    ]
+    return layers if len(layers) > 1 else None
 
 
 def _parse_text_ogrinfo(output: str) -> dict:
@@ -1020,7 +1091,8 @@ async def run_ogrinfo(
             original_filename,
         )
 
-    result = _parse_text_ogrinfo(stdout.decode(errors="replace"))
+    text_report = stdout.decode(errors="replace")
+    result = _parse_text_ogrinfo(text_report)
     # The text report names no CRS identifier, and without a layer no
     # geometry type, so a GeoJSON CRS GDAL could not resolve would go
     # unflagged and import as WGS 84.
@@ -1028,7 +1100,8 @@ async def run_ogrinfo(
         raise IngestionError(
             "Could not read the GeoJSON file's coordinate system from ogrinfo"
         )
-    result["all_layers"] = None
+    _refuse_project_table(result)
+    result["all_layers"] = None if layer_name else _text_layer_list(text_report)
     result["attachments_omitted"] = attachments_omitted_unread(
         result["driver"], file_path
     )
@@ -1294,6 +1367,15 @@ async def _run_file_ogr2ogr(
             or cmd[swap] != fallback_from
             or b"does not match column type" not in stderr
         ):
+            if proc.returncode == 0 and b"ERROR " in stderr:
+                # GDAL can exit 0 after it failed to read part of a file, such
+                # as the geometries past the end of a truncated .shp.
+                structlog.get_logger().warning(
+                    "ogr2ogr reported errors and exited 0",
+                    stderr=scrub_pg_destination_echo(
+                        stderr.decode(errors="replace").strip()
+                    ),
+                )
             return proc.returncode, stderr
         structlog.get_logger().info(
             "point layer holds multi-part points; storing as multi"
@@ -1379,7 +1461,7 @@ async def run_ogr2ogr(
         "-nln",
         f"{schema}.{table_name}",
         "-lco",
-        "FID=gid",
+        f"FID={LOADED_ROW_KEY}",
         # -lco PRECISION=NO forces numeric-family fields to FLOAT8/INTEGER/
         # VARCHAR instead of GDAL's default PG NUMERIC. It trades declared
         # precision/scale (values above 2^53 may lose integer precision) for
@@ -1598,7 +1680,7 @@ async def run_ogr2ogr_service(
         "-nln",
         f"{schema}.{table_name}",
         "-lco",
-        "FID=gid",
+        f"FID={LOADED_ROW_KEY}",
         # -lco PRECISION=NO: same tradeoff as run_ogr2ogr — see its comment.
         "-lco",
         "PRECISION=NO",

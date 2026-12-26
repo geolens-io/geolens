@@ -58,7 +58,9 @@ class CommitRequest:
             resampling (None | str | Unset): Raster only: resampling method for COG conversion (e.g. 'nearest', 'bilinear',
                 'cubic').
             nodata_override (float | None | str | Unset): Raster only: nodata value to use when source has none defined.
-            layer_name (None | str | Unset): Multi-layer source only: name of the specific layer to ingest.
+            layer_name (None | str | Unset): Name of the layer to ingest. Required when more than one layer of the source
+                has features, or their counts are unknown: a commit without it answers 422 with code layer_required. When
+                exactly one layer has features, that one is used.
             x_column (None | str | Unset): CSV/Excel only: name of the longitude/X coordinate column.
             y_column (None | str | Unset): CSV/Excel only: name of the latitude/Y coordinate column.
             geom_column (None | str | Unset): CSV/Excel only: name of the WKT geometry column (alternative to
