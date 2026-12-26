@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
-import { render, screen, waitFor, within } from '@/test/test-utils';
+import { act, render, screen, waitFor, within } from '@/test/test-utils';
 import { getStoryDraft } from '@/api/stories';
 import { listMyGroups } from '@/api/groups';
 import { ApiError, apiFetch } from '@/api/client';
@@ -545,6 +545,43 @@ describe('sharing in the story details dialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/the list of groups couldn't be checked/);
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late group list when the dialog has already reopened', async () => {
+    let answer!: (draft: StoryDraftResponse) => void;
+    serve({ ...RESTRICTED, groups: [PLANNERS] });
+    vi.mocked(getStoryDraft).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const onGroupsSaved = vi.fn();
+    const dialog = (open: boolean) => (
+      <StoryDetailsDialog
+        story={STORY}
+        open={open}
+        onOpenChange={vi.fn()}
+        onSaved={vi.fn()}
+        onGroupsSaved={onGroupsSaved}
+      />
+    );
+    const { rerender } = render(dialog(true));
+    rerender(dialog(false));
+    rerender(dialog(true));
+    await waitFor(() => expect(onGroupsSaved).toHaveBeenCalledWith({ visibility: 'restricted', groups: [PLANNERS] }));
+
+    await act(async () => answer(RESTRICTED));
+    expect(onGroupsSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a pending edit when Strict Mode replays the initial group read', async () => {
+    let answer!: (draft: StoryDraftResponse) => void;
+    serve(STORY);
+    vi.mocked(getStoryDraft).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    render(<Editor loaded={STORY} onOpenChange={vi.fn()} />, { reactStrictMode: true });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save details' })).toBeEnabled());
+    await addGroup(user, 'Planners');
+    await act(async () => answer(RESTRICTED));
+    await saveDetails(user);
+
+    expect(writes()).toEqual([groupWrite(['g-2'])]);
   });
 
   it('offers no visibility until the groups are read, so Private takes them all off', async () => {

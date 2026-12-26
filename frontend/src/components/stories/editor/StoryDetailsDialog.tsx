@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -87,6 +87,7 @@ export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroup
       >
         {/* Inside the content, so the form starts from the story each time the dialog opens. */}
         <StoryDetailsForm
+          open={open}
           story={story}
           onSaved={onSaved}
           onGroupsSaved={onGroupsSaved}
@@ -102,6 +103,7 @@ export function StoryDetailsDialog({ story, open, onOpenChange, onSaved, onGroup
 }
 
 function StoryDetailsForm({
+  open,
   story,
   onSaved,
   onGroupsSaved,
@@ -110,6 +112,7 @@ function StoryDetailsForm({
   onSavingChange,
   onClose,
 }: {
+  open: boolean;
   story: StoryDraftResponse;
   onSaved: (story: StoryResponse) => void;
   onGroupsSaved: (result: StoryGroupsResponse) => void;
@@ -148,10 +151,10 @@ function StoryDetailsForm({
   useTableDraft(groups.dirty || visibility !== story.visibility, onSharingUnsavedChange);
 
   /** Takes over the server's groups, and returns them. */
-  async function readGroups(): Promise<GroupRef[] | null> {
+  async function readGroups(signal?: AbortSignal): Promise<GroupRef[] | null> {
     const same = captureAccount();
     const draft = await getStoryDraft(story.id);
-    if (!same()) return null;
+    if (signal?.aborted || !same()) return null;
     const read = draft.groups ?? [];
     const known = new Set(currentGroups.map((g) => g.id));
     if (draft.visibility !== story.visibility || read.length !== known.size || read.some((g) => !known.has(g.id))) {
@@ -162,12 +165,19 @@ function StoryDetailsForm({
   }
 
   const readOnOpen = useEffectEvent(readGroups);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Radix can keep the form mounted through the closing animation.
+    if (!open) return;
+    const controller = new AbortController();
+    setGroupsRead(false);
     // Without an answer the page's list has to do; the save has its own errors.
-    void readOnOpen()
+    void readOnOpen(controller.signal)
       .catch(() => null)
-      .then(() => setGroupsRead(true));
-  }, []);
+      .then(() => {
+        if (!controller.signal.aborted) setGroupsRead(true);
+      });
+    return () => controller.abort();
+  }, [open, story.id]);
 
   const canSave = !!title.trim() && !saving && !coverUploading && groupsRead;
 
