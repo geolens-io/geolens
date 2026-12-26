@@ -340,6 +340,8 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "Visit https://maps.example or [@team](https://team.example.org)",
         "Visit https://maps.example or **[Contact](mailto:team@example.org)**",
         "Visit https://maps.example or _[Contact](mailto:team@example.org)_",
+        "Visit https://maps.example or **[Contact](mailto:team@example.org) for help**",
+        "Visit https://maps.example or _[Contact](mailto:team@example.org)._",
         "Visit https://maps.example or **[@team](https://team.example.org)**",
         "Visit https://maps.example or _[@team](https://team.example.org)_",
     ],

@@ -39,7 +39,10 @@ _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
+# A mailto target can end before its emphasis does. An @ after the
+# markup could still complete the preceding address's user info.
 _MARKDOWN_LINK_END_RE = re.compile(
+    r"(?i:mailto:)[^@)\r\n]+@[^)\r\n]+\)(?=[^*~`@\w])|"
     rf"[^)\r\n]*\)(?:[*_~`]+(?![*_~`@])|\s*{_MARKDOWN_LABEL})"
 )
 _EMPHASIS = r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)"
