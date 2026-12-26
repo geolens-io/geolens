@@ -24,16 +24,16 @@ class StoryGroupsUpdate:
     Attributes:
         group_ids (list[UUID]): Every group the story is shared with afterwards; an empty list unshares it. An owner may
             add only groups they belong to, and an admin any group.
-        details (None | StoryUpdate | Unset): Story edits to save in the same transaction as the groups.
         confirm (Literal['share_maps'] | None | Unset): Required to go ahead when maps the story uses block some of its
             groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share`
             with the groups that lack it, which makes a private one restricted. The request is still refused while any other
             map blocks it.
+        details (None | StoryUpdate | Unset): Story edits to save in the same transaction as the groups.
     """
 
     group_ids: list[UUID]
-    details: None | StoryUpdate | Unset = UNSET
     confirm: Literal["share_maps"] | None | Unset = UNSET
+    details: None | StoryUpdate | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.story_update import StoryUpdate
@@ -43,6 +43,12 @@ class StoryGroupsUpdate:
             group_ids_item = str(group_ids_item_data)
             group_ids.append(group_ids_item)
 
+        confirm: Literal["share_maps"] | None | Unset
+        if isinstance(self.confirm, Unset):
+            confirm = UNSET
+        else:
+            confirm = self.confirm
+
         details: dict[str, Any] | None | Unset
         if isinstance(self.details, Unset):
             details = UNSET
@@ -51,12 +57,6 @@ class StoryGroupsUpdate:
         else:
             details = self.details
 
-        confirm: Literal["share_maps"] | None | Unset
-        if isinstance(self.confirm, Unset):
-            confirm = UNSET
-        else:
-            confirm = self.confirm
-
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -64,10 +64,10 @@ class StoryGroupsUpdate:
                 "group_ids": group_ids,
             }
         )
-        if details is not UNSET:
-            field_dict["details"] = details
         if confirm is not UNSET:
             field_dict["confirm"] = confirm
+        if details is not UNSET:
+            field_dict["details"] = details
 
         return field_dict
 
@@ -82,6 +82,21 @@ class StoryGroupsUpdate:
             group_ids_item = UUID(group_ids_item_data)
 
             group_ids.append(group_ids_item)
+
+        def _parse_confirm(data: object) -> Literal["share_maps"] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            confirm_type_0 = cast(Literal["share_maps"], data)
+            if confirm_type_0 != "share_maps":
+                raise ValueError(
+                    f"confirm_type_0 must match const 'share_maps', got '{confirm_type_0}'"
+                )
+            return confirm_type_0
+            return cast(Literal["share_maps"] | None | Unset, data)
+
+        confirm = _parse_confirm(d.pop("confirm", UNSET))
 
         def _parse_details(data: object) -> None | StoryUpdate | Unset:
             if data is None:
@@ -100,25 +115,10 @@ class StoryGroupsUpdate:
 
         details = _parse_details(d.pop("details", UNSET))
 
-        def _parse_confirm(data: object) -> Literal["share_maps"] | None | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            confirm_type_0 = cast(Literal["share_maps"], data)
-            if confirm_type_0 != "share_maps":
-                raise ValueError(
-                    f"confirm_type_0 must match const 'share_maps', got '{confirm_type_0}'"
-                )
-            return confirm_type_0
-            return cast(Literal["share_maps"] | None | Unset, data)
-
-        confirm = _parse_confirm(d.pop("confirm", UNSET))
-
         story_groups_update = cls(
             group_ids=group_ids,
-            details=details,
             confirm=confirm,
+            details=details,
         )
 
         return story_groups_update

@@ -27461,17 +27461,6 @@
       },
       "StoryGroupsResponse": {
         "properties": {
-          "story": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StoryResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The updated story when the request included details."
-          },
           "visibility": {
             "$ref": "#/components/schemas/StoredStoryVisibility",
             "description": "The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private."
@@ -27500,6 +27489,17 @@
             },
             "title": "Hidden Datasets",
             "type": "array"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The updated story when the request included details."
           }
         },
         "required": [
@@ -27512,17 +27512,6 @@
       "StoryGroupsUpdate": {
         "additionalProperties": false,
         "properties": {
-          "details": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StoryUpdate"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Story edits to save in the same transaction as the groups."
-          },
           "group_ids": {
             "description": "Every group the story is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.",
             "items": {
@@ -27545,6 +27534,17 @@
             ],
             "description": "Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.",
             "title": "Confirm"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoryUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Story edits to save in the same transaction as the groups."
           }
         },
         "required": [

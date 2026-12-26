@@ -18971,8 +18971,6 @@ export interface components {
         };
         /** StoryGroupsResponse */
         StoryGroupsResponse: {
-            /** @description The updated story when the request included details. */
-            story?: components["schemas"]["StoryResponse"] | null;
             /** @description The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private. */
             visibility: components["schemas"]["StoredStoryVisibility"];
             /**
@@ -18990,11 +18988,11 @@ export interface components {
              * @description Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
              */
             hidden_datasets?: components["schemas"]["StoryHiddenDataset"][];
+            /** @description The updated story when the request included details. */
+            story?: components["schemas"]["StoryResponse"] | null;
         };
         /** StoryGroupsUpdate */
         StoryGroupsUpdate: {
-            /** @description Story edits to save in the same transaction as the groups. */
-            details?: components["schemas"]["StoryUpdate"] | null;
             /**
              * Group Ids
              * @description Every group the story is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.
@@ -19005,6 +19003,8 @@ export interface components {
              * @description Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
              */
             confirm?: "share_maps" | null;
+            /** @description Story edits to save in the same transaction as the groups. */
+            details?: components["schemas"]["StoryUpdate"] | null;
         };
         /** StoryHiddenDataset */
         StoryHiddenDataset: {

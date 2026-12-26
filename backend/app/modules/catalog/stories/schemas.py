@@ -205,10 +205,6 @@ class StoryPublish(StoryRevision):
 
 
 class StoryGroupsUpdate(_Strict):
-    details: StoryUpdate | None = Field(
-        default=None,
-        description="Story edits to save in the same transaction as the groups.",
-    )
     group_ids: list[uuid.UUID] = Field(
         max_length=100,
         description=(
@@ -219,6 +215,10 @@ class StoryGroupsUpdate(_Strict):
     )
     confirm: Literal["share_maps"] | None = Field(
         default=None, description=SHARE_MAPS_DESCRIPTION
+    )
+    details: StoryUpdate | None = Field(
+        default=None,
+        description="Story edits to save in the same transaction as the groups.",
     )
 
 
@@ -231,11 +231,6 @@ class StoryHiddenDataset(BaseModel):
 
 
 class StoryGroupsResponse(BaseModel):
-    story: StoryResponse | None = Field(
-        default=None,
-        exclude_if=lambda story: story is None,
-        description="The updated story when the request included details.",
-    )
     visibility: StoredStoryVisibility = Field(
         description=(
             "The story's visibility after the change: a private story shared "
@@ -258,6 +253,11 @@ class StoryGroupsResponse(BaseModel):
             "datasets the caller can read, and nothing while the story is "
             "internal or public."
         ),
+    )
+    story: StoryResponse | None = Field(
+        default=None,
+        exclude_if=lambda story: story is None,
+        description="The updated story when the request included details.",
     )
 
 

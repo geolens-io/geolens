@@ -15766,10 +15766,6 @@ export type StoryFrameHost = {
  */
 export type StoryGroupsResponse = {
     /**
-     * The updated story when the request included details.
-     */
-    story?: StoryResponse | null;
-    /**
      * The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private.
      */
     visibility: StoredStoryVisibility;
@@ -15791,16 +15787,16 @@ export type StoryGroupsResponse = {
      * Datasets in the story's maps that some of its new groups can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing while the story is internal or public.
      */
     hidden_datasets?: Array<StoryHiddenDataset>;
+    /**
+     * The updated story when the request included details.
+     */
+    story?: StoryResponse | null;
 };
 
 /**
  * StoryGroupsUpdate
  */
 export type StoryGroupsUpdate = {
-    /**
-     * Story edits to save in the same transaction as the groups.
-     */
-    details?: StoryUpdate | null;
     /**
      * Group Ids
      *
@@ -15813,6 +15809,10 @@ export type StoryGroupsUpdate = {
      * Required to go ahead when maps the story uses block some of its groups; without it the request answers 409 and lists them. `share_maps` first shares each map marked `can_share` with the groups that lack it, which makes a private one restricted. The request is still refused while any other map blocks it.
      */
     confirm?: 'share_maps' | null;
+    /**
+     * Story edits to save in the same transaction as the groups.
+     */
+    details?: StoryUpdate | null;
 };
 
 /**

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -41,6 +42,22 @@ from tests.test_stories import (
 from tests.test_story_assets import _image, _image_block, _uploaded
 
 pytestmark = pytest.mark.anyio
+
+
+def test_published_sdk_group_arguments_keep_their_meaning(monkeypatch):
+    sdk = Path(__file__).resolve().parents[2] / "sdks" / "python"
+    if not (sdk / "geolens").is_dir():
+        pytest.skip("The API container mounts only the backend.")
+    monkeypatch.syspath_prepend(str(sdk))
+    from geolens.models.story_groups_response import StoryGroupsResponse
+    from geolens.models.story_groups_update import StoryGroupsUpdate
+
+    group_id, map_id = uuid.uuid4(), uuid.uuid4()
+    request = StoryGroupsUpdate([group_id], "share_maps").to_dict()
+    assert request == {"group_ids": [str(group_id)], "confirm": "share_maps"}
+    response = StoryGroupsResponse("restricted", [], [map_id]).to_dict()
+    assert response["shared_map_ids"] == [str(map_id)]
+    assert "story" not in response
 
 
 async def _share(client: AsyncClient, story_id, group_ids: list[str], headers, **extra):

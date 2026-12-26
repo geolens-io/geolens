@@ -488,7 +488,9 @@ async def update_story_endpoint(
         )
     await check_story_ownership(db, story, user)
     story, roles = await lock_story(db, story_id, user)
-    visibility = await validate_story_details(db, story, body, user, roles)
+    visibility = body.visibility.value if body.visibility is not None else None
+    # Check under the lock so policy changes during the wait still apply.
+    await check_public_visibility_allowed(db, user, visibility, user_roles=roles)
     if visibility is not None:
         visibility = await story_visibility_for(db, story.id, visibility)
     if visibility is not None and visibility != story.visibility:
@@ -502,19 +504,6 @@ async def update_story_endpoint(
     return response
 
 
-async def validate_story_details(
-    db: AsyncSession, story: Story, body: StoryUpdate, user: Identity, roles: set[str]
-) -> str | None:
-    """Check policy and cover under the story lock before sharing any maps.
-    Return the requested visibility for the caller to resolve against its groups.
-    """
-    visibility = body.visibility.value if body.visibility is not None else None
-    await check_public_visibility_allowed(db, user, visibility, user_roles=roles)
-    if body.cover_asset_id is not None:
-        await require_story_assets(db, story.id, [body.cover_asset_id])
-    return visibility
-
-
 async def save_story_details(
     db: AsyncSession,
     story: Story,
@@ -523,13 +512,15 @@ async def save_story_details(
     roles: set[str],
     request: Request,
 ) -> StoryResponse:
-    """Apply validated details after the audience change, without committing."""
+    """Apply story details after the audience change, without committing."""
     changes = body.model_dump(exclude_unset=True, mode="json")
     if "title" in changes and body.title is not None:
         story.title = body.title
     if "summary" in changes:
         story.summary = body.summary
     if "cover_asset_id" in changes:
+        if body.cover_asset_id is not None:
+            await require_story_assets(db, story.id, [body.cover_asset_id])
         await touch_story_assets(db, story.id, [story.cover_asset_id])
         story.cover_asset_id = body.cover_asset_id
     await audit_emit(

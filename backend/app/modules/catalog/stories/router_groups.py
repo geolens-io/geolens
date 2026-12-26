@@ -11,6 +11,7 @@ from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.auth.dependencies import require_permission
+from app.modules.catalog.authorization import check_public_visibility_allowed
 from app.modules.catalog.group_sharing import GroupNotJoinedError, UnknownGroupsError
 from app.modules.catalog.stories.groups import (
     audit_shared_maps,
@@ -18,10 +19,7 @@ from app.modules.catalog.stories.groups import (
     set_story_groups,
     story_groups,
 )
-from app.modules.catalog.stories.router import (
-    save_story_details,
-    validate_story_details,
-)
+from app.modules.catalog.stories.router import save_story_details
 from app.modules.catalog.stories.schemas import (
     StoryGroupsResponse,
     StoryGroupsUpdate,
@@ -109,7 +107,9 @@ async def set_story_groups_endpoint(
     story, roles = await lock_story(db, story_id, user)
     requested = None
     if body.details is not None:
-        requested = await validate_story_details(db, story, body.details, user, roles)
+        if body.details.visibility is not None:
+            requested = body.details.visibility.value
+        await check_public_visibility_allowed(db, user, requested, user_roles=roles)
     try:
         result = await set_story_groups(
             db,
