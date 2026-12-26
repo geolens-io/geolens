@@ -166,7 +166,7 @@
     "fileRejected": "{{filename}}: {{reason}}",
     "browse": "Durchsuchen",
     "toUpload": "zum Hochladen",
-    "subtext": "GeoLens erkennt Geometrie, KRS und Schema, bevor es in den Katalog übernommen wird. Stapel bis zu {{max}} Dateien.",
+    "subtext": "GeoLens erkennt Geometrie, CRS und Schema, bevor es in den Katalog übernommen wird. Stapel bis zu {{max}} Dateien.",
     "tilesetSubtext": "GeoLens prüft jedes Archiv und liest dessen tileset.json, bevor etwas gespeichert wird."
   },
   "stac": {
@@ -752,7 +752,7 @@
   },
   "pointcloud": {
     "points": "Punkte",
-    "crs": "KBS",
+    "crs": "CRS",
     "pointFormat": "Punktformat",
     "size": "Größe"
   },
