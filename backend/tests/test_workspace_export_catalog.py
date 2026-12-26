@@ -344,6 +344,24 @@ def test_export_keeps_authored_map_links(written):
     assert report.entries == []
 
 
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Map: https://maps.example:8443{gap}Contact us at maps@city.example.",
+        "See https://maps.example:8443{gap}or write to maps2@city.example.",
+        "See https://MAPS.example:8443 or write{gap}to Maps+Data@city.example.",
+        "See https://maps.example:8443 for details,{gap}write to maps@city.example.",
+        "Map: https://maps.example:8443{gap}Questions: write to maps@city.example.",
+    ],
+)
+def test_export_keeps_contact_prose_across_a_wrap(written, gap):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {"template": written.format(gap=gap)}
+    assert addresses.authored_in(popup, "/popup_config") == popup
+    assert report.entries == []
+
+
 @pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028", " "])
 @pytest.mark.parametrize(
     "query",
@@ -475,6 +493,7 @@ def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
         ("https://user.example:123\n@maps.example", "https://maps.example"),
         ("https://user.example:123\r\nextra@maps.example", "https://maps.example"),
         ("https://user.example:123\nextra\n@maps.example", "https://maps.example"),
+        ("https://user.example:123\n45 67 89@maps.example", "https://maps.example"),
         ("https://user.example:123 more RETzz@maps.example", "https://maps.example"),
         ("https://user.example:123\tmore@maps.example", "https://maps.example"),
         ("https://user.example:123\nextra@maps.example.", "https://maps.example."),

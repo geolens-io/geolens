@@ -395,11 +395,15 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     ):
         return True
     words = between.split()
+    # A single word or a run of digits can continue a wrapped password.
+    if "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
+        if not host or not local or " " not in between:
+            return False
+        if sum(part.strip(_TAIL).isalpha() for part in words) < 2:
+            return False
     return bool(
         words
-        and ":" not in between
-        and "\t" not in between
-        and not _LINE_BREAK_RE.search(between)
+        and not re.search(r":\S", between)
         and (host or _is_plain(label))
         and all(_is_plain(part) for part in words)
         and (not port or len(words) > 1 or _is_plain(local))
