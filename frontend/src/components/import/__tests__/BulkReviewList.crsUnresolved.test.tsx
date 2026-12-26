@@ -181,6 +181,31 @@ describe('BulkReviewList with a file that needs a CRS', () => {
     expect(onIngestAllLayers).not.toHaveBeenCalled();
   });
 
+  it('distinguishes unchecked layers from layers that require an override', () => {
+    const layers = [{ name: 'roads', crs_required: false }, { name: 'trees', crs_required: null }];
+    const review = (required: boolean) => (
+      <BulkReviewList
+        entries={[withPreview('a', {
+          layer_name: 'roads', crs: 4326, layers: required ? [...layers, { name: 'zones', crs_required: true }] : layers,
+        })]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        onIngestAllLayers={vi.fn()}
+        isCommitting={false}
+      />
+    );
+    const view = render(review(false));
+    const all = screen.getByTestId('ingest-all-layers-a');
+    expect(all).toBeDisabled();
+    expect(all).toHaveAccessibleDescription(/couldn't check the CRS for trees/);
+    expect(all).not.toHaveAccessibleDescription(/Enter a source CRS/);
+    expect(screen.getByRole('button', { name: 'Import Dataset' })).toBeEnabled();
+    view.rerender(review(true));
+    expect(all).toHaveAccessibleDescription(/couldn't check the CRS for trees/);
+    expect(all).toHaveAccessibleDescription(/Enter a source CRS for zones/);
+  });
+
   it('does not offer to import every layer of a file that needs a CRS', () => {
     const layers = [{ name: 'zones' }, { name: 'places' }];
     render(

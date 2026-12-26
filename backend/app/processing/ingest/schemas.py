@@ -86,9 +86,12 @@ class LayerPreview(BaseModel):
     name: str
     feature_count: int | None = None
     field_count: int | None = None
-    crs_required: bool = Field(
-        default_factory=bool,
-        description="True when this layer needs a source CRS. Import it individually with srid_override.",
+    crs_required: bool | None = Field(
+        default=None,
+        description=(
+            "True when this layer needs a source CRS supplied with srid_override. "
+            "Null when the preview could not check this layer. In either case, import it individually."
+        ),
     )
 
 

@@ -39,10 +39,16 @@ export function needsCrs(preview: AnyPreview | null): boolean {
 }
 
 /** A request for every layer carries no individual CRS overrides. */
-export function layersNeedingCrs(preview: FilePreviewResponse): string[] {
-  const names = preview.layers?.filter((layer) => layer.crs_required).map((layer) => layer.name) ?? [];
-  if (needsCrs(preview) && !names.includes(preview.layer_name)) names.push(preview.layer_name);
-  return names;
+export function layerCrsReview(preview: FilePreviewResponse) {
+  const required: string[] = [];
+  const unchecked: string[] = [];
+  for (const layer of preview.layers ?? []) {
+    if (layer.crs_required) required.push(layer.name);
+    // Older previews omit the field. Only an explicit null means the check was inconclusive.
+    else if (layer.crs_required === null) unchecked.push(layer.name);
+  }
+  if (needsCrs(preview) && !required.includes(preview.layer_name)) required.push(preview.layer_name);
+  return required.length || unchecked.length ? { required, unchecked } : null;
 }
 
 export function stripExtension(filename: string): string {

@@ -897,8 +897,7 @@ async def preview_file(
             info["layer_name"]: info["crs_required"],
         }
         layers = [
-            {**layer, "crs_required": required.get(layer["name"], False)}
-            for layer in layers
+            {**layer, "crs_required": required.get(layer["name"])} for layer in layers
         ]
 
     # Auto-detect geometry columns for non-spatial files (CSV/XLSX with lat/lng or WKT)

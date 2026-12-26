@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from 'react-i18next';
 import { Layers, X, ChevronDown, ChevronRight, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { layersNeedingCrs, leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
+import { layerCrsReview, leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -309,8 +309,15 @@ export function BulkReviewList({
   // Each layer has its own CRS, and a bulk import of the layers carries none.
   const layersNote = (e: FileEntry): string | null => {
     if (!e.previewData || !isFilePreview(e.previewData)) return null;
-    const names = layersNeedingCrs(e.previewData);
-    if (names.length) return t('bulk.layersNeedCrs', { layers: names.join(', ') });
+    const review = layerCrsReview(e.previewData);
+    if (review) {
+      const { required, unchecked } = review;
+      return [
+        required.length ? t('bulk.layersNeedCrs', { layers: required.join(', ') }) : null,
+        unchecked.length ? t('bulk.layersUncheckedCrs', { layers: unchecked.join(', ') }) : null,
+        t('bulk.importLayersIndividually'),
+      ].filter(Boolean).join(' ');
+    }
     if (drafts[e.id]?.invalidSrid) return t('metadata.crsInvalid', { max: MAX_IMPORT_SRID });
     const srid = drafts[e.id]?.srid;
     return srid && srid !== e.previewData.crs ? t('bulk.layersIgnoreCrs') : null;

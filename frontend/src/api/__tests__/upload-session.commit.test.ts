@@ -118,8 +118,8 @@ describe('upload commit policy', () => {
     expect(peekUploadBatch()?.entries.find((e) => e.id === 'csv')?.submitted?.kind).toBe('vector');
   });
 
-  test('a missing CRS on another layer prevents queuing any layers but leaves individual import available', async () => {
-    const layers = [{ name: 'roads', crs_required: false }, { name: 'zones', crs_required: true }];
+  test.each([true, null])('a layer with crs_required=%s blocks batch submission but leaves individual import available', async (required) => {
+    const layers = [{ name: 'roads', crs_required: false }, { name: 'zones', crs_required: required }];
     const preview = { job_id: 'job-multi', layers, geometry_type: 'Point' };
     mockUploadFile.mockResolvedValueOnce({ job_id: 'job-multi' });
     mockPreviewFile.mockResolvedValueOnce({ ...preview, layer_name: 'roads', crs: 4326 });

@@ -8146,9 +8146,9 @@ export type LayerPreview = {
     /**
      * Crs Required
      *
-     * True when this layer needs a source CRS. Import it individually with srid_override.
+     * True when this layer needs a source CRS supplied with srid_override. Null when the preview could not check this layer. In either case, import it individually.
      */
-    crs_required?: boolean;
+    crs_required?: boolean | null;
 };
 
 /**

@@ -1416,9 +1416,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
     # Upload, preview, import and registration share this router. Preview reports
-    # size limits, omitted files and the source CRS each layer needs. Commits name
+    # size limits, omitted files and which layer CRSs need review. Commits name
     # a layer when several have features. Split by endpoint before expanding it.
-    "backend/app/processing/ingest/router.py": 1728,
+    "backend/app/processing/ingest/router.py": 1727,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1486,9 +1486,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # a manifest version 2 create. The warning for what a file leaves out is here.
     "backend/app/processing/ingest/tasks_vector.py": 1251,
     # Keep GDAL options, timeouts and process cleanup together. The same report
-    # supplies layer choices, source CRS requirements and sampled bounds. Both
+    # supplies layer choices, per-layer CRS checks and sampled bounds. Both
     # JSON and text readers report when attachment tables were left out.
-    "backend/app/processing/ingest/ogr.py": 2099,
+    "backend/app/processing/ingest/ogr.py": 2110,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,
