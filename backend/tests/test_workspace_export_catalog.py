@@ -427,6 +427,15 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         ('<a href="{base}?id=1{gap}&token=FIRST">Map</a>', '<a href="{base}">Map</a>'),
         ("<a href='{base}?{gap}sig={gap}SECOND'>Map</a>", "<a href='{base}'>Map</a>"),
         ("<p>{base}?id=1{gap}&sig=SECOND</p>", "<p>{base}</p>"),
+        ("[Map]({base}{gap}?token=FIRST)", "[Map]({base})"),
+        (
+            '[Map]({base}/(one two{gap}"title"){gap}?token=FIRST)',
+            '[Map]({base}/(one two"title"))',
+        ),
+        (
+            '[Map]({base}?token=FIRST{gap}"Map title")',
+            '[Map]({base}{gap}"Map title")',
+        ),
         (
             "[Map]({base}?id=1{gap}&token=FIRST)[List](https://b.example/list)",
             "[Map]({base})[List](https://b.example/list)",
@@ -484,7 +493,46 @@ def test_export_keeps_nested_delimiters_across_wrapped_links(
     ]
 
 
-def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch):
+@pytest.mark.parametrize("count", [32, 256])
+@pytest.mark.parametrize("candidate", ["a:b?", "a :b?", "a: /b?", "a:b@maps.example?"])
+def test_each_query_address_is_scanned_a_bounded_number_of_times(
+    monkeypatch, count, candidate
+):
+    from app.modules.workspace import authored_text
+
+    address_end = authored_text._address_end
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return address_end(*args, **kwargs)
+
+    monkeypatch.setattr(authored_text, "_address_end", counted)
+    written = f"{candidate} " * count
+    assert author_address(written) == written
+    assert calls <= 3 * count
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\t"])
+def test_query_candidates_leave_later_credentials_for_redaction(gap):
+    prefix = "a:b? " * 10
+    written = f"{prefix}a:b?{gap}token={SECRET}"
+    assert author_address(written) == prefix + "<unparsable URL>"
+    written = f"{prefix}https://u{gap}ser:{SECRET}@maps.example?q=1"
+    assert author_address(written) == prefix + "https://maps.example"
+    written = f"{prefix}https://maps.example/?token={gap}a:b?x={SECRET}"
+    assert author_address(written) == prefix + "https://maps.example/"
+    written = f"https://maps.example/?token={SECRET}{gap}a:b?token={SECRET}"
+    assert author_address(written) == f"https://maps.example/{gap}<unparsable URL>"
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["https://a.example/?q " + "_a " * 4000, "https://a.example/ _r " * 4000],
+    ids=["one-link", "many-links"],
+)
+def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch, written):
     from app.modules.workspace import authored_text
 
     pattern = authored_text._MARKUP_RE
@@ -498,7 +546,6 @@ def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch):
             return pattern.match(text, start)
 
     monkeypatch.setattr(authored_text, "_MARKUP_RE", CountingPattern())
-    written = "https://a.example/?q " + "_a " * 4000
     assert author_address(written) == written
     assert scanned <= 2 * len(written)
 

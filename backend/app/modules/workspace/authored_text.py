@@ -185,7 +185,11 @@ def _address_end(
     for i in range(after_scheme, len(text)):
         char = text[i]
         if char.isspace():
-            if text.endswith("](", 0, opened) and _MARKDOWN_TITLE_RE.match(text, i):
+            if (
+                not depth
+                and text.endswith("](", 0, opened)
+                and _MARKDOWN_TITLE_RE.match(text, i)
+            ):
                 return separator or sentence_end or i, True, depth
             break
         if char in ",;" and _WITH_HOST_RE.match(text, i + 1):
@@ -276,25 +280,30 @@ def _assigned_url(text: str, value: int | None, following: re.Match[str]) -> boo
     return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
 
 
-def _markup_at(text: str, at: int, unmatched: dict[str, int]) -> bool:
+def _markup_at(text: str, at: int, unmatched: dict[str, range]) -> bool:
     opener = _EMPHASIS_RE.match(text, at)
-    if opener and at < unmatched.get(opener[0], 0):
+    if opener and at in unmatched.get(opener[0], ()):
         return False
     if _MARKUP_RE.match(text, at):
         return True
     if opener:
-        # No later occurrence of this opener on the line can have a closer.
+        # Lookahead can revisit earlier text. Only this suffix has no closer.
         newline = _LINE_END_RE.search(text, at)
-        unmatched[opener[0]] = newline.start() if newline else len(text)
+        unmatched[opener[0]] = range(at, newline.start() if newline else len(text))
     return False
 
 
+def _next_address(text: str, start: int) -> re.Pattern[str]:
+    # Only a scheme with an authority can have user information in the next word.
+    return _NEXT_ADDRESS_RE if _WITH_HOST_RE.match(text, start) else _ADDRESS_RE
+
+
 def _continued_query_end(
-    text: str, start: int, end: int, depth: int
+    text: str, start: int, end: int, depth: int, unmatched: dict[str, range]
 ) -> tuple[int, bool]:
     """Find the end and closing delimiter of a query split across words."""
     partial_name, value = _query_field(text, start, end)
-    unmatched: dict[str, int] = {}
+    candidate = _next_address(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         if _paragraph_break(gap):
@@ -302,7 +311,8 @@ def _continued_query_end(
         at = match.start(2)
         stop, closed, next_depth = _address_end(text, start, at, depth)
         word = text[at:stop]
-        following = _WITH_HOST_RE.search(text, at, stop)
+        # A separate address may itself have a break in its scheme.
+        following = candidate.match(text, at) or candidate.search(text, at, stop)
         if _HTML_TAG_RE.match(text, at) or (
             (following or "&" not in word) and _markup_at(text, at, unmatched)
         ):
@@ -331,7 +341,9 @@ def _continued_query_end(
     return end, False
 
 
-def _credential_end(text: str, start: int, end: int) -> int:
+def _credential_end(
+    text: str, start: int, end: int, unmatched: dict[str, range]
+) -> int:
     """Where a credential at the end of the address ``text[start:end]`` ends.
 
     A space or line break inside the credential leaves its rest as the next
@@ -349,29 +361,29 @@ def _credential_end(text: str, start: int, end: int) -> int:
     if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
         return kept
     between = 0
-    unmatched: dict[str, int] = {}
+    candidate = _next_address(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap, word = match.groups()
         breaks = len(_LINE_BREAK_RE.findall(gap))
         wrapped = not gap.strip("\t\r\n")
-        following = _WITH_HOST_RE.search(word)
+        at = match.start(2)
+        following = candidate.match(text, at) or candidate.search(text, at, match.end())
         if (
             between > _MAX_BETWEEN
-            or (following and not following.start())
-            or _markup_at(text, match.start(2), unmatched)
-            or _HTML_TAG_RE.match(text, match.start(2))
+            or (following and following.start() == at)
+            or _markup_at(text, at, unmatched)
+            or _HTML_TAG_RE.match(text, at)
         ):
             break
         if following:
-            word = word[: following.start()]
+            word = text[at : following.start()]
         cut_off = match.start() == kept
         if cut_off and not empty and _paragraph_break(gap):
             break
         if cut_off and (breaks or wrapped):
             # A line wrap or tab can split a token into ordinary lowercase words.
             belongs = empty or not (
-                _MENTION_RE.fullmatch(word)
-                or _CONTACT_LINE_RE.match(text, match.start(2))
+                _MENTION_RE.fullmatch(word) or _CONTACT_LINE_RE.match(text, at)
             )
         elif breaks > 1 or (between and not wrapped):
             belongs = empty or _has_key_fragment(word)
@@ -385,7 +397,7 @@ def _credential_end(text: str, start: int, end: int) -> int:
                 or (cut_off and re.search(r"[a-z][A-Z]", word))
             )
         if belongs:
-            kept = match.start(2) + len(word.rstrip(_TAIL))
+            kept = at + len(word.rstrip(_TAIL))
             between = 0
         elif breaks > 1:
             break
@@ -445,7 +457,7 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
 
     ``text[start:end]`` is an address that holds none by itself.
     """
-    following = _NEXT_ADDRESS_RE.search(text, end)
+    following = _next_address(text, start).search(text, end)
     rest = text[start : len(text) if following is None else following.start()]
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
     # The host of the last address, where one is nested in another's query.
@@ -512,12 +524,13 @@ def author_address(text: str) -> str:
     if "/" not in text and "?" not in text:
         return text
     kept: list[str] = []
+    unmatched: dict[str, range] = {}
     done = at = 0
     while match := _ADDRESS_RE.search(text, at):
         start = match.start()
         end, closed, depth = _address_end(text, start, match.end())
         if not closed:
-            end, closed = _continued_query_end(text, start, end, depth)
+            end, closed = _continued_query_end(text, start, end, depth, unmatched)
         lost: tuple[int, int] | None = None
         trimmed = text[start : _trimmed(text, start, end)]
         if _holds_credential(trimmed) or _password_past_authority(trimmed):
@@ -528,7 +541,9 @@ def author_address(text: str) -> str:
             at = end
             continue
         address = text[lost[0] : _trimmed(text, *lost)]
-        at = _trimmed(text, *lost) if closed else _credential_end(text, *lost)
+        at = (
+            _trimmed(text, *lost) if closed else _credential_end(text, *lost, unmatched)
+        )
         kept += [text[done : lost[0]], credential_free_url(_joined(address))]
         done = at
     return "".join([*kept, text[done:]])
