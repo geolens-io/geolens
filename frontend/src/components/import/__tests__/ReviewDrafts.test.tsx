@@ -29,7 +29,7 @@ vi.mock('@/api/ingest', () => ({
 
 vi.mock('@/hooks/use-settings', () => ({ useCanSetPublicVisibility: () => true }));
 vi.mock('../ImportPreview', () => ({ ImportPreview: () => null }));
-vi.mock('../JobProgress', () => ({ JobProgress: () => null }));
+vi.mock('../JobProgress', () => ({ JobProgress: ({ jobId }: { jobId: string }) => <div>Tracking {jobId}</div> }));
 
 const PREVIEW = {
   job_id: 'job-1',
@@ -101,8 +101,9 @@ test.each(['', 'roads'])('a File URL named preview without a list keeps the choi
 });
 
 test.each([
-  [true, true], [true, false], [false, true], [false, false],
-])('a File URL selection survives a tab switch (success: %s, return before response: %s)', async (success, earlyReturn) => {
+  [true, true, false], [true, false, false], [false, true, false], [false, false, false],
+  [true, false, true], [false, false, true],
+])('File URL tab switch (success: %s, early return: %s, prior refusal: %s)', async (success, earlyReturn, refused) => {
   Element.prototype.hasPointerCapture = vi.fn();
   Element.prototype.scrollIntoView = vi.fn();
   const user = userEvent.setup();
@@ -115,6 +116,12 @@ test.each([
   startUrlImport('https://files.example.test/roads.gpkg');
   const view = render(<UrlImportForm />);
   await editTitle('Edited roads');
+  if (refused) {
+    commitImport.mockRejectedValueOnce(new Error('Refused'));
+    await user.click(screen.getByRole('button', { name: 'Import Dataset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to start import');
+    vi.mocked(toast.error).mockClear();
+  }
   await user.click(screen.getByRole('combobox', { name: 'Layer' }));
   await user.click(await screen.findByRole('option', { name: /paths/ }));
   view.unmount();
@@ -140,6 +147,31 @@ test.each([
   }
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(toast.error).not.toHaveBeenCalled();
+});
+
+test('a retry after refusal resumes while pending and tracks once accepted', async () => {
+  let accept!: () => void;
+  const retry = new Promise<void>((resolve) => { accept = resolve; });
+  api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  api.previewFile.mockResolvedValue(PREVIEW);
+  commitImport.mockRejectedValueOnce(new Error('Refused')).mockReturnValueOnce(retry);
+  startUrlImport('https://files.example.test/roads.gpkg');
+  const view = render(<UrlImportForm />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Import Dataset' }));
+  await screen.findByRole('alert');
+  await userEvent.click(screen.getByRole('button', { name: 'Import Dataset' }));
+  view.unmount();
+
+  const resumed = render(<UrlImportForm />);
+  await screen.findByText('Resuming import…');
+  await act(async () => accept());
+  await screen.findByText('Tracking job-1');
+  resumed.unmount();
+
+  render(<UrlImportForm />);
+  await screen.findByText('Tracking job-1');
+  expect(api.previewFile).toHaveBeenCalledTimes(1);
+  expect(commitImport).toHaveBeenCalledTimes(2);
 });
 
 test('a mounted layer preview failure is reported once and not repeated on return', async () => {

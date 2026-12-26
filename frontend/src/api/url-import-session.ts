@@ -43,6 +43,8 @@ export interface UrlImportSession {
    * boolean: see the INVARIANT above.
    */
   commit: Promise<CommitImportResponse> | null;
+  /** Only a refused commit can be superseded by a new layer choice. */
+  commitRefused: boolean;
   /**
    * Whether the committed job is a raster. `JobProgress` gates the COG
    * download, add-to-map and connection actions on this, and a resumed mount
@@ -99,6 +101,7 @@ export function startUrlImport(
     error: null,
     promise,
     commit: null,
+    commitRefused: false,
     isRaster: false,
     ownerId: useAuthStore.getState().user?.id ?? null,
     layers: null,
@@ -139,6 +142,10 @@ export async function previewUrlImport(jobId: string, selected?: string) {
     return layer ? keepLayerChoices(preview, jobId, layer, session.layers) : preview;
   });
   if (selected) {
+    if (session.commitRefused) {
+      session.commit = null;
+      session.commitRefused = false;
+    }
     session.layerChange = request;
     request.catch(() => {
       if (session.layerChange !== request) return;
@@ -161,11 +168,14 @@ export function attachUrlImportCommit(
   const session = current;
   if (!session) return;
   session.commit = promise;
+  session.commitRefused = false;
   session.isRaster = isRaster;
   // Mark the rejection handled HERE so a failure with nothing mounted
   // cannot surface as an unhandled rejection. Subscribers still see it:
   // this attaches a second handler, it does not consume the outcome.
-  promise.catch(() => {});
+  promise.catch(() => {
+    if (session.commit === promise) session.commitRefused = true;
+  });
 }
 
 /** Keep what the review form holds, so a later mount starts from it. */
