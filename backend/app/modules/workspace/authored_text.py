@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from ipaddress import IPv6Address
+from urllib.parse import uses_netloc
 
 from app.core.url_redaction import (
     UNPARSABLE_URL,
@@ -72,8 +73,7 @@ _MAX_FALSE_STARTS = 20
 
 def _joined(address: str) -> str:
     """The address without its line breaks, and without spaces around its scheme."""
-    # The redactor drops these characters from everything it is given.
-    joined = address.translate({9: None, 10: None, 13: None})
+    joined = _LINE_BREAK_RE.sub("", address).replace("\t", "")
     return re.sub(
         r"^([A-Za-z0-9+.-]+)\s*:\s*(/?)\s*(/?)\s*", r"\1:\2\3", joined, count=1
     )
@@ -248,37 +248,62 @@ def _paragraph_break(text: str) -> bool:
     )
 
 
-def _continued_query_end(text: str, start: int, end: int) -> int:
-    """Include further parameter assignments, even when a name wraps."""
-    query = text[start:end].partition("?")[2]
-    partial_name = bool(query) and "=" not in query.rpartition("&")[2]
+def _query_field(
+    text: str, start: int, end: int, partial: bool = False, value: int | None = None
+) -> tuple[bool, int | None]:
+    """Whether a parameter name is open and where its assigned value starts."""
+    separator = max(text.rfind("?", start, end), text.rfind("&", start, end))
+    if separator >= 0:
+        start = separator + 1
+    elif not partial:
+        return False, value
+    # Only the first equals sign assigns a value. Further ones can be padding.
+    assignment = text.find("=", start, end)
+    return (True, None) if assignment < 0 else (False, assignment + 1)
+
+
+def _assigned_url(text: str, value: int | None, following: re.Match[str]) -> bool:
+    """Whether the next scheme starts a query value, possibly across a wrap."""
+    if value is None:
+        return False
+    prefix = "".join(text[value : following.start()].split()).lower()
+    # A wrap inside a standard scheme can leave a scheme-shaped suffix.
+    part = following[0].partition(":")[0].strip().lower()
+    return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
+
+
+def _continued_query_end(text: str, start: int, end: int) -> tuple[int, bool]:
+    """Find the end and closing delimiter of a query split across words."""
+    partial_name, value = _query_field(text, start, end)
     for match in _NEXT_WORD_RE.finditer(text, end):
-        gap, word = match.groups()
+        gap = match[1]
         if _paragraph_break(gap):
             break
         at = match.start(2)
-        following = _WITH_HOST_RE.search(word)
-        if _HTML_TAG_RE.match(text, at) or (
-            following
-            and (_MARKUP_RE.match(text, at) or "=" not in word[: following.start()])
-        ):
-            break
-        if not (partial_name or word.startswith("?") or "&" in word):
-            # A wrapped value can span several lines. Only commit the new
-            # boundary once another parameter assignment confirms it.
-            if _MARKUP_RE.match(text, at) or not (
-                "\t" in gap or _LINE_BREAK_RE.search(gap)
-            ):
-                break
-            continue
         stop, closed = _address_end(text, start, at)
         word = text[at:stop]
-        if "=" in word:
-            end = stop
-        if closed:
+        following = _WITH_HOST_RE.search(text, at, stop)
+        if _HTML_TAG_RE.match(text, at) or (
+            _MARKUP_RE.match(text, at) and (following or "&" not in word)
+        ):
             break
-        partial_name = "=" not in word.rpartition("&")[2]
-    return end
+        awaiting_value = value == end
+        if following:
+            _, assigned = _query_field(text, at, following.start(), partial_name, value)
+            if not _assigned_url(text, assigned, following):
+                break
+        assignment = (
+            partial_name or awaiting_value or following or "?" in word or "&" in word
+        )
+        if not assignment and not ("\t" in gap or _LINE_BREAK_RE.search(gap)):
+            break
+        if closed:
+            return stop, True
+        if assignment:
+            partial_name, value = _query_field(text, at, stop, partial_name, value)
+            if "=" in word or awaiting_value or following:
+                end = stop
+    return end, False
 
 
 def _credential_end(text: str, start: int, end: int) -> int:
@@ -287,7 +312,6 @@ def _credential_end(text: str, start: int, end: int) -> int:
     A space or line break inside the credential leaves its rest as the next
     words. A word that could be such a rest goes too.
     """
-    end = _continued_query_end(text, start, end)
     _, *pairs = re.split(r"[?&#]", text[start:end])
     last = pairs[-1] if pairs else ""
     if not _holds_credential(f"https://h/?{last}"):
@@ -458,6 +482,8 @@ def author_address(text: str) -> str:
     while match := _ADDRESS_RE.search(text, at):
         start = match.start()
         end, closed = _address_end(text, start, match.end())
+        if not closed:
+            end, closed = _continued_query_end(text, start, end)
         lost: tuple[int, int] | None = None
         trimmed = text[start : _trimmed(text, start, end)]
         if _holds_credential(trimmed) or _password_past_authority(trimmed):

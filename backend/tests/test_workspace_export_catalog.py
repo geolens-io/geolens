@@ -355,6 +355,11 @@ def test_export_keeps_authored_map_links(written):
         "token=FIRST&id=3{gap}&si{gap}g=SECOND",
         "token=FIRST&id=3{gap}&sig={gap}second",
         "token=FIRST&id=3{gap}&view=1{gap}&api_key=SECOND",
+        "redirect={gap}https://b.example/data&sig=SECOND",
+        "token=FIRST&redirect={gap}https://b.example/data&sig=SECOND",
+        "{gap}redirect{gap}={gap}https://b.example/data{gap}&sig=SECOND",
+        "redirect=h{gap}ttps://b.example/data&sig=SECOND",
+        "token=FIRST&redirect={gap}htt{gap}ps://b.example/data&sig=SECOND",
     ],
     ids=lambda _: "case",
 )
@@ -372,6 +377,45 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
     assert [(e["field"], e["code"]) for e in report.entries] == [
         ("/draft/text", "address_shortened"),
         ("/draft/links/0", "address_shortened"),
+    ]
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        ("https://u:FIRST@maps.example/a?{gap}sig=SECOND", "{base}"),
+        ("https://u:FIRST@maps.example/a{gap}?sig=SECOND", "{base}"),
+        ('<a href="{base}?id=1{gap}&token=FIRST">Map</a>', '<a href="{base}">Map</a>'),
+        ("<a href='{base}?{gap}sig={gap}SECOND'>Map</a>", "<a href='{base}'>Map</a>"),
+        ("<p>{base}?id=1{gap}&sig=SECOND</p>", "<p>{base}</p>"),
+        (
+            "[Map]({base}?id=1{gap}&token=FIRST)[List](https://b.example/list)",
+            "[Map]({base})[List](https://b.example/list)",
+        ),
+        (
+            '[Map]({base}?redirect={gap}https://b.example/data{gap}&sig=SECOND "Title")',
+            '[Map]({base} "Title")',
+        ),
+        (
+            "{base}?id=1{gap}https://b.example/data?sig=SECOND today.",
+            "{base}?id=1{gap}https://b.example/data today.",
+        ),
+        (
+            "{base}?token=FIRST={gap}https://b.example/data?sig=SECOND today.",
+            "{base}{gap}https://b.example/data today.",
+        ),
+    ],
+    ids=lambda _: "case",
+)
+def test_wrapped_query_keeps_the_surrounding_text(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    values = {"base": "https://maps.example/a", "gap": gap}
+    assert addresses.authored_in([written.format(**values)], "/draft/links") == [
+        kept.format(**values)
+    ]
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/links/0", "address_shortened")
     ]
 
 
@@ -435,6 +479,10 @@ def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
         ("https://user.example:123\tmore@maps.example", "https://maps.example"),
         ("https://user.example:123\nextra@maps.example.", "https://maps.example."),
         ("https://élise.example:123\nmore@maps.example", "https://maps.example"),
+        (
+            "See https://maps.example/a?token=FIRST= today.",
+            "See https://maps.example/a today.",
+        ),
         (
             "See https://maps.example/map?token=zzSEC\nretzz, then continue.",
             "See https://maps.example/map, then continue.",
