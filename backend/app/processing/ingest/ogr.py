@@ -26,6 +26,7 @@ from app.processing.ingest.shapefile_source import (
     zip_dataset_root,
 )
 from app.platform.column_names import LOADED_ROW_KEY
+from app.platform.vector_preview import geojson_sample_extents, needs_sample_extents
 from app.platform.service_items import materialise_oapif_items, recognise_esri_oapif
 from app.platform.service_endpoints import (
     assert_endpoints_stay_on_origin,
@@ -1111,25 +1112,6 @@ async def run_ogrinfo(
     return await flag_unresolved_crs(file_path, result)
 
 
-def _sample_extents(features: list[dict]) -> list[tuple[float, float, float, float]]:
-    """Bounds of the individual geometries already returned by ogrinfo."""
-    from shapely.errors import GEOSException
-    from shapely.geometry import shape
-
-    bounds = []
-    for feature in features:
-        geometry = feature.get("geometry")
-        if not geometry:
-            continue
-        try:
-            geom = shape(geometry)
-        except (GEOSException, ValueError, TypeError, AttributeError):
-            continue
-        if not geom.is_empty:
-            bounds.append(geom.bounds)
-    return bounds
-
-
 async def run_ogrinfo_preview(
     file_path: str, sample_limit: int = 5, layer_name: str | None = None
 ) -> OgrinfoResult:
@@ -1185,20 +1167,16 @@ async def run_ogrinfo_preview(
             if not layer_name or target_layer.get("name") == layer_name:
                 features = target_layer.get("features", [])
                 metadata["sample_rows"] = [f.get("properties", {}) for f in features]
-                extent = metadata["extent"]
-                if (
-                    extent
-                    and all(isinstance(v, (int, float)) for v in extent)
-                    and 0 <= extent[0] < 180 < extent[2] <= 360
-                ):
+                metadata = await flag_unresolved_crs(file_path, metadata)
+                if metadata["extent"] and needs_sample_extents(file_path, metadata):
                     metadata["sample_extents"] = await run_in_thread_draining(
-                        _sample_extents, features
+                        geojson_sample_extents, features
                     )
                 if not metadata["driver"]:
                     metadata["attachments_omitted"] = attachments_omitted_unread(
                         None, file_path
                     )
-                return await flag_unresolved_crs(file_path, metadata)
+                return metadata
         except KeyError:
             if not layer_name:
                 # No layers in JSON output but command succeeded — return empty shell.

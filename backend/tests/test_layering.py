@@ -1496,7 +1496,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # fallback lists the layers too, so a loader knows when a choice is needed.
     # The default layer is the one an import without a choice would load.
     # Preview checks the bounds of the sampled features without rereading the source.
-    "backend/app/processing/ingest/ogr.py": 2090,
+    "backend/app/processing/ingest/ogr.py": 2068,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

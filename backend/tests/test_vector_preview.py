@@ -369,6 +369,84 @@ async def test_preview_checks_longitude_shifts_per_feature(
     assert result["coordinates_outside_lonlat"] is outside
 
 
+@pytest.mark.skipif(shutil.which("ogrinfo") is None, reason="ogrinfo not available")
+async def test_geojson_preview_skips_an_oversized_crossing_line(tmp_path):
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+
+    path = tmp_path / "lines.geojson"
+    lines = [
+        [[170 + i / 1000, 0] for i in range(20_000)],
+        [[185, 1], [186, 1]],
+    ]
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"id": i},
+            "geometry": {"type": "LineString", "coordinates": line},
+        }
+        for i, line in enumerate(lines)
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+    result = await preview_vector_file(
+        run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+    )
+    assert result["sample_rows"] == [{"id": 0}, {"id": 1}]
+    assert result["geometry_type"] in ("Line String", "LineString")
+    assert not result["coordinates_outside_lonlat"]
+
+
+@pytest.mark.parametrize(
+    ("vertices", "bbox", "outside"),
+    [
+        (2, None, True),
+        (2, [170, 0, 200, 1], True),
+        (10_000, None, False),
+        (100_000, None, False),
+        (100_000, [170, 0, 200, 1], False),
+    ],
+)
+async def test_geoparquet_preview_bounds_optional_geometry_reads(
+    tmp_path, vertices, bbox, outside
+):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from shapely.geometry import LineString
+
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+
+    path = tmp_path / "lines.parquet"
+    line = LineString([(170 + 30 * i / (vertices - 1), 0) for i in range(vertices)])
+    other = LineString([(185, 1), (186, 1)])
+    column = {"encoding": "WKB", "geometry_types": ["LineString"]}
+    if bbox is not None:
+        column["bbox"] = bbox
+    geo = {
+        "version": "1.1.0",
+        "primary_column": "geometry",
+        "columns": {"geometry": column},
+    }
+    table = pa.table({"geometry": [line.wkb, other.wkb], "id": [0, 1]})
+    pq.write_table(
+        table.replace_schema_metadata({b"geo": json.dumps(geo).encode()}), path
+    )
+    with mock.patch.object(
+        pq.ParquetFile,
+        "iter_batches",
+        autospec=True,
+        side_effect=pq.ParquetFile.iter_batches,
+    ) as read:
+        result = await preview_vector_file(
+            run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+        )
+    if vertices == 100_000:
+        assert all(
+            "geometry" not in call.kwargs["columns"] for call in read.call_args_list
+        )
+    assert result["sample_rows"] == [{"id": 0}, {"id": 1}]
+    assert result["geometry_type"] == "LineString"
+    assert result["coordinates_outside_lonlat"] is outside
+
+
 @pytest.mark.parametrize("bbox", [[1, 2, 3, 120], [1, 2, -10, 3, 120, 20]])
 async def test_geoparquet_preview_checks_the_declared_extent_beyond_the_sample(
     tmp_path, bbox
@@ -387,10 +465,12 @@ async def test_geoparquet_preview_checks_the_declared_extent_beyond_the_sample(
     pq.write_table(
         table.replace_schema_metadata({b"geo": json.dumps(geo).encode()}), path
     )
-    result = await preview_vector_file(
-        run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
-    )
+    with mock.patch.object(pq.ParquetFile, "iter_batches", autospec=True) as read:
+        result = await preview_vector_file(
+            run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+        )
     assert result["coordinates_outside_lonlat"]
+    read.assert_not_called()
 
 
 async def test_import_preview_passes_any_ceiling_refusal_through(

@@ -29,33 +29,82 @@ logger = structlog.get_logger(__name__)
 PreviewFn = Callable[..., Awaitable[dict[str, Any]]]
 
 
-def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
-    """Whether data read as EPSG:4326 has coordinates that can't be degrees.
-
-    The importer shifts only whole features east of 180 in a 0..360 layer.
-    Layer bounds alone cannot distinguish a crossing line from two points.
-    """
-    if info.get("geometry_type") is None:
-        return False
-    if info.get("srid") != 4326 and not (
+def _reads_lonlat(path: str, info: dict[str, Any]) -> bool:
+    return info.get("srid") == 4326 or (
         info.get("srid") is None
         and assumes_4326(
             path,
             driver=info.get("driver"),
             crs_unresolved=bool(info.get("crs_unresolved")),
         )
-    ):
-        return False
-    samples = info.get("sample_extents", [])
-    bounds = [
-        box
-        for box in [info.get("extent"), *samples]
-        if box
+    )
+
+
+def _valid_extent(box: Any) -> bool:
+    return (
+        bool(box)
         and len(box) == 4
         and all(
             type(v) is int or (isinstance(v, float) and math.isfinite(v)) for v in box
         )
-    ]
+    )
+
+
+def needs_sample_extents(path: str, info: dict[str, Any]) -> bool:
+    """A known layer box only leaves the shift ambiguous for multiple features."""
+    if not _reads_lonlat(path, info):
+        return False
+    box = info.get("extent")
+    return not _valid_extent(box) or (
+        info.get("feature_count") != 1
+        and 0 <= box[0] < 180 < box[2] <= 360
+        and -90 <= box[1] <= box[3] <= 90
+    )
+
+
+def geojson_sample_extents(
+    features: list[dict],
+) -> list[tuple[float, float, float, float]]:
+    """Bound work on ogrinfo's decoded coordinates and omit incomplete boxes."""
+    remaining = 8192
+    bounds = []
+
+    def visit(node: Any, depth: int) -> bool:
+        nonlocal remaining, west, south, east, north
+        if remaining == 0 or depth > 16:
+            return False
+        remaining -= 1
+        if isinstance(node, dict):
+            return visit(node.get("coordinates", node.get("geometries")), depth + 1)
+        if not isinstance(node, list) or len(node) > remaining:
+            return False
+        if len(node) >= 2 and all(type(v) in (int, float) for v in node[:2]):
+            x, y = node[:2]
+            west, south = min(west, x), min(south, y)
+            east, north = max(east, x), max(north, y)
+            return True
+        return all(visit(child, depth + 1) for child in node)
+
+    for feature in features:
+        west = south = math.inf
+        east = north = -math.inf
+        if visit(feature.get("geometry"), 0) and west <= east:
+            bounds.append((west, south, east, north))
+        if not remaining:
+            break
+    return bounds
+
+
+def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
+    """Whether data read as EPSG:4326 has coordinates that can't be degrees.
+
+    The importer shifts only whole features east of 180 in a 0..360 layer.
+    Layer bounds alone cannot distinguish a crossing line from two points.
+    """
+    if info.get("geometry_type") is None or not _reads_lonlat(path, info):
+        return False
+    samples = info.get("sample_extents", [])
+    bounds = [box for box in [info.get("extent"), *samples] if _valid_extent(box)]
     if not bounds:
         return False
     west = min(box[0] for box in bounds)
