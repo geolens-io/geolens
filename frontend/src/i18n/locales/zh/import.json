@@ -739,7 +739,7 @@
     "toggleDetails": "显示或隐藏 {{name}} 的详情",
     "removeNamedFile": "移除 {{name}}",
     "defaultsConfirmTitle": "使用默认值导入批次？",
-    "defaultsConfirmDescription": "将使用文件名作为数据集名称并设置为私有。审核表单中的修改（包括名称、描述、可见性、几何和栅格设置）将被舍弃，但会保留您输入的 CRS（除非您选择了其他坐标列）。仍缺少 CRS 的文件不会导入。多图层文件仅导入所选图层。",
+    "defaultsConfirmDescription": "批量导入会以文件名创建私有数据集，并使用自动检测到的几何列。只有所选列与检测结果一致时，才会保留您输入的 CRS，包括未检测到也未选择几何列的情况。如果已检测到坐标，但您选择了“以非空间数据导入”，批量导入会忽略您输入的 CRS。对名称、描述、可见性、几何和栅格设置的修改将丢失。仍缺少必需 CRS 的文件将跳过。每个文件只导入所选图层。",
     "defaultsConfirmCheckCrs": "标记为“检查 CRS”的文件也会导入，但超出经纬度范围的几何会被移除。",
     "confirmDefaults": "使用默认值导入",
     "progressDetailWithFailures": "{{done}} 个已完成 · {{failed}} 个失败或取消 · {{active}} 个进行中 · {{queued}} 个排队中",

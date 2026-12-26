@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { UploadForm } from '../UploadForm';
 import { clearUploadBatch, peekUploadBatch, startLayerPreview } from '@/api/upload-session';
 import { ApiError } from '@/api/client';
+import enImport from '@/i18n/locales/en/import.json';
 
 const mockUploadFile = vi.fn();
 const mockPreviewFile = vi.fn();
@@ -29,6 +30,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) => {
       if (key === 'bulk.sheetOption') return opts?.name;
+      if (key === 'bulk.defaultsConfirmDescription') return enImport.bulk.defaultsConfirmDescription;
       if (typeof opts?.defaultValue === 'string') return opts.defaultValue;
       return key;
     },
@@ -306,8 +308,18 @@ describe('a CRS entered for a table with two pairs of coordinate columns', () =>
       await pick('metadata.yColumn', 'N');
     }
     await user.type(screen.getAllByLabelText('metadata.crsLabel')[0], columns === 'detected' ? '4258' : '2056');
-    return { user, view };
+    return { user, view, pick };
   }
+
+  test('batch defaults warn before using detected coordinates without the CRS entered for a non-spatial table', async () => {
+    const { user, pick } = await review('detected');
+    await pick('metadata.geometryMode', 'metadata.nonSpatial');
+    expect(screen.getAllByLabelText('metadata.crsLabel')[0]).toHaveValue(4258);
+    await user.click(screen.getByRole('button', { name: 'bulk.importAllDefaults' }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/detected geometry columns.*Import as non-spatial.*ignores your CRS/);
+    await user.click(screen.getByRole('button', { name: 'bulk.confirmDefaults' }));
+    expect(mockCommitImport).toHaveBeenCalledWith('pts.csv', { title: 'pts', x_column: 'lon', y_column: 'lat' });
+  });
 
   const EXPECTED = {
     single: {

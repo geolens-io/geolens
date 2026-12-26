@@ -739,7 +739,7 @@
     "toggleDetails": "Show or hide details for {{name}}",
     "removeNamedFile": "Remove {{name}}",
     "defaultsConfirmTitle": "Import batch with defaults?",
-    "defaultsConfirmDescription": "This uses filenames as dataset names and private visibility. Edits in the review forms, including names, descriptions, visibility, geometry, and raster settings, will be discarded, but a CRS you entered is kept unless you chose other coordinate columns. Files that still need a CRS are not imported. Each multi-layer file imports only its selected layer.",
+    "defaultsConfirmDescription": "Batch import creates private datasets named after the files and uses detected geometry columns. It keeps your CRS only if the selected and detected columns match, even if both lists are empty. If you chose “Import as non-spatial” for detected coordinates, the batch ignores your CRS. Edits in the review forms are lost, including changes to names, descriptions, visibility, geometry, and raster settings. Files still needing a CRS are skipped. Only the selected layer of each file is imported.",
     "defaultsConfirmCheckCrs": "Files marked \"Check CRS\" are imported too, without their geometry outside longitude and latitude.",
     "confirmDefaults": "Import with defaults",
     "progressDetailWithFailures": "{{done}} complete · {{failed}} failed or cancelled · {{active}} in progress · {{queued}} queued",

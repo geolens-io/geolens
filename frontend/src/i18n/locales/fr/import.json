@@ -653,7 +653,7 @@
     "toggleDetails": "Afficher ou masquer les détails de {{name}}",
     "removeNamedFile": "Supprimer {{name}}",
     "defaultsConfirmTitle": "Importer le lot avec les valeurs par défaut ?",
-    "defaultsConfirmDescription": "Les noms de fichier et la visibilité privée seront utilisés. Les modifications des formulaires de vérification, notamment les noms, descriptions, visibilité, géométrie et paramètres raster, seront ignorées, mais un SCR saisi est conservé, sauf si vous avez choisi d'autres colonnes de coordonnées. Les fichiers auxquels il manque encore un SCR ne sont pas importés. Chaque fichier multicouche importe uniquement la couche sélectionnée.",
+    "defaultsConfirmDescription": "L’import par lot crée des jeux de données privés portant le nom du fichier et utilise les colonnes de géométrie détectées. Le SCR saisi n’est conservé que si les colonnes choisies correspondent aux colonnes détectées, même si les deux listes sont vides. Si des coordonnées ont été détectées et que vous avez choisi « Importer comme non spatial », le SCR saisi est ignoré. Les modifications des noms, des descriptions, de la visibilité, de la géométrie et des paramètres raster sont perdues. Les fichiers auxquels il manque encore un SCR sont ignorés. Seule la couche sélectionnée de chaque fichier est importée.",
     "defaultsConfirmCheckCrs": "Les fichiers marqués « Vérifier le SCR » sont aussi importés, sans leur géométrie hors des limites de longitude et de latitude.",
     "confirmDefaults": "Importer avec les valeurs par défaut",
     "progressDetailWithFailures": "{{done}} terminés · {{failed}} en échec ou annulés · {{active}} en cours · {{queued}} en attente",

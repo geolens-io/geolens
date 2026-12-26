@@ -653,7 +653,7 @@
     "toggleDetails": "Details für {{name}} ein- oder ausblenden",
     "removeNamedFile": "{{name}} entfernen",
     "defaultsConfirmTitle": "Stapel mit Standardwerten importieren?",
-    "defaultsConfirmDescription": "Dateinamen werden als Datensatznamen verwendet; die Sichtbarkeit ist privat. Änderungen in den Prüfformularen, einschließlich Namen, Beschreibungen, Sichtbarkeit, Geometrie und Rastereinstellungen, werden verworfen, ein eingegebenes CRS bleibt jedoch erhalten, sofern Sie keine anderen Koordinatenspalten gewählt haben. Dateien, denen noch ein CRS fehlt, werden nicht importiert. Bei mehrschichtigen Dateien wird nur die ausgewählte Ebene importiert.",
+    "defaultsConfirmDescription": "Der Stapelimport erstellt private Datensätze mit dem jeweiligen Dateinamen und nutzt die erkannten Geometriespalten. Das eingegebene CRS bleibt nur erhalten, wenn die gewählten und erkannten Spalten übereinstimmen, auch wenn beide Listen leer sind. Bei erkannten Koordinaten ignoriert der Stapelimport Ihre CRS-Angabe, wenn Sie „Als nicht-räumlich importieren“ gewählt haben. Änderungen an Namen, Beschreibungen, Sichtbarkeit, Geometrie und Rastereinstellungen gehen verloren. Fehlt ein erforderliches CRS, wird die Datei übersprungen. Pro Datei wird nur die ausgewählte Ebene importiert.",
     "defaultsConfirmCheckCrs": "Dateien mit der Kennzeichnung „CRS prüfen“ werden ebenfalls importiert, jedoch ohne ihre Geometrie außerhalb von Längen- und Breitengrad.",
     "confirmDefaults": "Mit Standardwerten importieren",
     "progressDetailWithFailures": "{{done}} abgeschlossen · {{failed}} fehlgeschlagen oder abgebrochen · {{active}} in Bearbeitung · {{queued}} in Warteschlange",
