@@ -15766,6 +15766,10 @@ export type StoryFrameHost = {
  */
 export type StoryGroupsResponse = {
     /**
+     * The updated story when the request included details.
+     */
+    story?: StoryResponse | null;
+    /**
      * The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private.
      */
     visibility: StoredStoryVisibility;
@@ -15793,6 +15797,10 @@ export type StoryGroupsResponse = {
  * StoryGroupsUpdate
  */
 export type StoryGroupsUpdate = {
+    /**
+     * Story edits to save in the same transaction as the groups.
+     */
+    details?: StoryUpdate | null;
     /**
      * Group Ids
      *
@@ -38218,7 +38226,7 @@ export type SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors = {
      */
     404: ProblemDetail;
     /**
-     * Maps the published story uses that some new groups can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`).
+     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`).
      */
     409: ProblemDetail;
     /**

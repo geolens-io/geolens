@@ -61,8 +61,7 @@
     "saving": "Enregistrement…",
     "saved": "Détails enregistrés",
     "saveFailed": "Impossible d'enregistrer les détails",
-    "onlyGroupsSaved": "Les groupes sont enregistrés. Les autres changements ne le sont pas encore.",
-    "onlyDetailsSaved": "Les autres changements sont enregistrés. Le changement de groupes ne l'est pas encore.",
+    "combinedFailed": "Impossible d'enregistrer les détails et les groupes en même temps. Vos modifications sont toujours ici.",
     "stillShared": "Enregistré, mais le récit n'est pas privé : ces groupes peuvent toujours le lire, car ils ont été ajoutés ailleurs entre-temps : {{groups}}. Pour leur retirer l'accès, supprimez-les ci-dessus et enregistrez à nouveau.",
     "stillSharedUnknown": "Enregistré, mais le récit est toujours partagé avec au moins un groupe et la liste des groupes n'a pas pu être vérifiée. Rechargez la page pour voir quels groupes peuvent le lire.",
     "cover": {

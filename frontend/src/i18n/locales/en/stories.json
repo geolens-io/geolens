@@ -61,8 +61,7 @@
     "saving": "Saving…",
     "saved": "Details saved",
     "saveFailed": "Couldn't save the details",
-    "onlyGroupsSaved": "The groups are saved. The other changes aren't saved yet.",
-    "onlyDetailsSaved": "The other changes are saved. The group change isn't saved yet.",
+    "combinedFailed": "Couldn't save the details and groups together. Your edits are still here.",
     "stillShared": "Saved, but the story isn't private: these groups can still read it, because they were added somewhere else in the meantime: {{groups}}. To close it to them, remove them above and save again.",
     "stillSharedUnknown": "Saved, but the story is still shared with at least one group, and the list of groups couldn't be checked. Reload the page to see which groups can read it.",
     "cover": {

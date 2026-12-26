@@ -6625,10 +6625,14 @@ export interface paths {
          *     becomes private. Internal and public stories keep their audience. 404 for
          *     an unknown group.
          *
+         *     Optional `details` apply as in PATCH, together with the group changes.
+         *     The server checks the resulting audience and saves both changes or neither.
+         *
          *     409 `maps_narrower_than_story` when the published story uses maps some
-         *     member of a new group can't read: `detail.maps` names the ones you can
-         *     read, each with `can_share`, and `detail.unreadable_maps` counts the
-         *     rest; see `confirm`.
+         *     new reader can't read. `detail.maps` names the ones you can read, each
+         *     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+         *     restricted stories can use `confirm` to share maps with groups. Widening
+         *     to internal or public requires maps that already reach that audience.
          */
         put: operations["set_story_groups_endpoint_stories__story_id__groups__put"];
         post?: never;
@@ -18967,6 +18971,8 @@ export interface components {
         };
         /** StoryGroupsResponse */
         StoryGroupsResponse: {
+            /** @description The updated story when the request included details. */
+            story?: components["schemas"]["StoryResponse"] | null;
             /** @description The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private. */
             visibility: components["schemas"]["StoredStoryVisibility"];
             /**
@@ -18987,6 +18993,8 @@ export interface components {
         };
         /** StoryGroupsUpdate */
         StoryGroupsUpdate: {
+            /** @description Story edits to save in the same transaction as the groups. */
+            details?: components["schemas"]["StoryUpdate"] | null;
             /**
              * Group Ids
              * @description Every group the story is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.
@@ -53277,7 +53285,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Maps the published story uses that some new groups can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`). */
+            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`). */
             409: {
                 headers: {
                     [name: string]: unknown;

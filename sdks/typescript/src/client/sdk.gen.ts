@@ -7198,10 +7198,14 @@ export const duplicateStoryEndpointStoriesStoryIdDuplicatePost = <ThrowOnError e
  * becomes private. Internal and public stories keep their audience. 404 for
  * an unknown group.
  *
+ * Optional `details` apply as in PATCH, together with the group changes.
+ * The server checks the resulting audience and saves both changes or neither.
+ *
  * 409 `maps_narrower_than_story` when the published story uses maps some
- * member of a new group can't read: `detail.maps` names the ones you can
- * read, each with `can_share`, and `detail.unreadable_maps` counts the
- * rest; see `confirm`.
+ * new reader can't read. `detail.maps` names the ones you can read, each
+ * with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+ * restricted stories can use `confirm` to share maps with groups. Widening
+ * to internal or public requires maps that already reach that audience.
  */
 export const setStoryGroupsEndpointStoriesStoryIdGroupsPut = <ThrowOnError extends boolean = false>(options: Options<SetStoryGroupsEndpointStoriesStoryIdGroupsPutData, ThrowOnError>): RequestResult<SetStoryGroupsEndpointStoriesStoryIdGroupsPutResponses, SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors, ThrowOnError> => (options.client ?? client).put<SetStoryGroupsEndpointStoriesStoryIdGroupsPutResponses, SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors, ThrowOnError>({
     security: [

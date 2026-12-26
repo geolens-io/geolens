@@ -94,6 +94,17 @@ describe('ApiKeySection expiry', () => {
     expect(screen.getByText(/apiKeys\.expiredOn/)).toBeInTheDocument();
   });
 
+  it('shows the server expiry even when the browser clock is a minute behind', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-10T12:00:00Z') });
+    listing([makeKey({ expires_at: '2026-01-10T12:01:00Z', stopped_reason: 'expired' })]);
+    render(<ApiKeySection userId="u1" />);
+
+    expect(screen.getByTitle('apiKeys.expired')).toBeInTheDocument();
+    expect(screen.queryByText('apiKeys.active')).not.toBeInTheDocument();
+    expect(screen.getByText(/apiKeys\.expiredOn/)).toBeInTheDocument();
+    expect(screen.queryByText(/apiKeys\.expiresOn/)).not.toBeInTheDocument();
+  });
+
   it('gives an expired key the inactive status dot', () => {
     listing([makeKey({ expires_at: '2020-01-01T00:00:00Z' })]);
     const { container } = render(<ApiKeySection userId="u1" />);

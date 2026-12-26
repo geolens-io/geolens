@@ -19,12 +19,6 @@ vi.mock('@/components/search/hooks/use-search', () => ({
   useCatalogSummary: () => ({ data: catalog.summaries, isLoading: false }),
 }));
 
-// Stands in for an editor's capabilities; NeedsAttention.test.tsx covers a viewer's.
-vi.mock('@/hooks/use-permissions', async () => {
-  const { useAuthStore: store } = await import('@/stores/auth-store');
-  return { usePermissions: () => ({ can: () => !!store((s) => s.token) }) };
-});
-
 vi.mock('../SavedSearches', () => ({
   SaveSearchButton: () => null,
 }));

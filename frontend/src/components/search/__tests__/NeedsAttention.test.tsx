@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { AttentionReasons, NeedsAttentionFilter } from '../NeedsAttention';
 import { SearchResultList } from '../SearchResultList';
 import { useSearchStore } from '@/stores/search-store';
+import { useAuthStore } from '@/stores/auth-store';
 import type { OGCRecordResponse } from '@/types/api';
 
 function feature(attentionReasons: OGCRecordResponse['properties']['attention_reasons']): OGCRecordResponse {
@@ -22,26 +23,20 @@ function feature(attentionReasons: OGCRecordResponse['properties']['attention_re
   } as unknown as OGCRecordResponse;
 }
 
-const permissions = vi.hoisted(() => ({ edit: true }));
-vi.mock('@/hooks/use-permissions', () => ({
-  usePermissions: () => ({
-    can: (capability: string) => capability === 'edit_metadata' && permissions.edit,
-  }),
-}));
-
 describe('NeedsAttentionFilter', () => {
   afterEach(() => {
     useSearchStore.getState().resetFilters();
-    permissions.edit = true;
+    useAuthStore.setState({ token: null });
   });
 
-  it('is not offered to someone who can edit no dataset', () => {
-    permissions.edit = false;
+  it('is not offered to a signed-out visitor', () => {
+    useAuthStore.setState({ token: null });
     const { container } = render(<NeedsAttentionFilter />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it('is a labelled checkbox that turns the filter on and off from the keyboard', async () => {
+    useAuthStore.setState({ token: 'token' });
     const user = userEvent.setup();
     render(<NeedsAttentionFilter />);
 

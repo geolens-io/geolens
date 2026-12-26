@@ -10,11 +10,13 @@ from ..types import UNSET, Unset
 
 from ..models.stored_story_visibility import check_stored_story_visibility
 from ..models.stored_story_visibility import StoredStoryVisibility
+from typing import cast
 from uuid import UUID
 
 if TYPE_CHECKING:
     from ..models.group_ref import GroupRef
     from ..models.story_hidden_dataset import StoryHiddenDataset
+    from ..models.story_response import StoryResponse
 
 
 T = TypeVar("T", bound="StoryGroupsResponse")
@@ -27,6 +29,7 @@ class StoryGroupsResponse:
         visibility (StoredStoryVisibility): A story's visibility as stored. A private story shared with groups is
             ``restricted``: its groups' members read it too.
         groups (list[GroupRef]): The sharing groups the story is shared with, by name.
+        story (None | StoryResponse | Unset): The updated story when the request included details.
         shared_map_ids (list[UUID] | Unset): Maps this request shared with the story's new groups.
         hidden_datasets (list[StoryHiddenDataset] | Unset): Datasets in the story's maps that some of its new groups
             can't read, so their layers stay hidden from those groups. Lists only datasets the caller can read, and nothing
@@ -35,17 +38,28 @@ class StoryGroupsResponse:
 
     visibility: StoredStoryVisibility
     groups: list[GroupRef]
+    story: None | StoryResponse | Unset = UNSET
     shared_map_ids: list[UUID] | Unset = UNSET
     hidden_datasets: list[StoryHiddenDataset] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.story_response import StoryResponse
+
         visibility: str = self.visibility
 
         groups = []
         for groups_item_data in self.groups:
             groups_item = groups_item_data.to_dict()
             groups.append(groups_item)
+
+        story: dict[str, Any] | None | Unset
+        if isinstance(self.story, Unset):
+            story = UNSET
+        elif isinstance(self.story, StoryResponse):
+            story = self.story.to_dict()
+        else:
+            story = self.story
 
         shared_map_ids: list[str] | Unset = UNSET
         if not isinstance(self.shared_map_ids, Unset):
@@ -69,6 +83,8 @@ class StoryGroupsResponse:
                 "groups": groups,
             }
         )
+        if story is not UNSET:
+            field_dict["story"] = story
         if shared_map_ids is not UNSET:
             field_dict["shared_map_ids"] = shared_map_ids
         if hidden_datasets is not UNSET:
@@ -80,6 +96,7 @@ class StoryGroupsResponse:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.group_ref import GroupRef
         from ..models.story_hidden_dataset import StoryHiddenDataset
+        from ..models.story_response import StoryResponse
 
         d = dict(src_dict)
         visibility = check_stored_story_visibility(d.pop("visibility"))
@@ -90,6 +107,23 @@ class StoryGroupsResponse:
             groups_item = GroupRef.from_dict(groups_item_data)
 
             groups.append(groups_item)
+
+        def _parse_story(data: object) -> None | StoryResponse | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                story_type_0 = StoryResponse.from_dict(data)
+
+                return story_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | StoryResponse | Unset, data)
+
+        story = _parse_story(d.pop("story", UNSET))
 
         _shared_map_ids = d.pop("shared_map_ids", UNSET)
         shared_map_ids: list[UUID] | Unset = UNSET
@@ -114,6 +148,7 @@ class StoryGroupsResponse:
         story_groups_response = cls(
             visibility=visibility,
             groups=groups,
+            story=story,
             shared_map_ids=shared_map_ids,
             hidden_datasets=hidden_datasets,
         )

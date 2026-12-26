@@ -488,10 +488,7 @@ async def update_story_endpoint(
         )
     await check_story_ownership(db, story, user)
     story, roles = await lock_story(db, story_id, user)
-    visibility = body.visibility.value if body.visibility is not None else None
-    # Under the lock, so a policy turned on while the write waited still applies.
-    await check_public_visibility_allowed(db, user, visibility, user_roles=roles)
-    changes = body.model_dump(exclude_unset=True, mode="json")
+    visibility = await validate_story_details(db, story, body, user, roles)
     if visibility is not None:
         visibility = await story_visibility_for(db, story.id, visibility)
     if visibility is not None and visibility != story.visibility:
@@ -500,13 +497,39 @@ async def update_story_endpoint(
         except StoryReachError as exc:
             raise reach_conflict(exc) from exc
         story.visibility = visibility
+    response = await save_story_details(db, story, body, user, roles, request)
+    await db.commit()
+    return response
+
+
+async def validate_story_details(
+    db: AsyncSession, story: Story, body: StoryUpdate, user: Identity, roles: set[str]
+) -> str | None:
+    """Check policy and cover under the story lock before sharing any maps.
+    Return the requested visibility for the caller to resolve against its groups.
+    """
+    visibility = body.visibility.value if body.visibility is not None else None
+    await check_public_visibility_allowed(db, user, visibility, user_roles=roles)
+    if body.cover_asset_id is not None:
+        await require_story_assets(db, story.id, [body.cover_asset_id])
+    return visibility
+
+
+async def save_story_details(
+    db: AsyncSession,
+    story: Story,
+    body: StoryUpdate,
+    user: Identity,
+    roles: set[str],
+    request: Request,
+) -> StoryResponse:
+    """Apply validated details after the audience change, without committing."""
+    changes = body.model_dump(exclude_unset=True, mode="json")
     if "title" in changes and body.title is not None:
         story.title = body.title
     if "summary" in changes:
         story.summary = body.summary
     if "cover_asset_id" in changes:
-        if body.cover_asset_id is not None:
-            await require_story_assets(db, story.id, [body.cover_asset_id])
         await touch_story_assets(db, story.id, [story.cover_asset_id])
         story.cover_asset_id = body.cover_asset_id
     await audit_emit(
@@ -520,7 +543,7 @@ async def update_story_endpoint(
             ip_address=_ip(request),
         ),
     )
-    await db.commit()
+    await db.flush()
     await db.refresh(story)
     document = (
         await render_for(db, story.published, user, roles)

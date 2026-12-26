@@ -27461,6 +27461,17 @@
       },
       "StoryGroupsResponse": {
         "properties": {
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The updated story when the request included details."
+          },
           "visibility": {
             "$ref": "#/components/schemas/StoredStoryVisibility",
             "description": "The story's visibility after the change: a private story shared with a group becomes restricted, and a restricted one left with no group becomes private."
@@ -27501,6 +27512,17 @@
       "StoryGroupsUpdate": {
         "additionalProperties": false,
         "properties": {
+          "details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoryUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Story edits to save in the same transaction as the groups."
+          },
           "group_ids": {
             "description": "Every group the story is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.",
             "items": {
@@ -79922,7 +79944,7 @@
     },
     "/stories/{story_id}/groups/": {
       "put": {
-        "description": "Share a story with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private story shared with a group becomes restricted, and once\npublished its members can read it; a restricted one left with no group\nbecomes private. Internal and public stories keep their audience. 404 for\nan unknown group.\n\n409 `maps_narrower_than_story` when the published story uses maps some\nmember of a new group can't read: `detail.maps` names the ones you can\nread, each with `can_share`, and `detail.unreadable_maps` counts the\nrest; see `confirm`.",
+        "description": "Share a story with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private story shared with a group becomes restricted, and once\npublished its members can read it; a restricted one left with no group\nbecomes private. Internal and public stories keep their audience. 404 for\nan unknown group.\n\nOptional `details` apply as in PATCH, together with the group changes.\nThe server checks the resulting audience and saves both changes or neither.\n\n409 `maps_narrower_than_story` when the published story uses maps some\nnew reader can't read. `detail.maps` names the ones you can read, each\nwith `can_share`, and `detail.unreadable_maps` counts the rest. Only\nrestricted stories can use `confirm` to share maps with groups. Widening\nto internal or public requires maps that already reach that audience.",
         "operationId": "set_story_groups_endpoint_stories__story_id__groups__put",
         "parameters": [
           {
@@ -80005,7 +80027,7 @@
                 }
               }
             },
-            "description": "Maps the published story uses that some new groups can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`)."
+            "description": "Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`)."
           },
           "422": {
             "content": {

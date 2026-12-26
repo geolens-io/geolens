@@ -107,18 +107,19 @@ export async function publishStory(id: string, revision: number, confirm?: Share
 }
 
 /**
- * Share a story with exactly these groups; an empty list unshares it. Without
- * `confirm`, maps of the published story that some new group can't read come
- * back as a `maps_narrower_than_story` conflict.
+ * Save any supplied details and replace the story's groups in one transaction.
+ * An empty list unshares it. Without `confirm`, maps a new group can't read
+ * cause a `maps_narrower_than_story` conflict on published stories.
  */
 export async function setStoryGroups(
   id: string,
   groupIds: string[],
   confirm?: ShareBlockingMaps,
+  details?: StoryUpdate,
 ): Promise<StoryGroupsResponse> {
   return apiFetch<StoryGroupsResponse>(`/stories/${encodeURIComponent(id)}/groups/`, {
     method: 'PUT',
-    body: JSON.stringify({ group_ids: groupIds, ...(confirm ? { confirm } : {}) }),
+    body: JSON.stringify({ group_ids: groupIds, confirm, details }),
   });
 }
 

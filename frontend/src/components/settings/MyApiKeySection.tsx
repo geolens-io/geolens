@@ -186,7 +186,7 @@ export function MyApiKeySection() {
                   {key.expires_at && (
                     <>
                       {' · '}
-                      {t(isApiKeyExpired(key.expires_at, now) ? 'admin:apiKeys.expiredOn' : 'admin:apiKeys.expiresOn', {
+                      {t(isApiKeyExpired(key, now) ? 'admin:apiKeys.expiredOn' : 'admin:apiKeys.expiresOn', {
                         date: formatDate(key.expires_at),
                       })}
                     </>

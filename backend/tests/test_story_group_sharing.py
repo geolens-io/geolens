@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
@@ -27,7 +28,16 @@ from tests.factories import create_dataset, create_user
 from tests.test_dataset_group_grants import _new_group
 from tests.test_map_group_sharing import _blocked_or_done
 from tests.test_map_link_preview_3018 import public_app_url  # noqa: F401
-from tests.test_stories import _chapter, _detail, _map, _publish, _saved, _story
+from tests.test_stories import _restrict_public_visibility  # noqa: F401
+from tests.test_stories import (
+    _chapter,
+    _detail,
+    _map,
+    _publish,
+    _saved,
+    _set_map_visibility,
+    _story,
+)
 from tests.test_story_assets import _image, _image_block, _uploaded
 
 pytestmark = pytest.mark.anyio
@@ -124,6 +134,113 @@ async def test_members_read_the_story_its_listing_and_images_and_others_get_404(
     unshared = await _share(client, owned["story"], [], owned["owner"])
 
     assert unshared.json()["visibility"] == "private"
+    assert await _reads(client, owned, owned["member"]) == _STRANGER
+
+
+async def test_combined_save_shares_only_the_revised_details(
+    client: AsyncClient, owned
+):
+    owner, story = owned["owner"], owned["story"]
+    url = f"/stories/{story}"
+    before = await client.patch(url, json={"summary": "Confidential"}, headers=owner)
+    assert before.status_code == 200, before.text
+
+    details = {"summary": "For members", "cover_asset_id": str(uuid.uuid4())}
+    refused = await _share(client, story, [owned["mine"]], owner, details=details)
+    assert refused.status_code == 422, refused.text
+    assert _detail(refused)["code"] == "story_assets_not_found"
+    assert await _reads(client, owned, owned["member"]) == _STRANGER
+    assert (await client.get(url, headers=owner)).json() == before.json()
+
+    details["cover_asset_id"] = None
+    saved = await _share(client, story, [owned["mine"]], owner, details=details)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["story"] == (await client.get(url, headers=owner)).json()
+    assert (
+        saved.json()["story"]["visibility"]
+        == saved.json()["visibility"]
+        == "restricted"
+    )
+    read = await client.get(url, headers=owned["member"])
+    assert read.status_code == 200
+    assert read.json()["summary"] == "For members"
+    assert read.json()["cover_asset_id"] is None
+    assert (
+        await _image(client, owned["member"], story, owned["images"][1])
+    ).status_code == 404
+
+
+async def test_combined_save_keeps_private_details_from_the_previous_group(
+    client: AsyncClient, owned
+):
+    owner, story = owned["owner"], owned["story"]
+    url = f"/stories/{story}"
+    assert (await _share(client, story, [owned["mine"]], owner)).is_success
+    before = await client.get(url, headers=owned["member"])
+    assert before.status_code == 200
+
+    details = {"visibility": "private", "summary": "Confidential", "title": "New"}
+    refused = await _share(client, story, [owned["other"]], owner, details=details)
+    assert refused.status_code == 403, refused.text
+    assert (await client.get(url, headers=owned["member"])).json() == before.json()
+
+    saved = await _share(client, story, [], owner, details=details)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["groups"] == []
+    assert (
+        saved.json()["story"]["visibility"] == saved.json()["visibility"] == "private"
+    )
+    assert await _reads(client, owned, owned["member"]) == _STRANGER
+    read = (await client.get(url, headers=owner)).json()
+    assert read["summary"] == "Confidential"
+    assert read["title"] == "New"
+
+
+@pytest.mark.parametrize("adding", [True, False], ids=["grant", "revoke"])
+async def test_a_late_failure_rolls_back_both_parts_of_a_combined_save(
+    client: AsyncClient, owned, adding
+):
+    owner, story = owned["owner"], owned["story"]
+    groups = [owned["mine"]]
+    if not adding:
+        assert (await _share(client, story, groups, owner)).is_success
+    url = f"/stories/{story}"
+    before = await client.get(url, headers=owner)
+
+    # Rendering the saved document can fail after both writes have flushed.
+    with patch(
+        "app.modules.catalog.stories.router.render_for",
+        side_effect=HTTPException(status_code=409, detail="Rendering refused"),
+    ):
+        refused = await _share(
+            client,
+            story,
+            groups if adding else [],
+            owner,
+            details={"summary": "For the new audience"},
+        )
+    assert refused.status_code == 409, refused.text
+    assert (await client.get(url, headers=owner)).json() == before.json()
+    member = await client.get(url, headers=owned["member"])
+    if adding:
+        assert member.status_code == 404
+    else:
+        assert member.status_code == 200
+        assert member.json()["summary"] == before.json()["summary"]
+
+
+@pytest.mark.usefixtures("_restrict_public_visibility")
+async def test_combined_save_enforces_the_public_visibility_policy(
+    client: AsyncClient, owned
+):
+    refused = await _share(
+        client,
+        owned["story"],
+        [owned["mine"]],
+        owned["owner"],
+        details={"visibility": "public"},
+    )
+    assert refused.status_code == 403, refused.text
     assert await _reads(client, owned, owned["member"]) == _STRANGER
 
 
@@ -326,6 +443,77 @@ async def test_sharing_a_published_story_past_a_scene_map_is_refused_naming_it(
     assert await _stored(test_db_session, Map, scened["map"]) == "restricted"
     read = await client.get(f"/stories/{scened['story']}", headers=scened["member"])
     assert read.json()["document"]["chapters"][0]["scene_hidden"] is False
+
+
+async def test_combined_save_checks_maps_for_the_final_audience(
+    client: AsyncClient, scened, test_db_session
+):
+    owner, story = scened["owner"], scened["story"]
+    url = f"/stories/{story}"
+    groups = [scened["mine"]]
+    before = await _publish(client, owner, story)
+    assert before.status_code == 200
+    details = {"summary": "For members", "visibility": "internal"}
+
+    refused = await _share(
+        client, story, groups, owner, details=details, confirm="share_maps"
+    )
+    assert refused.status_code == 409, refused.text
+    assert _detail(refused)["maps"][0]["can_share"] is False
+    assert await _stored(test_db_session, Map, scened["map"]) == "private"
+    assert (await client.get(url, headers=owner)).json() == before.json()
+    assert (await client.get(url, headers=scened["member"])).status_code == 404
+
+    details["visibility"] = "private"
+    blocked = await _share(client, story, groups, owner, details=details)
+    assert blocked.status_code == 409, blocked.text
+    assert _detail(blocked)["maps"][0]["can_share"] is True
+    assert (await client.get(url, headers=owner)).json() == before.json()
+
+    saved = await _share(
+        client, story, groups, owner, details=details, confirm="share_maps"
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["shared_map_ids"] == [scened["map"]]
+    assert saved.json()["story"]["visibility"] == "restricted"
+    member = await client.get(url, headers=scened["member"])
+    assert member.json()["summary"] == "For members"
+    assert member.json()["document"]["chapters"][0]["scene_hidden"] is False
+
+
+async def test_combined_save_can_pull_back_a_story_after_a_map_narrows(
+    client: AsyncClient, scened, admin_auth_header: dict
+):
+    owner, story = scened["owner"], scened["story"]
+    url = f"/stories/{story}"
+    await _set_map_visibility(client, owner, scened["map"], "internal")
+    assert (await _publish(client, owner, story)).status_code == 200
+    widened = await _share(
+        client,
+        story,
+        [scened["mine"], scened["other"]],
+        admin_auth_header,
+        details={"visibility": "internal"},
+    )
+    assert widened.status_code == 200, widened.text
+    assert widened.json()["story"]["visibility"] == "internal"
+    assert (await client.get(url, headers=scened["outsider"])).status_code == 200
+
+    await _set_map_visibility(client, owner, scened["map"], "private")
+    saved = await _share(
+        client,
+        story,
+        [scened["mine"]],
+        owner,
+        details={"visibility": "private", "summary": "For members"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["story"]["visibility"] == "restricted"
+    assert saved.json()["shared_map_ids"] == []
+    assert (await client.get(url, headers=scened["outsider"])).status_code == 404
+    member = await client.get(url, headers=scened["member"])
+    assert member.json()["summary"] == "For members"
+    assert member.json()["document"]["chapters"][0]["scene_hidden"] is True
 
 
 @pytest.mark.parametrize("published", [True, False])

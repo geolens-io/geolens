@@ -221,7 +221,7 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
                   {key.expires_at && (
                     <>
                       {' · '}
-                      {t(isApiKeyExpired(key.expires_at, now) ? 'apiKeys.expiredOn' : 'apiKeys.expiresOn', {
+                      {t(isApiKeyExpired(key, now) ? 'apiKeys.expiredOn' : 'apiKeys.expiresOn', {
                         date: formatDate(key.expires_at),
                       })}
                     </>
