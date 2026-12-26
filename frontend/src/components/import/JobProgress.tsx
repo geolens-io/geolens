@@ -36,8 +36,6 @@ interface JobProgressProps {
   jobId: string;
   onReset: () => void;
   isRasterEntry?: boolean;
-  /** A registered table can be empty on purpose, so that isn't pointed out. */
-  mayBeEmpty?: boolean;
 }
 
 function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
@@ -101,7 +99,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function JobProgress({ jobId, onReset, isRasterEntry = false, mayBeEmpty = false }: JobProgressProps) {
+export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgressProps) {
   const downloadCog = useCogDownload();
   const { can } = usePermissions();
   const { t } = useTranslation('import');
@@ -288,7 +286,7 @@ export function JobProgress({ jobId, onReset, isRasterEntry = false, mayBeEmpty 
           {job.completed_at && <p>{t('jobProgress.completed')} {formatDateTimeSmart(job.completed_at)}</p>}
         </div>
 
-        {hasNoRows(job) && !mayBeEmpty && <EmptyDatasetNotice />}
+        {hasNoRows(job) && <EmptyDatasetNotice />}
         {job.status === 'complete' && (
           <IngestWarningsBanner job={job} />
         )}
