@@ -124,6 +124,8 @@ function StoryDetailsForm({
   const { t } = useTranslation('stories');
   const visibilityId = useId();
   const pickerRef = useRef<HTMLInputElement>(null);
+  // A chapter autosave can replace the parent's story without changing these inputs.
+  const detailBaseline = useRef<StoryDraftResponse | StoryResponse>(story);
   const [title, setTitle] = useState(story.title);
   const [summary, setSummary] = useState(story.summary ?? '');
   const [visibility, setVisibility] = useState<string>(story.visibility);
@@ -185,6 +187,7 @@ function StoryDetailsForm({
 
   function applySavedStory(saved: StoryResponse) {
     // A visibility warning can leave the form open with another editor's changes.
+    detailBaseline.current = saved;
     setTitle(saved.title);
     setSummary(saved.summary ?? '');
     setCover(saved.cover_asset_id ?? null);
@@ -194,10 +197,11 @@ function StoryDetailsForm({
   async function save(reviewed?: MapsBlockingStory) {
     if (!canSave) return;
     const body: StoryUpdate = {};
-    if (title.trim() !== story.title.trim()) body.title = title.trim();
-    if (summary.trim() !== (story.summary ?? '').trim()) body.summary = summary.trim() || null;
+    const baseline = detailBaseline.current;
+    if (title.trim() !== baseline.title.trim()) body.title = title.trim();
+    if (summary.trim() !== (baseline.summary ?? '').trim()) body.summary = summary.trim() || null;
     if (sendsVisibility) body.visibility = visibility as StoryVisibility;
-    if (cover !== (story.cover_asset_id ?? null)) body.cover_asset_id = cover;
+    if (cover !== (baseline.cover_asset_id ?? null)) body.cover_asset_id = cover;
 
     const details = Object.keys(body).length ? body : undefined;
     if (!details && !groups.dirty) {

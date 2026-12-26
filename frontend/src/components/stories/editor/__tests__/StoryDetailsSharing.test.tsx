@@ -235,6 +235,31 @@ describe('sharing in the story details dialog', () => {
     });
   });
 
+  it.each([
+    { edit: 'groups only', details: undefined },
+    { edit: 'groups and a title', details: { title: 'Hurricanes!' } },
+  ])('sends only the edits to $edit when autosave refreshes the open dialog', async ({ details }) => {
+    serve(STORY);
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={STORY} {...props} />);
+    await addGroup(user, 'Surveyors');
+    if (details) {
+      await user.type(screen.getByLabelText('Title'), '! ');
+      await user.type(screen.getByLabelText('Summary'), 'Draft');
+      await user.clear(screen.getByLabelText('Summary'));
+    }
+
+    const fresh = { title: 'Storms', summary: 'New forecast', cover_asset_id: 'forecast' };
+    server = { ...server, ...fresh, revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+    await saveDetails(user);
+
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+    expect(writes()).toEqual([groupWrite(['g-1'], details)]);
+    expect(server).toMatchObject({ ...fresh, ...details, groups: [SURVEYORS] });
+  });
+
   it('takes the groups off a restricted story when Private is picked', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await pickVisibility(user, 'Private');
