@@ -6633,6 +6633,11 @@ export interface paths {
          *     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
          *     restricted stories can use `confirm` to share maps with groups. Widening
          *     to internal or public requires maps that already reach that audience.
+         *
+         *     Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+         *     the IDs from `detail.maps`. Group-only requests may omit the IDs for
+         *     compatibility. If the maps change, review the new 409 response. When
+         *     no maps remain, retry without confirmation.
          */
         put: operations["set_story_groups_endpoint_stories__story_id__groups__put"];
         post?: never;
@@ -19005,6 +19010,11 @@ export interface components {
             confirm?: "share_maps" | null;
             /** @description Story edits to save in the same transaction as the groups. */
             details?: components["schemas"]["StoryUpdate"] | null;
+            /**
+             * Confirmed Map Ids
+             * @description The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
+             */
+            confirmed_map_ids?: string[] | null;
         };
         /** StoryHiddenDataset */
         StoryHiddenDataset: {
@@ -53285,7 +53295,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`). */
+            /** @description Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`). */
             409: {
                 headers: {
                     [name: string]: unknown;

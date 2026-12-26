@@ -131,6 +131,11 @@ def sync_detailed(
     restricted stories can use `confirm` to share maps with groups. Widening
     to internal or public requires maps that already reach that audience.
 
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
+
     Args:
         story_id (UUID):
         body (StoryGroupsUpdate):
@@ -180,6 +185,11 @@ def sync(
     restricted stories can use `confirm` to share maps with groups. Widening
     to internal or public requires maps that already reach that audience.
 
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
+
     Args:
         story_id (UUID):
         body (StoryGroupsUpdate):
@@ -223,6 +233,11 @@ async def asyncio_detailed(
     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
     restricted stories can use `confirm` to share maps with groups. Widening
     to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):
@@ -270,6 +285,11 @@ async def asyncio(
     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
     restricted stories can use `confirm` to share maps with groups. Widening
     to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
 
     Args:
         story_id (UUID):

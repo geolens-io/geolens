@@ -61,8 +61,12 @@ function writes() {
   }));
 }
 
-function groupWrite(ids: string[], details?: StoryUpdate, confirm?: 'share_maps') {
-  return { path: '/stories/s1/groups/', method: 'PUT', body: { group_ids: ids, details, confirm } };
+function groupWrite(ids: string[], details?: StoryUpdate, reviewed?: string[]) {
+  return {
+    path: '/stories/s1/groups/',
+    method: 'PUT',
+    body: { group_ids: ids, details, ...(reviewed && { confirm: 'share_maps', confirmed_map_ids: reviewed }) },
+  };
 }
 
 function serve(story: StoryDraftResponse) {
@@ -83,7 +87,7 @@ function serve(story: StoryDraftResponse) {
       visibility: server.visibility,
       groups,
       story: details ? saved : null,
-      shared_map_ids: body.confirm ? ['m1'] : [],
+      shared_map_ids: body.confirmed_map_ids ?? [],
       hidden_datasets: unreadable.map((dataset) => ({ ...dataset, group_ids: body.group_ids })),
     };
   });
@@ -429,11 +433,64 @@ describe('sharing in the story details dialog', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(writes()).toEqual([
       groupWrite(['g-1'], { title: 'Hurricanes!' }),
-      groupWrite(['g-1'], { title: 'Hurricanes!' }, 'share_maps'),
+      groupWrite(['g-1'], { title: 'Hurricanes!' }, ['m1']),
     ]);
     expect(toast.success).toHaveBeenCalledWith('Details saved', {
       description: 'Groups saved, and 1 of your maps is now shared with them.',
     });
+  });
+
+  it('asks again for changed maps and sends only the latest reviewed IDs with the draft', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    requests.mockRejectedValueOnce(blockedBy([{ id: 'm1', name: 'Private tracks', can_share: true }]));
+    requests.mockRejectedValueOnce(
+      blockedBy([
+        { id: 'm2', name: 'New tracks', can_share: true },
+        { id: 'm3', name: 'New sites', can_share: true },
+      ]),
+    );
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    await saveDetails(user);
+    await user.click(await screen.findByRole('button', { name: 'Share my maps and save' }));
+
+    const updated = await screen.findByRole('alertdialog');
+    expect(within(updated).getByRole('link', { name: 'New tracks' })).toBeInTheDocument();
+    expect(within(updated).getByRole('link', { name: 'New sites' })).toBeInTheDocument();
+    expect(within(updated).queryByText('Private tracks')).not.toBeInTheDocument();
+    expect(server).toEqual(STORY);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await user.click(within(updated).getByRole('button', { name: 'Share my maps and save' }));
+
+    const details = { title: 'Hurricanes!' };
+    expect(writes()).toEqual([
+      groupWrite(['g-1'], details),
+      groupWrite(['g-1'], details, ['m1']),
+      groupWrite(['g-1'], details, ['m2', 'm3']),
+    ]);
+    expect(server).toMatchObject({ ...details, groups: [SURVEYORS] });
+  });
+
+  it('keeps the draft for a fresh save without confirmation when no maps remain', async () => {
+    const { user, onOpenChange } = openDialog(STORY);
+    requests.mockRejectedValueOnce(blockedBy([{ id: 'm1', name: 'Private tracks', can_share: true }]));
+    requests.mockRejectedValueOnce(blockedBy([]));
+    await user.type(screen.getByLabelText('Title'), '!');
+    await addGroup(user, 'Surveyors');
+    await saveDetails(user);
+    await user.click(await screen.findByRole('button', { name: 'Share my maps and save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No maps need sharing now. Review your edits and save again.',
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Hurricanes!');
+    expect(screen.getByRole('button', { name: 'Remove Surveyors' })).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(server).toEqual(STORY);
+    await saveDetails(user);
+    expect(writes().at(-1)).toEqual(groupWrite(['g-1'], { title: 'Hurricanes!' }));
+    expect(server).toMatchObject({ title: 'Hurricanes!', groups: [SURVEYORS] });
   });
 
   it('keeps both edits if the confirmed save is refused', async () => {
@@ -448,7 +505,7 @@ describe('sharing in the story details dialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Nope');
     expect(writes()).toEqual([
       groupWrite(['g-1'], { title: 'Hurricanes!' }),
-      groupWrite(['g-1'], { title: 'Hurricanes!' }, 'share_maps'),
+      groupWrite(['g-1'], { title: 'Hurricanes!' }, ['m1']),
     ]);
     expect(toast.success).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();

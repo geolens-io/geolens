@@ -7206,6 +7206,11 @@ export const duplicateStoryEndpointStoriesStoryIdDuplicatePost = <ThrowOnError e
  * with `can_share`, and `detail.unreadable_maps` counts the rest. Only
  * restricted stories can use `confirm` to share maps with groups. Widening
  * to internal or public requires maps that already reach that audience.
+ *
+ * Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+ * the IDs from `detail.maps`. Group-only requests may omit the IDs for
+ * compatibility. If the maps change, review the new 409 response. When
+ * no maps remain, retry without confirmation.
  */
 export const setStoryGroupsEndpointStoriesStoryIdGroupsPut = <ThrowOnError extends boolean = false>(options: Options<SetStoryGroupsEndpointStoriesStoryIdGroupsPutData, ThrowOnError>): RequestResult<SetStoryGroupsEndpointStoriesStoryIdGroupsPutResponses, SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors, ThrowOnError> => (options.client ?? client).put<SetStoryGroupsEndpointStoriesStoryIdGroupsPutResponses, SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors, ThrowOnError>({
     security: [

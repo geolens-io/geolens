@@ -330,6 +330,7 @@
     "sharedMaps_many": "Grupos guardados, y {{count}} de tus mapas ahora se comparten con ellos.",
     "sharedMaps_other": "Grupos guardados, y {{count}} de tus mapas ahora se comparten con ellos.",
     "failed": "No se pudieron guardar los grupos",
+    "mapsCleared": "Ya no hace falta compartir ningún mapa. Revisa los cambios y vuelve a guardar.",
     "notSaved": "El cambio de grupos aún no se ha guardado.",
     "blockedTitle": "Estos grupos no pueden leer algunos mapas",
     "blockedCanShare": "Algunas personas de estos grupos no pueden abrir los mapas siguientes. Comparte también tus mapas con los grupos o quita las escenas que los usan.",

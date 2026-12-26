@@ -462,6 +462,42 @@ async def test_sharing_a_published_story_past_a_scene_map_is_refused_naming_it(
     assert read.json()["document"]["chapters"][0]["scene_hidden"] is False
 
 
+async def test_group_confirmation_rechecks_maps_after_waiting_for_a_map(
+    client: AsyncClient, scened, test_db_session
+):
+    owner, story, map_id = scened["owner"], scened["story"], scened["map"]
+    groups = [scened["mine"]]
+    assert (await _publish(client, owner, story)).status_code == 200
+    preview = await _share(client, story, groups, owner)
+    assert preview.status_code == 409
+    assert [entry["id"] for entry in _detail(preview)["maps"]] == [map_id]
+
+    factory = async_sessionmaker(test_db_session.bind, expire_on_commit=False)
+    async with factory() as other:
+        await other.execute(
+            update(Map).where(Map.id == uuid.UUID(map_id)).values(visibility="internal")
+        )
+        confirming = asyncio.create_task(
+            _share(
+                client,
+                story,
+                groups,
+                owner,
+                confirm="share_maps",
+                confirmed_map_ids=[map_id],
+            )
+        )
+        await _blocked_or_done(other, confirming)
+        await other.commit()
+        refused = await confirming
+
+    assert refused.status_code == 409, refused.text
+    assert _detail(refused)["maps"] == []
+    assert _detail(refused)["unreadable_maps"] == 0
+    assert await _stored(test_db_session, Story, story) == "private"
+    assert await _stored(test_db_session, Map, map_id) == "internal"
+
+
 async def test_combined_save_checks_maps_for_the_final_audience(
     client: AsyncClient, scened, test_db_session
 ):
@@ -487,8 +523,22 @@ async def test_combined_save_checks_maps_for_the_final_audience(
     assert _detail(blocked)["maps"][0]["can_share"] is True
     assert (await client.get(url, headers=owner)).json() == before.json()
 
-    saved = await _share(
+    missing_ids = await _share(
         client, story, groups, owner, details=details, confirm="share_maps"
+    )
+    assert missing_ids.status_code == 409
+    assert _detail(missing_ids) == _detail(blocked)
+    assert (await client.get(url, headers=owner)).json() == before.json()
+    assert await _stored(test_db_session, Map, scened["map"]) == "private"
+
+    saved = await _share(
+        client,
+        story,
+        groups,
+        owner,
+        details=details,
+        confirm="share_maps",
+        confirmed_map_ids=[scened["map"]],
     )
     assert saved.status_code == 200, saved.text
     assert saved.json()["shared_map_ids"] == [scened["map"]]
@@ -496,6 +546,71 @@ async def test_combined_save_checks_maps_for_the_final_audience(
     member = await client.get(url, headers=scened["member"])
     assert member.json()["summary"] == "For members"
     assert member.json()["document"]["chapters"][0]["scene_hidden"] is False
+
+
+@pytest.mark.parametrize("change", ["added", "swapped", "cleared", "unreadable"])
+async def test_combined_save_requires_review_of_changed_maps(
+    client: AsyncClient, scened, test_db_session, change
+):
+    owner, story, first = scened["owner"], scened["story"], scened["map"]
+    url = f"/stories/{story}"
+    groups = [scened["mine"]]
+    details = {"summary": "For members"}
+    assert (await _publish(client, owner, story)).status_code == 200
+    preview = await _share(client, story, groups, owner, details=details)
+    assert preview.status_code == 409
+    reviewed = [entry["id"] for entry in _detail(preview)["maps"]]
+    assert reviewed == [first]
+
+    unreadable = change == "unreadable"
+    second = (
+        await _map(client, scened["outsider"], "internal")
+        if unreadable
+        else await _map(client, owner)
+    )
+    maps = {
+        "added": [first, second],
+        "swapped": [second],
+        "cleared": [],
+        "unreadable": [first, second],
+    }[change]
+    draft = (await client.get(f"{url}/draft", headers=owner)).json()
+    await _saved(client, owner, draft, [_chapter(m) for m in maps] or [_chapter()])
+    assert (await _publish(client, owner, story)).status_code == 200
+    if unreadable:
+        await _set_map_visibility(client, scened["outsider"], second, "private")
+    before = (await client.get(url, headers=owner)).json()
+
+    refused = await _share(
+        client,
+        story,
+        groups,
+        owner,
+        details=details,
+        confirm="share_maps",
+        confirmed_map_ids=reviewed,
+    )
+    assert refused.status_code == 409, refused.text
+    current = _detail(refused)
+    assert current["code"] == "maps_narrower_than_story"
+    assert current["unreadable_maps"] == int(unreadable)
+    visible = [entry["id"] for entry in current["maps"]]
+    assert visible == ([first] if unreadable else sorted(maps))
+    assert (await client.get(url, headers=owner)).json() == before
+    assert (await client.get(url, headers=scened["member"])).status_code == 404
+    for map_id in (first, second):
+        assert await _stored(test_db_session, Map, map_id) == "private"
+
+    if not unreadable:
+        retry = (
+            {"confirm": "share_maps", "confirmed_map_ids": visible[::-1]}
+            if visible
+            else {}
+        )
+        saved = await _share(client, story, groups, owner, details=details, **retry)
+        assert saved.status_code == 200, saved.text
+        assert sorted(saved.json()["shared_map_ids"]) == visible
+        assert saved.json()["story"]["summary"] == details["summary"]
 
 
 async def test_combined_save_can_pull_back_a_story_after_a_map_narrows(

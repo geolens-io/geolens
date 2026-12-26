@@ -46,8 +46,8 @@ _CONFLICT = {
     "description": (
         "Maps the published story uses that some new readers can't read "
         "(`detail.code` `maps_narrower_than_story`, the maps under "
-        "`detail.maps`), or another change holding the story's lock (no "
-        "`detail.code`)."
+        "`detail.maps`), a changed set of confirmed maps, or another change "
+        "holding the story's lock (no `detail.code`)."
     ),
 }
 
@@ -87,6 +87,11 @@ async def set_story_groups_endpoint(
     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
     restricted stories can use `confirm` to share maps with groups. Widening
     to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
     """
     story = await get_story(db, story_id)
     if story is None:
@@ -110,6 +115,12 @@ async def set_story_groups_endpoint(
         if body.details.visibility is not None:
             requested = body.details.visibility.value
         await check_public_visibility_allowed(db, user, requested, user_roles=roles)
+    # Only a group-only request can come from a client predating map IDs.
+    reviewed = None
+    if body.confirm and (
+        body.details is not None or body.confirmed_map_ids is not None
+    ):
+        reviewed = set(body.confirmed_map_ids or ())
     try:
         result = await set_story_groups(
             db,
@@ -118,6 +129,7 @@ async def set_story_groups_endpoint(
             actor=user,
             roles=roles,
             confirm=body.confirm,
+            confirmed_map_ids=reviewed,
             requested_visibility=requested,
         )
     except StoryReachError as exc:

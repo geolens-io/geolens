@@ -330,6 +330,7 @@
     "sharedMaps_many": "Groupes enregistrés, et {{count}} de vos cartes sont désormais partagées avec eux.",
     "sharedMaps_other": "Groupes enregistrés, et {{count}} de vos cartes sont désormais partagées avec eux.",
     "failed": "Impossible d'enregistrer les groupes",
+    "mapsCleared": "Aucune carte n’a besoin d’être partagée maintenant. Vérifiez vos modifications et enregistrez à nouveau.",
     "notSaved": "Le changement de groupes n'est pas encore enregistré.",
     "blockedTitle": "Ces groupes ne peuvent pas lire certaines cartes",
     "blockedCanShare": "Certaines personnes de ces groupes ne peuvent pas ouvrir les cartes ci-dessous. Partagez aussi vos cartes avec les groupes, ou retirez les scènes qui les utilisent.",

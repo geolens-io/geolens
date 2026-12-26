@@ -10,7 +10,6 @@ import {
   storyConflictFromError,
   updateStory,
   type MapsBlockingStory,
-  type ShareBlockingMaps,
 } from '@/api/stories';
 import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { Button } from '@/components/ui/button';
@@ -181,7 +180,7 @@ function StoryDetailsForm({
 
   const canSave = !!title.trim() && !saving && !coverUploading && groupsRead;
 
-  async function save(confirm?: ShareBlockingMaps) {
+  async function save(reviewed?: MapsBlockingStory) {
     if (!canSave) return;
     const body: StoryUpdate = {};
     if (title.trim() !== story.title) body.title = title.trim();
@@ -205,8 +204,9 @@ function StoryDetailsForm({
         savedGroups = await setStoryGroups(
           story.id,
           groups.selected.map((g) => g.id),
-          confirm,
+          reviewed ? 'share_maps' : undefined,
           details,
+          reviewed?.maps.map((map) => map.id),
         );
         if (!same()) return;
         if (details) {
@@ -246,8 +246,13 @@ function StoryDetailsForm({
       const conflict = storyConflictFromError(err);
       if (conflict?.code === 'maps_narrower_than_story') {
         if (groups.dirty && groups.selected.length && body.visibility !== 'public' && body.visibility !== 'internal') {
-          setGroupMaps(conflict);
-          setFailure({ reason: details ? t('details.combinedFailed') : t('groups.notSaved') });
+          if (conflict.maps.length || conflict.unreadableMaps) {
+            setGroupMaps(conflict);
+            setFailure({ reason: details ? t('details.combinedFailed') : t('groups.notSaved') });
+          } else {
+            setGroupMaps(null);
+            setFailure({ reason: t('groups.mapsCleared') });
+          }
         } else {
           setFailure({ maps: conflict });
         }
@@ -370,7 +375,7 @@ function StoryDetailsForm({
         description={t(blockedDescriptionKey(true, canShareMaps))}
         confirm={
           canShareMaps
-            ? { label: t('groups.shareMaps'), onClick: () => void save('share_maps'), pending: saving }
+            ? { label: t('groups.shareMaps'), onClick: () => void save(groupMaps), pending: saving }
             : undefined
         }
       >

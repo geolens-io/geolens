@@ -21,6 +21,7 @@ from app.modules.catalog.widgets.schemas import StoryBlock, StoryBlocks
 from app.platform.extensions.reader_theme import ReaderTheme
 
 STORY_DOCUMENT_VERSION = 1
+MAX_STORY_CHAPTERS = 200
 # Each block's text is capped too, but 200 chapters of 100 blocks would still
 # allow hundreds of megabytes; real stories stay far below this.
 MAX_STORY_DOCUMENT_BYTES = 2 * 1024 * 1024
@@ -118,7 +119,9 @@ class StoryChapterInput(_Strict):
 
 class StoryDocumentInput(_Strict):
     version: Literal[1] = STORY_DOCUMENT_VERSION
-    chapters: list[StoryChapterInput] = Field(default_factory=list, max_length=200)
+    chapters: list[StoryChapterInput] = Field(
+        default_factory=list, max_length=MAX_STORY_CHAPTERS
+    )
     settings: StorySettings | None = Field(
         default=None, description="Reader settings; absent means every default."
     )
@@ -219,6 +222,15 @@ class StoryGroupsUpdate(_Strict):
     details: StoryUpdate | None = Field(
         default=None,
         description="Story edits to save in the same transaction as the groups.",
+    )
+    confirmed_map_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=MAX_STORY_CHAPTERS,
+        description=(
+            "The exact set of map IDs reviewed in the 409 response. Required "
+            "with `details` and `confirm` to share maps. If the set changes, "
+            "the server returns 409 with the current maps and saves nothing."
+        ),
     )
 
 

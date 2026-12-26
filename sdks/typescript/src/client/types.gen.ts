@@ -15813,6 +15813,12 @@ export type StoryGroupsUpdate = {
      * Story edits to save in the same transaction as the groups.
      */
     details?: StoryUpdate | null;
+    /**
+     * Confirmed Map Ids
+     *
+     * The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
+     */
+    confirmed_map_ids?: Array<string> | null;
 };
 
 /**
@@ -38226,7 +38232,7 @@ export type SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors = {
      */
     404: ProblemDetail;
     /**
-     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), or another change holding the story's lock (no `detail.code`).
+     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`).
      */
     409: ProblemDetail;
     /**

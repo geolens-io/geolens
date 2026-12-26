@@ -330,6 +330,7 @@
     "sharedMaps_many": "Groups saved, and {{count}} of your maps are now shared with them.",
     "sharedMaps_other": "Groups saved, and {{count}} of your maps are now shared with them.",
     "failed": "Couldn't save the groups",
+    "mapsCleared": "No maps need sharing now. Review your edits and save again.",
     "notSaved": "The group change isn't saved yet.",
     "blockedTitle": "Some maps can't be read by these groups",
     "blockedCanShare": "Some people in these groups can't open the maps below. Share your maps with the groups too, or remove the scenes that use them.",

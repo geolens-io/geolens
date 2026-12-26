@@ -29,11 +29,15 @@ class StoryGroupsUpdate:
             with the groups that lack it, which makes a private one restricted. The request is still refused while any other
             map blocks it.
         details (None | StoryUpdate | Unset): Story edits to save in the same transaction as the groups.
+        confirmed_map_ids (list[UUID] | None | Unset): The exact set of map IDs reviewed in the 409 response. Required
+            with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and
+            saves nothing.
     """
 
     group_ids: list[UUID]
     confirm: Literal["share_maps"] | None | Unset = UNSET
     details: None | StoryUpdate | Unset = UNSET
+    confirmed_map_ids: list[UUID] | None | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.story_update import StoryUpdate
@@ -57,6 +61,18 @@ class StoryGroupsUpdate:
         else:
             details = self.details
 
+        confirmed_map_ids: list[str] | None | Unset
+        if isinstance(self.confirmed_map_ids, Unset):
+            confirmed_map_ids = UNSET
+        elif isinstance(self.confirmed_map_ids, list):
+            confirmed_map_ids = []
+            for confirmed_map_ids_type_0_item_data in self.confirmed_map_ids:
+                confirmed_map_ids_type_0_item = str(confirmed_map_ids_type_0_item_data)
+                confirmed_map_ids.append(confirmed_map_ids_type_0_item)
+
+        else:
+            confirmed_map_ids = self.confirmed_map_ids
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -68,6 +84,8 @@ class StoryGroupsUpdate:
             field_dict["confirm"] = confirm
         if details is not UNSET:
             field_dict["details"] = details
+        if confirmed_map_ids is not UNSET:
+            field_dict["confirmed_map_ids"] = confirmed_map_ids
 
         return field_dict
 
@@ -115,10 +133,35 @@ class StoryGroupsUpdate:
 
         details = _parse_details(d.pop("details", UNSET))
 
+        def _parse_confirmed_map_ids(data: object) -> list[UUID] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                confirmed_map_ids_type_0 = []
+                _confirmed_map_ids_type_0 = data
+                for confirmed_map_ids_type_0_item_data in _confirmed_map_ids_type_0:
+                    confirmed_map_ids_type_0_item = UUID(
+                        confirmed_map_ids_type_0_item_data
+                    )
+
+                    confirmed_map_ids_type_0.append(confirmed_map_ids_type_0_item)
+
+                return confirmed_map_ids_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[UUID] | None | Unset, data)
+
+        confirmed_map_ids = _parse_confirmed_map_ids(d.pop("confirmed_map_ids", UNSET))
+
         story_groups_update = cls(
             group_ids=group_ids,
             confirm=confirm,
             details=details,
+            confirmed_map_ids=confirmed_map_ids,
         )
 
         return story_groups_update
