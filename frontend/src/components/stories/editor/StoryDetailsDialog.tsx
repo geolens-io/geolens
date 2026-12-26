@@ -150,7 +150,7 @@ function StoryDetailsForm({
 
   const currentGroups = story.groups ?? [];
   const groups = useGroupDraft(currentGroups);
-  useTableDraft(groups.dirty || visibility !== visibilityBaseline, onSharingUnsavedChange);
+  useTableDraft(groups.dirty || sendsVisibility, onSharingUnsavedChange);
 
   /** Takes over the server's groups, and returns them. */
   async function readGroups(signal?: AbortSignal): Promise<GroupRef[] | null> {

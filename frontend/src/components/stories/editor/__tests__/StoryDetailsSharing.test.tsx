@@ -646,6 +646,39 @@ describe('sharing in the story details dialog', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('asks before Escape drops an explicit Private choice after autosave', async () => {
+    serve(STORY);
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={STORY} {...props} />);
+    await pickVisibility(user, 'Internal');
+    await pickVisibility(user, 'Private');
+    server = { ...server, visibility: 'public', revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+
+    await user.keyboard('{Escape}');
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    const question = await screen.findByRole('alertdialog', { name: 'Close without saving who has access?' });
+    await user.click(within(question).getByRole('button', { name: 'Keep editing' }));
+    expect(writes()).toEqual([]);
+    await saveDetails(user);
+
+    expect(writes()).toEqual([{ path: '/stories/s1', method: 'PATCH', body: { visibility: 'private' } }]);
+    expect(server.visibility).toBe('private');
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('closes without asking when the author puts Public back and presses Escape', async () => {
+    const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'public' });
+    await pickVisibility(user, 'Private');
+    await pickVisibility(user, 'Public');
+    await user.keyboard('{Escape}');
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
   it('asks before Cancel discards a visibility change alone', async () => {
     const { user, onOpenChange } = openDialog(STORY);
     await pickVisibility(user, 'Public');
