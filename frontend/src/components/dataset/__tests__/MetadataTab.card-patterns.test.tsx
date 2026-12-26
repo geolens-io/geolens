@@ -1,13 +1,10 @@
 import { fireEvent, render, screen } from '@/test/test-utils';
 import { MetadataTab } from '../tabs/MetadataTab';
+import { useAuthStore } from '@/stores/auth-store';
 import { useValidation } from '@/components/dataset/hooks/use-dataset';
 
 vi.mock('@/components/dataset/hooks/use-dataset', () => ({
   useValidation: vi.fn(),
-}));
-
-vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: (selector: (state: { token: null }) => unknown) => selector({ token: null }),
 }));
 
 vi.mock('@/hooks/use-ai-availability', () => ({
@@ -44,6 +41,7 @@ vi.mock('@/components/dataset/tabs/SourceQualityTab', () => ({ SourceQualityTab:
 
 describe('MetadataTab card header patterns', () => {
   beforeEach(() => {
+    useAuthStore.setState({ token: 'token' });
     vi.mocked(useValidation).mockReturnValue({ data: null } as unknown as ReturnType<typeof useValidation>);
   });
 
@@ -65,6 +63,23 @@ describe('MetadataTab card header patterns', () => {
     expect(
       screen.getByRole('button', { name: 'AI assist' }).closest('[data-slot="card-action"]'),
     ).toBeInTheDocument();
+  });
+
+  it('has no validation card for a signed-out visitor, who gets no checks', () => {
+    useAuthStore.setState({ token: null });
+    render(
+      <MetadataTab
+        dataset={{ id: 'dataset-1', record_id: 'record-1' } as never}
+        canEdit={false}
+        capabilities={{} as never}
+        draftValues={{} as never}
+        onDraftSave={vi.fn()}
+        onDraftDirtyChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Keywords' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Validation Status' })).not.toBeInTheDocument();
   });
 
   it('exposes the History toggle state', () => {

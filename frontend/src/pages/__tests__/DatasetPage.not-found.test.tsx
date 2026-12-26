@@ -70,6 +70,26 @@ describe('DatasetPage load failures', () => {
     expect(document.title).toBe('Dataset not found - GeoLens');
   });
 
+  it('offers a signed-out visitor to sign in, whether or not the dataset exists', () => {
+    useAuthStore.setState({ token: null });
+    mockDatasetError(new ApiError('Dataset not found', 404));
+
+    render(<DatasetPage />);
+
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
+    expect(
+      screen.getByText('It may have been deleted, or you may need to sign in to see it.'),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no sign-in to someone signed in', () => {
+    mockDatasetError(new ApiError('Dataset not found', 404));
+
+    render(<DatasetPage />);
+
+    expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
+  });
+
   it('titles a 404 as not found even when an earlier load is cached', () => {
     vi.mocked(useParams).mockReturnValue({ id: 'gone-id' });
     vi.mocked(useDataset).mockReturnValue({

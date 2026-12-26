@@ -14,6 +14,7 @@ from ...models.search_facets_endpoint_search_facets_get_spatial_predicate import
 )
 from ...types import Unset
 from uuid import UUID
+import datetime
 
 
 def _get_kwargs(
@@ -30,6 +31,11 @@ def _get_kwargs(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    date_from: datetime.date | None | Unset = UNSET,
+    date_to: datetime.date | None | Unset = UNSET,
+    vintage_start: datetime.date | None | Unset = UNSET,
+    vintage_end: datetime.date | None | Unset = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -110,6 +116,44 @@ def _get_kwargs(
         json_collection_id = collection_id
     params["collection_id"] = json_collection_id
 
+    json_date_from: None | str | Unset
+    if isinstance(date_from, Unset):
+        json_date_from = UNSET
+    elif isinstance(date_from, datetime.date):
+        json_date_from = date_from.isoformat()
+    else:
+        json_date_from = date_from
+    params["date_from"] = json_date_from
+
+    json_date_to: None | str | Unset
+    if isinstance(date_to, Unset):
+        json_date_to = UNSET
+    elif isinstance(date_to, datetime.date):
+        json_date_to = date_to.isoformat()
+    else:
+        json_date_to = date_to
+    params["date_to"] = json_date_to
+
+    json_vintage_start: None | str | Unset
+    if isinstance(vintage_start, Unset):
+        json_vintage_start = UNSET
+    elif isinstance(vintage_start, datetime.date):
+        json_vintage_start = vintage_start.isoformat()
+    else:
+        json_vintage_start = vintage_start
+    params["vintage_start"] = json_vintage_start
+
+    json_vintage_end: None | str | Unset
+    if isinstance(vintage_end, Unset):
+        json_vintage_end = UNSET
+    elif isinstance(vintage_end, datetime.date):
+        json_vintage_end = vintage_end.isoformat()
+    else:
+        json_vintage_end = vintage_end
+    params["vintage_end"] = json_vintage_end
+
+    params["needs_attention"] = needs_attention
+
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
@@ -186,6 +230,11 @@ def sync_detailed(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    date_from: datetime.date | None | Unset = UNSET,
+    date_to: datetime.date | None | Unset = UNSET,
+    vintage_start: datetime.date | None | Unset = UNSET,
+    vintage_end: datetime.date | None | Unset = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
@@ -204,6 +253,11 @@ def sync_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        date_from (datetime.date | None | Unset): Filter created_at >=
+        date_to (datetime.date | None | Unset): Filter created_at <=
+        vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
+        vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +279,11 @@ def sync_detailed(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        date_from=date_from,
+        date_to=date_to,
+        vintage_start=vintage_start,
+        vintage_end=vintage_end,
+        needs_attention=needs_attention,
     )
 
     response = client.get_httpx_client().request(
@@ -249,6 +308,11 @@ def sync(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    date_from: datetime.date | None | Unset = UNSET,
+    date_to: datetime.date | None | Unset = UNSET,
+    vintage_start: datetime.date | None | Unset = UNSET,
+    vintage_end: datetime.date | None | Unset = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
@@ -267,6 +331,11 @@ def sync(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        date_from (datetime.date | None | Unset): Filter created_at >=
+        date_to (datetime.date | None | Unset): Filter created_at <=
+        vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
+        vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -289,6 +358,11 @@ def sync(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        date_from=date_from,
+        date_to=date_to,
+        vintage_start=vintage_start,
+        vintage_end=vintage_end,
+        needs_attention=needs_attention,
     ).parsed
 
 
@@ -307,6 +381,11 @@ async def asyncio_detailed(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    date_from: datetime.date | None | Unset = UNSET,
+    date_to: datetime.date | None | Unset = UNSET,
+    vintage_start: datetime.date | None | Unset = UNSET,
+    vintage_end: datetime.date | None | Unset = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> Response[FacetCountResponse | ProblemDetail]:
     """Get search facet counts
 
@@ -325,6 +404,11 @@ async def asyncio_detailed(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        date_from (datetime.date | None | Unset): Filter created_at >=
+        date_to (datetime.date | None | Unset): Filter created_at <=
+        vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
+        vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -346,6 +430,11 @@ async def asyncio_detailed(
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
+        date_from=date_from,
+        date_to=date_to,
+        vintage_start=vintage_start,
+        vintage_end=vintage_end,
+        needs_attention=needs_attention,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -368,6 +457,11 @@ async def asyncio(
     | Unset = "intersects",
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
+    date_from: datetime.date | None | Unset = UNSET,
+    date_to: datetime.date | None | Unset = UNSET,
+    vintage_start: datetime.date | None | Unset = UNSET,
+    vintage_end: datetime.date | None | Unset = UNSET,
+    needs_attention: bool | Unset = False,
 ) -> FacetCountResponse | ProblemDetail | None:
     """Get search facet counts
 
@@ -386,6 +480,11 @@ async def asyncio(
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
         collection_id (None | Unset | UUID): Filter by collection membership
+        date_from (datetime.date | None | Unset): Filter created_at >=
+        date_to (datetime.date | None | Unset): Filter created_at <=
+        vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
+        vintage_end (datetime.date | None | Unset): Filter data_vintage_end <=
+        needs_attention (bool | Unset): As in /search/datasets/ Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -409,5 +508,10 @@ async def asyncio(
             spatial_predicate=spatial_predicate,
             geometry=geometry,
             collection_id=collection_id,
+            date_from=date_from,
+            date_to=date_to,
+            vintage_start=vintage_start,
+            vintage_end=vintage_end,
+            needs_attention=needs_attention,
         )
     ).parsed

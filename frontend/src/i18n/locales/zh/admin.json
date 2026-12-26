@@ -497,6 +497,12 @@
     "retry": "重试",
     "active": "有效",
     "revoked": "已吊销",
+    "stopped": "已失效",
+    "stoppedReason": {
+      "account_changed": "账户的角色、密码、登录方式或状态发生更改后，此密钥已失效。请创建新密钥来替换它。",
+      "account_inactive": "此密钥无法使用，因为账户未处于活跃状态。",
+      "withheld": "此密钥已失效。只有创建者和管理员可以查看原因。"
+    },
     "created": "创建于 {{date}}",
     "lastUsed": "最后使用：",
     "neverUsed": "从未使用",

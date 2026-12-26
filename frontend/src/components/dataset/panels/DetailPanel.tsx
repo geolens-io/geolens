@@ -95,7 +95,8 @@ export function DetailPanel(props: DetailPanelProps) {
   // including a save that may still return a conflict after switching tabs.
   const [dataDirty, setDataDirty] = useState(false);
   const [structureDirty, setStructureDirty] = useState(false);
-  useTableDraft(dataDirty || structureDirty, props.onTableDirtyChange);
+  const [groupsDirty, setGroupsDirty] = useState(false);
+  useTableDraft(dataDirty || structureDirty || groupsDirty, props.onTableDirtyChange);
 
   const [heldDates, setHeldDates] = useState(0);
   const trackHeldDate = useCallback((unsaved: boolean) => {
@@ -242,8 +243,18 @@ export function DetailPanel(props: DetailPanelProps) {
         />
       </TabsContent>
 
-      <TabsContent value="access" className="space-y-6">
-        <AccessTab dataset={dataset} canEdit={canEdit} canManageKeys={canManageKeys} />
+      <TabsContent
+        value="access"
+        forceMount={groupsDirty || undefined}
+        hidden={effectiveTab !== 'access'}
+        className="space-y-6"
+      >
+        <AccessTab
+          dataset={dataset}
+          canEdit={canEdit}
+          canManageKeys={canManageKeys}
+          onGroupsDirtyChange={setGroupsDirty}
+        />
       </TabsContent>
     </Tabs>
   );

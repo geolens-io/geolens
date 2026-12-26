@@ -8,8 +8,15 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.dataset_api_key_list_item_stopped_reason_type_0 import (
+    check_dataset_api_key_list_item_stopped_reason_type_0,
+)
+from ..models.dataset_api_key_list_item_stopped_reason_type_0 import (
+    DatasetApiKeyListItemStoppedReasonType0,
+)
 from dateutil.parser import isoparse
 from typing import cast
+from typing import Literal
 from uuid import UUID
 import datetime
 
@@ -41,6 +48,10 @@ class DatasetApiKeyListItem:
         expires_at (datetime.datetime | None | Unset): Expiry timestamp; null means the key does not expire
         dataset_id (None | Unset | UUID): The dataset a 'dataset_write' or 'dataset_append' key is bound to; null for
             other scopes
+        stopped_reason (DatasetApiKeyListItemStoppedReasonType0 | Literal['withheld'] | None | Unset): Why the key no
+            longer authenticates; null while it does. `account_changed`: the account's role, password, sign-in method or
+            status changed after the key was made, which stops its keys for good. `account_inactive`: the account can't sign
+            in now. `withheld`: the account behind the key stopped it, and only that account and admins are told how.
     """
 
     id: UUID
@@ -54,6 +65,9 @@ class DatasetApiKeyListItem:
     username: str
     expires_at: datetime.datetime | None | Unset = UNSET
     dataset_id: None | Unset | UUID = UNSET
+    stopped_reason: (
+        DatasetApiKeyListItemStoppedReasonType0 | Literal["withheld"] | None | Unset
+    ) = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -96,6 +110,14 @@ class DatasetApiKeyListItem:
         else:
             dataset_id = self.dataset_id
 
+        stopped_reason: Literal["withheld"] | None | str | Unset
+        if isinstance(self.stopped_reason, Unset):
+            stopped_reason = UNSET
+        elif isinstance(self.stopped_reason, str):
+            stopped_reason = self.stopped_reason
+        else:
+            stopped_reason = self.stopped_reason
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -115,6 +137,8 @@ class DatasetApiKeyListItem:
             field_dict["expires_at"] = expires_at
         if dataset_id is not UNSET:
             field_dict["dataset_id"] = dataset_id
+        if stopped_reason is not UNSET:
+            field_dict["stopped_reason"] = stopped_reason
 
         return field_dict
 
@@ -191,6 +215,41 @@ class DatasetApiKeyListItem:
 
         dataset_id = _parse_dataset_id(d.pop("dataset_id", UNSET))
 
+        def _parse_stopped_reason(
+            data: object,
+        ) -> (
+            DatasetApiKeyListItemStoppedReasonType0 | Literal["withheld"] | None | Unset
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                stopped_reason_type_0 = (
+                    check_dataset_api_key_list_item_stopped_reason_type_0(data)
+                )
+
+                return stopped_reason_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            stopped_reason_type_1 = cast(Literal["withheld"], data)
+            if stopped_reason_type_1 != "withheld":
+                raise ValueError(
+                    f"stopped_reason_type_1 must match const 'withheld', got '{stopped_reason_type_1}'"
+                )
+            return stopped_reason_type_1
+            return cast(
+                DatasetApiKeyListItemStoppedReasonType0
+                | Literal["withheld"]
+                | None
+                | Unset,
+                data,
+            )
+
+        stopped_reason = _parse_stopped_reason(d.pop("stopped_reason", UNSET))
+
         dataset_api_key_list_item = cls(
             id=id,
             name=name,
@@ -203,6 +262,7 @@ class DatasetApiKeyListItem:
             username=username,
             expires_at=expires_at,
             dataset_id=dataset_id,
+            stopped_reason=stopped_reason,
         )
 
         dataset_api_key_list_item.additional_properties = d

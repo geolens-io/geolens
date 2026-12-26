@@ -5,13 +5,14 @@ import { render, screen, waitFor, within } from '@/test/test-utils';
 import { StoryCreateDialog } from '../StoryCreateDialog';
 import { StoryDetailsDialog } from '../editor/StoryDetailsDialog';
 import { MarkdownField } from '../editor/MarkdownField';
-import { createStory, updateStory, uploadStoryImage } from '@/api/stories';
+import { createStory, getStoryDraft, updateStory, uploadStoryImage } from '@/api/stories';
 import { ApiError } from '@/api/client';
 import type { StoryDraftResponse, StoryResponse } from '@/types/api';
 
 vi.mock('@/api/stories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/stories')>()),
   createStory: vi.fn(),
+  getStoryDraft: vi.fn(),
   updateStory: vi.fn(),
   uploadStoryImage: vi.fn(),
 }));
@@ -45,6 +46,7 @@ const DRAFT: StoryDraftResponse = {
 };
 
 function renderDetails(props: Partial<ComponentProps<typeof StoryDetailsDialog>> = {}) {
+  vi.mocked(getStoryDraft).mockResolvedValue(props.story ?? DRAFT);
   return render(
     <StoryDetailsDialog story={DRAFT} open onOpenChange={() => {}} onSaved={vi.fn()} onGroupsSaved={vi.fn()} {...props} />,
   );
@@ -89,6 +91,7 @@ describe('StoryDetailsDialog', () => {
 
   it('starts from the story again each time it opens', async () => {
     const user = userEvent.setup();
+    vi.mocked(getStoryDraft).mockResolvedValue(DRAFT);
     const props = { story: DRAFT, onOpenChange: () => {}, onSaved: vi.fn(), onGroupsSaved: vi.fn() };
     const { rerender } = render(<StoryDetailsDialog {...props} open />);
     await user.type(screen.getByLabelText('Title'), ' typed');
@@ -166,7 +169,7 @@ describe('StoryDetailsDialog cover', () => {
     const user = userEvent.setup();
     renderDetails();
     const save = screen.getByRole('button', { name: 'Save details' });
-    expect(save).toBeEnabled();
+    await waitFor(() => expect(save).toBeEnabled());
 
     await user.upload(screen.getByTestId('story-image-input'), new File(['png'], 'cover.png', { type: 'image/png' }));
     await waitFor(() => expect(save).toBeDisabled());

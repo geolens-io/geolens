@@ -61,6 +61,10 @@
     "saving": "Saving…",
     "saved": "Details saved",
     "saveFailed": "Couldn't save the details",
+    "combinedFailed": "Couldn't save the details and groups together. Your edits are still here.",
+    "stillShared": "Saved, but the story isn't private: these groups can still read it, because they were added somewhere else in the meantime: {{groups}}. To close it to them, remove them above and save again.",
+    "sharingReadFailed": "Couldn't check who can read this story. Try again to change sharing. You can still save other details.",
+    "stillSharedUnknown": "Saved, but the story is still shared with at least one group, and the list of groups couldn't be checked.",
     "cover": {
       "heading": "Cover image",
       "hint": "Shown on the story's card and above its first chapter. It changes when you save these details.",
@@ -320,8 +324,6 @@
     "effectRestricted": "Saving changes which groups can read this story.",
     "effectToPrivate": "Saving removes the last group. Only you and admins can read this story.",
     "effectKept": "The groups don't change who can read this story now. They apply if you make it private.",
-    "save": "Save groups",
-    "saving": "Saving groups…",
     "saved": "Groups saved.",
     "savedRestricted": "Groups saved. This story is now shared with specific groups only.",
     "savedPrivate": "Groups removed. Only you and admins can read this story.",
@@ -329,12 +331,17 @@
     "sharedMaps_many": "Groups saved, and {{count}} of your maps are now shared with them.",
     "sharedMaps_other": "Groups saved, and {{count}} of your maps are now shared with them.",
     "failed": "Couldn't save the groups",
+    "mapsCleared": "No maps need sharing now. Review your edits and save again.",
+    "notSaved": "The group change isn't saved yet.",
     "blockedTitle": "Some maps can't be read by these groups",
     "blockedCanShare": "Some people in these groups can't open the maps below. Share your maps with the groups too, or remove the scenes that use them.",
     "blockedCannotShare": "Some people in these groups can't open the maps below, and you can't share all of them. Ask each map's owner to share it with the groups, or remove the scenes that use them.",
     "cannotShareMap": "(you can't share this map)",
     "shareMaps": "Share my maps and save",
-    "sharingRevokesLinks": "A private map you share this way stops working through its share link and embed codes, and layers the groups can't read stay hidden from them."
+    "sharingRevokesLinks": "A private map you share this way stops working through its share link and embed codes, and layers the groups can't read stay hidden from them.",
+    "hiddenTitle": "Some data is hidden from these groups",
+    "hiddenDescription": "The groups are saved, but some people in them can't open the datasets below, so those layers are missing from the story's maps for them. A dataset has to be published and shared with the groups on its Access tab. Only its owner or an admin can do that.",
+    "hiddenFrom": "Can't be opened by: {{groups}}"
   },
   "readerSettings": {
     "heading": "Reader settings",

@@ -7,7 +7,7 @@ see, and each result names why it is listed.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +24,7 @@ from app.modules.catalog.authorization import (
     dataset_write_clause,
     get_user_roles,
 )
+from app.modules.catalog.collections.models import CollectionDataset
 from app.modules.catalog.datasets.domain.models import (
     Dataset,
     DatasetGrant,
@@ -252,6 +253,18 @@ async def _listed(client: AsyncClient, org: str, headers: dict | None, **extra):
     return resp.json()
 
 
+async def _type_counts(
+    client: AsyncClient, org: str, headers: dict | None, **extra
+) -> dict[str, int]:
+    resp = await client.get(
+        "/search/facets/",
+        params={"source_organization": org, **extra},
+        headers=headers or {},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["record_type"]
+
+
 def _reasons(body: dict) -> dict[str, list[str] | None]:
     return {
         f["properties"]["title"]: f["properties"]["attention_reasons"]
@@ -433,6 +446,95 @@ async def test_lists_only_datasets_the_caller_can_edit(
         assert set(_reasons(body)) == {"public", "restricted"}
 
 
+async def test_facet_counts_follow_the_filtered_list(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, owner
+) -> None:
+    session = test_db_session
+    owner_headers, owner_id = owner
+    reader_headers, _ = await create_user(client, admin_auth_header, "editor")
+    org = _org()
+    for name, record_type, health in (
+        ("broken", "vector_dataset", "missing"),
+        ("broken raster", "raster_dataset", "inaccessible"),
+        ("healthy", "vector_dataset", "healthy"),
+    ):
+        dataset = await create_dataset(
+            session,
+            created_by=uuid.UUID(owner_id),
+            name=name,
+            source_organization=org,
+            record_type=record_type,
+        )
+        dataset.source_health = health
+    await session.commit()
+
+    everything = {"vector_dataset": 2, "raster_dataset": 1}
+    # The unfiltered call first, so a cached anonymous answer can't serve both.
+    for headers in (owner_headers, admin_auth_header, reader_headers, None):
+        assert await _type_counts(client, org, headers) == everything
+
+    for headers in (owner_headers, admin_auth_header):
+        counts = await _type_counts(client, org, headers, needs_attention="true")
+        assert counts == {"vector_dataset": 1, "raster_dataset": 1}
+    for headers in (reader_headers, None):
+        assert await _type_counts(client, org, headers, needs_attention="true") == {}
+
+
+async def test_facet_counts_add_up_to_the_results_for_every_other_filter(
+    client: AsyncClient, admin_auth_header: dict, test_db_session, owner
+) -> None:
+    session = test_db_session
+    headers, owner_id = owner
+    org = _org()
+    collection = await create_collection_via_api(
+        client, admin_auth_header, name=f"{org} collection"
+    )
+    # The creation times stand one second apart, on both sides of a UTC midnight.
+    midnight = datetime(2024, 3, 2, tzinfo=timezone.utc)
+    for record_type, created_at, start, end, member in (
+        ("vector_dataset", midnight - _SECOND, 2019, 2021, True),
+        ("raster_dataset", midnight - _SECOND, 2020, 2022, False),
+        ("vector_dataset", midnight, 2020, 2024, False),
+        ("table", midnight, 2021, 2025, True),
+    ):
+        dataset = await create_dataset(
+            session,
+            created_by=uuid.UUID(owner_id),
+            source_organization=org,
+            record_type=record_type,
+            created_at=created_at,
+            temporal_start=date(start, 1, 1),
+            temporal_end=date(end, 12, 31),
+        )
+        if member:
+            session.add(
+                CollectionDataset(
+                    collection_id=uuid.UUID(collection["id"]), dataset_id=dataset.id
+                )
+            )
+    await session.commit()
+
+    everything = {"vector_dataset": 2, "raster_dataset": 1, "table": 1}
+    for caller in (headers, None):
+        # The unfiltered call first, so a cached anonymous answer can't serve
+        # the filtered ones.
+        assert await _type_counts(client, org, caller) == everything
+        for params, expected in (
+            ({"collection_id": collection["id"]}, {"vector_dataset": 1, "table": 1}),
+            ({"date_from": "2024-03-02"}, {"vector_dataset": 1, "table": 1}),
+            ({"date_to": "2024-03-01"}, {"vector_dataset": 1, "raster_dataset": 1}),
+            (
+                {"vintage_start": "2020-01-01"},
+                {"vector_dataset": 1, "raster_dataset": 1, "table": 1},
+            ),
+            ({"vintage_end": "2024-12-31"}, {"vector_dataset": 2, "raster_dataset": 1}),
+        ):
+            counts = await _type_counts(client, org, caller, **params)
+            listed = await _listed(client, org, caller, **params)
+            assert counts == expected, params
+            assert sum(counts.values()) == listed["numberMatched"], params
+
+
 async def test_never_widens_what_the_caller_can_see(
     client: AsyncClient, test_db_session, owner, monkeypatch
 ) -> None:
@@ -461,6 +563,7 @@ async def test_never_widens_what_the_caller_can_see(
     )
     body = await _listed(client, org, headers, needs_attention="true")
     assert body["features"] == []
+    assert await _type_counts(client, org, headers, needs_attention="true") == {}
 
 
 async def test_latest_run_lookup_reads_one_index_entry_per_dataset(

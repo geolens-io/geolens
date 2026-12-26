@@ -21,6 +21,7 @@ from app.modules.catalog.widgets.schemas import StoryBlock, StoryBlocks
 from app.platform.extensions.reader_theme import ReaderTheme
 
 STORY_DOCUMENT_VERSION = 1
+MAX_STORY_CHAPTERS = 200
 # Each block's text is capped too, but 200 chapters of 100 blocks would still
 # allow hundreds of megabytes; real stories stay far below this.
 MAX_STORY_DOCUMENT_BYTES = 2 * 1024 * 1024
@@ -118,7 +119,9 @@ class StoryChapterInput(_Strict):
 
 class StoryDocumentInput(_Strict):
     version: Literal[1] = STORY_DOCUMENT_VERSION
-    chapters: list[StoryChapterInput] = Field(default_factory=list, max_length=200)
+    chapters: list[StoryChapterInput] = Field(
+        default_factory=list, max_length=MAX_STORY_CHAPTERS
+    )
     settings: StorySettings | None = Field(
         default=None, description="Reader settings; absent means every default."
     )
@@ -216,6 +219,27 @@ class StoryGroupsUpdate(_Strict):
     confirm: Literal["share_maps"] | None = Field(
         default=None, description=SHARE_MAPS_DESCRIPTION
     )
+    details: StoryUpdate | None = Field(
+        default=None,
+        description="Story edits to save in the same transaction as the groups.",
+    )
+    confirmed_map_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=MAX_STORY_CHAPTERS,
+        description=(
+            "The exact set of map IDs reviewed in the 409 response. Required "
+            "with `details` and `confirm` to share maps. If the set changes, "
+            "the server returns 409 with the current maps and saves nothing."
+        ),
+    )
+
+
+class StoryHiddenDataset(BaseModel):
+    dataset_id: uuid.UUID
+    title: str
+    group_ids: list[uuid.UUID] = Field(
+        description="The story's new groups that have a member who can't read it."
+    )
 
 
 class StoryGroupsResponse(BaseModel):
@@ -232,6 +256,20 @@ class StoryGroupsResponse(BaseModel):
     shared_map_ids: list[uuid.UUID] = Field(
         default_factory=list,
         description="Maps this request shared with the story's new groups.",
+    )
+    hidden_datasets: list[StoryHiddenDataset] = Field(
+        default_factory=list,
+        description=(
+            "Datasets in the story's maps that some of its new groups can't "
+            "read, so their layers stay hidden from those groups. Lists only "
+            "datasets the caller can read, and nothing while the story is "
+            "internal or public."
+        ),
+    )
+    story: StoryResponse | None = Field(
+        default=None,
+        exclude_if=lambda story: story is None,
+        description="The updated story when the request included details.",
     )
 
 

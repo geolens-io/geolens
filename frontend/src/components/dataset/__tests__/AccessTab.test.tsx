@@ -184,6 +184,53 @@ describe('AccessTab', () => {
     expect(within(header).getByRole('button')).toHaveClass('shrink-0');
   });
 
+  it('asks for an API key beside the API snippet only when reading needs one', () => {
+    const { rerender } = render(<AccessTab dataset={makeDataset({ visibility: 'public' })} />);
+    const snippet = () => screen.getByRole('region', { name: 'curl code example' }).textContent;
+    const hint = /each client also needs an API key in an X-Api-Key header/;
+    expect(snippet()).not.toContain('X-Api-Key');
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+
+    rerender(<AccessTab dataset={makeDataset({ visibility: 'restricted' })} />);
+    expect(snippet()).toMatch(/curl -H "X-Api-Key: YOUR_API_KEY" "http/);
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['on another server', 'https://other.example.com/api/collections/ds-1/items', false],
+    ['that only starts like this server', 'https://catalog.example.com.evil.example/api/collections/ds-1/items', false],
+    ['on another port', 'https://catalog.example.com:8443/api/collections/ds-1/items', false],
+    ['without a scheme on another server', '//other.example.com/api/collections/ds-1/items', false],
+    ['with one slash after the scheme', 'https:/other.example.com/api/collections/ds-1/items', false],
+    ['with no slash after the scheme', 'https:other.example.com/api/collections/ds-1/items', false],
+    ['with backslashes', 'https:\\\\other.example.com\\api\\collections\\ds-1\\items', false],
+    ['with this server as its user name', 'https://catalog.example.com@other.example.com/api/collections/ds-1/items', false],
+    ['with a dot after the host', 'https://catalog.example.com./api/collections/ds-1/items', false],
+    ['on this host without encryption', 'http://catalog.example.com/api/collections/ds-1/items', false],
+    ['that is an IPv6 address', 'https://[::1]/api/collections/ds-1/items', false],
+    ['that cannot be parsed', 'https://[broken/items', false],
+    ['on this server', 'https://CATALOG.example.com:443/api/collections/ds-1/items', true],
+    ['relative to this server', '/collections/ds-1/items', true],
+  ])('names a key for an OGC address %s only when it is ours', (_label, url, ours) => {
+    mockUseDistributions.mockReturnValue({
+      data: { distributions: [{ id: 'dist-ogc', distribution_type: 'ogc_features', url }], total: 1 },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset({ visibility: 'private' })} />);
+    const example = (client: string) => screen.getByRole('region', { name: `${client} code example` }).textContent;
+    const hints = () => screen.queryAllByText(/each client also needs an API key in an X-Api-Key header/).length;
+
+    expect(example('curl')?.includes('X-Api-Key')).toBe(ours);
+    expect(hints()).toBe(ours ? 1 : 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    expect(example('Python')?.includes('X-Api-Key')).toBe(ours);
+    expect(hints()).toBe(ours ? 1 : 0);
+
+    // QGIS connects to this server whatever the distribution says.
+    fireEvent.click(screen.getByRole('button', { name: 'QGIS' }));
+    expect(example('QGIS')).toContain('https://catalog.example.com/api');
+    expect(hints()).toBe(1);
+  });
+
   it('gives the API snippet a keyboard stop named after the client', () => {
     render(<AccessTab dataset={makeDataset()} />);
 
@@ -211,6 +258,27 @@ describe('AccessTab', () => {
     expect(code).toContain('if features\n    else gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")');
     expect(code).toContain(headers);
     expect(screen.getByRole('region', { name: 'Python code example' }).textContent).toBe(code);
+  });
+
+  it('keeps the query of an OGC address from another server in the snippets', () => {
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [
+          {
+            id: 'dist-ogc',
+            distribution_type: 'ogc_features',
+            url: 'https://other.example.com/collections/parks/items?f=json&limit=1',
+          },
+        ],
+        total: 1,
+      },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset()} />);
+
+    const address = 'https://other.example.com/collections/parks/items?f=json';
+    expect(screen.getByRole('region', { name: 'curl code example' })).toHaveTextContent(`"${address}&limit=10"`);
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    expect(screen.getByRole('region', { name: 'Python code example' })).toHaveTextContent(`url = "${address}&limit=5000"`);
   });
 
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
@@ -629,6 +697,20 @@ describe('AccessTab', () => {
         data: { visibility: 'public' },
         starts: { visibility: { id: 'ds-1', visibility: 'private' } },
       });
+    });
+
+    it('claims no success when the server answers with another visibility', () => {
+      render(<AccessTab dataset={makeDataset({ visibility: 'internal' })} canEdit />);
+      selectVisibility('Private');
+      const { onSuccess } = mutate.mock.calls[0][1];
+      vi.mocked(toast.success).mockClear();
+
+      onSuccess(makeDataset({ visibility: 'restricted' }));
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('the visibility is now Restricted.'));
+      expect(toast.success).not.toHaveBeenCalled();
+
+      onSuccess(makeDataset({ visibility: 'private' }));
+      expect(toast.success).toHaveBeenCalledWith('Visibility updated');
     });
 
     it('does not offer restricted as a move', () => {

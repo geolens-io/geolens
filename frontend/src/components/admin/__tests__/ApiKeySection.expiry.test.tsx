@@ -94,6 +94,17 @@ describe('ApiKeySection expiry', () => {
     expect(screen.getByText(/apiKeys\.expiredOn/)).toBeInTheDocument();
   });
 
+  it('shows the server expiry even when the browser clock is a minute behind', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-10T12:00:00Z') });
+    listing([makeKey({ expires_at: '2026-01-10T12:01:00Z', stopped_reason: 'expired' })]);
+    render(<ApiKeySection userId="u1" />);
+
+    expect(screen.getByTitle('apiKeys.expired')).toBeInTheDocument();
+    expect(screen.queryByText('apiKeys.active')).not.toBeInTheDocument();
+    expect(screen.getByText(/apiKeys\.expiredOn/)).toBeInTheDocument();
+    expect(screen.queryByText(/apiKeys\.expiresOn/)).not.toBeInTheDocument();
+  });
+
   it('gives an expired key the inactive status dot', () => {
     listing([makeKey({ expires_at: '2020-01-01T00:00:00Z' })]);
     const { container } = render(<ApiKeySection userId="u1" />);
@@ -131,6 +142,22 @@ describe('ApiKeySection expiry', () => {
     });
 
     expect(container.querySelector('span.rounded-full')).toHaveAttribute('title', 'apiKeys.expired');
+  });
+
+  it('marks a key that an account change stopped and says why', () => {
+    listing([makeKey({ stopped_reason: 'account_changed' })]);
+    const { container } = render(<ApiKeySection userId="u1" />);
+
+    expect(container.querySelector('span.rounded-full')).toHaveAttribute('title', 'apiKeys.stopped');
+    expect(screen.queryByText('apiKeys.active')).not.toBeInTheDocument();
+    expect(screen.getByText('apiKeys.stoppedReason.account_changed')).toBeVisible();
+  });
+
+  it('gives a revoked key no other reason', () => {
+    listing([makeKey({ is_active: false, stopped_reason: 'revoked' })]);
+    render(<ApiKeySection userId="u1" />);
+
+    expect(screen.queryByText(/stoppedReason/)).not.toBeInTheDocument();
   });
 
   it('badges a key bound to one dataset', () => {

@@ -9,7 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 
 from app.modules.catalog.datasets.domain.models import Dataset, Record
-from app.modules.catalog.search.service_candidates import _apply_search_only_filters
+from app.modules.catalog.search.service_candidates import vetting_filters
 from app.modules.catalog.search.service_filters import SearchFilters
 from app.processing.ai.schemas import LLMMapSpec
 from app.standards.ogc.filtering import apply_cql2_filter, compile_feature_cql2
@@ -88,11 +88,12 @@ async def test_search_date_range_ignores_session_timezone(test_db_session, zone)
     named = await _records_created_at_the_day_edges(test_db_session)
     await test_db_session.execute(text(f"SET TIME ZONE '{zone}'"))
     filters = SearchFilters(date_from=date(2026, 3, 10), date_to=date(2026, 3, 10))
-    stmt = _apply_search_only_filters(
+    stmt = vetting_filters(
         select(Record.id).join(Dataset, Dataset.record_id == Record.id),
-        filters,
         None,
         set(),
+        filters,
+        search_only=False,
     )
     assert await _labels(test_db_session, stmt, named) == ["end", "start"]
 

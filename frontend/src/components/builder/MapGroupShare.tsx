@@ -3,12 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { AlertTriangle } from 'lucide-react';
 import { useMapAudienceBusy, useSetMapGroups } from '@/hooks/use-maps';
+import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { MapShareConfirmDialog } from '@/components/builder/MapShareConfirmDialog';
 import { layersHiddenFromGroups } from '@/api/maps';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
-import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { audienceDiffers, groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { getVisibilityLabel } from '@/i18n/labels';
 import { formatMutationError } from '@/lib/error-map';
 import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import type { GroupRef, MapGroupsConfirm, MapGroupsResponse, MapLayerAccessGap } from '@/types/api';
@@ -25,6 +27,8 @@ interface MapGroupShareProps {
   onSaved?: (visibility: string) => void;
   /** Reports the group picker's results list opening and closing. */
   onPickerOpenChange?: (open: boolean) => void;
+  /** Reports whether group changes are waiting for "Save groups". */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }
 
 const SAVED_KEYS: Record<string, string> = {
@@ -33,7 +37,7 @@ const SAVED_KEYS: Record<string, string> = {
 };
 
 export function MapGroupShare({
-  mapId, visibility, groups: current, hasLinks, focusOnOpen, onSaved, onPickerOpenChange,
+  mapId, visibility, groups: current, hasLinks, focusOnOpen, onSaved, onPickerOpenChange, onUnsavedChange,
 }: MapGroupShareProps) {
   const { t } = useTranslation('builder');
   const save = useSetMapGroups(mapId);
@@ -42,6 +46,7 @@ export function MapGroupShare({
   useEffect(() => () => onPickerOpenChange?.(false), [onPickerOpenChange]);
   const pickerRef = useRef<HTMLInputElement>(null);
   const { selected, dirty, edit, reset, announcement, announce } = useGroupDraft(current);
+  useTableDraft(dirty, onUnsavedChange);
   const becomesRestricted = visibility === 'private' && selected.length > 0;
 
   // The layers the server says some chosen group can't read. While set, the
@@ -49,10 +54,14 @@ export function MapGroupShare({
   const [gap, setGap] = useState<MapLayerAccessGap[] | null>(null);
 
   function announceSaved(result: MapGroupsResponse) {
+    const differs = audienceDiffers(visibility, result.visibility);
+    if (differs) {
+      toast.warning(t('dataset:groupShare.audienceDiffers', { visibility: getVisibilityLabel(t, result.visibility) }));
+    }
     const shared = result.shared_dataset_ids?.length ?? 0;
     const hidden = result.hidden_layers?.length ?? 0;
     if (shared === 0 && hidden === 0) {
-      announce(t(SAVED_KEYS[result.visibility] ?? 'share.groups.saved'));
+      if (!differs) announce(t(SAVED_KEYS[result.visibility] ?? 'share.groups.saved'));
       return;
     }
     // The toast's own live region reads this out, so it isn't announced twice.

@@ -46,8 +46,8 @@ describe('NeedsAttentionFilter', () => {
     await user.keyboard(' ');
     expect(useSearchStore.getState().needs_attention).toBe(true);
     expect(useSearchStore.getState().toParams().needs_attention).toBe('true');
-    // Facet counts span the whole visible catalog, not this filter.
-    expect(useSearchStore.getState().toParams('facets').needs_attention).toBeUndefined();
+    // The counts beside the filter describe the filtered list.
+    expect(useSearchStore.getState().toParams('facets').needs_attention).toBe('true');
 
     await user.keyboard(' ');
     expect(useSearchStore.getState().needs_attention).toBe(false);

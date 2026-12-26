@@ -18,7 +18,7 @@ import { useBranding } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
 import { isSafeHttpUrl } from '@/lib/safe-http-url';
 import { postSignInPath } from '@/lib/post-sign-in-path';
-import { writeSessionStorage } from '@/lib/storage';
+import { removeSessionStorage, writeSessionStorage } from '@/lib/storage';
 import {
   GLOBE_VIEW,
   landDotsPath,
@@ -154,7 +154,8 @@ export function LoginPage() {
   const token = useAuthStore((s) => s.token);
   const location = useLocation();
   const navigate = useNavigate();
-  const oauthError = (location.state as { oauthError?: string } | null)?.oauthError;
+  const { oauthError, from: requested } = (location.state as { oauthError?: string; from?: string } | null) ?? {};
+  const from = typeof requested === 'string' && postSignInPath(requested) === requested ? requested : undefined;
   // Break-glass: in SSO-only mode the password form is hidden by default, but a
   // manage_settings admin can still authenticate with a password server-side.
   // Keep that path reachable from the UI (e.g. during an SSO outage) behind an
@@ -164,10 +165,10 @@ export function LoginPage() {
   useEffect(() => {
     if (oauthError) {
       toast.error(getOAuthErrorMessage(oauthError, t));
-      // Drop the consumed error from the entry, keeping the router's idx and key.
-      window.history.replaceState({ ...window.history.state, usr: null }, '', '/login');
+      // A reload restores the destination from this entry without replaying the error.
+      window.history.replaceState({ ...window.history.state, usr: from ? { from } : null }, '', '/login');
     }
-  }, [oauthError, t]);
+  }, [oauthError, from, t]);
 
   const { data: config, isLoading: configLoading, isError: configError } = useQuery({
     queryKey: queryKeys.authConfig.config,
@@ -182,10 +183,20 @@ export function LoginPage() {
     navigate('/');
   }, [navigate]);
 
-  const from = (location.state as { from?: string } | null)?.from;
+  useEffect(() => {
+    // An SSO sign-in leaves the app and returns to a new page load, which reads
+    // the destination from here.
+    if (token) return;
+    if (from) writeSessionStorage('geolens-login-redirect', from);
+    // A destination left by a sign-in nobody finished isn't where this one goes.
+    else removeSessionStorage('geolens-login-redirect');
+  }, [token, from]);
   if (token) {
-    return <Navigate to={postSignInPath(from)} replace />;
+    return <Navigate to={from ?? '/'} replace />;
   }
+
+  // Pressing Sign in on the home page isn't being stopped on the way somewhere.
+  const askedToContinue = !!from && from !== '/';
 
   // In SSO-only mode, treat absent password_login_enabled (older
   // servers) and a config fetch error (fail-open) as "password login allowed".
@@ -284,9 +295,9 @@ export function LoginPage() {
             <h1 className="text-xl font-semibold tracking-[-0.01em] text-foreground">
               {t('signIn')}
             </h1>
-            {(from || (!configLoading && showPasswordForm)) && (
+            {(askedToContinue || (!configLoading && showPasswordForm)) && (
               <p className="mt-1 text-sm text-muted-foreground">
-                {from ? t('common:errors.authenticationRequired') : t('signInHint')}
+                {askedToContinue ? t('common:errors.authenticationRequired') : t('signInHint')}
               </p>
             )}
           </div>

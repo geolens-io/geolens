@@ -23,15 +23,20 @@ from app.modules.auth.schemas import GroupRef
 from app.modules.catalog.authorization import groups_lacking_maps
 from app.modules.catalog.group_sharing import (
     group_refs,
+    lock_groups,
     lock_share_groups,
     refuse_unjoined_groups,
     unshare_sole_group_items,
     write_group_grants,
 )
+from app.modules.catalog.maps.models import MapGroupGrant
 from app.modules.catalog.maps.service import (
+    HiddenDataset,
     check_map_ownership,
+    datasets_hidden_in_maps,
     get_map,
     links_retired_last,
+    lock_map_layers,
     record_map_groups_change,
     set_map_groups,
 )
@@ -39,11 +44,18 @@ from app.modules.catalog.stories.models import Story, StoryGroupGrant
 from app.modules.catalog.stories.service import (
     RESTRICTED_STORY_VISIBILITY,
     StoryReachError,
+    check_visibility_change,
     grouped_visibility,
+    readable_map_ids,
     refuse_blocking_maps,
     scene_map_ids,
     story_grants,
     story_group_ids,
+)
+from app.modules.catalog.write_recheck import (
+    hold_caller_row,
+    recheck_after_locks,
+    write_scope,
 )
 
 T = TypeVar("T")
@@ -62,9 +74,11 @@ class SharedMap:
 
 @dataclass
 class StoryShareResult:
-    # The story's visibility before, or None when nothing changed.
+    # The story's previous visibility, or None when its grants didn't change.
     previous: str | None
     shared_maps: list[SharedMap] = field(default_factory=list)
+    # Datasets in the story's maps that some group added here can't read.
+    hidden_datasets: list[HiddenDataset] = field(default_factory=list)
 
 
 async def story_groups(db: AsyncSession, story_id: uuid.UUID) -> list[GroupRef]:
@@ -164,14 +178,16 @@ async def sharing_blocking_maps(
     attempt: Callable[[], Awaitable[T]],
     actor: Identity,
     confirm: Literal["share_maps"] | None,
+    *,
+    confirmed_map_ids: set[uuid.UUID] | None = None,
 ) -> tuple[T, list[SharedMap]]:
     """Run ``attempt``; when it raises ``StoryReachError`` and ``confirm`` is
     ``share_maps``, share the blocking maps and run it again.
 
     Shares nothing, and re-raises, unless every blocking map is named and
-    ``can_share``. Does not commit: a caller whose second attempt raises
-    leaves the maps unshared, and the links of a map that became restricted
-    are revoked only once that attempt passes.
+    ``can_share``, and any supplied IDs match that set. Does not commit.
+    If the second attempt fails, the maps remain unshared and their links
+    stay valid.
     """
     try:
         return await attempt(), []
@@ -181,6 +197,10 @@ async def sharing_blocking_maps(
             and not exc.unreadable
             and exc.maps
             and all(blocking.can_share for blocking in exc.maps)
+            and (
+                confirmed_map_ids is None
+                or confirmed_map_ids == {blocking.id for blocking in exc.maps}
+            )
         )
         if not fixable:
             raise
@@ -197,7 +217,9 @@ async def set_story_groups(
     *,
     actor: Identity,
     roles: set[str],
+    requested_visibility: str | None = None,
     confirm: Literal["share_maps"] | None = None,
+    confirmed_map_ids: set[uuid.UUID] | None = None,
 ) -> StoryShareResult:
     """Share ``story`` with exactly ``group_ids``.
 
@@ -208,29 +230,46 @@ async def set_story_groups(
     some of whose members can't read a map it uses, unless ``confirm`` shares
     those maps (``sharing_blocking_maps``). Does not commit.
     """
+    write_scope(db).act_as(actor)
     wanted = set(group_ids)
     current = await story_group_ids(db, story.id)
     added, removed = wanted - current, current - wanted
     await refuse_unjoined_groups(db, added, actor, is_admin="admin" in roles)
     previous = story.visibility
-    visibility = grouped_visibility(previous, bool(wanted))
-    if not (added or removed) and visibility == previous:
-        return StoryShareResult(previous=None)
+    visibility = grouped_visibility(requested_visibility or previous, bool(wanted))
 
-    result = StoryShareResult(previous=previous)
-    # Grants on an internal or public story are dormant until it narrows.
-    if visibility == RESTRICTED_STORY_VISIBILITY and story.published is not None:
-        # Groups already reaching the story were checked when they were added.
-        already = current if previous == RESTRICTED_STORY_VISIBILITY else set()
-        reaching = wanted - already
+    result = StoryShareResult(previous=previous if added or removed else None)
+    if visibility != RESTRICTED_STORY_VISIBILITY:
+        await check_visibility_change(db, story, visibility, actor, roles)
+    elif story.published is not None and added:
+        # Retained groups could already read the story, including when
+        # narrowing an internal or public story whose maps have changed.
         map_ids = scene_map_ids(story.published)
+        if confirmed_map_ids:
+            # A map outside the preview can narrow while a reviewed map is
+            # locked. Hold all scene maps in ID order before checking the set.
+            await hold_caller_row(db, actor)
+            await lock_groups(
+                db,
+                set(),
+                select(MapGroupGrant.group_id).where(MapGroupGrant.map_id.in_(map_ids)),
+            )
+            for map_id in sorted(map_ids):
+                await lock_map_layers(db, map_id)
 
         async def admit() -> None:
-            lacking = await groups_lacking_maps(db, map_ids, reaching)
+            lacking = await groups_lacking_maps(db, map_ids, added)
             await refuse_blocking_maps(db, set(), lacking, actor, roles)
 
-        _, result.shared_maps = await sharing_blocking_maps(db, admit, actor, confirm)
+        _, result.shared_maps = await sharing_blocking_maps(
+            db, admit, actor, confirm, confirmed_map_ids=confirmed_map_ids
+        )
 
+    if confirmed_map_ids and not result.shared_maps:
+        raise StoryReachError([], 0, {})
+    await recheck_after_locks(db)
+    if not (added or removed) and visibility == previous:
+        return result
     await write_group_grants(
         db,
         StoryGroupGrant,
@@ -242,4 +281,15 @@ async def set_story_groups(
     )
     story.visibility = visibility
     await db.flush()
+    if visibility == RESTRICTED_STORY_VISIBILITY:
+        # A story that was never published will show the maps of its draft. A
+        # draft keeps scenes on maps its author can no longer open, and the
+        # answer must not say what those draw.
+        shown = await readable_map_ids(
+            db,
+            scene_map_ids(story.published or story.draft),
+            actor.id,
+            "admin" in roles,
+        )
+        result.hidden_datasets = await datasets_hidden_in_maps(db, shown, added, actor)
     return result

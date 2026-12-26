@@ -60,6 +60,8 @@ describe('useFacets', () => {
       q: 'marsh', geometry: '{"type":"Point","coordinates":[0,0]}', spatial_predicate: 'within',
       geometry_type: 'Point', keywords: 'coast,water', srid: '4326', source_organization: 'Agency',
       datetime: '2024-01-01/..', exclude_synthetic: 'false',
+      date_from: '2024-01-01', date_to: '2024-03-01',
+      vintage_start: '2023-01-01', vintage_end: '2023-12-31',
     };
     state.restoreParams(filters);
     const { result } = renderHook(() => useFacets());
@@ -70,8 +72,6 @@ describe('useFacets', () => {
     act(() => state.setSortBy('title'));
     act(() => useSearchStore.setState({
       limit: 50, record_type: 'vector_dataset', collection_id: 'other',
-      date_from: '2024-01-01', date_to: '2024-03-01',
-      vintage_start: '2023-01-01', vintage_end: '2023-12-31',
     }));
     expect(mockFetchFacets).toHaveBeenCalledTimes(1);
 

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { roleLabel } from '@/components/admin/role-label';
 import { ChevronDown, User, LogOut, Settings, Shield, Plus, Database, FolderOpen, Map, Menu, Layers, Upload, LogIn, LifeBuoy, Sun, Moon } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
+import { SignInLink } from '@/components/auth/SignInLink';
 import { useAuth } from '@/hooks/use-auth';
 import { useReportDialog } from '@/lib/report';
 import { usePermissions } from '@/hooks/use-permissions';
@@ -165,10 +166,10 @@ function UserMenu() {
   if (!user) {
     return (
       <Button variant="outline" size="sm" asChild>
-        <Link to="/login">
+        <SignInLink>
           <LogIn className="h-4 w-4 me-1" />
           {tAuth('signIn')}
-        </Link>
+        </SignInLink>
       </Button>
     );
   }
@@ -401,14 +402,13 @@ function MobileNav() {
             {!user && (
               <>
                 <Separator className="my-2" />
-                <Link
-                  to="/login"
+                <SignInLink
                   className={mobileNavLinkClass({ isActive: false })}
                   onClick={() => setOpen(false)}
                 >
                   <LogIn className="h-4 w-4 me-2" />
                   {tAuth('signIn')}
-                </Link>
+                </SignInLink>
               </>
             )}
           </nav>

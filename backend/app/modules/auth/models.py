@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import (
     Boolean,
@@ -286,6 +287,11 @@ class GroupMember(Base):
     )
 
 
+ApiKeyStoppedReason = Literal[
+    "revoked", "expired", "account_changed", "account_inactive"
+]
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     __table_args__ = (
@@ -349,6 +355,26 @@ class ApiKey(Base):
     )
 
     user: Mapped["User"] = relationship("User", lazy="selectin")
+
+    def stopped_reason(self, now: datetime) -> ApiKeyStoppedReason | None:
+        """Why this key no longer authenticates, or None while it does.
+
+        The resolver refuses a key for exactly these reasons, and the key
+        lists report them. ``account_changed`` is a stale ``key_epoch``, which
+        role, password, sign-in method and account status changes all advance,
+        so which of them it was isn't known. Signing out doesn't advance it.
+        """
+        if not self.is_active:
+            return "revoked"
+        if self.expires_at is not None and self.expires_at <= now:
+            return "expired"
+        if self.user is None:
+            return "account_inactive"
+        if self.key_epoch != self.user.key_epoch:
+            return "account_changed"
+        if not self.user.is_active or self.user.status != "active":
+            return "account_inactive"
+        return None
 
 
 class RefreshToken(Base):

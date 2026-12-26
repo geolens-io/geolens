@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 from urllib.parse import urlencode
 
@@ -540,6 +540,13 @@ async def search_facets_endpoint(
     collection_id: uuid.UUID | None = Query(
         None, description="Filter by collection membership"
     ),
+    date_from: date | None = Query(None, description="Filter created_at >="),
+    date_to: date | None = Query(None, description="Filter created_at <="),
+    vintage_start: date | None = Query(
+        None, description="Filter data_vintage_start >="
+    ),
+    vintage_end: date | None = Query(None, description="Filter data_vintage_end <="),
+    needs_attention: bool = Query(False, description="As in /search/datasets/"),
     user: Identity | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> FacetCountResponse:
@@ -564,6 +571,11 @@ async def search_facets_endpoint(
         spatial_predicate=spatial_predicate,
         geometry_geojson=geometry_geojson,
         collection_id=collection_id,
+        date_from=date_from,
+        date_to=date_to,
+        vintage_start=vintage_start,
+        vintage_end=vintage_end,
+        needs_attention=needs_attention,
     )
 
     facet_cache_key: str | None = None

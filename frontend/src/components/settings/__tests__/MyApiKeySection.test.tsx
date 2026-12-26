@@ -122,6 +122,22 @@ describe('GLUX-002 / GLUX-014: MyApiKeySection control semantics', () => {
     expect(revokedText).not.toHaveClass('sr-only');
   });
 
+  it.each(['account_changed', 'account_inactive'] as const)(
+    'shows a key stopped by %s as stopped, with the reason',
+    (reason) => {
+      vi.mocked(useMyApiKeys).mockReturnValue({
+        data: [makeKey({ stopped_reason: reason })],
+        isLoading: false,
+      } as unknown as ReturnType<typeof useMyApiKeys>);
+
+      render(<MyApiKeySection />);
+
+      expect(screen.getByText('admin:apiKeys.stopped')).toBeVisible();
+      expect(screen.queryByText('admin:apiKeys.active')).not.toBeInTheDocument();
+      expect(screen.getByText(new RegExp(`stoppedReason\\.${reason}`))).toBeVisible();
+    },
+  );
+
   it('renders the non-secret key fingerprint', () => {
     vi.mocked(useMyApiKeys).mockReturnValue({
       data: [makeKey({ fingerprint: 'abcd1234…wxyz' })],

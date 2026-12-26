@@ -33,7 +33,7 @@ import { toast } from 'sonner';
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 vi.mock('@/components/builder/MapGroupShare', () => ({
-  MapGroupShare: ({ visibility, hasLinks, focusOnOpen, onSaved, onPickerOpenChange }: { visibility: string; hasLinks: boolean; focusOnOpen?: boolean; onSaved?: (v: string) => void; onPickerOpenChange?: (open: boolean) => void }) => (
+  MapGroupShare: ({ visibility, hasLinks, focusOnOpen, onSaved, onPickerOpenChange, onUnsavedChange }: { visibility: string; hasLinks: boolean; focusOnOpen?: boolean; onSaved?: (v: string) => void; onPickerOpenChange?: (open: boolean) => void; onUnsavedChange?: (unsaved: boolean) => void }) => (
     <div
       data-testid="map-group-share"
       data-visibility={visibility}
@@ -45,6 +45,9 @@ vi.mock('@/components/builder/MapGroupShare', () => ({
       </button>
       <button type="button" onClick={() => onPickerOpenChange?.(true)}>
         stub open picker
+      </button>
+      <button type="button" onClick={() => onUnsavedChange?.(true)}>
+        stub change groups
       </button>
     </div>
   ),
@@ -2612,6 +2615,33 @@ describe('sharing a map with groups', () => {
     await user.click(screen.getByRole('button', { name: 'stub open picker' }));
     await user.keyboard('{Escape}');
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('asks before closing over a group change nobody saved', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    setup({ visibility: 'restricted', groups: [SURVEYORS], hasShareToken: false, onOpenChange });
+
+    await user.click(screen.getByRole('button', { name: 'stub change groups' }));
+    await user.keyboard('{Escape}');
+    expect(await screen.findByRole('alertdialog', { name: 'Close without saving who has access?' })).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('stays open while a group change is being saved', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    vi.mocked(useMapAudienceBusy).mockReturnValue(true);
+    setup({ visibility: 'restricted', groups: [SURVEYORS], hasShareToken: false, onOpenChange });
+
+    await user.click(screen.getByRole('button', { name: 'stub change groups' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    vi.mocked(useMapAudienceBusy).mockReturnValue(false);
   });
 
   it('opens the group editor on a private map without changing visibility', async () => {

@@ -11,6 +11,7 @@ from app.core.dependencies import get_client_ip, get_db
 from app.core.identity import Identity
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.auth.dependencies import require_permission
+from app.modules.catalog.authorization import check_public_visibility_allowed
 from app.modules.catalog.group_sharing import GroupNotJoinedError, UnknownGroupsError
 from app.modules.catalog.stories.groups import (
     audit_shared_maps,
@@ -18,9 +19,11 @@ from app.modules.catalog.stories.groups import (
     set_story_groups,
     story_groups,
 )
+from app.modules.catalog.stories.router import save_story_details
 from app.modules.catalog.stories.schemas import (
     StoryGroupsResponse,
     StoryGroupsUpdate,
+    StoryHiddenDataset,
 )
 from app.modules.catalog.stories.service import (
     STORY_NOT_FOUND,
@@ -41,10 +44,10 @@ router = APIRouter(prefix="/stories", tags=["Stories"], responses=ERROR_RESPONSE
 _CONFLICT = {
     **CONFLICT_RESPONSE,
     "description": (
-        "Maps the published story uses that some new groups can't read "
+        "Maps the published story uses that some new readers can't read "
         "(`detail.code` `maps_narrower_than_story`, the maps under "
-        "`detail.maps`), or another change holding the story's lock (no "
-        "`detail.code`)."
+        "`detail.maps`), a changed set of confirmed maps, or another change "
+        "holding the story's lock (no `detail.code`)."
     ),
 }
 
@@ -76,10 +79,19 @@ async def set_story_groups_endpoint(
     becomes private. Internal and public stories keep their audience. 404 for
     an unknown group.
 
+    Optional `details` apply as in PATCH, together with the group changes.
+    The server checks the resulting audience and saves both changes or neither.
+
     409 `maps_narrower_than_story` when the published story uses maps some
-    member of a new group can't read: `detail.maps` names the ones you can
-    read, each with `can_share`, and `detail.unreadable_maps` counts the
-    rest; see `confirm`.
+    new reader can't read. `detail.maps` names the ones you can read, each
+    with `can_share`, and `detail.unreadable_maps` counts the rest. Only
+    restricted stories can use `confirm` to share maps with groups. Widening
+    to internal or public requires maps that already reach that audience.
+
+    Retry with `confirm` set to `share_maps` and `confirmed_map_ids` set to
+    the IDs from `detail.maps`. Group-only requests may omit the IDs for
+    compatibility. If the maps change, review the new 409 response. When
+    no maps remain, retry without confirmation.
     """
     story = await get_story(db, story_id)
     if story is None:
@@ -98,9 +110,27 @@ async def set_story_groups_endpoint(
             },
         )
     story, roles = await lock_story(db, story_id, user)
+    requested = None
+    if body.details is not None:
+        if body.details.visibility is not None:
+            requested = body.details.visibility.value
+        await check_public_visibility_allowed(db, user, requested, user_roles=roles)
+    # Only a group-only request can come from a client predating map IDs.
+    reviewed = None
+    if body.confirm and (
+        body.details is not None or body.confirmed_map_ids is not None
+    ):
+        reviewed = set(body.confirmed_map_ids or ())
     try:
         result = await set_story_groups(
-            db, story, body.group_ids, actor=user, roles=roles, confirm=body.confirm
+            db,
+            story,
+            body.group_ids,
+            actor=user,
+            roles=roles,
+            confirm=body.confirm,
+            confirmed_map_ids=reviewed,
+            requested_visibility=requested,
         )
     except StoryReachError as exc:
         raise reach_conflict(exc) from exc
@@ -128,12 +158,22 @@ async def set_story_groups_endpoint(
                 ip_address=get_client_ip(request),
             ),
         )
-    # Read before the commit expires the row.
-    visibility = story.visibility
-    groups = await story_groups(db, story_id)
-    await db.commit()
-    return StoryGroupsResponse(
-        visibility=visibility,
-        groups=groups,
+    updated = None
+    if body.details is not None:
+        updated = await save_story_details(
+            db, story, body.details, user, roles, request
+        )
+    response = StoryGroupsResponse(
+        story=updated,
+        visibility=story.visibility,
+        groups=await story_groups(db, story_id),
         shared_map_ids=[map_.id for map_ in result.shared_maps],
+        hidden_datasets=[
+            StoryHiddenDataset(
+                dataset_id=hidden.id, title=hidden.title, group_ids=hidden.group_ids
+            )
+            for hidden in result.hidden_datasets
+        ],
     )
+    await db.commit()
+    return response
