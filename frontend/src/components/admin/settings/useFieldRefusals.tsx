@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { ApiError } from '@/api/client';
 import { describeFieldErrors } from '@/lib/error-map';
 
@@ -17,7 +17,7 @@ export function useFieldRefusals<K extends string>(
   fields: Record<K, { id: string; label: string }>,
   { saveError, dismissedFieldKeys = [], onDismissFieldErrors }: FieldRefusalProps,
   form: {
-    values: Record<string, unknown>;
+    editedDuringReset: (key: string) => boolean;
     discard: () => void;
     onReset: (key: string) => Promise<boolean | void>;
   },
@@ -57,14 +57,11 @@ export function useFieldRefusals<K extends string>(
     form.discard();
     onDismissFieldErrors?.(keys);
   };
-  const valuesRef = useRef(form.values);
-  valuesRef.current = form.values;
   const onReset = async (key: string) => {
-    const sent = form.values[key];
     const succeeded = await form.onReset(key);
     // A field edited after the reset was sent holds a draft the server never
     // saw, so its refusal stands.
-    if (succeeded === true && valuesRef.current[key] === sent) onDismissFieldErrors?.([key]);
+    if (succeeded === true && !form.editedDuringReset(key)) onDismissFieldErrors?.([key]);
     return succeeded;
   };
 

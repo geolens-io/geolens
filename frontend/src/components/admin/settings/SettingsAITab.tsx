@@ -114,7 +114,7 @@ export function SettingsAITab({ settings, envOnly, onSave, onReset: submitReset,
     Boolean(embeddingStats?.current_run);
 
   const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, AI_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
-  const { fieldError, invalidProps, invalidMessage, discard, onReset } = useFieldRefusals(refusable, refusals, { values, ...form });
+  const { fieldError, invalidProps, invalidMessage, discard, onReset } = useFieldRefusals(refusable, refusals, form);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isProbing, setIsProbing] = useState(false);
   const [probe, setProbe] = useState<AIProbeReport | null>(null);

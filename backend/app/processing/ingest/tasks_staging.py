@@ -20,6 +20,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.async_io import await_draining, run_in_thread_draining
 from app.core.failure_reason import FixedReason, redact_failure_reason
+from app.platform.gdal_argv import is_option_like_layer_name
 from app.platform.jobs.models import ARCHIVE_PENDING_METADATA_KEY, IngestJob
 from app.platform.source_layer import same_layer
 from app.platform.storage import get_storage
@@ -365,8 +366,8 @@ _REPLACEMENT_LAYER_MISSING = FixedReason(
 
 
 def _shown_names(names: list[str]) -> str:
-    """Names from the source for a failure sentence, through the redaction ``fill`` skips."""
-    return redact_failure_reason(" ".join(", ".join(first_names(names)).split()))
+    """Names from the source for a failure sentence, redacted one by one."""
+    return ", ".join(first_names(names))
 
 
 def replacement_layer(layers: list[dict], recorded: str | None) -> str:
@@ -390,15 +391,15 @@ def replacement_layer(layers: list[dict], recorded: str | None) -> str:
 def record_source_layer(job: IngestJob, info: dict, file_path: str) -> None:
     """Record the layer the job reads, as the file spells it, for the next replacement.
 
-    A one-layer format such as CSV has no layer name of its own, and GDAL then
-    gives the staged file's.
+    GDAL names a layer without a name of its own after the file. The staged
+    copy's name differs from upload to upload, so that one isn't recorded. Nor
+    is a name starting with '-', which GDAL would read as an option.
     """
     name = info.get("layer_name")
-    if (
-        name
-        and len(name) <= 500
-        and (info.get("all_layers") or name != Path(file_path).stem)
-    ):
+    if not name or len(name) > 500 or is_option_like_layer_name(name):
+        return
+    stem = Path(file_path).stem
+    if name != stem or stem == Path(job.source_filename or "").stem:
         job.source_layer = name
 
 

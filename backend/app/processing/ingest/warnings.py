@@ -9,6 +9,8 @@ the router before ``JobStatusResponse`` goes out.
 from collections.abc import Sequence
 from typing import Literal, NotRequired, TypedDict
 
+from app.core.failure_reason import INTERNAL_FAILURE_REASON, redact_failure_reason
+
 
 class ReservedRenameDetail(TypedDict):
     original: str
@@ -151,8 +153,33 @@ def make_zm_dropped_warning(features: int) -> ZmDroppedWarning | None:
 
 
 def first_names(names: Sequence[str], limit: int = 20) -> list[str]:
-    """The first ``limit`` names, with an ellipsis for the rest."""
-    return [*names[:limit], "\u2026"] if len(names) > limit else [*names]
+    """The first ``limit`` names, fit to store and show, with an ellipsis for the rest."""
+    shown = [_shown_name(name) for name in names[:limit]]
+    return [*shown, "\u2026"] if len(names) > limit else shown
+
+
+# Zero-width characters that Persian and Indic spelling needs. They can't
+# reorder text, unlike the other unprintable format characters.
+_JOINERS = "\u200c\u200d"
+
+
+def _shown_name(name: str) -> str:
+    """A source's own name on one line, without credentials, cut to 200 characters.
+
+    Redaction comes before the cut, since it only knows a credential it sees
+    whole. Its cost grows with the square of the length, so a name past 2,000
+    characters is shown as an ellipsis.
+    """
+    if len(name) > 2000:
+        return "\u2026"
+    line = "".join(
+        char if char.isprintable() or char in _JOINERS else "\ufffd"
+        for char in " ".join(name.split())
+    )
+    shown = redact_failure_reason(line)
+    if shown == INTERNAL_FAILURE_REASON:
+        return "\u2026"
+    return shown[:200] + "\u2026" if len(shown) > 200 else shown
 
 
 def source_parts_skipped(

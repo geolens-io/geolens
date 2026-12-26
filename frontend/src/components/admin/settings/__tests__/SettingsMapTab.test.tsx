@@ -254,12 +254,37 @@ describe('SettingsMapTab hints', () => {
     const user = userEvent.setup();
     renderMapTab();
     const add = screen.getByRole('button', { name: /add/i });
-    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute('aria-disabled', 'true');
 
     await user.type(screen.getByLabelText(/name/i), 'Aerial');
-    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute('aria-disabled', 'true');
     await user.type(screen.getByLabelText(/tile url/i), 'https://example.com/world.pmtiles');
-    expect(add).toBeEnabled();
+    expect(add).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('keeps the keyboard focus on Add, which does nothing while the archive is read or the form is empty', async () => {
+    let answer!: (header: { tileType: number }) => void;
+    vi.mocked(PMTiles).mockClear();
+    vi.mocked(PMTiles).mockImplementationOnce(function (this: { getHeader: () => Promise<{ tileType: number }> }) {
+      this.getHeader = () => new Promise((resolve) => { answer = resolve; });
+    } as unknown as typeof PMTiles);
+    const user = userEvent.setup();
+    renderMapTab();
+    await user.type(screen.getByLabelText(/name/i), 'Aerial');
+    await user.type(screen.getByLabelText(/tile url/i), 'https://example.com/world.pmtiles');
+    const add = screen.getByRole('button', { name: /add/i });
+    add.focus();
+    await user.keyboard('{Enter}');
+    expect(add).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(PMTiles).toHaveBeenCalledTimes(1);
+
+    answer({ tileType: 2 });
+    expect(await screen.findByText('https://example.com/world.pmtiles')).toBeInTheDocument();
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(add).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByText(/must contain/i)).not.toBeInTheDocument();
   });
 
   it('says what happens to a default view outside the range', () => {

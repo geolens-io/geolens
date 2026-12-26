@@ -9,16 +9,19 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from app.core.config import settings
+from app.modules.catalog.datasets.domain.models import Dataset
 from app.platform.jobs.models import IngestJob
 from app.platform.jobs.router import get_retry_capability
 from app.processing.ingest import ogr
 from app.processing.ingest.gdal_drivers import only_layer_with_features
 from app.platform.extensions.defaults_catalog_port import DefaultCatalogPort
 from app.processing.ingest.tasks import reupload_file
+from app.processing.ingest.tasks_staging import record_source_layer, replacement_layer
 from app.processing.ingest.tasks_vector import ingest_file
+from app.processing.ingest.warnings import first_names, source_parts_skipped
 from tests.test_geodatabase_attachments_omitted import (  # noqa: F401 -- fixture
     _geodatabase,
     failing,
@@ -123,6 +126,18 @@ def _shapefile_zip(tmp: Path, *names: str) -> Path:
     return target
 
 
+async def _import_without_record(harness: _Harness) -> Dataset:  # noqa: F811
+    """A dataset of 3 points whose import recorded no layer, as releases before 1.38."""
+    dataset = await harness.first_import(_gpkg(harness.tmp_path, single=True))
+    await harness.session.execute(
+        update(IngestJob)
+        .where(IngestJob.dataset_id == dataset.id)
+        .values(source_layer=None)
+    )
+    await harness.session.commit()
+    return await harness.reload(dataset.id)
+
+
 async def _pending_job(harness: _Harness, path: Path) -> uuid.UUID:  # noqa: F811
     job = IngestJob(
         source_filename=path.name,
@@ -200,7 +215,7 @@ async def test_the_worker_refuses_geodatabase_layers_beside_attachment_tables(
 async def test_a_replacement_without_a_layer_leaves_the_dataset_alone(
     harness: _Harness,  # noqa: F811
 ):
-    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
+    dataset = await _import_without_record(harness)
     version = dataset.current_version
     job_id = await harness.upload_job(dataset, _gpkg(harness.tmp_path))
 
@@ -568,8 +583,8 @@ async def test_a_replacement_never_switches_layers_unasked(
 async def test_a_replacement_without_a_recorded_layer_asks_for_one(
     harness: _Harness,  # noqa: F811
 ):
-    """Even when only one layer has features. A GeoJSON's layer is just its file's name."""
-    dataset = await harness.first_import(_geojson(harness.tmp_path / "in.geojson", 3))
+    """Even when only one layer has features."""
+    dataset = await _import_without_record(harness)
     job_id = await harness.upload_job(
         dataset, _gpkg_with_empty(harness.tmp_path, "empty", "places")
     )
@@ -728,3 +743,81 @@ async def test_a_manifest_update_never_switches_layers_unasked(
     )
     assert shown.json()["error_code"] == "replacement_layer_missing"
     assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 2)
+
+
+async def test_a_restore_leaves_no_layer_on_record(harness: _Harness):  # noqa: F811
+    dataset = await harness.first_import(
+        _workbook(harness.tmp_path, Current=2, Archive=0)
+    )
+    both = _workbook(harness.tmp_path, Current=3, Archive=4)
+    again = both.with_name("again.xlsx")
+    shutil.copy(both, again)
+    await harness.replace(dataset, both, {"layer_name": "Archive"})
+    await harness.restore(await harness.reload(dataset.id), 1)
+    job_id = await harness.upload_job(await harness.reload(dataset.id), again)
+
+    with pytest.raises(ogr.LayerRequiredError):
+        await harness.commit_and_run(dataset, job_id, {})
+
+    assert (await harness.run_for(job_id)).error_code == "layer_required"
+    assert await _sheet(harness, await harness.reload(dataset.id)) == ("Current", 2)
+
+
+@pytest.mark.parametrize(
+    ("layer", "path", "recorded"),
+    [
+        ("roads", "/staging/roads.gpkg", "roads"),
+        ("roads", "/staging/0c1f_roads.gpkg", "roads"),
+        ("0c1f_roads", "/staging/0c1f_roads.kml", None),
+        ("-roads", "/staging/0c1f_roads.zip", None),
+    ],
+    ids=["file-kept-its-name", "staged", "staged-file-name", "dash"],
+)
+@pytest.mark.parametrize("several", [False, True])
+def test_only_a_name_that_opens_the_layer_again_is_recorded(
+    layer, path, recorded, several
+):
+    job = IngestJob(source_filename=f"roads{Path(path).suffix}")
+    layers = [{"name": layer}, {"name": "notes"}] if several else None
+
+    record_source_layer(job, {"layer_name": layer, "all_layers": layers}, path)
+
+    assert job.source_layer == recorded
+
+
+def test_names_from_a_source_are_cut_and_cleaned():
+    whole = ["地図 – Straße.kml", "خانه\u200cها", "क्\u200dष"]
+    crafted = ["n" * 2000, "n" * 2001, "a\x1b[31m\nb\u202ec", " ", *whole]
+
+    shown = first_names(crafted + ["x"] * 30)
+
+    assert len(shown) == 21
+    assert shown[:4] == [
+        "n" * 200 + "\u2026",
+        "\u2026",
+        "a\ufffd[31m b\ufffdc",
+        "\u2026",
+    ]
+    assert shown[4:7] == whole
+
+
+@pytest.mark.parametrize("before", [0, 150])
+def test_a_password_that_reaches_past_the_cut_is_not_shown(before):
+    secret = "Zq7" * 80
+    name = f"{'n' * before} postgresql://bob:{secret}@h/db"
+
+    for shown in (
+        first_names([name])[0],
+        source_parts_skipped(empty_layers=[name])["empty_layers"][0],
+        _refusal([name, "roads"]),
+        _refusal(["roads"], recorded=name),
+    ):
+        assert "Zq7" not in shown
+        assert "postgresql://redacted@h/db" in shown
+
+
+def _refusal(names: list[str], recorded: str | None = None) -> str:
+    layers = [{"name": name, "feature_count": 1} for name in names]
+    with pytest.raises(ogr.LayerRequiredError) as refused:
+        replacement_layer(layers, recorded)
+    return str(refused.value)

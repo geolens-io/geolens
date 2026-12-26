@@ -15,9 +15,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete, update
 
+from app.core.config import settings
+from app.core.db.models import AppSetting
+from app.core.persistent_config import RESTRICT_PUBLIC_VISIBILITY
+from app.modules.catalog.maps.models import Map
 from app.modules.embed_tokens.models import EmbedToken
-from tests.factories import create_map_via_api
+from tests.conftest import _create_test_user
+from tests.factories import create_map_via_api, get_user_id
 
 PASSWORD = "TestPass1234!"  # Meets 12-char + 3-class policy
 
@@ -94,7 +100,12 @@ async def test_default_sort_is_unchanged_created_at_descending(
 
 
 async def _add_embed_token(
-    session, map_id: str, *, is_active: bool, expires_in: timedelta = timedelta(days=30)
+    session,
+    map_id: str,
+    *,
+    is_active: bool,
+    expires_in: timedelta = timedelta(days=30),
+    created_by: uuid.UUID | None = None,
 ) -> None:
     """Attach one embed token to a map, bypassing the edition-gated mint API.
 
@@ -112,6 +123,7 @@ async def _add_embed_token(
             scoped_dataset_ids=[],
             expires_at=datetime.now(timezone.utc) + expires_in,
             is_active=is_active,
+            created_by=created_by,
         )
     )
     await session.commit()
@@ -457,3 +469,62 @@ async def test_an_expired_embed_token_neither_lists_nor_counts(
     assert _names(listed) == [f"{token} b"]
     assert listed["total"] == 1
     assert listed["tokens"][0]["embed_token_count"] == 0
+
+
+@pytest.fixture
+async def public_visibility_restricted(test_db_session):
+    """Leaves publishing to admins only, as committed in the settings table."""
+    key = RESTRICT_PUBLIC_VISIBILITY.key
+    test_db_session.add(AppSetting(key=key, value={"v": True}))
+    await test_db_session.commit()
+    yield
+    await test_db_session.execute(delete(AppSetting).where(AppSetting.key == key))
+    await test_db_session.commit()
+
+
+@pytest.mark.anyio
+async def test_lists_only_maps_that_still_admit_their_embed_token(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    test_db_session,
+    public_visibility_restricted,
+):
+    """A private map is listed for an admin's token, not for an editor's token
+    the public-visibility rule blocks. A public map counts either."""
+    token = f"madm{uuid.uuid4().hex[:10]}"
+    admin_id = await get_user_id(test_db_session, settings.geolens_admin_username)
+    _, editor_id = await _create_test_user(client, admin_auth_header, "editor")
+    blocked = await create_map_via_api(client, admin_auth_header, name=f"{token} a")
+    admitted = await create_map_via_api(client, admin_auth_header, name=f"{token} b")
+    public_id = await _publish(client, admin_auth_header, f"{token} c")
+    for map_id, minter in (
+        (blocked["id"], uuid.UUID(editor_id)),
+        (admitted["id"], admin_id),
+        (public_id, uuid.UUID(editor_id)),
+    ):
+        await _add_embed_token(
+            test_db_session, map_id, is_active=True, created_by=minter
+        )
+
+    listed = await _list(client, admin_auth_header, search=token, sort="map_name")
+    assert sorted(_names(listed)) == [f"{token} b", f"{token} c"]
+    assert listed["total"] == 2
+    assert [row["embed_token_count"] for row in listed["tokens"]] == [1, 1]
+
+
+@pytest.mark.anyio
+async def test_a_map_shared_with_groups_is_not_listed_for_an_embed_token(
+    client: AsyncClient, admin_auth_header: dict, test_db_session
+):
+    """A map shared with groups admits no embed token, so none lists it."""
+    token = f"mgrp{uuid.uuid4().hex[:10]}"
+    shared = await create_map_via_api(client, admin_auth_header, name=token)
+    await _add_embed_token(test_db_session, shared["id"], is_active=True)
+    await test_db_session.execute(
+        update(Map)
+        .where(Map.id == uuid.UUID(shared["id"]))
+        .values(visibility="restricted")
+    )
+    await test_db_session.commit()
+
+    assert (await _list(client, admin_auth_header, search=token))["total"] == 0

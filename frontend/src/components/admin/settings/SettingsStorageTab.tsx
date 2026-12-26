@@ -72,7 +72,7 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
     tile_cache_ttl: { id: 'tile-cache-ttl', label: t('settings.uploads.tileCacheTtl') },
     max_datasets_per_user: { id: 'max-datasets-per-user', label: t('settings.uploads.maxDatasetsPerUser') },
     max_story_image_mb_per_user: { id: 'max-story-image-mb-per-user', label: t('settings.uploads.maxStoryImageMbPerUser') },
-  }, refusals, { values, ...form });
+  }, refusals, form);
   // The stats route needs manage_users, which a settings-only operator may lack.
   // A revoked permission leaves earlier stats in the query cache, so the render
   // checks it too.

@@ -70,7 +70,7 @@ export function SettingsNetworkTab({ settings, envOnly, onSave, onReset: submitR
     ogc_items_max_page_size: { id: 'ogc-items-max-page-size', label: t('settings.network.ogcItemsMaxPageSize') },
     semantic_search_rate_limit: { id: 'semantic-search-rate-limit', label: t('settings.network.semanticSearchRateLimit') },
     basemap_proxy_rate_limit: { id: 'basemap-proxy-rate-limit', label: t('settings.network.basemapProxyRateLimit') },
-  }, refusals, { values, ...form });
+  }, refusals, form);
 
   // Notification channel status + test-send.
   const { data: notifStatus, isLoading: notifLoading } = useNotificationStatus();

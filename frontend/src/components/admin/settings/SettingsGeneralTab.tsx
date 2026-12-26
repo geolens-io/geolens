@@ -59,7 +59,7 @@ export function SettingsGeneralTab({ settings, envOnly, onSave, onReset: submitR
     public_app_url: { id: 'public-app-url', label: t('settings.general.publicAppUrl') },
     public_api_url: { id: 'public-api-url', label: t('settings.general.publicApiUrl') },
     privacy_url: { id: 'privacy-url', label: t('settings.general.privacyUrl') },
-  }, refusals, { values, ...form });
+  }, refusals, form);
   const retentionRaw = values.audit_retention_days as string;
   const retentionDays = parseRetentionDays(retentionRaw);
   const retentionInvalid = retentionDays === undefined;

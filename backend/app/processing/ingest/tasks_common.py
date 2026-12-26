@@ -340,13 +340,17 @@ def _append_job_warning(job, warning: "IngestJobWarning") -> None:
 
 
 def _record_skipped_parts(job, skipped: "SourcePartsSkipped | None") -> None:
-    """Record what the import left out of its file, for the job's status."""
+    """Record what the import left out of its file, for the job's status.
+
+    An accepted job keeps what its held job recorded: it gets the layer by
+    name, so it no longer counts the empty ones itself.
+    """
     from app.platform.jobs.models import SOURCE_PARTS_SKIPPED_METADATA_KEY
 
     if skipped is not None:
         job.user_metadata = {
-            **(job.user_metadata or {}),
             SOURCE_PARTS_SKIPPED_METADATA_KEY: skipped,
+            **(job.user_metadata or {}),
         }
 
 

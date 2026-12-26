@@ -918,7 +918,7 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
     login_rate_limit: { id: 'login-rate-limit', label: t('settings.security.loginRateLimitLabel') },
     access_token_expire_minutes: { id: 'access-token-expire', label: t('settings.security.accessTokenExpire') },
     refresh_token_expire_days: { id: 'refresh-token-expire', label: t('settings.security.refreshTokenExpire') },
-  }, refusals, { values, ...form });
+  }, refusals, form);
   const { providers, allProviders, providersKnown } = useOAuthProviders();
   const { data: notifStatus } = useNotificationStatus();
   const [pendingReset, setPendingReset] = useState<string | null>(null);
