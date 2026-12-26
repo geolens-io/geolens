@@ -86,6 +86,13 @@ class LayerPreview(BaseModel):
     name: str
     feature_count: int | None = None
     field_count: int | None = None
+    crs_required: bool | None = Field(
+        default=None,
+        description=(
+            "True when this layer needs a source CRS supplied with srid_override. "
+            "Null when the preview could not check this layer. In either case, import it individually."
+        ),
+    )
 
 
 class PreviewResponse(BaseModel):
@@ -128,6 +135,28 @@ class PreviewResponse(BaseModel):
     attachments_omitted: bool | None = Field(
         default=None,
         description="True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.",
+    )
+    crs_required: bool = Field(
+        default=False,
+        description="True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.",
+    )
+    coordinates_outside_lonlat: bool = Field(
+        default=False,
+        description=(
+            "True when the preview detects coordinates outside the longitude and "
+            "latitude range in geometry read as EPSG:4326. This advisory check uses "
+            "available bounds and a limited sample of geometry. False means no "
+            "problem was detected. Without srid_override, the import removes "
+            "geometry outside that range. The preview skips table coordinate columns."
+        ),
+    )
+    left_out_formats: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Data formats GeoLens detected but left out of a ZIP import, such as GeoJSON. "
+            "An empty list means no omissions were detected. This can also happen "
+            "when the ZIP directory is unreadable or a format or driver is unrecognized."
+        ),
     )
 
 

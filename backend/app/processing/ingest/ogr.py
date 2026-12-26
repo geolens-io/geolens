@@ -14,6 +14,7 @@ import structlog
 
 from app.core.config import settings
 from app.core.failure_reason import FixedReason
+from app.core.missing_crs import check_missing_crs
 from app.core.crs_uri import parse_crs_uri
 from app.core.runtime.staging import (
     GDAL_HEADER_FILE_REDIRECT_ENV,
@@ -26,6 +27,7 @@ from app.processing.ingest.shapefile_source import (
     zip_dataset_root,
 )
 from app.platform.column_names import LOADED_ROW_KEY
+from app.platform.vector_preview import geojson_sample_extents, needs_sample_extents
 from app.platform.service_items import materialise_oapif_items, recognise_esri_oapif
 from app.platform.service_endpoints import (
     assert_endpoints_stay_on_origin,
@@ -76,7 +78,11 @@ from app.processing.ingest.gdal_drivers import (
     offered_layers,
     only_layer_with_features,
 )
-from app.processing.ingest.geojson_crs import flag_unresolved_crs
+from app.processing.ingest.geojson_crs import (
+    check_sibling_crs,
+    flag_unresolved_crs,
+    unresolved_from_report,
+)
 from app.core.async_io import run_in_thread_draining
 from app.processing.ingest.validation import validate_content_directives
 from app.processing.raster.vrt import gdal_service_safe_env, gdal_vector_safe_env
@@ -500,11 +506,14 @@ def _strip_ogr_driver_list(stderr_text: str) -> str:
 class OgrinfoResult(TypedDict, total=False):
     srid: int | None
     geometry_type: str | None
+    extent: list[float] | None
+    sample_extents: list[tuple[float, float, float, float]]
     layer_name: str
     feature_count: int | None
     columns: list[dict[str, str]]
     sample_rows: list[dict]
     all_layers: list[dict] | None
+    layer_crs_required: dict[str, bool | None]
     attachments_omitted: bool | None
     # The file holds a layer that all_layers doesn't offer.
     layers_omitted: bool
@@ -810,8 +819,42 @@ def extract_srid_from_json(coord_system: dict) -> int | None:
     return None
 
 
+def _layer_geometry(layer: dict, driver: str | None) -> OgrinfoResult:
+    fields = layer.get("geometryFields") or []
+    first = fields[0] if fields else {}
+    coord_system = layer.get("coordinateSystem") or first.get("coordinateSystem") or {}
+    crs_ident = (coord_system.get("projjson") or {}).get("id") or {}
+    return {
+        "driver": driver,
+        "geometry_type": first.get("type"),
+        "srid": extract_srid_from_json(coord_system),
+        "crs_id": (
+            f"{crs_ident['authority']}:{crs_ident['code']}"
+            if crs_ident.get("authority") and crs_ident.get("code") is not None
+            else None
+        ),
+    }
+
+
+def _layer_needs_crs(path: str, driver: str | None, layer: dict) -> bool | None:
+    info = _layer_geometry(layer, driver)
+    unresolved = unresolved_from_report(info)
+    if unresolved is None:
+        return None
+    return bool(
+        check_missing_crs(
+            file_path=path,
+            has_geometry=info["geometry_type"] is not None,
+            detected_srid=info["srid"],
+            srid_override=None,
+            crs_unresolved=unresolved,
+            driver=driver,
+        )
+    )
+
+
 def _extract_common_layer_metadata(
-    data: dict, layer_name: str | None
+    data: dict, layer_name: str | None, *, file_path: str | None = None
 ) -> tuple[dict, dict]:
     """Extract the target layer and common metadata from parsed ogrinfo JSON.
 
@@ -864,17 +907,6 @@ def _extract_common_layer_metadata(
                 target_layer = lyr
                 break
 
-    geom_fields = target_layer.get("geometryFields", [])
-    geometry_type: str | None = None
-    coord_system = target_layer.get("coordinateSystem", {})
-    if geom_fields:
-        geometry_type = geom_fields[0].get("type")
-        # coordinateSystem may be nested inside geometryFields
-        if not coord_system:
-            coord_system = geom_fields[0].get("coordinateSystem", {})
-    srid = extract_srid_from_json(coord_system or {})
-    crs_ident = ((coord_system or {}).get("projjson") or {}).get("id") or {}
-
     columns = [
         {
             "name": f.get("name", ""),
@@ -884,9 +916,10 @@ def _extract_common_layer_metadata(
         for f in target_layer.get("fields", [])
     ]
 
+    geom_fields = target_layer.get("geometryFields", [])
     metadata = {
-        "srid": srid,
-        "geometry_type": geometry_type,
+        **_layer_geometry(target_layer, data.get("driverShortName")),
+        "extent": geom_fields[0].get("extent") if geom_fields else None,
         "layer_name": target_layer.get("name", ""),
         "feature_count": target_layer.get("featureCount"),
         "columns": columns,
@@ -894,13 +927,16 @@ def _extract_common_layer_metadata(
         "layers_omitted": len(layers) < len(all_found),
         "attachments_omitted": len(layers) < len(all_found)
         and data.get("driverShortName") == GEODATABASE_DRIVER,
-        "driver": data.get("driverShortName"),
-        "crs_id": (
-            f"{crs_ident['authority']}:{crs_ident['code']}"
-            if crs_ident.get("authority") and crs_ident.get("code") is not None
-            else None
-        ),
     }
+    if all_layers and file_path is not None:
+        # The selected layer gets its final CRS check after flag_unresolved_crs.
+        metadata["layer_crs_required"] = {
+            layer.get("name", ""): _layer_needs_crs(
+                file_path, metadata["driver"], layer
+            )
+            for layer in layers
+            if layer is not target_layer
+        }
     _refuse_project_table(metadata)
     return target_layer, metadata
 
@@ -1046,7 +1082,9 @@ async def run_ogrinfo(
     if proc.returncode == 0:
         try:
             data = json.loads(stdout.decode(errors="replace"))
-            _, metadata = _extract_common_layer_metadata(data, layer_name)
+            _, metadata = _extract_common_layer_metadata(
+                data, layer_name, file_path=file_path
+            )
             if layer_name or not metadata["driver"]:
                 # ogrinfo reported only the named layer, or no format.
                 metadata["attachments_omitted"] = attachments_omitted_unread(
@@ -1157,19 +1195,28 @@ async def run_ogrinfo_preview(
     if proc.returncode == 0:
         try:
             data = json.loads(stdout.decode(errors="replace"))
-            target_layer, metadata = _extract_common_layer_metadata(data, layer_name)
+            target_layer, metadata = _extract_common_layer_metadata(
+                data, layer_name, file_path=file_path
+            )
             # A named layer the report lacks goes to the targeted fallback,
             # which fails as ogrinfo does for a missing layer.
             if not layer_name or target_layer.get("name") == layer_name:
-                metadata["sample_rows"] = [
-                    feat.get("properties", {})
-                    for feat in target_layer.get("features", [])
-                ]
+                features = target_layer.get("features", [])
+                metadata["sample_rows"] = [f.get("properties", {}) for f in features]
+                started = time.monotonic()
+                metadata = await flag_unresolved_crs(file_path, metadata)
+                await check_sibling_crs(file_path, metadata, started)
+                if metadata["geometry_type"] is not None and needs_sample_extents(
+                    file_path, metadata
+                ):
+                    metadata["sample_extents"] = await run_in_thread_draining(
+                        geojson_sample_extents, features
+                    )
                 if not metadata["driver"]:
                     metadata["attachments_omitted"] = attachments_omitted_unread(
                         None, file_path
                     )
-                return await flag_unresolved_crs(file_path, metadata)
+                return metadata
         except KeyError:
             if not layer_name:
                 # No layers in JSON output but command succeeded — return empty shell.
@@ -1189,7 +1236,9 @@ async def run_ogrinfo_preview(
             pass  # Fall through to fallback
 
     # Fallback: summary only (no sample rows)
+    started = time.monotonic()
     info = await run_ogrinfo(file_path, layer_name=layer_name)
+    await check_sibling_crs(file_path, info, started)
     info.setdefault("columns", [])
     info["sample_rows"] = []
     return info

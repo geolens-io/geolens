@@ -25,6 +25,7 @@ from sqlalchemy import text
 
 from app.core.async_io import run_in_thread_draining
 from app.platform.sql_text import quote_ident_for_text
+from app.platform.vector_preview import needs_sample_extents
 
 if TYPE_CHECKING:
     from app.processing.ingest.ogr import OgrinfoResult
@@ -270,7 +271,79 @@ def _json_safe(v: Any) -> Any:
     return str(v)
 
 
-def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
+# The optional longitude warning must not pull a large geometry column into
+# memory. Dictionary encoding can expand even a small chunk into large rows.
+_MAX_SAMPLE_CHUNK_BYTES = 1024 * 1024
+_MAX_SAMPLE_WKB_BYTES = 128 * 1024
+
+
+def _sample_groups(pf: pq.ParquetFile, geom_col: str, limit: int) -> list[int]:
+    """Prefix of row groups whose geometry chunks fit before Arrow reads them."""
+    remaining = _MAX_SAMPLE_CHUNK_BYTES
+    groups = []
+    try:
+        index = pf.schema.names.index(geom_col)
+    except ValueError:
+        return []
+    for i in range(min(limit, pf.num_row_groups)):
+        group = pf.metadata.row_group(i)
+        chunk = group.column(index)
+        if chunk.path_in_schema != geom_col:
+            break
+        remaining -= max(chunk.total_compressed_size, chunk.total_uncompressed_size)
+        if remaining < 0:
+            break
+        groups.append(i)
+        limit -= group.num_rows
+        if limit <= 0:
+            break
+    return groups
+
+
+def _inspect_wkb(pf: pq.ParquetFile, geom_col: str, info: dict, limit: int) -> None:
+    """Reuse the required type probe for any sampled bounds."""
+    probe = info["geometry_type"] is None
+    groups = None
+    if probe:
+        info["geometry_type"] = "Unknown (any)"
+    else:
+        groups = _sample_groups(pf, geom_col, limit) if limit else []
+        if not groups:
+            return
+
+    import shapely
+
+    for batch in pf.iter_batches(
+        batch_size=256 if probe else limit, columns=[geom_col], row_groups=groups
+    ):
+        values = batch.column(0)
+        if probe and values.null_count == len(values):
+            limit = 0
+            continue
+        # Check Arrow offsets before copying any optional WKB into Python.
+        if values.slice(0, limit).nbytes > _MAX_SAMPLE_WKB_BYTES:
+            limit = 0
+        for i in range(len(values)):
+            if i >= limit and not probe:
+                return
+            value = values[i]
+            if not value.is_valid:
+                continue
+            geom = shapely.from_wkb(
+                value.as_py(), on_invalid="raise" if probe else "ignore"
+            )
+            if probe:
+                info["geometry_type"] = geom.geom_type
+                probe = False
+            if i < limit and geom is not None and not geom.is_empty:
+                info.setdefault("sample_extents", []).append(geom.bounds)
+        # Only the first batch can overlap the five preview rows.
+        limit = 0
+        if not probe:
+            return
+
+
+def _open_and_inspect(file_path: str, sample_limit: int) -> tuple[pq.ParquetFile, dict]:
     """Open a parquet file and derive the ogrinfo-shaped metadata (blocking)."""
     pf = pq.ParquetFile(file_path)
     geo = _read_geo_metadata(pf)
@@ -296,21 +369,6 @@ def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
         declared = [g for g in col_meta.get("geometry_types") or [] if g]
         if declared:
             geometry_type = declared[0]
-        else:
-            # Our own exporter writes an empty geometry_types list; probe the
-            # first non-null WKB value instead. Preview-grade only — the real
-            # type is derived from PostGIS after load.
-            geometry_type = "Unknown (any)"
-            for batch in pf.iter_batches(batch_size=256, columns=[geom_col]):
-                for wkb in batch.column(0).to_pylist():
-                    if wkb is not None:
-                        import shapely
-
-                        geometry_type = shapely.from_wkb(wkb).geom_type
-                        break
-                else:
-                    continue
-                break
 
     columns = [
         {"name": f.name, "type": _ogr_type_name(f.type)}
@@ -326,6 +384,17 @@ def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
         "all_layers": None,
         "attachments_omitted": False,
     }
+    if geom_col is not None:
+        limit = 0
+        if sample_limit > 0 and srid == 4326:
+            # GeoParquet stores 3D boxes as xmin, ymin, zmin, xmax, ymax, zmax.
+            bbox = col_meta.get("bbox")
+            if isinstance(bbox, list) and len(bbox) in (4, 6):
+                half = len(bbox) // 2
+                info["extent"] = bbox[:2] + bbox[half : half + 2]
+            if needs_sample_extents(file_path, info):
+                limit = min(sample_limit, 5)
+        _inspect_wkb(pf, geom_col, info, limit)
     return pf, info
 
 
@@ -338,7 +407,7 @@ async def parquet_info(file_path: str, sample_limit: int = 0) -> "OgrinfoResult"
     """
 
     def _read() -> dict:
-        pf, info = _open_and_inspect(file_path)
+        pf, info = _open_and_inspect(file_path, sample_limit)
         if sample_limit > 0:
             attr_names = [c["name"] for c in info["columns"]]
             rows: list[dict] = []

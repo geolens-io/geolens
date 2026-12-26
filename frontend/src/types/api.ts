@@ -303,9 +303,11 @@ export type MessageResponse = components['schemas']['RegisterResponse'];
 export type SignupResponse = components['schemas']['RegisterResponse'];
 
 // The API declares detected geometry columns as an open dict; the import form reads these three.
-// `crs_unresolved` and `attachments_omitted` are optional here because a service preview is read through this type and has neither.
-export type FilePreviewResponse = Omit<components['schemas']['PreviewResponse'], 'detected_geometry_columns' | 'crs_unresolved' | 'attachments_omitted'> & {
+// The CRS and attachment flags are optional here because a service preview is read through this type and has none of them.
+export type FilePreviewResponse = Omit<components['schemas']['PreviewResponse'], 'detected_geometry_columns' | 'crs_unresolved' | 'attachments_omitted' | 'crs_required' | 'coordinates_outside_lonlat'> & {
   crs_unresolved?: boolean;
+  crs_required?: boolean;
+  coordinates_outside_lonlat?: boolean;
   attachments_omitted?: boolean | null;
   detected_geometry_columns?: {
     x_column: string | null;
@@ -318,6 +320,18 @@ export type FilePreviewResponse = Omit<components['schemas']['PreviewResponse'],
 export type CommitImportRequest = Omit<components['schemas']['CommitRequest'], 'visibility' | 'strict_cog'> & {
   visibility?: string;
   strict_cog?: boolean;
+};
+
+// A remounted form also needs the inputs that aren't part of a valid request.
+export type ImportDraft = CommitImportRequest & {
+  invalidSrid?: string;
+  geometrySelection?: {
+    mode: 'auto' | 'manual' | 'none';
+    type: 'latlng' | 'wkt';
+    xColumn: string;
+    yColumn: string;
+    wktColumn: string;
+  };
 };
 
 export type CommitImportResponse = components['schemas']['CommitResponse'];
@@ -797,6 +811,8 @@ export interface FileEntry {
   rejectedLayerCount?: number;
   /** The latest commit's request, so a refused commit's review keeps the user's edits. */
   commitRequest?: CommitImportRequest | null;
+  /** What the review form holds, committed or not, so a remount starts from it. */
+  draftRequest?: ImportDraft | null;
 }
 
 /** Canonical data-kind union used by TypeTag, StatusPill, and import utilities */

@@ -3,23 +3,28 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Link as LinkIcon } from 'lucide-react';
 import { ApiError } from '@/api/client';
-import { previewFile, commitImport, getJobStatus, cancelJob } from '@/api/ingest';
+import { commitImport, getJobStatus, cancelJob } from '@/api/ingest';
 import {
   clearUrlImport,
   attachUrlImportCommit,
   peekUrlImport,
+  previewUrlImport,
+  setUrlImportDraft,
   startUrlImport,
+  urlImportDraft,
   type UrlImportSession,
 } from '@/api/url-import-session';
 import { useJobStatus, useUploadConfig } from '@/components/import/hooks/use-ingest';
+import { needsLayerChoice } from '@/lib/import-preview';
 import { describeFailureReason } from '@/lib/failure-reason';
 import type {
   CommitImportRequest,
   UrlUploadKind,
 } from '@/types/api';
-import { allowedTilesetExtensions, isFilePreview, isRasterPreview, isTilesetPreview } from './utils';
+import { allowedTilesetExtensions, crsFormProps, isFilePreview, isRasterPreview, isTilesetPreview, layerOptionLabel } from './utils';
 import { ImportPreview } from './ImportPreview';
 import { ImportMetadataForm } from './ImportMetadataForm';
+import { OmittedDataNotes } from './OmittedDataNotes';
 import { UploadKindChoice } from './UploadKindChoice';
 import { JobProgress } from './JobProgress';
 import { Button } from '@/components/ui/button';
@@ -83,7 +88,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   const [url, setUrl] = useState(initialUrl);
   const [filename, setFilename] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewFile>> | null>(null);
+  const [previewData, setPreviewData] = useState<Awaited<ReturnType<typeof previewUrlImport>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Survives a resume, where previewData does not.
   const [isRaster, setIsRaster] = useState(false);
@@ -203,8 +208,10 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
       setStep('previewing');
       setError(null);
       try {
-        const preview = await previewFile(id);
+        const preview = await previewUrlImport(id);
         if (!mountedRef.current) return;
+        const session = peekUrlImport();
+        if (session?.jobId === id && session.layerChangeFailed) setError(t('urlImport.previewFailed'));
         setPreviewData(preview);
         setStep('review');
       } catch (err) {
@@ -326,7 +333,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
           err instanceof ApiError ? err.message : t('urlImport.commitFailed');
         setError(msg);
         try {
-          const preview = await previewFile(committingJobId);
+          const preview = await previewUrlImport(committingJobId);
           if (!mountedRef.current) return;
           setPreviewData(preview);
           setStep('review');
@@ -382,9 +389,11 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
     setStep('previewing');
     setError(null);
     try {
-      const preview = await previewFile(jobId, layerName);
+      const preview = await previewUrlImport(jobId, layerName);
+      if (!mountedRef.current) return;
       setPreviewData(preview);
     } catch (err) {
+      if (!mountedRef.current) return;
       const msg = err instanceof ApiError ? err.message : t('urlImport.previewFailed');
       setError(msg);
       toast.error(msg);
@@ -397,7 +406,7 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
     // gates its submit on `isCommitting`), but the handler guards too, as the
     // layer picker and reset do: the UI half only holds for the tree that
     // rendered it.
-    if (!jobId || !previewData || commitInFlight) return;
+    if (!jobId || !previewData || commitInFlight || needsLayerChoice(previewData)) return;
 
     setStep('committing');
     setError(null);
@@ -482,42 +491,44 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
   if ((step === 'review' || step === 'committing') && previewData) {
     const raster = isRasterPreview(previewData);
     const fp = isFilePreview(previewData) ? previewData : null;
+    const missingLayer = needsLayerChoice(fp);
+    const draftLayer = fp && (fp.layers?.length ?? 0) > 1 ? fp.layer_name : null;
     return (
       <div className="space-y-4">
         <ImportPreview preview={previewData} />
         {fp && (fp.layers?.length ?? 0) > 1 && (
           <div className="space-y-2">
             <Label htmlFor="url-import-layer">{t('urlImport.layerLabel')}</Label>
-            <Select value={fp.layer_name} onValueChange={handleLayerChange} disabled={commitInFlight}>
+            <Select required value={missingLayer ? '' : fp.layer_name} onValueChange={handleLayerChange} disabled={commitInFlight}>
               <SelectTrigger id="url-import-layer" className="w-full">
-                <SelectValue />
+                <SelectValue placeholder={t('layerPicker.title')} />
               </SelectTrigger>
               <SelectContent>
                 {fp.layers?.map((layer) => (
                   <SelectItem key={layer.name} value={layer.name}>
-                    {layer.name}
+                    {layerOptionLabel(layer, t)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
         )}
-        {fp?.attachments_omitted && (
-          <p className="text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
-        )}
+        {fp && <OmittedDataNotes preview={fp} />}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <ImportMetadataForm
           defaultName={previewData.source_filename ?? fp?.layer_name ?? ''}
-          detectedCrs={raster ? previewData.crs_epsg : (fp?.crs ?? null)}
-          crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
+          {...(raster ? crsFormProps(previewData, t) : fp ? crsFormProps(fp, t) : { detectedCrs: null })}
           onCommit={handleCommit}
           isCommitting={commitInFlight}
+          needsLayerChoice={missingLayer}
           isRaster={raster}
           isTileset={isTilesetPreview(previewData)}
           previewData={raster ? previewData : undefined}
           previewColumns={fp?.columns}
           detectedGeometryType={fp?.geometry_type}
           detectedGeometryColumns={fp?.detected_geometry_columns}
+          initialRequest={urlImportDraft(draftLayer)}
+          onDraftChange={(request) => setUrlImportDraft(draftLayer, request)}
         />
         <Button
           variant="outline"
@@ -608,12 +619,12 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               disabled={!!jobId}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={!url.trim() || !!jobId}
-              className="bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] disabled:opacity-40 dark:hover:bg-primary/90"
             >
               {t('urlImport.fetch')}
             </button>

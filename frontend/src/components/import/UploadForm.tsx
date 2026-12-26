@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   startUploadEntry,
   startLayerPreview,
+  setUploadEntryDraft,
   commitUploadEntry,
   commitUploadEntries,
   commitUploadFanOut,
@@ -124,6 +125,7 @@ function toFileEntry(
   se: UploadSessionEntry,
   t: TFunction<'import'>,
   onQuota: (msg: string) => void,
+  canTrack: boolean,
 ): FileEntry {
   return {
     id: se.id,
@@ -131,7 +133,8 @@ function toFileEntry(
     fileName: se.fileName,
     status: se.status === 'committed' ? 'tracking' : se.status,
     jobId: se.jobId,
-    previewData: se.previewData,
+    // The parent preview describes only the selected layer. Tracking uses its archive warning.
+    previewData: !canTrack && se.status === 'committed' && se.commitVia === 'fan-out' ? null : se.previewData,
     uploadKind: se.kind,
     error: deriveSessionEntryError(se, t, onQuota),
     progress: se.progress,
@@ -142,6 +145,7 @@ function toFileEntry(
     canRetryFanOut: se.fanOut ? canRetryFanOut(se.fanOut) : undefined,
     rejectedLayerCount: se.fanOut?.filter((r) => r.status === 'rejected').length,
     commitRequest: se.request,
+    draftRequest: se.draft,
   };
 }
 
@@ -239,7 +243,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
   }, [setPhase, queryClient]);
 
   const showBatch = useCallback((batch: UploadBatchSnapshot) => {
-    setEntries(batch.entries.map((se) => toFileEntry(se, t, setQuotaNotice)));
+    setEntries(batch.entries.map((se) => toFileEntry(se, t, setQuotaNotice, batch.canTrack)));
     setFanOutResults(batch.fanOutResults);
     if (batch.autoOpenVrt) setAutoOpenVrt(true);
     setCanTrack(batch.canTrack);
@@ -471,6 +475,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
           onCommitAllAsVrt={handleCommitAllAsVrt}
           onRemove={removeEntry}
           onSheetChange={handleSheetChange}
+          onDraftChange={setUploadEntryDraft}
           // Wire fan-out handler
           onIngestAllLayers={handleIngestAllLayers}
           isCommitting={entries.some((e) => e.status === 'committing')}

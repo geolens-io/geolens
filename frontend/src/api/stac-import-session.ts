@@ -35,7 +35,7 @@ export interface StacImportContext {
   catalogInfo: StacConnectResponse;
   collections: StacCollectionSummary[];
   selectedCollection: StacCollectionSummary;
-  searchResult: { items: StacItemSummary[]; matched: number | null };
+  searchResult: { items: StacItemSummary[]; matched: number | null; usedCursors: string[] };
   selectedItemIds: string[];
   // The item-search state, so a reattached form shows the same filters and
   // can still load the next page.

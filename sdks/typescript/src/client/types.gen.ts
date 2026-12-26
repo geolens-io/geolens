@@ -8161,6 +8161,12 @@ export type LayerPreview = {
      * Field Count
      */
     field_count?: number | null;
+    /**
+     * Crs Required
+     *
+     * True when this layer needs a source CRS supplied with srid_override. Null when the preview could not check this layer. In either case, import it individually.
+     */
+    crs_required?: boolean | null;
 };
 
 /**
@@ -11959,6 +11965,24 @@ export type PreviewResponse = {
      * True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
      */
     attachments_omitted?: boolean | null;
+    /**
+     * Crs Required
+     *
+     * True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.
+     */
+    crs_required?: boolean;
+    /**
+     * Coordinates Outside Lonlat
+     *
+     * True when the preview detects coordinates outside the longitude and latitude range in geometry read as EPSG:4326. This advisory check uses available bounds and a limited sample of geometry. False means no problem was detected. Without srid_override, the import removes geometry outside that range. The preview skips table coordinate columns.
+     */
+    coordinates_outside_lonlat?: boolean;
+    /**
+     * Left Out Formats
+     *
+     * Data formats GeoLens detected but left out of a ZIP import, such as GeoJSON. An empty list means no omissions were detected. This can also happen when the ZIP directory is unreadable or a format or driver is unrecognized.
+     */
+    left_out_formats?: Array<string>;
 };
 
 /**

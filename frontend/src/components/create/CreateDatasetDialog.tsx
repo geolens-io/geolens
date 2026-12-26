@@ -230,7 +230,7 @@ export function CreateDatasetDialog({ open, onOpenChange }: CreateDatasetDialogP
                         <Trash2 className="h-4 w-4" />
                       </Button>
                       {refusedColumn?.id === col.id && (
-                        <p id={`column-refused-${col.id}`} role="alert" className="basis-full text-sm text-destructive">
+                        <p id={`column-refused-${col.id}`} role="alert" className="basis-full text-sm text-destructive wrap-anywhere">
                           {refusedColumn.reason}
                         </p>
                       )}

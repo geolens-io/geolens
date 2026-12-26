@@ -110,7 +110,7 @@ async function driveToConfirmStep({ withSearchState = false } = {}) {
   });
   mockSearchStacItems.mockResolvedValue({
     items: [ITEM],
-    matched: 1,
+    matched: withSearchState ? 2 : 1,
     returned: 1,
     next_page: withSearchState ? { cursor: 'cursor-2' } : null,
   });

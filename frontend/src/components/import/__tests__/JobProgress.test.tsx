@@ -101,6 +101,20 @@ it.each([true, false])('gates the raster map handoff on effective permission: %s
   else expect(screen.queryByRole('link', { name: 'Add to Map' })).not.toBeInTheDocument();
 });
 
+it.each([
+  ['warns when no rows came in', 0, 1],
+  ['stays quiet when rows came in', 3, 0],
+  ['stays quiet when no rows are counted', null, 0],
+])('after an import it %s (%s)', (_label, rows, notices) => {
+  mockUseJobStatus.mockReturnValue({
+    data: failedJob({ status: 'complete', dataset_id: 'ds-1', error_message: null, rows_processed: rows }),
+    isLoading: false,
+  });
+  render(<JobProgress jobId="job-1" onReset={vi.fn()} />);
+  expect(screen.queryAllByText(/^This dataset has no rows/)).toHaveLength(notices);
+  expect(screen.getByRole('link', { name: 'View Dataset' })).toBeInTheDocument();
+});
+
 it('uses the provided COG downloader for the imported dataset and reports failures', async () => {
   const customDownload = vi.fn<typeof downloadCog>().mockRejectedValue(new Error('Download failed'));
   mockUseJobStatus.mockReturnValue({

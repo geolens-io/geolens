@@ -6,10 +6,22 @@ import type { IngestJobWarning, JobStatusResponse } from '@/types/api';
 interface IngestWarningsBannerProps {
   job: Pick<
     JobStatusResponse,
-    'warnings' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
+    'warnings' | 'warning_message' | 'source_parts_skipped' | 'archive_failed' | 'temporal_parse_errors'
   >;
   className?: string;
   compact?: boolean;
+}
+
+function WarningMessage({ message }: { message: string }) {
+  const { t } = useTranslation('import');
+  const collision = /^Table name '([a-z0-9_]+)' (already exists|is reserved), using '([a-z0-9_]+)'$/.exec(message);
+  if (!collision) return <p>{message}</p>;
+  const [, original, reason, replacement] = collision;
+  return (
+    <p>{t(reason === 'is reserved' ? 'warnings.tableNameReserved' : 'warnings.tableNameTaken', {
+      original, replacement,
+    })}</p>
+  );
 }
 
 function ReservedRenameBody({
@@ -159,6 +171,22 @@ function SourcePartsSkippedBody({
   );
 }
 
+/** What the banner lists for a job. A publish manifest's warnings are read by the publishing client. */
+function bannerContent(job: IngestWarningsBannerProps['job']) {
+  const warnings = (job.warnings ?? []).filter((warning) => !warning.kind.startsWith('manifest_'));
+  const message = job.warning_message?.trim();
+  const temporalErrors = job.temporal_parse_errors ?? {};
+  const skipped = job.source_parts_skipped;
+  const count = warnings.length + Number(!!message) + Number(!!skipped) + Number(!!job.archive_failed)
+    + Number(Object.keys(temporalErrors).length > 0);
+  return { warnings, message, temporalErrors, skipped, count };
+}
+
+/** Whether the banner shows anything for a job. */
+export function hasIngestWarnings(job: IngestWarningsBannerProps['job']): boolean {
+  return bannerContent(job).count > 0;
+}
+
 export function IngestWarningsBanner({
   job,
   className,
@@ -167,15 +195,8 @@ export function IngestWarningsBanner({
   const { t } = useTranslation('import');
   const [expanded, setExpanded] = useState(!compact);
   const detailsId = useId();
-  // A publish manifest's warnings are read by the publishing client.
-  const warnings = (job.warnings ?? []).filter(
-    (warning) => !warning.kind.startsWith('manifest_'),
-  );
-  const temporalErrors = job.temporal_parse_errors ?? {};
+  const { warnings, message, temporalErrors, skipped, count } = bannerContent(job);
   const hasTemporalErrors = Object.keys(temporalErrors).length > 0;
-  const skipped = job.source_parts_skipped;
-  const count = warnings.length + Number(!!skipped) + Number(!!job.archive_failed) + Number(hasTemporalErrors);
-  const hasAny = count > 0;
   const hasDataLoss = warnings.some((warning) =>
     warning.kind === 'dbf_truncation_collision' ||
     warning.kind === 'zm_dropped' ||
@@ -184,7 +205,7 @@ export function IngestWarningsBanner({
     !!(skipped?.attributes_at_risk || skipped?.ignored_files.length) ||
     hasTemporalErrors;
 
-  if (!hasAny) {
+  if (count === 0) {
     return null;
   }
 
@@ -203,7 +224,7 @@ export function IngestWarningsBanner({
           className="mt-0.5 size-4 shrink-0 text-warning"
           aria-hidden="true"
         />
-        <div className="flex-1 space-y-3">
+        <div className="min-w-0 flex-1 space-y-3 wrap-anywhere">
           {compact ? (
             <button
               type="button"
@@ -219,6 +240,7 @@ export function IngestWarningsBanner({
             </button>
           ) : <p className="font-semibold">{t('warnings.bannerTitle')}</p>}
           <div id={detailsId} hidden={!expanded} className="space-y-3">
+            {message && <WarningMessage message={message} />}
             {warnings.map((warning, idx) => {
               if (warning.kind === 'reserved_rename') {
                 return (

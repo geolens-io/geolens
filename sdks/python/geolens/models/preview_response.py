@@ -46,6 +46,15 @@ class PreviewResponse:
             geometry columns for CSV/Excel sources. Null for native geospatial formats.
         attachments_omitted (bool | None | Unset): True when the file is a geodatabase whose attachment tables were left
             out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.
+        crs_required (bool | Unset): True when the file has geometry but no CRS that GeoLens can use, so the import
+            fails unless srid_override gives one. Default: False.
+        coordinates_outside_lonlat (bool | Unset): True when the preview detects coordinates outside the longitude and
+            latitude range in geometry read as EPSG:4326. This advisory check uses available bounds and a limited sample of
+            geometry. False means no problem was detected. Without srid_override, the import removes geometry outside that
+            range. The preview skips table coordinate columns. Default: False.
+        left_out_formats (list[str] | Unset): Data formats GeoLens detected but left out of a ZIP import, such as
+            GeoJSON. An empty list means no omissions were detected. This can also happen when the ZIP directory is
+            unreadable or a format or driver is unrecognized.
     """
 
     job_id: UUID
@@ -62,6 +71,9 @@ class PreviewResponse:
         None | PreviewResponseDetectedGeometryColumnsType0 | Unset
     ) = UNSET
     attachments_omitted: bool | None | Unset = UNSET
+    crs_required: bool | Unset = False
+    coordinates_outside_lonlat: bool | Unset = False
+    left_out_formats: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -125,6 +137,14 @@ class PreviewResponse:
         else:
             attachments_omitted = self.attachments_omitted
 
+        crs_required = self.crs_required
+
+        coordinates_outside_lonlat = self.coordinates_outside_lonlat
+
+        left_out_formats: list[str] | Unset = UNSET
+        if not isinstance(self.left_out_formats, Unset):
+            left_out_formats = self.left_out_formats
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -147,6 +167,12 @@ class PreviewResponse:
             field_dict["detected_geometry_columns"] = detected_geometry_columns
         if attachments_omitted is not UNSET:
             field_dict["attachments_omitted"] = attachments_omitted
+        if crs_required is not UNSET:
+            field_dict["crs_required"] = crs_required
+        if coordinates_outside_lonlat is not UNSET:
+            field_dict["coordinates_outside_lonlat"] = coordinates_outside_lonlat
+        if left_out_formats is not UNSET:
+            field_dict["left_out_formats"] = left_out_formats
 
         return field_dict
 
@@ -270,6 +296,12 @@ class PreviewResponse:
             d.pop("attachments_omitted", UNSET)
         )
 
+        crs_required = d.pop("crs_required", UNSET)
+
+        coordinates_outside_lonlat = d.pop("coordinates_outside_lonlat", UNSET)
+
+        left_out_formats = cast(list[str], d.pop("left_out_formats", UNSET))
+
         preview_response = cls(
             job_id=job_id,
             source_filename=source_filename,
@@ -283,6 +315,9 @@ class PreviewResponse:
             layers=layers,
             detected_geometry_columns=detected_geometry_columns,
             attachments_omitted=attachments_omitted,
+            crs_required=crs_required,
+            coordinates_outside_lonlat=coordinates_outside_lonlat,
+            left_out_formats=left_out_formats,
         )
 
         preview_response.additional_properties = d

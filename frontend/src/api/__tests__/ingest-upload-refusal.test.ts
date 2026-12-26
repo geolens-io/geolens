@@ -4,9 +4,10 @@
  * shows it verbatim when this table doesn't otherwise recognize it, instead
  * of collapsing to the generic "submitted values are invalid" fallback.
  */
-import { requestPresignedUpload, uploadFile, uploadFromUrl } from '@/api/ingest';
+import { probeService, requestPresignedUpload, uploadFile, uploadFromUrl } from '@/api/ingest';
 import { requestPresignedReupload } from '@/api/datasets';
 import { ApiError } from '@/api/client';
+import { changeTestLanguage } from '@/test/i18n';
 
 class CapturingXHR {
   status = 422;
@@ -30,6 +31,37 @@ function errorResponse(status: number, detail: unknown): Response {
     json: () => Promise.resolve({ detail }),
   } as Response;
 }
+
+describe('service probe refusals', () => {
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await changeTestLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Could not resolve hostname: gis.example.invalid'],
+    ['es', 'No se pudo resolver el nombre de host gis.example.invalid.'],
+    ['fr', 'Impossible de résoudre le nom d’hôte gis.example.invalid.'],
+    ['de', 'Der Hostname gis.example.invalid konnte nicht aufgelöst werden.'],
+    ['zh', '无法解析主机名 gis.example.invalid。'],
+  ] as const)('names the unresolved host in %s', async (language, message) => {
+    await changeTestLanguage(language);
+    const detail = 'Could not resolve hostname: gis.example.invalid';
+    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(400, detail)));
+
+    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(message);
+  });
+
+  it.each([
+    [400, 'Could not resolve hostname: gis.example.invalid/path', "La requête n'a pas pu aboutir. Vérifiez les données saisies."],
+    [422, 'Unexpected probe refusal', 'Les valeurs envoyées ne sont pas valides.'],
+  ] as const)('uses the localized fallback for an unknown %i', async (status, detail, message) => {
+    await changeTestLanguage('fr');
+    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(status, detail)));
+
+    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(message);
+  });
+});
 
 describe('upload and reupload doors show an unmapped 422 detail verbatim', () => {
   afterEach(() => {

@@ -87,6 +87,44 @@ describe('upload commit policy', () => {
     expect(peekUploadBatch()?.canTrack).toBe(true);
   });
 
+  test.each(['', 'unlisted'])('a file with no listed layer selected (%s) is left in review for individual and default commits', async (layerName) => {
+    mockUploadFile.mockResolvedValueOnce({ job_id: 'job-multi' });
+    mockPreviewFile.mockResolvedValueOnce({
+      job_id: 'job-multi', layer_name: layerName, layers: [{ name: 'roads' }, { name: 'stations' }],
+    });
+    startUploadEntry('multi', new File([''], 'survey.zip'), false);
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await startReviewedEntry('other', 'job-2');
+    await mockCommitImport.withImplementation(async () => ({}), async () => {
+      await expect(commitUploadEntry('multi', { title: 'Survey' })).resolves.toBe(false);
+      await commitUploadEntries();
+      expect(mockCommitImport.mock.calls).toEqual([['job-2', { title: 'other' }]]);
+      expect(statusOf('multi')).toBe('preview');
+    });
+  });
+
+  test('a targeted fallback keeps the selected layer for defaults without enabling fan-out', async () => {
+    await startMultiLayerEntry();
+    mockPreviewFile.mockResolvedValueOnce({
+      job_id: 'job-multi', source_filename: 'survey.gpkg', layer_name: 'stations',
+      layers: null, geometry_type: 'Point', crs: 4326, crs_required: false,
+    });
+    startLayerPreview('multi', 'job-multi', 'stations');
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await expect(commitUploadFanOut('multi')).resolves.toBeNull();
+    expect(mockCommitFanOut).not.toHaveBeenCalled();
+    mockCommitImport.mockResolvedValueOnce({});
+    await commitUploadEntries();
+    expect(mockCommitImport).toHaveBeenCalledWith('job-multi', { title: 'survey', layer_name: 'stations' });
+  });
+
+  test('a selection from another job cannot change the reviewed file', async () => {
+    await startMultiLayerEntry();
+    startLayerPreview('multi', 'old-job', 'stations');
+    expect(mockPreviewFile).toHaveBeenCalledTimes(1);
+    expect(statusOf('multi')).toBe('preview');
+  });
+
   test('batch defaults use preview filenames and selected layers and skip refused requests', async () => {
     await startMultiLayerEntry();
     await startReviewedEntry('e2', 'job-2');
@@ -116,6 +154,25 @@ describe('upload commit policy', () => {
     await commitUploadEntries();
     expect(mockCommitImport).toHaveBeenCalledWith('job-csv', { title: 'places', x_column: 'lon', y_column: 'lat' });
     expect(peekUploadBatch()?.entries.find((e) => e.id === 'csv')?.submitted?.kind).toBe('vector');
+  });
+
+  test.each([true, null])('a layer with crs_required=%s blocks batch submission but leaves individual import available', async (required) => {
+    const layers = [{ name: 'roads', crs_required: false }, { name: 'zones', crs_required: required }];
+    const preview = { job_id: 'job-multi', layers, geometry_type: 'Point' };
+    mockUploadFile.mockResolvedValueOnce({ job_id: 'job-multi' });
+    mockPreviewFile.mockResolvedValueOnce({ ...preview, layer_name: 'roads', crs: 4326 });
+    startUploadEntry('multi', new File([''], 'survey.zip'), false);
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await mockCommitFanOut.withImplementation(async () => ({ results: [] }), async () => {
+      await expect(commitUploadFanOut('multi')).resolves.toBeNull();
+      expect(mockCommitFanOut).not.toHaveBeenCalled();
+    });
+    mockPreviewFile.mockResolvedValueOnce({ ...preview, layer_name: 'zones', crs_required: true });
+    startLayerPreview('multi', 'job-multi', 'zones');
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    mockCommitImport.mockResolvedValueOnce({});
+    await commitUploadEntry('multi', { title: 'Zones', srid_override: 2056 });
+    expect(mockCommitImport).toHaveBeenCalledWith('job-multi', { title: 'Zones', layer_name: 'zones', srid_override: 2056 });
   });
 
   test('partial fan-out derives requests and tracking kind and waits for results acknowledgement', async () => {

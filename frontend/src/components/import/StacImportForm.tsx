@@ -142,6 +142,8 @@ function assetUnavailableReasonText(
   }
 }
 
+const PAGE_SIZE = 50;
+
 export function StacImportForm() {
   const { t } = useTranslation('import');
   // Per-item failures arrive in a 200 response, outside the client's error localization.
@@ -161,7 +163,9 @@ export function StacImportForm() {
   const [catalogInfo, setCatalogInfo] = useState<StacConnectResponse | null>(null);
   const [collections, setCollections] = useState<StacCollectionSummary[]>([]);
   const [selectedCollection, setSelectedCollection] = useState<StacCollectionSummary | null>(null);
-  const [searchResult, setSearchResult] = useState<{ items: StacItemSummary[]; matched: number | null }>({ items: [], matched: null });
+  const [searchResult, setSearchResult] = useState<StacImportContext['searchResult']>({
+    items: [], matched: null, usedCursors: [],
+  });
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -207,6 +211,9 @@ export function StacImportForm() {
   const cloudMode = catalogInfo ? cloudCoverMode(catalogInfo.conforms_to ?? []) : null;
   const items = searchResult.items;
   const matchedCount = searchResult.matched;
+  // Counts may be capped and pages may overlap. Only follow a cursor once per search.
+  const cursor = nextPage?.cursor;
+  const canLoadMore = !!cursor && !searchResult.usedCursors.includes(cursor);
   useEffect(() => {
     if (items.some((i) => i.cloud_cover != null)) setCloudCoverSeen(true);
   }, [items]);
@@ -265,7 +272,7 @@ export function StacImportForm() {
     setCatalogInfo(null);
     setCollections([]);
     setSelectedCollection(null);
-    setSearchResult({ items: [], matched: null });
+    setSearchResult({ items: [], matched: null, usedCursors: [] });
     setSelectedItems(new Set());
     setStartDate('');
     setEndDate('');
@@ -338,11 +345,11 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo!.url,
         collections: [collection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...(auth ? { auth } : {}),
       });
       if (gen !== searchGenRef.current) return;
-      setSearchResult({ items: result.items, matched: result.matched ?? null });
+      setSearchResult({ items: result.items, matched: result.matched ?? null, usedCursors: [] });
       setNextPage(result.next_page ?? null);
       setSelectedItems(new Set());
       setStep('items');
@@ -410,12 +417,12 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo.url,
         collections: [selectedCollection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...built.filters,
         ...(auth ? { auth } : {}),
       });
       if (!mountedRef.current || gen !== searchGenRef.current) return;
-      setSearchResult({ items: result.items, matched: result.matched ?? null });
+      setSearchResult({ items: result.items, matched: result.matched ?? null, usedCursors: [] });
       setNextPage(result.next_page ?? null);
       setAppliedFilters(built.filters);
       setSelectedItems(new Set());
@@ -432,7 +439,7 @@ export function StacImportForm() {
   // Filters come from the last applied search, not the fields, which may
   // have been edited since: the next page belongs to that search.
   const handleLoadMore = async () => {
-    if (!selectedCollection || !catalogInfo || !nextPage || filtering) return;
+    if (!selectedCollection || !catalogInfo || !canLoadMore || filtering) return;
     const gen = searchGenRef.current;
     setLoadingMore(true);
     setError(null);
@@ -441,7 +448,7 @@ export function StacImportForm() {
       const result = await searchStacItems({
         url: catalogInfo.url,
         collections: [selectedCollection.id],
-        limit: 50,
+        limit: PAGE_SIZE,
         ...appliedFilters,
         next_page: nextPage,
         ...(auth ? { auth } : {}),
@@ -452,6 +459,7 @@ export function StacImportForm() {
         return {
           items: [...prev.items, ...result.items.filter((i) => !seen.has(i.id))],
           matched: result.matched ?? prev.matched,
+          usedCursors: [...prev.usedCursors, cursor],
         };
       });
       setNextPage(result.next_page ?? null);
@@ -903,7 +911,7 @@ export function StacImportForm() {
               type="text"
               readOnly
               value={catalogInfo.url}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none"
             />
             <button
               onClick={reset}
@@ -1172,7 +1180,7 @@ export function StacImportForm() {
           })}
         </div>
 
-        {nextPage && (
+        {canLoadMore && (
           <div className="flex justify-center">
             <Button
               type="button"
@@ -1206,12 +1214,12 @@ export function StacImportForm() {
               placeholder="https://earth-search.aws.element84.com/v1"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
             />
             <button
               type="submit"
               disabled={!url.trim()}
-              className="bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] disabled:opacity-40 dark:hover:bg-primary/90"
             >
               {t('stac.connect', { defaultValue: 'Connect' })}
             </button>

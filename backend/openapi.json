@@ -14059,6 +14059,18 @@
               }
             ],
             "title": "Field Count"
+          },
+          "crs_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when this layer needs a source CRS supplied with srid_override. Null when the preview could not check this layer. In either case, import it individually.",
+            "title": "Crs Required"
           }
         },
         "required": [
@@ -20904,6 +20916,26 @@
             ],
             "description": "True when the file is a geodatabase whose attachment tables were left out. GeoLens doesn't import attachments. Null when GeoLens couldn't check.",
             "title": "Attachments Omitted"
+          },
+          "crs_required": {
+            "default": false,
+            "description": "True when the file has geometry but no CRS that GeoLens can use, so the import fails unless srid_override gives one.",
+            "title": "Crs Required",
+            "type": "boolean"
+          },
+          "coordinates_outside_lonlat": {
+            "default": false,
+            "description": "True when the preview detects coordinates outside the longitude and latitude range in geometry read as EPSG:4326. This advisory check uses available bounds and a limited sample of geometry. False means no problem was detected. Without srid_override, the import removes geometry outside that range. The preview skips table coordinate columns.",
+            "title": "Coordinates Outside Lonlat",
+            "type": "boolean"
+          },
+          "left_out_formats": {
+            "description": "Data formats GeoLens detected but left out of a ZIP import, such as GeoJSON. An empty list means no omissions were detected. This can also happen when the ZIP directory is unreadable or a format or driver is unrecognized.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out Formats",
+            "type": "array"
           }
         },
         "required": [

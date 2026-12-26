@@ -3,19 +3,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from 'react-i18next';
 import { Layers, X, ChevronDown, ChevronRight, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { layerCrsReview, leftOutFormats, MAX_IMPORT_SRID, needsLayerChoice } from '@/lib/import-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { ImportMetadataForm, type GeometryDraft } from './ImportMetadataForm';
+import { OmittedDataNotes } from './OmittedDataNotes';
 import { TilesetFacts } from './TilesetFacts';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
-import { isRasterPreview, isFilePreview, isTilesetPreview, isPointCloudPreview, fileExt, kindFromEntry, isSpreadsheetExt, displayLayerName } from './utils';
+import { isRasterPreview, isFilePreview, isTilesetPreview, isPointCloudPreview, fileExt, kindFromEntry, isSpreadsheetExt, displayLayerName, needsCrs, crsFormProps, coordinatesNeedCheck, layerOptionLabel } from './utils';
 import { getBoundingVolumeLabel, getGeometryTypeLabel } from '@/i18n/labels';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useReportDialog } from '@/lib/report';
-import type { FileEntry, CommitImportRequest, FilePreviewResponse } from '@/types/api';
+import type { FileEntry, CommitImportRequest, ImportDraft, FilePreviewResponse } from '@/types/api';
 
 
 /**
@@ -42,6 +44,11 @@ function ReportProblemButton() {
 }
 
 
+/** The CRS entered in the form, or else the one a submitted request carried. */
+function enteredSrid(request?: CommitImportRequest | null, draft?: GeometryDraft): number | null {
+  return draft ? draft.srid : (request?.srid_override ?? null);
+}
+
 type CardGeometry = { kind: 'point' | 'wkt' | null; srid: number | null };
 
 /**
@@ -54,7 +61,7 @@ function cardGeometry(
   draft?: GeometryDraft,
 ): CardGeometry {
   if (file.geometry_type) {
-    return { kind: null, srid: draft ? draft.srid : (request?.srid_override ?? null) };
+    return { kind: null, srid: enteredSrid(request, draft) };
   }
   if (draft) return { kind: draft.geometry, srid: draft.srid };
   if (request) {
@@ -97,6 +104,7 @@ function DetectionPanel({ entry, draft }: { entry: FileEntry; draft?: GeometryDr
   }
 
   const raster = isRasterPreview(preview);
+  const rasterCrs = raster ? enteredSrid(entry.commitRequest, draft) ?? preview.crs_epsg : null;
   const file = isFilePreview(preview) ? preview : null;
   const geometry = file ? cardGeometry(file, entry.commitRequest, draft) : null;
   const fromColumns = geometry?.kind ?? null;
@@ -119,7 +127,7 @@ function DetectionPanel({ entry, draft }: { entry: FileEntry; draft?: GeometryDr
               <dt className="font-mono text-mini text-muted-foreground">{t('detect.labels.dataType')}</dt>
               <dd className="font-mono text-mini">{preview.dtype}</dd>
               <dt className="font-mono text-mini text-muted-foreground">{t('detect.labels.crs')}</dt>
-              <dd className="font-mono text-mini">{preview.crs_epsg ? `EPSG:${preview.crs_epsg}` : t('preview.unknown')}</dd>
+              <dd className="font-mono text-mini">{rasterCrs ? `EPSG:${rasterCrs}` : t('preview.unknown')}</dd>
               <dt className="font-mono text-mini text-muted-foreground">{t('detect.labels.cog')}</dt>
               <dd className="font-mono text-mini">
                 {preview.is_cog_compliant
@@ -207,15 +215,19 @@ function ReviewFormBlock({
   isCommitting,
   onCommitSingle,
   onGeometryDraftChange,
+  onDraftChange,
 }: {
   entry: FileEntry;
   isCommitting: boolean;
   onCommitSingle: (entryId: string, request: CommitImportRequest) => void;
   onGeometryDraftChange: (entryId: string, draft: GeometryDraft) => void;
+  onDraftChange?: (entryId: string, request: ImportDraft) => void;
 }) {
   const { t } = useTranslation('import');
   const preview = entry.previewData;
   if (!preview) return null;
+  const initialRequest = entry.draftRequest ?? entry.commitRequest;
+  const handleDraft = (request: ImportDraft) => onDraftChange?.(entry.id, request);
 
   if (isTilesetPreview(preview) || isPointCloudPreview(preview)) {
     return (
@@ -225,7 +237,8 @@ function ReviewFormBlock({
           detectedCrs={null}
           onCommit={(req) => onCommitSingle(entry.id, req)}
           isCommitting={isCommitting}
-          initialRequest={entry.commitRequest}
+          initialRequest={initialRequest}
+          onDraftChange={handleDraft}
           isTileset={isTilesetPreview(preview)}
           isPointCloud={isPointCloudPreview(preview)}
         />
@@ -240,11 +253,12 @@ function ReviewFormBlock({
     <div className="col-span-full border-t border-border pt-4 mt-2">
       <ImportMetadataForm
         defaultName={preview.source_filename ?? entry.fileName}
-        detectedCrs={raster ? preview.crs_epsg : fp?.crs ?? null}
-        crsHelpText={fp?.crs_unresolved ? t('metadata.crsUnresolved') : undefined}
+        {...crsFormProps(preview, t)}
+        needsLayerChoice={needsLayerChoice(preview)}
         onCommit={(req) => onCommitSingle(entry.id, req)}
         isCommitting={isCommitting}
-        initialRequest={entry.commitRequest}
+        initialRequest={initialRequest}
+        onDraftChange={handleDraft}
         isRaster={raster}
         previewData={raster ? preview : undefined}
         previewColumns={fp?.columns}
@@ -264,6 +278,8 @@ interface BulkReviewListProps {
   onCommitAllAsVrt?: () => void;
   onRemove: (entryId: string) => void;
   onSheetChange?: (entryId: string, layerName: string) => void;
+  /** Reports what an entry's form holds, so it outlives this list. */
+  onDraftChange?: (entryId: string, request: ImportDraft) => void;
   // Optional fan-out prop — single-layer-only consumers can omit
   onIngestAllLayers?: (entryId: string) => void;
   isCommitting: boolean;
@@ -276,6 +292,7 @@ export function BulkReviewList({
   onCommitAllAsVrt,
   onRemove,
   onSheetChange,
+  onDraftChange,
   onIngestAllLayers,
   isCommitting,
 }: BulkReviewListProps) {
@@ -284,6 +301,35 @@ export function BulkReviewList({
   const [drafts, setDrafts] = useState<Record<string, GeometryDraft>>({});
   const [confirmDefaults, setConfirmDefaults] = useState<'batch' | 'vrt' | null>(null);
 
+  const lacksCrs = useCallback(
+    (e: FileEntry) =>
+      Boolean(drafts[e.id]?.invalidSrid)
+      || (needsCrs(e.previewData) && !enteredSrid(e.draftRequest ?? e.commitRequest, drafts[e.id])),
+    [drafts],
+  );
+  // Each layer has its own CRS, and a bulk import of the layers carries none.
+  const layersNote = (e: FileEntry): string | null => {
+    if (!e.previewData || !isFilePreview(e.previewData)) return null;
+    const review = layerCrsReview(e.previewData);
+    if (review) {
+      const { required, unchecked } = review;
+      return [
+        required.length ? t('bulk.layersNeedCrs', { layers: required.join(', ') }) : null,
+        unchecked.length ? t('bulk.layersUncheckedCrs', { layers: unchecked.join(', ') }) : null,
+        t('bulk.importLayersIndividually'),
+      ].filter(Boolean).join(' ');
+    }
+    if (drafts[e.id]?.invalidSrid) return t('metadata.crsInvalid', { max: MAX_IMPORT_SRID });
+    const srid = drafts[e.id]?.srid;
+    return srid && srid !== e.previewData.crs ? t('bulk.layersIgnoreCrs') : null;
+  };
+  const pillStatus = (e: FileEntry) => {
+    if (e.status !== 'preview') return e.status;
+    if (needsLayerChoice(e.previewData)) return 'needs-layer';
+    if (lacksCrs(e)) return 'needs-crs';
+    return e.previewData && isFilePreview(e.previewData)
+      && coordinatesNeedCheck(e.previewData, drafts[e.id]?.srid) ? 'check-crs' : e.status;
+  };
   // While a commit is in flight or done, the card shows what was submitted;
   // a failed entry goes back to the form's live selection, which a retry sends.
   const draftOf = useCallback(
@@ -294,7 +340,7 @@ export function BulkReviewList({
   const handleGeometryDraft = useCallback((entryId: string, draft: GeometryDraft) => {
     setDrafts((prev) => {
       const old = prev[entryId];
-      if (old && old.geometry === draft.geometry && old.srid === draft.srid) return prev;
+      if (old && old.geometry === draft.geometry && old.srid === draft.srid && old.invalidSrid === draft.invalidSrid) return prev;
       return { ...prev, [entryId]: draft };
     });
   }, []);
@@ -302,7 +348,7 @@ export function BulkReviewList({
   const { readyCount, rasterReadyCount, vectorCount, rasterCount, tableCount, tilesetCount, pointcloudCount, hasMultiLayerFile } = useMemo(() => {
     let ready = 0, rasterReady = 0, vec = 0, ras = 0, tab = 0, tiles = 0, clouds = 0, multiLayer = false;
     for (const e of entries) {
-      if (e.status === 'preview') {
+      if (e.status === 'preview' && !needsLayerChoice(e.previewData) && !lacksCrs(e)) {
         ready++;
         if (e.previewData && isRasterPreview(e.previewData)) rasterReady++;
       }
@@ -324,7 +370,7 @@ export function BulkReviewList({
       pointcloudCount: clouds,
       hasMultiLayerFile: multiLayer,
     };
-  }, [entries, draftOf]);
+  }, [entries, draftOf, lacksCrs]);
 
   function formatCrs(crs: number | null | undefined, fallback: string) {
     return crs ? `EPSG:${crs}` : fallback;
@@ -358,7 +404,7 @@ export function BulkReviewList({
         bands,
         width: formatNumber(preview.width),
         height: formatNumber(preview.height),
-        crs: formatCrs(preview.crs_epsg, t('preview.unknown')),
+        crs: formatCrs(enteredSrid(request, draft) ?? preview.crs_epsg, t('preview.unknown')),
       });
     }
 
@@ -381,20 +427,6 @@ export function BulkReviewList({
       features,
       crs: formatCrs(cardCrs(preview, geometry), t('review.noCrs')),
     });
-  }
-
-  function formatLayerOption(layer: { name: string; feature_count?: number | null; field_count?: number | null }) {
-    // GDAL can't always count a layer; an unknown count reads as unavailable, not as zero.
-    const rows = t('bulk.rowCount', {
-      count: layer.feature_count ?? 0,
-      value: formatNumber(layer.feature_count),
-    });
-    const columns = t('bulk.columnCount', {
-      count: layer.field_count ?? 0,
-      value: formatNumber(layer.field_count),
-    });
-
-    return t('bulk.sheetOption', { name: layer.name, rows, columns });
   }
 
   function formatReviewCount(
@@ -429,6 +461,7 @@ export function BulkReviewList({
           const layerCount = entry.previewData && isFilePreview(entry.previewData)
             ? entry.previewData.layers?.length ?? 0
             : 0;
+          const layerNote = layerCount > 1 && onIngestAllLayers ? layersNote(entry) : null;
           const isExpanded = expandedId === entry.id;
           const canExpand = entry.status === 'preview' || entry.status === 'committing'
             || (entry.status === 'commit-failed' && entry.canRetryFanOut !== false);
@@ -495,11 +528,15 @@ export function BulkReviewList({
                   {entry.dispatchUnconfirmed ? (
                     <Badge variant="outline">{t('upload.dispatchUnconfirmed')}</Badge>
                   ) : (
-                    <StatusPill status={entry.status} />
+                    <StatusPill status={pillStatus(entry)} />
                   )}
                   <button
                     type="button"
-                    onClick={() => onRemove(entry.id)}
+                    onClick={() => {
+                      // Its import button is inside the row, so another one opens.
+                      if (isExpanded) setExpandedId(entries.find((e) => e.id !== entry.id)?.id ?? null);
+                      onRemove(entry.id);
+                    }}
                     disabled={entry.status === 'committing' || entry.status === 'tracking'}
                     className="rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                     aria-label={t('bulk.removeNamedFile', { name: entry.fileName })}
@@ -530,17 +567,18 @@ export function BulkReviewList({
                             would re-enable the commit button against a
                             request that cannot be recalled. */}
                         <Select
-                          value={entry.previewData.layer_name}
+                          value={needsLayerChoice(entry.previewData) ? '' : entry.previewData.layer_name}
+                          required
                           onValueChange={(v) => onSheetChange?.(entry.id, v)}
                           disabled={entry.status === 'committing'}
                         >
                           <SelectTrigger id={`sheet-${entry.id}`} className="w-full max-w-xs">
-                            <SelectValue />
+                            <SelectValue placeholder={t('layerPicker.title')} />
                           </SelectTrigger>
                           <SelectContent>
                             {entry.previewData.layers.map((layer) => (
                               <SelectItem key={layer.name} value={layer.name}>
-                                {formatLayerOption(layer)}
+                                {layerOptionLabel(layer, t)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -548,9 +586,7 @@ export function BulkReviewList({
                       </div>
                     )}
 
-                  {isFilePreview(entry.previewData) && entry.previewData.attachments_omitted && (
-                    <p className="mb-3 text-sm text-muted-foreground">{t('preview.attachmentsOmitted')}</p>
-                  )}
+                  {isFilePreview(entry.previewData) && <OmittedDataNotes preview={entry.previewData} />}
 
                   {/* "Ingest all layers" button for multi-layer files */}
                   {isFilePreview(entry.previewData) &&
@@ -563,12 +599,16 @@ export function BulkReviewList({
                           variant="outline"
                           size="sm"
                           onClick={() => onIngestAllLayers(entry.id)}
-                          disabled={isCommitting || (entry.status !== 'preview' && !entry.canRetryFanOut)}
+                          disabled={isCommitting || layerNote !== null || (entry.status !== 'preview' && !entry.canRetryFanOut)}
+                          aria-describedby={layerNote ? `ingest-all-layers-note-${entry.id}` : undefined}
                           data-testid={`ingest-all-layers-${entry.id}`}
                         >
                           <Layers className="me-1 size-3" />
                           {t('bulk.ingestAllLayers', { count: entry.previewData.layers.length })}
                         </Button>
+                        {layerNote && (
+                          <p id={`ingest-all-layers-note-${entry.id}`} className="mt-1 wrap-anywhere text-xs text-muted-foreground">{layerNote}</p>
+                        )}
                       </div>
                     )}
 
@@ -576,10 +616,12 @@ export function BulkReviewList({
 
                   {(entry.status === 'preview' || entry.status === 'committing' || entry.status === 'commit-failed') && (
                     <ReviewFormBlock
+                      key={isFilePreview(entry.previewData) ? entry.previewData.layer_name : undefined}
                       entry={entry}
                       isCommitting={entry.status === 'committing'}
                       onCommitSingle={onCommitSingle}
                       onGeometryDraftChange={handleGeometryDraft}
+                      onDraftChange={onDraftChange}
                     />
                   )}
 
@@ -612,7 +654,7 @@ export function BulkReviewList({
       </div>
 
       {/* Action bar */}
-      <div className="flex items-center gap-3 border-t border-dashed border-border pt-4">
+      <div className="flex flex-wrap items-center gap-3 border-t border-dashed border-border pt-4">
         <div className="flex-1">
           <p className="text-xs font-semibold">
             {(tilesetCount > 0
@@ -631,7 +673,7 @@ export function BulkReviewList({
             {entries.length === 1 ? t('review.singleActionHint') : t(hasMultiLayerFile ? 'review.actionHintMultiLayer' : 'review.actionHint')}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {entries.length > 1 && rasterReadyCount >= 2 && onCommitAllAsVrt && (
             <Button
               variant="secondary"
@@ -650,10 +692,23 @@ export function BulkReviewList({
         </div>
       </div>
       <Dialog open={confirmDefaults !== null} onOpenChange={(open) => { if (!open) setConfirmDefaults(null); }}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('bulk.defaultsConfirmTitle')}</DialogTitle>
-            <DialogDescription>{t('bulk.defaultsConfirmDescription')}</DialogDescription>
+            <DialogDescription>
+              {t('bulk.defaultsConfirmDescription')}
+              {entries.some((e) => pillStatus(e) === 'check-crs') && ` ${t('bulk.defaultsConfirmCheckCrs')}`}
+              {entries.map((entry) => {
+                if (entry.status !== 'preview' || needsLayerChoice(entry.previewData) || lacksCrs(entry)) return null;
+                const formats = leftOutFormats(entry.previewData);
+                return formats.length > 0 && (
+                  <span key={entry.id} className="mt-2 block [overflow-wrap:anywhere]">
+                    <strong>{entry.fileName}</strong>{' '}
+                    {t('preview.archiveLeftOut', { formats: formats.join(', ') })}
+                  </span>
+                );
+              })}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDefaults(null)}>{t('common:cancel')}</Button>

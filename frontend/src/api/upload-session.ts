@@ -3,9 +3,10 @@ import { commitFanOut } from './datasets';
 import { ApiError } from './client';
 import { useAuthStore } from '@/stores/auth-store';
 import { randomId } from '@/lib/random-id';
-import { detectedGeometryRequest, inferImportedKind, isFilePreview, stripExtension } from '@/lib/import-preview';
+import { detectedGeometryRequest, inferImportedKind, isFilePreview, keepLayerChoices, layerCrsReview, needsCrs, needsLayerChoice, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
+  ImportDraft,
   DataKind,
   FilePreviewResponse,
   RasterPreviewResponse,
@@ -71,6 +72,8 @@ export interface UploadSessionEntry {
   commitVia: 'single' | 'all' | 'fan-out' | null;
   /** The latest commit's request, so a retry starts from what the user entered. */
   request: CommitImportRequest | null;
+  /** What the review form holds, so a remount or a bulk commit can read it. */
+  draft: ImportDraft | null;
   /** Set once `committed`. */
   submitted: UploadSubmission | null;
   /** Per-layer outcome of this entry's failed fan-out commit. */
@@ -143,6 +146,7 @@ export function startUploadEntry(
     progress: 0,
     commitVia: null,
     request: null,
+    draft: null,
     submitted: null,
     fanOut: null,
   };
@@ -194,7 +198,9 @@ export function startUploadEntry(
  */
 export function startLayerPreview(id: string, jobId: string, layerName: string): void {
   const entry = current?.entries.get(id);
-  if (entry?.status !== 'preview') return;
+  if (entry?.status !== 'preview' || entry.jobId !== jobId) return;
+  const previous = entry.previewData;
+  const choices = previous?.job_id === jobId && isFilePreview(previous) ? previous.layers : null;
 
   entry.status = 'previewing';
   notify();
@@ -202,9 +208,11 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
   void (async () => {
     try {
       const preview = await previewFile(jobId, layerName);
-      entry.previewData = preview;
+      entry.previewData = keepLayerChoices(preview, jobId, layerName, choices);
       entry.status = 'preview';
       entry.error = null;
+      // The draft's CRS and geometry columns belong to the previous layer.
+      entry.draft = null;
       notify();
     } catch (err) {
       // Stays reviewable under the PREVIOUS layer's preview data (untouched above).
@@ -213,6 +221,12 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
       notify();
     }
   })();
+}
+
+/** Keep what the entry's review form holds. Silent, since the form already shows it. */
+export function setUploadEntryDraft(id: string, draft: ImportDraft): void {
+  const entry = current?.entries.get(id);
+  if (entry) entry.draft = draft;
 }
 
 interface CommitClaim {
@@ -256,7 +270,7 @@ function commitEntry(
   via: 'single' | 'all',
 ): Promise<boolean> {
   const entry = current?.entries.get(id);
-  if (!entry) return Promise.resolve(false);
+  if (!entry || needsLayerChoice(entry.previewData)) return Promise.resolve(false);
   const preview = entry.previewData;
   const layerName = preview && isFilePreview(preview) && (preview.layers?.length ?? 0) > 1
     ? preview.layer_name : undefined;
@@ -295,12 +309,32 @@ export function commitUploadEntry(
   return commitEntry(id, request, 'single');
 }
 
-/** Commit preview-ready entries with defaults, ignoring unsent metadata drafts; never rejects. */
+/**
+ * The CRS to send with an entry's detected geometry columns: the entered one,
+ * unless it was entered for other columns, whose units it describes.
+ */
+function crsForDefaults(entry: UploadSessionEntry): Pick<CommitImportRequest, 'srid_override'> {
+  const { draft, previewData } = entry;
+  if (!draft?.srid_override) return {};
+  const detected: Partial<CommitImportRequest> =
+    previewData && isFilePreview(previewData) ? detectedGeometryRequest(previewData) : {};
+  const sameColumns = (['x_column', 'y_column', 'geom_column'] as const)
+    .every((key) => (draft[key] ?? null) === (detected[key] ?? null));
+  return sameColumns ? { srid_override: draft.srid_override } : {};
+}
+
+/**
+ * Commit preview-ready entries with defaults; never rejects. Of an unsent
+ * draft only the CRS is kept, and an entry that still needs one is left out.
+ */
 export async function commitUploadEntries(
   { autoOpenVrt = false }: { autoOpenVrt?: boolean } = {},
 ): Promise<void> {
   const entries = Array.from(current?.entries.values() ?? []).filter(
-    (entry) => entry.status === 'preview' && entry.jobId,
+    (entry) => entry.status === 'preview' && entry.jobId
+      && !needsLayerChoice(entry.previewData)
+      && entry.draft?.invalidSrid == null
+      && (!needsCrs(entry.previewData) || entry.draft?.srid_override),
   );
   if (entries.length === 0) return;
   if (autoOpenVrt && current) current.autoOpenVrt = true;
@@ -309,6 +343,7 @@ export async function commitUploadEntries(
     ...(entry.previewData && isFilePreview(entry.previewData)
       ? detectedGeometryRequest(entry.previewData)
       : {}),
+    ...crsForDefaults(entry),
   }, 'all')));
 }
 
@@ -325,6 +360,7 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
   if (!entry || !preview || !isFilePreview(preview) || !preview.layers || preview.layers.length <= 1) {
     return Promise.resolve(null);
   }
+  if (layerCrsReview(preview)) return Promise.resolve(null);
   const fileBase = stripExtension(preview.source_filename ?? entry.fileName) || 'Untitled';
   const layers = preview.layers.map((layer) => ({
     layer_name: layer.name, title: `${fileBase}: ${layer.name}`,
@@ -359,12 +395,14 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
             fileName: title,
             status: 'committed',
             jobId: r.new_job_id,
-            previewData: null,
+            // The ZIP belongs to the parent job, even after its review row is gone.
+            previewData: preview.left_out_formats?.length ? preview : null,
             kind: null,
             error: null,
             progress: null,
             commitVia: 'fan-out',
             request: null,
+            draft: null,
             submitted: {
               title, visibility: 'private', kind,
               dispatchUnconfirmed: results[index].status === 'unconfirmed',

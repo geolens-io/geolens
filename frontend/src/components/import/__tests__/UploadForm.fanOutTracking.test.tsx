@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, within } from '@/test/test-utils';
 import { commitFanOut } from '@/api/datasets';
-import { getJobStatus, previewFile } from '@/api/ingest';
+import { getJobStatus, previewFile, uploadFile } from '@/api/ingest';
 import { clearUploadBatch, commitUploadFanOut, peekUploadBatch, startUploadEntry } from '@/api/upload-session';
 import { queryKeys } from '@/lib/query-keys';
 import { UploadForm } from '../UploadForm';
 
 vi.mock('@/api/ingest', () => ({
-  uploadFile: async () => ({ job_id: 'parent' }),
+  uploadFile: vi.fn(async () => ({ job_id: 'parent' })),
   previewFile: vi.fn(),
   getJobStatus: vi.fn(async () => ({ status: 'running' })),
 }));
@@ -28,6 +28,46 @@ vi.mock('../VrtCreateDialog', () => ({ VrtCreateDialog: () => null }));
 afterEach(() => {
   clearUploadBatch();
   vi.clearAllMocks();
+});
+
+it.each(['running', 'complete'])('shows omitted ZIP formats once per archive when reattaching to a %s batch', async (status) => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  for (const id of ['first', 'second']) {
+    vi.mocked(uploadFile).mockResolvedValueOnce({ job_id: id, status: 'pending', message: '' });
+    vi.mocked(previewFile).mockResolvedValueOnce({
+      ...preview(false), job_id: id, source_filename: 'city.zip', left_out_formats: ['GeoJSON'],
+    } as Awaited<ReturnType<typeof previewFile>>);
+    vi.mocked(commitFanOut).mockResolvedValueOnce({
+      fan_out_id: id,
+      results: ['roads', 'parks'].map((layer) => ({
+        layer_name: layer, status: 'queued', error: null, new_job_id: `${id}-${layer}`, dataset_id: null,
+      })),
+    });
+    startUploadEntry(id, new File([''], 'city.zip'), false);
+    await vi.waitFor(() => expect(peekUploadBatch()?.entries.find((entry) => entry.id === id)?.status).toBe('preview'));
+    await commitUploadFanOut(id);
+    for (const layer of ['roads', 'parks']) {
+      const jobId = `${id}-${layer}`;
+      if (status === 'running' && jobId === 'second-parks') continue;
+      client.setQueryData(queryKeys.ingest.jobStatus(jobId), { status: 'complete', dataset_id: jobId, rows_processed: 1 });
+    }
+  }
+
+  render(<QueryClientProvider client={client}><UploadForm /></QueryClientProvider>);
+  if (status === 'running') {
+    expect(await screen.findByText('3 complete · 1 in progress · 0 queued')).toBeVisible();
+  } else {
+    expect(await screen.findByText('4 datasets added to the catalog')).toBeVisible();
+    expect(screen.getByText(/finished with warnings/)).toBeVisible();
+  }
+  const notices = screen.getAllByRole('status');
+  expect(notices).toHaveLength(2);
+  for (const notice of notices) {
+    expect(notice).toHaveTextContent('city.zip The import left out these formats from the ZIP: GeoJSON');
+  }
+  expect(screen.getAllByText(/left out these formats from the ZIP: GeoJSON/)).toHaveLength(2);
+  expect(screen.getAllByText('city.zip')).toHaveLength(2);
+  expect(screen.queryByText('Ready')).not.toBeInTheDocument();
 });
 
 it.each(['complete', 'failed'])('replaces dispatch uncertainty with the child’s %s result', async (status) => {

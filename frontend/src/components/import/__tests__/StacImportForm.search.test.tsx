@@ -478,4 +478,52 @@ describe('StacImportForm selection cap', () => {
     expect(boxes.filter((b) => b.getAttribute('aria-checked') === 'true')).toHaveLength(49);
     expect(boxes[55]).toBeEnabled();
   });
+
+  test('Load more is gone when the next page has no cursor', async () => {
+    await driveToItemsStep(page(['only'], { matched: 10, next_page: { cursor: null } }));
+    expect(await screen.findByText('only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'stac.loadMore' })).not.toBeInTheDocument();
+  });
+
+  test('a short second page beyond a capped count keeps its cursor', async () => {
+    const scenes = Array.from({ length: 60 }, (_, i) => `scene-${i}`);
+    const user = await driveToItemsStep(page(scenes.slice(0, 50), { matched: 50, next_page: { cursor: 'x' } }));
+    mockSearchStacItems.mockResolvedValueOnce(page(scenes.slice(50), { matched: 50, next_page: { cursor: 'y' } }));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    expect(await screen.findByText('scene-59')).toBeInTheDocument();
+    mockSearchStacItems.mockResolvedValueOnce(page(['last']));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    expect(await screen.findByText('last')).toBeInTheDocument();
+    expect(mockSearchStacItems.mock.calls[2][0].next_page).toEqual({ cursor: 'y' });
+  });
+
+  test('a short first page can have a next page, but a cursor cycle stops pagination', async () => {
+    const user = await driveToItemsStep(page(['a'], { matched: 1, next_page: { cursor: 'x' } }));
+    mockSearchStacItems.mockResolvedValueOnce(page(['a'], { next_page: { cursor: 'y' } }));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    mockSearchStacItems.mockResolvedValueOnce(page(['b'], { next_page: { cursor: 'x' } }));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    expect(await screen.findByText('b')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'stac.loadMore' })).not.toBeInTheDocument();
+  });
+
+  test('two full pages with an overlapping item keep the next cursor even with a capped count', async () => {
+    const scenes = Array.from({ length: 99 }, (_, i) => `scene-${i}`);
+    const user = await driveToItemsStep(page(scenes.slice(0, 50), { matched: 50, next_page: { cursor: 'x' } }));
+    mockSearchStacItems.mockResolvedValueOnce(page(scenes.slice(49), { matched: 50, next_page: { cursor: 'y' } }));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    expect(await screen.findByText('scene-98')).toBeInTheDocument();
+    expect(screen.getAllByText('scene-49')).toHaveLength(1);
+    const loadMore = screen.getByRole('button', { name: 'stac.loadMore' });
+    mockSearchStacItems.mockResolvedValueOnce(page(['last']));
+    await user.click(loadMore);
+    expect(await screen.findByText('last')).toBeInTheDocument();
+    expect(mockSearchStacItems.mock.calls[2][0].next_page).toEqual({ cursor: 'y' });
+  });
+
+  test('Load more stays after a full page, since the count may be capped', async () => {
+    const ids = Array.from({ length: 50 }, (_, i) => `scene-${i}`);
+    await driveToItemsStep(page(ids, { matched: 50, next_page: { cursor: 'x' } }));
+    expect(await screen.findByRole('button', { name: 'stac.loadMore' })).toBeInTheDocument();
+  });
 });

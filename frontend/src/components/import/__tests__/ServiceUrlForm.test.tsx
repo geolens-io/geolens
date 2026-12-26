@@ -10,7 +10,7 @@
  *   titled REC_PassiveConservedAccessScore), and a name-keyed list would
  *   collapse or misroute the duplicates.
  */
-import { act, render, screen, waitFor } from '@/test/test-utils';
+import { act, cleanup, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { ServiceUrlForm } from '../ServiceUrlForm';
 import type { ProbeResponse } from '@/types/api';
@@ -830,6 +830,9 @@ describe('ServiceUrlForm ArcGIS sign-in', () => {
   });
 });
 
+const serviceAuthDetail = 'This service requires authentication. Provide an access token and try again.';
+const arcgisAuthDetail = 'This service requires authentication. Provide a valid ArcGIS token and try again.';
+
 describe('ServiceUrlForm portal URL guidance', () => {
   it('explains that a portal homepage needs a layer URL and does not probe it', async () => {
     const user = userEvent.setup();
@@ -866,7 +869,7 @@ describe('ServiceUrlForm portal URL guidance', () => {
     ['a credential refusal', 403, true],
   ])('ties %s to the matching field only', async (_label, status, credential) => {
     const user = userEvent.setup();
-    mockProbeService.mockRejectedValue(new ApiError('Probe refused.', status, null));
+    mockProbeService.mockRejectedValue(new ApiError('Probe refused.', status, credential ? serviceAuthDetail : null));
     render(<ServiceUrlForm />);
 
     await enterUrl(user, screen.getByPlaceholderText('serviceUrl.placeholder'), 'https://example.test/wfs');
@@ -880,6 +883,70 @@ describe('ServiceUrlForm portal URL guidance', () => {
     expect(urlField.hasAttribute('aria-invalid')).toBe(!credential);
     expect(tokenField.hasAttribute('aria-invalid')).toBe(credential);
     expect(tokenField.hasAttribute('aria-describedby')).toBe(credential);
+  });
+});
+
+describe('ServiceUrlForm refusals', () => {
+  async function probe(url: string, credential?: string) {
+    const user = userEvent.setup();
+    render(<ServiceUrlForm />);
+    await enterUrl(user, screen.getByPlaceholderText('serviceUrl.placeholder'), url);
+    if (credential) {
+      await user.click(screen.getByRole('combobox', { name: 'Authentication' }));
+      await user.click(await screen.findByRole('option', { name: 'Bearer token' }));
+      await user.type(screen.getByLabelText('Bearer token'), credential);
+    }
+    await user.click(screen.getByRole('button', { name: 'Probe →' }));
+    return screen.findByRole('alert');
+  }
+
+  it('says a sent credential was refused, and asks for one when none was sent', async () => {
+    mockProbeService.mockRejectedValue(new ApiError('Provide an access token.', 403, serviceAuthDetail));
+    expect(await probe('https://example.test/wfs', 'stale')).toHaveTextContent('serviceUrl.credentialRefused');
+    cleanup();
+    expect(await probe('https://example.test/wfs')).toHaveTextContent('Provide an access token.');
+  });
+
+  it.each([
+    ['GeoLens permission denial', 'Missing permission: create_layers', false],
+    ['unknown refusal', null, false],
+    ['ArcGIS token refusal', arcgisAuthDetail, true],
+  ])('distinguishes %s when probing with an ArcGIS token', async (_label, detail, refused) => {
+    mockProbeService.mockRejectedValue(new ApiError('Access denied.', 403, detail));
+    const user = await typeArcGisUrl(userEvent.setup());
+    await chooseAuthMethod(user, 'Paste a token or API key');
+    const token = screen.getByLabelText('Token or API key');
+    await user.type(token, 'stale');
+    await user.click(screen.getByRole('button', { name: 'Probe →' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(refused ? 'serviceUrl.credentialRefused' : 'Access denied.');
+    const tokenField = screen.getByLabelText('Token or API key');
+    expect(tokenField.hasAttribute('aria-invalid')).toBe(refused);
+    expect(tokenField).toHaveAttribute('aria-describedby', refused
+      ? 'access-token-help service-url-error' : 'access-token-help');
+    expect(screen.getByLabelText(/Service URL/)).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByLabelText(/Service URL/)).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('keeps a GeoLens permission denial off both WFS fields', async () => {
+    mockProbeService.mockRejectedValue(new ApiError('Access denied.', 403, 'Missing permission: create_layers'));
+    expect(await probe('https://example.test/wfs', 'stale')).toHaveTextContent('Access denied.');
+    for (const field of [screen.getByLabelText(/Service URL/), screen.getByLabelText('Bearer token')]) {
+      expect(field).not.toHaveAttribute('aria-invalid');
+      expect(field).not.toHaveAttribute('aria-describedby');
+    }
+  });
+
+  it('says what to do about an ImageServer', async () => {
+    // The mocked t() answers with the key, so the refusal's text is its key here.
+    const unknown = 'common:errors.serviceNotRecognized';
+    mockProbeService.mockRejectedValue(new ApiError(unknown, 400, null));
+    expect(await probe('https://example.test/arcgis/rest/services/dem/ImageServer')).toHaveTextContent(
+      'serviceUrl.imageServerUnsupported',
+    );
+    cleanup();
+    expect(await probe('https://example.test/wfs')).toHaveTextContent(unknown);
   });
 });
 

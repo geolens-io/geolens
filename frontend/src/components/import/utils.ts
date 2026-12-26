@@ -1,5 +1,7 @@
-import type { FileEntry, FilePreviewResponse } from '@/types/api';
-import { isRasterPreview, isTilesetPreview, isPointCloudPreview } from '@/lib/import-preview';
+import type { TFunction } from 'i18next';
+import type { FileEntry, FilePreviewResponse, RasterPreviewResponse } from '@/types/api';
+import { isRasterPreview, isTilesetPreview, isPointCloudPreview, needsCrs } from '@/lib/import-preview';
+import { formatNumber } from '@/lib/format';
 import type { DataKind } from './TypeTag';
 import { kindFromExtension } from './TypeTag';
 
@@ -10,6 +12,7 @@ export {
   isPointCloudPreview,
   stripExtension,
   inferImportedKind,
+  needsCrs,
 } from '@/lib/import-preview';
 
 // Every upload door checks the deployment's extension list before it requires a tileset archive.
@@ -42,6 +45,48 @@ export function displayLayerName(
   const dot = sourceFilename.lastIndexOf('.');
   const stem = dot > 0 ? sourceFilename.slice(0, dot) : sourceFilename;
   return layerName.endsWith(`_${stem}`) ? stem : layerName;
+}
+
+/** What the review form says and asks about the CRS of an uploaded file. */
+export function crsFormProps(preview: FilePreviewResponse | RasterPreviewResponse, t: TFunction<'import'>) {
+  const file = isRasterPreview(preview) ? null : preview;
+  const detectedCrs = isRasterPreview(preview) ? preview.crs_epsg : preview.crs;
+  const crsRequired = needsCrs(preview);
+  const helpKey = file?.crs_unresolved
+    ? 'metadata.crsUnresolved'
+    : crsRequired
+      ? 'metadata.crsMissing'
+      : file && !detectedCrs
+        ? 'metadata.crsAssumed'
+        : null;
+  return {
+    detectedCrs,
+    crsRequired,
+    canReplaceCrs: true,
+    coordinatesOutsideLonLat: file?.coordinates_outside_lonlat ?? false,
+    crsHelpText: helpKey ? t(helpKey) : undefined,
+  };
+}
+
+/** Whether the file is still read as degrees although its coordinates can't all be. */
+export function coordinatesNeedCheck(preview: FilePreviewResponse, srid: number | null | undefined): boolean {
+  return Boolean(preview.coordinates_outside_lonlat) && (!srid || srid === 4326);
+}
+
+/** A layer picker's text: name, rows and columns. */
+export function layerOptionLabel(
+  layer: NonNullable<FilePreviewResponse['layers']>[number],
+  t: TFunction<'import'>,
+): string {
+  // GDAL can't always count a layer; an unknown count reads as unavailable, not as zero.
+  const rows = layer.feature_count === 0
+    ? t('bulk.emptyLayer')
+    : t('bulk.rowCount', { count: layer.feature_count ?? 0, value: formatNumber(layer.feature_count) });
+  const columns = t('bulk.columnCount', {
+    count: layer.field_count ?? 0,
+    value: formatNumber(layer.field_count),
+  });
+  return t('bulk.sheetOption', { name: layer.name, rows, columns });
 }
 
 /**

@@ -72,6 +72,145 @@ describe('BulkTrackingList', () => {
     await waitFor(() => expect(onOutcomeChange).toHaveBeenCalledWith('complete', ['table']));
   });
 
+  it('shows a completed job’s table name collision in the summary and details', () => {
+    const message = "Table name 'sample' already exists, using 'sample_2'";
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', rows_processed: 3, warnings: [], warning_message: message } },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry()]} onReset={vi.fn()} />);
+
+    expect(screen.getByText(/finished with warnings/)).toBeVisible();
+    expect(screen.getByText('Warnings')).toBeVisible();
+    expect(screen.getByText(message)).toBeVisible();
+  });
+
+  it('shows the warnings of a finished file instead of calling it ready', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'survey.geojson',
+          warnings: [{ kind: 'mercator_clip', details: { dropped_features: 5, clipped_features: 0 } }],
+        },
+      },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'survey.geojson' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText('5 features lost their geometry entirely')).toBeVisible();
+    expect(screen.getByText(/finished with warnings/)).toBeInTheDocument();
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ready to query, style, and map/)).not.toBeInTheDocument();
+  });
+
+  it('says that a single imported dataset has no rows and keeps its link', () => {
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', source_filename: 'folders.kmz', rows_processed: 0 } },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'folders.kmz' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText('1 dataset has no rows. Check it before you use it.')).toBeInTheDocument();
+    expect(screen.getByText(/^This dataset has no rows/)).toBeInTheDocument();
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.queryByText(/Ready/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Open dataset/ })).toHaveAttribute('href', '/datasets/d1');
+  });
+
+  it('counts the datasets without rows among several files', () => {
+    const job = (id: string, rows: number | null) => ({
+      data: { status: 'complete', dataset_id: id, source_filename: `${id}.kml`, rows_processed: rows },
+    });
+    mockUseQueries.mockReturnValue([job('d1', 0), job('d2', 0), job('d3', 7), job('d4', null)] as never);
+    render(
+      <BulkTrackingList
+        entries={['j1', 'j2', 'j3', 'j4'].map((jobId) => makeEntry({ jobId, fileName: `${jobId}.kml` }))}
+        onReset={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('2 datasets have no rows. Check them before you use them.')).toBeInTheDocument();
+    expect(screen.getAllByText(/^This dataset has no rows/)).toHaveLength(2);
+    expect(screen.getAllByText('Ready')).toHaveLength(2);
+  });
+
+  it('points out a dataset without rows while another file is still importing', () => {
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', source_filename: 'a.kml', rows_processed: 0 } },
+      { data: { status: 'running', dataset_id: null, source_filename: 'b.kml' } },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry(), makeEntry({ jobId: 'job-2' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText(/^This dataset has no rows/)).toBeInTheDocument();
+    expect(screen.getByText('1 dataset added')).toBeVisible();
+    expect(screen.queryByText(/dataset ready/i)).not.toBeInTheDocument();
+  });
+
+  it.each(['running', 'complete'])('keeps a ZIP omission with its completed dataset while the batch is %s', (status) => {
+    const running = status === 'running';
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', source_filename: 'survey.zip', rows_processed: 1 } },
+      ...(running ? [{ data: { status: 'running' } }] : []),
+    ] as never);
+    const previewData = {
+      job_id: 'job-1', source_filename: 'survey.zip', columns: [], geometry_type: 'Point',
+      crs: 4326, layer_name: 'sites', layers: null, sample_rows: [], feature_count: 1,
+      left_out_formats: ['GeoJSON'],
+    };
+    const entries = [makeEntry({ fileName: 'survey.zip', previewData })];
+    if (running) entries.push(makeEntry({ jobId: 'job-2' }));
+    render(<BulkTrackingList entries={entries} onReset={vi.fn()} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(/left out these formats from the ZIP: GeoJSON/);
+    expect(screen.getByText(/GeoJSON/)).toBeVisible();
+    if (running) {
+      expect(screen.getByText('1 dataset added')).toBeVisible();
+    } else {
+      expect(screen.getByText(/finished with warnings/)).toBeVisible();
+      expect(screen.getByText('Warnings')).toBeVisible();
+    }
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+  });
+
+  it('marks a finished file with skipped parts instead of calling it ready', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'city.zip',
+          source_parts_skipped: { empty_layers: ['drafts'], ignored_files: [], attributes_at_risk: false },
+        },
+      },
+    ] as never);
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'city.zip' })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText('Warnings')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+    expect(screen.getByText(/drafts/)).toBeVisible();
+  });
+
+  it('shows a finished file\'s warnings while another file is still importing', () => {
+    mockUseQueries.mockReturnValue([
+      {
+        data: {
+          status: 'complete',
+          dataset_id: 'd1',
+          source_filename: 'survey.geojson',
+          warnings: [{ kind: 'mercator_clip', details: { dropped_features: 5, clipped_features: 0 } }],
+        },
+      },
+      { data: { status: 'running', dataset_id: null, source_filename: 'big.gpkg' } },
+    ] as never);
+    render(
+      <BulkTrackingList
+        entries={[makeEntry(), makeEntry({ jobId: 'job-2', fileName: 'big.gpkg' })]}
+        onReset={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/1 data warning/)).toBeInTheDocument();
+  });
+
   it('settles mixed success and failure with the failed job still available', async () => {
     mockUseQueries.mockReturnValue([
       { data: { status: 'complete', dataset_id: 'table-1', source_filename: 'rows.csv' } },

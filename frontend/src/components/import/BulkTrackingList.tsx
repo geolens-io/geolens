@@ -4,10 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useQueries } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, CheckCircle2, Layers, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isFilePreview, leftOutFormats } from '@/lib/import-preview';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { JobProgress } from './JobProgress';
 import { VrtCreateDialog } from './VrtCreateDialog';
+import { IngestWarningsBanner, hasIngestWarnings } from './IngestWarningsBanner';
+import { EmptyDatasetNotice, hasNoRows } from './EmptyDatasetNotice';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
 import { getJobStatus } from '@/api/ingest';
@@ -71,14 +74,32 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     return [job.dataset_id];
   });
 
+  const archives = new Map<string, { name: string | null; formats: string[] }>();
+  for (const { previewData, jobId } of trackable) {
+    if (previewData && isFilePreview(previewData) && previewData.job_id !== jobId && previewData.left_out_formats?.length) {
+      archives.set(previewData.job_id, { name: previewData.source_filename, formats: previewData.left_out_formats });
+    }
+  }
+  const archiveNotices = Array.from(archives, ([id, archive]) => (
+    <p key={id} role="status" className="px-4 py-3 text-sm [overflow-wrap:anywhere]">
+      {archive.name && <strong>{archive.name}</strong>}{' '}
+      {t('complete.archiveLeftOut', { formats: archive.formats.join(', ') })}
+    </p>
+  ));
+
   const completedEntries = trackable.flatMap((entry, index) => {
     const job = jobQueries[index]?.data;
     if (job?.status !== 'complete' || !job.dataset_id) return [];
+    const formats = leftOutFormats(entry.previewData);
     return [{
+      omitted: formats.length > 0 && entry.previewData?.job_id === entry.jobId
+        ? t('complete.archiveLeftOut', { formats: formats.join(', ') }) : null,
+      warnings: formats.length > 0 || hasIngestWarnings(job),
       datasetId: job.dataset_id,
       title: entry.submittedTitle ?? job.source_filename ?? entry.fileName,
       visibility: entry.submittedVisibility ?? 'private',
       kind: entry.submittedKind ?? 'table',
+      job,
     }];
   });
 
@@ -113,6 +134,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     const status = jobQueries[index]?.data?.status;
     return status === 'failed' || status === 'cancelled';
   });
+  const hasWarnings = completedEntries.some((entry) => entry.warnings);
+  const emptyCount = completedEntries.filter((entry) => hasNoRows(entry.job)).length;
   const failedCount = stagingFailures.reduce(
     (count, entry) => count + (entry.rejectedLayerCount ?? 1),
     failedEntries.length,
@@ -143,13 +166,14 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
   );
 
   if (allDone) {
+    const needsLook = failedCount > 0 || emptyCount > 0 || hasWarnings;
     return (
       <div className="space-y-4">
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           {/* Hero */}
-          <div className={cn('border-b border-border px-8 py-10 text-center', failedCount > 0 ? 'bg-warning/5' : 'bg-gradient-to-b from-success/[0.06] to-transparent')}>
-            <div className={cn('mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full', failedCount > 0 ? 'bg-warning/15 text-warning' : 'bg-success text-success-foreground ring-4 ring-success/15')}>
-              {failedCount > 0 ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
+          <div className={cn('border-b border-border px-8 py-10 text-center', needsLook ? 'bg-warning/5' : 'bg-gradient-to-b from-success/[0.06] to-transparent')}>
+            <div className={cn('mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full', needsLook ? 'bg-warning/15 text-warning' : 'bg-success text-success-foreground ring-4 ring-success/15')}>
+              {needsLook ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
             </div>
             <h2 className="mb-1.5 text-xl font-medium tracking-tight">
               {failedCount > 0 ? t('complete.partialTitle', {
@@ -162,6 +186,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
             </h2>
             <p className="text-sm text-muted-foreground">
               {failedCount > 0 ? t('complete.partialDesc')
+                : hasWarnings ? t('complete.heroDescWarnings')
+                : emptyCount > 0 ? null
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'table')
                   ? t('complete.heroDescTables')
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'tiles3d')
@@ -171,6 +197,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                 : completedEntries.some((e) => e.kind === 'table' || e.kind === 'tiles3d' || e.kind === 'pointcloud')
                   ? t('complete.heroDescMixed')
                 : t('complete.heroDesc')}
+              {emptyCount > 0 && ` ${t('complete.heroDescEmpty', { count: emptyCount })}`}
             </p>
           </div>
 
@@ -190,6 +217,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
               </div>
             ))}
           </dl>
+
+          {archiveNotices}
 
           {/* Completed dataset rows */}
           <div>
@@ -214,7 +243,10 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <Badge variant="outline" className="text-2xs">{getVisibilityLabel(t, entry.visibility)}</Badge>
                   </div>
                 </div>
-                <StatusPill status="complete" />
+                <StatusPill status={entry.warnings || hasNoRows(entry.job) ? 'warnings' : 'complete'} />
+                {entry.omitted && <p role="status" className="col-span-full text-sm">{entry.omitted}</p>}
+                {hasNoRows(entry.job) && <EmptyDatasetNotice className="col-span-full" />}
+                <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
             ))}
           </div>
@@ -317,22 +349,21 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
         </div>
       )}
 
+      {archiveNotices}
+
       {/* Completed entries summary */}
       {completedEntries.length > 0 && (
         <div className="rounded-xl border border-success/30 bg-success/5 p-4">
           <div className="flex items-center gap-2 mb-3">
             <CheckCircle2 className="size-4 text-success" />
             <p className="text-sm font-semibold">
-              {t('bulk.readyTitle', {
-                count: completedEntries.length,
-                defaultValue: `${completedEntries.length} ${completedEntries.length === 1 ? 'dataset' : 'datasets'} ready`,
-              })}
+              {t(emptyCount || hasWarnings ? 'complete.partialAdded' : 'bulk.readyTitle', { count: completedEntries.length })}
             </p>
           </div>
           <div className="grid gap-2 lg:grid-cols-2">
             {completedEntries.map((entry) => (
-              <div key={entry.datasetId} className="flex items-center justify-between gap-3 rounded-lg border bg-background/80 px-3 py-2.5">
-                <div className="min-w-0">
+              <div key={entry.datasetId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/80 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{entry.title}</p>
                   <Badge variant="secondary" className="text-2xs mt-0.5">{t(KIND_LABEL_KEYS[entry.kind])}</Badge>
                 </div>
@@ -342,6 +373,9 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <ArrowRight className="ms-1 size-3 rtl-mirror" />
                   </Link>
                 </Button>
+                {entry.omitted && <p role="status" className="w-full text-sm">{entry.omitted}</p>}
+                {hasNoRows(entry.job) && <EmptyDatasetNotice className="w-full" />}
+                <IngestWarningsBanner job={entry.job} className="w-full" compact />
               </div>
             ))}
           </div>

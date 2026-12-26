@@ -210,6 +210,10 @@ const SOURCE_VALIDATION_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
  * `backend/tests/test_upload_refusal_codes.py`.
  */
 const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
+  archive_holds_rasters: 'errors.uploadArchiveHoldsRasters',
+  archive_holds_tileset: 'errors.uploadArchiveHoldsTileset',
+  archive_mixed_content: 'errors.uploadArchiveMixedContent',
+  archive_no_data: 'errors.uploadArchiveNoData',
   content_type_mismatch: 'errors.uploadContentTypeMismatch',
   corrupt_archive_member: 'errors.uploadCorruptArchiveMember',
   disallowed_extension: 'errors.uploadDisallowedExtension',
@@ -302,6 +306,10 @@ const RETENTION_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
  */
 function uploadRefusalDescriptor(value: Record<string, unknown>): ApiErrorDescriptor | undefined {
   if (typeof value.code !== 'string') return undefined;
+  if (value.code === 'archive_mixed_content' && typeof value.formats === 'string'
+    && value.formats.split(', ').includes('3D Tiles')) {
+    return { key: 'errors.uploadArchiveEmbeddedTileset' };
+  }
   const key = UPLOAD_REFUSAL_CODE_KEYS[value.code] ?? RETENTION_REFUSAL_CODE_KEYS[value.code];
   if (!key) return undefined;
   const { code: _code, message: _message, ...values } = value;
@@ -387,6 +395,11 @@ const ANALYSIS_COLUMN_REFUSALS: [RegExp, ApiErrorDescriptor['key'], string?][] =
 function descriptorForMessage(message: string, status: number): ApiErrorDescriptor {
   const exactKey = EXACT_ERROR_KEYS[message.trim()];
   if (exactKey) return { key: exactKey };
+
+  const unresolvedHost = message.match(/^Could not resolve hostname: ([\p{L}\p{N}._-]{1,254})$/u);
+  if (unresolvedHost) {
+    return { key: 'errors.hostnameUnresolved', values: { hostname: unresolvedHost[1] } };
+  }
 
   // The validation handler joins Pydantic messages into one string, and the URL
   // validators raise a plain ValueError with no code, so the English text is the signal.

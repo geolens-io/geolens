@@ -32,10 +32,6 @@ vi.mock('react-router', async (importOriginal) => ({
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-vi.mock('../JobProgress', () => ({
-  JobProgress: ({ jobId }: { jobId: string }) => <div>Tracking {jobId}</div>,
-}));
-
 function table(overrides: Partial<DatabaseTable> = {}): DatabaseTable {
   return {
     schema_name: 'gis',
@@ -68,7 +64,9 @@ function withConnections(...names: string[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   clearDatabaseImport();
-  mockJobStatus.mockResolvedValue({ id: 'job-9', status: 'running' });
+  mockJobStatus.mockImplementation(async (id: string) => ({
+    id, status: 'running', created_at: '2025-01-01T00:00:00Z',
+  }));
   useAuthStore.setState({ token: 'token', user: null });
   withConnections('warehouse');
 });
@@ -119,16 +117,19 @@ describe('DatabaseImportForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the connection "warehouse".');
   });
 
-  it('imports a table that has an SRID without asking for one', async () => {
+  it('warns when a table with a known SRID imports as an empty copy', async () => {
     mockListTables.mockResolvedValue(listing([table()]));
     mockStartImport.mockResolvedValue({ job_id: 'job-9', status: 'pending', message: 'queued' });
+    mockJobStatus.mockResolvedValue({
+      id: 'job-9', status: 'complete', created_at: '2025-01-01T00:00:00Z', dataset_id: 'ds-1', rows_processed: 0,
+    });
     const user = userEvent.setup();
     render(<DatabaseImportForm />);
 
     await openReview(user, 'gis.parcels');
     await user.click(screen.getByRole('button', { name: /import/i }));
 
-    expect(await screen.findByText('Tracking job-9')).toBeInTheDocument();
+    expect(await screen.findByText(/^This dataset has no rows/)).toBeInTheDocument();
     expect(mockStartImport).toHaveBeenCalledWith(
       'warehouse',
       expect.objectContaining({ schema_name: 'gis', table_name: 'parcels', srid_override: null }),
@@ -172,7 +173,7 @@ describe('DatabaseImportForm', () => {
     await user.click(screen.getByRole('button', { name: /import/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Already imported: "Parcels"');
-    expect(screen.queryByText(/Tracking/)).not.toBeInTheDocument();
+    expect(mockJobStatus).not.toHaveBeenCalled();
   });
 
   it('opens the existing dataset in the app from the toast action', async () => {
@@ -214,7 +215,7 @@ describe('DatabaseImportForm', () => {
       'This source is already being imported. Wait for that import to finish',
     );
     expect(toast.error).toHaveBeenCalledWith(expect.any(String));
-    expect(screen.queryByText(/Tracking/)).not.toBeInTheDocument();
+    expect(mockJobStatus).not.toHaveBeenCalled();
   });
 
   it('asks for a CRS from the row picked last, not an earlier one', async () => {
@@ -255,7 +256,8 @@ describe('DatabaseImportForm', () => {
 
     render(<DatabaseImportForm />);
 
-    expect(await screen.findByText('Tracking job-late')).toBeInTheDocument();
+    expect(await screen.findByText('Running')).toBeInTheDocument();
+    expect(mockJobStatus).toHaveBeenCalledWith('job-late');
     expect(mockStartImport).toHaveBeenCalledTimes(1);
   });
 
@@ -272,13 +274,14 @@ describe('DatabaseImportForm', () => {
     render(<DatabaseImportForm />);
     resolveImport({ job_id: 'job-pending', status: 'pending', message: 'queued' });
 
-    expect(await screen.findByText('Tracking job-pending')).toBeInTheDocument();
+    expect(await screen.findByText('Running')).toBeInTheDocument();
+    expect(mockJobStatus).toHaveBeenCalledWith('job-pending');
   });
 
   it('offers Import another once the job completes, and drops the session for good', async () => {
     mockListTables.mockResolvedValue(listing([table()]));
     mockStartImport.mockResolvedValue({ job_id: 'job-9', status: 'pending', message: 'queued' });
-    mockJobStatus.mockResolvedValue({ id: 'job-9', status: 'complete' });
+    mockJobStatus.mockResolvedValue({ id: 'job-9', status: 'complete', created_at: '2025-01-01T00:00:00Z' });
     const user = userEvent.setup();
     const first = render(<DatabaseImportForm />);
 
@@ -288,9 +291,10 @@ describe('DatabaseImportForm', () => {
 
     expect(await screen.findByRole('radio', { name: /gis\.parcels/ })).toBeInTheDocument();
     first.unmount();
+    mockJobStatus.mockClear();
     render(<DatabaseImportForm />);
     expect(await screen.findByRole('radio', { name: /gis\.parcels/ })).toBeInTheDocument();
-    expect(screen.queryByText(/Tracking/)).not.toBeInTheDocument();
+    expect(mockJobStatus).not.toHaveBeenCalled();
   });
 
   it('does not offer Import another while the job is still running', async () => {
@@ -302,7 +306,8 @@ describe('DatabaseImportForm', () => {
     await openReview(user, 'gis.parcels');
     await user.click(screen.getByRole('button', { name: /import/i }));
 
-    expect(await screen.findByText('Tracking job-9')).toBeInTheDocument();
+    expect(await screen.findByText('Running')).toBeInTheDocument();
+    expect(mockJobStatus).toHaveBeenCalledWith('job-9');
     expect(screen.queryByRole('button', { name: 'Import another' })).not.toBeInTheDocument();
   });
 
@@ -372,7 +377,7 @@ describe('DatabaseImportForm', () => {
     resolveImport({ job_id: 'job-old', status: 'pending', message: 'queued' });
 
     expect(await screen.findByRole('radio', { name: /gis\.parcels/ })).toBeInTheDocument();
-    expect(screen.queryByText(/Tracking/)).not.toBeInTheDocument();
+    expect(mockJobStatus).not.toHaveBeenCalled();
     useAuthStore.setState({ user: null });
   });
 

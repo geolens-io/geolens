@@ -29,6 +29,19 @@ const KIND_ONLY_MODES = [
   { ext: '.laz', modeKey: 'upload.kindPointCloud' },
 ];
 
+const SHAPEFILE_PART = /\.(shp|shx|dbf|prj|cpg|sbn|sbx|qix|qpj|qmd|shp\.xml)$/i;
+/** How many file names one rejection message lists. */
+const MAX_LISTED_FILES = 3;
+
+/** The shapefile or geodatabase a refused file belongs to, which goes in as one ZIP. */
+function zipSource(file: File & { path?: string }, shapefiles: ReadonlyMap<string, string>) {
+  const folder = file.path?.split('/').slice(0, -1).find((part) => /\.gdb$/i.test(part));
+  if (folder) return { name: folder, reasonKey: 'dropzone.rejectionReason.zipGeodatabase' as const };
+  const suffix = SHAPEFILE_PART.exec(file.name);
+  const shapefile = suffix && shapefiles.get(file.name.slice(0, suffix.index));
+  return shapefile ? { name: shapefile, reasonKey: 'dropzone.rejectionReason.zipShapefile' as const } : null;
+}
+
 interface FileDropzoneProps {
   onFilesAccepted: (files: File[]) => void;
   allowedExtensions?: string[];
@@ -109,7 +122,28 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
   }, [t, rejectAll, allowedExtensions, maxSizeMb, effectiveMaxFiles]);
 
   const onDropRejected = useCallback((rejections: FileRejection[]) => {
+    const zipHints = !tileset && !pointcloud && (allowedExtensions?.includes('.zip') ?? false);
+    const shapefiles = new Map<string, string>();
+    if (zipHints) {
+      for (const { file } of rejections) {
+        if (/\.shp$/i.test(file.name)) shapefiles.set(file.name.slice(0, -'.shp'.length), file.name);
+      }
+    }
+    // One message per reason, since a dropped folder can hold dozens of files.
+    const namesByReason = new Map<string, Set<string>>();
+    const zipErrors = new Map<string, Set<string>>();
     for (const { file, errors } of rejections) {
+      const source = zipHints && errors.some((e) => e.code === ErrorCode.FileInvalidType)
+        ? zipSource(file, shapefiles)
+        : null;
+      if (source) {
+        const reasons = zipErrors.get(source.name) ?? new Set([t(source.reasonKey)]);
+        for (const error of errors) {
+          if (error.code !== ErrorCode.FileInvalidType) reasons.add(rejectionReason(error));
+        }
+        zipErrors.set(source.name, reasons);
+        continue;
+      }
       const kindOnly = !tileset && !pointcloud && errors.some((e) => e.code === ErrorCode.FileInvalidType)
         ? KIND_ONLY_MODES.find(({ ext }) => file.name.toLowerCase().endsWith(ext) && enabledKindOnlyExtensions.includes(ext))
         : undefined;
@@ -120,9 +154,21 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
           ]
         : errors.map(rejectionReason)
       ).join(', ');
-      toast.error(t('dropzone.fileRejected', { filename: file.name, reason }));
+      namesByReason.set(reason, (namesByReason.get(reason) ?? new Set<string>()).add(file.name));
     }
-  }, [t, rejectionReason, tileset, pointcloud, enabledKindOnlyExtensions]);
+    // The newest message is on top, so the ones that say what to do come last.
+    for (const [name, errors] of zipErrors) {
+      const reason = [...errors].join(', ');
+      namesByReason.set(reason, (namesByReason.get(reason) ?? new Set<string>()).add(name));
+    }
+    for (const [reason, unique] of namesByReason) {
+      const names = [...unique];
+      const listed = names.slice(0, MAX_LISTED_FILES).join(', ');
+      const more = names.length - MAX_LISTED_FILES;
+      const filename = more > 0 ? t('dropzone.namesAndMore', { names: listed, count: more }) : listed;
+      toast.error(t('dropzone.fileRejected', { filename, reason }));
+    }
+  }, [t, rejectionReason, allowedExtensions, tileset, pointcloud, enabledKindOnlyExtensions]);
 
   const { getRootProps, getInputProps, isDragActive, isDragReject } =
     useDropzone({

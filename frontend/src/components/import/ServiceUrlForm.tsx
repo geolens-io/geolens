@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useNavigate } from 'react-router';
 import { existingDatasetOf, toastDuplicateSource } from './duplicate-source';
 import { Globe, Check } from 'lucide-react';
+import { classifyApiError } from '@/lib/error-map';
 import { cn } from '@/lib/utils';
 import { formatDateTimeSmart, formatNumber } from '@/lib/format';
 import { getGeometryTypeLabel } from '@/i18n/labels';
@@ -14,6 +15,7 @@ import {
   attachServiceCommit,
   peekServiceImport,
   clearServiceImport,
+  setServiceImportDraft,
   type ServiceImportSession,
 } from '@/api/service-url-session';
 import type {
@@ -85,11 +87,10 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
   const [probeResult, setProbeResult] = useState<ProbeResponse | null>(null);
   const [previewData, setPreviewData] = useState<ServicePreviewResponse | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // The probe's 403 is the only failure that blames the credential; matching
-  // on the message lets any later setError() clear it without extra resets.
-  const [credentialRefusal, setCredentialRefusal] = useState<string | null>(null);
-  const credentialInvalid = error !== null && error === credentialRefusal;
+  const [failure, setError] = useState<string | { message: string; target: 'credential' | 'form' } | null>(null);
+  const error = typeof failure === 'string' ? failure : failure?.message;
+  const urlInvalid = typeof failure === 'string';
+  const credentialInvalid = typeof failure === 'object' && failure?.target === 'credential';
 
   // ArcGIS sign-in.
   const [arcgisAuthMethod, setArcgisAuthMethod] = useState<ArcgisAuthMethod>('none');
@@ -419,19 +420,28 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
     setStep('probing');
     setError(null);
 
+    const auth = isArcGisShaped ? undefined : buildServiceAuth();
     try {
       // ArcGIS forwards a bare bearer token; a non-ArcGIS-shaped URL forwards
       // the structured `auth` object, which can also describe basic or a named
       // header.
       const result = isArcGisShaped
         ? await probeService(trimmed, currentToken || undefined)
-        : await probeService(trimmed, undefined, buildServiceAuth());
+        : await probeService(trimmed, undefined, auth);
       setProbeResult(result);
       setStep('layer-select');
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : t('serviceUrl.connectFailed');
-      setCredentialRefusal(err instanceof ApiError && err.status === 403 ? msg : null);
-      setError(msg);
+      const forbidden = err instanceof ApiError && err.status === 403;
+      const refused = forbidden
+        && classifyApiError(err.body, err.status).key === 'errors.serviceRequiresAuth';
+      const sentCredential = isArcGisShaped ? Boolean(currentToken) : Boolean(auth);
+      const msg = refused && sentCredential
+        ? t('serviceUrl.credentialRefused')
+        : err instanceof ApiError && err.message === t('common:errors.serviceNotRecognized')
+          && /\/ImageServer(\/|\?|$)/i.test(trimmed)
+          ? t('serviceUrl.imageServerUnsupported')
+          : err instanceof ApiError ? err.message : t('serviceUrl.connectFailed');
+      setError(forbidden ? { message: msg, target: refused ? 'credential' : 'form' } : msg);
       setStep('idle');
       toast.error(msg);
     }
@@ -778,6 +788,8 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
           detectedCrs={previewData.crs}
           onCommit={handleCommit}
           isCommitting={step === 'committing'}
+          initialRequest={peekServiceImport()?.draft}
+          onDraftChange={setServiceImportDraft}
         />
         <Button variant="outline" onClick={reset} disabled={commitInFlight}>
           {t('serviceUrl.startOver')}
@@ -805,17 +817,17 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
             <input
               id="service-url"
               type="url"
-              aria-invalid={error && !credentialInvalid ? true : undefined}
-              aria-describedby={error && !credentialInvalid ? 'service-url-error' : undefined}
+              aria-invalid={urlInvalid ? true : undefined}
+              aria-describedby={urlInvalid ? 'service-url-error' : undefined}
               placeholder={t('serviceUrl.placeholder')}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+              className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
             />
             <button
               type="submit"
               disabled={!url.trim() || isArcGisPortalShaped}
-              className="bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+              className="shrink-0 bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-[color-mix(in_oklab,var(--primary),black_10%)] disabled:opacity-40 dark:hover:bg-primary/90"
             >
               {t('serviceUrl.probe', { defaultValue: 'Probe →' })}
             </button>
@@ -825,6 +837,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
               {t('serviceUrl.supported', { defaultValue: 'Supported:' })}{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">WFS</code>{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">ArcGIS FeatureServer</code>{' '}
+              <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">ArcGIS MapServer</code>{' '}
               <code className="rounded-sm bg-surface-2 px-1.5 py-px font-mono text-mini text-muted-foreground">OGC API Features</code>
             </span>
           </div>

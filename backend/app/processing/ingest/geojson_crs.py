@@ -6,7 +6,8 @@ fetch (uploads are read with no outbound connections), a name it doesn't
 know, a member of the wrong shape. ogrinfo's report cannot tell that fallback
 from a real WGS 84 file; the file can, by what it declares.
 
-The file is read as a stream, at most twice. Nothing it declares is fetched,
+Each scan reads the file as a stream, at most twice. A preview can scan
+one more collection within the same deadline. Nothing it declares is fetched,
 and none of its text reaches PROJ or another process: a declaration is only
 compared with the spellings of WGS 84 listed here. The first read looks for
 text that could spell a ``crs`` member name; a file with none is answered
@@ -577,7 +578,9 @@ def declares_other_crs(
 _scan_turn: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
 
-async def _scan_in_turn(file_path: str, layer_name: str | None) -> bool:
+async def _scan_in_turn(
+    file_path: str, layer_name: str | None, deadline: float
+) -> bool:
     """``declares_other_crs`` in a thread, one file at a time per process.
 
     A scan holds the interpreter lock the event loop runs under, so scans side
@@ -591,9 +594,8 @@ async def _scan_in_turn(file_path: str, layer_name: str | None) -> bool:
         # A lock belongs to the loop that first waits on it.
         _scan_turn = (loop, asyncio.Lock())
     turn = _scan_turn[1]
-    deadline = time.monotonic() + CRS_SCAN_TIMEOUT_SECONDS
     try:
-        await asyncio.wait_for(turn.acquire(), CRS_SCAN_TIMEOUT_SECONDS)
+        await asyncio.wait_for(turn.acquire(), deadline - time.monotonic())
     except TimeoutError as exc:
         raise CrsScanTurnTimedOut from exc
     try:
@@ -602,6 +604,41 @@ async def _scan_in_turn(file_path: str, layer_name: str | None) -> bool:
         )
     finally:
         turn.release()
+
+
+def unresolved_from_report(info: OgrinfoResult) -> bool | None:
+    """None means GDAL may have silently substituted WGS 84 and a scan is needed."""
+    if (
+        info.get("driver") != "GeoJSON"
+        or info.get("geometry_type") is None
+        or info.get("srid") not in GEOJSON_FALLBACK_SRIDS
+    ):
+        return False
+    if (
+        "crs_id" in info
+        and info.get("srid") is None
+        and not _names_wgs84(info["crs_id"])
+    ):
+        return True
+    return None
+
+
+async def check_sibling_crs(
+    file_path: str, info: OgrinfoResult, started: float
+) -> None:
+    """Use the selected layer's remaining time for at most one ambiguous GeoJSON sibling."""
+    if info.get("driver") != "GeoJSON":
+        return
+    for name, required in info.get("layer_crs_required", {}).items():
+        if required is None:
+            try:
+                info["layer_crs_required"][name] = await _scan_in_turn(
+                    file_path, name or None, started + CRS_SCAN_TIMEOUT_SECONDS
+                )
+            except CrsScanTimedOut:
+                # Keep the selected layer usable even when this one remains unchecked.
+                pass
+            break
 
 
 async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoResult:
@@ -622,23 +659,16 @@ async def flag_unresolved_crs(file_path: str, info: OgrinfoResult) -> OgrinfoRes
             longer than ``CRS_SCAN_TIMEOUT_SECONDS``, as an ogrinfo timeout
             does. Its message says which of the two ran out.
     """
-    if (
-        info.get("driver") != "GeoJSON"
-        or info.get("geometry_type") is None
-        or info.get("srid") not in GEOJSON_FALLBACK_SRIDS
-    ):
-        return info
-    # GDAL may read the layer's CRS from a collection below the root, where
-    # the scan doesn't look; with no EPSG code, only CRS84 stands for WGS 84.
-    if (
-        "crs_id" in info
-        and info.get("srid") is None
-        and not _names_wgs84(info["crs_id"])
-    ):
-        info["crs_unresolved"] = True
+    unresolved = unresolved_from_report(info)
+    if unresolved is not None:
+        if unresolved:
+            info["crs_unresolved"] = True
         return info
     try:
-        unresolved = await _scan_in_turn(file_path, info.get("layer_name") or None)
+        deadline = time.monotonic() + CRS_SCAN_TIMEOUT_SECONDS
+        unresolved = await _scan_in_turn(
+            file_path, info.get("layer_name") or None, deadline
+        )
     except CrsScanTimedOut as exc:
         # Imported here because that module imports this one.
         from app.processing.ingest.ogr import IngestionError
