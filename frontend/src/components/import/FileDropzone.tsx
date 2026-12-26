@@ -126,27 +126,37 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
     const shapefiles = rejections.map(({ file }) => file.name).filter((name) => /\.shp$/i.test(name));
     // One message per reason, since a dropped folder can hold dozens of files.
     const namesByReason = new Map<string, Set<string>>();
-    const zipReasons = new Set<string>();
+    const zipErrors = new Map<string, Set<string>>();
     for (const { file, errors } of rejections) {
       const source = zipHints && errors.some((e) => e.code === ErrorCode.FileInvalidType)
         ? zipSource(file, shapefiles)
         : null;
+      if (source) {
+        const reasons = zipErrors.get(source.name) ?? new Set([t(source.reasonKey)]);
+        for (const error of errors) {
+          if (error.code !== ErrorCode.FileInvalidType) reasons.add(rejectionReason(error));
+        }
+        zipErrors.set(source.name, reasons);
+        continue;
+      }
       const kindOnly = !tileset && !pointcloud && errors.some((e) => e.code === ErrorCode.FileInvalidType)
         ? KIND_ONLY_MODES.find(({ ext }) => file.name.toLowerCase().endsWith(ext) && enabledKindOnlyExtensions.includes(ext))
         : undefined;
-      const reason = source ? t(source.reasonKey) : (kindOnly
+      const reason = (kindOnly
         ? [
             t('dropzone.rejectionReason.kindOnly', { ext: kindOnly.ext, mode: t(kindOnly.modeKey) }),
             ...errors.filter((e) => e.code !== ErrorCode.FileInvalidType).map(rejectionReason),
           ]
         : errors.map(rejectionReason)
       ).join(', ');
-      if (source) zipReasons.add(reason);
-      namesByReason.set(reason, (namesByReason.get(reason) ?? new Set<string>()).add(source?.name ?? file.name));
+      namesByReason.set(reason, (namesByReason.get(reason) ?? new Set<string>()).add(file.name));
     }
     // The newest message is on top, so the ones that say what to do come last.
-    const ordered = [...namesByReason].sort(([a], [b]) => Number(zipReasons.has(a)) - Number(zipReasons.has(b)));
-    for (const [reason, unique] of ordered) {
+    for (const [name, errors] of zipErrors) {
+      const reason = [...errors].join(', ');
+      namesByReason.set(reason, (namesByReason.get(reason) ?? new Set<string>()).add(name));
+    }
+    for (const [reason, unique] of namesByReason) {
       const names = [...unique];
       const listed = names.slice(0, MAX_LISTED_FILES).join(', ');
       const more = names.length - MAX_LISTED_FILES;

@@ -1495,7 +1495,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # each read path here says whether attachment tables were left out, and the text
     # fallback lists the layers too, so a loader knows when a choice is needed.
     # The default layer is the one an import without a choice would load.
-    "backend/app/processing/ingest/ogr.py": 2063,
+    # Preview checks the bounds of the sampled features without rereading the source.
+    "backend/app/processing/ingest/ogr.py": 2090,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

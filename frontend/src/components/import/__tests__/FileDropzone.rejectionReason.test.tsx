@@ -80,13 +80,13 @@ describe('FileDropzone rejection reason', () => {
   });
 
   describe('a drop with many unsupported files', () => {
-    const inFolder = (path: string) =>
-      Object.defineProperty(new File(['x'], path.split('/').pop()!), 'webkitRelativePath', { value: path });
+    const inFolder = (path: string, size = 1) =>
+      Object.defineProperty(new File([new Uint8Array(size)], path.split('/').pop()!), 'webkitRelativePath', { value: path });
 
     async function drop(files: File[], allowedExtensions = ['.gpkg', '.zip']) {
       const onFilesAccepted = vi.fn();
       const user = userEvent.setup({ applyAccept: false });
-      render(<FileDropzone onFilesAccepted={onFilesAccepted} allowedExtensions={allowedExtensions} />);
+      render(<FileDropzone onFilesAccepted={onFilesAccepted} allowedExtensions={allowedExtensions} maxSizeMb={1} />);
       await user.upload(screen.getByLabelText(i18n.t('import:dropzone.ariaLabel')), files);
       await waitFor(() => expect(toast.error).toHaveBeenCalled());
       return { onFilesAccepted, messages: vi.mocked(toast.error).mock.calls.map(([m]) => m as string) };
@@ -98,6 +98,16 @@ describe('FileDropzone rejection reason', () => {
       );
       expect(messages).toEqual([`roads.shp: ${i18n.t('import:dropzone.rejectionReason.zipShapefile')}`]);
       expect(onFilesAccepted.mock.calls[0][0].map((f: File) => f.name)).toEqual(['ok.gpkg']);
+    });
+
+    it.each([
+      ['roads.shp', 'roads.dbf', 'zipShapefile'],
+      ['city.gdb/a.gdbtable', 'city.gdb/b.gdbtable', 'zipGeodatabase'],
+    ])('keeps the size error with one ZIP hint for %s', async (path, companion, reason) => {
+      const { messages } = await drop([inFolder(path, 1024 * 1024 + 1), inFolder(companion)]);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(i18n.t(`import:dropzone.rejectionReason.${reason}`));
+      expect(messages[0]).toContain(i18n.t('import:dropzone.rejectionReason.fileTooLarge', { size: 1 }));
     });
 
     it('puts the advice on a shapefile above the other refusals', async () => {

@@ -501,6 +501,7 @@ class OgrinfoResult(TypedDict, total=False):
     srid: int | None
     geometry_type: str | None
     extent: list[float] | None
+    sample_extents: list[tuple[float, float, float, float]]
     layer_name: str
     feature_count: int | None
     columns: list[dict[str, str]]
@@ -1110,6 +1111,25 @@ async def run_ogrinfo(
     return await flag_unresolved_crs(file_path, result)
 
 
+def _sample_extents(features: list[dict]) -> list[tuple[float, float, float, float]]:
+    """Bounds of the individual geometries already returned by ogrinfo."""
+    from shapely.errors import GEOSException
+    from shapely.geometry import shape
+
+    bounds = []
+    for feature in features:
+        geometry = feature.get("geometry")
+        if not geometry:
+            continue
+        try:
+            geom = shape(geometry)
+        except (GEOSException, ValueError, TypeError, AttributeError):
+            continue
+        if not geom.is_empty:
+            bounds.append(geom.bounds)
+    return bounds
+
+
 async def run_ogrinfo_preview(
     file_path: str, sample_limit: int = 5, layer_name: str | None = None
 ) -> OgrinfoResult:
@@ -1163,10 +1183,17 @@ async def run_ogrinfo_preview(
             # A named layer the report lacks goes to the targeted fallback,
             # which fails as ogrinfo does for a missing layer.
             if not layer_name or target_layer.get("name") == layer_name:
-                metadata["sample_rows"] = [
-                    feat.get("properties", {})
-                    for feat in target_layer.get("features", [])
-                ]
+                features = target_layer.get("features", [])
+                metadata["sample_rows"] = [f.get("properties", {}) for f in features]
+                extent = metadata["extent"]
+                if (
+                    extent
+                    and all(isinstance(v, (int, float)) for v in extent)
+                    and 0 <= extent[0] < 180 < extent[2] <= 360
+                ):
+                    metadata["sample_extents"] = await run_in_thread_draining(
+                        _sample_extents, features
+                    )
                 if not metadata["driver"]:
                     metadata["attachments_omitted"] = attachments_omitted_unread(
                         None, file_path

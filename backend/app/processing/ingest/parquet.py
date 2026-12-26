@@ -270,7 +270,7 @@ def _json_safe(v: Any) -> Any:
     return str(v)
 
 
-def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
+def _open_and_inspect(file_path: str, sample_limit: int) -> tuple[pq.ParquetFile, dict]:
     """Open a parquet file and derive the ogrinfo-shaped metadata (blocking)."""
     pf = pq.ParquetFile(file_path)
     geo = _read_geo_metadata(pf)
@@ -326,6 +326,22 @@ def _open_and_inspect(file_path: str) -> tuple[pq.ParquetFile, dict]:
         "all_layers": None,
         "attachments_omitted": False,
     }
+    if geom_col is not None and sample_limit > 0 and srid == 4326:
+        import shapely
+
+        # GeoParquet stores 3D boxes as xmin, ymin, zmin, xmax, ymax, zmax.
+        bbox = col_meta.get("bbox")
+        if isinstance(bbox, list) and len(bbox) in (4, 6):
+            half = len(bbox) // 2
+            info["extent"] = bbox[:2] + bbox[half : half + 2]
+        for batch in pf.iter_batches(batch_size=sample_limit, columns=[geom_col]):
+            geometries = shapely.from_wkb(
+                batch.column(0).to_pylist(), on_invalid="ignore"
+            )
+            info["sample_extents"] = [
+                g.bounds for g in geometries if g is not None and not g.is_empty
+            ]
+            break
     return pf, info
 
 
@@ -338,7 +354,7 @@ async def parquet_info(file_path: str, sample_limit: int = 0) -> "OgrinfoResult"
     """
 
     def _read() -> dict:
-        pf, info = _open_and_inspect(file_path)
+        pf, info = _open_and_inspect(file_path, sample_limit)
         if sample_limit > 0:
             attr_names = [c["name"] for c in info["columns"]]
             rows: list[dict] = []

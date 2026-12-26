@@ -32,15 +32,10 @@ PreviewFn = Callable[..., Awaitable[dict[str, Any]]]
 def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
     """Whether data read as EPSG:4326 has coordinates that can't be degrees.
 
-    The import shifts 0..360 longitudes only when none are negative.
-    A layer without usable coordinates has no extent, or one that isn't finite.
+    The importer shifts only whole features east of 180 in a 0..360 layer.
+    Layer bounds alone cannot distinguish a crossing line from two points.
     """
-    extent = info.get("extent")
-    if (
-        not extent
-        or info.get("geometry_type") is None
-        or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in extent)
-    ):
+    if info.get("geometry_type") is None:
         return False
     if info.get("srid") != 4326 and not (
         info.get("srid") is None
@@ -51,9 +46,27 @@ def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
         )
     ):
         return False
-    west, south, east, north = extent[:4]
-    east_limit = 180 if west < 0 else 360
-    return west < -180 or east > east_limit or south < -90 or north > 90
+    samples = info.get("sample_extents", [])
+    bounds = [
+        box
+        for box in [info.get("extent"), *samples]
+        if box
+        and len(box) == 4
+        and all(
+            type(v) is int or (isinstance(v, float) and math.isfinite(v)) for v in box
+        )
+    ]
+    if not bounds:
+        return False
+    west = min(box[0] for box in bounds)
+    east = max(box[2] for box in bounds)
+    if west < -180 or east > (180 if west < 0 else 360):
+        return True
+    if any(box[1] < -90 or box[3] > 90 for box in bounds):
+        return True
+    if not samples and info.get("feature_count") == 1:
+        return west < 180 < east
+    return any(box[0] < 180 < box[2] for box in samples)
 
 
 async def _add_review_facts(

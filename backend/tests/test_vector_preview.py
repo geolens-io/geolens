@@ -247,6 +247,7 @@ async def test_a_partly_read_zip_reports_the_formats_left_out(
         ("a.geojson", {"driver": "GeoJSON", "srid": None, "crs_unresolved": True}, True, False),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [0, -90, 360, 90]}, False, False),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [-181, 0, 1, 1]}, False, True),
+        ("a.geojson", {"srid": 4326, "geometry_type": "LineString", "feature_count": 1, "extent": [170, 0, 200, 1]}, False, True),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": None}, False, False),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [-_INF, -_INF, _INF, _INF]}, False, False),
         ("a.geojson", {"driver": "GeoJSON", "srid": 4326, "extent": [None] * 4}, False, False),
@@ -269,6 +270,71 @@ async def test_the_preview_says_when_the_crs_needs_the_user(
     )
     assert result["crs_required"] is crs_required
     assert result["coordinates_outside_lonlat"] is outside
+
+
+@pytest.mark.parametrize("format", ["geojson", "parquet"])
+@pytest.mark.parametrize(
+    ("wkts", "outside"),
+    [
+        (["POINT (2600000 1200000)"], True),
+        (["POINT (170 0)", "POINT (200 1)"], False),
+        (["LINESTRING (170 0, 200 1)"], True),
+        (["LINESTRING (100 0, 170 1)", "LINESTRING (180 0, 200 1)"], False),
+        (["LINESTRING (100 0, 170 1)", "LINESTRING (179 0, 200 1)"], True),
+    ],
+)
+async def test_preview_checks_longitude_shifts_per_feature(
+    tmp_path, format, wkts, outside
+):
+    import pyarrow.parquet as pq
+    from shapely import from_wkt
+    from shapely.geometry import mapping
+
+    from app.processing.export.parquet import build_geoparquet_table
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+
+    path = tmp_path / f"sample.{format}"
+    geometries = [from_wkt(wkt) for wkt in wkts]
+    if format == "parquet":
+        pq.write_table(
+            build_geoparquet_table([g.wkb for g in geometries], {}, []), path
+        )
+    else:
+        if not shutil.which("ogrinfo"):
+            pytest.skip("ogrinfo not available")
+        features = [
+            {"type": "Feature", "properties": {}, "geometry": mapping(g)}
+            for g in geometries
+        ]
+        path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+    result = await preview_vector_file(
+        run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+    )
+    assert result["coordinates_outside_lonlat"] is outside
+
+
+@pytest.mark.parametrize("bbox", [[1, 2, 3, 120], [1, 2, -10, 3, 120, 20]])
+async def test_geoparquet_preview_checks_the_declared_extent_beyond_the_sample(
+    tmp_path, bbox
+):
+    import pyarrow.parquet as pq
+    from shapely.geometry import Point
+
+    from app.processing.export.parquet import build_geoparquet_table
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+
+    path = tmp_path / "points.parquet"
+    rows = [Point(1, 2).wkb] * 5 + [Point(3, 120).wkb]
+    table = build_geoparquet_table(rows, {}, [])
+    geo = json.loads(table.schema.metadata[b"geo"])
+    geo["columns"]["geometry"].update(geometry_types=["Point"], bbox=bbox)
+    pq.write_table(
+        table.replace_schema_metadata({b"geo": json.dumps(geo).encode()}), path
+    )
+    result = await preview_vector_file(
+        run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+    )
+    assert result["coordinates_outside_lonlat"]
 
 
 async def test_import_preview_passes_any_ceiling_refusal_through(
