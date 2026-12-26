@@ -94,7 +94,10 @@ describe('FileDropzone rejection reason', () => {
 
     it('says once to zip a loose shapefile, and takes the other files', async () => {
       const { messages, onFilesAccepted } = await drop(
-        ['roads.shp', 'roads.shx', 'roads.dbf', 'roads.prj', 'roads.shp.xml', 'ok.gpkg'].map((n) => new File(['x'], n)),
+        [
+          'roads.shp', 'roads.shx', 'roads.dbf', 'roads.prj', 'roads.shp.xml',
+          'roads.cpg', 'roads.sbn', 'roads.sbx', 'roads.qix', 'roads.qpj', 'roads.qmd', 'ok.gpkg',
+        ].map((n) => new File(['x'], n)),
       );
       expect(messages).toEqual([`roads.shp: ${i18n.t('import:dropzone.rejectionReason.zipShapefile')}`]);
       expect(onFilesAccepted.mock.calls[0][0].map((f: File) => f.name)).toEqual(['ok.gpkg']);
@@ -108,6 +111,22 @@ describe('FileDropzone rejection reason', () => {
       expect(messages).toHaveLength(1);
       expect(messages[0]).toContain(i18n.t(`import:dropzone.rejectionReason.${reason}`));
       expect(messages[0]).toContain(i18n.t('import:dropzone.rejectionReason.fileTooLarge', { size: 1 }));
+    });
+
+    it.each(['dbf', 'SHP.XML'])('keeps an oversized .%s with the dotted shapefile it belongs to', async (ext) => {
+      const { messages } = await drop([
+        inFolder('roads.shp'),
+        inFolder('roads.2025.shp'),
+        inFolder(`roads.2025.${ext}`, 1024 * 1024 + 1),
+      ]);
+      const hint = i18n.t('import:dropzone.rejectionReason.zipShapefile');
+      const size = i18n.t('import:dropzone.rejectionReason.fileTooLarge', { size: 1 });
+      expect(messages).toEqual([`roads.shp: ${hint}`, `roads.2025.shp: ${hint}, ${size}`]);
+    });
+
+    it('leaves a companion without its own shapefile in the unsupported files', async () => {
+      const { messages } = await drop([inFolder('roads.shp'), inFolder('roads.2025.dbf')]);
+      expect(messages.map((m) => m.split(':')[0])).toEqual(['roads.2025.dbf', 'roads.shp']);
     });
 
     it('puts the advice on a shapefile above the other refusals', async () => {

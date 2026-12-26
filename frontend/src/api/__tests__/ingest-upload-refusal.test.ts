@@ -7,6 +7,7 @@
 import { probeService, requestPresignedUpload, uploadFile, uploadFromUrl } from '@/api/ingest';
 import { requestPresignedReupload } from '@/api/datasets';
 import { ApiError } from '@/api/client';
+import { changeTestLanguage } from '@/test/i18n';
 
 class CapturingXHR {
   status = 422;
@@ -31,6 +32,37 @@ function errorResponse(status: number, detail: unknown): Response {
   } as Response;
 }
 
+describe('service probe refusals', () => {
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await changeTestLanguage('en');
+  });
+
+  it.each([
+    ['en', 'Could not resolve hostname: gis.example.invalid'],
+    ['es', 'No se pudo resolver el nombre de host gis.example.invalid.'],
+    ['fr', 'Impossible de résoudre le nom d’hôte gis.example.invalid.'],
+    ['de', 'Der Hostname gis.example.invalid konnte nicht aufgelöst werden.'],
+    ['zh', '无法解析主机名 gis.example.invalid。'],
+  ] as const)('names the unresolved host in %s', async (language, message) => {
+    await changeTestLanguage(language);
+    const detail = 'Could not resolve hostname: gis.example.invalid';
+    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(400, detail)));
+
+    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(message);
+  });
+
+  it.each([
+    [400, 'Could not resolve hostname: gis.example.invalid/path', "La requête n'a pas pu aboutir. Vérifiez les données saisies."],
+    [422, 'Unexpected probe refusal', 'Les valeurs envoyées ne sont pas valides.'],
+  ] as const)('uses the localized fallback for an unknown %i', async (status, detail, message) => {
+    await changeTestLanguage('fr');
+    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(status, detail)));
+
+    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(message);
+  });
+});
+
 describe('upload and reupload doors show an unmapped 422 detail verbatim', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -42,13 +74,6 @@ describe('upload and reupload doors show an unmapped 422 detail verbatim', () =>
     await expect(uploadFile(new File(['PK'], 'campus.zip'))).rejects.toThrow(
       'Archive contains a path outside the tileset root: ../secrets.txt',
     );
-  });
-
-  it('the service probe names a host that does not resolve', async () => {
-    const detail = 'Could not resolve hostname: gis.example.invalid';
-    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(400, detail)));
-
-    await expect(probeService('https://gis.example.invalid/wfs')).rejects.toThrow(detail);
   });
 
   it('the presigned upload door shows the refusal verbatim', async () => {

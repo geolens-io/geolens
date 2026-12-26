@@ -207,6 +207,10 @@ async def test_a_file_that_is_not_a_zip_stays_preview_failed(tmp_path):
         ((*_SHP, "sub/other.shp"), "ESRI Shapefile", ["secret-zones"], None, ["Shapefile"]),
         ((*_SHP, "lookup.dbf", "sub/other.shp"), "ESRI Shapefile", ["secret-zones", "lookup"], None, ["Shapefile"]),
         ((*_SHP, "lookup.dbf", "sub/secret-zones.shp"), "ESRI Shapefile", ["secret-zones", "lookup"], None, ["Shapefile"]),
+        ((*_SHP, "sub/secret-zones.dbf"), "ESRI Shapefile", ["secret-zones"], None, ["DBF"]),
+        (("lookup.dbf", "sub/lookup.shp"), "ESRI Shapefile", ["lookup"], None, ["Shapefile"]),
+        (("folder/a.DBF", "folder/a.shp"), "ESRI Shapefile", ["a"], None, []),
+        (("tables/lookup.dbf",), "ESRI Shapefile", ["lookup"], None, []),
         ((*_SHP, "other.shp"), "ESRI Shapefile", ["secret-zones", "other"], None, []),
         (("caf\u00e9.shp", "sub/caf\u00e9.shp"), "ESRI Shapefile", ["caf\u251c\u00ae"], None, ["Shapefile"]),
         (("caf\u00e9.shp",), "ESRI Shapefile", ["caf\u251c\u00ae"], None, []),
@@ -233,6 +237,53 @@ async def test_a_partly_read_zip_reports_the_formats_left_out(
         job_id=uuid.uuid4(),
         downloaded=None,
     )
+    assert result["left_out_formats"] == left_out
+
+
+@pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="ogr2ogr not available")
+@pytest.mark.parametrize(
+    ("table", "expected_layers", "left_out"),
+    [
+        ("tables/lookup.dbf", {"roads"}, ["DBF"]),
+        ("lookup.dbf", {"roads", "lookup"}, []),
+    ],
+)
+async def test_zip_preview_warns_only_for_an_unread_dbf(
+    tmp_path, table, expected_layers, left_out
+):
+    from app.platform.gdal_env import gdal_vector_safe_env
+    from app.processing.ingest.gdal_drivers import local_input_driver_args
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+
+    source = tmp_path / "source.geojson"
+    source.write_text(
+        '{"type":"Feature","properties":{"id":1},'
+        '"geometry":{"type":"Point","coordinates":[7,47]}}'
+    )
+    shp = tmp_path / "roads.shp"
+    subprocess.run(
+        [
+            "ogr2ogr",
+            *local_input_driver_args(str(source)),
+            "-f",
+            "ESRI Shapefile",
+            shp,
+            source,
+        ],
+        env=gdal_vector_safe_env(),
+        check=True,
+    )
+    path = tmp_path / "roads.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for suffix in (".shp", ".shx", ".dbf"):
+            archive.write(shp.with_suffix(suffix), f"roads{suffix}")
+        archive.write(shp.with_suffix(".dbf"), table)
+
+    result = await preview_vector_file(
+        run_ogrinfo_preview, str(path), None, job_id=uuid.uuid4(), downloaded=None
+    )
+    layers = result["all_layers"] or [{"name": result["layer_name"]}]
+    assert {layer["name"] for layer in layers} == expected_layers
     assert result["left_out_formats"] == left_out
 
 

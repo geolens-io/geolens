@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from app.core.upload_errors import UnsafeUploadError
 
 SHAPEFILE = "Shapefile"
+DBF = "DBF"
 GEODATABASE = "File geodatabase"
 TILESET = "3D Tiles"
 GEOTIFF = "GeoTIFF"
@@ -23,6 +24,7 @@ _UNREADABLE = (OSError, zipfile.BadZipFile, NotImplementedError)
 
 _FORMAT_BY_SUFFIX = {
     ".shp": SHAPEFILE,
+    ".dbf": DBF,
     ".gpkg": "GeoPackage",
     ".geojson": "GeoJSON",
     ".geojsonl": "GeoJSON",
@@ -53,7 +55,7 @@ _FORMAT_BY_SUFFIX = {
 # GDAL driver -> the formats above that it reads. A driver absent here leaves
 # out nothing we can name.
 _FORMATS_BY_DRIVER = {
-    "ESRI Shapefile": {SHAPEFILE},
+    "ESRI Shapefile": {SHAPEFILE, DBF},
     "OpenFileGDB": {GEODATABASE},
     "GPKG": {"GeoPackage"},
     "GeoJSON": {"GeoJSON", "JSON"},
@@ -71,23 +73,23 @@ _FORMATS_BY_DRIVER = {
 }
 # One file is one layer in these, named after the file, so a file without its
 # layer was not read.
-_ONE_LAYER_PER_FILE = {"ESRI Shapefile": SHAPEFILE, "CSV": "CSV"}
+_ONE_LAYER_PER_FILE = {"ESRI Shapefile", "CSV"}
 
 _SHAPEFILE_PARTS = {
-    ".shx", ".dbf", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".qpj", ".qmd",
+    ".shx", ".prj", ".cpg", ".qix", ".sbn", ".sbx", ".qpj", ".qmd",
 }  # fmt: skip
 
 
-def _read_members(path: str) -> tuple[dict[str, list[str]], int]:
-    """The file stems per format, and how many other files the archive holds."""
+def _read_members(path: str) -> tuple[dict[str, list[PurePosixPath]], int]:
+    """The data files per format, and how many other files the archive holds."""
     with zipfile.ZipFile(path) as archive:
         names = [
             name.replace("\\", "/")
             for name in archive.namelist()
             if not name.endswith(("/", "\\"))
         ]
-    formats: dict[str, list[str]] = defaultdict(list)
-    geodatabases: set[str] = set()
+    formats: dict[str, list[PurePosixPath]] = defaultdict(list)
+    geodatabases: set[PurePosixPath] = set()
     others = 0
     for name in names:
         member = PurePosixPath(name)
@@ -98,17 +100,22 @@ def _read_members(path: str) -> tuple[dict[str, list[str]], int]:
             None,
         )
         if depth is not None:
-            geodatabases.add("/".join(member.parts[: depth + 1]))
+            geodatabases.add(PurePosixPath(*member.parts[: depth + 1]))
             continue
         suffix = member.suffix.lower()
         if member.name.lower() == "tileset.json":
-            formats[TILESET].append(member.stem)
+            formats[TILESET].append(member)
         elif label := _FORMAT_BY_SUFFIX.get(suffix):
-            formats[label].append(member.stem)
+            formats[label].append(member)
         elif suffix not in _SHAPEFILE_PARTS and not member.name.lower().endswith(
             ".shp.xml"
         ):
             others += 1
+    if DBF in formats and SHAPEFILE in formats:
+        shapes = {(m.parent, m.stem.casefold()) for m in formats[SHAPEFILE]}
+        for table in formats.pop(DBF):
+            if (table.parent, table.stem.casefold()) not in shapes:
+                formats[DBF].append(table)
     if geodatabases:
         formats[GEODATABASE] = sorted(geodatabases)
     return dict(formats), others
@@ -158,6 +165,26 @@ def unreadable_archive_refusal(path: str) -> UnsafeUploadError | None:
     )
 
 
+def _missing_layers(
+    files: list[tuple[PurePosixPath, str]], layers: list[str]
+) -> set[str]:
+    # GDAL lists the directory it opens without descending into subfolders.
+    # Give a name shared by a table and a shape to the shallower file first.
+    remaining = Counter(layers)
+    missing = set()
+    uncertain = []
+    for member, label in sorted(files, key=lambda item: len(item[0].parts)):
+        if remaining[member.stem]:
+            remaining[member.stem] -= 1
+        elif member.stem.isascii():
+            missing.add(label)
+        else:
+            uncertain.append(label)
+    # The ZIP encoding may have changed a non-ASCII name on the way to GDAL.
+    missing.update(uncertain[remaining.total() :])
+    return missing
+
+
 def left_out_formats(
     path: str, *, driver: str | None, layers: list[str] | None
 ) -> list[str]:
@@ -166,9 +193,8 @@ def left_out_formats(
     ``layers`` names the layers the driver found, or is None when they aren't
     known. A format it does read is listed too when one of its files gave no
     layer: there are more files than layers, or more files of one name than
-    layers of that name. A lone .dbf is a layer as well, so the total alone can
-    miss a file. Names outside ASCII aren't compared, since a ZIP may store
-    them in any encoding.
+    layers of that name. A standalone .dbf is a layer as well. For unmatched
+    names outside ASCII only the counts are reliable.
     """
     read = _FORMATS_BY_DRIVER.get(driver or "")
     if read is None or not path.lower().endswith(".zip"):
@@ -178,10 +204,7 @@ def left_out_formats(
     except _UNREADABLE:
         return []
     left = {label for label in formats if label not in read}
-    per_file = _ONE_LAYER_PER_FILE.get(driver or "")
-    if per_file and layers is not None:
-        stems = formats.get(per_file, [])
-        without_layer = Counter(stems) - Counter(layers)
-        if len(stems) > len(layers) or any(map(str.isascii, without_layer)):
-            left.add(per_file)
+    if driver in _ONE_LAYER_PER_FILE and layers is not None:
+        files = [(m, label) for label in read for m in formats.get(label, [])]
+        left.update(_missing_layers(files, layers))
     return sorted(left)

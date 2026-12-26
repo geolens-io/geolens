@@ -34,11 +34,11 @@ const SHAPEFILE_PART = /\.(shp|shx|dbf|prj|cpg|sbn|sbx|qix|qpj|qmd|shp\.xml)$/i;
 const MAX_LISTED_FILES = 3;
 
 /** The shapefile or geodatabase a refused file belongs to, which goes in as one ZIP. */
-function zipSource(file: File & { path?: string }, shapefiles: string[]) {
+function zipSource(file: File & { path?: string }, shapefiles: ReadonlyMap<string, string>) {
   const folder = file.path?.split('/').slice(0, -1).find((part) => /\.gdb$/i.test(part));
   if (folder) return { name: folder, reasonKey: 'dropzone.rejectionReason.zipGeodatabase' as const };
-  const shapefile = SHAPEFILE_PART.test(file.name)
-    && shapefiles.find((name) => file.name.startsWith(name.slice(0, -'shp'.length)));
+  const suffix = SHAPEFILE_PART.exec(file.name);
+  const shapefile = suffix && shapefiles.get(file.name.slice(0, suffix.index));
   return shapefile ? { name: shapefile, reasonKey: 'dropzone.rejectionReason.zipShapefile' as const } : null;
 }
 
@@ -123,7 +123,12 @@ export function FileDropzone({ onFilesAccepted, allowedExtensions, maxSizeMb, re
 
   const onDropRejected = useCallback((rejections: FileRejection[]) => {
     const zipHints = !tileset && !pointcloud && (allowedExtensions?.includes('.zip') ?? false);
-    const shapefiles = rejections.map(({ file }) => file.name).filter((name) => /\.shp$/i.test(name));
+    const shapefiles = new Map<string, string>();
+    if (zipHints) {
+      for (const { file } of rejections) {
+        if (/\.shp$/i.test(file.name)) shapefiles.set(file.name.slice(0, -'.shp'.length), file.name);
+      }
+    }
     // One message per reason, since a dropped folder can hold dozens of files.
     const namesByReason = new Map<string, Set<string>>();
     const zipErrors = new Map<string, Set<string>>();

@@ -418,6 +418,7 @@
     "stagingFileUnavailable": "Le fichier temporaire n'est plus disponible. Veuillez le téléverser à nouveau.",
     "serviceRequiresAuth": "Ce service nécessite une authentification. Fournissez un jeton d'accès et réessayez.",
     "couldNotReachService": "Impossible de joindre le service. Vérifiez l'URL et réessayez.",
+    "hostnameUnresolved": "Impossible de résoudre le nom d’hôte {{hostname}}.",
     "serviceNotRecognized": "Impossible de détecter le type de service. Pris en charge : WFS, ArcGIS Feature Service et OGC API Features.",
     "serviceTimeout": "Le service n'a pas répondu à temps. Vérifiez l'URL et réessayez.",
     "remoteServiceError": "Le service distant a renvoyé une erreur",

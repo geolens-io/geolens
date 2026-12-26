@@ -344,7 +344,7 @@ export async function probeService(
   return apiFetch<ProbeResponse>('/services/probe/', {
     method: 'POST',
     body: JSON.stringify({ url, ...(auth ? { auth } : token ? { token } : {}) }),
-  }).catch(rethrowAsUploadRefusal);
+  });
 }
 
 // A WFS namespace mismatch makes run_service_preview run twice server-side at

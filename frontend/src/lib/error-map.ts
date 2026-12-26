@@ -392,6 +392,11 @@ function descriptorForMessage(message: string, status: number): ApiErrorDescript
   const exactKey = EXACT_ERROR_KEYS[message.trim()];
   if (exactKey) return { key: exactKey };
 
+  const unresolvedHost = message.match(/^Could not resolve hostname: ([\p{L}\p{N}._-]{1,254})$/u);
+  if (unresolvedHost) {
+    return { key: 'errors.hostnameUnresolved', values: { hostname: unresolvedHost[1] } };
+  }
+
   // The validation handler joins Pydantic messages into one string, and the URL
   // validators raise a plain ValueError with no code, so the English text is the signal.
   if (message.includes('url must not include credential query parameters; use the token field')) {
