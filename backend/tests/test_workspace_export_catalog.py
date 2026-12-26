@@ -402,6 +402,9 @@ def test_export_shortens_numeric_user_info_split_across_gaps(chunks, gap):
         "redirect=a{gap}p{gap}p://maps/{gap}city/{gap}plan&lay{gap}er=1&sig=SECOND",
         "token=FIRST&redirect=app:/marine/station{gap}-{gap}42&sig=SECOND",
         "token=FIRST&redirect=a{gap}pp:/maps/{gap}city/{gap}plan&layer=1&sig=SECOND",
+        "redirect=a{gap}pp:/maps/traffic&legend=a{gap}pp:/maps/legend&sig=SECOND",
+        "redirect=a{gap}pp:/maps/traffic&legend=a{gap}pp:/maps/legend"
+        "&details=a{gap}pp:/maps/key&lay{gap}er=1&sig=SECOND",
         "redirect=h{gap}ttps://b.example/data&sig=SECOND",
         "token=FIRST&redirect={gap}htt{gap}ps://b.example/data&sig=SECOND",
     ],
@@ -481,6 +484,46 @@ def test_wrapped_query_keeps_the_surrounding_text(written, kept, gap):
     ]
     assert [(e["field"], e["code"]) for e in report.entries] == [
         ("/draft/links/0", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (
+            "{base}?redirect=a{gap}pp:/maps/traffic&time=2026-12-26T{gap}12:00:00Z&sig=SECOND?",
+            "{base}?",
+        ),
+        (
+            "{base}?redirect=a{gap}pp:/maps/traffic&time=2026-12-26T{gap}12{gap}:00:00Z&sig=SECOND?",
+            "{base}?",
+        ),
+        (
+            "<a href = '{base}?token=FIRST&redirect=a{gap}pp:/maps?view=1{gap}&layer=1'>Map</a>",
+            "<a href = '{base}'>Map</a>",
+        ),
+        (
+            '<a href="{base}?token=FIRST&redirect=a{gap}pp:/maps/city/plan/transport&layer=1">Map</a>',
+            '<a href="{base}">Map</a>',
+        ),
+        (
+            "[Map]({base}?token=FIRST&redirect=a{gap}pp:/maps/city/plan/transport&layer=1)",
+            "[Map]({base})",
+        ),
+        (
+            '[Map]({base}?token=FIRST&redirect=a{gap}pp:/maps/{gap}city#view "Map title")',
+            '[Map]({base} "Map title")',
+        ),
+    ],
+)
+def test_export_keeps_wrapped_query_values_in_one_link(written, kept, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    values = {"base": "https://maps.example/a", "gap": gap}
+    draft = {"text": written.format(**values)}
+    assert addresses.authored_in(draft, "/draft") == {"text": kept.format(**values)}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
     ]
 
 

@@ -168,6 +168,26 @@ def _continued_until(text: str, start: int, close: int) -> int:
     return max(close, marker + 1)
 
 
+def _link_opener(text: str, start: int) -> tuple[int, str]:
+    prefix = _DRIVER_PREFIX_RE.search(text[max(0, start - 17) : start])
+    opened = start - len(prefix[0]) if prefix else start
+    opener = text[max(0, opened - 1) : opened]
+    return opened, opener
+
+
+def _target_closer(text: str, start: int) -> str | None:
+    """Closing mark of a Markdown link target or a quoted attribute."""
+    opened, opener = _link_opener(text, start)
+    if text.endswith("](", 0, opened):
+        return ")"
+    if opener not in ('"', "'"):
+        return None
+    before = opened - 2
+    while before >= 0 and text[before].isspace():
+        before -= 1
+    return opener if before >= 0 and text[before] == "=" else None
+
+
 def _address_end(
     text: str, start: int, after_scheme: int, depth: int = 0
 ) -> tuple[int, bool, int]:
@@ -176,9 +196,7 @@ def _address_end(
     Brackets, quotes or punctuation separating two addresses close the link.
     Whitespace may instead be a break inside a credential.
     """
-    prefix = _DRIVER_PREFIX_RE.search(text[max(0, start - 17) : start])
-    opened = start - len(prefix[0]) if prefix else start
-    opener = text[max(0, opened - 1) : opened]
+    opened, opener = _link_opener(text, start)
     closer = _CLOSERS.get(opener)
     continued_until = after_scheme
     sentence_end = None
@@ -262,6 +280,9 @@ def _query_field(
     text: str, start: int, end: int, name: int | None = None, value: int | None = None
 ) -> tuple[int | None, int | None]:
     """Start of an open parameter name or of its assigned value."""
+    # An ampersand in a path is not a parameter separator.
+    if name is None and value is None and text.find("?", start, end) < 0:
+        return None, None
     separator = max(text.rfind("?", start, end), text.rfind("&", start, end))
     if separator >= 0:
         name = start = separator + 1
@@ -334,7 +355,8 @@ def _continued_query_end(
     """Find the end and closing delimiter of a query split across words."""
     name, value = _query_field(text, start, end)
     pending = False
-    possible_link = False
+    candidate_value = None
+    closer = _target_closer(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         if _paragraph_break(gap):
@@ -358,12 +380,13 @@ def _continued_query_end(
             _, assigned = _query_field(text, at, following.start(), name, value)
             if markup or assigned is None:
                 break
-            if not _assigned_url(text, assigned, following):
-                # A wrap inside a scheme can look like another link. Don't
-                # read past a second candidate while deciding which it is.
-                if possible_link:
-                    break
-                possible_link = pending = True
+            # After a colon in the value, a later suffix can't start the
+            # assigned URL. Avoid rescanning the prefix on every wrap.
+            if candidate_value == assigned or not _assigned_url(
+                text, assigned, following
+            ):
+                pending = True
+            candidate_value = assigned
         elif markup or (
             not assignment
             and not depth
@@ -374,13 +397,20 @@ def _continued_query_end(
             pending = True
 
         depth = next_depth
+        # A link target can contain several URLs. Its delimiter settles
+        # the extent even when the only credential preceded the wrap.
+        if closed and (
+            text[stop] == closer
+            or (closer == ")" and _MARKDOWN_TITLE_RE.match(text, stop))
+        ):
+            return stop, True
         # Check each completed parameter once. Ordinary assignments and markup
         # after a separate link cannot confirm a wrapped query.
         if pending and "=" in word and _continues_outer_query(text, name, at, stop):
-            pending = possible_link = False
+            pending = False
         name, value = _query_field(text, at, stop, name, value)
         if pending:
-            if closed or "?" in word:
+            if closed or (following and "?" in word and closer is None):
                 break
             continue
         if closed:
