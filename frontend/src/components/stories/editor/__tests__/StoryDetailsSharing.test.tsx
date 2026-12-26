@@ -433,6 +433,42 @@ describe('sharing in the story details dialog', () => {
     expect(server).toMatchObject({ visibility: added ? 'restricted' : 'private', groups: added ? [PLANNERS] : [] });
   });
 
+  it.each([
+    { change: 'no further edit', keep: true },
+    { change: 'another group removed', keep: true },
+    { change: 'Planners removed', keep: false },
+    { change: 'Planners reselected', keep: true },
+    { change: 'Planners revoked', keep: false },
+  ])(
+    'respects the author’s choice when autosave also adds Planners and Private is picked ($change)',
+    async ({ change, keep }) => {
+      serve({ ...STORY, visibility: 'public' });
+      const user = userEvent.setup();
+      const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+      const { rerender } = render(<StoryDetailsDialog story={server} {...props} />);
+      await addGroup(user, 'Planners');
+
+      const groups = [SURVEYORS, { ...PLANNERS, name: 'City planners' }];
+      if (change === 'another group removed') groups.push({ id: 'g-3', name: 'Engineers' });
+      server = { ...RESTRICTED, groups, revision: 2 };
+      rerender(<StoryDetailsDialog story={server} {...props} />);
+      if (change === 'another group removed') await removeGroup(user, 'Engineers');
+      if (change === 'Planners removed' || change === 'Planners reselected') await removeGroup(user, 'City planners');
+      if (change === 'Planners reselected') await addGroup(user, 'Planners');
+      if (change === 'Planners revoked') {
+        server = { ...RESTRICTED, revision: 3 };
+        rerender(<StoryDetailsDialog story={server} {...props} />);
+      }
+
+      await pickVisibility(user, 'Private');
+      expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+      if (keep) expect(screen.getByRole('button', { name: 'Remove City planners' })).toBeEnabled();
+      else expect(screen.getByText(/Saving removes the last group/)).toBeInTheDocument();
+      await saveDetails(user);
+      expect(writes()).toEqual([groupWrite(keep ? ['g-2'] : [], { visibility: 'private' })]);
+    },
+  );
+
   it('names the hidden data as well as a visibility changed meanwhile', async () => {
     const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal' });
     unreadable = [{ dataset_id: 'd-1', title: 'Private parcels' }];

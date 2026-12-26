@@ -327,9 +327,7 @@ function StoryDetailsForm({
               if (value === 'private' && visibilityBaseline === 'restricted') {
                 groups.edit([]);
               } else if (value === 'private' && story.visibility === 'restricted') {
-                // Autosave revealed a restricted audience. Keep the author's pending additions.
-                const existing = new Set(currentGroups.map((group) => group.id));
-                groups.edit(groups.selected.filter((group) => !existing.has(group.id)));
+                groups.edit(groups.additions);
               }
             }}
           >

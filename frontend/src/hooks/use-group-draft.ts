@@ -19,7 +19,7 @@ export function audienceDiffers(shown: string, answered: string) {
   return closed(shown) ? !closed(answered) : answered !== shown;
 }
 
-type GroupEdits = { added: GroupRef[]; removed: string[] };
+type GroupEdits = { pending: GroupRef[]; addedIds: string[]; removed: string[] };
 
 /**
  * The group list being edited, the server's list as the baseline until the
@@ -35,20 +35,20 @@ export function useGroupDraft(current: GroupRef[]) {
   const [announcement, setAnnouncement] = useState({ text: '', n: 0 });
 
   const has = (list: GroupRef[], id: string) => list.some((g) => g.id === id);
-  const selected = edits
-    ? [
-        ...current.filter((g) => !edits.removed.includes(g.id)),
-        ...edits.added.filter((g) => !has(current, g.id)),
-      ]
-    : current;
+  // Once the server includes a pick, remember who chose it but let a later revocation stand.
+  const pending = edits?.pending.filter((g) => !has(current, g.id)) ?? [];
+  if (edits && pending.length !== edits.pending.length) setEdits({ ...edits, pending });
+  const selected = edits ? [...current.filter((g) => !edits.removed.includes(g.id)), ...pending] : current;
   const dirty = selected.length !== current.length || selected.some((g) => !has(current, g.id));
 
   return {
     selected,
+    additions: selected.filter((g) => edits?.addedIds.includes(g.id)),
     dirty,
     edit: (next: GroupRef[]) =>
       setEdits({
-        added: next.filter((g) => !has(current, g.id)),
+        pending: next.filter((g) => !has(current, g.id)),
+        addedIds: next.filter((g) => !has(selected, g.id) || edits?.addedIds.includes(g.id)).map((g) => g.id),
         removed: current.filter((g) => !has(next, g.id)).map((g) => g.id),
       }),
     reset: () => setEdits(null),
