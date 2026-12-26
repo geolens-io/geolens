@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { JobProgress } from './JobProgress';
 import { VrtCreateDialog } from './VrtCreateDialog';
 import { IngestWarningsBanner, hasIngestWarnings } from './IngestWarningsBanner';
+import { EmptyDatasetNotice, hasNoRows } from './EmptyDatasetNotice';
 import { TypeTag } from './TypeTag';
 import { StatusPill } from './StatusPill';
 import { getJobStatus } from '@/api/ingest';
@@ -116,6 +117,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     return status === 'failed' || status === 'cancelled';
   });
   const hasWarnings = completedEntries.some((entry) => hasIngestWarnings(entry.job));
+  const emptyCount = completedEntries.filter((entry) => hasNoRows(entry.job)).length;
   const failedCount = stagingFailures.reduce(
     (count, entry) => count + (entry.rejectedLayerCount ?? 1),
     failedEntries.length,
@@ -146,13 +148,14 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
   );
 
   if (allDone) {
+    const needsLook = failedCount > 0 || emptyCount > 0;
     return (
       <div className="space-y-4">
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           {/* Hero */}
-          <div className={cn('border-b border-border px-8 py-10 text-center', failedCount > 0 ? 'bg-warning/5' : 'bg-gradient-to-b from-success/[0.06] to-transparent')}>
-            <div className={cn('mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full', failedCount > 0 ? 'bg-warning/15 text-warning' : 'bg-success text-success-foreground ring-4 ring-success/15')}>
-              {failedCount > 0 ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
+          <div className={cn('border-b border-border px-8 py-10 text-center', needsLook ? 'bg-warning/5' : 'bg-gradient-to-b from-success/[0.06] to-transparent')}>
+            <div className={cn('mx-auto mb-3.5 flex h-14 w-14 items-center justify-center rounded-full', needsLook ? 'bg-warning/15 text-warning' : 'bg-success text-success-foreground ring-4 ring-success/15')}>
+              {needsLook ? <AlertCircle className="size-6" /> : <CheckCircle2 className="size-6" />}
             </div>
             <h2 className="mb-1.5 text-xl font-medium tracking-tight">
               {failedCount > 0 ? t('complete.partialTitle', {
@@ -166,6 +169,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
             <p className="text-sm text-muted-foreground">
               {failedCount > 0 ? t('complete.partialDesc')
                 : hasWarnings ? t('complete.heroDescWarnings')
+                : emptyCount > 0 ? null
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'table')
                   ? t('complete.heroDescTables')
                 : completedEntries.length > 0 && completedEntries.every((e) => e.kind === 'tiles3d')
@@ -175,6 +179,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                 : completedEntries.some((e) => e.kind === 'table' || e.kind === 'tiles3d' || e.kind === 'pointcloud')
                   ? t('complete.heroDescMixed')
                 : t('complete.heroDesc')}
+              {emptyCount > 0 && ` ${t('complete.heroDescEmpty', { count: emptyCount })}`}
             </p>
           </div>
 
@@ -218,7 +223,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <Badge variant="outline" className="text-2xs">{getVisibilityLabel(t, entry.visibility)}</Badge>
                   </div>
                 </div>
-                <StatusPill status={hasIngestWarnings(entry.job) ? 'warnings' : 'complete'} />
+                <StatusPill status={hasIngestWarnings(entry.job) || hasNoRows(entry.job) ? 'warnings' : 'complete'} />
+                {hasNoRows(entry.job) && <EmptyDatasetNotice className="col-span-full" />}
                 <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
             ))}
@@ -347,6 +353,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <ArrowRight className="ms-1 size-3 rtl-mirror" />
                   </Link>
                 </Button>
+                {hasNoRows(entry.job) && <EmptyDatasetNotice className="w-full" />}
                 <IngestWarningsBanner job={entry.job} className="w-full" compact />
               </div>
             ))}

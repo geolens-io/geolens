@@ -33,7 +33,9 @@ vi.mock('react-router', async (importOriginal) => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../JobProgress', () => ({
-  JobProgress: ({ jobId }: { jobId: string }) => <div>Tracking {jobId}</div>,
+  JobProgress: ({ jobId, mayBeEmpty }: { jobId: string; mayBeEmpty?: boolean }) => (
+    <div data-may-be-empty={mayBeEmpty}>Tracking {jobId}</div>
+  ),
 }));
 
 function table(overrides: Partial<DatabaseTable> = {}): DatabaseTable {
@@ -129,6 +131,7 @@ describe('DatabaseImportForm', () => {
     await user.click(screen.getByRole('button', { name: /import/i }));
 
     expect(await screen.findByText('Tracking job-9')).toBeInTheDocument();
+    expect(screen.getByText('Tracking job-9')).toHaveAttribute('data-may-be-empty', 'true');
     expect(mockStartImport).toHaveBeenCalledWith(
       'warehouse',
       expect.objectContaining({ schema_name: 'gis', table_name: 'parcels', srid_override: null }),

@@ -28,6 +28,7 @@ import { getCogDownloadUrl } from '@/api/datasets';
 import { useCogDownload } from '@/hooks/cog-download';
 import { useDataset } from '@/components/dataset/hooks/use-dataset';
 import { urlForClients } from '@/lib/dataset-access';
+import { EmptyDatasetNotice, hasNoRows } from './EmptyDatasetNotice';
 import { IngestWarningsBanner } from './IngestWarningsBanner';
 import { usePermissions } from '@/hooks/use-permissions';
 
@@ -35,6 +36,8 @@ interface JobProgressProps {
   jobId: string;
   onReset: () => void;
   isRasterEntry?: boolean;
+  /** A registered table can be empty on purpose, so that isn't pointed out. */
+  mayBeEmpty?: boolean;
 }
 
 function ConnectDropdownInline({ datasetId }: { datasetId: string }) {
@@ -98,7 +101,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgressProps) {
+export function JobProgress({ jobId, onReset, isRasterEntry = false, mayBeEmpty = false }: JobProgressProps) {
   const downloadCog = useCogDownload();
   const { can } = usePermissions();
   const { t } = useTranslation('import');
@@ -285,6 +288,7 @@ export function JobProgress({ jobId, onReset, isRasterEntry = false }: JobProgre
           {job.completed_at && <p>{t('jobProgress.completed')} {formatDateTimeSmart(job.completed_at)}</p>}
         </div>
 
+        {hasNoRows(job) && !mayBeEmpty && <EmptyDatasetNotice />}
         {job.status === 'complete' && (
           <IngestWarningsBanner job={job} />
         )}

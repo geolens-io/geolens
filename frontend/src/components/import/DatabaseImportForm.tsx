@@ -159,7 +159,7 @@ export function DatabaseImportForm() {
   if (step === 'tracking' && jobId) {
     return (
       <div className="space-y-4">
-        <JobProgress jobId={jobId} onReset={reset} />
+        <JobProgress jobId={jobId} onReset={reset} mayBeEmpty />
         {/* JobProgress offers its own start-over only for a failed or cancelled job. */}
         {trackedJob?.status !== 'failed' && trackedJob?.status !== 'cancelled' && isTerminalJobStatus(trackedJob?.status) && (
           <Button variant="outline" onClick={reset}>
