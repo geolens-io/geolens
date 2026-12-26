@@ -921,13 +921,21 @@ describe('ServiceUrlForm refusals', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(refused ? 'serviceUrl.credentialRefused' : 'Access denied.');
-    expect(screen.getByLabelText('Token or API key').hasAttribute('aria-invalid')).toBe(refused);
+    const tokenField = screen.getByLabelText('Token or API key');
+    expect(tokenField.hasAttribute('aria-invalid')).toBe(refused);
+    expect(tokenField).toHaveAttribute('aria-describedby', refused
+      ? 'access-token-help service-url-error' : 'access-token-help');
+    expect(screen.getByLabelText(/Service URL/)).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByLabelText(/Service URL/)).not.toHaveAttribute('aria-describedby');
   });
 
-  it('keeps a GeoLens permission denial off the WFS token field', async () => {
+  it('keeps a GeoLens permission denial off both WFS fields', async () => {
     mockProbeService.mockRejectedValue(new ApiError('Access denied.', 403, 'Missing permission: create_layers'));
     expect(await probe('https://example.test/wfs', 'stale')).toHaveTextContent('Access denied.');
-    expect(screen.getByLabelText('Bearer token')).not.toHaveAttribute('aria-invalid');
+    for (const field of [screen.getByLabelText(/Service URL/), screen.getByLabelText('Bearer token')]) {
+      expect(field).not.toHaveAttribute('aria-invalid');
+      expect(field).not.toHaveAttribute('aria-describedby');
+    }
   });
 
   it('says what to do about an ImageServer', async () => {

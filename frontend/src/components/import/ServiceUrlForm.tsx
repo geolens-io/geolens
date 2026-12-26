@@ -87,10 +87,10 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
   const [probeResult, setProbeResult] = useState<ProbeResponse | null>(null);
   const [previewData, setPreviewData] = useState<ServicePreviewResponse | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // Match the displayed message so a later error clears the field association.
-  const [credentialRefusal, setCredentialRefusal] = useState<string | null>(null);
-  const credentialInvalid = error !== null && error === credentialRefusal;
+  const [failure, setError] = useState<string | { message: string; target: 'credential' | 'form' } | null>(null);
+  const error = typeof failure === 'string' ? failure : failure?.message;
+  const urlInvalid = typeof failure === 'string';
+  const credentialInvalid = typeof failure === 'object' && failure?.target === 'credential';
 
   // ArcGIS sign-in.
   const [arcgisAuthMethod, setArcgisAuthMethod] = useState<ArcgisAuthMethod>('none');
@@ -431,7 +431,8 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
       setProbeResult(result);
       setStep('layer-select');
     } catch (err) {
-      const refused = err instanceof ApiError && err.status === 403
+      const forbidden = err instanceof ApiError && err.status === 403;
+      const refused = forbidden
         && classifyApiError(err.body, err.status).key === 'errors.serviceRequiresAuth';
       const sentCredential = isArcGisShaped ? Boolean(currentToken) : Boolean(auth);
       const msg = refused && sentCredential
@@ -440,8 +441,7 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
           && /\/ImageServer(\/|\?|$)/i.test(trimmed)
           ? t('serviceUrl.imageServerUnsupported')
           : err instanceof ApiError ? err.message : t('serviceUrl.connectFailed');
-      setCredentialRefusal(refused ? msg : null);
-      setError(msg);
+      setError(forbidden ? { message: msg, target: refused ? 'credential' : 'form' } : msg);
       setStep('idle');
       toast.error(msg);
     }
@@ -817,8 +817,8 @@ export function ServiceUrlForm({ initialUrl = '' }: { initialUrl?: string }) {
             <input
               id="service-url"
               type="url"
-              aria-invalid={error && !credentialInvalid ? true : undefined}
-              aria-describedby={error && !credentialInvalid ? 'service-url-error' : undefined}
+              aria-invalid={urlInvalid ? true : undefined}
+              aria-describedby={urlInvalid ? 'service-url-error' : undefined}
               placeholder={t('serviceUrl.placeholder')}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
