@@ -138,6 +138,18 @@ export async function readMapCamera(page: Page): Promise<MapCamera> {
   })()`) as Promise<MapCamera>;
 }
 
+/** What the map draws one style layer with, or null while it has no such layer. */
+export async function readMapLayer(
+  page: Page,
+  layerId: string,
+): Promise<{ paint: Record<string, unknown>; visibility: string } | null> {
+  return page.evaluate(`(() => {
+    const map = ${FIND_MAP};
+    const layer = map && map.getStyle() && map.getStyle().layers.find((l) => l.id === ${JSON.stringify(layerId)});
+    return layer ? { paint: layer.paint || {}, visibility: (layer.layout && layer.layout.visibility) || 'visible' } : null;
+  })()`) as Promise<{ paint: Record<string, unknown>; visibility: string } | null>;
+}
+
 /** Where a place falls on the page, in CSS pixels from the viewport's top left. */
 export async function projectOnPage(page: Page, lngLat: [number, number]): Promise<{ x: number; y: number }> {
   const box = await page.locator('canvas.maplibregl-canvas').boundingBox();

@@ -729,14 +729,13 @@ async def sample_example_values(
     """Up to ten distinct non-null values of one column, or None.
 
     Sample before locking the catalog pair because this reads the data table.
-    Returns None for geometry columns, unsafe names or query failures; a savepoint
-    keeps the transaction usable.
+    ``col_name`` comes from the catalog's attribute row. Returns None for
+    geometry columns, an unsafe table name or query failures; a savepoint keeps
+    the transaction usable.
     """
     if not data_type or "geometry" in data_type.lower():
         return None
-    if not (
-        SAFE_TABLE_NAME_RE.match(col_name) and SAFE_TABLE_NAME_RE.match(table_name)
-    ):
+    if not SAFE_TABLE_NAME_RE.match(table_name):
         return None
     try:
         table_ref = get_catalog_port().quote_table(table_name)
@@ -747,7 +746,7 @@ async def sample_example_values(
         async with session.begin_nested():
             result = await session.execute(
                 text(
-                    # codeql[py/sql-injection] both names match SAFE_TABLE_NAME_RE; the column is quoted by quote_ident_for_text, the table by quote_table
+                    # codeql[py/sql-injection] the column is a catalog attribute name quoted by quote_ident_for_text; table via quote_table
                     f"SELECT DISTINCT {value} AS val "
                     f"FROM (SELECT {column} FROM {table_ref} "
                     f"WHERE {column} IS NOT NULL LIMIT 1000) sub LIMIT 10"

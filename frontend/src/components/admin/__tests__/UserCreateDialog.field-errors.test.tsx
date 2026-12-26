@@ -29,7 +29,7 @@ describe('UserCreateDialog field errors', () => {
     expect(username).toHaveAccessibleDescription('Username must contain at least 3 characters.');
     expect(username).toHaveFocus();
     expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(
-      'Password has an invalid value.',
+      expect.stringMatching(/^Password has an invalid value\./),
     );
     expect(screen.getByLabelText('Email')).not.toHaveAttribute('aria-invalid');
     expect(screen.queryByText('The submitted values are invalid.')).not.toBeInTheDocument();

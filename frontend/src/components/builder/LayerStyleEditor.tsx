@@ -209,6 +209,7 @@ export const LayerStyleEditor = memo(function LayerStyleEditor({
     [layer.dataset_column_info],
   );
   const currentHeightCol = builderConfig.heightColumn ?? (layer.paint?.['_height_column'] as string) ?? '';
+  const is3D = isPolygon && !!currentHeightCol;
   // 100ms debounce for the master opacity slider. Local state holds the
   // displayed value so drags feel instant while the debounced effect coalesces
   // changes into one onOpacityChange. `opacityFromPropRef` tracks the last
@@ -473,9 +474,11 @@ export const LayerStyleEditor = memo(function LayerStyleEditor({
     // it, or the dirty check (against that baseline) would see the layer as
     // permanently dirty. The other `replace` callers are forward edits and do
     // need normalizing.
+    // Opacity goes first: changing it can drop a stored 3D opacity, which the
+    // saved style then puts back.
+    onOpacityChange?.(layer.id, savedLayer.opacity ?? 1);
     onStyleConfigChange(layer.id, savedLayer.style_config ?? null, savedLayer.paint ?? {}, { replace: true, restore: true });
     onLayoutChange(layer.id, savedLayer.layout ?? {});
-    onOpacityChange?.(layer.id, savedLayer.opacity ?? 1);
     // Remount DataDrivenStyleEditor so its local ramp/mode/column re-seed from the
     // restored config instead of re-applying the just-discarded selection.
     setRevertNonce((n) => n + 1);
@@ -611,10 +614,10 @@ export const LayerStyleEditor = memo(function LayerStyleEditor({
               max={1}
               step={0.01}
               format="percent"
-              describedBy={layerOpacityHelpId}
+              describedBy={is3D ? undefined : layerOpacityHelpId}
               onChange={setLocalOpacity}
             />
-            <p id={layerOpacityHelpId} className="text-xs text-muted-foreground">{t('style.layerOpacityHelp')}</p>
+            {!is3D && <p id={layerOpacityHelpId} className="text-xs text-muted-foreground">{t('style.layerOpacityHelp')}</p>}
           </>
         )}
 

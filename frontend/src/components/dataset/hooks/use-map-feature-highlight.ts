@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ExpressionSpecification, Map as MaplibreMap, PaddingOptions } from 'maplibre-gl';
 import { geometryBounds, toFitBounds, type Bbox } from '@/lib/bbox';
 import { MAP_COLORS } from '@/lib/map-colors';
+import { isStyleParsed } from '@/lib/map-style';
 import { motionDuration } from '@/lib/reduced-motion';
 
 /**
@@ -62,12 +63,6 @@ export function fitFeatureBounds(map: MaplibreMap, bbox: Bbox, padding: number |
     maxZoom: fitMaxZoom(bbox),
     ...(motionDuration(1) === 0 ? { duration: 0 } : {}),
   });
-}
-
-// A parsed style accepts mutations even while its sources are still loading,
-// which isStyleLoaded() alone does not report.
-function styleReady(map: MaplibreMap): boolean {
-  return map.isStyleLoaded() || map.getStyle() !== undefined;
 }
 
 interface UseMapFeatureHighlightOptions {
@@ -184,16 +179,29 @@ export function useMapFeatureHighlight({
   // layer's highlight on the map.
   useEffect(() => {
     if (!active) return;
-    return reset;
-  }, [active, resetKey, reset]);
+    return () => {
+      cancelPending();
+      clearHighlight();
+    };
+  }, [active, resetKey, cancelPending, clearHighlight]);
+
+  // Only a real change forgets the feature. A hidden `Activity` runs the cleanup
+  // above too, and its replacement map has to get the highlight back.
+  const scope = active ? resetKey : null;
+  const keptScopeRef = useRef(scope);
+  useEffect(() => {
+    if (keptScopeRef.current === scope) return;
+    keptScopeRef.current = scope;
+    highlightFeatureRef.current = null;
+  }, [scope]);
 
   // A style replacement repaints the kept feature's highlight, exactly as long
   // as it can come back: the subscription ends with the deactivation, the key
-  // change, and the unmount, whose cleanup above drops the kept feature, so
-  // nothing repaints after either. Redraw only — never a fit, never a camera
+  // change, and the unmount, and the first two forget the feature, so nothing
+  // repaints after them. Redraw only — never a fit, never a camera
   // move; the stale-request token still rules any in-flight row response.
   // Keyed on the map instance, which can be replaced under the stable ref (a
-  // Retry after a crash builds a new map).
+  // Retry after a crash or a pause builds a new map).
   const map = mapRef.current;
   useEffect(() => {
     if (!active || !map) return;
@@ -202,7 +210,7 @@ export function useMapFeatureHighlight({
       if (feature) paintHighlight(feature);
     };
     map.on('style.load', repaint);
-    if (styleReady(map)) repaint();
+    if (isStyleParsed(map)) repaint();
     return () => {
       map.off('style.load', repaint);
     };
@@ -256,7 +264,7 @@ export function useMapFeatureHighlight({
           // Style changes or out-of-range coordinates leave the table usable.
         }
       };
-      if (styleReady(map)) paintAndFit();
+      if (isStyleParsed(map)) paintAndFit();
       else {
         pendingRowPaintCleanupRef.current = () => map.off('style.load', paintAndFit);
         map.once('style.load', paintAndFit);

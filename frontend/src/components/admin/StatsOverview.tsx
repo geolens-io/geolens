@@ -8,6 +8,7 @@ import {
   XCircle,
   RefreshCw,
   Shield,
+  Cog,
 } from 'lucide-react';
 import { useCatalogStats, useInfrastructure } from '@/hooks/use-admin';
 import { AIStatusCard } from '@/components/admin/AIStatusCard';
@@ -173,6 +174,14 @@ function SystemHealthCard() {
               label={t('infrastructure.cache')}
               health={data.health.cache}
               detail={providerLabel(data.config.cache_provider)}
+            />
+          )}
+          {data.health.worker && (
+            <ServiceRow
+              icon={Cog}
+              label={t('infrastructure.worker')}
+              health={data.health.worker}
+              detail={{ stopped: t('infrastructure.workerStopped'), error: t('infrastructure.workerUnknown') }[data.health.worker.status]}
             />
           )}
           <div className="flex items-center gap-3 py-2.5">

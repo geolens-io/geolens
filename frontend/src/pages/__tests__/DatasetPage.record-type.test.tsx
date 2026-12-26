@@ -522,6 +522,11 @@ describe('DatasetPage actions by record type', () => {
     expect(screen.getByRole('button', { name: 'Add to map' })).toBeInTheDocument();
   });
 
+  it('offers editing to an owner whose viewer role was given Edit Metadata', async () => {
+    act(() => { useAuthStore.setState({ user: { ...OWNER, roles: ['viewer'] } }); });
+    expect(await renderAs('vector_dataset')).toHaveAttribute('data-can-edit', 'true');
+  });
+
   it('hides Add to map from an editor without the effective capability', async () => {
     permissions.editMetadata = false;
     await renderAs('vector_dataset');

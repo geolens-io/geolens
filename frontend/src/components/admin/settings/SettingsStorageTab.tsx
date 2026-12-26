@@ -10,9 +10,10 @@ import { useCatalogStats } from '@/hooks/use-admin';
 import { usePermissions } from '@/hooks/use-permissions';
 import { formatBytes } from '@/lib/format';
 import { useSettingsForm, type ResetHandler } from './useSettingsForm';
+import { useFieldRefusals, type FieldRefusalProps } from './useFieldRefusals';
 import type { SettingItem } from '@/api/settings';
 
-interface TabProps {
+interface TabProps extends FieldRefusalProps {
   settings: SettingItem[];
   envOnly: boolean;
   onSave: (changes: Record<string, unknown>) => void;
@@ -62,9 +63,16 @@ function storageBytes(quantity: string, unit: StorageUnit): number | null {
   return bytes <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bytes) : null;
 }
 
-export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {
+export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange, ...refusals }: TabProps) {
   const { t } = useTranslation('admin');
-  const { values, setters, dirty, hasDirty, discard, onReset } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { invalidProps, invalidMessage, discard, onReset } = useFieldRefusals({
+    upload_max_size_mb: { id: 'upload-max-size', label: t('settings.uploads.maxSizeMb') },
+    upload_allowed_extensions: { id: 'allowed-extensions', label: t('settings.uploads.allowedExtensions') },
+    tile_cache_ttl: { id: 'tile-cache-ttl', label: t('settings.uploads.tileCacheTtl') },
+    max_datasets_per_user: { id: 'max-datasets-per-user', label: t('settings.uploads.maxDatasetsPerUser') },
+    max_story_image_mb_per_user: { id: 'max-story-image-mb-per-user', label: t('settings.uploads.maxStoryImageMbPerUser') },
+  }, refusals, form);
   // The stats route needs manage_users, which a settings-only operator may lack.
   // A revoked permission leaves earlier stats in the query cache, so the render
   // checks it too.
@@ -128,7 +136,9 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.upload_max_size_mb(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('upload_max_size_mb')}
         />
+        {invalidMessage('upload_max_size_mb')}
       </div>
 
       <div className="space-y-2">
@@ -144,7 +154,9 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.upload_allowed_extensions(e.target.value)}
           disabled={envOnly}
           className="w-full max-w-xl"
+          {...invalidProps('upload_allowed_extensions')}
         />
+        {invalidMessage('upload_allowed_extensions')}
       </div>
 
       <div className="space-y-2">
@@ -155,7 +167,6 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
         <p id="tile-cache-ttl-help" className="text-sm text-muted-foreground">{t('settings.uploads.tileCacheTtlDescription')}</p>
         <Input
           id="tile-cache-ttl"
-          aria-describedby="tile-cache-ttl-help"
           type="number"
           min={0}
           max={86400}
@@ -163,7 +174,9 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
           onChange={(e) => setters.tile_cache_ttl(Number(e.target.value))}
           disabled={envOnly}
           className="w-32"
+          {...invalidProps('tile_cache_ttl', 'tile-cache-ttl-help')}
         />
+        {invalidMessage('tile_cache_ttl')}
       </div>
 
       <div className="space-y-2">
@@ -248,7 +261,9 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
             onChange={(e) => setters.max_datasets_per_user(Number(e.target.value))}
             disabled={envOnly}
             className="w-32"
+            {...invalidProps('max_datasets_per_user')}
           />
+          {invalidMessage('max_datasets_per_user')}
         </div>
 
         <div className="space-y-2">
@@ -264,10 +279,11 @@ export function SettingsStorageTab({ settings, envOnly, onSave, onReset: submitR
             step={1}
             value={values.max_story_image_mb_per_user as number}
             onChange={(e) => setters.max_story_image_mb_per_user(Number(e.target.value))}
-            aria-describedby="max-story-image-help"
             disabled={envOnly}
             className="w-32"
+            {...invalidProps('max_story_image_mb_per_user', 'max-story-image-help')}
           />
+          {invalidMessage('max_story_image_mb_per_user')}
         </div>
       </div>
 

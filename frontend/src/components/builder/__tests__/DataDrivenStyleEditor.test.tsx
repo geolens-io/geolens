@@ -127,6 +127,72 @@ function noData() {
 // --- Tests ---
 
 describe('DataDrivenStyleEditor', () => {
+  describe('with columns tiles leave out', () => {
+    const dataset_column_info = [
+      { name: 'Straßen Name', type: 'text' },
+      { name: '_notes', type: 'text' },
+      { name: 'größe %', type: 'integer' },
+      { name: 'Zone', type: 'integer' },
+    ];
+
+    it.each([
+      ['categorical', 'color', ['_notes', 'Zone']],
+      ['graduated', 'color', ['Zone']],
+      ['graduated', 'radius', ['Zone']],
+    ] as const)('offers only the others for a %s %s', async (mode, target, offered) => {
+      const user = userEvent.setup();
+      const style_config = { mode, target } as unknown as StyleConfig;
+      const layer = makeLayer({ dataset_geometry_type: 'Point', dataset_column_info, style_config });
+      render(<DataDrivenStyleEditor layer={layer} onStyleConfigChange={vi.fn()} />);
+      await user.click(screen.getByRole('combobox', { name: 'Column' }));
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(offered);
+    });
+
+    const note = (names: string) =>
+      `Not available for styling: ${names}. Map tiles only carry columns whose names use A-Z, a-z, 0-9 and underscores and don't start with a digit.`;
+
+    it.each([
+      ['categorical', 'Straßen Name', 'Straßen Name, größe %'],
+      ['graduated', 'größe %', 'größe %'],
+      ['graduated', 'Straßen Name', 'Straßen Name, größe %'],
+    ] as const)('writes nothing for a saved %s style on %s, and says why', (mode, column, names) => {
+      mockUseColumnValues.mockImplementation((_id, column) => column ? hookData({ values: ['a', 'b'] }) as never : noData());
+      const onStyleConfigChange = vi.fn();
+      const style_config = { mode, column, ramp: 'Set2' } as StyleConfig;
+      render(<DataDrivenStyleEditor layer={makeLayer({ dataset_column_info, style_config })} onStyleConfigChange={onStyleConfigChange} />);
+      expect(screen.getByText(note(names))).toBeInTheDocument();
+      expect(screen.queryByText(/no longer available|Statistics are not available/)).toBeNull();
+      expect(onStyleConfigChange).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['categorical', 'text'],
+      ['graduated', 'double precision'],
+    ] as const)('gives the reason when the only column for a %s style is left out', async (mode, type) => {
+      const user = userEvent.setup();
+      const layer = makeLayer({
+        dataset_column_info: [{ name: '2024', type }],
+        style_config: { mode } as unknown as StyleConfig,
+      });
+      render(<DataDrivenStyleEditor layer={layer} onStyleConfigChange={vi.fn()} />);
+      expect(screen.getByText(note('2024'))).toBeInTheDocument();
+      expect(screen.queryByText(/styles need a/)).toBeNull();
+      await user.click(screen.getByRole('combobox', { name: 'Column' }));
+      expect(within(screen.getByRole('listbox')).getByText(note('2024'))).toBeInTheDocument();
+    });
+
+    it('counts only the columns graduated mode offers, and is silent when none is left out', () => {
+      const props = { onStyleConfigChange: vi.fn() };
+      const ratio = { name: 'ratio', type: 'double precision' };
+      const { rerender } = render(
+        <DataDrivenStyleEditor {...props} layer={makeLayer({ dataset_column_info: [ratio, { name: 'höhe', type: 'double precision' }] })} />,
+      );
+      expect(screen.getByText(/1 numeric column available/)).toBeInTheDocument();
+      rerender(<DataDrivenStyleEditor {...props} layer={makeLayer({ dataset_column_info: [ratio] })} />);
+      expect(screen.queryByText(/Not available for styling/)).toBeNull();
+    });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockUseColumnValues.mockReturnValue(noData());
@@ -524,6 +590,20 @@ describe('DataDrivenStyleEditor', () => {
       expect(screen.getByText(/Column "old_population" is no longer available/i)).toBeInTheDocument();
       expect(onStyleConfigChange).not.toHaveBeenCalled();
     });
+  });
+
+  it('rounds the breaks beside the colours as the legend does', () => {
+    render(
+      <DataDrivenStyleEditor
+        layer={makeLayer({
+          style_config: { mode: 'graduated', column: 'population', target: 'color', classCount: 2, breaks: [1836.6000000000001], colors: ['#ffffcc', '#e31a1c'] } as StyleConfig,
+        })}
+        onStyleConfigChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('< 1,836.6')).toBeInTheDocument();
+    expect(screen.getByText('≥ 1,836.6')).toBeInTheDocument();
   });
 
   describe('useEffect guard — graduated', () => {

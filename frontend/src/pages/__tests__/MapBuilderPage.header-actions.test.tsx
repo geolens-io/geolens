@@ -15,6 +15,7 @@ import { useDatasetRows } from '@/components/dataset/hooks/use-dataset';
 import { useUpdateFeature } from '@/hooks/use-features';
 import { getFeature } from '@/api/features';
 import { useMapSelectionStore } from '@/stores/map-selection-store';
+import type { BasemapEntry } from '@/api/settings';
 import type { MapLayerResponse } from '@/types/api';
 import {
   ANALYSIS_JOB_STORAGE_KEY,
@@ -41,7 +42,8 @@ let mockIsRail = false;
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: { name?: string }) =>
+      key === 'basemapGroup.rowName' ? `${key} ${options?.name}` : key,
   }),
 }));
 
@@ -70,7 +72,7 @@ const saveStateSpy = vi.hoisted(() => vi.fn());
 vi.mock('@/components/builder/BuilderMap', async () => {
   const { useEffect } = await import('react');
   return {
-    BuilderMap: ({ onMapRef }: { onMapRef?: (map: unknown) => void }) => {
+    BuilderMap: ({ onMapRef, mapVisit }: { onMapRef?: (map: unknown) => void; mapVisit?: number }) => {
       if (mockBuilderMapThrows) throw new Error('BuilderMap crashed for the round-5 test');
       useEffect(() => {
         builderMapMounts.count += 1;
@@ -78,7 +80,7 @@ vi.mock('@/components/builder/BuilderMap', async () => {
         return () => { onMapRef?.(null); };
       // eslint-disable-next-line react-hooks/exhaustive-deps -- hand the test's map once per mount
       }, []);
-      return <div data-testid="builder-map" />;
+      return <div data-testid="builder-map" data-map-visit={mapVisit} />;
     },
   };
 });
@@ -201,9 +203,10 @@ vi.mock('@/hooks/use-document-title', () => ({
   useDocumentTitle: vi.fn(),
 }));
 
+const mockBasemaps = vi.hoisted(() => ({ data: [] as BasemapEntry[], current: 'openfreemap-positron' }));
 vi.mock('@/hooks/use-settings', () => ({
   useEnabledPlugins: () => ({ data: null }),
-  useBasemaps: () => ({ data: [] }),
+  useBasemaps: () => mockBasemaps,
 }));
 
 vi.mock('@/components/builder/hooks/use-builder-layout', () => ({
@@ -246,7 +249,7 @@ vi.mock('@/components/builder/hooks/use-builder-layers', () => ({
     setLocalName: vi.fn(),
     localDescription: 'Map description',
     setLocalDescription: vi.fn(),
-    localBasemap: 'openfreemap-positron',
+    localBasemap: mockBasemaps.current,
     showBasemapLabels: true,
     basemapConfig: null,
     localTerrainConfig: null,
@@ -371,6 +374,33 @@ describe('MapBuilderPage header actions', () => {
     mockUseParams.mockReturnValue({ id: 'map-2' });
     rerender(<MapBuilderPage />);
     await waitFor(() => expect(builderMapMounts.count).toBeGreaterThan(mountsOnOpen));
+  });
+
+  it('drops a projection that was waiting for tiles once a newer one is drawn', () => {
+    const waiting = new Set<() => void>();
+    const map = Object.assign(makeFakeMap(), {
+      isStyleLoaded: vi.fn(() => false),
+      setProjection: vi.fn(),
+      once: vi.fn((event: string, handler: () => void) => { if (event === 'idle') waiting.add(handler); }),
+      off: vi.fn((_event: string, handler: () => void) => { waiting.delete(handler); }),
+    });
+    mockPageMap = map;
+    try {
+      const view = render(<MapBuilderPage />, { route: '/maps/map-1' });
+      expect(waiting.size).toBe(1);
+
+      map.isStyleLoaded.mockReturnValue(true);
+      mockMapQuery = {
+        ...loadedMapQuery,
+        data: { ...loadedMapQuery.data, basemap_config: { projection: 'globe' } },
+      };
+      view.rerender(<MapBuilderPage />);
+      act(() => { for (const handler of [...waiting]) handler(); });
+
+      expect(map.setProjection).toHaveBeenLastCalledWith({ type: 'globe' });
+    } finally {
+      mockPageMap = null;
+    }
   });
 
   it('tells the save hook which of the thumbnail and preview image the map has', () => {
@@ -1323,6 +1353,27 @@ describe('MapBuilderPage round 5: the map error boundary wraps BuilderMap alone'
     expect(selectedRows()).toHaveLength(1);
   });
 
+  it('highlights the selected row again on the map a pause builds', async () => {
+    const page = (mode: 'visible' | 'hidden', visit: number) => (
+      <Activity mode={mode}><MapBuilderPage mapVisit={visit} /></Activity>
+    );
+    const view = render(page('visible', 0), { route: '/maps/map-1' });
+    openTableViaKebab('l-trails');
+    const firstMap = mockPageMap!;
+    fireEvent.click(screen.getByRole('region', { name: 'Trails' }).querySelectorAll('tr[data-index]')[1]);
+    await waitFor(() => expect(highlightPaintedOn(firstMap)).toBe(true));
+
+    view.rerender(page('hidden', 0));
+    const secondMap = makeFakeMap();
+    mockPageMap = secondMap;
+    view.rerender(page('visible', 1));
+
+    expect(screen.getByTestId('builder-map').dataset.mapVisit).toBe('1');
+    expect(selectedRows()).toHaveLength(1);
+    expect(highlightPaintedOn(secondMap)).toBe(true);
+    expect(secondMap.fitBounds).not.toHaveBeenCalled();
+  });
+
   it('retry repaints a replacement map whose style.load fired before attach, without duplicate sources', async () => {
     const view = render(<MapBuilderPage />, { route: '/maps/map-1' });
     openTableViaKebab('l-trails');
@@ -1617,5 +1668,49 @@ describe('MapBuilderPage Add data from a folder menu', () => {
     await user.click(screen.getByRole('button', { name: 'unifiedStack.addData' }));
     await add();
     expect(folders()).toEqual(['l-group', 'l-group', null]);
+  });
+});
+
+describe('MapBuilderPage basemap choices', () => {
+  afterEach(() => {
+    mockBasemaps.data = [];
+    mockBasemaps.current = 'openfreemap-positron';
+    mockExpandedLayerId = null;
+  });
+
+  it('offers no basemap that an administrator switched off', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: true, is_preset: true },
+      { id: 'openfreemap-dark', label: 'Dark streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /City aerial/ })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Dark streets/ })).not.toBeInTheDocument();
+  });
+
+  it('names a custom basemap in the layer list by its label', async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockBasemaps.current = 'custom-1';
+    mockBasemaps.data = [{ id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false }];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByText('basemapGroup.rowName City aerial')).toBeInTheDocument();
+  });
+
+  it("marks the map's own basemap when an administrator switched it off", async () => {
+    vi.mocked(useParams).mockReturnValue({ id: 'map-1' });
+    mockExpandedLayerId = 'basemap-group';
+    mockBasemaps.data = [
+      { id: 'openfreemap-positron', label: 'Pale streets', url: '', enabled: false, is_preset: true },
+      { id: 'custom-1', label: 'City aerial', url: '', enabled: true, is_preset: false },
+    ];
+    render(<MapBuilderPage />);
+
+    expect(await screen.findByRole('radio', { name: /Pale streets.*basemapGroup\.switchedOff/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /City aerial/ })).not.toHaveTextContent('basemapGroup.switchedOff');
   });
 });

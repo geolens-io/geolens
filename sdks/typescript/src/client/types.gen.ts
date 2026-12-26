@@ -422,6 +422,12 @@ export type AdminJobResponse = {
         [key: string]: unknown;
     } | null;
     /**
+     * Archive Upload Path
+     *
+     * Where the job records its staged original, for a published job whose archive is held for review: a file path or a storage key. Null for every other job.
+     */
+    archive_upload_path?: string | null;
+    /**
      * Created By
      *
      * ID of the user who initiated the job.
@@ -7571,7 +7577,7 @@ export type InfrastructureResponse = {
     /**
      * Health
      *
-     * Health probe results keyed by provider name (db, storage, cache, llm, embedding).
+     * Health probe results keyed by service name (database, storage, cache, worker).
      */
     health: {
         [key: string]: ProviderHealth;
@@ -12174,7 +12180,7 @@ export type ProviderHealth = {
     /**
      * Status
      *
-     * Provider health status: 'ok' or 'error'.
+     * Provider health status: 'ok' or 'error', or for the worker 'stopped' when none has reported lately.
      */
     status: string;
     /**
@@ -13846,7 +13852,7 @@ export type SettingItem = {
     /**
      * Default Value
      *
-     * Runtime default the setting resets to. Reported only for embedding_dims, so the UI can tell whether a reset changes the live width.
+     * Runtime default the setting resets to. Reported for embedding_dims and for overridden settings other than the public addresses.
      */
     default_value?: unknown;
 };
@@ -18865,7 +18871,7 @@ export type ListAdminJobsAdminJobsGetData = {
         /**
          * Status
          *
-         * Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision.
+         * Job status to match. 'failed' leaves out replacements held for review, which 'awaiting_review' lists while their run still needs a decision. 'archive_held' lists completed jobs whose original could not be archived and waits for an administrator.
          */
         status?: string | null;
         /**

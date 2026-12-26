@@ -731,8 +731,45 @@ restart and what to do when an upgrade fails partway.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
+- In Admin settings, "Reset to Defaults" for role permissions, "Regenerate All"
+  for embeddings and resets that remove custom basemaps, allowed origins or
+  story sites now ask before they act on the whole installation.
+- The Permissions tab offers managing users and settings to administrators
+  only, as the server does, so a save is no longer lost to a right that can't be
+  given. The import page, the Create menu, collections and the dataset page now
+  follow the rights an administrator set for a role instead of its name. A role
+  that may create layers but not upload keeps the STAC and database sources.
+- Admin > Jobs finds the jobs whose original waits on an archive hold: a status
+  filter lists them, the list marks them "Complete, archive on hold", and the
+  open row names the place where the job records the upload.
+- When the server refuses a change on the General, Authentication, Storage or
+  Network settings, or a sign-in provider, the form names and marks the field.
+- Admin > Config Operations says that the exported file contains the API keys of
+  custom basemaps.
+- The admin overview reports whether a background worker runs, and no longer
+  says "All Systems Operational" while imports wait for one.
+- Small repairs on the admin pages: creating a user says whether the username or
+  the email is in use, approving a sign-up preselects the role set for new
+  sign-ups, an empty job list says whether filters caused it, Settings > Map
+  states the limits of the default view, embeddings can't be started without
+  their API key, and deleting an empty group no longer speaks of its members.
+- In Admin settings, a reset asks first when it deletes something, changes a
+  public address, the AI service, a request rate limit or a per-user limit, or
+  loosens a sign-up, publishing or sharing rule. For simple values it names the
+  present value and the default.
+- Published Maps also lists a map that only an embed token opens.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
+- Every form that takes a new password says what makes a strong one, and a
+  refusal says what is missing. The browser no longer names 8 characters as the
+  minimum.
+- A new map opens at the default view set in Settings > Map. The builder no
+  longer offers a basemap an administrator switched off, except on a map that
+  already uses it, where it is marked as switched off. A custom basemap appears
+  by its name.
+- Sign-in says when an account waits for its email address to be confirmed, or
+  when you declined at the sign-in provider. A refused configuration import
+  names the setting or provider.
 - Most French and Spanish counts of features and rows use their wording for a
   million, such as "de lignes" and "de filas". So do some counts of other
   things, such as matching maps on the search page.
@@ -971,6 +1008,43 @@ restart and what to do when an upgrade fails partway.
   layer's circle style instead of the default circles.
 - A name typed for a layer in the legend survives a reload on heatmaps and on
   layers with no other styling.
+- A line with a gradient no longer draws solid black. Map tiles can't carry a
+  gradient, so the map, the legend and the arrows use one plain color from it,
+  and the builder no longer offers gradients for lines. The saved gradient stays
+  until you pick a color.
+- A layer drawn with icons shows those icons in the legend, the layer list and
+  the exported PNG, not a blue dot. With icons by value, the legend lists each
+  value with its icon, and the style editor shows the value beside its field.
+- Layer opacity works on every 3D building layer, on the map, in the legend and
+  in `style.json`. A 3D layer whose saved 3D opacity is above its Layer opacity
+  used to ignore it and now looks more transparent. In the builder, 3D mode saved
+  85%, so this affects layers with Layer opacity below 85%, and 85% gives the old
+  3D look back. An API client, a manifest or an imported style may have saved
+  another value. If a manifest publishes the map, change the opacity there. A 3D
+  layer whose saved 3D opacity is below its Layer opacity keeps it until you move
+  Layer opacity. From then on Layer opacity decides, up to 85%. The style editor
+  says that Fill opacity is for the flat shape at lower zooms.
+- A thick outline no longer covers the class color in a legend swatch.
+- The builder's legend lists the points per cluster behind each cluster color,
+  as the shared map's legend does.
+- The **More actions** button for several selected layers is no longer cut off,
+  and opening it no longer pushes the layer panel sideways.
+- In the layer list, the badge on layers with the same name reads **1 of 2**
+  and is no longer cut off, and the delete confirmation names the layer. The
+  style editor rounds class breaks as the legend does, and both add decimals or
+  write large numbers out where rounded breaks would read the same. It also says
+  that a height column's range comes from a sample. Pale line colors have a thin outline in
+  the legend, and the label settings' Column and Anchor lists have names for
+  screen readers.
+- **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
+- An uploaded icon shows on the map at once. The icon picture was cached for an
+  hour, so a new icon drew nothing in the builder, the shared map or another
+  program that reads the map's `style.json`, and an open builder never loaded
+  it. The icon addresses now answer `Cache-Control: no-cache` with an `ETag`,
+  and new icons go at the end of the picture, so existing ones keep their place.
+  For up to an hour after the upgrade, another program that still holds the old
+  picture can show the wrong uploaded icon. So can GeoLens itself when 1.37 and
+  1.38 servers run side by side during the upgrade.
 - The elevation tint in an exported `style.json` draws the same colors as the
   map builder for every ramp the picker offers. Fourteen ramps used to export
   as Yellow-Orange-Red and five others with different stops, and the export now

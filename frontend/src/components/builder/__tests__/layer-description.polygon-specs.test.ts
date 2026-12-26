@@ -333,7 +333,7 @@ const rows: Row[] = [
       extrusion(polygon, {
         'fill-extrusion-height': ['*', ['coalesce', ['to-number', ['get', 'height'], 0], 0], 1.8],
         'fill-extrusion-color': MAP_COLORS.default.fill,
-        'fill-extrusion-opacity': 0.96,
+        'fill-extrusion-opacity': 0.7,
       }, { minzoom: 12.5 }),
     ]),
   ],
@@ -344,6 +344,24 @@ const rows: Row[] = [
       fill(buildings, BUILDINGS),
       outline(buildings),
       extrusion(buildings, { 'fill-extrusion-height': ['*', HEIGHT, 2], 'fill-extrusion-color': '#f97316', 'fill-extrusion-opacity': 0.5 }),
+    ]),
+  ],
+  [
+    'an extrusion under a layer opacity below its own',
+    { ...buildings, opacity: 0.4 },
+    drawing([
+      fill(buildings, { ...BUILDINGS, 'fill-layer-opacity': 0.4 }),
+      outline(buildings, { ...OUTLINE, 'line-layer-opacity': 0.4 }),
+      extrusion(buildings, { 'fill-extrusion-color': '#f97316', 'fill-extrusion-opacity': 0.4 }),
+    ]),
+  ],
+  [
+    'an extrusion whose own opacity equals the layer opacity, which fades it once',
+    withBuilder({ ...buildings, opacity: 0.3 }, { extrusionOpacity: 0.3 }),
+    drawing([
+      fill(buildings, { ...BUILDINGS, 'fill-layer-opacity': 0.3 }),
+      outline(buildings, { ...OUTLINE, 'line-layer-opacity': 0.3 }),
+      extrusion(buildings, { 'fill-extrusion-color': '#f97316', 'fill-extrusion-opacity': 0.3 }),
     ]),
   ],
   [

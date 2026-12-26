@@ -167,7 +167,8 @@
     "browse": "Parcourir",
     "toUpload": "pour charger",
     "subtext": "GeoLens détectera la géométrie, le SCR et le schéma avant de valider dans le catalogue. Lots jusqu'à {{max}} fichiers.",
-    "tilesetSubtext": "GeoLens vérifie chaque archive et lit son tileset.json avant tout stockage."
+    "tilesetSubtext": "GeoLens vérifie chaque archive et lit son tileset.json avant tout stockage.",
+    "batchLimitOne": "Un fichier à la fois"
   },
   "stac": {
     "label": "URL de l'API STAC · collez le point d'accès racine du catalogue",

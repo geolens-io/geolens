@@ -42,7 +42,7 @@ const fixtureFacts: Record<keyof typeof SAVED_LAYERS, Omit<LegendFacts, 'name' |
     drawsAs: 'fill',
     swatch: swatch({ fillOpacity: 0.8, stroke: DEFAULT_OUTLINE, pattern: { id: 'geolens-fill-hatch', tint: '#16a34a' } }),
   },
-  extrusion: { drawsAs: 'fill', swatch: swatch({ fill: '#f97316', fillOpacity: 0.6, stroke: DEFAULT_OUTLINE }) },
+  extrusion: { drawsAs: 'fill', swatch: swatch({ fill: '#f97316', fillOpacity: 0.85, stroke: DEFAULT_OUTLINE }) },
   line: { drawsAs: 'line', swatch: swatch({ fill: '#ef4444' }) },
   dashedLine: { drawsAs: 'line', swatch: swatch({ fill: '#a16207', dash: [4, 2] }) },
   arrowLine: { drawsAs: 'line', swatch: swatch({ fill: '#2563eb' }) },
@@ -58,7 +58,7 @@ const fixtureFacts: Record<keyof typeof SAVED_LAYERS, Omit<LegendFacts, 'name' |
   boundedCluster: { drawsAs: 'cluster', swatch: swatch({ fill: '#0d9488', stroke: { color: '#134e4a', width: 1 } }) },
   serverCluster: { drawsAs: 'cluster', swatch: swatch({ fill: '#16a34a' }) },
   fallbackCluster: { drawsAs: 'cluster', swatch: swatch({ fill: '#9333ea' }) },
-  symbolWithLeftoverClassification: { drawsAs: 'symbol', swatch: swatch() },
+  symbolWithLeftoverClassification: { drawsAs: 'symbol', swatch: swatch({ icon: { id: 'geolens:marker', rotate: 0 } }) },
   mixedGeometry: { drawsAs: 'mixed', swatch: swatch({ fill: '#8b5cf6', fillOpacity: 0.4, stroke: DEFAULT_OUTLINE }) },
   raster: { drawsAs: 'raster', swatch: null },
   hillshadeDem: { drawsAs: 'hillshade', swatch: null },
@@ -388,7 +388,7 @@ const sizedByMagnitude = (circleColor: unknown) => savedLayer({
   paint: { 'circle-radius': magnitudeRadius, 'circle-color': circleColor },
   style_config: { mode: 'graduated', column: 'mag', target: 'radius', sizes: [4, 8, 14], breaks: [6, 7], sizeLabel: 'Magnitude', colorLabel: 'Depth (km)' },
 });
-/** A line gradient along each line, which MapLibre draws instead of its line colour. */
+/** A line gradient along each line, which the map draws as its first colour, instead of the line colour. */
 const LINE_GRADIENT = ['interpolate', ['linear'], ['line-progress'], 0, '#0000ff', 1, '#ff0000'];
 /** Points the style builder classes by a `code` column of the given type, under a saved filter. */
 const codedPoints = (arms: [number, string][], filter: unknown, type = 'integer') => savedLayer({
@@ -899,6 +899,63 @@ describe('legendFacts', () => {
       expect(legendFacts(toSharedLayer(layer))).toEqual(expected);
     },
   );
+});
+
+it('lists a line with a stored gradient in the plain colour the map draws', () => {
+  const layer = savedLayer({
+    dataset_geometry_type: 'MULTILINESTRING',
+    paint: { 'line-color': '#111111', 'line-gradient': LINE_GRADIENT },
+  });
+  expect(legendFacts(layer)?.swatch?.fill).toBe('#0000ff');
+});
+
+it('lists a 3D layer at the opacity its 3D shapes draw with, not the flat fill\'s', () => {
+  const layer = savedLayer({
+    dataset_geometry_type: 'POLYGON',
+    paint: { 'fill-color': '#f97316', 'fill-opacity': 0.1 },
+    opacity: 0.5,
+    style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.6 } } as never,
+  });
+  expect(legendFacts(layer)?.swatch).toMatchObject({ fillOpacity: 1, opacity: 0.5 });
+  expect(legendFacts({ ...layer, opacity: 0.8 })?.swatch?.fillOpacity).toBeCloseTo(0.6 / 0.8);
+});
+
+describe('legendFacts for icons', () => {
+  const icons = (symbol: object, overrides: Partial<MapLayerResponse> = {}) => legendFacts(savedLayer({
+    dataset_geometry_type: 'POINT',
+    style_config: { render_mode: 'symbol', symbol } as never,
+    ...overrides,
+  }));
+  const byKind = {
+    iconImage: 'marker',
+    iconRotation: 45,
+    categoryColumn: 'site_kind',
+    categories: [{ value: 'school', icon: 'star' }, { value: 'clinic', icon: 'geolens:cross' }, { value: 'park', icon: '' }, { value: null, icon: 'star' }],
+  };
+
+  it('names the one icon every feature gets, with its rotation', () => {
+    const facts = icons({ iconImage: 'star', iconRotation: 90 }, { opacity: 0.5 });
+    expect(facts?.swatch).toMatchObject({ icon: { id: 'geolens:star', rotate: 90 }, opacity: 0.5 });
+    expect(facts?.classes).toBeNull();
+  });
+
+  it('lists each value that has its own icon, then the icon of all others', () => {
+    const facts = icons(byKind);
+    expect(facts?.swatch?.icon).toEqual({ id: 'geolens:star', rotate: 45 });
+    expect(facts?.classes).toEqual([expect.objectContaining({
+      target: 'icon',
+      items: [
+        expect.objectContaining({ label: 'school', icon: 'geolens:star' }),
+        expect.objectContaining({ label: 'clinic', icon: 'geolens:cross' }),
+        expect.objectContaining({ other: true, icon: 'geolens:marker' }),
+      ],
+    })]);
+  });
+
+  it('leaves out the icon of other values when the filter hides them all', () => {
+    const facts = icons(byKind, { filter: ['in', ['get', 'site_kind'], ['literal', ['school', 'clinic']]] });
+    expect(facts?.classes?.[0].items.map((item) => item.label)).toEqual(['school', 'clinic']);
+  });
 });
 
 describe('legendFacts line dash', () => {

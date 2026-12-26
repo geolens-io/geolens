@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -34,10 +34,12 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ResetConfirmDialog } from './ResetConfirmDialog';
 import { SettingSourceBadge } from './SettingSourceBadge';
 import { SettingsFormActions } from './SettingsFormActions';
 import { findSetting } from './utils';
 import { useSettingsForm, type ResetHandler } from './useSettingsForm';
+import { useFieldRefusals, type FieldRefusalProps } from './useFieldRefusals';
 import type { SettingItem, OAuthProviderConfig, OAuthProviderCreateData, OAuthProviderUpdateData } from '@/api/settings';
 import {
   listOAuthProviders,
@@ -49,13 +51,14 @@ import { queryKeys } from '@/lib/query-keys';
 import { useInvalidateAuthProviders } from '@/hooks/use-auth-providers';
 import { useTileConfig, useNotificationStatus } from '@/hooks/use-settings';
 import { useEdition } from '@/hooks/use-edition';
-import { formatMutationError } from '@/lib/error-map';
+import { ApiError } from '@/api/client';
+import { describeFieldErrors, formatMutationError } from '@/lib/error-map';
 import { getPublicApiBaseUrl } from '@/lib/dataset-access';
 import { Textarea } from '@/components/ui/textarea';
 import { buildOAuthEndpointFields } from './oauth-endpoint-fields';
 import { SIGN_UP_GATE_KEYS, adminSignUpReach, hasOpenSignupRisk, isValidDomainPattern, providerGrantsAdmin, readSignUpState, widensAdminSignUp } from './auth-tab-rules';
 
-interface TabProps {
+interface TabProps extends FieldRefusalProps {
   settings: SettingItem[];
   envOnly: boolean;
   onSave: (changes: Record<string, unknown>) => void;
@@ -215,13 +218,53 @@ function OAuthProvidersSection() {
   // informational and the hint states the requirement that the deployment's
   // Public API URL (PUBLIC_API_URL) be configured to match.
 
+  const providerFields: Record<string, { id: string; label: string }> = {
+    display_name: { id: 'display-name', label: t('settings.oauth.displayName') },
+    slug: { id: 'slug', label: t('settings.oauth.slug') },
+    client_id: { id: 'client-id', label: t('settings.oauth.clientId') },
+    client_secret: { id: 'client-secret', label: t('settings.oauth.clientSecret') },
+    discovery_url: { id: 'discovery-url', label: t('settings.oauth.discoveryUrl') },
+    authorize_url: { id: 'github-authorize-url', label: t('settings.oauth.authorizeUrl') },
+    token_url: { id: 'github-token-url', label: t('settings.oauth.tokenUrl') },
+    userinfo_url: { id: 'github-userinfo-url', label: t('settings.oauth.userinfoUrl') },
+    scopes: { id: 'scopes', label: t('settings.oauth.scopes') },
+    group_claim: { id: 'group-claim', label: t('settings.oauth.groupClaim') },
+    group_role_mapping: { id: 'group-role-mapping', label: t('settings.oauth.groupRoleMapping') },
+  };
+  const saveError = (editingProvider ? updateMutation : createMutation).error;
+  const { fields: providerErrors } = describeFieldErrors(
+    saveError instanceof ApiError ? saveError.fieldErrors : undefined,
+    Object.fromEntries(Object.entries(providerFields).map(([key, { label }]) => [key, label])),
+  );
+  const refusedProps = (key: string) =>
+    providerErrors[key]
+      ? { 'aria-invalid': true, 'aria-describedby': `${providerFields[key].id}-refusal` }
+      : {};
+  const refusedMessage = (key: string) =>
+    providerErrors[key] ? (
+      <p id={`${providerFields[key].id}-refusal`} className="text-sm text-destructive">
+        {providerErrors[key]}
+      </p>
+    ) : null;
+  const firstRefusedKey = Object.keys(providerFields).find((key) => providerErrors[key]);
+  const firstRefusedId = firstRefusedKey && providerFields[firstRefusedKey].id;
+  useEffect(() => {
+    if (firstRefusedId) document.getElementById(firstRefusedId)?.focus();
+  }, [saveError, firstRefusedId]);
+  const forgetRefusals = () => {
+    createMutation.reset();
+    updateMutation.reset();
+  };
+
   function openAddDialog() {
+    forgetRefusals();
     setEditingProvider(null);
     setForm(EMPTY_FORM);
     setDialogOpen(true);
   }
 
   function openEditDialog(provider: OAuthProviderConfig) {
+    forgetRefusals();
     setEditingProvider(provider);
     let tenantId = '';
     if (provider.provider_type === 'microsoft' && provider.discovery_url) {
@@ -493,7 +536,9 @@ function OAuthProvidersSection() {
                     ...(editingProvider ? {} : { slug: slugify(name) }),
                   }));
                 }}
+                {...refusedProps('display_name')}
               />
+              {refusedMessage('display_name')}
             </div>
 
             <div className="space-y-2">
@@ -502,7 +547,9 @@ function OAuthProvidersSection() {
                 id="slug"
                 value={form.slug}
                 onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
+                {...refusedProps('slug')}
               />
+              {refusedMessage('slug')}
               <p className="text-xs text-muted-foreground">
                 {t('settings.oauth.slugHint')}
               </p>
@@ -560,7 +607,9 @@ function OAuthProvidersSection() {
                 id="client-id"
                 value={form.client_id}
                 onChange={(e) => setForm((prev) => ({ ...prev, client_id: e.target.value }))}
+                {...refusedProps('client_id')}
               />
+              {refusedMessage('client_id')}
             </div>
 
             <div className="space-y-2">
@@ -584,7 +633,9 @@ function OAuthProvidersSection() {
                 data-1p-ignore
                 data-lpignore="true"
                 data-bwignore
+                {...refusedProps('client_secret')}
               />
+              {refusedMessage('client_secret')}
             </div>
 
             {form.provider_type !== 'github' && (
@@ -595,7 +646,9 @@ function OAuthProvidersSection() {
                   value={form.discovery_url}
                   onChange={(e) => setForm((prev) => ({ ...prev, discovery_url: e.target.value }))}
                   placeholder="https://.../.well-known/openid-configuration"
+                  {...refusedProps('discovery_url')}
                 />
+                {refusedMessage('discovery_url')}
               </div>
             )}
 
@@ -611,7 +664,9 @@ function OAuthProvidersSection() {
                     value={form.authorize_url}
                     onChange={(e) => setForm((prev) => ({ ...prev, authorize_url: e.target.value }))}
                     placeholder="https://github.example.com/login/oauth/authorize"
+                    {...refusedProps('authorize_url')}
                   />
+                  {refusedMessage('authorize_url')}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="github-token-url">{t('settings.oauth.tokenUrl')}</Label>
@@ -620,7 +675,9 @@ function OAuthProvidersSection() {
                     value={form.token_url}
                     onChange={(e) => setForm((prev) => ({ ...prev, token_url: e.target.value }))}
                     placeholder="https://github.example.com/login/oauth/access_token"
+                    {...refusedProps('token_url')}
                   />
+                  {refusedMessage('token_url')}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="github-userinfo-url">{t('settings.oauth.userinfoUrl')}</Label>
@@ -629,7 +686,9 @@ function OAuthProvidersSection() {
                     value={form.userinfo_url}
                     onChange={(e) => setForm((prev) => ({ ...prev, userinfo_url: e.target.value }))}
                     placeholder="https://github.example.com/api/v3/user"
+                    {...refusedProps('userinfo_url')}
                   />
+                  {refusedMessage('userinfo_url')}
                 </div>
               </div>
             )}
@@ -640,7 +699,9 @@ function OAuthProvidersSection() {
                 id="scopes"
                 value={form.scopes}
                 onChange={(e) => setForm((prev) => ({ ...prev, scopes: e.target.value }))}
+                {...refusedProps('scopes')}
               />
+              {refusedMessage('scopes')}
             </div>
 
             <div className="space-y-2">
@@ -678,7 +739,9 @@ function OAuthProvidersSection() {
                   value={form.group_claim}
                   onChange={(e) => setForm((prev) => ({ ...prev, group_claim: e.target.value }))}
                   placeholder='e.g. "groups"'
+                  {...refusedProps('group_claim')}
                 />
+                {refusedMessage('group_claim')}
                 <p className="text-xs text-muted-foreground">
                   {t('settings.oauth.groupClaimHint')}
                 </p>
@@ -692,7 +755,9 @@ function OAuthProvidersSection() {
                   value={form.group_role_mapping}
                   onChange={(e) => setForm((prev) => ({ ...prev, group_role_mapping: e.target.value }))}
                   placeholder='{"IdP Group": "viewer", "Admins": "admin"}'
+                  {...refusedProps('group_role_mapping')}
                 />
+                {refusedMessage('group_role_mapping')}
                 <p className="text-xs text-muted-foreground">
                   {t('settings.oauth.groupRoleMappingHint')}
                 </p>
@@ -808,6 +873,7 @@ function NumberField({
   max,
   disabled,
   onValue,
+  ...aria
 }: {
   id: string;
   value: number;
@@ -815,6 +881,8 @@ function NumberField({
   max: number;
   disabled: boolean;
   onValue: (n: number) => void;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
 }) {
   // An emptied field keeps the last number in form state rather than sending 0.
   const [draft, setDraft] = useState<string | null>(null);
@@ -833,6 +901,7 @@ function NumberField({
       onBlur={() => setDraft(null)}
       disabled={disabled}
       className="w-32"
+      {...aria}
     />
   );
 }
@@ -841,9 +910,15 @@ function SettingHeading({ id, children }: { id: string; children: string }) {
   return <h2 id={id} className="border-b border-border pb-2 text-base font-medium">{children}</h2>;
 }
 
-export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange }: TabProps) {
+export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitReset, isSaving, settingsUpdatedAt, saveFailed, onDirtyChange, ...refusals }: TabProps) {
   const { t } = useTranslation('admin');
-  const { values, setters, dirty, hasDirty, discard, onReset: resetSetting } = useSettingsForm(settings, AUTH_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { values, setters, dirty, hasDirty, ...form } = useSettingsForm(settings, AUTH_FIELDS, isSaving, settingsUpdatedAt, saveFailed, submitReset);
+  const { invalidProps, invalidMessage, discard, onReset: resetSetting } = useFieldRefusals({
+    allowed_email_domains: { id: 'domain-input', label: t('settings.security.allowedEmailDomains') },
+    login_rate_limit: { id: 'login-rate-limit', label: t('settings.security.loginRateLimitLabel') },
+    access_token_expire_minutes: { id: 'access-token-expire', label: t('settings.security.accessTokenExpire') },
+    refresh_token_expire_days: { id: 'refresh-token-expire', label: t('settings.security.refreshTokenExpire') },
+  }, refusals, form);
   const { providers, allProviders, providersKnown } = useOAuthProviders();
   const { data: notifStatus } = useNotificationStatus();
   const [pendingReset, setPendingReset] = useState<string | null>(null);
@@ -1013,7 +1088,8 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
               onChange={(e) => { setDomainInput(e.target.value); setDomainError(null); }}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddDomain(); } }}
               placeholder={t('settings.security.addDomainPlaceholder')}
-              aria-invalid={domainError !== null}
+              {...invalidProps('allowed_email_domains')}
+              {...(domainError !== null ? { 'aria-invalid': true } : {})}
               disabled={envOnly}
               className="w-48"
             />
@@ -1027,6 +1103,7 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
               {t('settings.security.addDomain')}
             </Button>
           </div>
+          {invalidMessage('allowed_email_domains')}
           {domainError !== null && (
             <p role="alert" className="text-sm text-destructive">
               {t('settings.auth.invalidDomain', { domain: domainError })}
@@ -1088,7 +1165,9 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
             value={values.login_rate_limit as number}
             onValue={setters.login_rate_limit}
             disabled={envOnly}
+            {...invalidProps('login_rate_limit')}
           />
+          {invalidMessage('login_rate_limit')}
         </div>
       </section>
 
@@ -1108,7 +1187,9 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
             value={values.access_token_expire_minutes as number}
             onValue={setters.access_token_expire_minutes}
             disabled={envOnly}
+            {...invalidProps('access_token_expire_minutes')}
           />
+          {invalidMessage('access_token_expire_minutes')}
         </div>
 
         <div className="space-y-2">
@@ -1124,7 +1205,9 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
             value={values.refresh_token_expire_days as number}
             onValue={setters.refresh_token_expire_days}
             disabled={envOnly}
+            {...invalidProps('refresh_token_expire_days')}
           />
+          {invalidMessage('refresh_token_expire_days')}
         </div>
 
         <p className="text-sm text-muted-foreground italic">{t('settings.security.tokenLifetimeNote')}</p>
@@ -1174,29 +1257,19 @@ export function SettingsAuthTab({ settings, envOnly, onSave, onReset: submitRese
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={pendingReset !== null} onOpenChange={(open) => { if (!open) setPendingReset(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('settings.auth.resetConfirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('settings.auth.resetConfirmDescription')}</AlertDialogDescription>
-            {/* The backend default is unknown here, so a reset may open admin sign-ups. */}
-            {pendingReset !== null && SIGN_UP_GATE_KEYS.has(pendingReset) && adminRoleInEffect && adminReachNow < 2 && (
-              <p className="text-sm font-medium text-destructive">{t('settings.auth.signupAdminActivationDescription')}</p>
-            )}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (pendingReset) void resetSetting(pendingReset);
-                setPendingReset(null);
-              }}
-            >
-              {t('settings.auth.resetConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ResetConfirmDialog
+        setting={pendingReset === null ? null : findSetting(settings, pendingReset) ?? { key: pendingReset, value: undefined }}
+        warning={t('settings.auth.resetConfirmDescription')}
+        onAnswer={(confirmed) => {
+          if (confirmed && pendingReset) void resetSetting(pendingReset);
+          setPendingReset(null);
+        }}
+      >
+        {/* Shown whatever the default is, since a reset may open admin sign-ups. */}
+        {pendingReset !== null && SIGN_UP_GATE_KEYS.has(pendingReset) && adminRoleInEffect && adminReachNow < 2 && (
+          <p className="text-sm font-medium text-destructive">{t('settings.auth.signupAdminActivationDescription')}</p>
+        )}
+      </ResetConfirmDialog>
     </div>
   );
 }

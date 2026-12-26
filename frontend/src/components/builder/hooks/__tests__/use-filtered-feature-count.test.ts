@@ -18,6 +18,7 @@ function createMockMap(overrides: {
     queryRenderedFeatures: vi.fn<
       (geometry?: unknown, options?: { layers?: string[] }) => unknown[]
     >(() => overrides.queryRenderedFeaturesResult ?? []),
+    loaded: vi.fn(() => true),
     on: vi.fn(),
     off: vi.fn(),
   };
@@ -156,6 +157,49 @@ describe('useFilteredFeatureCount', () => {
     act(() => {
       vi.advanceTimersByTime(500);
     });
+  });
+
+  function fireIdle(mockMap: ReturnType<typeof createMockMap>) {
+    act(() => {
+      for (const [event, handler] of mockMap.on.mock.calls) {
+        if (event === 'idle') (handler as () => void)();
+      }
+      vi.advanceTimersByTime(300);
+    });
+  }
+
+  it('survives a query that throws after a change of render mode and counts at the next idle', () => {
+    const mockMap = createMockMap({ queryRenderedFeaturesResult: [{}, {}] });
+    const points = makeLayer({ dataset_geometry_type: 'POINT' });
+    const symbols = makeLayer({
+      dataset_geometry_type: 'POINT',
+      style_config: { render_mode: 'symbol' } as MapLayerResponse['style_config'],
+    });
+    const { result, rerender } = renderHook(
+      ({ layer }) => useFilteredFeatureCount(mockMap as never, layer),
+      { initialProps: { layer: points } },
+    );
+    expect(result.current).toBe(2);
+
+    mockMap.queryRenderedFeatures.mockImplementationOnce(() => {
+      throw new Error('Should take a different path in FeatureIndex');
+    });
+    rerender({ layer: symbols });
+    expect(result.current).toBeNull();
+
+    fireIdle(mockMap);
+    expect(result.current).toBe(2);
+  });
+
+  it('reports no 0 while the map is still loading', () => {
+    const mockMap = createMockMap();
+    mockMap.loaded.mockReturnValue(false);
+    const { result } = renderHook(() => useFilteredFeatureCount(mockMap as never, makeLayer()));
+    expect(result.current).toBeNull();
+
+    mockMap.loaded.mockReturnValue(true);
+    fireIdle(mockMap);
+    expect(result.current).toBe(0);
   });
 
   it('B-003 — queries MapLibre using the prefixed `layer-${id}`, not the raw UUID', () => {

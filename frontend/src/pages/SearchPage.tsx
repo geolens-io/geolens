@@ -95,9 +95,9 @@ function SearchWorkspace() {
   const { can } = usePermissions();
   // Gated on capability, not token alone (a viewer must not see a dead-end
   // /import). `!!token` stays too: on logout the cached permissions query can
-  // briefly still return data, so can('upload') may lag true, while `token`
+  // briefly still return data, so can() may lag true, while `token`
   // clears synchronously. See Navbar.tsx CreateMenu.
-  const canImport = !!token && can('upload');
+  const canImport = !!token && (can('upload') || can('create_layers'));
   const totalMatched = data ? Math.max(data.numberMatched ?? 0, data.features.length) : 0;
   const allTypesTotal = data ? (data.numberMatchedAllTypes ?? data.numberMatched) : undefined;
   const hasMapTextQuery = mapQuery.length > 0;

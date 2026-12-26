@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MAP_COLORS } from '@/lib/map-colors';
 import { getAdapter } from '@/components/builder/layer-adapters/registry';
 import { resolveAdapterType } from '@/components/builder/layer-adapters/shared';
 import { circleAdapter } from '@/components/builder/layer-adapters/circle-adapter';
@@ -225,8 +226,7 @@ describe('lineAdapter', () => {
     expect(call.type).toBe('line');
   });
 
-  it('addLayers passes line gap, blur, offset, and replays line-gradient expressions', () => {
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
+  it('addLayers passes line gap, blur and offset', () => {
     const input = makeInput({
       id: 'l5',
       layerId: 'layer-l5',
@@ -239,7 +239,6 @@ describe('lineAdapter', () => {
         'line-gap-width': 4,
         'line-blur': 1.5,
         'line-offset': -2,
-        'line-gradient': gradient,
       },
     });
 
@@ -251,15 +250,6 @@ describe('lineAdapter', () => {
       'line-blur': 1.5,
       'line-offset': -2,
     }));
-    // Identity (===) — engine-foundation guarantee that saved gradient expressions are
-    // not deep-cloned mid-pipeline (see the dedicated identity test below).
-    const gradientCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([, prop]) => prop === 'line-gradient');
-    expect(gradientCalls.length).toBeGreaterThan(0);
-    for (const [layerArg, , value] of gradientCalls) {
-      expect(layerArg).toBe('layer-l5');
-      expect(value).toBe(gradient);
-    }
   });
 
   it('addLayers ignores stale fill and circle paint on line layers', () => {
@@ -282,10 +272,9 @@ describe('lineAdapter', () => {
     expect(call.paint).not.toHaveProperty('circle-radius');
   });
 
-  it('addLayers replays line width and opacity expressions without flattening saved gradients', () => {
+  it('addLayers replays line width and opacity expressions', () => {
     const widthExpression = ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 8];
     const opacityExpression = ['step', ['zoom'], 0.2, 9, 0.7];
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
     const input = makeInput({
       id: 'l5b',
       layerId: 'layer-l5b',
@@ -296,7 +285,6 @@ describe('lineAdapter', () => {
         'line-color': '#ff0000',
         'line-width': widthExpression,
         'line-opacity': opacityExpression,
-        'line-gradient': gradient,
       },
       opacity: 0.4,
     });
@@ -304,18 +292,6 @@ describe('lineAdapter', () => {
     lineAdapter.addLayers(map, input);
 
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l5b', 'line-width', widthExpression);
-    // Identity (===) — see comment on the previous test. line-gradient specifically uses
-    // identity because builder UI relies on in-place stop mutation; the other
-    // expression paints (line-width, line-opacity) keep structural equality below.
-    const gradientCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([, prop]) => prop === 'line-gradient');
-    expect(gradientCalls.length).toBeGreaterThan(0);
-    for (const [, , value] of gradientCalls) {
-      expect(value).toBe(gradient);
-    }
-    // Structural equality (JSON.stringify) for non-line-gradient expression paints. Future
-    // tightening to identity is OK but not required — the engine-foundation guarantee targets
-    // line-gradient specifically.
     const opacityCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
       .filter(([, prop]) => prop === 'line-opacity');
     expect(opacityCalls.length).toBeGreaterThan(0);
@@ -328,10 +304,9 @@ describe('lineAdapter', () => {
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l5b', 'line-layer-opacity', 0.4);
   });
 
-  it('syncPaint preserves line gap, blur, offset, and line-gradient paint', () => {
+  it('syncPaint preserves line gap, blur and offset', () => {
     (map.getLayer as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'layer-l6' });
     (map.getPaintProperty as ReturnType<typeof vi.fn>).mockReturnValue(undefined);
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
     const input = makeInput({
       id: 'l6',
       layerId: 'layer-l6',
@@ -340,7 +315,6 @@ describe('lineAdapter', () => {
         'line-gap-width': 5,
         'line-blur': 2,
         'line-offset': 3,
-        'line-gradient': gradient,
       },
     });
 
@@ -349,13 +323,6 @@ describe('lineAdapter', () => {
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l6', 'line-gap-width', 5);
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l6', 'line-blur', 2);
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l6', 'line-offset', 3);
-    // Identity (===) — engine-foundation guarantee for the line-gradient engine.
-    const gradientCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([, prop]) => prop === 'line-gradient');
-    expect(gradientCalls.length).toBeGreaterThan(0);
-    for (const [, , value] of gradientCalls) {
-      expect(value).toBe(gradient);
-    }
   });
 
   it('syncPaint clears stale line-gradient when switching back to solid color', () => {
@@ -377,12 +344,11 @@ describe('lineAdapter', () => {
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-solid', 'line-color', '#f97316');
   });
 
-  it('syncPaint preserves line width, line opacity, and saved gradient expressions', () => {
+  it('syncPaint preserves line width and opacity expressions', () => {
     (map.getLayer as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'layer-l7' });
     (map.getPaintProperty as ReturnType<typeof vi.fn>).mockReturnValue(undefined);
     const widthExpression = ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 8];
     const opacityExpression = ['step', ['zoom'], 0.2, 9, 0.7];
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
     const input = makeInput({
       id: 'l7',
       layerId: 'layer-l7',
@@ -390,7 +356,6 @@ describe('lineAdapter', () => {
       paint: {
         'line-width': widthExpression,
         'line-opacity': opacityExpression,
-        'line-gradient': gradient,
       },
       opacity: 0.4,
     });
@@ -398,15 +363,6 @@ describe('lineAdapter', () => {
     lineAdapter.syncPaint(map, input);
 
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l7', 'line-width', widthExpression);
-    // Identity (===) — engine-foundation guarantee for the line-gradient engine.
-    const gradientCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([, prop]) => prop === 'line-gradient');
-    expect(gradientCalls.length).toBeGreaterThan(0);
-    for (const [, , value] of gradientCalls) {
-      expect(value).toBe(gradient);
-    }
-    // Structural equality is acceptable for non-line-gradient expression paints. Tightening
-    // to identity is a future cleanup but not required by the engine-foundation guarantee.
     const opacityCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
       .filter(([, prop]) => prop === 'line-opacity');
     expect(opacityCalls.length).toBeGreaterThan(0);
@@ -417,63 +373,37 @@ describe('lineAdapter', () => {
     expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l7', 'line-layer-opacity', 0.4);
   });
 
-  it('addLayers does not pass flattened line-gradient string to MapLibre addLayer when expressions present', () => {
-    // Regression: simplifyPaint flattens line-gradient arrays to a scalar
-    // fallback (e.g. value[4] color stop for interpolate). MapLibre's line-gradient REQUIRES
-    // a ['line-progress'] expression — a constant string fails addLayer validation and the
-    // try/catch silently swallows the error. The fix drops line-gradient from addLayer.paint
-    // when the input has an array-valued gradient; replayExpressions installs the real
-    // expression after addLayer succeeds.
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
-    const widthExpression = ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 8];
+  it.each([
+    ['the most opaque stop', ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0, 0, 255, 0)', 1, '#00ff00'], '#00ff00'],
+    ['the first of equal stops', ['step', ['line-progress'], '#0000ff', 0.5, '#00ff00'], '#0000ff'],
+    ['the line colour when it lists no stops', ['case', true, '#0000ff', '#00ff00'], '#ff0000'],
+  ])('draws a stored line-gradient in one plain colour: %s', (_name, gradient, color) => {
+    const paint = { 'line-color': '#ff0000', 'line-width': 3, 'line-gradient': gradient };
     const input = makeInput({
-      id: 'l5c',
-      layerId: 'layer-l5c',
-      sourceId: 'source-l5c',
-      sourceLayer: 'data.test_table',
+      id: 'l-grad',
+      layerId: 'layer-l-grad',
       dataset_geometry_type: 'LINESTRING',
-      paint: {
-        // Force hasExpressions=true via line-width array so simplifyPaint runs.
-        'line-color': '#ff0000',
-        'line-width': widthExpression,
-        'line-gradient': gradient,
-      },
+      paint,
+      style_config: { render_mode: 'arrow' } as never,
     });
 
-    lineAdapter.addLayers(map, input);
-    const call = (map.addLayer as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    // line-gradient must be ABSENT from addLayer.paint — passing a flattened string would
-    // make MapLibre reject the entire layer.
-    expect(call.paint).not.toHaveProperty('line-gradient');
-    // The real expression must still be installed via setPaintProperty (via replayExpressions).
-    expect(map.setPaintProperty).toHaveBeenCalledWith('layer-l5c', 'line-gradient', gradient);
+    const [line, arrow] = lineAdapter.describe!(input).specs;
+
+    expect(line.layer.paint).toHaveProperty('line-color', color);
+    expect(line.layer.paint).not.toHaveProperty('line-gradient');
+    expect(arrow.layer.paint).toHaveProperty('icon-color', color);
+    expect(paint['line-gradient']).toBe(gradient);
   });
 
-  it('preserves expression-valued line-gradient as identity through addLayers + syncPaint', () => {
-    const gradient = ['interpolate', ['linear'], ['line-progress'], 0, '#00f', 1, '#0f0'];
+  it('never leaves a gradient line without a colour, which MapLibre draws black', () => {
     const input = makeInput({
-      id: 'l-id',
-      layerId: 'layer-l-id',
-      sourceId: 'source-l-id',
-      sourceLayer: 'data.test_table',
+      id: 'l-grad-bare',
+      layerId: 'layer-l-grad-bare',
       dataset_geometry_type: 'LINESTRING',
-      paint: { 'line-color': '#ff0000', 'line-width': 3, 'line-gradient': gradient },
+      paint: { 'line-width': 3, 'line-gradient': 'broken' },
     });
 
-    lineAdapter.addLayers(map, input);
-    (map.getLayer as ReturnType<typeof vi.fn>).mockReturnValue({ id: 'layer-l-id' });
-    (map.getPaintProperty as ReturnType<typeof vi.fn>).mockReturnValue(undefined);
-    lineAdapter.syncPaint(map, input);
-
-    const setCalls = (map.setPaintProperty as ReturnType<typeof vi.fn>).mock.calls
-      .filter(([, prop]) => prop === 'line-gradient');
-    // addLayers -> finalizeLayer -> replayExpressions sets it once.
-    // syncPaint -> syncVectorPaint sets it again.
-    expect(setCalls.length).toBeGreaterThanOrEqual(2);
-    for (const [, , value] of setCalls) {
-      // Identity (===), not just equality.
-      expect(value).toBe(gradient);
-    }
+    expect(lineAdapter.describe!(input).specs[0].layer.paint).toHaveProperty('line-color', MAP_COLORS.default.fill);
   });
 
   it('arrows follow a data-driven line colour unless an arrow colour is set', () => {

@@ -16,7 +16,7 @@ T = TypeVar("T", bound="InfrastructureResponseHealth")
 
 @_attrs_define
 class InfrastructureResponseHealth:
-    """Health probe results keyed by provider name (db, storage, cache, llm, embedding)."""
+    """Health probe results keyed by service name (database, storage, cache, worker)."""
 
     additional_properties: dict[str, ProviderHealth] = _attrs_field(
         init=False, factory=dict

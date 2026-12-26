@@ -1,7 +1,13 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HeatmapLegend, LegendClassesList } from '../LegendEntries';
 import type { LegendClasses, LegendRamp, LegendSwatch } from '../legend-facts';
+
+const SPRITE = {
+  marker: { x: 0, y: 0, width: 24, height: 24 },
+  star: { x: 24, y: 0, width: 24, height: 24 },
+};
+vi.mock('@/hooks/use-maps', () => ({ useMapSprite: () => ({ data: SPRITE }) }));
 
 function legendSwatch(overrides: Partial<LegendSwatch> = {}): LegendSwatch {
   return { fill: null, fillOpacity: 1, opacity: 1, stroke: null, pattern: null, ...overrides };
@@ -32,6 +38,36 @@ describe('LegendClassesList', () => {
     expect(screen.getByText('Residential')).toBeInTheDocument();
     expect(screen.getByText('Mixed Residential/Commercial')).toBeInTheDocument();
     expect(screen.queryByText('01')).not.toBeInTheDocument();
+  });
+
+  it('draws the icon of each value from the sprite sheet, next to its name', () => {
+    render(
+      <LegendClassesList
+        geometryType="Point"
+        style={legendSwatch({ icon: { id: 'geolens:star', rotate: 45 }, opacity: 0.5 })}
+        classes={[{
+          mode: 'categorical',
+          target: 'icon',
+          title: 'kind',
+          items: [
+            { color: '#888888', icon: 'geolens:star', label: 'School' },
+            { color: '#888888', icon: 'geolens:missing', label: 'Clinic' },
+            { color: '#888888', icon: 'geolens:marker', other: true },
+          ],
+          breaks: [],
+        }]}
+      />,
+    );
+
+    const rows = screen.getAllByRole('listitem').map((row) => [row.textContent, row.querySelector('[data-icon]')?.getAttribute('data-icon')]);
+    expect(rows).toEqual([['School', 'star'], ['Clinic', 'missing'], ['Other', 'marker']]);
+    const [star, missing] = screen.getAllByTestId('sprite-icon').map((icon) => icon.firstElementChild as HTMLElement);
+    expect(star.style.backgroundImage).toMatch(/\/maps\/sprites\/geolens\.png\?v=\d+/);
+    expect(star.style.backgroundPosition).toBe('-18px 0px');
+    expect(star.style.transform).toBe('rotate(45deg)');
+    expect(star.style.opacity).toBe('0.5');
+    expect(missing.style.backgroundImage).toBe('');
+    expect(star.parentElement).toHaveClass('dark:not-forced-colors:bg-[var(--legend-backing,#f2f3f0)]');
   });
 
   it('wraps long class labels instead of truncating them', () => {
@@ -99,6 +135,31 @@ describe('LegendClassesList', () => {
       ['1', '#0284c7'],
       ['6', '#0284c7'],
     ]);
+  });
+
+  it('keeps a thick stroke from covering the class colour', () => {
+    const style = legendSwatch({ stroke: { color: '#111111', width: 6 } });
+    const zones = categories([{ value: 'a', color: '#ff5a5f' }]);
+    const sizes: LegendClasses = { mode: 'graduated', target: 'radius', title: 'Pop', items: [{ color: '#ff5a5f', size: 4 }], breaks: [] };
+    const box = render(<LegendClassesList geometryType="Polygon" classes={[zones]} style={style} />);
+    expect(box.container.querySelector<HTMLElement>('[style*="border-width"]')?.style.borderWidth).toBe('2px');
+    const dots = render(<LegendClassesList geometryType="Point" classes={[zones, sizes]} style={style} />);
+    expect(Array.from(dots.container.querySelectorAll('circle[stroke]'), (dot) => dot.getAttribute('stroke-width'))).toEqual(['2', '2']);
+  });
+
+  it('outlines pale lines, which would vanish on the legend', () => {
+    const { container } = render(
+      <LegendClassesList
+        geometryType="LineString"
+        classes={[
+          categories([{ value: 'a', color: '#ffffcc' }]),
+          { mode: 'graduated', target: 'width', title: 'Flow', items: [{ color: '#ffffcc', size: 3 }], breaks: [] },
+        ]}
+      />,
+    );
+    const swatches = Array.from(container.querySelectorAll('li svg'));
+    expect(swatches).toHaveLength(2);
+    swatches.forEach((svg) => expect(svg.getAttribute('class')).toContain('drop-shadow'));
   });
 
   it('draws no title for a lone colour classification', () => {
@@ -508,8 +569,9 @@ describe('legend swatches in forced colors', () => {
         />,
       );
       const halo = container.querySelector('li svg > circle.hidden') as SVGElement;
-      // The authored ring reaches fillR + width / 2, so the halo must sit beyond it.
-      expect(Number(halo.getAttribute('r'))).toBeGreaterThan(fillR + width / 2);
+      // The drawn ring reaches fillR plus half its width, so the halo must sit beyond it.
+      const drawnWidth = Number(container.querySelector('li svg > circle[stroke]')!.getAttribute('stroke-width'));
+      expect(Number(halo.getAttribute('r'))).toBeGreaterThan(fillR + drawnWidth / 2);
       expect(container.querySelector('li svg')).toHaveClass('forced-colors:overflow-visible');
       unmount();
     }
@@ -535,8 +597,8 @@ describe('legend swatches in forced colors', () => {
       />,
     );
     const svgs = Array.from(container.querySelectorAll('li svg')) as SVGElement[];
-    // The largest class's halo is 12 + 5 + 1 + 0.75 from the centre, unscaled.
-    const expectedFit = 12 / 18.75;
+    // The largest class's halo is 12 + 1 + 1 + 0.75 from the centre, unscaled, with the ring drawn 2 px wide.
+    const expectedFit = 12 / 14.75;
     const diameters = svgs.map((svg) => {
       const halo = svg.querySelector('circle.hidden') as SVGElement;
       const fit = Number(svg.style.getPropertyValue('--halo-fit'));

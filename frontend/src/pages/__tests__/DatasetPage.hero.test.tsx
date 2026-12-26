@@ -18,6 +18,17 @@ const mockMapConfig = vi.hoisted(() => ({
   autoFireMapReady: false,
 }));
 
+// The server's default matrix: editors and administrators hold these capabilities.
+vi.mock('@/hooks/use-permissions', async () => {
+  const { useAuthStore: store } = await import('@/stores/auth-store');
+  return {
+    usePermissions: () => {
+      const editor = store((s) => s.isEditor());
+      return { can: () => editor };
+    },
+  };
+});
+
 vi.mock('react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router')>();
   return {

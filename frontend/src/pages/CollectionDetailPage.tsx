@@ -16,7 +16,7 @@ import { CollectionEditDialog } from '@/components/collections/CollectionEditDia
 import { CollectionDeleteDialog } from '@/components/collections/CollectionDeleteDialog';
 import { useCollection, useRemoveDatasetFromCollection } from '@/components/collections/hooks/use-collections';
 import { useCanMutate } from '@/hooks/use-can-mutate';
-import { useAuthStore } from '@/stores/auth-store';
+import { usePermissions } from '@/hooks/use-permissions';
 import { formatDate, formatNumber } from '@/lib/format';
 import {
   DropdownMenu,
@@ -31,12 +31,12 @@ export function CollectionDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { data: collection, isLoading, error, refetch } = useCollection(id ?? '');
   const removeDataset = useRemoveDatasetFromCollection();
-  // Mutating a collection requires the manage_collections capability (proxied
-  // by the editor role) AND ownership (or admin) — mirrors the backend
+  // Mutating a collection requires the manage_collections capability AND
+  // ownership (or admin) — mirrors the backend
   // require_permission("manage_collections") + check_collection_ownership.
-  const isEditor = useAuthStore((s) => s.isEditor());
+  const { can } = usePermissions();
   const canMutate = useCanMutate(collection);
-  const canManage = isEditor && canMutate;
+  const canManage = can('manage_collections') && canMutate;
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);

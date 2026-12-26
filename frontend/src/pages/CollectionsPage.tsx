@@ -21,7 +21,7 @@ import { CollectionCardSkeleton } from '@/components/collections/CollectionCardS
 import { CollectionCreateDialog } from '@/components/collections/CollectionCreateDialog';
 import { Pagination } from '@/components/layout/Pagination';
 import { useCollections } from '@/components/collections/hooks/use-collections';
-import { useAuthStore } from '@/stores/auth-store';
+import { usePermissions } from '@/hooks/use-permissions';
 import { queryKeys } from '@/lib/query-keys';
 import type { CollectionFilters } from '@/api/collections';
 import { useDebouncedValue } from '@/hooks/use-debounce';
@@ -57,7 +57,7 @@ export function CollectionsPage() {
   const searchPending = searchQuery !== search;
   const loading = isLoading || isPlaceholderData || searchPending;
   const empty = data?.total === 0 && !search && !loading;
-  const isEditor = useAuthStore((s) => s.isEditor());
+  const canCreate = usePermissions().can('manage_collections');
   const recoveryOffset = !loading && !isFetching && !error && data && skip > 0 && skip >= data.total
     ? Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE
     : null;
@@ -100,11 +100,11 @@ export function CollectionsPage() {
       >
         <PageHeader
           title={t('title')}
-          actions={data || isEditor ? (
+          actions={data || canCreate ? (
             <>
               {data && !loading ? <Badge variant="secondary" className="readout">{data.total}</Badge> : undefined}
               {/* Hidden when empty: the empty state provides the primary CTA. */}
-              {isEditor && !empty && (
+              {canCreate && !empty && (
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                   <Plus className="h-4 w-4 me-1" />
                   {t('newCollection')}
@@ -163,7 +163,7 @@ export function CollectionsPage() {
           title={t('empty.title')}
           description={t('empty.description')}
           action={
-            isEditor ? (
+            canCreate ? (
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus className="h-4 w-4 me-1" />
                 {t('empty.cta')}

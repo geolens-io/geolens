@@ -166,6 +166,8 @@ def sync_detailed(
     Args:
         status (None | str | Unset): Job status to match. 'failed' leaves out replacements held
             for review, which 'awaiting_review' lists while their run still needs a decision.
+            'archive_held' lists completed jobs whose original could not be archived and waits for an
+            administrator.
         user_id (None | Unset | UUID):
         search (None | str | Unset):
         skip (int | Unset):  Default: 0.
@@ -221,6 +223,8 @@ def sync(
     Args:
         status (None | str | Unset): Job status to match. 'failed' leaves out replacements held
             for review, which 'awaiting_review' lists while their run still needs a decision.
+            'archive_held' lists completed jobs whose original could not be archived and waits for an
+            administrator.
         user_id (None | Unset | UUID):
         search (None | str | Unset):
         skip (int | Unset):  Default: 0.
@@ -271,6 +275,8 @@ async def asyncio_detailed(
     Args:
         status (None | str | Unset): Job status to match. 'failed' leaves out replacements held
             for review, which 'awaiting_review' lists while their run still needs a decision.
+            'archive_held' lists completed jobs whose original could not be archived and waits for an
+            administrator.
         user_id (None | Unset | UUID):
         search (None | str | Unset):
         skip (int | Unset):  Default: 0.
@@ -324,6 +330,8 @@ async def asyncio(
     Args:
         status (None | str | Unset): Job status to match. 'failed' leaves out replacements held
             for review, which 'awaiting_review' lists while their run still needs a decision.
+            'archive_held' lists completed jobs whose original could not be archived and waits for an
+            administrator.
         user_id (None | Unset | UUID):
         search (None | str | Unset):
         skip (int | Unset):  Default: 0.

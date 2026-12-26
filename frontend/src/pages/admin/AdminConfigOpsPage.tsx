@@ -121,6 +121,7 @@ function ExportSection() {
             <li>{t('configOps.export.notIncludedData')}</li>
             <li>{t('configOps.export.notIncludedSecrets')}</li>
           </ul>
+          <p>{t('configOps.export.basemapKeys')}</p>
           <p className="text-muted-foreground">
             <Trans
               i18nKey="configOps.export.backupNote"

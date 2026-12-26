@@ -22,7 +22,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { getDefaultPluginIds, resolveAvailablePluginIds, samePluginIds } from '@/components/map-plugins';
 import { legendFacts, rampGradient } from '@/components/map/legend-facts';
 import { syntheticTerrainEntry } from '@/components/builder/terrain-legend';
-import { drawClassRow, drawGlyphChip, exportClassRows, fitClassRows } from '@/components/builder/export-legend';
+import { drawClassRow, drawGlyphChip, drawMapIcon, exportClassRows, fitClassRows, ICON_CELL } from '@/components/builder/export-legend';
 import { inferGeometryType } from '@/lib/geo-utils';
 import { getPersistedFolderGroup, hydrateFolderGroupLayers, prepareLayersForPersistence, withPersistedFolderGroup } from '@/components/builder/folder-groups';
 import { normalizeDemStyleConfig } from '@/lib/dem-render-mode';
@@ -1175,6 +1175,7 @@ export function useBuilderSave(state: SaveState) {
                 for (const row of classRows[index]) {
                   drawClassRow(ctx, row, {
                     x: pad, right: totalW - pad, y: cursorY, rowH: legendRowH, dpr, geometryType, swatch: facts.swatch,
+                    readImage: (id) => map.getImage(id),
                   });
                   cursorY += legendRowH;
                 }
@@ -1187,6 +1188,19 @@ export function useBuilderSave(state: SaveState) {
                 ctx.font = rowFont;
                 ctx.fillStyle = MAP_COLORS.exportImage.text;
                 ctx.fillText(facts.name, pad + swatchSize + 10 * dpr, nameY);
+                cursorY += legendRowH;
+                return;
+              }
+              // Classes reach here only when the canvas had no room for any of their rows.
+              const count = facts.classes?.reduce((sum, { items }) => sum + items.length, 0);
+              const name = count ? `${facts.name} · ${t('export.moreClasses', { count })}` : facts.name;
+              if (facts.swatch?.icon) {
+                drawMapIcon(ctx, map.getImage(facts.swatch.icon.id), {
+                  cx: pad + swatchSize / 2, cy: cursorY + legendRowH / 2, size: ICON_CELL * dpr,
+                  rotate: facts.swatch.icon.rotate, opacity: facts.swatch.opacity,
+                });
+                ctx.fillStyle = MAP_COLORS.exportImage.text;
+                ctx.fillText(name, pad + swatchSize + 10 * dpr, nameY);
                 cursorY += legendRowH;
                 return;
               }
@@ -1219,9 +1233,6 @@ export function useBuilderSave(state: SaveState) {
               ctx.strokeRect(pad, rowY, swatchSize, swatchSize);
               ctx.globalAlpha = 1;
               ctx.fillStyle = MAP_COLORS.exportImage.text;
-              // Classes reach here only when the canvas had no room for any of their rows.
-              const count = facts.classes?.reduce((sum, { items }) => sum + items.length, 0);
-              const name = count ? `${facts.name} · ${t('export.moreClasses', { count })}` : facts.name;
               ctx.fillText(name, pad + swatchSize + 10 * dpr, nameY);
               cursorY += legendRowH;
             });

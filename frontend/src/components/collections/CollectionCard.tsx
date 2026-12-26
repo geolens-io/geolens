@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { BBoxPreview } from '@/components/layout/BBoxPreview';
 import { formatDate } from '@/lib/format';
 import { useCanMutate } from '@/hooks/use-can-mutate';
-import { useAuthStore } from '@/stores/auth-store';
+import { usePermissions } from '@/hooks/use-permissions';
 import type { CollectionResponse } from '@/types/api';
 
 interface CollectionCardProps {
@@ -14,9 +14,9 @@ interface CollectionCardProps {
 
 export function CollectionCard({ collection }: CollectionCardProps) {
   const { t } = useTranslation('collections');
-  const isEditor = useAuthStore((s) => s.isEditor());
+  const { can } = usePermissions();
   const canMutate = useCanMutate(collection);
-  const canManage = isEditor && canMutate;
+  const canManage = can('manage_collections') && canMutate;
   const hasNoDatasets = collection.dataset_count === 0;
   // The count covers only what this viewer may open, so only a manager is told
   // the collection is empty.

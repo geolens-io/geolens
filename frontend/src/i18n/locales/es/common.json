@@ -435,9 +435,6 @@
     "remotePreviewError": "No se pudo previsualizar la capa remota. El servicio puede no estar disponible o el formato de la capa no es compatible.",
     "datasetMembershipNotFound": "Membresía del conjunto de datos no encontrada",
     "sharedMapExpired": "Este enlace de mapa compartido ha caducado o ha sido revocado",
-    "forbidden": "403",
-    "forbiddenAdmin": "Prohibido — Se requiere acceso de administrador",
-    "forbiddenEditor": "Prohibido — Se requiere acceso de editor o administrador",
     "loadFailed": "Error al cargar",
     "mapMessage": "Error de mapa — algunas capas pueden no mostrarse correctamente.",
     "networkUnavailable": "Red no disponible. Comprueba tu conexión.",
@@ -490,7 +487,20 @@
     "passwordUnchanged": "Elija una contraseña nueva distinta de la actual.",
     "epochUnitsNeedTemporalInteger": "Las unidades de marca de tiempo solo se aplican a columnas enteras con el rol temporal.",
     "timePeriodReversed": "El periodo no puede terminar antes de empezar. Cambie primero la otra fecha.",
-    "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales."
+    "columnNotFound": "Esta columna ya no existe en el conjunto de datos. Vuelva a cargar la página para ver las columnas actuales.",
+    "uploadForbiddenTitle": "No puede importar datos",
+    "uploadForbidden": "Su rol no permite subir conjuntos de datos. Un administrador puede cambiarlo.",
+    "permissionsLoadFailed": "GeoLens no pudo comprobar sus permisos.",
+    "passwordTooFewClasses": "{{field}} debe incluir al menos {{limit}} de estos tipos: minúsculas, mayúsculas, dígitos y símbolos.",
+    "passwordTooManyBytes": "{{field}} puede tener como máximo {{limit}} bytes. Las letras con acento, otros alfabetos y los emojis ocupan más de un byte cada uno.",
+    "usernameTaken": "Ese nombre de usuario ya está en uso",
+    "emailTaken": "Esa dirección de correo ya está en uso",
+    "awaitingEmailConfirmation": "Confirme primero su dirección de correo: abra el enlace del mensaje que le enviamos y luego inicie sesión.",
+    "configurationLocked": "La configuración se define mediante variables de entorno y no se puede cambiar aquí.",
+    "passwordLoginNeedsProvider": "No se puede desactivar el inicio de sesión con contraseña mientras no haya ningún proveedor de acceso habilitado, porque nadie podría entrar. Habilite primero un proveedor.",
+    "lastSignInProvider": "Este es el último proveedor de acceso habilitado y el inicio de sesión con contraseña está desactivado, por lo que nadie podría entrar. Habilite primero otro proveedor o el inicio de sesión con contraseña.",
+    "configSettingInvalid": "El archivo tiene un valor no válido para el ajuste \"{{setting}}\".",
+    "configProviderInvalid": "El proveedor de acceso número {{position}} del archivo no es válido."
   },
   "settings": {
     "apiKeys": {
@@ -518,7 +528,7 @@
       "datasetsUsed": "Conjuntos de datos",
       "unlimited": "Ilimitado",
       "overLimit": "Por encima del límite",
-      "fileStorageNote": "Solo cuenta el tamaño de los archivos subidos",
+      "fileStorageNote": "Cuenta los archivos almacenados, como los ráster. Los datos vectoriales y las tablas importados no se cuentan.",
       "usageUnavailable": "No disponible"
     }
   },
@@ -799,7 +809,8 @@
       "notIncludedData": "Conjuntos de datos y mapas",
       "notIncludedSecrets": "Secretos y certificados de los proveedores (secretos de cliente y certificados de firma del proveedor de identidad)",
       "notIncludedListLabel": "Qué queda fuera de esta exportación",
-      "backupNote": "Para una copia de seguridad completa que pueda restaurar todo esto, consulta la <1>guía de copias de seguridad y restauración</1>."
+      "backupNote": "Para una copia de seguridad completa que pueda restaurar todo esto, consulta la <1>guía de copias de seguridad y restauración</1>.",
+      "basemapKeys": "El archivo sí contiene las claves de API de los mapas base personalizados. Esas claves también las puede ver cualquiera que abra un mapa, porque el navegador las usa para cargar las teselas."
     },
     "validateFailed": "La validación de conectividad falló",
     "validate": {

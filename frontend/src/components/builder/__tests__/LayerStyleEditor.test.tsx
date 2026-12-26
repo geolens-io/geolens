@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@/test/test-utils';
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { LayerStyleEditor, hasUnsavedStyleChanges } from '../LayerStyleEditor';
 import { LayerEditorPanel } from '../LayerEditorPanel';
-import { stopsToLineGradientExpression } from '../LineGradientControls';
+import { withLayerOpacity } from '../layer-adapters/fill-adapter';
 import type { MapLayerResponse, StyleConfig } from '@/types/api';
 
 // Radix Select uses ResizeObserver internally
@@ -52,6 +53,27 @@ describe('LayerStyleEditor opacity help', () => {
     );
     const help = screen.getByText('Combined with the opacity settings above.');
     expect(screen.getByRole('slider', { name: 'Layer opacity' })).toHaveAttribute('aria-describedby', help.id);
+  });
+
+  it('says in 3D that Fill opacity is for the flat shape and Layer opacity stands alone', () => {
+    render(
+      <LayerStyleEditor
+        layer={makeLayer({
+          dataset_geometry_type: 'Polygon',
+          dataset_column_info: [{ name: 'height', type: 'integer' }],
+          paint: { 'fill-color': '#3388ff', 'fill-opacity': 0.4 },
+          style_config: { builder: { heightColumn: 'height' } },
+        })}
+        onPaintChange={vi.fn()}
+        onOpacityChange={vi.fn()}
+        onStyleConfigChange={vi.fn()}
+        onLayoutChange={vi.fn()}
+      />,
+    );
+    const help = screen.getByText('For the flat shape below zoom 14. 3D shapes use only Layer opacity.');
+    expect(screen.getByRole('slider', { name: 'Fill opacity' })).toHaveAttribute('aria-describedby', help.id);
+    expect(screen.queryByText('Combined with the opacity settings above.')).not.toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: 'Layer opacity' })).not.toHaveAttribute('aria-describedby');
   });
 });
 
@@ -161,6 +183,36 @@ describe('LayerStyleEditor - SP-05 pending preview banner gating', () => {
     expect(onOpacityChange).toHaveBeenCalledWith('layer-1', 1);
   });
 
+  it('Revert restores a 3D layer whose stored 3D opacity equals its layer opacity', async () => {
+    const user = userEvent.setup();
+    const saved = makeLayer({
+      dataset_geometry_type: 'Polygon',
+      opacity: 0.3,
+      paint: { 'fill-color': '#000000' },
+      style_config: { builder: { heightColumn: 'height', extrusionOpacity: 0.3 } },
+    });
+    let current: MapLayerResponse = saved;
+    function Harness() {
+      const [layer, setLayer] = useState<MapLayerResponse>({ ...saved, paint: { 'fill-color': '#123456' } });
+      current = layer;
+      return (
+        <LayerStyleEditor
+          layer={layer}
+          savedLayer={saved}
+          onPaintChange={vi.fn()}
+          onOpacityChange={(_id, opacity) => setLayer((l) => withLayerOpacity(l, opacity))}
+          onStyleConfigChange={(_id, style_config, paint) => setLayer((l) => ({ ...l, style_config, paint: paint ?? l.paint }))}
+          onLayoutChange={(_id, layout) => setLayer((l) => ({ ...l, layout }))}
+        />
+      );
+    }
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(current).toEqual(saved);
+    expect(screen.queryByText('Pending style preview')).not.toBeInTheDocument();
+  });
+
   it('section-header Reset still clears to library defaults', async () => {
     const onStyleConfigChange = vi.fn();
     const onOpacityChange = vi.fn();
@@ -235,24 +287,25 @@ describe('LayerStyleEditor - builder clears actually clear', () => {
     onLayoutChange: vi.fn(),
   });
 
-  it('switching a gradient line back to Solid replaces, so lineGradient cannot return', async () => {
+  it('picking a colour on a gradient line drops the gradient for good', async () => {
     const onStyleConfigChange = vi.fn();
-    const user = userEvent.setup();
     const stops = [{ position: 0, color: '#000000' }, { position: 1, color: '#ffffff' }];
-    // A fresh line layer has builder: null, so the gradient is the ONLY builder key
-    // and removing it empties the config.
+    // The gradient is the only builder key, so removing it empties the config.
     const layer = makeLayer({
       dataset_geometry_type: 'LineString',
-      paint: { 'line-color': '#abcdef', 'line-gradient': stopsToLineGradientExpression(stops) },
+      paint: { 'line-color': '#abcdef', 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#000000', 1, '#ffffff'] },
       style_config: { builder: { lineGradient: { stops } } } as unknown as MapLayerResponse['style_config'],
     });
 
     render(<LayerStyleEditor {...editorProps(layer, onStyleConfigChange)} />);
-    // "Solid color" is the gradient-mode toggle; the bare "Solid" button is a dash preset.
-    await user.click(screen.getByRole('button', { name: 'Solid color' }));
+    expect(screen.getByText(/stored gradient, which can't be drawn yet/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Line color' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /hex/i }), { target: { value: '#123456' } });
 
+    await waitFor(() => expect(onStyleConfigChange).toHaveBeenCalled());
     const last = onStyleConfigChange.mock.calls[onStyleConfigChange.mock.calls.length - 1];
     expect(last[1]).toBeNull();
+    expect(last[2]).toEqual({ 'line-color': '#123456' });
     expect(last[3]).toEqual({ replace: true });
   });
 
@@ -262,14 +315,17 @@ describe('LayerStyleEditor - builder clears actually clear', () => {
     const layer = makeLayer({
       dataset_geometry_type: 'LineString',
       paint: { 'line-color': '#abcdef' },
-      style_config: { builder: { outlineColor: '#112233' } } as unknown as MapLayerResponse['style_config'],
+      style_config: {
+        render_mode: 'arrow',
+        builder: { outlineColor: '#112233', arrowColor: '#445566' },
+      } as unknown as MapLayerResponse['style_config'],
     });
 
     render(<LayerStyleEditor {...editorProps(layer, onStyleConfigChange)} />);
-    await user.click(screen.getByRole('button', { name: 'Gradient' }));
+    await user.click(screen.getByRole('button', { name: 'Match line color' }));
 
     const last = onStyleConfigChange.mock.calls[onStyleConfigChange.mock.calls.length - 1];
-    expect(last[1]?.builder?.lineGradient).toBeTruthy();
+    expect(last[1]?.builder).toEqual({ outlineColor: '#112233' });
     // 3 args, no opts: the funnel's merge must keep the live layer's builder.
     expect(last).toHaveLength(3);
   });
@@ -598,7 +654,7 @@ describe('LayerStyleEditor - line paint controls', () => {
       />,
     );
 
-    expect(screen.getByText('Color')).toBeInTheDocument();
+    expect(screen.getByText('Line color')).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Line opacity' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Width' })).toBeInTheDocument();
     expect(screen.getByRole('slider', { name: 'Gap' })).toBeInTheDocument();
@@ -703,7 +759,7 @@ describe('LayerStyleEditor - line paint controls', () => {
     expect(onPaintChange).not.toHaveBeenCalled();
   });
 
-  it('exposes first-class line gradient authoring controls (Phase 256)', () => {
+  it('offers a plain line colour and no gradient', () => {
     render(
       <LayerStyleEditor
         layer={makeLayer()}
@@ -714,10 +770,9 @@ describe('LayerStyleEditor - line paint controls', () => {
       />,
     );
 
-    // Introduces first-class gradient authoring on line layers
-    // (replaces the deferral where gradients were JSON-only).
-    expect(screen.getByRole('button', { name: 'Gradient' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Solid color' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Line color' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gradient' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/stored gradient/)).not.toBeInTheDocument();
   });
 
   it('accepts line-gradient through advanced paint JSON', async () => {
@@ -1282,59 +1337,6 @@ describe('LayerStyleEditor - render mode (heatmap)', () => {
   });
 });
 
-describe('LayerStyleEditor — line-gradient integration', () => {
-  it('integration: line-gradient renders Solid/Gradient toggle inside line controls', () => {
-    render(
-      <LayerStyleEditor
-        layer={makeLayer()}
-        onPaintChange={vi.fn()}
-        onOpacityChange={vi.fn()}
-        onStyleConfigChange={vi.fn()}
-        onLayoutChange={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole('button', { name: 'Solid color' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Gradient' })).toBeInTheDocument();
-  });
-
-  it('integration: line-gradient toggle does not render for polygon layers', () => {
-    render(
-      <LayerStyleEditor
-        layer={makeLayer({ dataset_geometry_type: 'Polygon', paint: { 'fill-color': '#abcdef' } })}
-        onPaintChange={vi.fn()}
-        onOpacityChange={vi.fn()}
-        onStyleConfigChange={vi.fn()}
-        onLayoutChange={vi.fn()}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: 'Gradient' })).not.toBeInTheDocument();
-  });
-
-  it('integration: clicking Gradient line-gradient mode commits builder.lineGradient.stops and a canonical paint expression', async () => {
-    const onPaintChange = vi.fn();
-    const onStyleConfigChange = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <LayerStyleEditor
-        layer={makeLayer()}
-        onPaintChange={onPaintChange}
-        onOpacityChange={vi.fn()}
-        onStyleConfigChange={onStyleConfigChange}
-        onLayoutChange={vi.fn()}
-      />,
-    );
-    await user.click(screen.getByRole('button', { name: 'Gradient' }));
-    // paint MUST contain a canonical line-gradient array
-    const paintCalls = onPaintChange.mock.calls as Array<[string, Record<string, unknown>]>;
-    const paintWithGradient = paintCalls.find((c) => Array.isArray(c[1]['line-gradient']));
-    expect(paintWithGradient).toBeDefined();
-    // styleConfig MUST contain builder.lineGradient.stops
-    const styleConfigCalls = onStyleConfigChange.mock.calls as Array<[string, { builder?: { lineGradient?: { stops?: unknown[] } } } | null, Record<string, unknown>]>;
-    const builderUpdate = styleConfigCalls.find((c) => Array.isArray(c[1]?.builder?.lineGradient?.stops));
-    expect(builderUpdate).toBeDefined();
-  });
-});
-
 describe('LayerEditorPanel — layer switch state isolation (WR-01)', () => {
   const handlers = {
     onTabChange: vi.fn(),
@@ -1348,63 +1350,6 @@ describe('LayerEditorPanel — layer switch state isolation (WR-01)', () => {
     onRenderModeChange: vi.fn(),
     onRemove: vi.fn(),
   };
-
-  it('switching from layer with no gradient to layer with gradient resets local mode to Gradient (no stale solid)', () => {
-    const layerA: MapLayerResponse = {
-      ...makeLayer({ id: 'layer-A', paint: { 'line-color': '#ff0000' } }),
-    };
-    const gradientExpr = stopsToLineGradientExpression([
-      { position: 0, color: '#000' },
-      { position: 1, color: '#fff' },
-    ]);
-    const layerB: MapLayerResponse = {
-      ...makeLayer({
-        id: 'layer-B',
-        paint: { 'line-gradient': gradientExpr },
-        style_config: { builder: { lineGradient: { stops: [{ position: 0, color: '#000' }, { position: 1, color: '#fff' }] } } } as import('@/types/api').StyleConfig,
-      }),
-    };
-
-    const { rerender } = render(
-      <LayerEditorPanel layer={layerA} activeTab="style" handlers={handlers} onClose={vi.fn()} />,
-    );
-    // Layer A starts in Solid mode (no gradient)
-    expect(screen.getByRole('button', { name: 'Solid color' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Gradient' })).toHaveAttribute('aria-pressed', 'false');
-
-    // Switch to layer B (which has a canonical gradient). With key={layer.id},
-    // the LayerStyleEditor remounts and LineGradientControls re-derives initialMode
-    // from layer B's paint, putting the toggle into Gradient mode.
-    rerender(<LayerEditorPanel layer={layerB} activeTab="style" handlers={handlers} onClose={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Gradient' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Solid color' })).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  it('switching from layer with gradient to layer without gradient resets local mode to Solid', () => {
-    const gradientExpr = stopsToLineGradientExpression([
-      { position: 0, color: '#000' },
-      { position: 1, color: '#fff' },
-    ]);
-    const layerA: MapLayerResponse = {
-      ...makeLayer({
-        id: 'layer-A',
-        paint: { 'line-gradient': gradientExpr },
-        style_config: { builder: { lineGradient: { stops: [{ position: 0, color: '#000' }, { position: 1, color: '#fff' }] } } } as import('@/types/api').StyleConfig,
-      }),
-    };
-    const layerB: MapLayerResponse = {
-      ...makeLayer({ id: 'layer-B', paint: { 'line-color': '#ff0000' } }),
-    };
-
-    const { rerender } = render(
-      <LayerEditorPanel layer={layerA} activeTab="style" handlers={handlers} onClose={vi.fn()} />,
-    );
-    expect(screen.getByRole('button', { name: 'Gradient' })).toHaveAttribute('aria-pressed', 'true');
-
-    rerender(<LayerEditorPanel layer={layerB} activeTab="style" handlers={handlers} onClose={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Solid color' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Gradient' })).toHaveAttribute('aria-pressed', 'false');
-  });
 
   it('renders inspector tabs and back control with visible keyboard focus treatment', () => {
     render(

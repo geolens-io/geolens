@@ -201,7 +201,8 @@
     "namesAndMore_one": "{{names}} 等，另有 {{count}} 个",
     "namesAndMore_other": "{{names}} 等，另有 {{count}} 个",
     "fileRejected": "{{filename}}：{{reason}}",
-    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。"
+    "tilesetSubtext": "GeoLens 会在存储前检查每个压缩包并读取其 tileset.json。",
+    "batchLimitOne": "每次一个文件"
   },
   "stac": {
     "label": "STAC API URL · 粘贴目录根端点",

@@ -22,6 +22,7 @@ const icons = [
 vi.mock('@/hooks/use-maps', () => ({
   useMapIcons: () => ({ data: { icons } }),
   useUploadMapIcon: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useMapSprite: () => ({ data: { marker: { x: 0, y: 0, width: 24, height: 24 }, star: { x: 24, y: 0, width: 24, height: 24 } } }),
 }));
 
 function makeLayer(sampleValues: unknown[]): MapLayerResponse {
@@ -88,6 +89,14 @@ describe('SymbolEditor — category mapping (fix #920)', () => {
       expect(screen.getByRole('textbox', { name: `Icon for ${v}` })).toBeInTheDocument();
     }
     expect(screen.getByText('Sampled values')).toBeInTheDocument();
+  });
+
+  it('shows the icon each value gets beside its full name', () => {
+    render(<SymbolEditor {...makeProps(makeLayer(['a very long category name']), {
+      symbolConfig: { iconImage: 'marker', categoryColumn: 'kind', categories: [{ value: 'a very long category name', icon: 'star' }] },
+    })} />);
+    expect(screen.getByTitle('a very long category name')).toBeInTheDocument();
+    expect(screen.getByTestId('sprite-icon')).toHaveAttribute('data-icon', 'star');
   });
 
   it('flags an icon that does not resolve and leaves known ones alone', () => {

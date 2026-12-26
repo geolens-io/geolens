@@ -166,6 +166,7 @@ _ITEMS_ETAG_EXCLUDED_PARAMS = frozenset({"api_key", "limit", "offset", "startind
 
 def _items_revision(dataset) -> list:
     return [
+        1,  # Bump when the same request starts to select other rows.
         str(dataset.id),
         dataset.current_version,
         dataset.tile_cache_version,

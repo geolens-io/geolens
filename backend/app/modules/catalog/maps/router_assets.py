@@ -1,8 +1,12 @@
+import json
+from collections.abc import Awaitable, Callable
+
 from fastapi import (
     APIRouter,
     Depends,
     File,
     HTTPException,
+    Request,
     Response,
     UploadFile,
     status,
@@ -20,10 +24,12 @@ from app.modules.catalog.maps.sprites import (
     create_icon_asset,
     get_icon_content,
     list_icons,
+    sprite_etag,
 )
 from app.modules.catalog.maps.service import map_asset_publication
 from app.modules.catalog.maps.style_import import GEOLENS_SPRITE_ID
 from app.platform.binary_response import binary_response
+from app.platform.http.ranges import stored_object_response
 from app.standards.ogc.errors import ERROR_RESPONSES_PUBLIC, FORBIDDEN_RESPONSE
 
 router = APIRouter()
@@ -121,37 +127,61 @@ sprites_router = APIRouter(
 )
 
 
-@sprites_router.get("/sprites/geolens.json", summary="Get the GeoLens sprite index")
-async def get_geolens_sprite_index_endpoint(
-    db: AsyncSession = Depends(get_db),
-) -> SpriteIndex:
-    """Serve the stable GeoLens sprite JSON index."""
-    return await build_sprite_index(db)
+async def _sprite_response(
+    request: Request,
+    db: AsyncSession,
+    read: Callable[[], Awaitable[bytes]],
+    media_type: str,
+) -> Response:
+    # Every use asks again, so a new icon shows at once and a cached picture is
+    # never read with a newer index.
+    return await stored_object_response(
+        request,
+        read,
+        etag=await sprite_etag(db),
+        media_type=media_type,
+        cache_control="no-cache",
+    )
 
 
+@sprites_router.get(
+    "/sprites/geolens.json",
+    response_model=SpriteIndex,
+    summary="Get the GeoLens sprite index",
+)
 @sprites_router.get("/sprites/geolens@2x.json", include_in_schema=False)
-async def get_geolens_sprite_index_2x_endpoint(
-    db: AsyncSession = Depends(get_db),
-) -> SpriteIndex:
-    """Serve the GeoLens sprite index for high-DPI MapLibre sprite requests."""
-    return await build_sprite_index(db)
+async def get_geolens_sprite_index_endpoint(
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> Response:
+    """Serve the stable GeoLens sprite JSON index."""
+
+    async def read() -> bytes:
+        return json.dumps(await build_sprite_index(db)).encode()
+
+    return await _sprite_response(request, db, read, "application/json")
 
 
 @sprites_router.get(
     "/sprites/geolens-prefixed.json",
+    response_model=SpriteIndex,
     summary="Get the GeoLens sprite index with prefixed names",
 )
 @sprites_router.get("/sprites/geolens-prefixed@2x.json", include_in_schema=False)
 async def get_prefixed_sprite_index_endpoint(
-    db: AsyncSession = Depends(get_db),
-) -> SpriteIndex:
+    request: Request, db: AsyncSession = Depends(get_db)
+) -> Response:
     """Serve the GeoLens sprite index with each name prefixed ``geolens:``.
 
     A ``style.json?sprite=url`` export names this sprite as a plain string, so
     its image names keep the prefix the array form's sprite id gives them.
     """
-    index = await build_sprite_index(db)
-    return {f"{GEOLENS_SPRITE_ID}:{name}": entry for name, entry in index.items()}
+
+    async def read() -> bytes:
+        index = await build_sprite_index(db)
+        prefixed = {f"{GEOLENS_SPRITE_ID}:{name}": cell for name, cell in index.items()}
+        return json.dumps(prefixed).encode()
+
+    return await _sprite_response(request, db, read, "application/json")
 
 
 @sprites_router.get(
@@ -166,25 +196,12 @@ async def get_prefixed_sprite_index_endpoint(
     responses={200: binary_response("The sprite sheet", "image/png")},
     summary="Get the GeoLens sprite sheet for the prefixed index",
 )
-async def get_geolens_sprite_png_endpoint(
-    db: AsyncSession = Depends(get_db),
-) -> Response:
-    """Serve the generated GeoLens sprite sheet for stable icon IDs."""
-    return Response(
-        content=await build_sprite_png(db),
-        media_type="image/png",
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
-
-
 @sprites_router.get("/sprites/geolens@2x.png", include_in_schema=False)
 @sprites_router.get("/sprites/geolens-prefixed@2x.png", include_in_schema=False)
-async def get_geolens_sprite_png_2x_endpoint(
-    db: AsyncSession = Depends(get_db),
+async def get_geolens_sprite_png_endpoint(
+    request: Request, db: AsyncSession = Depends(get_db)
 ) -> Response:
-    """Serve the GeoLens sprite sheet for high-DPI MapLibre sprite requests."""
-    return Response(
-        content=await build_sprite_png(db),
-        media_type="image/png",
-        headers={"Cache-Control": "public, max-age=3600"},
+    """Serve the generated GeoLens sprite sheet for stable icon IDs."""
+    return await _sprite_response(
+        request, db, lambda: build_sprite_png(db), "image/png"
     )

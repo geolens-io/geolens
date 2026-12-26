@@ -113,10 +113,11 @@ test.describe('Feature editing round-trips', () => {
 
   async function editCell(
     page: import('@playwright/test').Page,
+    column: string,
     currentValue: string,
     nextValue: string,
   ) {
-    const cell = page.getByRole('button', { name: currentValue, exact: true });
+    const cell = page.getByRole('button', { name: `Edit ${column}, ${currentValue}`, exact: true });
     await expect(cell).toBeVisible({ timeout: 15_000 });
     await cell.click();
     const input = page.locator('tbody input');
@@ -180,23 +181,23 @@ test.describe('Feature editing round-trips', () => {
 
   test('text cell edit persists across reload', async ({ page }) => {
     await openDataTab(page);
-    await editCell(page, 'alpha', 'bravo');
+    await editCell(page, 'name', 'alpha', 'bravo');
     await waitForPersistedValue('name', 'bravo');
 
     await page.reload();
     await expect(
-      page.getByRole('button', { name: 'bravo', exact: true }),
+      page.getByRole('button', { name: 'Edit name, bravo', exact: true }),
     ).toBeVisible({ timeout: 15_000 });
   });
 
   test('integer cell edit persists across reload (E-03 live)', async ({ page }) => {
     await openDataTab(page);
-    await editCell(page, '100', '250');
+    await editCell(page, 'population', '100', '250');
     await waitForPersistedValue('population', 250);
 
     await page.reload();
     await expect(
-      page.getByRole('button', { name: '250', exact: true }),
+      page.getByRole('button', { name: 'Edit population, 250', exact: true }),
     ).toBeVisible({ timeout: 15_000 });
   });
 
@@ -204,7 +205,7 @@ test.describe('Feature editing round-trips', () => {
     page,
   }) => {
     await openDataTab(page);
-    const cell = page.getByRole('button', { name: '100', exact: true });
+    const cell = page.getByRole('button', { name: 'Edit population, 100', exact: true });
     await expect(cell).toBeVisible({ timeout: 15_000 });
     await cell.click();
     const input = page.locator('tbody input');
@@ -219,7 +220,7 @@ test.describe('Feature editing round-trips', () => {
     // Value unchanged after reload.
     await page.reload();
     await expect(
-      page.getByRole('button', { name: '100', exact: true }),
+      page.getByRole('button', { name: 'Edit population, 100', exact: true }),
     ).toBeVisible({ timeout: 15_000 });
   });
 });
@@ -358,7 +359,7 @@ test.describe('Feature editing affordances (anonymous)', () => {
       timeout: 15_000,
     });
     await expect(
-      page.getByRole('button', { name: 'alpha', exact: true }),
+      page.getByRole('button', { name: 'Edit name, alpha', exact: true }),
     ).toHaveCount(0);
   });
 });

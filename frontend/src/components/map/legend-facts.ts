@@ -1,9 +1,9 @@
 import { getClusterSourceStrategy, isClusterRenderMode, type ClusterSourceStrategyKind } from '@/components/builder/cluster-source';
 import { CLUSTER_STROKE_WIDTH, clusterColorSteps } from '@/components/builder/layer-adapters/cluster-adapter';
 import { resolveCirclePaint, resolvePointStroke } from '@/components/builder/layer-adapters/circle-adapter';
-import { resolveFillPaint, resolvePolygonStroke } from '@/components/builder/layer-adapters/fill-adapter';
+import { resolveExtrusion, resolveFillPaint, resolveHeightColumn, resolvePolygonStroke } from '@/components/builder/layer-adapters/fill-adapter';
 import { resolveHeatmapColor } from '@/components/builder/layer-adapters/heatmap-adapter';
-import { resolveLinePaint } from '@/components/builder/layer-adapters/line-adapter';
+import { resolveLinePaint, withoutLineGradient } from '@/components/builder/layer-adapters/line-adapter';
 import { resolveMixedFillPaint, resolveMixedOutline } from '@/components/builder/layer-adapters/mixed-adapter';
 import {
   classifyGeometry,
@@ -11,9 +11,11 @@ import {
   getFeatureOpacity,
   resolveAdapterType,
 } from '@/components/builder/layer-adapters/shared';
+import { resolveSymbolConfig, symbolIcons } from '@/components/builder/layer-adapters/symbol-adapter';
 import type { LayerAdapter } from '@/components/builder/layer-adapters/types';
 import { nullGuardField } from '@/lib/maplibre-filter-utils';
 import { isDemTerrainVisualSuppressed } from '@/components/builder/map-sync';
+import { colorAlpha, isTransparentColor } from '@/lib/color-alpha';
 import { getColorProperty } from '@/lib/color-ramps';
 import { isNumericColumn } from '@/lib/column-utils';
 import { effectiveDemRenderMode } from '@/lib/dem-render-mode';
@@ -64,19 +66,22 @@ export interface LegendSwatch {
   pattern: { id: string; tint: string | null } | null;
   /** A line's dash pattern, in line widths as MapLibre reads it; null for a solid line. */
   dash?: number[] | null;
+  /** The sprite icon a symbol layer draws in place of a shape, and its turn in degrees. */
+  icon?: { id: string; rotate: number } | null;
 }
 
 /** One classification the map draws, as the legend lists it. */
 export interface LegendClasses {
   mode: 'categorical' | 'graduated';
-  target: 'color' | 'radius' | 'width';
+  target: 'color' | 'radius' | 'width' | 'icon';
   /** The classified attribute, named for the legend. */
   title: string;
   /**
-   * One entry per class: its colour, its size on a size target, and a category's
-   * label. `other` marks the class of every value the other classes don't list.
+   * One entry per class: its colour, its size on a size target, its icon on an
+   * icon target, and a category's label. `other` marks the class of every value
+   * the other classes don't list.
    */
-  items: { color: string; size?: number; label?: string; other?: boolean }[];
+  items: { color: string; size?: number; icon?: string; label?: string; other?: boolean }[];
   /** Graduated class breaks; empty for categories. */
   breaks: number[];
   /**
@@ -240,7 +245,10 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
       const stroke = resolvePolygonStroke(paint, builder);
       return {
         fill: stringOrNull(resolveFillPaint(paint)['fill-color']),
-        fillOpacity: featureOpacity(paint, 'fill'),
+        // The swatch multiplies the two, and `opacity` also fades the outline.
+        fillOpacity: resolveHeightColumn(builder, paint)
+          ? opacity > 0 ? resolveExtrusion(builder, opacity).extrusionOpacity / opacity : 1
+          : featureOpacity(paint, 'fill'),
         opacity,
         stroke: stroke.disabled || stroke.width <= 0 ? null : { color: stroke.color, width: stroke.width },
         pattern: patternOf(paint, builder),
@@ -265,10 +273,21 @@ function swatchFor(layer: LegendLayer, kind: LayerAdapter['type']): LegendSwatch
         ...(dash ? { dash } : {}),
       };
     }
-    // A cluster's unclustered points and a symbol layer's swatch follow the circle rules.
+    case 'symbol': {
+      const symbol = resolveSymbolConfig(layer.style_config);
+      const { byValue, fallback } = symbolIcons(symbol);
+      return {
+        fill: null,
+        fillOpacity: 1,
+        opacity,
+        stroke: null,
+        pattern: null,
+        icon: { id: byValue[0]?.icon ?? fallback, rotate: symbol.iconRotation ?? 0 },
+      };
+    }
+    // A cluster's unclustered points follow the circle rules.
     case 'circle':
     case 'cluster':
-    case 'symbol':
       return {
         fill: stringOrNull(resolveCirclePaint(paint)['circle-color']),
         fillOpacity: featureOpacity(paint, 'circle'),
@@ -761,10 +780,9 @@ function fillColor(fillPaint: Record<string, unknown>): unknown {
   return fillPaint['fill-pattern'] != null ? undefined : fillPaint['fill-color'];
 }
 
-/** The colour a line draws with: an active line pattern draws instead of any colour, and a gradient instead of its line colour. */
+/** The colour a line draws with: an active line pattern draws instead of any colour. */
 function lineColor(linePaint: Record<string, unknown>): unknown {
-  if (linePaint['line-pattern'] != null) return undefined;
-  return linePaint['line-gradient'] ?? linePaint['line-color'];
+  return linePaint['line-pattern'] != null ? undefined : withoutLineGradient(linePaint)['line-color'];
 }
 
 /**
@@ -817,6 +835,19 @@ function colorTitle(config: StyleConfig, column: string): string {
   return (storedColumn && sizeClassified ? config.sizeLabel : undefined) ?? displayColumn(column);
 }
 
+/** The icons a symbol layer draws by value, then the one every other value gets when the filter lets one through. */
+function iconClasses(layer: LegendLayer): LegendClasses[] | null {
+  const { column, byValue, fallback } = symbolIcons(resolveSymbolConfig(layer.style_config));
+  if (column === null) return null;
+  const color = MAP_COLORS.icon.fallback;
+  const items: LegendClasses['items'] = byValue.map(({ value, icon }) => ({ color, icon, label: value }));
+  const allowed = filteredValues(layer.filter, column, columnIsNumeric(layer, column));
+  const reachesFallback = allowed === null
+    || allowed.some((value) => !byValue.some((entry) => entry.value === (value === null ? '' : String(value))));
+  if (reachesFallback) items.push({ color, icon: fallback, other: true });
+  return [{ mode: 'categorical', target: 'icon', title: displayColumn(column), items, breaks: [] }];
+}
+
 // Symbol icons, heatmaps and rasters draw none of the vector colour or size classes.
 const CLASSED_KINDS = new Set<LayerAdapter['type']>(['fill', 'line', 'circle', 'cluster', 'mixed']);
 
@@ -829,6 +860,7 @@ function classesFor(
   kind: LayerAdapter['type'],
   swatch: LegendSwatch | null,
 ): LegendClasses[] | null {
+  if (kind === 'symbol') return iconClasses(layer);
   if (!CLASSED_KINDS.has(kind)) return null;
   const config = layer.style_config ?? {};
   const paint = layer.paint ?? {};
@@ -872,27 +904,6 @@ function classesFor(
 /** Whether a value is the argument-free expression `[name]`, such as `['linear']`. */
 function isExpression(value: unknown, name: string): boolean {
   return Array.isArray(value) && value.length === 1 && value[0] === name;
-}
-
-/**
- * A CSS colour's alpha: 0 for `transparent`, the last digits of a 4- or 8-digit hex,
- * the fourth part of an rgb(a) or hsl(a), and 1 for any other colour.
- */
-function colorAlpha(color: string): number {
-  const value = color.trim().toLowerCase();
-  if (value === 'transparent') return 0;
-  const hex = /^#(?:[0-9a-f]{3}([0-9a-f])|[0-9a-f]{6}([0-9a-f]{2}))$/.exec(value);
-  if (hex) return hex[1] !== undefined ? parseInt(hex[1], 16) / 15 : parseInt(hex[2], 16) / 255;
-  const fn = /^(?:rgb|hsl)a?\((.*)\)$/.exec(value);
-  const parts = fn ? fn[1].split(/[\s,/]+/).filter(Boolean) : [];
-  if (parts.length !== 4) return 1;
-  const alpha = parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
-  return Number.isNaN(alpha) ? 1 : Math.min(1, Math.max(0, alpha));
-}
-
-/** Whether a CSS colour has zero alpha. */
-function isTransparentColor(color: unknown): boolean {
-  return typeof color === 'string' && colorAlpha(color) === 0;
 }
 
 /** The colours, stops and mode a heatmap-color expression draws; null when they can't be read. */

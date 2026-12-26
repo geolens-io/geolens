@@ -71,6 +71,15 @@ def _held(job: IngestJob) -> bool:
     )
 
 
+def held_upload_path(job: IngestJob) -> str | None:
+    """Where a job held for review records its upload, for an administrator to
+    put the original back; None for any other job."""
+    review = (job.user_metadata or {}).get(ARCHIVE_REVIEW_METADATA_KEY)
+    if not _held(job) or review is None or not job.file_path:
+        return None
+    return redact_url_credentials(job.file_path)
+
+
 def _answer(job: IngestJob, *, already: bool) -> ArchiveHoldResponse:
     metadata = job.user_metadata or {}
     upload_readable = False

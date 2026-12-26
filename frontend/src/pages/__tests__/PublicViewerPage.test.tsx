@@ -304,7 +304,7 @@ describe('PublicViewerPage', () => {
       },
     };
 
-    async function renderEmbed(drawsAs: 'circle' | 'cluster', query = 'embed=true') {
+    async function renderEmbed(drawsAs: 'circle' | 'cluster' | 'symbol', query = 'embed=true') {
       renderPage(`/m/share-token?${query}`);
       await screen.findByTestId('viewer-map');
       act(() =>
@@ -347,6 +347,20 @@ describe('PublicViewerPage', () => {
 
     it('keeps the embed legend hidden for a single-colour layer', async () => {
       await renderEmbed('circle');
+
+      expect(screen.queryByTestId('layer-legend')).not.toBeInTheDocument();
+    });
+
+    it('keeps the embed legend hidden for icons by value', async () => {
+      mapWith({
+        ...SHARED_MAP.layers[0],
+        geometry_type: 'MULTIPOINT',
+        style_config: {
+          render_mode: 'symbol' as const,
+          symbol: { iconImage: 'marker', categoryColumn: 'kind', categories: [{ value: 'school', icon: 'star' }] },
+        },
+      });
+      await renderEmbed('symbol');
 
       expect(screen.queryByTestId('layer-legend')).not.toBeInTheDocument();
     });

@@ -1,8 +1,7 @@
 /**
  * Imperatively applies per-sublayer style overrides to a live MapLibre map,
  * through `map.setPaintProperty` and `map.setLayerZoomRange`: declarative
- * <Layer> props are silently ignored for basemap layers. Retries on `idle` when
- * the style is not yet loaded, so a fresh add does not drop overrides.
+ * <Layer> props are silently ignored for basemap layers.
  */
 import type { Map as MaplibreMap, StyleSpecification } from 'maplibre-gl';
 import type { MapSublayerOverride } from '@/types/api';
@@ -12,12 +11,12 @@ import {
   isBasemapOwnedLayer,
   type StyleLayer,
 } from '@/lib/basemap-utils';
-import { setDynamicPaintProperty } from '@/components/builder/layer-adapters/shared';
+import { setBasemapPaintProperty } from '@/components/builder/layer-adapters/shared';
 
 /**
  * Apply per-sublayer style overrides to a live MapLibre map.
  *
- * @param map - MapLibre map instance (must have a loaded style for mutations to apply).
+ * @param map - MapLibre map instance with a parsed style; without one this is a no-op.
  * @param overrides - Record mapping sublayer ID → override object. Null/undefined/empty = no-op.
  * @param sourcePrefix - Optional source prefix used to scope mutations to basemap-owned
  *   layers only (pass VIEWER_SOURCE_PREFIX in viewer contexts). When undefined, all
@@ -37,13 +36,6 @@ export function applySublayerOverrides(
   masterOpacity = 1,
 ): void {
   if (!overrides || Object.keys(overrides).length === 0) return;
-
-  // Fresh-add: the basemap style is not loaded yet; retry once idle.
-  if (!map.isStyleLoaded()) {
-    const retry = () => applySublayerOverrides(map, overrides, sourcePrefix, masterOpacity);
-    map.once('idle', retry);
-    return;
-  }
 
   const style = map.getStyle() as StyleSpecification | undefined;
   if (!style?.layers) return;
@@ -102,8 +94,8 @@ function applyOverrideToLayer(
   }
 
   // Symbol layers get both text-opacity and icon-opacity. Composed with master
-  // because applyBasemapConfigToMap just wrote absolute master opacity onto
-  // these keys; writing override.opacity raw would clobber it.
+  // because the override replaces the layer's own opacity, which
+  // applyBasemapConfigToMap had already multiplied by it.
   if (override.opacity != null) {
     const keys = OPACITY_PAINT_KEYS_BY_TYPE[layerType];
     if (keys) {
@@ -118,8 +110,7 @@ function applyOverrideToLayer(
 function safeSetPaint(map: MaplibreMap, layerId: string, key: string, value: unknown): void {
   try {
     if (map.getLayer(layerId)) {
-      // Dynamic key and untyped API JSON value; see setDynamicPaintProperty.
-      setDynamicPaintProperty(map, layerId, key, value);
+      setBasemapPaintProperty(map, layerId, key, value);
     }
   } catch (err) {
     if (import.meta.env.DEV) {

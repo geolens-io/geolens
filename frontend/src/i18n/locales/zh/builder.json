@@ -101,7 +101,7 @@
       "selected": "已选中",
       "disabled": "已禁用",
       "unsupported": "不支持",
-      "copy": "副本 {{index}}/{{count}}",
+      "copy": "{{index}}/{{count}}",
       "plugins_one": "{{count}} 个插件",
       "plugins_other": "{{count}} 个插件",
       "landWaterTone": {
@@ -180,6 +180,7 @@
     "line": "线",
     "point": "点",
     "fillOpacity": "填充不透明度",
+    "fillOpacityFlatHelp": "用于缩放级别低于 {{zoom}} 时的平面形状。3D 形状仅使用图层不透明度。",
     "lineOpacity": "线不透明度",
     "pointOpacity": "点不透明度",
     "layerOpacity": "图层不透明度",
@@ -253,7 +254,8 @@
       "grid": "网格"
     },
     "pattern": "图案",
-    "extrusionRange": "范围：{{min}}–{{max}}，共 {{count}} 个要素",
+    "extrusionRange_one": "{{count}} 个样本值的范围：{{min}}–{{max}}",
+    "extrusionRange_other": "{{count}} 个样本值的范围：{{min}}–{{max}}",
     "heightColumn": "高度列",
     "heightColumnRemoved": "重新上传后高度列“{{column}}”已被移除。请选择新列或清除此设置。",
     "lineEnds": "线端点",
@@ -383,22 +385,8 @@
       "accent": "强调色"
     },
     "lineGradient": {
-      "label": "线条颜色",
-      "solid": "纯色",
-      "gradient": "渐变",
-      "addStop": "添加停靠点",
-      "removeStop": "移除停靠点",
-      "position": "位置",
-      "color": "颜色",
-      "invalidPosition": "位置必须在 0 到 1 之间",
-      "duplicatePosition": "停靠点位置应递增",
-      "customExpression": "自定义表达式——请切换到高级编辑器",
-      "advanced": "高级表达式",
-      "advancedHint": "粘贴 MapLibre line-gradient 表达式。识别到的规范表达式会自动重新填充停靠点面板。",
-      "applyExpression": "应用",
-      "cancelExpression": "取消",
-      "parseError": "无效的 JSON",
-      "structureError": "表达式必须是以已知运算符开头的数组"
+      "color": "线条颜色",
+      "notDrawn": "此线条保存了渐变，但目前无法绘制。地图显示其中一种颜色。选择颜色会移除该渐变。"
     },
     "validatorUnavailable": "无法校验此 JSON——请简化该值后重试。",
     "resetConfirmMessage": "要重置此图层的样式吗？渲染模式和数据驱动样式将丢失。",
@@ -502,6 +490,7 @@
     "selectColumn": "选择列",
     "noTextColumns": "无文本或整数列",
     "noNumericColumns": "无数值列",
+    "columnsNotInTiles": "无法用于样式：{{columns}}。地图瓦片仅包含名称由 A-Z、a-z、0-9 和下划线组成且不以数字开头的列。",
     "noTextColumnsHelp": "分类样式需要文本列或整数列。请切换到分级模式或添加文本属性。",
     "noNumericColumnsHelp": "分级样式需要数值列。请切换到分类模式或添加数值属性。",
     "numericColumnsAvailable_one": "分级模式下有 {{count}} 个可用数值列。",
@@ -998,7 +987,9 @@
       "notPoint": "只有点数据集可以聚合。",
       "notVector": "只有矢量数据集可以聚合。",
       "unsupportedRecordType": "数据集类型不支持聚合。"
-    }
+    },
+    "basemapSwitchedOffTitle": "底图已停用",
+    "basemapSwitchedOffDescription": "管理员已停用此地图的底图。您的数据图层仍可编辑。请选择其他底图作为背景。"
   },
   "layerMutations": {
     "layerFallback": "图层",
@@ -1433,7 +1424,7 @@
     "kebabCopyStyle": "复制样式",
     "kebabPasteStyle": "粘贴样式",
     "kebabPasteStyleHint": "请先从匹配的图层复制样式",
-    "disambiguation": "{{label}}",
+    "disambiguation": "副本 {{label}}",
     "audienceHidden": "对此地图的查看者隐藏",
     "drawsNothing": "未显示——请启用山体阴影或 3D 地形"
   },
@@ -1452,7 +1443,8 @@
     "sublayersSectionLabel": "子图层",
     "swapBasemap": "更换底图",
     "toggleExpand": "展开或收起底图分组",
-    "presetSectionAria": "底图预设"
+    "presetSectionAria": "底图预设",
+    "switchedOff": "已被管理员停用"
   },
   "basemapSublayer": {
     "breadcrumbLabel": "返回底图分组",
@@ -1543,8 +1535,8 @@
       "off": "关闭"
     },
     "confirmDelete": {
-      "message": "确定吗？此操作无法撤销。",
-      "messageDissolvesGroup": "确定吗？此操作无法撤销，且分组“{{group}}”也将被移除。",
+      "message": "删除“{{name}}”？此操作无法撤销。",
+      "messageDissolvesGroup": "删除“{{name}}”？此操作无法撤销，且分组“{{group}}”也将被移除。",
       "widgets_one": "同时会删除 {{count}} 个仪表板组件。",
       "widgets_other": "同时会删除 {{count}} 个仪表板组件。",
       "delete": "删除",
