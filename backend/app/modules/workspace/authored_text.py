@@ -21,6 +21,8 @@ from app.core.url_redaction import (
 # break may split, or a scheme without one whose address has a query.
 _SCHEME = r"[A-Za-z0-9][A-Za-z0-9+.-]{0,63}\s{0,4}:"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}\s{{0,4}}/\s{{0,4}}/")
+_USER_INFO_RE = re.compile(r"(?<=/)/[^\s/?#<>\[]*[\t\r\n]*@")
+_URL_CONTINUATION_RE = re.compile(r"@|[?&][^\s/?#&=@<>\[\]()]+[=@]")
 _ADDRESS_RE = re.compile(
     rf"{_SCHEME}(?:\s{{0,4}}/|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
 )
@@ -136,12 +138,21 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
     opened = start - len(prefix[0]) if prefix else start
     opener = text[max(0, opened - 1) : opened]
     closer = _CLOSERS.get(opener)
+    user_info_end = after_scheme
     depth = 0
     sentence_end = None
     in_query = False
     separator = None
     for i in range(after_scheme, len(text)):
         char = text[i]
+        # User info can contain closing punctuation. Without a password
+        # delimiter, a separator before an email or @name ends the link.
+        if (
+            char == "/"
+            and (user_info := _USER_INFO_RE.match(text, i))
+            and (":" in user_info[0] or not re.search(r"[\s,;]", user_info[0]))
+        ):
+            user_info_end = user_info.end()
         if char.isspace():
             if text.endswith("](", 0, opened) and _MARKDOWN_TITLE_RE.match(text, i):
                 return separator or sentence_end or i, True
@@ -167,10 +178,14 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
         elif char in "。！？" and sentence_end is None:
             sentence_end = i
         if (char == "<" and _HTML_TAG_RE.match(text, i)) or (
-            char == closer and not depth and not text[i + 1 : i + 2].isalnum()
+            char == closer
+            and i >= user_info_end
+            and not depth
+            and not text[i + 1 : i + 2].isalnum()
+            and not _URL_CONTINUATION_RE.match(text, i + 1)
         ):
             return separator or sentence_end or i, True
-        if closer in (")", "]"):
+        if closer in (")", "]") and i >= user_info_end:
             depth += (char == opener) - (char == closer and depth > 0)
     else:
         i = len(text)

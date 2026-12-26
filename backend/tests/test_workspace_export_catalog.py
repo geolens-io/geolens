@@ -292,6 +292,10 @@ def test_a_break_anywhere_in_a_link_hides_no_credential(written):
         "See https://intranet:8443 or contact maps@example.org.",
         "See https://[2001:db8::1] or contact maps@example.org.",
         "See https://[2001:db8::1]:8443. Contact maps@example.org.",
+        "See (https://maps.example/map) or contact maps@example.org.",
+        "See (https://intranet)\n@team",
+        "See (https://maps.example),maps@example.org.",
+        "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
     ],
 )
 def test_export_keeps_authored_map_links(written):
@@ -308,6 +312,34 @@ def test_export_keeps_authored_map_links(written):
         (f"https://[2001:db8::1]/@team?token={SECRET}", "<unparsable URL>"),
         ("https://zzSEC\n Ret\nzz@a.example", "https://a.example"),
         ("https://user zzSEC RETzz@a.example", "https://a.example"),
+        (
+            f"See (https://u:{SECRET})@maps.example/map) today.",
+            "See (https://maps.example/map) today.",
+        ),
+        (
+            f"[Map](https://u:{SECRET})!@maps.example/map) today.",
+            "[Map](https://maps.example/map) today.",
+        ),
+        (
+            f"See 'https://u:{SECRET}'@maps.example/map' today.",
+            "See 'https://maps.example/map' today.",
+        ),
+        (
+            f"See (https://a.example/go?u=https://u:{SECRET})@maps.example/map) today.",
+            "See (https://a.example/go) today.",
+        ),
+        (
+            f"See (https://u:{SECRET})\n@maps.example/map) today.",
+            "See (https://maps.example/map) today.",
+        ),
+        (
+            f"See (https://maps.example/a)?token={SECRET}) today.",
+            "See (https://maps.example/a)) today.",
+        ),
+        (
+            f"[Map](https://a.example/map?token={SECRET})&[Data](https://a.example/data)",
+            "[Map](https://a.example/map)&[Data](https://a.example/data)",
+        ),
         (
             f"See [https://[2001:db8::1]/map?token={SECRET}] here.",
             "See [https://[2001:db8::1]/map] here.",
