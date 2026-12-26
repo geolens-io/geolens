@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
   previewServiceLayer: vi.fn(),
 }));
 
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 vi.mock('@/api/ingest', () => ({
   ...api,
@@ -98,6 +98,8 @@ test.each(['', 'roads'])('a File URL named preview without a list keeps the choi
   await user.click(await screen.findByRole('button', { name: 'Import Dataset' }));
   expect(commitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths', srid_override: 2056 }));
   expect(api.previewFile).toHaveBeenLastCalledWith('job-1', 'paths');
+  await screen.findByText('Tracking job-1');
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 test.each([
