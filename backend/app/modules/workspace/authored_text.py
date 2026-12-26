@@ -302,12 +302,27 @@ def _continues_outer_query(text: str, name: int | None, at: int, stop: int) -> b
     return query_has_credentials("".join(fields.split()))
 
 
-def _assigned_url(text: str, value: int, following: re.Match[str]) -> bool:
-    """Whether the next scheme starts a query value, possibly across a wrap."""
+def _assigned_url(
+    text: str, value: int, following: re.Match[str], end: int
+) -> bool | None:
+    """True for a nested URL, False for a new address, None for a possible split."""
     prefix = "".join(text[value : following.start()].split()).lower()
-    # A wrap inside a standard scheme can leave a scheme-shaped suffix.
     part = following[0].partition(":")[0].strip().lower()
-    return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
+    if not prefix:
+        return True
+    if part in uses_netloc:
+        return False
+    if prefix + part in uses_netloc:
+        return True
+    # Only a value inside the confirmed link can supply a scheme prefix.
+    # A later assignment may already belong to a separate URL.
+    if (
+        value < end
+        and prefix[0].isalpha()
+        and re.fullmatch(_SCHEME, prefix + part + ":")
+    ):
+        return None
+    return False
 
 
 def _markup_at(text: str, at: int, unmatched: dict[str, range]) -> bool:
@@ -356,6 +371,7 @@ def _continued_query_end(
     name, value = _query_field(text, start, end)
     pending = False
     candidate_value = None
+    possible_link = False
     closer = _target_closer(text, start)
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
@@ -382,10 +398,11 @@ def _continued_query_end(
                 break
             # After a colon in the value, a later suffix can't start the
             # assigned URL. Avoid rescanning the prefix on every wrap.
-            if candidate_value == assigned or not _assigned_url(
-                text, assigned, following
-            ):
-                pending = True
+            nested = candidate_value != assigned and _assigned_url(
+                text, assigned, following, end
+            )
+            possible_link = possible_link or nested is False
+            pending = pending or not nested
             candidate_value = assigned
         elif markup or (
             not assignment
@@ -407,10 +424,12 @@ def _continued_query_end(
         # Check each completed parameter once. Ordinary assignments and markup
         # after a separate link cannot confirm a wrapped query.
         if pending and "=" in word and _continues_outer_query(text, name, at, stop):
-            pending = False
+            pending = possible_link = False
         name, value = _query_field(text, at, stop, name, value)
         if pending:
-            if closed or (following and "?" in word and closer is None):
+            if closed or (
+                (following or possible_link) and "?" in word and closer is None
+            ):
                 break
             continue
         if closed:

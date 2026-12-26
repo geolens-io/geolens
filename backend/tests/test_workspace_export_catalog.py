@@ -529,6 +529,32 @@ def test_export_keeps_wrapped_query_values_in_one_link(written, kept, gap):
 
 @pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
 @pytest.mark.parametrize(
+    ("second", "kept"),
+    [
+        ("https://other.example/table", "https://other.example/table"),
+        ("https:{gap}//other.example/table", "https://other.example/table"),
+        ("https:/{gap}/other.example/table", "https://other.example/table"),
+        ("app:/view", "<unparsable URL>"),
+    ],
+)
+def test_export_keeps_prose_before_a_separately_wrapped_query(gap, second, kept):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    prefix = "See https://maps.example/a?id=1 for the map.\nFor the data use "
+    text = (
+        f"{prefix}{second.format(gap=gap)}{gap}?layer=transport&format=geojson&limit=100000"
+        f"{gap}&sig=SECOND for access."
+    )
+    kept_gap = " " if gap == " " and kept.startswith("https://") else ""
+    assert addresses.authored_in({"text": text}, "/draft") == {
+        "text": f"{prefix}{kept}{kept_gap} for access."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028"])
+@pytest.mark.parametrize(
     "after",
     [
         '\n<a href="https://other.example/">Details</a>',
@@ -624,6 +650,8 @@ def test_wrapped_password_after_a_literal_separator_is_still_removed(separator):
         "a:b@maps.example?",
         "app:/view?redirect=https://maps.example/x",
         "https://maps.example/x?redirect=app:/view",
+        "See https://maps.example/a\n?id=1 for the map.",
+        "See app:/view\n?id=1 for the map.",
     ],
 )
 def test_each_query_address_is_scanned_a_bounded_number_of_times(
@@ -642,7 +670,7 @@ def test_each_query_address_is_scanned_a_bounded_number_of_times(
     monkeypatch.setattr(authored_text, "_address_end", counted)
     written = f"{candidate} " * count
     assert author_address(written) == written
-    assert calls <= 3 * count
+    assert calls <= (2 * len(written.split()) if "\n" in candidate else 3 * count)
 
 
 @pytest.mark.parametrize("gap", [" ", "\n", "\t"])
