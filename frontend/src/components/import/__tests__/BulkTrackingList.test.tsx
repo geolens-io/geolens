@@ -130,6 +130,25 @@ describe('BulkTrackingList', () => {
     render(<BulkTrackingList entries={[makeEntry(), makeEntry({ jobId: 'job-2' })]} onReset={vi.fn()} />);
 
     expect(screen.getByText(/^This dataset has no rows/)).toBeInTheDocument();
+    expect(screen.getByText('1 dataset added')).toBeVisible();
+    expect(screen.queryByText(/dataset ready/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps a ZIP omission with its completed dataset even without worker warnings', () => {
+    mockUseQueries.mockReturnValue([
+      { data: { status: 'complete', dataset_id: 'd1', source_filename: 'survey.zip', rows_processed: 1 } },
+    ] as never);
+    const previewData = {
+      job_id: 'job-1', source_filename: 'survey.zip', columns: [], geometry_type: 'Point',
+      crs: 4326, layer_name: 'sites', layers: null, sample_rows: [], feature_count: 1,
+      left_out_formats: ['GeoJSON'],
+    };
+    render(<BulkTrackingList entries={[makeEntry({ fileName: 'survey.zip', previewData })]} onReset={vi.fn()} />);
+
+    expect(screen.getByText(/finished with warnings/)).toBeVisible();
+    expect(screen.getByText('Warnings')).toBeVisible();
+    expect(screen.getByText(/GeoJSON/)).toBeVisible();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
   });
 
   it('marks a finished file with skipped parts instead of calling it ready', () => {

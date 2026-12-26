@@ -7,6 +7,8 @@ import type {
   PointCloudPreviewResponse,
 } from '@/types/api';
 
+export const MAX_IMPORT_SRID = 998999;
+
 type AnyPreview = FilePreviewResponse | RasterPreviewResponse | TilesetPreviewResponse | PointCloudPreviewResponse;
 
 export function isRasterPreview(data: AnyPreview): data is RasterPreviewResponse {
@@ -15,6 +17,10 @@ export function isRasterPreview(data: AnyPreview): data is RasterPreviewResponse
 
 export function isFilePreview(data: AnyPreview): data is FilePreviewResponse {
   return 'layers' in data || 'layer_name' in data;
+}
+
+export function leftOutFormats(preview: AnyPreview | null): string[] {
+  return preview && isFilePreview(preview) ? preview.left_out_formats ?? [] : [];
 }
 
 export function isTilesetPreview(data: AnyPreview): data is TilesetPreviewResponse {

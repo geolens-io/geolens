@@ -227,6 +227,15 @@ describe('BulkReviewList and an entered CRS', () => {
     expect(screen.queryAllByText(/marked "Check CRS" are imported too/)).toHaveLength(count);
   });
 
+  it('explains the permitted EPSG range and leaves an invalid optional override out of the ready count', async () => {
+    const user = userEvent.setup();
+    renderEntry(geojsonEntry(null, false));
+    await user.type(screen.getByLabelText('CRS Override'), '999000');
+    expect(screen.getByText(/whole number from 1 to 998999/)).toBeVisible();
+    expect(screen.getByText('0 ready')).toBeVisible();
+    expect(screen.getByText('CRS needed')).toBeVisible();
+  });
+
   it('marks a file whose coordinates need a look until a CRS is entered', async () => {
     const user = userEvent.setup();
     renderEntry(withPreview('entry-1', { crs: 4326, coordinates_outside_lonlat: true }));

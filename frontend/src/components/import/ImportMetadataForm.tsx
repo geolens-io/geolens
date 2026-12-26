@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useMemo, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from 'react-i18next';
+import { MAX_IMPORT_SRID } from '@/lib/import-preview';
 import { useCanSetPublicVisibility } from '@/hooks/use-settings';
 import { Loader2 } from 'lucide-react';
-import type { CommitImportRequest, RasterPreviewResponse } from '@/types/api';
+import type { CommitImportRequest, ImportDraft, RasterPreviewResponse } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -29,7 +30,7 @@ interface ImportMetadataFormProps {
   /** The file is read as EPSG:4326 but holds coordinates that can't be degrees. */
   coordinatesOutsideLonLat?: boolean;
   /** A previously attempted request to start from instead of the preview defaults. */
-  initialRequest?: CommitImportRequest | null;
+  initialRequest?: ImportDraft | null;
   isRaster?: boolean;
   /** A 3D Tiles tileset keeps its own coordinates, so it takes no CRS override. */
   isTileset?: boolean;
@@ -45,12 +46,13 @@ interface ImportMetadataFormProps {
   /** Reports the geometry and CRS the form would commit, whenever either changes. */
   onGeometryDraftChange?: (draft: GeometryDraft) => void;
   /** Reports the request the form would commit, on mount and whenever it changes. */
-  onDraftChange?: (request: CommitImportRequest) => void;
+  onDraftChange?: (request: ImportDraft) => void;
 }
 
 export interface GeometryDraft {
   geometry: 'point' | 'wkt' | null;
   srid: number | null;
+  invalidSrid?: boolean;
 }
 
 // No `restricted`, as in RegisterForm. Import offers private, internal and
@@ -111,9 +113,12 @@ export function ImportMetadataForm({
   const [name, setName] = useState(initialRequest?.title ?? stripExtension(defaultName));
   const [description, setDescription] = useState(initialRequest?.summary ?? '');
   const [visibility, setVisibility] = useState(initialRequest?.visibility ?? 'private');
-  const [sridOverride, setSridOverride] = useState(initialRequest?.srid_override?.toString() ?? '');
+  const [sridOverride, setSridOverride] = useState(
+    initialRequest?.invalidSrid ?? initialRequest?.srid_override?.toString() ?? '',
+  );
+  const [badInput, setBadInput] = useState(initialRequest?.invalidSrid === '');
   const [replacingCrs, setReplacingCrs] = useState(
-    canReplaceCrs && (coordinatesOutsideLonLat || initialRequest?.srid_override != null),
+    canReplaceCrs && (coordinatesOutsideLonLat || initialRequest?.srid_override != null || initialRequest?.invalidSrid != null),
   );
 
   const hasDetected =
@@ -190,22 +195,22 @@ export function ImportMetadataForm({
     if (geomType === 'latlng' && xColumn && yColumn) draftGeometry = 'point';
     else if (geomType === 'wkt' && wktColumn) draftGeometry = 'wkt';
   }
-  const parsedSrid = parseInt(sridOverride.trim(), 10);
-  const draftSrid = Number.isNaN(parsedSrid) ? null : parsedSrid;
-  const missingCrs = crsRequired && !draftSrid;
+  const parsedSrid = Number(sridOverride);
+  const invalidSrid = badInput || (sridOverride !== '' &&
+    (!/^\d+$/.test(sridOverride) || parsedSrid < 1 || parsedSrid > MAX_IMPORT_SRID));
+  const draftSrid = invalidSrid || !sridOverride ? null : parsedSrid;
+  const crsBlocksCommit = invalidSrid || (crsRequired && !draftSrid);
   const warnOutsideLonLat = coordinatesOutsideLonLat && (draftSrid === null || draftSrid === 4326);
   useEffect(() => {
-    draftCallbackRef.current?.({ geometry: draftGeometry, srid: draftSrid });
-  }, [draftGeometry, draftSrid]);
+    draftCallbackRef.current?.({ geometry: draftGeometry, srid: draftSrid, ...(invalidSrid && { invalidSrid }) });
+  }, [draftGeometry, draftSrid, invalidSrid]);
 
   const buildRequest = () => {
     const request: CommitImportRequest = {
       title: name.trim(),
       summary: description.trim() || null,
       visibility,
-      srid_override: sridOverride.trim()
-        ? parseInt(sridOverride.trim(), 10)
-        : null,
+      srid_override: draftSrid,
     };
 
     if (showGeomSection && geomMode !== 'none') {
@@ -232,17 +237,17 @@ export function ImportMetadataForm({
 
   const requestCallbackRef = useRef(onDraftChange);
   const draftRequest = buildRequest();
-  const draftKey = JSON.stringify(draftRequest);
+  const draftKey = JSON.stringify(invalidSrid ? { ...draftRequest, invalidSrid: sridOverride } : draftRequest);
   useEffect(() => {
     requestCallbackRef.current = onDraftChange;
   });
   useEffect(() => {
-    requestCallbackRef.current?.(JSON.parse(draftKey) as CommitImportRequest);
+    requestCallbackRef.current?.(JSON.parse(draftKey) as ImportDraft);
   }, [draftKey]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submittingRef.current || missingCrs) return;
+    if (submittingRef.current || crsBlocksCommit) return;
     submittingRef.current = true;
     // Reset after the commit callback completes (or fails)
     queueMicrotask(() => { submittingRef.current = false; });
@@ -333,7 +338,9 @@ export function ImportMetadataForm({
                 id={fieldId('import-crs')}
                 type="number"
                 min={1}
+                max={MAX_IMPORT_SRID}
                 required={crsRequired}
+                aria-invalid={invalidSrid}
                 ref={(input) => {
                   if (!input || !focusCrsRef.current) return;
                   focusCrsRef.current = false;
@@ -342,10 +349,11 @@ export function ImportMetadataForm({
                 aria-describedby={`${warnOutsideLonLat ? `${fieldId('import-crs-warning')} ` : ''}${fieldId('import-crs-help')}`}
                 placeholder={t('metadata.crsPlaceholderEmpty')}
                 value={sridOverride}
+                onInput={(e) => setBadInput(e.currentTarget.validity.badInput)}
                 onChange={(e) => setSridOverride(e.target.value)}
               />
               <p id={fieldId('import-crs-help')} className="text-xs text-muted-foreground">
-                {crsHelpText ?? (detectedCrs
+                {invalidSrid ? t('metadata.crsInvalid', { max: MAX_IMPORT_SRID }) : crsHelpText ?? (detectedCrs
                   ? t('metadata.crsReplaceHelp', { crs: detectedCrs })
                   : t('metadata.crsHelpText'))}
               </p>
@@ -608,7 +616,7 @@ export function ImportMetadataForm({
             </>
           )}
 
-          <Button type="submit" disabled={isCommitting || !name.trim() || missingCrs}>
+          <Button type="submit" disabled={isCommitting || !name.trim() || crsBlocksCommit}>
             {isCommitting && <Loader2 className="size-4 animate-spin" />}
             {isCommitting ? t('metadata.importing') : t('metadata.importDataset')}
           </Button>

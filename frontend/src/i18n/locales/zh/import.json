@@ -153,6 +153,7 @@
     "heroDescEmpty_one": "{{count}} 个数据集没有任何行。使用前请先检查。",
     "heroDescEmpty_many": "{{count}} 个数据集没有任何行。使用前请先检查。",
     "heroDescEmpty_other": "{{count}} 个数据集没有任何行。使用前请先检查。",
+    "archiveLeftOut": "本次导入忽略了 ZIP 中的以下格式：{{formats}}。如有需要，请单独上传。",
     "emptyDataset": "此数据集没有任何行。数据源或所选图层可能为空。",
     "heroDescTilesets": "可在 3D Tiles 客户端中加载。瓦片集 URL 位于数据集的“访问”选项卡中。",
     "statDatasets": "数据集",
@@ -173,7 +174,7 @@
     "partialFailed_one": "{{count}} 个失败或取消",
     "partialFailed_many": "{{count}} 个失败或取消",
     "partialFailed_other": "{{count}} 个失败或取消",
-    "partialDesc": "部分导入未完成。请查看失败的任务，并打开已就绪的数据集。",
+    "partialDesc": "部分导入未完成。请查看失败的任务，并打开已添加的数据集。",
     "heroDescTables": "行和表结构已可供查询及复用。非空间表没有地图预览。",
     "heroDescMixed": "数据集已在目录中就绪。打开各数据集可查看数据和访问方式。",
     "failedJobs": "失败或取消的任务"
@@ -421,7 +422,7 @@
     "tiles3dDesc": "解压后原样提供给 3D Tiles 客户端。",
     "partialDesc": "部分导入失败或取消。请查看任务详情。",
     "partialStatus": "需要处理",
-    "completeTableDesc": "行和表结构可供查询及复用；没有地图预览。",
+    "completeTableDesc": "表已添加到目录。非空间表没有地图预览。",
     "completeTilesetDesc": "在数据集的“访问”标签页获取 3D Tiles 客户端网址。",
     "completePointCloudDesc": "在数据集的“访问”标签页获取 COPC 文件网址。",
     "completeDesc": "已完成的数据集可在目录中查看。",
@@ -535,6 +536,7 @@
   "metadata": {
     "title": "导入设置",
     "crsDetected": "检测到的 CRS：EPSG:{{crs}}（自动检测；无需覆盖）",
+    "crsInvalid": "请输入 1 到 {{max}} 之间的整数作为 EPSG 代码。",
     "crsReplace": "使用其他 CRS",
     "crsReplaceHelp": "请输入坐标所用的 EPSG 代码。留空则使用 EPSG:{{crs}}。",
     "crsOutsideLonLat": "此文件中的部分坐标超出经纬度范围。如果文件使用的不是 EPSG:4326，请输入其所用的 EPSG 代码；否则超出范围的几何将在导入时被移除。",

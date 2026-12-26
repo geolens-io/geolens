@@ -32,7 +32,7 @@ PreviewFn = Callable[..., Awaitable[dict[str, Any]]]
 def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
     """Whether data read as EPSG:4326 has coordinates that can't be degrees.
 
-    Longitudes up to 360 pass, since the import shifts them back to -180..180.
+    The import shifts 0..360 longitudes only when none are negative.
     A layer without usable coordinates has no extent, or one that isn't finite.
     """
     extent = info.get("extent")
@@ -52,7 +52,8 @@ def _outside_lonlat(path: str, info: dict[str, Any]) -> bool:
     ):
         return False
     west, south, east, north = extent[:4]
-    return west < -180 or east > 360 or south < -90 or north > 90
+    east_limit = 180 if west < 0 else 360
+    return west < -180 or east > east_limit or south < -90 or north > 90
 
 
 async def _add_review_facts(

@@ -3,6 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from 'react-i18next';
 import { Layers, X, ChevronDown, ChevronRight, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -16,7 +17,7 @@ import { isRasterPreview, isFilePreview, isTilesetPreview, isPointCloudPreview, 
 import { getBoundingVolumeLabel, getGeometryTypeLabel } from '@/i18n/labels';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { useReportDialog } from '@/lib/report';
-import type { FileEntry, CommitImportRequest, FilePreviewResponse } from '@/types/api';
+import type { FileEntry, CommitImportRequest, ImportDraft, FilePreviewResponse } from '@/types/api';
 
 
 /**
@@ -220,13 +221,13 @@ function ReviewFormBlock({
   isCommitting: boolean;
   onCommitSingle: (entryId: string, request: CommitImportRequest) => void;
   onGeometryDraftChange: (entryId: string, draft: GeometryDraft) => void;
-  onDraftChange?: (entryId: string, request: CommitImportRequest) => void;
+  onDraftChange?: (entryId: string, request: ImportDraft) => void;
 }) {
   const { t } = useTranslation('import');
   const preview = entry.previewData;
   if (!preview) return null;
   const initialRequest = entry.draftRequest ?? entry.commitRequest;
-  const handleDraft = (request: CommitImportRequest) => onDraftChange?.(entry.id, request);
+  const handleDraft = (request: ImportDraft) => onDraftChange?.(entry.id, request);
 
   if (isTilesetPreview(preview) || isPointCloudPreview(preview)) {
     return (
@@ -277,7 +278,7 @@ interface BulkReviewListProps {
   onRemove: (entryId: string) => void;
   onSheetChange?: (entryId: string, layerName: string) => void;
   /** Reports what an entry's form holds, so it outlives this list. */
-  onDraftChange?: (entryId: string, request: CommitImportRequest) => void;
+  onDraftChange?: (entryId: string, request: ImportDraft) => void;
   // Optional fan-out prop — single-layer-only consumers can omit
   onIngestAllLayers?: (entryId: string) => void;
   isCommitting: boolean;
@@ -301,12 +302,14 @@ export function BulkReviewList({
 
   const lacksCrs = useCallback(
     (e: FileEntry) =>
-      needsCrs(e.previewData) && !(drafts[e.id] ? drafts[e.id].srid : e.commitRequest?.srid_override),
+      Boolean(drafts[e.id]?.invalidSrid)
+      || (needsCrs(e.previewData) && !enteredSrid(e.draftRequest ?? e.commitRequest, drafts[e.id])),
     [drafts],
   );
   // Each layer has its own CRS, and a bulk import of the layers carries none.
   const layersNote = (e: FileEntry): string | null => {
     if (!isFilePreview(e.previewData!)) return null;
+    if (drafts[e.id]?.invalidSrid) return t('metadata.crsInvalid', { max: MAX_IMPORT_SRID });
     if (needsCrs(e.previewData)) return t('bulk.layersNeedCrs');
     const srid = drafts[e.id]?.srid;
     return srid && srid !== e.previewData.crs ? t('bulk.layersIgnoreCrs') : null;
@@ -327,7 +330,7 @@ export function BulkReviewList({
   const handleGeometryDraft = useCallback((entryId: string, draft: GeometryDraft) => {
     setDrafts((prev) => {
       const old = prev[entryId];
-      if (old && old.geometry === draft.geometry && old.srid === draft.srid) return prev;
+      if (old && old.geometry === draft.geometry && old.srid === draft.srid && old.invalidSrid === draft.invalidSrid) return prev;
       return { ...prev, [entryId]: draft };
     });
   }, []);
@@ -677,12 +680,22 @@ export function BulkReviewList({
         </div>
       </div>
       <Dialog open={confirmDefaults !== null} onOpenChange={(open) => { if (!open) setConfirmDefaults(null); }}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('bulk.defaultsConfirmTitle')}</DialogTitle>
             <DialogDescription>
               {t('bulk.defaultsConfirmDescription')}
               {entries.some((e) => pillStatus(e) === 'check-crs') && ` ${t('bulk.defaultsConfirmCheckCrs')}`}
+              {entries.map((entry) => {
+                if (entry.status !== 'preview' || lacksCrs(entry)) return null;
+                const formats = leftOutFormats(entry.previewData);
+                return formats.length > 0 && (
+                  <span key={entry.id} className="mt-2 block [overflow-wrap:anywhere]">
+                    <strong>{entry.fileName}</strong>{' '}
+                    {t('preview.archiveLeftOut', { formats: formats.join(', ') })}
+                  </span>
+                );
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

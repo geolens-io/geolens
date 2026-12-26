@@ -6,6 +6,7 @@ import { randomId } from '@/lib/random-id';
 import { detectedGeometryRequest, inferImportedKind, isFilePreview, needsCrs, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
+  ImportDraft,
   DataKind,
   FilePreviewResponse,
   RasterPreviewResponse,
@@ -72,7 +73,7 @@ export interface UploadSessionEntry {
   /** The latest commit's request, so a retry starts from what the user entered. */
   request: CommitImportRequest | null;
   /** What the review form holds, so a remount or a bulk commit can read it. */
-  draft: CommitImportRequest | null;
+  draft: ImportDraft | null;
   /** Set once `committed`. */
   submitted: UploadSubmission | null;
   /** Per-layer outcome of this entry's failed fan-out commit. */
@@ -221,7 +222,7 @@ export function startLayerPreview(id: string, jobId: string, layerName: string):
 }
 
 /** Keep what the entry's review form holds. Silent, since the form already shows it. */
-export function setUploadEntryDraft(id: string, draft: CommitImportRequest): void {
+export function setUploadEntryDraft(id: string, draft: ImportDraft): void {
   const entry = current?.entries.get(id);
   if (entry) entry.draft = draft;
 }
@@ -329,6 +330,7 @@ export async function commitUploadEntries(
 ): Promise<void> {
   const entries = Array.from(current?.entries.values() ?? []).filter(
     (entry) => entry.status === 'preview' && entry.jobId
+      && entry.draft?.invalidSrid == null
       && (!needsCrs(entry.previewData) || entry.draft?.srid_override),
   );
   if (entries.length === 0) return;

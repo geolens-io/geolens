@@ -322,6 +322,9 @@ export type CommitImportRequest = Omit<components['schemas']['CommitRequest'], '
   strict_cog?: boolean;
 };
 
+// Keep an invalid entry editable across remounts without putting it in srid_override.
+export type ImportDraft = CommitImportRequest & { invalidSrid?: string };
+
 export type CommitImportResponse = components['schemas']['CommitResponse'];
 
 export type CollectionResponse = components['schemas']['CollectionResponse'];
@@ -800,7 +803,7 @@ export interface FileEntry {
   /** The latest commit's request, so a refused commit's review keeps the user's edits. */
   commitRequest?: CommitImportRequest | null;
   /** What the review form holds, committed or not, so a remount starts from it. */
-  draftRequest?: CommitImportRequest | null;
+  draftRequest?: ImportDraft | null;
 }
 
 /** Canonical data-kind union used by TypeTag, StatusPill, and import utilities */

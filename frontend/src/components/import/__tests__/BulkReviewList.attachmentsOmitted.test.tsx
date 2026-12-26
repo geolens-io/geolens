@@ -1,4 +1,5 @@
-import { render, screen } from '@/test/test-utils';
+import userEvent from '@testing-library/user-event';
+import { render, screen, within } from '@/test/test-utils';
 import type { FileEntry } from '@/types/api';
 import { BulkReviewList } from '../BulkReviewList';
 
@@ -63,6 +64,26 @@ describe('BulkReviewList, a ZIP read in part', () => {
   it('names the formats the import leaves out', () => {
     renderList({ left_out_formats: ['GeoJSON', 'GeoTIFF'] });
     expect(screen.getByText(/leaves out: GeoJSON, GeoTIFF\./)).toBeVisible();
+  });
+
+  it('identifies omitted formats from an unopened second file before confirming defaults', async () => {
+    const user = userEvent.setup();
+    render(
+      <BulkReviewList
+        entries={[
+          { ...entry({}), id: 'first', fileName: 'first.zip', jobId: 'first' },
+          entry({ left_out_formats: ['GeoJSON'] }),
+        ]}
+        onCommitSingle={vi.fn()}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        isCommitting={false}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Import All with Defaults' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/survey.gdb.zip/)).toBeVisible();
+    expect(dialog.getByText(/leaves out: GeoJSON/)).toBeVisible();
   });
 
   it('says nothing when the whole ZIP is imported', () => {

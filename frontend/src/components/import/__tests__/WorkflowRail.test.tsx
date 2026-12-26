@@ -17,7 +17,8 @@ describe('WorkflowRail', () => {
   it('marks a finished table workflow complete and describes the nonspatial result', () => {
     render(<WorkflowRail mode="upload" phase="tracking" outcome="complete" completedKinds={['table']} />);
 
-    expect(screen.getByText(/Rows and schema are ready to query and reuse/)).toBeInTheDocument();
+    expect(screen.getByText(/Tables are in the catalog/)).toBeInTheDocument();
+    expect(screen.queryByText(/Rows and schema are ready/)).not.toBeInTheDocument();
     expect(screen.getByText('Import & catalog').parentElement).toHaveTextContent('✓');
     expect(screen.getByText('COPC point cloud')).toBeInTheDocument();
   });

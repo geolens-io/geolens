@@ -485,6 +485,20 @@ describe('StacImportForm selection cap', () => {
     expect(screen.queryByRole('button', { name: 'stac.loadMore' })).not.toBeInTheDocument();
   });
 
+  test('two full pages with an overlapping item keep the next cursor even with a capped count', async () => {
+    const scenes = Array.from({ length: 99 }, (_, i) => `scene-${i}`);
+    const user = await driveToItemsStep(page(scenes.slice(0, 50), { matched: 50, next_page: { token: 'x' } }));
+    mockSearchStacItems.mockResolvedValueOnce(page(scenes.slice(49), { matched: 50, next_page: { token: 'y' } }));
+    await user.click(screen.getByRole('button', { name: 'stac.loadMore' }));
+    expect(await screen.findByText('scene-98')).toBeInTheDocument();
+    expect(screen.getAllByText('scene-49')).toHaveLength(1);
+    const loadMore = screen.getByRole('button', { name: 'stac.loadMore' });
+    mockSearchStacItems.mockResolvedValueOnce(page(['last']));
+    await user.click(loadMore);
+    expect(await screen.findByText('last')).toBeInTheDocument();
+    expect(mockSearchStacItems.mock.calls[2][0].next_page).toEqual({ token: 'y' });
+  });
+
   test('Load more stays after a full page, since the count may be capped', async () => {
     const ids = Array.from({ length: 50 }, (_, i) => `scene-${i}`);
     await driveToItemsStep(page(ids, { matched: 50, next_page: { token: 'x' } }));

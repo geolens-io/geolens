@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueries } from '@tanstack/react-query';
 import { AlertCircle, ArrowRight, CheckCircle2, Layers, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { leftOutFormats } from '@/lib/import-preview';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { JobProgress } from './JobProgress';
@@ -76,7 +77,10 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
   const completedEntries = trackable.flatMap((entry, index) => {
     const job = jobQueries[index]?.data;
     if (job?.status !== 'complete' || !job.dataset_id) return [];
+    const formats = leftOutFormats(entry.previewData);
     return [{
+      omitted: formats.length > 0 ? t('complete.archiveLeftOut', { formats: formats.join(', ') }) : null,
+      warnings: formats.length > 0 || hasIngestWarnings(job),
       datasetId: job.dataset_id,
       title: entry.submittedTitle ?? job.source_filename ?? entry.fileName,
       visibility: entry.submittedVisibility ?? 'private',
@@ -116,7 +120,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
     const status = jobQueries[index]?.data?.status;
     return status === 'failed' || status === 'cancelled';
   });
-  const hasWarnings = completedEntries.some((entry) => hasIngestWarnings(entry.job));
+  const hasWarnings = completedEntries.some((entry) => entry.warnings);
   const emptyCount = completedEntries.filter((entry) => hasNoRows(entry.job)).length;
   const failedCount = stagingFailures.reduce(
     (count, entry) => count + (entry.rejectedLayerCount ?? 1),
@@ -148,7 +152,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
   );
 
   if (allDone) {
-    const needsLook = failedCount > 0 || emptyCount > 0;
+    const needsLook = failedCount > 0 || emptyCount > 0 || hasWarnings;
     return (
       <div className="space-y-4">
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
@@ -223,7 +227,8 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <Badge variant="outline" className="text-2xs">{getVisibilityLabel(t, entry.visibility)}</Badge>
                   </div>
                 </div>
-                <StatusPill status={hasIngestWarnings(entry.job) || hasNoRows(entry.job) ? 'warnings' : 'complete'} />
+                <StatusPill status={entry.warnings || hasNoRows(entry.job) ? 'warnings' : 'complete'} />
+                {entry.omitted && <p className="col-span-full text-sm">{entry.omitted}</p>}
                 {hasNoRows(entry.job) && <EmptyDatasetNotice className="col-span-full" />}
                 <IngestWarningsBanner job={entry.job} className="col-span-full" />
               </div>
@@ -334,10 +339,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
           <div className="flex items-center gap-2 mb-3">
             <CheckCircle2 className="size-4 text-success" />
             <p className="text-sm font-semibold">
-              {t('bulk.readyTitle', {
-                count: completedEntries.length,
-                defaultValue: `${completedEntries.length} ${completedEntries.length === 1 ? 'dataset' : 'datasets'} ready`,
-              })}
+              {t(emptyCount || hasWarnings ? 'complete.partialAdded' : 'bulk.readyTitle', { count: completedEntries.length })}
             </p>
           </div>
           <div className="grid gap-2 lg:grid-cols-2">
@@ -353,6 +355,7 @@ export function BulkTrackingList({ entries, onReset, autoOpenVrt = false, onOutc
                     <ArrowRight className="ms-1 size-3 rtl-mirror" />
                   </Link>
                 </Button>
+                {entry.omitted && <p className="w-full text-sm">{entry.omitted}</p>}
                 {hasNoRows(entry.job) && <EmptyDatasetNotice className="w-full" />}
                 <IngestWarningsBanner job={entry.job} className="w-full" compact />
               </div>

@@ -163,7 +163,9 @@ export function StacImportForm() {
   const [catalogInfo, setCatalogInfo] = useState<StacConnectResponse | null>(null);
   const [collections, setCollections] = useState<StacCollectionSummary[]>([]);
   const [selectedCollection, setSelectedCollection] = useState<StacCollectionSummary | null>(null);
-  const [searchResult, setSearchResult] = useState<{ items: StacItemSummary[]; matched: number | null }>({ items: [], matched: null });
+  const [searchResult, setSearchResult] = useState<StacImportContext['searchResult']>({
+    items: [], matched: null, pageSize: 0,
+  });
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -211,7 +213,7 @@ export function StacImportForm() {
   const matchedCount = searchResult.matched;
   // Some catalogs cap or estimate the count, so a full last page may still have a next one.
   const allListed = matchedCount != null && searchResult.items.length >= matchedCount
-    && searchResult.items.length % PAGE_SIZE !== 0;
+    && searchResult.pageSize < PAGE_SIZE;
   useEffect(() => {
     if (items.some((i) => i.cloud_cover != null)) setCloudCoverSeen(true);
   }, [items]);
@@ -270,7 +272,7 @@ export function StacImportForm() {
     setCatalogInfo(null);
     setCollections([]);
     setSelectedCollection(null);
-    setSearchResult({ items: [], matched: null });
+    setSearchResult({ items: [], matched: null, pageSize: 0 });
     setSelectedItems(new Set());
     setStartDate('');
     setEndDate('');
@@ -347,7 +349,7 @@ export function StacImportForm() {
         ...(auth ? { auth } : {}),
       });
       if (gen !== searchGenRef.current) return;
-      setSearchResult({ items: result.items, matched: result.matched ?? null });
+      setSearchResult({ items: result.items, matched: result.matched ?? null, pageSize: result.items.length });
       setNextPage(result.next_page ?? null);
       setSelectedItems(new Set());
       setStep('items');
@@ -420,7 +422,7 @@ export function StacImportForm() {
         ...(auth ? { auth } : {}),
       });
       if (!mountedRef.current || gen !== searchGenRef.current) return;
-      setSearchResult({ items: result.items, matched: result.matched ?? null });
+      setSearchResult({ items: result.items, matched: result.matched ?? null, pageSize: result.items.length });
       setNextPage(result.next_page ?? null);
       setAppliedFilters(built.filters);
       setSelectedItems(new Set());
@@ -457,6 +459,7 @@ export function StacImportForm() {
         return {
           items: [...prev.items, ...result.items.filter((i) => !seen.has(i.id))],
           matched: result.matched ?? prev.matched,
+          pageSize: result.items.length,
         };
       });
       setNextPage(result.next_page ?? null);

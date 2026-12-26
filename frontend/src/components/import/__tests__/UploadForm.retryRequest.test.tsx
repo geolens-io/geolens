@@ -197,6 +197,36 @@ describe('review drafts', () => {
     ]);
   });
 
+  test.each([
+    ['3857.5', true],
+    ['-1', true],
+    ['999000', true],
+    ['3857.5', false],
+  ] as const)('a batch leaves invalid EPSG %s in review (required: %s)', async (value, required) => {
+    const user = userEvent.setup();
+    droppedFiles = ['a.zip', 'b.geojson'].map((name) => new File(['x'], name));
+    mockUploadFile.mockImplementation(async (file: File) => ({ job_id: file.name }));
+    mockPreviewFile.mockImplementation(async (jobId: string) => ({
+      ...PREVIEW, job_id: jobId, source_filename: jobId, crs_required: required && jobId === 'a.zip',
+    }));
+    mockCommitImport.mockResolvedValue({});
+    render(<UploadForm />);
+    await user.click(screen.getByTestId('simulate-drop'));
+    const input = (await screen.findAllByLabelText('metadata.crsLabel'))[0];
+    await user.type(input, value);
+    await user.click(screen.getByRole('button', { name: 'bulk.importAllDefaults' }));
+    await user.click(screen.getByRole('button', { name: 'bulk.confirmDefaults' }));
+
+    expect(mockCommitImport.mock.calls).toEqual([['b.geojson', { title: 'b' }]]);
+    expect(screen.getByText('status.needsCrs')).toBeVisible();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    await user.clear(input);
+    await user.type(input, '3857');
+    await user.click(screen.getByRole('button', { name: 'bulk.importAllDefaults' }));
+    await user.click(screen.getByRole('button', { name: 'bulk.confirmDefaults' }));
+    expect(mockCommitImport).toHaveBeenLastCalledWith('a.zip', { title: 'a', srid_override: 3857 });
+  });
+
   test('a kept review commits the layer it shows', async () => {
     const user = userEvent.setup();
     mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });

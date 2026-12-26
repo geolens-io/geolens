@@ -277,6 +277,8 @@ async def test_import_preview_passes_any_ceiling_refusal_through(
     [
         ("lv95.geojson", "GeoJSON", [[2600000, 1200000]], (False, True, [])),
         ("one-bad.geojson", "GeoJSON", [[7, 47], [8, 46], [700, 47]], (False, True, [])),
+        ("mixed.geojson", "GeoJSON", [[-10, 0], [200, 1]], (False, True, [])),
+        ("shift.geojson", "GeoJSON", [[0, 0], [200, 1]], (False, False, [])),
         ("lonlat.geojson", "GeoJSON", [[7, 47]], (False, False, [])),
         ("empty.geojson", "GeoJSON", [], (False, False, [])),
         ("nullgeom.geojson", "GeoJSON", [None], (False, False, [])),
