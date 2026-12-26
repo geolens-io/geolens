@@ -1415,15 +1415,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Metadata facade preserves the import and patch surface used by extensions and
     # callers.
     "backend/app/processing/ingest/metadata.py": 169,
-    # Ingest API router debt, including the commit door's token scheme check and the
-    # commit doors' dataset-count check; split upload, import and registration
-    # endpoints before raising further. Each upload door branches once per 3D upload
-    # kind: a 3D Tiles tileset and a COPC point cloud. Preview holds a per-account slot,
-    # passes a raster's size refusal through with its code and says when a
-    # geodatabase's attachment tables were left out, when the CRS needs the user and
-    # which formats of a ZIP are left out. A commit without a layer name is refused
-    # for a file with features in several.
-    "backend/app/processing/ingest/router.py": 1719,
+    # Upload, preview, import and registration share this router. Preview reports
+    # size limits, omitted files and the source CRS each layer needs. Commits name
+    # a layer when several have features. Split by endpoint before expanding it.
+    "backend/app/processing/ingest/router.py": 1728,
     # One reader for untrusted COPC files: header, VLRs, hierarchy lookups,
     # chunk table, the checks before the decode child and the published extent.
     "backend/app/processing/ingest/pointcloud.py": 1085,
@@ -1490,13 +1485,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # and failure settlement, and the task name that keeps earlier workers off
     # a manifest version 2 create. The warning for what a file leaves out is here.
     "backend/app/processing/ingest/tasks_vector.py": 1251,
-    # GDAL environments, timeouts, reaping and error sanitization share one process
-    # boundary. Which layers a geodatabase offers is decided in gdal_drivers.py;
-    # each read path here says whether attachment tables were left out, and the text
-    # fallback lists the layers too, so a loader knows when a choice is needed.
-    # The default layer is the one an import without a choice would load.
-    # Preview checks the bounds of the sampled features without rereading the source.
-    "backend/app/processing/ingest/ogr.py": 2070,
+    # Keep GDAL options, timeouts and process cleanup together. The same report
+    # supplies layer choices, source CRS requirements and sampled bounds. Both
+    # JSON and text readers report when attachment tables were left out.
+    "backend/app/processing/ingest/ogr.py": 2099,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
     "backend/app/processing/ingest/validation.py": 1213,

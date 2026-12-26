@@ -732,7 +732,7 @@
     "createVrtMosaic": "Create VRT Mosaic",
     "importAsVrt": "Import as VRT Mosaic",
     "ingestAllLayers": "Ingest all {{count}} layers as separate datasets",
-    "layersNeedCrs": "This layer has no CRS, so the layers can't be imported together. Choose a layer and enter its CRS below. To import another layer, upload the file again.",
+    "layersNeedCrs": "The layers can't be imported together. Enter a source CRS for {{layers}}. Import one layer at a time and upload the file again for each additional layer.",
     "uploadProgressLabel": "Upload progress for {{name}}",
     "toggleDetails": "Show or hide details for {{name}}",
     "removeNamedFile": "Remove {{name}}",

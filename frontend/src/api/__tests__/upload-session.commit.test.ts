@@ -118,6 +118,25 @@ describe('upload commit policy', () => {
     expect(peekUploadBatch()?.entries.find((e) => e.id === 'csv')?.submitted?.kind).toBe('vector');
   });
 
+  test('a missing CRS on another layer prevents queuing any layers but leaves individual import available', async () => {
+    const layers = [{ name: 'roads', crs_required: false }, { name: 'zones', crs_required: true }];
+    const preview = { job_id: 'job-multi', layers, geometry_type: 'Point' };
+    mockUploadFile.mockResolvedValueOnce({ job_id: 'job-multi' });
+    mockPreviewFile.mockResolvedValueOnce({ ...preview, layer_name: 'roads', crs: 4326 });
+    startUploadEntry('multi', new File([''], 'survey.zip'), false);
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    await mockCommitFanOut.withImplementation(async () => ({ results: [] }), async () => {
+      await expect(commitUploadFanOut('multi')).resolves.toBeNull();
+      expect(mockCommitFanOut).not.toHaveBeenCalled();
+    });
+    mockPreviewFile.mockResolvedValueOnce({ ...preview, layer_name: 'zones', crs_required: true });
+    startLayerPreview('multi', 'job-multi', 'zones');
+    await vi.waitFor(() => expect(statusOf('multi')).toBe('preview'));
+    mockCommitImport.mockResolvedValueOnce({});
+    await commitUploadEntry('multi', { title: 'Zones', srid_override: 2056 });
+    expect(mockCommitImport).toHaveBeenCalledWith('job-multi', { title: 'Zones', layer_name: 'zones', srid_override: 2056 });
+  });
+
   test('partial fan-out derives requests and tracking kind and waits for results acknowledgement', async () => {
     await startMultiLayerEntry();
     mockCommitFanOut.mockResolvedValueOnce({ results: [

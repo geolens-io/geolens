@@ -142,6 +142,45 @@ describe('BulkReviewList with a file that needs a CRS', () => {
     expect(screen.getByText('1 ready')).toBeInTheDocument();
   });
 
+  it.each([true, false])('keeps a mixed ZIP out of Ingest all when the first layer needs a CRS: %s', async (missingFirst) => {
+    const user = userEvent.setup();
+    const onCommitSingle = vi.fn();
+    const onIngestAllLayers = vi.fn();
+    const missing = { name: 'zones', crs_required: true, feature_count: 2 };
+    const known = { name: 'places', crs_required: false, feature_count: 2 };
+    const layers = missingFirst ? [missing, known] : [known, missing];
+    const review = (layer: typeof missing) => (
+      <BulkReviewList
+        entries={[withPreview('a', {
+          layer_name: layer.name, crs: layer.crs_required ? null : 4326, crs_required: layer.crs_required, layers,
+        })]}
+        onCommitSingle={onCommitSingle}
+        onCommitAll={vi.fn()}
+        onRemove={vi.fn()}
+        onIngestAllLayers={onIngestAllLayers}
+        isCommitting={false}
+      />
+    );
+    const view = render(review(layers[0]));
+    for (const layer of layers) {
+      view.rerender(review(layer));
+      const all = screen.getByTestId('ingest-all-layers-a');
+      expect(all).toBeDisabled();
+      expect(all).toHaveAccessibleDescription(/zones/);
+      expect(all).not.toHaveAccessibleDescription(/places/);
+      await user.click(all);
+      const submit = screen.getByRole('button', { name: 'Import Dataset' });
+      if (layer.crs_required) expect(submit).toBeDisabled();
+      else expect(submit).toBeEnabled();
+    }
+    view.rerender(review(missing));
+    await user.type(screen.getByLabelText('CRS Override'), '2056');
+    expect(screen.getByTestId('ingest-all-layers-a')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Import Dataset' }));
+    expect(onCommitSingle).toHaveBeenCalledWith('a', expect.objectContaining({ srid_override: 2056 }));
+    expect(onIngestAllLayers).not.toHaveBeenCalled();
+  });
+
   it('does not offer to import every layer of a file that needs a CRS', () => {
     const layers = [{ name: 'zones' }, { name: 'places' }];
     render(

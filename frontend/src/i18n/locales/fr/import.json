@@ -641,7 +641,7 @@
     "createVrtMosaic": "Créer un mosaïque VRT",
     "importAsVrt": "Importer en mosaïque VRT",
     "ingestAllLayers": "Ingérer les {{count}} couches comme jeux de données séparés",
-    "layersNeedCrs": "Cette couche n'a pas de SCR ; les couches ne peuvent donc pas être importées ensemble. Choisissez une couche et saisissez son SCR ci-dessous. Pour importer une autre couche, téléversez à nouveau le fichier.",
+    "layersNeedCrs": "Les couches ne peuvent pas être importées ensemble. Saisissez le SCR source de {{layers}}. Importez une couche à la fois et téléversez à nouveau le fichier pour chaque couche supplémentaire.",
     "activeJobs": "Tâches actives et récentes",
     "detectingHint": "Chargement & détection…",
     "importingFiles_one": "Importation de {{count}} fichier",

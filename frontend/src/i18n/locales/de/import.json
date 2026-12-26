@@ -641,7 +641,7 @@
     "createVrtMosaic": "VRT-Mosaik erstellen",
     "importAsVrt": "Als VRT-Mosaik importieren",
     "ingestAllLayers": "Alle {{count}} Ebenen als separate Datensätze importieren",
-    "layersNeedCrs": "Diese Ebene hat kein CRS, daher können die Ebenen nicht zusammen importiert werden. Wählen Sie eine Ebene und geben Sie unten ihr CRS ein. Um eine weitere Ebene zu importieren, laden Sie die Datei erneut hoch.",
+    "layersNeedCrs": "Die Ebenen können nicht zusammen importiert werden. Geben Sie für {{layers}} ein Quell-CRS ein. Importieren Sie jeweils eine Ebene und laden Sie die Datei für jede weitere Ebene erneut hoch.",
     "activeJobs": "Aktive und aktuelle Jobs",
     "detectingHint": "Hochladen & Erkennen…",
     "importingFiles_one": "{{count}} Datei wird importiert",

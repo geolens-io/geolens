@@ -14,6 +14,7 @@ import structlog
 
 from app.core.config import settings
 from app.core.failure_reason import FixedReason
+from app.core.missing_crs import check_missing_crs
 from app.core.crs_uri import parse_crs_uri
 from app.core.runtime.staging import (
     GDAL_HEADER_FILE_REDIRECT_ENV,
@@ -508,6 +509,7 @@ class OgrinfoResult(TypedDict, total=False):
     columns: list[dict[str, str]]
     sample_rows: list[dict]
     all_layers: list[dict] | None
+    layer_crs_required: dict[str, bool]
     attachments_omitted: bool | None
     # The file holds a layer that all_layers doesn't offer.
     layers_omitted: bool
@@ -813,8 +815,28 @@ def extract_srid_from_json(coord_system: dict) -> int | None:
     return None
 
 
+def _layer_geometry(layer: dict) -> tuple[str | None, dict]:
+    fields = layer.get("geometryFields") or []
+    first = fields[0] if fields else {}
+    coord_system = layer.get("coordinateSystem") or first.get("coordinateSystem")
+    return first.get("type"), coord_system or {}
+
+
+def _layer_needs_crs(path: str, driver: str | None, layer: dict) -> bool:
+    geometry_type, coord_system = _layer_geometry(layer)
+    return bool(
+        check_missing_crs(
+            file_path=path,
+            has_geometry=geometry_type is not None,
+            detected_srid=extract_srid_from_json(coord_system),
+            srid_override=None,
+            driver=driver,
+        )
+    )
+
+
 def _extract_common_layer_metadata(
-    data: dict, layer_name: str | None
+    data: dict, layer_name: str | None, *, file_path: str | None = None
 ) -> tuple[dict, dict]:
     """Extract the target layer and common metadata from parsed ogrinfo JSON.
 
@@ -867,16 +889,9 @@ def _extract_common_layer_metadata(
                 target_layer = lyr
                 break
 
-    geom_fields = target_layer.get("geometryFields", [])
-    geometry_type: str | None = None
-    coord_system = target_layer.get("coordinateSystem", {})
-    if geom_fields:
-        geometry_type = geom_fields[0].get("type")
-        # coordinateSystem may be nested inside geometryFields
-        if not coord_system:
-            coord_system = geom_fields[0].get("coordinateSystem", {})
-    srid = extract_srid_from_json(coord_system or {})
-    crs_ident = ((coord_system or {}).get("projjson") or {}).get("id") or {}
+    geometry_type, coord_system = _layer_geometry(target_layer)
+    srid = extract_srid_from_json(coord_system)
+    crs_ident = (coord_system.get("projjson") or {}).get("id") or {}
 
     columns = [
         {
@@ -887,6 +902,7 @@ def _extract_common_layer_metadata(
         for f in target_layer.get("fields", [])
     ]
 
+    geom_fields = target_layer.get("geometryFields", [])
     metadata = {
         "srid": srid,
         "geometry_type": geometry_type,
@@ -905,6 +921,15 @@ def _extract_common_layer_metadata(
             else None
         ),
     }
+    if all_layers and file_path is not None:
+        # The selected layer gets its final CRS check after flag_unresolved_crs.
+        metadata["layer_crs_required"] = {
+            layer.get("name", ""): _layer_needs_crs(
+                file_path, metadata["driver"], layer
+            )
+            for layer in layers
+            if layer is not target_layer
+        }
     _refuse_project_table(metadata)
     return target_layer, metadata
 
@@ -1050,7 +1075,9 @@ async def run_ogrinfo(
     if proc.returncode == 0:
         try:
             data = json.loads(stdout.decode(errors="replace"))
-            _, metadata = _extract_common_layer_metadata(data, layer_name)
+            _, metadata = _extract_common_layer_metadata(
+                data, layer_name, file_path=file_path
+            )
             if layer_name or not metadata["driver"]:
                 # ogrinfo reported only the named layer, or no format.
                 metadata["attachments_omitted"] = attachments_omitted_unread(
@@ -1161,7 +1188,9 @@ async def run_ogrinfo_preview(
     if proc.returncode == 0:
         try:
             data = json.loads(stdout.decode(errors="replace"))
-            target_layer, metadata = _extract_common_layer_metadata(data, layer_name)
+            target_layer, metadata = _extract_common_layer_metadata(
+                data, layer_name, file_path=file_path
+            )
             # A named layer the report lacks goes to the targeted fallback,
             # which fails as ogrinfo does for a missing layer.
             if not layer_name or target_layer.get("name") == layer_name:

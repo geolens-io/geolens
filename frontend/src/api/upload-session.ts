@@ -3,7 +3,7 @@ import { commitFanOut } from './datasets';
 import { ApiError } from './client';
 import { useAuthStore } from '@/stores/auth-store';
 import { randomId } from '@/lib/random-id';
-import { detectedGeometryRequest, inferImportedKind, isFilePreview, needsCrs, stripExtension } from '@/lib/import-preview';
+import { detectedGeometryRequest, inferImportedKind, isFilePreview, layersNeedingCrs, needsCrs, stripExtension } from '@/lib/import-preview';
 import type {
   CommitImportRequest,
   ImportDraft,
@@ -357,6 +357,7 @@ export function commitUploadFanOut(id: string): Promise<FanOutLayerOutcome[] | n
   if (!entry || !preview || !isFilePreview(preview) || !preview.layers || preview.layers.length <= 1) {
     return Promise.resolve(null);
   }
+  if (layersNeedingCrs(preview).length) return Promise.resolve(null);
   const fileBase = stripExtension(preview.source_filename ?? entry.fileName) || 'Untitled';
   const layers = preview.layers.map((layer) => ({
     layer_name: layer.name, title: `${fileBase}: ${layer.name}`,

@@ -14001,6 +14001,11 @@
               }
             ],
             "title": "Field Count"
+          },
+          "crs_required": {
+            "description": "True when this layer needs a source CRS. Import it individually with srid_override.",
+            "title": "Crs Required",
+            "type": "boolean"
           }
         },
         "required": [

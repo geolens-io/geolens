@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from 'react-i18next';
 import { Layers, X, ChevronDown, ChevronRight, LifeBuoy } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
+import { layersNeedingCrs, leftOutFormats, MAX_IMPORT_SRID } from '@/lib/import-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -308,9 +308,10 @@ export function BulkReviewList({
   );
   // Each layer has its own CRS, and a bulk import of the layers carries none.
   const layersNote = (e: FileEntry): string | null => {
-    if (!isFilePreview(e.previewData!)) return null;
+    if (!e.previewData || !isFilePreview(e.previewData)) return null;
+    const names = layersNeedingCrs(e.previewData);
+    if (names.length) return t('bulk.layersNeedCrs', { layers: names.join(', ') });
     if (drafts[e.id]?.invalidSrid) return t('metadata.crsInvalid', { max: MAX_IMPORT_SRID });
-    if (needsCrs(e.previewData)) return t('bulk.layersNeedCrs');
     const srid = drafts[e.id]?.srid;
     return srid && srid !== e.previewData.crs ? t('bulk.layersIgnoreCrs') : null;
   };
@@ -451,6 +452,7 @@ export function BulkReviewList({
           const layerCount = entry.previewData && isFilePreview(entry.previewData)
             ? entry.previewData.layers?.length ?? 0
             : 0;
+          const layerNote = layerCount > 1 && onIngestAllLayers ? layersNote(entry) : null;
           const isExpanded = expandedId === entry.id;
           const canExpand = entry.status === 'preview' || entry.status === 'committing'
             || (entry.status === 'commit-failed' && entry.canRetryFanOut !== false);
@@ -587,15 +589,15 @@ export function BulkReviewList({
                           variant="outline"
                           size="sm"
                           onClick={() => onIngestAllLayers(entry.id)}
-                          disabled={isCommitting || layersNote(entry) !== null || (entry.status !== 'preview' && !entry.canRetryFanOut)}
-                          aria-describedby={layersNote(entry) ? `ingest-all-layers-note-${entry.id}` : undefined}
+                          disabled={isCommitting || layerNote !== null || (entry.status !== 'preview' && !entry.canRetryFanOut)}
+                          aria-describedby={layerNote ? `ingest-all-layers-note-${entry.id}` : undefined}
                           data-testid={`ingest-all-layers-${entry.id}`}
                         >
                           <Layers className="me-1 size-3" />
                           {t('bulk.ingestAllLayers', { count: entry.previewData.layers.length })}
                         </Button>
-                        {layersNote(entry) && (
-                          <p id={`ingest-all-layers-note-${entry.id}`} className="mt-1 text-xs text-muted-foreground">{layersNote(entry)}</p>
+                        {layerNote && (
+                          <p id={`ingest-all-layers-note-${entry.id}`} className="mt-1 wrap-anywhere text-xs text-muted-foreground">{layerNote}</p>
                         )}
                       </div>
                     )}

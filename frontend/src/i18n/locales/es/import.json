@@ -641,7 +641,7 @@
     "createVrtMosaic": "Crear mosaico VRT",
     "importAsVrt": "Importar como mosaico VRT",
     "ingestAllLayers": "Ingerir las {{count}} capas como conjuntos de datos separados",
-    "layersNeedCrs": "Esta capa no tiene CRS, por lo que las capas no se pueden importar juntas. Elija una capa e introduzca su CRS abajo. Para importar otra capa, vuelva a subir el archivo.",
+    "layersNeedCrs": "Las capas no se pueden importar juntas. Introduzca el CRS de origen de {{layers}}. Importe una capa a la vez y vuelva a subir el archivo para cada capa adicional.",
     "activeJobs": "Trabajos activos y recientes",
     "detectingHint": "Cargando y detectando…",
     "importingFiles_one": "Importando {{count}} archivo",

@@ -21,11 +21,13 @@ class LayerPreview:
         name (str):
         feature_count (int | None | Unset):
         field_count (int | None | Unset):
+        crs_required (bool | Unset): True when this layer needs a source CRS. Import it individually with srid_override.
     """
 
     name: str
     feature_count: int | None | Unset = UNSET
     field_count: int | None | Unset = UNSET
+    crs_required: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +45,8 @@ class LayerPreview:
         else:
             field_count = self.field_count
 
+        crs_required = self.crs_required
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +58,8 @@ class LayerPreview:
             field_dict["feature_count"] = feature_count
         if field_count is not UNSET:
             field_dict["field_count"] = field_count
+        if crs_required is not UNSET:
+            field_dict["crs_required"] = crs_required
 
         return field_dict
 
@@ -80,10 +86,13 @@ class LayerPreview:
 
         field_count = _parse_field_count(d.pop("field_count", UNSET))
 
+        crs_required = d.pop("crs_required", UNSET)
+
         layer_preview = cls(
             name=name,
             feature_count=feature_count,
             field_count=field_count,
+            crs_required=crs_required,
         )
 
         layer_preview.additional_properties = d

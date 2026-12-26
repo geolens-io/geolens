@@ -13190,6 +13190,11 @@ export interface components {
             feature_count?: number | null;
             /** Field Count */
             field_count?: number | null;
+            /**
+             * Crs Required
+             * @description True when this layer needs a source CRS. Import it individually with srid_override.
+             */
+            crs_required?: boolean;
         };
         /**
          * LayerRelationship

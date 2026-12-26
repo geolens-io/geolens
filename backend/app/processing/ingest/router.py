@@ -889,8 +889,17 @@ async def preview_file(
     # Persist all_layers into job.user_metadata so the fan-out
     # endpoint's layer-name validation has a non-empty set — otherwise
     # known_layer_names is empty and the 422 guard is a no-op for real uploads.
-    if info.get("all_layers"):
-        await record_preview_layers(db, job.id, info["all_layers"])
+    layers = info.get("all_layers")
+    if layers:
+        await record_preview_layers(db, job.id, layers)
+        required = {
+            **info.get("layer_crs_required", {}),
+            info["layer_name"]: info["crs_required"],
+        }
+        layers = [
+            {**layer, "crs_required": required.get(layer["name"], False)}
+            for layer in layers
+        ]
 
     # Auto-detect geometry columns for non-spatial files (CSV/XLSX with lat/lng or WKT)
     detected_geom_cols = None
@@ -912,7 +921,7 @@ async def preview_file(
         feature_count=info["feature_count"],
         sample_rows=info["sample_rows"],
         layer_name=layer_name if layer_name else info["layer_name"],
-        layers=info.get("all_layers"),
+        layers=layers,
         attachments_omitted=info.get("attachments_omitted"),
         detected_geometry_columns=detected_geom_cols,
     )

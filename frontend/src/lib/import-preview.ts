@@ -38,6 +38,13 @@ export function needsCrs(preview: AnyPreview | null): boolean {
   return isFilePreview(preview) && Boolean(preview.crs_required);
 }
 
+/** A request for every layer carries no individual CRS overrides. */
+export function layersNeedingCrs(preview: FilePreviewResponse): string[] {
+  const names = preview.layers?.filter((layer) => layer.crs_required).map((layer) => layer.name) ?? [];
+  if (needsCrs(preview) && !names.includes(preview.layer_name)) names.push(preview.layer_name);
+  return names;
+}
+
 export function stripExtension(filename: string): string {
   const dot = filename.lastIndexOf('.');
   return dot > 0 ? filename.slice(0, dot) : filename;
