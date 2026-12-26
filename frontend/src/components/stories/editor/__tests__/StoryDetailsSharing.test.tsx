@@ -15,6 +15,7 @@ vi.mock('@/api/stories', async (importOriginal) => ({
 vi.mock('@/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiFetch: vi.fn(),
+  apiFetchBlob: vi.fn(),
 }));
 vi.mock('@/hooks/use-admin-groups', () => ({ useGroupAdmin: () => false }));
 vi.mock('@/api/groups', () => ({ listMyGroups: vi.fn() }));
@@ -105,7 +106,13 @@ function Editor({ loaded, onOpenChange }: { loaded: StoryDraftResponse; onOpenCh
         onOpenChange(next);
       }}
       onSaved={(saved) =>
-        setStory((s) => ({ ...s, title: saved.title, summary: saved.summary, visibility: saved.visibility }))
+        setStory((s) => ({
+          ...s,
+          title: saved.title,
+          summary: saved.summary,
+          cover_asset_id: saved.cover_asset_id,
+          visibility: saved.visibility,
+        }))
       }
       onGroupsSaved={(result) => setStory((s) => ({ ...s, visibility: result.visibility, groups: result.groups }))}
     />
@@ -276,6 +283,23 @@ describe('sharing in the story details dialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('keeps another editor’s summary and cover when saving again after a visibility warning', async () => {
+    const { user, onOpenChange } = openDialog(RESTRICTED);
+    await user.type(screen.getByLabelText('Title'), '! ');
+    server = { ...server, visibility: 'public', summary: ' New forecast ', cover_asset_id: 'forecast' };
+    await saveDetails(user);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Public.');
+    expect(screen.getByLabelText('Title')).toHaveValue('Hurricanes!');
+    expect(screen.getByLabelText('Summary')).toHaveValue(' New forecast ');
+    expect(screen.getByRole('button', { name: 'Remove cover image' })).toBeEnabled();
+
+    await saveDetails(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(writes()).toEqual([{ path: '/stories/s1', method: 'PATCH', body: { title: 'Hurricanes!' } }]);
+    expect(server).toMatchObject({ summary: ' New forecast ', cover_asset_id: 'forecast' });
+  });
+
   it('does not reopen a story closed meanwhile when Public was only put back', async () => {
     const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'public' });
     await pickVisibility(user, 'Private');
@@ -307,11 +331,14 @@ describe('sharing in the story details dialog', () => {
   it('shows the visibility returned by a combined save and applies both updates to the editor', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await removeGroup(user, 'Surveyors');
-    await user.type(screen.getByLabelText('Title'), '!');
-    server = { ...server, visibility: 'public' };
+    await user.type(screen.getByLabelText('Summary'), ' Outlook ');
+    server = { ...server, visibility: 'public', title: ' Storms ', cover_asset_id: 'storms' };
     await saveDetails(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Saved, but the visibility is now Public.');
+    expect(screen.getByLabelText('Title')).toHaveValue(' Storms ');
+    expect(screen.getByLabelText('Summary')).toHaveValue('Outlook');
+    expect(screen.getByRole('button', { name: 'Remove cover image' })).toBeEnabled();
     expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Public');
     expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
@@ -319,7 +346,8 @@ describe('sharing in the story details dialog', () => {
 
     await saveDetails(user);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(writes()).toEqual([groupWrite([], { title: 'Hurricanes!' })]);
+    expect(writes()).toEqual([groupWrite([], { summary: 'Outlook' })]);
+    expect(server).toMatchObject({ title: ' Storms ', cover_asset_id: 'storms' });
   });
 
   it('reports no change by someone else when a wider visibility is refused', async () => {

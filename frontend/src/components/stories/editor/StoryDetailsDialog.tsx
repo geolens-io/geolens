@@ -183,11 +183,19 @@ function StoryDetailsForm({
   const detailsOnly = !groups.dirty && !sendsVisibility;
   const canSave = !!title.trim() && !saving && !coverUploading && (sharingReady || (sharingFailed && detailsOnly));
 
+  function applySavedStory(saved: StoryResponse) {
+    // A visibility warning can leave the form open with another editor's changes.
+    setTitle(saved.title);
+    setSummary(saved.summary ?? '');
+    setCover(saved.cover_asset_id ?? null);
+    onSaved(saved);
+  }
+
   async function save(reviewed?: MapsBlockingStory) {
     if (!canSave) return;
     const body: StoryUpdate = {};
-    if (title.trim() !== story.title) body.title = title.trim();
-    if ((summary.trim() || null) !== story.summary) body.summary = summary.trim() || null;
+    if (title.trim() !== story.title.trim()) body.title = title.trim();
+    if (summary.trim() !== (story.summary ?? '').trim()) body.summary = summary.trim() || null;
     if (sendsVisibility) body.visibility = visibility as StoryVisibility;
     if (cover !== (story.cover_asset_id ?? null)) body.cover_asset_id = cover;
 
@@ -217,7 +225,7 @@ function StoryDetailsForm({
             setFailure({ reason: t('details.combinedFailed') });
             return;
           }
-          onSaved(savedGroups.story);
+          applySavedStory(savedGroups.story);
         }
         groups.reset();
         onGroupsSaved(savedGroups);
@@ -225,7 +233,7 @@ function StoryDetailsForm({
       } else {
         const result = await updateStory(story.id, body);
         if (!same()) return;
-        onSaved(result);
+        applySavedStory(result);
         answered = result.visibility;
       }
       setVisibility(answered);
