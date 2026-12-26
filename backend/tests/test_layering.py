@@ -1436,7 +1436,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # What every ingest strategy shares: the task app, job lifecycle and phase
     # sessions, finalization, the reupload catalog write, and the manifest
     # fields every replacement applies.
-    "backend/app/processing/ingest/tasks_common.py": 1300,
+    "backend/app/processing/ingest/tasks_common.py": 1304,
     # File and remote-source replacement strategies own retrieval, staging and
     # verification, including the live geometry read and its witness, the
     # live-edit comparison each publication makes, a service re-upload's

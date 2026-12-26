@@ -204,6 +204,7 @@ async def test_an_import_names_the_files_it_did_not_read(
         **{
             "doc.kml": _document(_LOTS_FOLDER, _link("https://x/a.kml")),
             "more.kml": _LOTS,
+            "https://kim:hunter-two@example.com/lots.kml": _LOTS,
         },
     )
     dataset = await harness.first_import(path, layer_name="Lots")
@@ -212,7 +213,7 @@ async def test_an_import_names_the_files_it_did_not_read(
     )
     assert job.user_metadata["source_parts_skipped"] == {
         "empty_layers": [],
-        "ignored_files": ["more.kml"],
+        "ignored_files": ["more.kml", "https://redacted@example.com/lots.kml"],
         "attributes_at_risk": False,
     }
 

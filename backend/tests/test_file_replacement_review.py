@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import uuid
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from app.processing.ingest.ogr import IngestionError
 from app.processing.ingest.tasks import reupload_file
 from app.processing.ingest.tasks_reupload import RefreshPublicationFenceError
 from tests.factories import create_dataset, get_user_id
+from tests.test_kmz_documents import _LOTS, _LOTS_FOLDER, _document, _folder, _kmz
 
 pytestmark = [
     pytest.mark.anyio,
@@ -967,6 +969,61 @@ async def test_accepting_a_blocked_upload_run_publishes_it_once(harness: _Harnes
 
     again = await harness.accept(dataset, blocked.id)
     assert again.status_code == 422
+
+
+async def test_accepting_a_held_file_reads_a_layer_that_no_command_can_name(
+    harness: _Harness,
+):
+    """GDAL would read ``-2024`` as an option. Each read gets its own file name."""
+    dataset = await _published(harness, _geojson(harness.tmp_path / "a.geojson", _BASE))
+    source = _geojson(harness.tmp_path / "b.geojson", {"name": "m"})
+    folder = harness.tmp_path / "shp"
+    folder.mkdir()
+    _ogr2ogr(folder / "roads.shp", source, "-f", "ESRI Shapefile")
+    archive = harness.tmp_path / "roads.zip"
+    with zipfile.ZipFile(archive, "w") as target:
+        for member in folder.iterdir():
+            target.write(member, f"-2024{member.suffix}")
+    job_id, blocked = await _blocked_by_staged_upload(harness, dataset, archive)
+    assert blocked.status == "blocked", blocked.error_code
+    assert (await harness.job(job_id)).source_layer is None
+
+    response = await harness.accept(dataset, blocked.id)
+    assert response.status_code == 202, response.text
+    await harness.run_worker()
+
+    accepted = await harness.run_for(uuid.UUID(response.json()["job_id"]))
+    assert accepted.status == "succeeded", accepted.error_code
+    assert await _live_names(harness, dataset) == ["m0", "m1", "m2"]
+
+
+async def test_an_accepted_file_keeps_the_notice_about_what_it_left_out(
+    harness: _Harness,
+):
+    dataset = await _published(harness, _geojson(harness.tmp_path / "a.geojson", _BASE))
+    await harness.session.execute(
+        update(IngestJob)
+        .where(IngestJob.dataset_id == dataset.id)
+        .values(source_layer="Lots")
+    )
+    await harness.session.commit()
+    archive = _kmz(
+        harness.tmp_path / "lots.kmz",
+        **{"doc.kml": _document(_LOTS_FOLDER, _folder("Wells")), "more.kml": _LOTS},
+    )
+    job_id, blocked = await _blocked_by_staged_upload(harness, dataset, archive)
+    assert blocked.status == "blocked", blocked.error_code
+    held = (await harness.job(job_id)).user_metadata["source_parts_skipped"]
+    assert held["empty_layers"] == ["Wells"] and held["ignored_files"] == ["more.kml"]
+
+    response = await harness.accept(dataset, blocked.id)
+    assert response.status_code == 202, response.text
+    await harness.run_worker()
+
+    accepted = uuid.UUID(response.json()["job_id"])
+    assert (await harness.run_for(accepted)).status == "succeeded"
+    shown = await harness.client.get(f"/jobs/{accepted}", headers=harness.headers)
+    assert shown.json()["source_parts_skipped"] == held
 
 
 async def test_accepting_after_the_upload_is_gone_answers_upload_unavailable(
