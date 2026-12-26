@@ -265,6 +265,7 @@ def test_a_credential_split_by_a_space_or_line_break_goes_whole(written, kept, g
         "A https://a.example/x?token=zzSEC\n RetXYZ in a text.",
         "A https://a.example/x?token=zzSEC\nretzz in a text.",
         "A https://a.example/x?token=zzSEC\nret\nzz in a text.",
+        "A https://a.example/x?token=zzSEC\n_ret_zz in a text.",
         "A https://a.example/x?token=zzSEC\r\n  retzz in a text.",
         "A https://a.example/x?token=zzSEC\tretzz in a text.",
         "A https://a.example/x?token=zzSEC\u2028retzz in a text.",
@@ -311,6 +312,8 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "https://maps.example:8443\nKontakt: karten@stadt.example",
         "https://maps.example:8443\nKontakt karten+team@stadt.example",
         "https://maps.example:8443 or contact maps1@example.org.",
+        "See https://maps.example:8443 or write to maps2@city.example.",
+        "See https://maps.example:8443 or write to maps+data@city.example.",
         "https://maps.example:8443\r\nCorreo:mapas@ciudad.example",
         "https://maps.example:8443\n(maps@example.org)",
         "https://maps.example:8443.\ninfo@example.org",
@@ -341,6 +344,82 @@ def test_export_keeps_authored_map_links(written):
     assert report.entries == []
 
 
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", "\u2028", " "])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "token=FIRST&id=3{gap}&sig=SECOND",
+        "token=FIRST&si{gap}g=SECOND",
+        "token=FIRST&id=1{gap}23&sig=SECOND",
+        "token=FIRST&id={gap}3&%73ig=SECOND",
+        "token=FIRST&id=3{gap}&si{gap}g=SECOND",
+        "token=FIRST&id=3{gap}&sig={gap}second",
+        "token=FIRST&id=3{gap}&view=1{gap}&api_key=SECOND",
+    ],
+    ids=lambda _: "case",
+)
+def test_export_cuts_the_whole_wrapped_query(query, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    text = f"See https://maps.example/a?{query.format(gap=gap)} for details."
+    draft = {"text": text, "title": "Overview", "links": [text]}
+    kept = "See https://maps.example/a for details."
+
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": kept,
+        "title": "Overview",
+        "links": [kept],
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened"),
+        ("/draft/links/0", "address_shortened"),
+    ]
+
+
+@pytest.mark.parametrize("value", ["1\n2\n3", "1\n{name}"])
+def test_a_wrapped_value_before_a_second_credential_stays_in_the_query(value):
+    written = f"See https://maps.example/a?token=FIRST&id={value}&sig=SECOND today."
+    assert author_address(written) == "See https://maps.example/a today."
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        "{name} — {id}",
+        "**[Map details](https://maps.example/list)**",
+        "*[Map](https://maps.example/list)*",
+        "- [Map](https://maps.example/list)",
+        "## Map details",
+        "**Notes** for {name}",
+        "<b>{name}</b> — {id}",
+    ],
+)
+def test_popup_keeps_markup_following_a_signed_link(markup):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {"template": f"View https://example.org/x?token={SECRET}\n{markup}"}
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": f"View https://example.org/x\n{markup}"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
+
+
+def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {
+        "template": (
+            "View https://maps.example/a?token=FIRST&id=3\n&sig=SECOND\n"
+            "**[Map details](https://maps.example/list?id=3&key=THIRD)**"
+        )
+    }
+    assert addresses.authored_in(popup, "/popup_config") == {
+        "template": "View https://maps.example/a\n**[Map details](https://maps.example/list)**"
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/template", "address_shortened")
+    ]
+
+
 @pytest.mark.parametrize(
     ("written", "kept"),
     [
@@ -352,12 +431,17 @@ def test_export_keeps_authored_map_links(written):
         ("https://user.example:123\n@maps.example", "https://maps.example"),
         ("https://user.example:123\r\nextra@maps.example", "https://maps.example"),
         ("https://user.example:123\nextra\n@maps.example", "https://maps.example"),
+        ("https://user.example:123 more RETzz@maps.example", "https://maps.example"),
         ("https://user.example:123\tmore@maps.example", "https://maps.example"),
         ("https://user.example:123\nextra@maps.example.", "https://maps.example."),
         ("https://élise.example:123\nmore@maps.example", "https://maps.example"),
         (
             "See https://maps.example/map?token=zzSEC\nretzz, then continue.",
             "See https://maps.example/map, then continue.",
+        ),
+        (
+            "See https://maps.example/map?token=zzSEC\n1234. Continue.",
+            "See https://maps.example/map. Continue.",
         ),
         (
             "See https://maps.example/map?token=zzSEC\nretzz: continue.",

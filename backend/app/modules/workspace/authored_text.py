@@ -33,7 +33,11 @@ _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
-_MARKDOWN_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}{_WITH_HOST_RE.pattern}")
+_MARKUP_RE = re.compile(
+    rf"{_MARKDOWN_LABEL}|"
+    r"\{[A-Za-z_][A-Za-z0-9_]*\}|(?:#{1,6}|[-*+>])(?=\s)|"
+    r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)[^\r\n]+?(?P=emphasis)(?!\w)"
+)
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
 _MARKDOWN_TITLE_RE = re.compile(r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)""")
 _CLOSERS = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'", "`": "`"}
@@ -244,12 +248,46 @@ def _paragraph_break(text: str) -> bool:
     )
 
 
+def _continued_query_end(text: str, start: int, end: int) -> int:
+    """Include further parameter assignments, even when a name wraps."""
+    query = text[start:end].partition("?")[2]
+    partial_name = bool(query) and "=" not in query.rpartition("&")[2]
+    for match in _NEXT_WORD_RE.finditer(text, end):
+        gap, word = match.groups()
+        if _paragraph_break(gap):
+            break
+        at = match.start(2)
+        following = _WITH_HOST_RE.search(word)
+        if _HTML_TAG_RE.match(text, at) or (
+            following
+            and (_MARKUP_RE.match(text, at) or "=" not in word[: following.start()])
+        ):
+            break
+        if not (partial_name or word.startswith("?") or "&" in word):
+            # A wrapped value can span several lines. Only commit the new
+            # boundary once another parameter assignment confirms it.
+            if _MARKUP_RE.match(text, at) or not (
+                "\t" in gap or _LINE_BREAK_RE.search(gap)
+            ):
+                break
+            continue
+        stop, closed = _address_end(text, start, at)
+        word = text[at:stop]
+        if "=" in word:
+            end = stop
+        if closed:
+            break
+        partial_name = "=" not in word.rpartition("&")[2]
+    return end
+
+
 def _credential_end(text: str, start: int, end: int) -> int:
     """Where a credential at the end of the address ``text[start:end]`` ends.
 
     A space or line break inside the credential leaves its rest as the next
     words. A word that could be such a rest goes too.
     """
+    end = _continued_query_end(text, start, end)
     _, *pairs = re.split(r"[?&#]", text[start:end])
     last = pairs[-1] if pairs else ""
     if not _holds_credential(f"https://h/?{last}"):
@@ -270,7 +308,8 @@ def _credential_end(text: str, start: int, end: int) -> int:
         if (
             between > _MAX_BETWEEN
             or (following and not following.start())
-            or _MARKDOWN_LINK_RE.match(text, match.start(2))
+            or _MARKUP_RE.match(text, match.start(2))
+            or _HTML_TAG_RE.match(text, match.start(2))
         ):
             break
         if following:
@@ -331,14 +370,15 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
         or _paragraph_break(between)
     ):
         return True
+    words = between.split()
     return bool(
-        between.strip()
+        words
         and ":" not in between
         and "\t" not in between
         and not _LINE_BREAK_RE.search(between)
         and (host or _is_plain(label))
-        and all(_is_plain(part) for part in between.split())
-        and (not port or _is_plain(local))
+        and all(_is_plain(part) for part in words)
+        and (not port or len(words) > 1 or _is_plain(local))
     )
 
 
