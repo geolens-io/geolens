@@ -464,6 +464,46 @@ def test_a_wrapped_value_before_a_second_credential_stays_in_the_query(value):
 
 
 @pytest.mark.parametrize(
+    ("opening", "closing"), [("[Map](", ")"), ("[", "]"), ("(", ")")]
+)
+@pytest.mark.parametrize(
+    ("gap", "kept_gap"),
+    [("\n", ""), ("\r\n", ""), ("\t", ""), ("\u2028", ""), (" ", " "), (" \n\t", " ")],
+)
+def test_export_keeps_nested_delimiters_across_wrapped_links(
+    opening, closing, gap, kept_gap
+):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    start = f"See {opening}https://maps.example/{opening[-1]}one"
+    finish = f"{closing} for details."
+    written = f"{start}{gap}two{closing}\n?token={SECRET}{finish}"
+    kept = f"{start}{kept_gap}two{closing}{finish}"
+    assert addresses.authored_in([written], "/links") == [kept]
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/links/0", "address_shortened")
+    ]
+
+
+def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch):
+    from app.modules.workspace import authored_text
+
+    pattern = authored_text._MARKUP_RE
+    scanned = 0
+
+    class CountingPattern:
+        def match(self, text, start):
+            nonlocal scanned
+            # Every opener here is unmatched, so the regex exhausts the suffix.
+            scanned += len(text) - start
+            return pattern.match(text, start)
+
+    monkeypatch.setattr(authored_text, "_MARKUP_RE", CountingPattern())
+    written = "https://a.example/?q " + "_a " * 4000
+    assert author_address(written) == written
+    assert scanned <= 2 * len(written)
+
+
+@pytest.mark.parametrize(
     "markup",
     [
         "{name} — {id}",
@@ -472,6 +512,10 @@ def test_a_wrapped_value_before_a_second_credential_stays_in_the_query(value):
         "- [Map](https://maps.example/list)",
         "## Map details",
         "**Notes** for {name}",
+        "_Map notes_ for {name}",
+        "**Map notes** for {name}",
+        "~~Map notes~~ for {name}",
+        "`Map notes` for {name}",
         "<b>{name}</b> — {id}",
     ],
 )

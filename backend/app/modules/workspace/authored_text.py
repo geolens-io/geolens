@@ -34,10 +34,13 @@ _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
+_EMPHASIS = r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)"
+_EMPHASIS_RE = re.compile(_EMPHASIS)
+_LINE_END_RE = re.compile(r"[\r\n]")
 _MARKUP_RE = re.compile(
     rf"{_MARKDOWN_LABEL}|"
     r"\{[A-Za-z_][A-Za-z0-9_]*\}|(?:#{1,6}|[-*+>])(?=\s)|"
-    r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)[^\r\n]+?(?P=emphasis)(?!\w)"
+    rf"{_EMPHASIS}[^\r\n]+?(?P=emphasis)(?!\w)"
 )
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
 _MARKDOWN_TITLE_RE = re.compile(r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)""")
@@ -163,8 +166,10 @@ def _continued_until(text: str, start: int, close: int) -> int:
     return max(close, marker + 1)
 
 
-def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
-    """The end of the address at ``start``, and whether the text closes it there.
+def _address_end(
+    text: str, start: int, after_scheme: int, depth: int = 0
+) -> tuple[int, bool, int]:
+    """The address end, whether it closes there and its remaining bracket depth.
 
     Brackets, quotes or punctuation separating two addresses close the link.
     Whitespace may instead be a break inside a credential.
@@ -174,7 +179,6 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
     opener = text[max(0, opened - 1) : opened]
     closer = _CLOSERS.get(opener)
     continued_until = after_scheme
-    depth = 0
     sentence_end = None
     in_query = False
     separator = None
@@ -182,11 +186,11 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
         char = text[i]
         if char.isspace():
             if text.endswith("](", 0, opened) and _MARKDOWN_TITLE_RE.match(text, i):
-                return separator or sentence_end or i, True
+                return separator or sentence_end or i, True, depth
             break
         if char in ",;" and _WITH_HOST_RE.match(text, i + 1):
             if not in_query:
-                return i, True
+                return i, True, depth
             # A query value may list several URLs. An ampersand before
             # another query continues the outer URL's parameters.
             separator = separator or i
@@ -194,7 +198,7 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
             if separator or (
                 sentence_end and _WITH_HOST_RE.search(text, sentence_end, i)
             ):
-                return separator or sentence_end, True
+                return separator or sentence_end, True, depth
             in_query = True
         elif char == "&":
             separator = None
@@ -205,17 +209,17 @@ def _address_end(text: str, start: int, after_scheme: int) -> tuple[int, bool]:
         elif char in "。！？" and sentence_end is None:
             sentence_end = i
         if char == "<" and _HTML_TAG_RE.match(text, i):
-            return separator or sentence_end or i, True
+            return separator or sentence_end or i, True, depth
         if char == closer and not depth and i >= continued_until:
             continued_until = _continued_until(text, start, i)
             if continued_until == i:
-                return separator or sentence_end or i, True
+                return separator or sentence_end or i, True, depth
         if closer in (")", "]") and i >= continued_until:
             depth += (char == opener) - (char == closer and depth > 0)
     else:
         i = len(text)
     boundary = separator or sentence_end
-    return (boundary, True) if boundary is not None else (i, False)
+    return (boundary, True, depth) if boundary is not None else (i, False, depth)
 
 
 def _is_plain(word: str) -> bool:
@@ -272,19 +276,35 @@ def _assigned_url(text: str, value: int | None, following: re.Match[str]) -> boo
     return not prefix or (part not in uses_netloc and prefix + part in uses_netloc)
 
 
-def _continued_query_end(text: str, start: int, end: int) -> tuple[int, bool]:
+def _markup_at(text: str, at: int, unmatched: dict[str, int]) -> bool:
+    opener = _EMPHASIS_RE.match(text, at)
+    if opener and at < unmatched.get(opener[0], 0):
+        return False
+    if _MARKUP_RE.match(text, at):
+        return True
+    if opener:
+        # No later occurrence of this opener on the line can have a closer.
+        newline = _LINE_END_RE.search(text, at)
+        unmatched[opener[0]] = newline.start() if newline else len(text)
+    return False
+
+
+def _continued_query_end(
+    text: str, start: int, end: int, depth: int
+) -> tuple[int, bool]:
     """Find the end and closing delimiter of a query split across words."""
     partial_name, value = _query_field(text, start, end)
+    unmatched: dict[str, int] = {}
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap = match[1]
         if _paragraph_break(gap):
             break
         at = match.start(2)
-        stop, closed = _address_end(text, start, at)
+        stop, closed, next_depth = _address_end(text, start, at, depth)
         word = text[at:stop]
         following = _WITH_HOST_RE.search(text, at, stop)
         if _HTML_TAG_RE.match(text, at) or (
-            _MARKUP_RE.match(text, at) and (following or "&" not in word)
+            (following or "&" not in word) and _markup_at(text, at, unmatched)
         ):
             break
         awaiting_value = value == end
@@ -295,8 +315,13 @@ def _continued_query_end(text: str, start: int, end: int) -> tuple[int, bool]:
         assignment = (
             partial_name or awaiting_value or following or "?" in word or "&" in word
         )
-        if not assignment and not ("\t" in gap or _LINE_BREAK_RE.search(gap)):
+        if (
+            not assignment
+            and not depth
+            and not ("\t" in gap or _LINE_BREAK_RE.search(gap))
+        ):
             break
+        depth = next_depth
         if closed:
             return stop, True
         if assignment:
@@ -324,6 +349,7 @@ def _credential_end(text: str, start: int, end: int) -> int:
     if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
         return kept
     between = 0
+    unmatched: dict[str, int] = {}
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap, word = match.groups()
         breaks = len(_LINE_BREAK_RE.findall(gap))
@@ -332,7 +358,7 @@ def _credential_end(text: str, start: int, end: int) -> int:
         if (
             between > _MAX_BETWEEN
             or (following and not following.start())
-            or _MARKUP_RE.match(text, match.start(2))
+            or _markup_at(text, match.start(2), unmatched)
             or _HTML_TAG_RE.match(text, match.start(2))
         ):
             break
@@ -489,9 +515,9 @@ def author_address(text: str) -> str:
     done = at = 0
     while match := _ADDRESS_RE.search(text, at):
         start = match.start()
-        end, closed = _address_end(text, start, match.end())
+        end, closed, depth = _address_end(text, start, match.end())
         if not closed:
-            end, closed = _continued_query_end(text, start, end)
+            end, closed = _continued_query_end(text, start, end, depth)
         lost: tuple[int, int] | None = None
         trimmed = text[start : _trimmed(text, start, end)]
         if _holds_credential(trimmed) or _password_past_authority(trimmed):
