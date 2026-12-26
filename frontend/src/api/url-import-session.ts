@@ -59,6 +59,8 @@ export interface UrlImportSession {
   /** The last list offered for this job, for named previews that omit it. */
   layers: FilePreviewResponse['layers'];
   layerChange: ReturnType<typeof previewFile> | null;
+  /** Keep the notice until a mounted review has shown the previous layer. */
+  layerChangeFailed: boolean;
   /** What the review form holds, and which layer of a multi-layer file it is for. */
   draft: { layer: string | null; request: CommitImportRequest } | null;
 }
@@ -101,6 +103,7 @@ export function startUrlImport(
     ownerId: useAuthStore.getState().user?.id ?? null,
     layers: null,
     layerChange: null,
+    layerChangeFailed: false,
     draft: null,
   };
   current = session;
@@ -138,7 +141,9 @@ export async function previewUrlImport(jobId: string, selected?: string) {
   if (selected) {
     session.layerChange = request;
     request.catch(() => {
-      if (session.layerChange === request) session.layerChange = null;
+      if (session.layerChange !== request) return;
+      session.layerChange = null;
+      session.layerChangeFailed = true;
     });
   }
   return request;
@@ -168,6 +173,7 @@ export function setUrlImportDraft(layer: string | null, request: CommitImportReq
   if (!current) return;
   current.draft = { layer, request };
   current.layerChange = null;
+  current.layerChangeFailed = false;
 }
 
 /** The kept form values, unless they were filled in for another layer. */

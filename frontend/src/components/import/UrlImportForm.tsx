@@ -210,6 +210,8 @@ export function UrlImportForm({ initialUrl = '' }: { initialUrl?: string }) {
       try {
         const preview = await previewUrlImport(id);
         if (!mountedRef.current) return;
+        const session = peekUrlImport();
+        if (session?.jobId === id && session.layerChangeFailed) setError(t('urlImport.previewFailed'));
         setPreviewData(preview);
         setStep('review');
       } catch (err) {

@@ -1,6 +1,7 @@
 /** The File URL and Service URL reviews keep unsent settings while their tab is closed. */
 import { act, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { UrlImportForm } from '../UrlImportForm';
 import { ServiceUrlForm } from '../ServiceUrlForm';
 import { clearUrlImport, previewUrlImport, startUrlImport } from '@/api/url-import-session';
@@ -13,6 +14,8 @@ const api = vi.hoisted(() => ({
   previewFile: vi.fn(),
   previewServiceLayer: vi.fn(),
 }));
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 vi.mock('@/api/ingest', () => ({
   ...api,
@@ -129,6 +132,35 @@ test.each([
   expect(api.previewFile).toHaveBeenCalledTimes(success ? 2 : 3);
   expect(picker).toHaveTextContent(success ? /paths/ : /roads/);
   expect(screen.getByLabelText('Name *')).toHaveValue(success ? 'roads' : 'Edited roads');
+  if (!success) {
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to analyze the downloaded file');
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: /paths/ }));
+    expect(await screen.findByRole('combobox', { name: 'Layer' })).toHaveTextContent(/paths/);
+  }
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+test('a mounted layer preview failure is reported once and not repeated on return', async () => {
+  Element.prototype.hasPointerCapture = vi.fn();
+  Element.prototype.scrollIntoView = vi.fn();
+  const user = userEvent.setup();
+  api.uploadFromUrl.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  api.previewFile.mockResolvedValueOnce(PREVIEW).mockRejectedValueOnce(new Error('Preview failed'))
+    .mockResolvedValue(PREVIEW);
+  startUrlImport('https://files.example.test/roads.gpkg');
+  const view = render(<UrlImportForm />);
+  await user.click(await screen.findByRole('combobox', { name: 'Layer' }));
+  await user.click(await screen.findByRole('option', { name: /paths/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to analyze the downloaded file');
+  expect(api.previewFile).toHaveBeenCalledTimes(2);
+  view.unmount();
+
+  render(<UrlImportForm />);
+  expect(await screen.findByRole('combobox', { name: 'Layer' })).toHaveTextContent(/roads/);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(toast.error).toHaveBeenCalledTimes(1);
 });
 
 test('a failed layer change does not retry an abandoned job on behalf of a returning tab', async () => {
@@ -141,6 +173,12 @@ test('a failed layer change does not retry an abandoned job on behalf of a retur
   const next = startUrlImport('https://files.example.test/lakes.gpkg');
   await Promise.allSettled([changing, resuming, next.promise]);
   expect(api.previewFile).toHaveBeenCalledTimes(1);
+
+  api.previewFile.mockResolvedValue({ ...PREVIEW, job_id: 'job-2', source_filename: 'lakes.gpkg' });
+  render(<UrlImportForm />);
+  expect(await screen.findByLabelText('Name *')).toHaveValue('lakes');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 test('a file URL import refused while the tab was closed comes back with its layer and edits', async () => {
