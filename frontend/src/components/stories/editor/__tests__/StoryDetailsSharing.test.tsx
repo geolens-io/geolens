@@ -260,6 +260,30 @@ describe('sharing in the story details dialog', () => {
     expect(server).toMatchObject({ ...fresh, ...details, groups: [SURVEYORS] });
   });
 
+  it.each([
+    { keep: 'neither field', details: undefined },
+    { keep: 'the title', details: { title: 'Hurricanes!' } },
+    { keep: 'the summary', details: { summary: 'Outlook!' } },
+  ])('preserves newer text after autosave when the author keeps edits to $keep', async ({ details }) => {
+    serve({ ...STORY, summary: 'Outlook' });
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={server} {...props} />);
+    await user.type(screen.getByLabelText('Title'), '!');
+    await user.type(screen.getByLabelText('Summary'), '!');
+
+    const fresh = { title: 'Storms', summary: 'New forecast' };
+    server = { ...server, ...fresh, revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+    if (!details?.title) await user.type(screen.getByLabelText('Title'), '{Backspace}');
+    if (!details?.summary) await user.type(screen.getByLabelText('Summary'), '{Backspace}');
+    await saveDetails(user);
+
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+    expect(writes()).toEqual(details ? [{ path: '/stories/s1', method: 'PATCH', body: details }] : []);
+    expect(server).toMatchObject({ ...fresh, ...details });
+  });
+
   it('takes the groups off a restricted story when Private is picked', async () => {
     const { user, onOpenChange } = openDialog(RESTRICTED);
     await pickVisibility(user, 'Private');
@@ -383,6 +407,30 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
     expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]);
     expect(server.visibility).toBe('private');
+  });
+
+  it.each([
+    { added: false, ids: [] },
+    { added: true, ids: ['g-2'] },
+  ])('removes groups revealed by autosave when picking Private (pending addition: $added)', async ({ added, ids }) => {
+    serve({ ...STORY, visibility: 'public' });
+    const user = userEvent.setup();
+    const props = { open: true, onOpenChange: vi.fn(), onSaved: vi.fn(), onGroupsSaved: vi.fn() };
+    const { rerender } = render(<StoryDetailsDialog story={server} {...props} />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Who can read it' })).toBeEnabled());
+    if (added) await addGroup(user, 'Planners');
+    server = { ...RESTRICTED, revision: 2 };
+    rerender(<StoryDetailsDialog story={server} {...props} />);
+    expect(screen.getByRole('button', { name: 'Remove Surveyors' })).toBeEnabled();
+
+    await pickVisibility(user, 'Private');
+    expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+    if (added) expect(screen.getByRole('button', { name: 'Remove Planners' })).toBeEnabled();
+    else expect(screen.getByText(/Saving removes the last group/)).toBeInTheDocument();
+    await saveDetails(user);
+
+    expect(writes()).toEqual([groupWrite(ids, { visibility: 'private' })]);
+    expect(server).toMatchObject({ visibility: added ? 'restricted' : 'private', groups: added ? [PLANNERS] : [] });
   });
 
   it('names the hidden data as well as a visibility changed meanwhile', async () => {

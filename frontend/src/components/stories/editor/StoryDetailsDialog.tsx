@@ -324,9 +324,13 @@ function StoryDetailsForm({
             onValueChange={(value) => {
               setPicked(value as StoryVisibility);
               setFailure(null);
-              // The groups are what keeps a restricted story open to anyone, so
-              // picking Private takes them off, in sight, before the save.
-              if (value === 'private' && visibilityBaseline === 'restricted') groups.edit([]);
+              if (value === 'private' && visibilityBaseline === 'restricted') {
+                groups.edit([]);
+              } else if (value === 'private' && story.visibility === 'restricted') {
+                // Autosave revealed a restricted audience. Keep the author's pending additions.
+                const existing = new Set(currentGroups.map((group) => group.id));
+                groups.edit(groups.selected.filter((group) => !existing.has(group.id)));
+              }
             }}
           >
             <SelectTrigger id={visibilityId} className="w-full">
