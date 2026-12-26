@@ -252,7 +252,8 @@ def sync_detailed(
         spatial_predicate (SearchFacetsEndpointSearchFacetsGetSpatialPredicate | Unset): Spatial
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
-        collection_id (None | Unset | UUID): Filter by collection membership
+        collection_id (None | Unset | UUID): Filter by collection membership; the collections
+            group ignores it
         date_from (datetime.date | None | Unset): Filter created_at >=
         date_to (datetime.date | None | Unset): Filter created_at <=
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
@@ -330,7 +331,8 @@ def sync(
         spatial_predicate (SearchFacetsEndpointSearchFacetsGetSpatialPredicate | Unset): Spatial
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
-        collection_id (None | Unset | UUID): Filter by collection membership
+        collection_id (None | Unset | UUID): Filter by collection membership; the collections
+            group ignores it
         date_from (datetime.date | None | Unset): Filter created_at >=
         date_to (datetime.date | None | Unset): Filter created_at <=
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
@@ -403,7 +405,8 @@ async def asyncio_detailed(
         spatial_predicate (SearchFacetsEndpointSearchFacetsGetSpatialPredicate | Unset): Spatial
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
-        collection_id (None | Unset | UUID): Filter by collection membership
+        collection_id (None | Unset | UUID): Filter by collection membership; the collections
+            group ignores it
         date_from (datetime.date | None | Unset): Filter created_at >=
         date_to (datetime.date | None | Unset): Filter created_at <=
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=
@@ -479,7 +482,8 @@ async def asyncio(
         spatial_predicate (SearchFacetsEndpointSearchFacetsGetSpatialPredicate | Unset): Spatial
             predicate: intersects or within Default: 'intersects'.
         geometry (None | str | Unset): GeoJSON geometry for spatial filter
-        collection_id (None | Unset | UUID): Filter by collection membership
+        collection_id (None | Unset | UUID): Filter by collection membership; the collections
+            group ignores it
         date_from (datetime.date | None | Unset): Filter created_at >=
         date_to (datetime.date | None | Unset): Filter created_at <=
         vintage_start (datetime.date | None | Unset): Filter data_vintage_start >=

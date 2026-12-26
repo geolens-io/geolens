@@ -25,6 +25,7 @@ from app.modules.catalog.group_sharing import (
     group_refs,
     lock_groups,
     lock_share_groups,
+    refuse_changed_share,
     refuse_unjoined_groups,
     unshare_sole_group_items,
     write_group_grants,
@@ -220,11 +221,15 @@ async def set_story_groups(
     requested_visibility: str | None = None,
     confirm: Literal["share_maps"] | None = None,
     confirmed_map_ids: set[uuid.UUID] | None = None,
+    expected_group_ids: Iterable[uuid.UUID] | None = None,
+    expected_visibility: str | None = None,
 ) -> StoryShareResult:
     """Share ``story`` with exactly ``group_ids``.
 
     Call holding ``lock_story_groups`` for ``group_ids`` and then
     ``lock_story``, with the roles that returned. Raises
+    409 ``stale_write`` when the story's groups or visibility aren't the
+    expected ones,
     ``GroupNotJoinedError`` when a non-admin adds a group they aren't in, and
     ``StoryReachError`` when the published story would newly reach groups
     some of whose members can't read a map it uses, unless ``confirm`` shares
@@ -233,6 +238,12 @@ async def set_story_groups(
     write_scope(db).act_as(actor)
     wanted = set(group_ids)
     current = await story_group_ids(db, story.id)
+    refuse_changed_share(
+        current,
+        story.visibility,
+        expected_group_ids=expected_group_ids,
+        expected_visibility=expected_visibility,
+    )
     added, removed = wanted - current, current - wanted
     await refuse_unjoined_groups(db, added, actor, is_admin="admin" in roles)
     previous = story.visibility

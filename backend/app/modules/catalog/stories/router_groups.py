@@ -46,7 +46,8 @@ _CONFLICT = {
     "description": (
         "Maps the published story uses that some new readers can't read "
         "(`detail.code` `maps_narrower_than_story`, the maps under "
-        "`detail.maps`), a changed set of confirmed maps, or another change "
+        "`detail.maps`), a changed set of confirmed maps, a change to the "
+        "expected groups or visibility (`stale_write`), or another change "
         "holding the story's lock (no `detail.code`)."
     ),
 }
@@ -81,6 +82,10 @@ async def set_story_groups_endpoint(
 
     Optional `details` apply as in PATCH, together with the group changes.
     The server checks the resulting audience and saves both changes or neither.
+
+    If the current groups differ from `expected_group_ids` or the visibility
+    differs from `expected_visibility`, the server returns 409 `stale_write`
+    without saving changes. Both checks are optional.
 
     409 `maps_narrower_than_story` when the published story uses maps some
     new reader can't read. `detail.maps` names the ones you can read, each
@@ -131,6 +136,8 @@ async def set_story_groups_endpoint(
             confirm=body.confirm,
             confirmed_map_ids=reviewed,
             requested_visibility=requested,
+            expected_group_ids=body.expected_group_ids,
+            expected_visibility=body.expected_visibility,
         )
     except StoryReachError as exc:
         raise reach_conflict(exc) from exc

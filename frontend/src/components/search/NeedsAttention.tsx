@@ -5,22 +5,22 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+import { usePermissions } from '@/hooks/use-permissions';
 import { useSearchStore } from '@/stores/search-store';
-import { useAuthStore } from '@/stores/auth-store';
 import type { OGCRecordResponse } from '@/types/api';
 
 type AttentionReason = NonNullable<OGCRecordResponse['properties']['attention_reasons']>[number];
 
 /**
- * The "Needs attention" filter. Only signed-in users see it, since the server
- * lists only datasets the caller can edit.
+ * The "Needs attention" filter. Only users who can edit datasets see it, since
+ * the server lists only datasets the caller can edit.
  */
 export function NeedsAttentionFilter() {
   const { t } = useTranslation('search');
   const id = useId();
-  const token = useAuthStore((s) => s.token);
+  const { can } = usePermissions();
   const checked = useSearchStore((s) => s.needs_attention);
-  if (!token) return null;
+  if (!can('edit_metadata')) return null;
   return (
     <div className="flex items-start gap-2">
       <Checkbox

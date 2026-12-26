@@ -108,6 +108,7 @@ export async function publishStory(id: string, revision: number, confirm?: Share
 
 /**
  * Save any supplied details and replace the story's groups in one transaction.
+ * A mismatch with either expected value returns 409 `stale_write`.
  * An empty list unshares it. Without `confirm`, maps a new group can't read
  * cause a `maps_narrower_than_story` conflict on published stories.
  * Pass the reviewed map IDs with `confirm` to limit sharing to that exact set.
@@ -118,10 +119,19 @@ export async function setStoryGroups(
   confirm?: ShareBlockingMaps,
   details?: StoryUpdate,
   confirmedMapIds?: string[],
+  expectedGroupIds?: string[],
+  expectedVisibility?: StoryDraftResponse['visibility'],
 ): Promise<StoryGroupsResponse> {
   return apiFetch<StoryGroupsResponse>(`/stories/${encodeURIComponent(id)}/groups/`, {
     method: 'PUT',
-    body: JSON.stringify({ group_ids: groupIds, confirm, details, confirmed_map_ids: confirmedMapIds }),
+    body: JSON.stringify({
+      group_ids: groupIds,
+      confirm,
+      details,
+      confirmed_map_ids: confirmedMapIds,
+      expected_group_ids: expectedGroupIds,
+      expected_visibility: expectedVisibility,
+    }),
   });
 }
 

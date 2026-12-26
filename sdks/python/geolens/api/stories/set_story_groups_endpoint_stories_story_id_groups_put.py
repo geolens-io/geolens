@@ -125,6 +125,10 @@ def sync_detailed(
     Optional `details` apply as in PATCH, together with the group changes.
     The server checks the resulting audience and saves both changes or neither.
 
+    If the current groups differ from `expected_group_ids` or the visibility
+    differs from `expected_visibility`, the server returns 409 `stale_write`
+    without saving changes. Both checks are optional.
+
     409 `maps_narrower_than_story` when the published story uses maps some
     new reader can't read. `detail.maps` names the ones you can read, each
     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
@@ -179,6 +183,10 @@ def sync(
     Optional `details` apply as in PATCH, together with the group changes.
     The server checks the resulting audience and saves both changes or neither.
 
+    If the current groups differ from `expected_group_ids` or the visibility
+    differs from `expected_visibility`, the server returns 409 `stale_write`
+    without saving changes. Both checks are optional.
+
     409 `maps_narrower_than_story` when the published story uses maps some
     new reader can't read. `detail.maps` names the ones you can read, each
     with `can_share`, and `detail.unreadable_maps` counts the rest. Only
@@ -227,6 +235,10 @@ async def asyncio_detailed(
 
     Optional `details` apply as in PATCH, together with the group changes.
     The server checks the resulting audience and saves both changes or neither.
+
+    If the current groups differ from `expected_group_ids` or the visibility
+    differs from `expected_visibility`, the server returns 409 `stale_write`
+    without saving changes. Both checks are optional.
 
     409 `maps_narrower_than_story` when the published story uses maps some
     new reader can't read. `detail.maps` names the ones you can read, each
@@ -279,6 +291,10 @@ async def asyncio(
 
     Optional `details` apply as in PATCH, together with the group changes.
     The server checks the resulting audience and saves both changes or neither.
+
+    If the current groups differ from `expected_group_ids` or the visibility
+    differs from `expected_visibility`, the server returns 409 `stale_write`
+    without saving changes. Both checks are optional.
 
     409 `maps_narrower_than_story` when the published story uses maps some
     new reader can't read. `detail.maps` names the ones you can read, each

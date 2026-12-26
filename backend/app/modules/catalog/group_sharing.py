@@ -30,11 +30,26 @@ from app.modules.auth.models import Group, GroupMember
 from app.modules.auth.schemas import GroupRef
 from app.modules.catalog.write_recheck import (
     expect_groups_joined,
+    stale_write_error,
     system_write,
     write_scope,
 )
 from app.platform.record_audience import widens_audience
 from app.platform.request_credential import refuse_publish_key
+
+
+EXPECTED_GROUP_IDS_DESCRIPTION = (
+    "The groups the caller read, in any order. When set and the item is shared "
+    "with other groups by now, nothing is written and the answer is 409 with "
+    "`detail.code` `stale_write`. Omit it to write unconditionally."
+)
+
+EXPECTED_VISIBILITY_DESCRIPTION = (
+    "The visibility the caller read. When set and the item has another one by "
+    "now, nothing is written and the answer is 409 with `detail.code` "
+    "`stale_write`. An item set to private can keep its group list, so send it "
+    "with `expected_group_ids`."
+)
 
 
 class UnknownGroupsError(LookupError):
@@ -47,6 +62,21 @@ class UnknownGroupsError(LookupError):
 
 class GroupNotJoinedError(PermissionError):
     """A non-admin owner named a group they don't belong to."""
+
+
+def refuse_changed_share(
+    groups: set[uuid.UUID],
+    visibility: str,
+    *,
+    expected_group_ids: Iterable[uuid.UUID] | None,
+    expected_visibility: str | None,
+) -> None:
+    """409 ``stale_write`` when the item's *groups* or *visibility*, read under
+    its lock, aren't the ones the caller expects; None expects nothing."""
+    if expected_group_ids is not None and set(expected_group_ids) != groups:
+        raise stale_write_error()
+    if expected_visibility is not None and expected_visibility != visibility:
+        raise stale_write_error()
 
 
 async def lock_share_groups(

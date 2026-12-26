@@ -3160,7 +3160,10 @@ export const validateGeodcatApRecordDatasetsDatasetIdGeodcatApValidationGet = <T
  * one left with no group or role grant becomes private; internal and public
  * datasets keep their audience. 404 for an unknown group, and 422 when the
  * change would hide the dataset from viewers of the owner's shared maps or
- * let a VRT reach people who cannot see all of its sources.
+ * let a VRT reach people who cannot see all of its sources. With
+ * `expected_group_ids` and `expected_visibility`, a dataset with other
+ * groups or another visibility by now answers 409 `stale_write` and nothing
+ * is written.
  */
 export const setDatasetGroupsEndpointDatasetsDatasetIdGroupsPut = <ThrowOnError extends boolean = false>(options: Options<SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutData, ThrowOnError>): RequestResult<SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutResponses, SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutErrors, ThrowOnError> => (options.client ?? client).put<SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutResponses, SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutErrors, ThrowOnError>({
     security: [
@@ -7200,6 +7203,10 @@ export const duplicateStoryEndpointStoriesStoryIdDuplicatePost = <ThrowOnError e
  *
  * Optional `details` apply as in PATCH, together with the group changes.
  * The server checks the resulting audience and saves both changes or neither.
+ *
+ * If the current groups differ from `expected_group_ids` or the visibility
+ * differs from `expected_visibility`, the server returns 409 `stale_write`
+ * without saving changes. Both checks are optional.
  *
  * 409 `maps_narrower_than_story` when the published story uses maps some
  * new reader can't read. `detail.maps` names the ones you can read, each

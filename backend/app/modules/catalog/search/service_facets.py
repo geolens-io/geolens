@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 
-from sqlalchemy import Row, String as SAString, func, literal, null, select, union_all
+from sqlalchemy import (
+    CTE,
+    Row,
+    String as SAString,
+    func,
+    literal,
+    null,
+    select,
+    union_all,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -32,24 +42,34 @@ async def get_facet_counts(
     Returns dict with keys: record_type, keywords, source_organization, srid,
     collections. The candidate set is the one /search/datasets/ counts, minus
     the result-only filters: record_type is never applied, so the type counts
-    cover every type.
+    cover every type. The collections group ignores collection_id, so it still
+    offers the other collections once one is chosen.
     """
-    candidates = await select_candidates(
-        session,
-        select(Dataset.id.label("dataset_id"), Record.id.label("record_id"))
-        .select_from(Dataset)
-        .join(Record, Dataset.record_id == Record.id),
-        user,
-        user_roles,
-        filters,
-        search_only=False,
-        # Facets need no ranks; depth 1 is the probe that decides the mode.
-        depth=1,
-        embedding=embedding,
-    )
-    # MATERIALIZED: the five groups read one evaluation of the candidate
-    # selection rather than each re-running its filters.
-    filtered_cte = candidates.stmt.cte("filtered_ids").prefix_with("MATERIALIZED")
+
+    async def candidate_cte(name: str, filters: SearchFilters) -> CTE:
+        candidates = await select_candidates(
+            session,
+            select(Dataset.id.label("dataset_id"), Record.id.label("record_id"))
+            .select_from(Dataset)
+            .join(Record, Dataset.record_id == Record.id),
+            user,
+            user_roles,
+            filters,
+            search_only=False,
+            # Facets need no ranks; depth 1 is the probe that decides the mode.
+            depth=1,
+            embedding=embedding,
+        )
+        # MATERIALIZED: the groups read one evaluation of the candidate
+        # selection rather than each re-running its filters.
+        return candidates.stmt.cte(name).prefix_with("MATERIALIZED")
+
+    filtered_cte = await candidate_cte("filtered_ids", filters)
+    collections_cte = filtered_cte
+    if filters.collection_id is not None:
+        collections_cte = await candidate_cte(
+            "any_collection_ids", replace(filters, collection_id=None)
+        )
 
     # No "collection" record_type value: collections live in their own table,
     # so it would always filter to 0. The collections group covers them.
@@ -104,7 +124,10 @@ async def get_facet_counts(
         )
         .select_from(Collection)
         .join(CollectionDataset, CollectionDataset.collection_id == Collection.id)
-        .join(filtered_cte, filtered_cte.c.dataset_id == CollectionDataset.dataset_id)
+        .join(
+            collections_cte,
+            collections_cte.c.dataset_id == CollectionDataset.dataset_id,
+        )
         .group_by(Collection.id, Collection.name)
     )
     result = await session.execute(

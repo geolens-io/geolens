@@ -17,6 +17,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.auth.schemas import GroupRef
+from app.modules.catalog.group_sharing import (
+    EXPECTED_GROUP_IDS_DESCRIPTION,
+    EXPECTED_VISIBILITY_DESCRIPTION,
+)
 from app.modules.catalog.widgets.schemas import StoryBlock, StoryBlocks
 from app.platform.extensions.reader_theme import ReaderTheme
 
@@ -231,6 +235,12 @@ class StoryGroupsUpdate(_Strict):
             "with `details` and `confirm` to share maps. If the set changes, "
             "the server returns 409 with the current maps and saves nothing."
         ),
+    )
+    expected_group_ids: list[uuid.UUID] | None = Field(
+        default=None, max_length=1000, description=EXPECTED_GROUP_IDS_DESCRIPTION
+    )
+    expected_visibility: StoredStoryVisibility | None = Field(
+        default=None, description=EXPECTED_VISIBILITY_DESCRIPTION
     )
 
 

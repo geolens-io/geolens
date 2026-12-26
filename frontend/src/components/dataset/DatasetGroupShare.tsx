@@ -6,9 +6,11 @@ import { useTableDraft } from '@/components/dataset/hooks/use-table-draft';
 import { GroupPicker } from '@/components/groups/GroupPicker';
 import { Button } from '@/components/ui/button';
 import { LiveAnnouncement } from '@/components/ui/live-announcement';
-import { audienceDiffers, groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { groupEffectKey, useGroupDraft } from '@/hooks/use-group-draft';
+import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import { formatMutationError } from '@/lib/error-map';
 import { getVisibilityLabel } from '@/i18n/labels';
+import { cn } from '@/lib/utils';
 import type { GroupRef } from '@/types/api';
 
 interface DatasetGroupShareProps {
@@ -28,13 +30,16 @@ export function DatasetGroupShare({ datasetId, visibility, groups: current, onUn
 
   function handleSave() {
     save.mutate(
-      { datasetId, groupIds: selected.map((g) => g.id) },
+      {
+        datasetId,
+        groupIds: selected.map((g) => g.id),
+        expectedGroupIds: current.map((g) => g.id),
+        expectedVisibility: visibility,
+      },
       {
         onSuccess: (result) => {
           reset();
-          const now = getVisibilityLabel(t, result.visibility);
-          if (audienceDiffers(visibility, result.visibility)) toast.warning(t('groupShare.audienceDiffers', { visibility: now }));
-          else announce(t('groupShare.saved', { visibility: now }));
+          announce(t('groupShare.saved', { visibility: getVisibilityLabel(t, result.visibility) }));
           if (result.metadata_warnings?.length) toast.warning(result.metadata_warnings[0]);
           pickerRef.current?.focus();
         },
@@ -42,7 +47,11 @@ export function DatasetGroupShare({ datasetId, visibility, groups: current, onUn
     );
   }
 
-  const effect = t(`groupShare.${groupEffectKey(visibility, current.length > 0, selected.length > 0)}`, {
+  // Making a dataset private keeps its groups but shuts them out, so saving the
+  // unchanged list is what shares it with them again.
+  const shutOut = visibility === 'private' && current.length > 0 && !dirty;
+  const effectKey = shutOut ? 'effectShutOut' : groupEffectKey(visibility, current.length > 0, selected.length > 0);
+  const effect = t(`groupShare.${effectKey}`, {
     visibility: getVisibilityLabel(t, visibility),
   });
 
@@ -67,14 +76,16 @@ export function DatasetGroupShare({ datasetId, visibility, groups: current, onUn
         />
       </div>
 
-      <p className="mt-3 text-xs text-muted-foreground">{effect}</p>
+      <p className={cn('mt-3 text-xs', shutOut ? 'text-foreground' : 'text-muted-foreground')}>{effect}</p>
       {save.error && (
         <p role="alert" className="mt-2 text-sm text-destructive">
-          {formatMutationError('dataset:groupShare.failed', save.error)}
+          {isStaleWriteError(save.error)
+            ? t('groupShare.changedElsewhere')
+            : formatMutationError('dataset:groupShare.failed', save.error)}
         </p>
       )}
-      <Button className="mt-3" size="sm" disabled={!dirty || save.isPending} onClick={handleSave}>
-        {save.isPending ? t('metadataEdit.saving') : t('groupShare.save')}
+      <Button className="mt-3" size="sm" disabled={(!dirty && !shutOut) || save.isPending} onClick={handleSave}>
+        {save.isPending ? t('metadataEdit.saving') : t(shutOut ? 'groupShare.shareAgain' : 'groupShare.save')}
       </Button>
       <LiveAnnouncement text={announcement.text} trigger={String(announcement.n)} />
     </section>

@@ -69,7 +69,11 @@ from app.core.dependencies import get_db
 from app.platform.epoch_units import EPOCH_UNITS, epoch_units_apply
 from app.platform.cache.tiles import invalidate_catalog_cache
 from app.platform.request_credential import api_key_credential
-from app.standards.ogc.errors import ERROR_RESPONSES_WRITE, FORBIDDEN_RESPONSE
+from app.standards.ogc.errors import (
+    CONFLICT_RESPONSE,
+    ERROR_RESPONSES_WRITE,
+    FORBIDDEN_RESPONSE,
+)
 
 router = APIRouter(
     prefix="/datasets", tags=["Datasets - Metadata"], responses=ERROR_RESPONSES_WRITE
@@ -752,7 +756,18 @@ async def get_feature_related_records(
 @router.put(
     "/{dataset_id}/groups/",
     response_model=DatasetGroupsResponse,
-    responses={403: FORBIDDEN_RESPONSE},
+    responses={
+        403: FORBIDDEN_RESPONSE,
+        409: {
+            **CONFLICT_RESPONSE,
+            "description": (
+                "Groups that aren't `expected_group_ids` or a visibility that "
+                "isn't `expected_visibility` any more (`detail.code` "
+                "`stale_write`), or another change holding the "
+                "dataset's lock (no `detail.code`)."
+            ),
+        },
+    },
     summary="Set the sharing groups for a dataset",
 )
 async def set_dataset_groups_endpoint(
@@ -769,7 +784,10 @@ async def set_dataset_groups_endpoint(
     one left with no group or role grant becomes private; internal and public
     datasets keep their audience. 404 for an unknown group, and 422 when the
     change would hide the dataset from viewers of the owner's shared maps or
-    let a VRT reach people who cannot see all of its sources.
+    let a VRT reach people who cannot see all of its sources. With
+    `expected_group_ids` and `expected_visibility`, a dataset with other
+    groups or another visibility by now answers 409 `stale_write` and nothing
+    is written.
     """
     dataset = await get_dataset(db, dataset_id)
     if dataset is None:
@@ -786,6 +804,8 @@ async def set_dataset_groups_endpoint(
             actor=user,
             is_admin="admin" in user_roles,
             warnings_out=warnings,
+            expected_group_ids=body.expected_group_ids,
+            expected_visibility=body.expected_visibility,
         )
     except UnknownGroupsError as exc:
         raise HTTPException(

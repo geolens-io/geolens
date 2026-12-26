@@ -4557,6 +4557,18 @@ export type DatasetGroupsUpdate = {
      * Every group the dataset is shared with afterwards; an empty list unshares it. An owner may add only groups they belong to, and an admin any group.
      */
     group_ids: Array<string>;
+    /**
+     * Expected Group Ids
+     *
+     * The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_group_ids?: Array<string> | null;
+    /**
+     * Expected Visibility
+     *
+     * The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`.
+     */
+    expected_visibility?: 'private' | 'restricted' | 'internal' | 'public' | null;
 };
 
 /**
@@ -15843,6 +15855,16 @@ export type StoryGroupsUpdate = {
      * The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.
      */
     confirmed_map_ids?: Array<string> | null;
+    /**
+     * Expected Group Ids
+     *
+     * The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.
+     */
+    expected_group_ids?: Array<string> | null;
+    /**
+     * The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`.
+     */
+    expected_visibility?: StoredStoryVisibility | null;
 };
 
 /**
@@ -27213,7 +27235,7 @@ export type SetDatasetGroupsEndpointDatasetsDatasetIdGroupsPutErrors = {
      */
     404: ProblemDetail;
     /**
-     * Conflict — resource state prevents the operation
+     * Groups that aren't `expected_group_ids` or a visibility that isn't `expected_visibility` any more (`detail.code` `stale_write`), or another change holding the dataset's lock (no `detail.code`).
      */
     409: ProblemDetail;
     /**
@@ -34953,7 +34975,7 @@ export type SearchFacetsEndpointSearchFacetsGetData = {
         /**
          * Collection Id
          *
-         * Filter by collection membership
+         * Filter by collection membership; the collections group ignores it
          */
         collection_id?: string | null;
         /**
@@ -38256,7 +38278,7 @@ export type SetStoryGroupsEndpointStoriesStoryIdGroupsPutErrors = {
      */
     404: ProblemDetail;
     /**
-     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`).
+     * Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, a change to the expected groups or visibility (`stale_write`), or another change holding the story's lock (no `detail.code`).
      */
     409: ProblemDetail;
     /**

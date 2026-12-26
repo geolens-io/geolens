@@ -105,13 +105,20 @@ async def seeded(client: AsyncClient, admin_auth_header: dict, test_db_session):
     }
 
 
-def _expected(seeded: dict, caller: str, matches) -> dict:
-    """The facet payload for the seed rows ``caller`` sees and ``matches`` keeps."""
+def _expected(seeded: dict, caller: str, matches, in_any_collection=None) -> dict:
+    """The facet payload for the seed rows ``caller`` sees and ``matches`` keeps.
+
+    ``in_any_collection`` is ``matches`` without its collection filter, which
+    the collections group ignores.
+    """
     slug = seeded["slug"]
     rows = [s for s in _SEEDS if _visible(s, caller) and matches(s)]
     keywords = Counter(slug for _ in rows)
     keywords.update(f"{slug}-{kw}" for s in rows for kw in s.keywords)
-    collections = Counter(s.collection for s in rows if s.collection)
+    listed = [
+        s for s in _SEEDS if _visible(s, caller) and (in_any_collection or matches)(s)
+    ]
+    collections = Counter(s.collection for s in listed if s.collection)
     return {
         "record_type": dict(Counter(s.record_type for s in rows)),
         "keywords": dict(keywords),
@@ -158,6 +165,7 @@ def _cases(seeded: dict):
         (
             {"q": slug, "bbox": _WEST_BBOX, "collection_id": c1},
             lambda s: s.extent == _WEST and s.collection == "c1",
+            lambda s: s.extent == _WEST,
         ),
     )
 
@@ -168,12 +176,12 @@ async def test_facet_counts_per_caller_and_filter(
     client: AsyncClient, seeded: dict, caller: str
 ):
     """Each facet group counts exactly the rows the caller may see and the filters keep."""
-    for params, matches in _cases(seeded):
+    for params, *matches in _cases(seeded):
         resp = await client.get(
             "/search/facets/", params=params, headers=seeded["headers"][caller]
         )
         assert resp.status_code == 200, resp.text
-        expected = _expected(seeded, caller, matches)
+        expected = _expected(seeded, caller, *matches)
         # Non-vacuity: every case keeps at least one row for every caller.
         assert expected["record_type"], params
         assert _actual(resp.json()) == expected, params
@@ -222,3 +230,56 @@ async def test_facets_select_candidates_once_per_request(
     assert "websearch_to_tsquery" in statement and "ST_Intersects" in statement
     # PostgreSQL evaluates an inlined CTE once per reference.
     assert "AS MATERIALIZED" in statement, statement
+
+
+@pytest.mark.anyio
+async def test_the_collection_list_ignores_only_the_chosen_collection(
+    client: AsyncClient, seeded: dict
+):
+    """The list offers the caller's other collections, also from an empty one.
+
+    c2 holds only rows an anonymous caller can't see, so neither its name nor
+    its datasets may reach them.
+    """
+    slug = seeded["slug"]
+    ids = {name: str(c.id) for name, c in seeded["collections"].items()}
+
+    async def facets(caller: str, **params) -> dict:
+        # Twice, so an anonymous caller's second answer comes from the cache.
+        for _ in range(2):
+            resp = await client.get(
+                "/search/facets/",
+                params={"keywords": slug, **params},
+                headers=seeded["headers"][caller],
+            )
+            assert resp.status_code == 200, resp.text
+        payload = resp.json()
+        listed = await client.get(
+            "/search/datasets/",
+            params={"keywords": slug, **params},
+            headers=seeded["headers"][caller],
+        )
+        assert sum(payload["record_type"].values()) == listed.json()["numberMatched"]
+        return payload
+
+    def offered(payload: dict) -> dict[str, int]:
+        return {c["id"]: c["dataset_count"] for c in payload["collections"]}
+
+    both = {ids["c1"]: 3, ids["c2"]: 2}
+    for chosen in ("c1", "c2"):
+        assert offered(await facets("admin", collection_id=ids[chosen])) == both
+
+    # No row of c1 has this SRID, so the chosen collection has no result.
+    empty = await facets("admin", collection_id=ids["c1"], srid=2263)
+    assert empty["record_type"] == {}
+    assert offered(empty) == {ids["c2"]: 1}
+
+    # Unfiltered, then filtered: the cache keeps the two answers apart.
+    assert offered(await facets("anonymous")) == {ids["c1"]: 2}
+    for chosen, types in (
+        ("c1", {"vector_dataset": 1, "raster_dataset": 1}),
+        ("c2", {}),
+    ):
+        payload = await facets("anonymous", collection_id=ids[chosen])
+        assert payload["record_type"] == types
+        assert offered(payload) == {ids["c1"]: 2}

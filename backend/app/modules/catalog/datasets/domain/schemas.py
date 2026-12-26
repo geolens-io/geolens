@@ -24,6 +24,10 @@ from app.core.text import canonical_language_tag
 from app.core.text import normalize_nfc as _nfc
 from app.core.text import reject_html_markup as _reject_markup
 from app.modules.auth.schemas import GroupRef
+from app.modules.catalog.group_sharing import (
+    EXPECTED_GROUP_IDS_DESCRIPTION,
+    EXPECTED_VISIBILITY_DESCRIPTION,
+)
 from app.platform.origin_probe import DETAIL_CODES
 from app.modules.catalog.sources.schemas import (
     DEPRECATED_TOKEN_SUFFIX,
@@ -733,6 +737,12 @@ class DatasetGroupsUpdate(BaseModel):
             "unshares it. An owner may add only groups they belong to, and an "
             "admin any group."
         ),
+    )
+    expected_group_ids: list[uuid.UUID] | None = Field(
+        default=None, max_length=1000, description=EXPECTED_GROUP_IDS_DESCRIPTION
+    )
+    expected_visibility: Visibility | None = Field(
+        default=None, description=EXPECTED_VISIBILITY_DESCRIPTION
     )
 
 

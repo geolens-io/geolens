@@ -7610,6 +7610,41 @@
             "maxItems": 100,
             "title": "Group Ids",
             "type": "array"
+          },
+          "expected_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Group Ids"
+          },
+          "expected_visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "private",
+                  "restricted",
+                  "internal",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`.",
+            "title": "Expected Visibility"
           }
         },
         "required": [
@@ -27594,6 +27629,34 @@
             ],
             "description": "The exact set of map IDs reviewed in the 409 response. Required with `details` and `confirm` to share maps. If the set changes, the server returns 409 with the current maps and saves nothing.",
             "title": "Confirmed Map Ids"
+          },
+          "expected_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The groups the caller read, in any order. When set and the item is shared with other groups by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. Omit it to write unconditionally.",
+            "title": "Expected Group Ids"
+          },
+          "expected_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoredStoryVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The visibility the caller read. When set and the item has another one by now, nothing is written and the answer is 409 with `detail.code` `stale_write`. An item set to private can keep its group list, so send it with `expected_group_ids`."
           }
         },
         "required": [
@@ -53673,7 +53736,7 @@
     },
     "/datasets/{dataset_id}/groups/": {
       "put": {
-        "description": "Share a dataset with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private dataset shared with a group becomes restricted, and a restricted\none left with no group or role grant becomes private; internal and public\ndatasets keep their audience. 404 for an unknown group, and 422 when the\nchange would hide the dataset from viewers of the owner's shared maps or\nlet a VRT reach people who cannot see all of its sources.",
+        "description": "Share a dataset with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private dataset shared with a group becomes restricted, and a restricted\none left with no group or role grant becomes private; internal and public\ndatasets keep their audience. 404 for an unknown group, and 422 when the\nchange would hide the dataset from viewers of the owner's shared maps or\nlet a VRT reach people who cannot see all of its sources. With\n`expected_group_ids` and `expected_visibility`, a dataset with other\ngroups or another visibility by now answers 409 `stale_write` and nothing\nis written.",
         "operationId": "set_dataset_groups_endpoint_datasets__dataset_id__groups__put",
         "parameters": [
           {
@@ -53756,7 +53819,7 @@
                 }
               }
             },
-            "description": "Conflict \u2014 resource state prevents the operation"
+            "description": "Groups that aren't `expected_group_ids` or a visibility that isn't `expected_visibility` any more (`detail.code` `stale_write`), or another change holding the dataset's lock (no `detail.code`)."
           },
           "422": {
             "content": {
@@ -72335,7 +72398,7 @@
             }
           },
           {
-            "description": "Filter by collection membership",
+            "description": "Filter by collection membership; the collections group ignores it",
             "in": "query",
             "name": "collection_id",
             "required": false,
@@ -72349,7 +72412,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by collection membership",
+              "description": "Filter by collection membership; the collections group ignores it",
               "title": "Collection Id"
             }
           },
@@ -79993,7 +80056,7 @@
     },
     "/stories/{story_id}/groups/": {
       "put": {
-        "description": "Share a story with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private story shared with a group becomes restricted, and once\npublished its members can read it; a restricted one left with no group\nbecomes private. Internal and public stories keep their audience. 404 for\nan unknown group.\n\nOptional `details` apply as in PATCH, together with the group changes.\nThe server checks the resulting audience and saves both changes or neither.\n\n409 `maps_narrower_than_story` when the published story uses maps some\nnew reader can't read. `detail.maps` names the ones you can read, each\nwith `can_share`, and `detail.unreadable_maps` counts the rest. Only\nrestricted stories can use `confirm` to share maps with groups. Widening\nto internal or public requires maps that already reach that audience.\n\nRetry with `confirm` set to `share_maps` and `confirmed_map_ids` set to\nthe IDs from `detail.maps`. Group-only requests may omit the IDs for\ncompatibility. If the maps change, review the new 409 response. When\nno maps remain, retry without confirmation.",
+        "description": "Share a story with exactly these sharing groups (owner or admin).\n\nAn owner may add only groups they belong to (403); an admin may add any.\nA private story shared with a group becomes restricted, and once\npublished its members can read it; a restricted one left with no group\nbecomes private. Internal and public stories keep their audience. 404 for\nan unknown group.\n\nOptional `details` apply as in PATCH, together with the group changes.\nThe server checks the resulting audience and saves both changes or neither.\n\nIf the current groups differ from `expected_group_ids` or the visibility\ndiffers from `expected_visibility`, the server returns 409 `stale_write`\nwithout saving changes. Both checks are optional.\n\n409 `maps_narrower_than_story` when the published story uses maps some\nnew reader can't read. `detail.maps` names the ones you can read, each\nwith `can_share`, and `detail.unreadable_maps` counts the rest. Only\nrestricted stories can use `confirm` to share maps with groups. Widening\nto internal or public requires maps that already reach that audience.\n\nRetry with `confirm` set to `share_maps` and `confirmed_map_ids` set to\nthe IDs from `detail.maps`. Group-only requests may omit the IDs for\ncompatibility. If the maps change, review the new 409 response. When\nno maps remain, retry without confirmation.",
         "operationId": "set_story_groups_endpoint_stories__story_id__groups__put",
         "parameters": [
           {
@@ -80076,7 +80139,7 @@
                 }
               }
             },
-            "description": "Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, or another change holding the story's lock (no `detail.code`)."
+            "description": "Maps the published story uses that some new readers can't read (`detail.code` `maps_narrower_than_story`, the maps under `detail.maps`), a changed set of confirmed maps, a change to the expected groups or visibility (`stale_write`), or another change holding the story's lock (no `detail.code`)."
           },
           "422": {
             "content": {

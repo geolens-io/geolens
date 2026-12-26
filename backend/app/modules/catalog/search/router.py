@@ -538,7 +538,8 @@ async def search_facets_endpoint(
         None, max_length=10000, description="GeoJSON geometry for spatial filter"
     ),
     collection_id: uuid.UUID | None = Query(
-        None, description="Filter by collection membership"
+        None,
+        description="Filter by collection membership; the collections group ignores it",
     ),
     date_from: date | None = Query(None, description="Filter created_at >="),
     date_to: date | None = Query(None, description="Filter created_at <="),

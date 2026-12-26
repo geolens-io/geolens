@@ -28,6 +28,7 @@ import {
   type DatasetRowsSort,
 } from '@/api/datasets';
 import { cancelJob } from '@/api/ingest';
+import { isStaleWriteError } from '@/lib/builder/map-write-version';
 import { saveDatasetFields, type EditStarts } from './save-dataset-fields';
 import type {
   CreateDatasetRequest,
@@ -115,7 +116,13 @@ export function useUpdateDataset(datasetId: string | undefined) {
     mutationFn: ({ datasetId: id, data, starts }: {
       datasetId: string; data: DatasetUpdateRequest; starts?: EditStarts;
     }) => saveDatasetFields(qc, id, data, starts),
-    onSuccess: (_data, variables) => {
+    onSuccess: (saved, variables) => {
+      // A group save names the visibility shown, so it can't wait for the refetch.
+      if (variables.data.visibility !== undefined && saved) {
+        qc.setQueryData<DatasetResponse>(queryKeys.datasets.detail(variables.datasetId), (old) =>
+          old && { ...old, visibility: saved.visibility },
+        );
+      }
       qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.historyPrefix(variables.datasetId) });
       qc.invalidateQueries({ queryKey: queryKeys.datasets.all });
@@ -131,8 +138,14 @@ export function useUpdateDataset(datasetId: string | undefined) {
 export function useSetDatasetGroups() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ datasetId, groupIds }: { datasetId: string; groupIds: string[] }) =>
-      setDatasetGroups(datasetId, groupIds),
+    mutationFn: ({ datasetId, groupIds, expectedGroupIds, expectedVisibility }: {
+      datasetId: string; groupIds: string[]; expectedGroupIds: string[]; expectedVisibility: string;
+    }) => setDatasetGroups(datasetId, groupIds, expectedGroupIds, expectedVisibility),
+    // The refusal shows once the list beside it is the server's current one.
+    onError: (err, variables) =>
+      isStaleWriteError(err)
+        ? qc.invalidateQueries({ queryKey: queryKeys.datasets.detail(variables.datasetId) })
+        : undefined,
     onSuccess: (result, variables) => {
       // Shows the new audience at once; the refetch below confirms it.
       qc.setQueryData<DatasetResponse>(queryKeys.datasets.detail(variables.datasetId), (old) =>

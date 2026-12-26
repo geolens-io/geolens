@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import Uuid, select, update
+from sqlalchemy import Uuid, delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from fastapi import HTTPException
@@ -26,7 +26,7 @@ from app.modules.catalog.maps.service import HiddenDataset, datasets_hidden_in_m
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.service import create_embed_token
 from app.modules.catalog.stories.groups import unshare_group_stories
-from app.modules.catalog.stories.models import Story
+from app.modules.catalog.stories.models import Story, StoryGroupGrant
 from tests.factories import create_dataset, create_user
 from tests.test_audience_batches import _FixedBindName, _Recording
 from tests.test_dataset_group_grants import _new_group
@@ -1121,3 +1121,115 @@ async def test_a_member_who_cannot_sign_in_does_not_lack_a_map(
     await test_db_session.commit()
 
     assert await groups_lacking_maps(test_db_session, {map_id}, {group}) == {}
+
+
+async def test_a_stale_group_list_is_refused_and_a_removed_group_stays_out(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    """An admin takes a group out while the owner still has the old list open."""
+    item, mine, owner = owned["story"], owned["mine"], owned["owner"]
+    second = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    third = await _new_group(client, admin_auth_header, [owned["owner_id"]])
+    shared = await _share(client, item, [mine, second], owner)
+    assert shared.status_code == 200, shared.text
+    removed = await _share(client, item, [second], admin_auth_header)
+    assert removed.status_code == 200, removed.text
+
+    stale = await _share(
+        client, item, [mine, second, third], owner, expected_group_ids=[mine, second]
+    )
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    member_read = await client.get(f"/stories/{item}", headers=owned["member"])
+    assert member_read.status_code == 404
+
+    # Read again, the owner's own change goes through; the order doesn't count.
+    retried = await _share(
+        client, item, [second, third], owner, expected_group_ids=[second]
+    )
+    assert retried.status_code == 200, retried.text
+    reordered = await _share(
+        client, item, [second], owner, expected_group_ids=[third, second]
+    )
+    assert reordered.status_code == 200, reordered.text
+    assert [g["id"] for g in reordered.json()["groups"]] == [second]
+
+    # A caller that names no expected groups replaces them as before.
+    plain = await _share(client, item, [mine], owner)
+    assert plain.status_code == 200, plain.text
+    assert [g["id"] for g in plain.json()["groups"]] == [mine]
+
+
+async def test_a_group_save_that_expects_another_visibility_is_refused(
+    client: AsyncClient, admin_auth_header: dict, owned
+):
+    """An admin closes a story without groups while its owner, who still sees
+    it internal, adds one."""
+    item, mine, owner = owned["story"], owned["mine"], owned["owner"]
+    url = f"/stories/{item}"
+    for visibility, headers in (("internal", owner), ("private", admin_auth_header)):
+        changed = await client.patch(
+            url, json={"visibility": visibility}, headers=headers
+        )
+        assert changed.json()["visibility"] == visibility, changed.text
+
+    stale = await _share(
+        client,
+        item,
+        [mine],
+        owner,
+        expected_group_ids=[],
+        expected_visibility="internal",
+    )
+
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "stale_write"
+    assert (await client.get(url, headers=owned["member"])).status_code == 404
+
+    retried = await _share(
+        client,
+        item,
+        [mine],
+        owner,
+        expected_group_ids=[],
+        expected_visibility="private",
+    )
+    assert retried.status_code == 200, retried.text
+    assert (await client.get(url, headers=owned["member"])).status_code == 200
+
+
+@pytest.mark.parametrize("change", ["groups", "visibility"])
+async def test_expected_sharing_is_compared_once_the_row_is_locked(
+    client: AsyncClient, owned, test_db_session, change
+):
+    item, mine, owner = owned["story"], owned["mine"], owned["owner"]
+    assert (await _share(client, item, [mine], owner)).status_code == 200
+    factory = async_sessionmaker(test_db_session.bind, expire_on_commit=False)
+    async with factory() as holder:
+        await holder.execute(
+            select(Story.id).where(Story.id == uuid.UUID(str(item))).with_for_update()
+        )
+        story_id = uuid.UUID(str(item))
+        await holder.execute(
+            delete(StoryGroupGrant).where(StoryGroupGrant.story_id == story_id)
+            if change == "groups"
+            else update(Story).where(Story.id == story_id).values(visibility="public")
+        )
+        saving = asyncio.create_task(
+            _share(
+                client,
+                item,
+                [mine],
+                owner,
+                expected_group_ids=[mine],
+                expected_visibility="restricted",
+            )
+        )
+        await _blocked_or_done(holder, saving)
+        assert not saving.done()
+        await holder.commit()
+        refused = await saving
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "stale_write"
