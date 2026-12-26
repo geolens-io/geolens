@@ -22,20 +22,23 @@ from app.core.url_redaction import (
 # Where an address starts in a text: any scheme with a slash, which a space or line
 # break may split, or a scheme without one whose address has a query.
 _SCHEME = r"[A-Za-z0-9][A-Za-z0-9+.-]{0,63}\s{0,4}:"
+_SLASHES = r"(?:\s{0,4}/){1,2}"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}\s{{0,4}}/\s{{0,4}}/")
 _LINK_TAIL_RE = re.compile(r"[^\s<>]*(?:[\t\r\n]+@[^\s<>]*)?")
 _ADDRESS_RE = re.compile(
-    rf"{_SCHEME}(?:\s{{0,4}}/|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
+    rf"{_SCHEME}(?:{_SLASHES}|(?=(?:(?!://)[^\s\"'<>?]){{0,2048}}\?))"
 )
 # The same after another address, where "user:password@host?..." may be its rest.
-_NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}/|(?=[^\s\"'<>?@]{{0,2048}}\?))")
+_NEXT_ADDRESS_RE = re.compile(rf"{_SCHEME}(?:{_SLASHES}|(?=[^\s\"'<>?@]{{0,2048}}\?))")
 _AUTHORITY_START_RE = re.compile(r":\s*/\s*/\s*")
+_QUERY_AFTER_PATH_RE = re.compile(r"[^\s?]*\s*\?")
 _DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
 _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
+_MARKDOWN_LINK_RE = re.compile(rf"(?<=\s){_MARKDOWN_LABEL}")
 _EMPHASIS = r"(?P<emphasis>\*\*|__|\*|_|~~|`)(?=\S)"
 _EMPHASIS_RE = re.compile(_EMPHASIS)
 _LINE_END_RE = re.compile(r"[\r\n]")
@@ -295,10 +298,9 @@ def _query_field(
 
 def _continues_outer_query(text: str, name: int | None, at: int, stop: int) -> bool:
     """A sensitive parameter before a new query still belongs to the outer URL."""
+    fields = text[at if name is None else name : stop].replace("?", "&")
     if name is None:
-        fields = text[at:stop].partition("?")[0].partition("&")[2]
-    else:
-        fields = text[name:stop].partition("?")[0]
+        fields = fields.partition("&")[2]
     return query_has_credentials("".join(fields.split()))
 
 
@@ -306,7 +308,8 @@ def _assigned_url(
     text: str, value: int, following: re.Match[str], end: int
 ) -> bool | None:
     """True for a nested URL, False for a new address, None for a possible split."""
-    prefix = "".join(text[value : following.start()].split()).lower()
+    fragments = text[value : following.start()].split()
+    prefix = "".join(fragments).lower()
     part = following[0].partition(":")[0].strip().lower()
     if not prefix:
         return True
@@ -314,6 +317,10 @@ def _assigned_url(
         return False
     if prefix + part in uses_netloc:
         return True
+    # Don't join intervening words into a custom scheme when an unbroken
+    # path leads straight to the next link's query.
+    if len(fragments) > 2 and _QUERY_AFTER_PATH_RE.match(text, following.end()):
+        return False
     # Only a value inside the confirmed link can supply a scheme prefix.
     # A later assignment may already belong to a separate URL.
     if (
@@ -421,15 +428,18 @@ def _continued_query_end(
             or (closer == ")" and _MARKDOWN_TITLE_RE.match(text, stop))
         ):
             return stop, True
-        # Check each completed parameter once. Ordinary assignments and markup
-        # after a separate link cannot confirm a wrapped query.
-        if pending and "=" in word and _continues_outer_query(text, name, at, stop):
+        # A question mark before a nested URL continues the current value.
+        # Only a query after a separate scheme belongs to the next link.
+        query = text.find("?", at, stop)
+        new_query = query >= 0 and (
+            possible_link or (following is not None and following.start() < query)
+        )
+        limit = query if new_query else stop
+        if pending and "=" in word and _continues_outer_query(text, name, at, limit):
             pending = possible_link = False
         name, value = _query_field(text, at, stop, name, value)
         if pending:
-            if closed or (
-                (following or possible_link) and "?" in word and closer is None
-            ):
+            if closed or (new_query and closer is None):
                 break
             continue
         if closed:
@@ -555,7 +565,13 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     ``text[start:end]`` is an address that holds none by itself.
     """
     following = _next_address(text, start, end)
-    rest = text[start : len(text) if following is None else following.start()]
+    limit = len(text) if following is None else following.start()
+    # An @ in a separate label or mailto link isn't part of the host.
+    # Without intervening prose it can still complete wrapped user info.
+    label = _MARKDOWN_LINK_RE.search(text, end, limit)
+    if label and text[end : label.start()].strip():
+        limit = label.start()
+    rest = text[start:limit]
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
     # The host of the last address, where one is nested in another's query.
     authority = _AUTHORITY_START_RE.split(rest[: end - start])[-1]

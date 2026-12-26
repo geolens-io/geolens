@@ -336,6 +336,8 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "See (https://intranet:8443);@maps.",
         "See (https://[2001:db8::1]:8443),maps@example.org.",
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
+        "Visit https://maps.example or [Contact](mailto:team@example.org)",
+        "Visit https://maps.example or [@team](https://team.example.org)",
     ],
 )
 def test_export_keeps_authored_map_links(written):
@@ -393,6 +395,9 @@ def test_export_shortens_numeric_user_info_split_across_gaps(chunks, gap):
         "token=FIRST&id=3{gap}&si{gap}g=SECOND",
         "token=FIRST&id=3{gap}&sig={gap}second",
         "token=FIRST&id=3{gap}&view=1{gap}&api_key=SECOND",
+        "redirect=demo:/ city{gap}?view=1&legend=app:/map&sig=SECOND",
+        "token=FIRST&redirect=app:/ view{gap}?sig=SECOND",
+        "token=FIRST&redirect=app:/maps/tra ffi{gap}c?id=1&sig=SECOND#view",
         "redirect={gap}https://b.example/data&sig=SECOND",
         "token=FIRST&redirect={gap}https://b.example/data&sig=SECOND",
         "{gap}redirect{gap}={gap}https://b.example/data{gap}&sig=SECOND",
@@ -652,6 +657,7 @@ def test_wrapped_password_after_a_literal_separator_is_still_removed(separator):
         "https://maps.example/x?redirect=app:/view",
         "See https://maps.example/a\n?id=1 for the map.",
         "See app:/view\n?id=1 for the map.",
+        "See app:/view\n?id=readonly for the map.",
     ],
 )
 def test_each_query_address_is_scanned_a_bounded_number_of_times(
@@ -756,6 +762,21 @@ def test_export_shortens_a_wrapped_query_and_the_next_markdown_link():
     ("written", "kept"),
     [
         (f"Open app:/open?token={SECRET} now.", "Open <unparsable URL> now."),
+        (
+            "Visit https://maps.example or [@team](https://team.example.org?sig=SECOND)",
+            "Visit https://maps.example or [@team](https://team.example.org)",
+        ),
+        (
+            "See https://maps.example/a?view=map for the map.\n"
+            "For the data use app:/view\n?layer=city\n&sig=SECOND today.",
+            "See https://maps.example/a?view=map for the map.\n"
+            "For the data use <unparsable URL> today.",
+        ),
+        (
+            "See https://maps.example/a?id=readonly and then open "
+            "demo:/\n/view\n?layer=city\n&sig=SECOND today.",
+            "See https://maps.example/a?id=readonly and then open demo://view today.",
+        ),
         ("https://ana.lee:123/rest@2x.example", "<unparsable URL>"),
         (f"https://[2001:db8::1]/@team?token={SECRET}", "<unparsable URL>"),
         ("https://zzSEC\n Ret\nzz@a.example", "https://a.example"),
