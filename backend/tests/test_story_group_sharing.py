@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -21,11 +22,13 @@ from app.modules.auth.service import get_user_identity
 from app.modules.catalog.authorization import check_map_access, groups_lacking_maps
 from app.modules.catalog.group_access import change_group_access
 from app.modules.catalog.maps.models import Map
+from app.modules.catalog.maps.service import HiddenDataset, datasets_hidden_in_maps
 from app.modules.embed_tokens.models import EmbedToken
 from app.modules.embed_tokens.service import create_embed_token
 from app.modules.catalog.stories.groups import unshare_group_stories
 from app.modules.catalog.stories.models import Story
 from tests.factories import create_dataset, create_user
+from tests.test_audience_batches import _FixedBindName, _Recording
 from tests.test_dataset_group_grants import _new_group
 from tests.test_map_group_sharing import _blocked_or_done
 from tests.test_map_link_preview_3018 import public_app_url  # noqa: F401
@@ -646,6 +649,87 @@ async def test_combined_save_can_pull_back_a_story_after_a_map_narrows(
     member = await client.get(url, headers=scened["member"])
     assert member.json()["summary"] == "For members"
     assert member.json()["document"]["chapters"][0]["scene_hidden"] is True
+
+
+class _StoryLayers(_Recording):
+    """Return the visible layers and their records without creating 40,000 datasets."""
+
+    info: dict = {}
+
+    def __init__(self, rows, missing=None):
+        super().__init__()
+        self.rows = rows
+        self.missing = missing
+
+    def _record(self, statement):
+        super()._record(statement)
+        parameters = len(self.params[-1])
+        trips = len(self.params)
+        assert parameters <= 32_767
+        assert trips <= 10
+        return self
+
+    async def execute(self, statement):
+        self._record(statement)
+        if "title" in statement.selected_columns:
+            return SimpleNamespace(all=lambda: self.rows)
+        if self.missing and self.missing[1] in self.params[-1].values():
+            return SimpleNamespace(all=lambda: [self.missing])
+        return self
+
+    async def scalars(self, statement):
+        self._record(statement)
+        return []
+
+
+async def test_full_story_layer_warnings_bound_parameters_and_round_trips():
+    from app.modules.catalog.maps.schemas import _MAX_LAYERS_PER_MAP
+    from app.modules.catalog.stories.schemas import MAX_STORY_CHAPTERS
+
+    actor = User(id=uuid.uuid4())
+    maps = {uuid.uuid4() for _ in range(MAX_STORY_CHAPTERS)}
+    groups = {uuid.uuid4() for _ in range(100)}
+    rows = [
+        SimpleNamespace(
+            id=uuid.UUID(int=i + 1),
+            record_id=uuid.uuid4(),
+            created_by=actor.id,
+            title=str(i),
+            visibility="private" if i < 501 else "internal",
+            record_status="published",
+        )
+        for i in range(len(maps) * _MAX_LAYERS_PER_MAP)
+    ]
+    # The last private record requires a second batch. The remaining records
+    # admit every account under the default policy.
+    group = next(iter(groups))
+    last = rows[500]
+    db = _StoryLayers(rows, missing=(group, last.id))
+    assert await datasets_hidden_in_maps(db, maps, groups, actor) == [
+        HiddenDataset(last.id, last.title, [group])
+    ]
+
+
+async def test_story_audience_batches_keep_distinct_owner_binds(monkeypatch):
+    from app.modules.catalog import authorization
+
+    monkeypatch.setattr(authorization, "get_permission_extension", _FixedBindName)
+    rows = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            record_id=uuid.uuid4(),
+            created_by=uuid.uuid4(),
+            title=title,
+            visibility="internal",
+            record_status="published",
+        )
+        for title in ("A", "B")
+    ]
+    db = _StoryLayers(rows)
+    await authorization.groups_lacking_datasets(
+        db, {row.id for row in rows}, {uuid.uuid4()}
+    )
+    assert all(row.created_by in db.params[-1].values() for row in rows)
 
 
 @pytest.mark.parametrize("published", [True, False])

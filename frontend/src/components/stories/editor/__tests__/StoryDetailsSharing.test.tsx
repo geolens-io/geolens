@@ -596,12 +596,15 @@ describe('sharing in the story details dialog', () => {
     const { user, onOpenChange } = openDialog({ ...STORY, visibility: 'internal', groups });
     await pickVisibility(user, 'Private');
     server = { ...server, groups: [...groups, PLANNERS] };
-    vi.mocked(getStoryDraft).mockRejectedValue(new ApiError('Nope', 500));
+    vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Nope', 500));
     await saveDetails(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/the list of groups couldn't be checked/);
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.queryByRole('combobox', { name: 'Add a group' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Remove Planners' })).toBeEnabled();
   });
 
   it('ignores a late group list when the dialog has already reopened', async () => {
@@ -654,6 +657,37 @@ describe('sharing in the story details dialog', () => {
     await saveDetails(user);
     await waitFor(() => expect(writes()).toEqual([groupWrite([], { visibility: 'private' })]));
     expect(server.visibility).toBe('private');
+  });
+
+  it('keeps the summary through a retry and never restores a group removed before opening', async () => {
+    vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Busy', 503));
+    const { user, onOpenChange } = openDialog(RESTRICTED, STORY);
+    await user.type(screen.getByLabelText('Summary'), 'For planners');
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'Add a group' })).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't check who can read this story.");
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await addGroup(user, 'Planners');
+    expect(screen.queryByRole('button', { name: 'Remove Surveyors' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Who can read it' })).toHaveTextContent('Private');
+    expect(writes()).toEqual([]);
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(writes()).toEqual([groupWrite(['g-2'], { summary: 'For planners' })]);
+    expect(server.groups).toEqual([PLANNERS]);
+  });
+
+  it('saves only the changed details when sharing cannot be refreshed', async () => {
+    vi.mocked(getStoryDraft).mockRejectedValueOnce(new ApiError('Busy', 503));
+    const { user, onOpenChange } = openDialog(RESTRICTED, STORY);
+    await user.type(screen.getByLabelText('Title'), '!');
+    await saveDetails(user);
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(writes()).toEqual([{ path: '/stories/s1', method: 'PATCH', body: { title: 'Hurricanes!' } }]);
+    expect(server.groups).toEqual([]);
   });
 
   it('starts from the groups the server has now, not the ones the page loaded', async () => {

@@ -63,7 +63,8 @@
     "saveFailed": "Die Details konnten nicht gespeichert werden",
     "combinedFailed": "Die Details und Gruppen konnten nicht zusammen gespeichert werden. Ihre Änderungen sind noch hier.",
     "stillShared": "Gespeichert, aber die Story ist nicht privat: Diese Gruppen können sie weiterhin lesen, weil sie inzwischen an anderer Stelle hinzugefügt wurden: {{groups}}. Um ihnen den Zugriff zu nehmen, entfernen Sie sie oben und speichern Sie erneut.",
-    "stillSharedUnknown": "Gespeichert, aber die Story ist weiterhin für mindestens eine Gruppe freigegeben, und die Liste der Gruppen konnte nicht geprüft werden. Laden Sie die Seite neu, um zu sehen, welche Gruppen sie lesen können.",
+    "sharingReadFailed": "Es konnte nicht geprüft werden, wer diese Story lesen kann. Versuchen Sie es erneut, um die Freigabe zu ändern. Andere Details können Sie weiterhin speichern.",
+    "stillSharedUnknown": "Gespeichert, aber die Story ist weiterhin für mindestens eine Gruppe freigegeben, und die Liste der Gruppen konnte nicht geprüft werden.",
     "cover": {
       "heading": "Titelbild",
       "hint": "Wird auf der Karte der Story und über ihrem ersten Kapitel gezeigt. Es ändert sich, wenn Sie diese Details speichern.",

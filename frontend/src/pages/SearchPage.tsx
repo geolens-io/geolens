@@ -3,7 +3,6 @@ import { AlignJustify, Database, Loader2, SearchX, StretchHorizontal, Upload, X 
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { Link } from 'react-router';
-import { SignInLink } from '@/components/auth/SignInLink';
 import { PageShell } from '@/components/layout/PageShell';
 import { ErrorState } from '@/components/layout/ErrorState';
 import { EmptyState } from '@/components/layout/EmptyState';
@@ -295,7 +294,7 @@ function SearchWorkspace() {
                       </Button>
                     ) : !token ? (
                       <Button asChild variant="outline">
-                        <SignInLink>{t('empty.signIn')}</SignInLink>
+                        <Link to="/login">{t('empty.signIn')}</Link>
                       </Button>
                     ) : undefined
                   }

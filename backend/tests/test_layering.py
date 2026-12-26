@@ -1588,7 +1588,8 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # end, share the permission extension's one audience; map reads, and which
     # groups can't read a map, share the one map guard beside it. The drop
     # rule for provenance ids sits beside the table it reads.
-    "backend/app/modules/catalog/authorization.py": 1824,
+    # Story and map warnings batch membership checks against the same authority.
+    "backend/app/modules/catalog/authorization.py": 1843,
 }
 
 

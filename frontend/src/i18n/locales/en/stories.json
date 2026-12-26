@@ -63,7 +63,8 @@
     "saveFailed": "Couldn't save the details",
     "combinedFailed": "Couldn't save the details and groups together. Your edits are still here.",
     "stillShared": "Saved, but the story isn't private: these groups can still read it, because they were added somewhere else in the meantime: {{groups}}. To close it to them, remove them above and save again.",
-    "stillSharedUnknown": "Saved, but the story is still shared with at least one group, and the list of groups couldn't be checked. Reload the page to see which groups can read it.",
+    "sharingReadFailed": "Couldn't check who can read this story. Try again to change sharing. You can still save other details.",
+    "stillSharedUnknown": "Saved, but the story is still shared with at least one group, and the list of groups couldn't be checked.",
     "cover": {
       "heading": "Cover image",
       "hint": "Shown on the story's card and above its first chapter. It changes when you save these details.",

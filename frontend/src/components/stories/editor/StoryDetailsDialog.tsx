@@ -136,9 +136,9 @@ function StoryDetailsForm({
   const [coverUploading, setCoverUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   useTableDraft(saving, onSavingChange);
-  // A save sends the whole group list, so it waits for the server's current
-  // one: the page's copy could put back a group removed since it loaded.
-  const [groupsRead, setGroupsRead] = useState(false);
+  // Replacing groups from the page's copy could restore a group removed since it loaded.
+  const [groupRead, setGroupRead] = useState<'loading' | 'ready' | 'failed' | 'stillShared'>('loading');
+  const [readAttempt, setReadAttempt] = useState(0);
   const [failure, setFailure] = useState<SaveFailure | null>(null);
   // Maps some chosen group can't read. The groups are saved once the author answers.
   const [groupMaps, setGroupMaps] = useState<MapsBlockingStory | null>(null);
@@ -168,17 +168,19 @@ function StoryDetailsForm({
     // Radix can keep the form mounted through the closing animation.
     if (!open) return;
     const controller = new AbortController();
-    setGroupsRead(false);
-    // Without an answer the page's list has to do; the save has its own errors.
+    setGroupRead('loading');
     void readOnOpen(controller.signal)
       .catch(() => null)
-      .then(() => {
-        if (!controller.signal.aborted) setGroupsRead(true);
+      .then((read) => {
+        if (!controller.signal.aborted) setGroupRead(read ? 'ready' : 'failed');
       });
     return () => controller.abort();
-  }, [open, story.id]);
+  }, [open, story.id, readAttempt]);
 
-  const canSave = !!title.trim() && !saving && !coverUploading && groupsRead;
+  const sharingReady = groupRead === 'ready';
+  const sharingFailed = groupRead === 'failed' || groupRead === 'stillShared';
+  const detailsOnly = !groups.dirty && !sendsVisibility;
+  const canSave = !!title.trim() && !saving && !coverUploading && (sharingReady || (sharingFailed && detailsOnly));
 
   async function save(reviewed?: MapsBlockingStory) {
     if (!canSave) return;
@@ -232,7 +234,7 @@ function StoryDetailsForm({
         const read = await readGroups().catch(() => null);
         if (!same()) return;
         if (!read) {
-          setFailure({ reason: t('details.stillSharedUnknown') });
+          setGroupRead('stillShared');
           return;
         }
         const stillShared = read.filter((g) => !currentGroups.some((c) => c.id === g.id));
@@ -305,7 +307,7 @@ function StoryDetailsForm({
           <Select
             value={visibility}
             // Picking Private takes the groups off, so they have to be here first.
-            disabled={!groupsRead || saving}
+            disabled={!sharingReady || saving}
             onValueChange={(value) => {
               setVisibility(value);
               setPicked(true);
@@ -334,15 +336,26 @@ function StoryDetailsForm({
           </Select>
           <p className="text-xs text-muted-foreground">{t('details.visibilityHint')}</p>
         </div>
-        <StoryGroupShare
-          visibility={visibility}
-          hadGroups={currentGroups.length > 0}
-          draft={groups}
-          busy={saving || !groupsRead}
-          onEdit={() => setFailure(null)}
-          inputRef={pickerRef}
-          onPickerOpenChange={onPickerOpenChange}
-        />
+        {sharingFailed ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm text-destructive">
+              {groupRead === 'stillShared' ? t('details.stillSharedUnknown') : t('details.sharingReadFailed')}
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={() => setReadAttempt((n) => n + 1)}>
+              {t('common:actions.retry')}
+            </Button>
+          </div>
+        ) : (
+          <StoryGroupShare
+            visibility={visibility}
+            hadGroups={currentGroups.length > 0}
+            draft={groups}
+            busy={saving || !sharingReady}
+            onEdit={() => setFailure(null)}
+            inputRef={pickerRef}
+            onPickerOpenChange={onPickerOpenChange}
+          />
+        )}
         <CoverField storyId={story.id} cover={cover} onChange={setCover} onUploadingChange={setCoverUploading} />
       </fieldset>
       {failure && (

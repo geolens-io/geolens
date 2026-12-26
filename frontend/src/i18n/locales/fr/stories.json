@@ -63,7 +63,8 @@
     "saveFailed": "Impossible d'enregistrer les détails",
     "combinedFailed": "Impossible d'enregistrer les détails et les groupes en même temps. Vos modifications sont toujours ici.",
     "stillShared": "Enregistré, mais le récit n'est pas privé : ces groupes peuvent toujours le lire, car ils ont été ajoutés ailleurs entre-temps : {{groups}}. Pour leur retirer l'accès, supprimez-les ci-dessus et enregistrez à nouveau.",
-    "stillSharedUnknown": "Enregistré, mais le récit est toujours partagé avec au moins un groupe et la liste des groupes n'a pas pu être vérifiée. Rechargez la page pour voir quels groupes peuvent le lire.",
+    "sharingReadFailed": "Impossible de vérifier qui peut lire ce récit. Réessayez pour modifier le partage. Vous pouvez toujours enregistrer les autres détails.",
+    "stillSharedUnknown": "Enregistré, mais le récit est toujours partagé avec au moins un groupe et la liste des groupes n'a pas pu être vérifiée.",
     "cover": {
       "heading": "Image de couverture",
       "hint": "Affichée sur la fiche de l’histoire et au-dessus de son premier chapitre. Elle change quand vous enregistrez ces détails.",

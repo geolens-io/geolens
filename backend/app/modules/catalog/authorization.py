@@ -10,6 +10,7 @@ import enum
 import uuid
 from dataclasses import replace
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from itertools import batched
 from typing import Any
 
 import structlog
@@ -1163,6 +1164,14 @@ async def vrt_member_ids(
     return list(rows.scalars())
 
 
+def _all_accounts_admitted(query: RecordAudienceQuery, community: bool) -> bool:
+    return (
+        community
+        and query.record_status == "published"
+        and query.visibility in ("internal", "public")
+    )
+
+
 async def groups_lacking_datasets(
     db: AsyncSession,
     dataset_ids: Iterable[uuid.UUID],
@@ -1185,32 +1194,45 @@ async def groups_lacking_datasets(
     from app.modules.auth.models import User
     from app.modules.catalog.datasets.domain.models import DatasetGrant
 
-    lacking = {}
-    for dataset_id, (query, _) in queries.items():
-        audience = await permission.record_audience(query, User, grant_cls=DatasetGrant)
-        lacking[dataset_id] = await _groups_with_a_member_outside(
-            db, groups, audience.users
-        )
+    community = decides_reads_as_community(permission)
+    lacking: dict[uuid.UUID, set[uuid.UUID]] = {key: set() for key in queries}
+    asked = (
+        (key, query)
+        for key, (query, _) in queries.items()
+        if not _all_accounts_admitted(query, community)
+    )
+    # A story can draw 40,000 datasets. Bound both the SQL we build in
+    # memory and the arguments sent to the driver for each statement.
+    for batch in batched(asked, _AUDIENCE_PAIRS_PER_STATEMENT):
+        arms = []
+        for index, (dataset_id, query) in enumerate(batch):
+            audience = await permission.record_audience(
+                query, User, grant_cls=DatasetGrant
+            )
+            reads = _own_binds(audience.users, f"a{index}_")
+            arm = _groups_with_a_member_outside(groups, reads)
+            arms.append([arm.add_columns(literal(dataset_id))])
+        for statement in _audience_statements(arms):
+            for group_id, dataset_id in (await db.execute(statement)).all():
+                lacking[dataset_id].add(group_id)
     return lacking
 
 
-async def _groups_with_a_member_outside(
-    db: AsyncSession, groups: set[uuid.UUID], reads: Any
-) -> set[uuid.UUID]:
+def _groups_with_a_member_outside(
+    groups: set[uuid.UUID], reads: Any
+) -> Select[tuple[uuid.UUID]]:
     """The groups with an active member the audience predicate ``reads``
     doesn't admit. An account it leaves unclassified (NULL) isn't admitted."""
     from app.modules.auth.models import GroupMember, User
 
-    return set(
-        await db.scalars(
-            select(GroupMember.group_id)
-            .distinct()
-            .join(User, User.id == GroupMember.user_id)
-            .where(GroupMember.group_id.in_(groups))
-            .where(User.is_active.is_(True))
-            .where(User.status == "active")
-            .where(reads.is_not(True))
-        )
+    return (
+        select(GroupMember.group_id)
+        .distinct()
+        .join(User, User.id == GroupMember.user_id)
+        .where(GroupMember.group_id == any_(literal(list(groups), type_=ARRAY(Uuid))))
+        .where(User.is_active.is_(True))
+        .where(User.status == "active")
+        .where(reads.is_not(True))
     )
 
 
@@ -1252,7 +1274,8 @@ async def groups_lacking_planned_dataset(
         shared_with=shared_with,
     )
     audience = await permission.record_audience(planned, User, grant_cls=DatasetGrant)
-    return await _groups_with_a_member_outside(db, groups, audience.users)
+    stmt = _groups_with_a_member_outside(groups, audience.users)
+    return set(await db.scalars(stmt))
 
 
 async def an_account_cannot_read(
@@ -1276,11 +1299,7 @@ async def an_account_cannot_read(
     asked = [
         index
         for index, (question, _) in enumerate(questions)
-        if not (
-            community
-            and question.record_status == "published"
-            and question.visibility in ("internal", "public")
-        )
+        if not _all_accounts_admitted(question, community)
     ]
     outside = [False] * len(questions)
     if not asked:
