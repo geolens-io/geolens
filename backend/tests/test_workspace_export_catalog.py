@@ -533,6 +533,9 @@ def test_export_keeps_an_email_credit_in_a_popup_title(port, separator, label):
 @pytest.mark.parametrize(
     "credit",
     [
+        "Email: maps@city.example—updated {date}",
+        "Email:maps@city.example—updated {date}",
+        "E-Mail: maps@city.example–Stand {date}",
         "电子邮箱：maps@city.example。每月更新。",
         "电子邮箱：maps@city.example。更新时间：{date}",
         "电子邮箱：maps@city.example！请联系。",
@@ -558,6 +561,23 @@ def test_export_keeps_prose_after_a_popup_credit_on_each_export(port, credit):
     ]
     addresses = _Addresses(report := Report(), "map", None, "Map")
     assert addresses.authored_in(first, "/popup_config") == expected
+    assert report.entries == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "地图 https://maps.example **电子邮箱：maps@city.example**",
+        "地图 https://maps.example _电子邮箱：maps@city.example_",
+        "<p>Map https://maps.example Contact: maps@city.example</p>",
+        "<p>Map https://maps.example <strong>Contact: _maps@city.example_</strong></p>",
+        "地图 https://maps.example **电子邮箱**：<em>maps@city.example</em>—每月更新。",
+    ],
+)
+def test_export_keeps_a_formatted_email_credit_in_a_story(written):
+    addresses = _Addresses(report := Report(), "story", None, "Story")
+    draft = {"chapters": [{"blocks": [{"config": {"text": written}}]}]}
+    assert addresses.authored_in(draft, "/draft") == draft
     assert report.entries == []
 
 
@@ -648,6 +668,10 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         (
             "https://user.example:123{gap}电子邮箱:maps@city.example，每月更新。{gap}?token=FIRST",
             "https://city.example，每月更新。",
+        ),
+        (
+            "https://user.example:123{gap}电子邮箱:maps@city.example—每月更新。{gap}?token=FIRST",
+            "https://city.example—每月更新。",
         ),
         (
             "https://user.example:123{gap}45{gap}电子邮箱:maps@city.example",

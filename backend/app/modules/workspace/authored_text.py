@@ -19,6 +19,7 @@ from app.core.url_redaction import (
     query_has_credentials,
     redact_url_credentials,
 )
+from app.modules.workspace.link_escapes import markdown_address, source_path
 
 # Where an address starts in a text: any scheme with a slash, which a space or line
 # break may split, or a scheme without one whose address has a query.
@@ -40,7 +41,8 @@ _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _WRAP_RE = re.compile(r"[\t\r\n\x85\u2028\u2029]")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
-_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
+_TAG_NAME = r"[A-Za-z][A-Za-z0-9]*"
+_HTML_TAG_RE = re.compile(rf"</?{_TAG_NAME}(?:/?>|[\s/])")
 # A literal < in a filter stays in the attribute. Only > ends the opening tag.
 _UNQUOTED_RE = re.compile(r"""(?:='[^'>]*'|="[^">]*"|[^>\s])+""")
 # A bare word may continue a split token. Only trust attributes that
@@ -74,8 +76,6 @@ _URL_ATTRIBUTES = {
     "data",
 }
 _ANGLE_DESTINATION_RE = re.compile(r"(?:[^<>\\]|\\.)*(?=>)")
-_ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]+;")
-_MARKDOWN_ESCAPE_RE = re.compile(rf"\\([!-/:-@\[-`{{-~])|{_ENTITY_RE.pattern}")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_TARGET_RE = re.compile(
     rf"(?:\|?[*_~`]*{_MARKDOWN_LABEL}|\]\()\s*<?{_ADDRESS_RE.pattern}"
@@ -124,14 +124,17 @@ _MENTION_RE = re.compile(
     rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
-_CREDIT_PREFIX = rf"(?:[{re.escape(_CONTACT_OPENERS)}„«]\s*)?"
+_CREDIT_MARK = rf"(?:[*_~`]{{1,3}}|</?{_TAG_NAME}>)"
+_CREDIT_PREFIX = rf"(?:(?:{_CREDIT_MARK}|[{re.escape(_CONTACT_OPENERS)}„«])\s*){{0,2}}"
 _CREDIT_RE = re.compile(
     rf"\s*{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|"
     r"ansprechpartner|e-mail-adresse|email address|adresse e-mail|correo electrónico)|"
     r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
-    rf"(?:\s*[:：]\s*|\s+){_CREDIT_PREFIX}[\w.+%-]+@(?:[\w-]+\.)+\w{{2,}}"
+    rf"{_CREDIT_MARK}{{0,2}}(?:\s*[:：]\s*|\s+){_CREDIT_PREFIX}"
+    r"[\w.+%-]+@(?:[\w-]+\.)+\w{2,}+"
     # An ASCII question mark can start a query unless the punctuation ends the word.
-    r"""(?:(?:[\s.,;!。，、；！？()\[\]"'（）【】《》“”‘’«»„]|[.,;!?]+(?=\s|$))[^?&#@]*)?"""
+    rf"""(?:(?:{_CREDIT_MARK}|[\s.,;!–—。，、；！？()\[\]"'（）【】《》“”‘’«»„]|"""
+    r"[.,;!?]+(?=\s|$))[^?&#@]*)?"
 )
 _CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_RE.pattern}")
 _PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")
@@ -577,7 +580,9 @@ def _credential_end(
         name != last or text[end:].lstrip().startswith("=")
     )
     kept = _trimmed(text, start, end)
-    if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
+    if not empty and (
+        _ENDS_ADDRESS.intersection(text[kept:end]) or _CREDIT_RE.fullmatch(text, end)
+    ):
         return kept
     between = 0
     for match in _NEXT_WORD_RE.finditer(text, end):
@@ -781,42 +786,6 @@ def _user_info_end(text: str, start: int, end: int) -> int:
     return match.end()
 
 
-def _markdown_address(address: str) -> str:
-    # Backslash escapes and character references are interpreted in one pass.
-    # An escaped ampersand cannot start a character reference.
-    return _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or unescape(m[0]), address)
-
-
-def _source_path(source: str, decoded: str, cut: str, markdown: bool) -> str:
-    """Keep the spelling of a shortened URL, including escaped link delimiters."""
-    pattern = _MARKDOWN_ESCAPE_RE if markdown else _ENTITY_RE
-
-    def offset(index: int) -> int:
-        for match in pattern.finditer(source):
-            if match.start() >= index:
-                break
-            value = (markdown and match[1]) or unescape(match[0])
-            index += len(match[0]) - len(value)
-        return index
-
-    # The redactor can remove both user info and the query or fragment.
-    end = len(re.split("[?#]", decoded, maxsplit=1)[0])
-    prefix, separator, host_path = cut.partition("://")
-    if separator:
-        scheme_end = offset(len(prefix) + len(separator))
-        host = offset(end - len(host_path))
-        candidate = source[:scheme_end] + source[host : offset(end)]
-        decode = _markdown_address if markdown else unescape
-        if decode(candidate) == cut:
-            return candidate
-    escaped = escape(cut)
-    if markdown:
-        escaped = (
-            escaped.replace("\\", "&#92;").replace("(", "&#40;").replace(")", "&#41;")
-        )
-    return escaped.replace(" ", "&#32;")
-
-
 def _before_spaces(text: str, end: int) -> int:
     while end and text[end - 1].isspace():
         end -= 1
@@ -901,7 +870,7 @@ def _cut_destination(
     address = text[start:end]
     joined = _joined(address)
     try:
-        decoded = _markdown_address(joined) if markdown else unescape(joined)
+        decoded = markdown_address(joined) if markdown else unescape(joined)
     except ValueError:
         # An oversized decimal character reference cannot be decoded safely.
         cut = UNPARSABLE_URL
@@ -915,7 +884,7 @@ def _cut_destination(
         if prose and text[end : end + 1].isspace():
             end = _credential_end(text, start, end, unmatched, decoded)
         if cut != UNPARSABLE_URL:
-            return end, _source_path(joined, decoded, cut, markdown)
+            return end, source_path(joined, decoded, cut, markdown)
     if unquoted:
         cut = escape(cut).replace(" ", "&#32;")
     return end, cut
