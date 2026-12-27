@@ -488,6 +488,11 @@ def test_export_keeps_a_contact_link_after_a_complete_host(host, gap):
         "See https://MAPS.example:8443 or write{gap}to Maps+Data@city.example.",
         "See https://maps.example:8443 for details,{gap}write to maps@city.example.",
         "Map: https://maps.example:8443{gap}Questions: write to maps@city.example.",
+        "Open https://maps.example:8443{gap}for EPSG:4326 maps by maps@city.example",
+        "Open https://maps.example:8443{gap}EPSG:4326 by maps@city.example",
+        "Open https://maps.example:8443{gap}1:25,000 by maps@city.example",
+        "Open https://maps.example:8443{gap}WGS84 by maps@city.example",
+        "Open https://maps.example:8443 for 1:25000 maps{gap}by maps@city.example",
     ],
 )
 def test_export_keeps_contact_prose_across_a_wrap(written, gap):
@@ -855,6 +860,7 @@ def test_unmatched_emphasis_does_not_rescan_the_line(monkeypatch, written):
         "*[Map](https://maps.example/list)*",
         "- [Map](https://maps.example/list)",
         "## Map details",
+        "© City GIS",
         "**Notes** for {name}",
         "_Map notes_ for {name}",
         "**Map notes** for {name}",
@@ -1047,6 +1053,86 @@ def test_export_treats_nearby_links_in_one_field_independently(
     assert [(e["field"], e["code"]) for e in report.entries] == [
         ("/draft/text", "address_shortened")
     ]
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ("<a href=", ">Map</a>"),
+        ("<a href=", ' title="Roads" target=_blank>Map</a>'),
+        ("<a href=", '\ndownload title="Roads">Map</a>'),
+        ("<a href=", "\tHIDDEN>Map</a>"),
+        ('<a href="', '" title="Roads">Map</a>'),
+    ],
+)
+@pytest.mark.parametrize(
+    "query",
+    [
+        "?token=FIRST&where=NAME='York'&sig=SECOND",
+        "?token&#61;FIRST",
+        "?token&#61;\nfirst",
+        "?token=FIRST\nSECOND",
+        "?token=FIRST&where=NAME='New York'",
+        "?token=FIRST&si\ng=SECOND",
+        "?layer=roads&amp;\n\nsig=SECOND",
+        "?token=FIRST&where=NAME='New York'&amp;sig=SECOND",
+        "?token=\nFIRST",
+        "?token=FIRST\r\n&sig=SECOND",
+    ],
+)
+def test_export_cuts_the_query_inside_a_link_attribute(opening, closing, query):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    start = opening + "https://maps.example/view"
+    plain = {"text": start + "?where=NAME='New York'&layer=roads" + closing}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    signed = {"text": start + query + closing}
+    assert addresses.authored_in(signed, "/draft") == {"text": start + closing}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"), [("See ", " today."), ("[Map](", ' "Roads") today.')]
+)
+@pytest.mark.parametrize("separator", [",", ";", "|"])
+@pytest.mark.parametrize(
+    "query",
+    ["&sig=SECOND", "&amp;si\ng=SECOND", "&sig\n=\nSECOND", "&#38;sig&#61;SECOND"],
+)
+def test_export_checks_wrapped_parameters_after_a_list_of_urls(
+    opening, closing, separator, query
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    start = opening + "https://maps.example/view"
+    sources = f"?sources=https://a.example/a{separator}https://b.example/b\n"
+    plain = {"text": start + sources + "&view=roads" + closing}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    signed = {"text": start + sources + query + closing}
+    assert addresses.authored_in(signed, "/draft") == {"text": start + closing}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tail", "kept"),
+    [
+        ("\n& more", "\n& more"),
+        ("\n&copy; City GIS", "\n&copy; City GIS"),
+        ("\n&amp; roads", "\n&amp; roads"),
+        ("\n?sig=SECOND", ""),
+    ],
+)
+def test_export_keeps_separate_links_before_a_wrapped_line(tail, kept):
+    first = "https://maps.example/view"
+    second = "https://data.example/roads"
+    written = f"{first}?token=FIRST,{second}{tail}"
+    assert author_address(written) == first + "," + second + kept
 
 
 @pytest.mark.parametrize("gap", ["\n", "\r\n", "\t"])

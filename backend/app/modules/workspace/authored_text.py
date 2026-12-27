@@ -40,7 +40,21 @@ _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
-_UNQUOTED_RE = re.compile(r"""[^<>"'\s]+""")
+_UNQUOTED_RE = re.compile(r"""(?:='[^'<>]*'|="[^"<>]*"|[^<>\s])+""")
+# A bare word may continue a split token. Only trust attributes that
+# HTML uses without a value, including a download with no suggested name.
+_ATTRIBUTE_RE = re.compile(
+    r"[\w:-]+\s*=|(?:allowfullscreen|async|autofocus|autoplay|checked|controls|"
+    r"default|defer|disabled|download|formnovalidate|hidden|inert|ismap|itemscope|"
+    r"loop|multiple|muted|nomodule|novalidate|open|playsinline|readonly|required|"
+    r"reversed|selected)(?=[\s>]|/>)",
+    re.IGNORECASE,
+)
+_EQUALS_RE = re.compile(r"=|&equals;|&#(?:0*61|[xX]0*3[dD]);?")
+_WRAPPED_PARAMETER_RE = re.compile(
+    r"\s+&(?:amp;|AMP;|#(?:0*38|[xX]0*26);?)?"
+    rf"(?:\s*(?:[\w%.-]|&#[A-Za-z0-9]+;))+\s*(?:{_EQUALS_RE.pattern})"
+)
 _CONTEXT_RE = re.compile(
     rf"(?P<tag>{_HTML_TAG_RE.pattern}|>)|"
     r"""(?<!\S)(?P<name>[\w:-]+)\s*=\s*(?P<quote>["'])(?P<value>.*?)(?P=quote)|"""
@@ -78,7 +92,7 @@ _EMPHASIS_RE = re.compile(_EMPHASIS)
 _LINE_END_RE = re.compile(r"[\r\n]")
 _MARKUP_RE = re.compile(
     rf"{_MARKDOWN_LABEL}|"
-    r"\{[A-Za-z_][A-Za-z0-9_]*\}|(?:#{1,6}|[-*+>])(?=\s)|"
+    r"\{[A-Za-z_][A-Za-z0-9_]*\}|(?:#{1,6}|[-*+>©])(?=\s)|"
     rf"{_EMPHASIS}[^\r\n]+?(?P=emphasis)(?!\w)"
 )
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
@@ -108,6 +122,7 @@ _MENTION_RE = re.compile(
 )
 _PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
 _NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
+_MAP_NUMBER_RE = re.compile(r"[A-Z]+:\d+|1:\d+(?:,\d{3})*|WGS84")
 _PLAIN_NUMBER_RE = re.compile(r"\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
 _KEY_RUN_RE = re.compile(r"[A-Za-z0-9]{8}[A-Za-z\d]*")
 # How many words of a broken credential may look like a person's before one like that.
@@ -307,7 +322,9 @@ def _address_end(
                 return separator or sentence_end or i, True, depth
         if closer in (")", "]") and i >= continued_until:
             depth += (char == opener) - (char == closer and depth > 0)
-    boundary = separator or sentence_end
+    # An ampersand after a wrapped list of URLs resumes the outer query.
+    resumes = separator and _WRAPPED_PARAMETER_RE.match(text, end)
+    boundary = sentence_end if resumes else (separator or sentence_end)
     title = markdown and not depth and _MARKDOWN_TITLE_RE.match(text, end)
     return boundary or end, bool(boundary or title), depth
 
@@ -361,14 +378,14 @@ def _query_field(
 
 def _continues_outer_query(text: str, name: int | None, at: int, stop: int) -> bool:
     """A sensitive parameter before a new query still belongs to the outer URL."""
-    fields = text[at if name is None else name : stop]
+    # Include the delimiter so a wrapped name after &amp; decodes as one field.
+    fields = text[at if name is None else name - 1 : stop]
     try:
         fields = unescape(fields).replace("?", "&")
     except ValueError:
         # Let the destination decoder handle oversized numeric references.
         return True
-    if name is None:
-        fields = fields.partition("&")[2]
+    fields = fields.partition("&")[2]
     return query_has_credentials("".join(fields.split()))
 
 
@@ -518,7 +535,8 @@ def _continued_query_end(
             possible_link or (following is not None and following.start() < query)
         )
         limit = query if new_query else stop
-        if pending and "=" in word and _continues_outer_query(text, name, at, limit):
+        assigned_here = _EQUALS_RE.search(word)
+        if pending and assigned_here and _continues_outer_query(text, name, at, limit):
             pending = possible_link = False
         name, value = _query_field(text, at, stop, name, value)
         if pending:
@@ -527,7 +545,7 @@ def _continued_query_end(
             continue
         if closed:
             return stop, True
-        if assignment and ("=" in word or awaiting_value or following):
+        if assignment and (assigned_here or awaiting_value or following):
             end = stop
     return end, False
 
@@ -634,17 +652,21 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
         return False
     if _paragraph_break(between):
         return True
+    # Count a CRS or scale alongside a word of prose in a short credit.
+    notation = {part for part in words if _MAP_NUMBER_RE.fullmatch(part.strip(_TAIL))}
     # A single word can continue a wrapped password.
-    if "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
+    if notation or "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
         if not host or not local or " " not in between:
             return False
-        if sum(part.strip(_TAIL).isalpha() for part in words) < 2:
+        if sum(part.strip(_TAIL).isalpha() for part in words) < (1 if notation else 2):
             return False
     return bool(
         words
-        and not re.search(r":\S", between)
+        and all(
+            part in notation or (not re.search(r":\S", part) and _is_plain(part))
+            for part in words
+        )
         and (host or _is_plain(label))
-        and all(_is_plain(part) for part in words)
         and (not port or len(words) > 1 or _is_plain(local))
     )
 
@@ -796,6 +818,35 @@ def _url_attribute(text: str, opened: int) -> bool:
     return text[start:end].lower() in _URL_ATTRIBUTES
 
 
+def _unquoted_end(text: str, start: int, end: int, unmatched: dict[str, range]) -> int:
+    """Keep quoted filters and wrapped parameters inside an unquoted attribute."""
+    if _LINE_BREAK_RE.match(text, end) or text.startswith("\t", end):
+        try:
+            decoded = unescape(text[start:end])
+        except ValueError:
+            decoded = None
+        end = _credential_end(text, start, end, unmatched, decoded)
+    name = value = None
+    stop = start
+    while target := _UNQUOTED_RE.match(text, start):
+        stop = target.end()
+        if stop >= end or not (word := _NEXT_WORD_RE.match(text, stop, end)):
+            break
+        name, value = _query_field(text, start, stop, name, value)
+        start = word.start(2)
+        # An open query name can look like the next HTML attribute.
+        if (
+            value != stop
+            and _ATTRIBUTE_RE.match(text, start)
+            and (
+                name is None
+                or not _continues_outer_query(text, name, start, word.end())
+            )
+        ):
+            break
+    return stop
+
+
 def _cut_destination(
     text: str,
     opened: int,
@@ -817,9 +868,7 @@ def _cut_destination(
         if angle and (target := _ANGLE_DESTINATION_RE.match(text, start)):
             end = target.end()
     elif unquoted:
-        if not (target := _UNQUOTED_RE.match(text, start)):
-            return None
-        end = target.end()
+        end = _unquoted_end(text, start, end, unmatched)
     elif quote := _target_closer(text, opened):
         # A quoted attribute may contain literal angle brackets. Incomplete
         # markup still has the boundary found by the plain address scanner.
