@@ -12,10 +12,8 @@ _FIRST_FIELD = re.compile(rf"\s++(?:{_NOTATION}\s++)*+{_DIVIDER}(?=\s)")
 _FIELD_END = re.compile(rf"(?P<divider>(?<=\s){_DIVIDER}(?=\s))|@|://")
 _QUERY = re.compile(r"[?&#]")
 _MAILBOX = r"[\w.+%-]+@(?:[\w-]+\.)+[^\W_]{2,}+"
-# Pair the delimiters around the whole address. An opening mark alone
-# can still be part of a password.
 _FORMATTED = (
-    rf"(?P<mark>\*{{1,3}}|_{{1,3}}|~~|`{{1,3}}){_MAILBOX}(?P=mark)"
+    rf"(?P<opening>(?:[*_`]|~~)++){_MAILBOX}(?P<closing>[*_~`]++)"
     rf"|\[{_MAILBOX}\]\[[^\[\]\r\n]*\]"
     rf"|(?i:<(?P<tag>{TAG_NAME})(?:\s[^@?<>]*+)?>\s*+{_MAILBOX}\s*+</(?P=tag)>)"
     rf"""|(?i:<a(?=[^<>]*?\shref\s*=\s*(?P<quote>['"]?)mailto:{_MAILBOX}(?P=quote)(?=[\s>]))"""
@@ -52,6 +50,14 @@ CREDIT_RE = re.compile(
     rf"(?:(?P<prose>(?:(?:[^\W\d_]|[-&:：])++\s++){{2,}})(?:{_DIVIDER}\s++)?)?"
     rf"{_ADDRESS}"
 )
+
+
+def formatted(match: re.Match[str]) -> bool:
+    """Whether formatting distinguishes this email from a wrapped password."""
+    # Each editor action wraps the selection inside the previous marks.
+    if opening := match["opening"]:
+        return match["closing"] == opening[::-1]
+    return bool(match["paired"])
 
 
 def field_credit(text: str, end: int, limit: int) -> bool:

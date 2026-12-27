@@ -553,7 +553,7 @@ def _credit_after(text: str, end: int, limit: int) -> bool:
         return False
     # A wrap alone can split a numeric password after an apparent port.
     if not (words := match["prose"]):
-        return bool(match["number"] or match["label"] or match["paired"])
+        return bool(match["number"] or match["label"] or credits.formatted(match))
     return bool(_PROSE_SPACE_RE.search(words)) and all(
         _is_plain(word) or _NAME_RE.fullmatch(word) for word in words.split()
     )
@@ -728,7 +728,7 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     host = authority.rstrip(_CREDIT_PUNCTUATION)
     if start and (mark := text[start - 1]) in "*_~`":
         host = host.rstrip(mark)
-    if _HOST_RE.fullmatch(host) and _credit_after(text, end, limit):
+    if _complete_host(host) and _credit_after(text, end, limit):
         return None
     rest = text[start:limit]
     # A full-width colon makes a joined authority fail URL parsing even

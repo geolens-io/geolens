@@ -234,6 +234,10 @@ def test_only_the_link_with_a_credential_is_cut(written, kept):
             "A https://a.example in a text.",
         ),
         (
+            "A https://user:123{gap}_**more@maps.example_** in a text.",
+            "A https://maps.example_** in a text.",
+        ),
+        (
             "A https://u:zz@SEC{gap}RETzz@a.example/x in a text.",
             "A https://a.example/x in a text.",
         ),
@@ -646,6 +650,27 @@ def _check_popup_credit(link, credit):
 )
 def test_export_keeps_a_formatted_email_credit_in_a_story(written):
     host = "maps.example:8443" if ":8443" in written else "maps.example"
+    _check_story_credit(host, written)
+
+
+@pytest.mark.parametrize(
+    ("host", "credit"),
+    [
+        ("maps.example", "_**gis@city.example**_"),
+        ("maps.example:8443", "**_**gis@city.example**_**"),
+        ("[::1]", "_**_gis@city.example_**_"),
+        ("intranet", "_gis@city.example_"),
+        ("intranet:8443", "_**gis@city.example**_"),
+        ("intranet", "`gis@city.example`"),
+    ],
+)
+def test_export_keeps_paired_marks_around_a_story_credit(host, credit):
+    written = f"Map: https://{host} {credit}"
+    assert author_address(written) == written
+    _check_story_credit(host, written)
+
+
+def _check_story_credit(host, written):
     signed = written.replace(host, host + "?sig=FIRST")
     draft = {"chapters": [{"blocks": [{"config": {"text": signed}}]}]}
     addresses = _Addresses(report := Report(), "story", None, "Story")
