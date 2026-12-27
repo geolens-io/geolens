@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -58,11 +59,24 @@ def test_the_fourth_positional_dataset_argument_is_still_publication():
     )
 
     assert dataset.to_dict()["publication"] == {"intent": "draft"}
+    assert "create_only" not in dataset.to_dict()
 
 
 _CONTRACT = json.loads(
     (Path(__file__).parent / "fixtures/publish_contract_v2.json").read_text()
 )
+
+
+@pytest.mark.parametrize("create_only", [True, False])
+def test_the_sdk_preserves_explicit_create_only_on_datasets_and_maps(create_only):
+    example = next(e for e in _CONTRACT["valid"] if e["name"] == "create")
+    manifest = deepcopy(example["manifest"])
+    for section in ("datasets", "maps"):
+        manifest[section][0]["create_only"] = create_only
+
+    sent = SdkManifestApplyRequest.from_dict(manifest).to_dict()
+    for section in ("datasets", "maps"):
+        assert sent[section][0]["create_only"] is create_only
 
 
 @pytest.mark.parametrize("example", _CONTRACT["valid"], ids=lambda e: e["name"])

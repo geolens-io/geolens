@@ -139,6 +139,10 @@ class CapabilitiesResponse(BaseModel):
     me: CapabilitiesMe | None = Field(
         description="The caller's account. Present only with credentials."
     )
+    publish_create_only: bool = Field(
+        default=False,
+        description="Supports create_only on version 2 manifest datasets and maps.",
+    )
 
 
 async def _basemaps(db: AsyncSession) -> list[CapabilitiesBasemap]:
@@ -227,6 +231,7 @@ async def get_capabilities(
             version=request.app.version, edition=get_edition().edition
         ),
         publish_contract=PUBLISH_CONTRACT,
+        publish_create_only=True,
         auth=await _auth(db),
         upload=_upload(limits) if limits is not None else None,
         basemaps=await _basemaps(db),

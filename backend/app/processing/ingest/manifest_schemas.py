@@ -362,6 +362,23 @@ _REPEATED_GROUPS_DESCRIPTION = (
 )
 
 
+# A factory keeps generated SDK constructors from sending a new field to
+# older servers when callers leave it out.
+ManifestCreateOnly = Annotated[
+    bool,
+    Field(
+        strict=True,
+        default_factory=bool,
+        exclude_if=lambda value: not value,
+        description=(
+            "Version 2 only. When true, refuse this entry with A050 if its key "
+            "is already in use, even by an identical or pending publish. "
+            "Defaults to false. Requires the publish_create_only capability."
+        ),
+    ),
+]
+
+
 class ManifestDataset(_ManifestBaseModel):
     key: ManifestDatasetKey
     title: NonEmptyString500
@@ -423,6 +440,7 @@ class ManifestDataset(_ManifestBaseModel):
     groups: ManifestGroups = Field(
         default=None, description=_GROUPS_DESCRIPTION + _REPEATED_GROUPS_DESCRIPTION
     )
+    create_only: ManifestCreateOnly
 
 
 class ManifestClient(_ManifestBaseModel):
@@ -637,6 +655,7 @@ class ManifestMap(_ManifestBaseModel):
         ),
     )
     groups: ManifestGroups = Field(default=None, description=_GROUPS_DESCRIPTION)
+    create_only: ManifestCreateOnly
 
     _storable = field_validator("name", "description")(_storable_text)
 
@@ -815,6 +834,8 @@ class ManifestApplyRequest(_ManifestBaseModel):
             raise ValueError("client requires manifest_version '2'")
         if "maps" in self.model_fields_set:
             raise ValueError("maps require manifest_version '2'")
+        if any("create_only" in dataset.model_fields_set for dataset in self.datasets):
+            raise ValueError("create_only requires manifest_version '2'")
         if "public_fallback" in self.model_fields_set or any(
             {"visibility", "collection", "attributes", "groups"}
             & dataset.model_fields_set

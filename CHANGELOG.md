@@ -54,6 +54,13 @@ restart and what to do when an upgrade fails partway.
 
 ### Added
 
+- A version 2 publish manifest can set `create_only: true` on a dataset or
+  map. If its key is already in use, GeoLens refuses that entry with `A050`
+  and leaves the existing item alone. Other entries can still succeed.
+  Check for `publish_create_only: true` in `GET /api/capabilities/` and
+  verify that your client sends the flag. The 1.37.0 Python SDK drops
+  `create_only` when it reads a manifest, so a publish can update an
+  existing item.
 - A host app can provide a COG download handler for the dataset page and
   import results through `CogDownloadContext`.
 - On a single-tenant server, administrators with `transfer_workspace` can

@@ -13,6 +13,10 @@ import copy
 import json
 from typing import Any
 
+import pytest
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
+
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyRequest,
     ManifestApplyResponse,
@@ -40,6 +44,28 @@ APPROVED_PATTERN_DIFFERENCES = {
     "datasets[].sources[].uri": "Connectors send only the upload: subset of the model's schemes.",
     "maps[].thumbnail": "The schema requires well-formed padded base64; the model decodes it.",
 }
+
+
+@pytest.mark.parametrize("section", ["datasets", "maps"])
+def test_create_only_is_an_optional_boolean_in_both_contracts(section):
+    examples = json.loads((snapshot.FIXTURES / "publish_contract_v2.json").read_text())
+    body = next(e["manifest"] for e in examples["valid"] if e["name"] == "create")
+    schema = Draft202012Validator(SCHEMA)
+
+    def parsed():
+        request = ManifestApplyRequest.model_validate(body)
+        return getattr(request, section)[0].create_only
+
+    assert parsed() is False
+    for value in (True, False):
+        body[section][0]["create_only"] = value
+        assert schema.is_valid(body)
+        assert parsed() is value
+    for invalid in ("true", "false", 0, 1, None):
+        body[section][0]["create_only"] = invalid
+        assert not schema.is_valid(body)
+        with pytest.raises(ValidationError, match="create_only"):
+            ManifestApplyRequest.model_validate(body)
 
 
 def test_the_snapshot_matches_the_models_and_codes():

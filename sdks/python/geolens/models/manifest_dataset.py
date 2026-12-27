@@ -62,6 +62,8 @@ class ManifestDataset:
             missing group isn't added back, which is warning A053. When the sharing can't be put back, for example because a
             shared map needs it, the entry answers `skip` with the reason as a warning (A056 or A020). While another change
             holds the dataset it answers `dataset_busy`; apply it again.
+        create_only (bool | Unset): Version 2 only. When true, refuse this entry with A050 if its key is already in use,
+            even by an identical or pending publish. Defaults to false. Requires the publish_create_only capability.
     """
 
     key: str
@@ -74,6 +76,7 @@ class ManifestDataset:
     collection: ManifestCollectionRef | None | Unset = UNSET
     attributes: list[ManifestAttribute] | None | Unset = UNSET
     groups: list[UUID] | None | Unset = UNSET
+    create_only: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.manifest_collection_ref import ManifestCollectionRef
@@ -151,6 +154,8 @@ class ManifestDataset:
         else:
             groups = self.groups
 
+        create_only = self.create_only
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -174,6 +179,8 @@ class ManifestDataset:
             field_dict["attributes"] = attributes
         if groups is not UNSET:
             field_dict["groups"] = groups
+        if create_only is not UNSET:
+            field_dict["create_only"] = create_only
 
         return field_dict
 
@@ -322,6 +329,8 @@ class ManifestDataset:
 
         groups = _parse_groups(d.pop("groups", UNSET))
 
+        create_only = d.pop("create_only", UNSET)
+
         manifest_dataset = cls(
             key=key,
             title=title,
@@ -333,6 +342,7 @@ class ManifestDataset:
             collection=collection,
             attributes=attributes,
             groups=groups,
+            create_only=create_only,
         )
 
         return manifest_dataset

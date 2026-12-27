@@ -675,10 +675,30 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
     An apply takes the map's row lock before it reads anything else of the
     map, and plans from what it reads under the lock.
     """
-    user = request.user
     map_obj, writable = await _writable_map(
-        session, entry.key, user, lock=not request.dry_run
+        session, entry.key, request.user, lock=not request.dry_run
     )
+    if entry.create_only and map_obj is not None:
+        conflict = _message(
+            KEY_NOT_WRITABLE,
+            "error",
+            "This map key is already in use.",
+            fix="Use a different key for the new map.",
+        )
+        return _Plan(
+            result={"map_key": entry.key, "action": "error", "messages": [conflict]}
+        )
+    return await _plan_map(session, entry, request, map_obj, writable)
+
+
+async def _plan_map(
+    session: AsyncSession,
+    entry: Any,
+    request: _Request,
+    map_obj: Map | None,
+    writable: bool,
+) -> _Plan:
+    user = request.user
     messages = renamed(map_obj.name if map_obj else None, entry.name)
     if not request.may_edit_maps:
         messages.append(

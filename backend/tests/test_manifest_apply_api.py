@@ -47,6 +47,15 @@ def valid_manifest_payload() -> dict:
 
 
 class TestManifestApplySchemas:
+    @pytest.mark.parametrize("value", [True, False])
+    def test_create_only_requires_version_two(self, value):
+        payload = valid_manifest_payload()
+        payload["datasets"][0]["create_only"] = value
+        with pytest.raises(
+            ValidationError, match="create_only requires manifest_version '2'"
+        ):
+            ManifestApplyRequest.model_validate(payload)
+
     def test_accepts_vector_fixture_shaped_payload(self):
         request = ManifestApplyRequest.model_validate(valid_manifest_payload())
 

@@ -7,6 +7,7 @@ import os
 import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
+from itertools import product
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -28,6 +29,7 @@ from app.processing.ingest import manifest_sources
 from app.processing.ingest.manifest_reservation import (
     bind_reservation_to_staged_source,
     claim_upload,
+    lock_manifest_key,
 )
 from app.processing.ingest.manifest_schemas import (
     ManifestApplyEntryResult,
@@ -239,6 +241,46 @@ async def _owned_dataset(session, owner: uuid.UUID) -> uuid.UUID:
 
 
 class TestApply:
+    async def test_create_only_rechecks_a_preview_and_refuses_even_identical_jobs(
+        self, client, editor_auth_header, test_db_session, clean_tables
+    ):
+        first = await _upload(client, editor_auth_header)
+        second = await _upload(client, editor_auth_header)
+        key = "web-create-only"
+        entry = _entry(key, second, _checksum(_ORIGINAL), create_only=True)
+        preview = await _apply(
+            client, editor_auth_header, _manifest(entry, dry_run=True)
+        )
+        assert (preview["action"], preview["queued"]) == ("create", 0)
+
+        winner = _entry(key, first, _checksum(_ORIGINAL), create_only=True)
+        created = await _apply(client, editor_auth_header, _manifest(winner))
+        assert (created["action"], created["queued"]) == ("create", 1)
+        owner = (await _row(test_db_session, first)).created_by
+        for complete in (False, True):
+            if complete:
+                await _complete(test_db_session, first, owner)
+            for retry, dry_run in product((entry, winner), (False, True)):
+                result = await _apply(
+                    client, editor_auth_header, _manifest(retry, dry_run=dry_run)
+                )
+                assert (result["action"], result["queued"]) == ("error", 0)
+                assert "unused_upload_id" not in result
+                assert result["job_id"] is result["dataset_id"] is None
+                [message] = result["messages"]
+                assert (message["code"], message["severity"]) == ("A050", "error")
+                assert message["fix"]
+            assert (
+                "manifest_key"
+                not in (await _row(test_db_session, second)).user_metadata
+            )
+
+        # A creation condition isn't part of the saved data fingerprint.
+        for extra in ({}, {"create_only": False}):
+            retry = _entry(key, second, _checksum(_ORIGINAL), **extra)
+            result = await _apply(client, editor_auth_header, _manifest(retry))
+            assert (result["action"], result["job_id"]) == ("skip", str(first))
+
     async def test_a_browser_geojson_upload_is_published_from_its_own_row(
         self, client: AsyncClient, editor_auth_header, test_db_session, clean_tables
     ):
@@ -607,6 +649,32 @@ class TestClaimFence:
             dataset_id=None,
             source_layer=None,
         )
+
+    async def test_create_only_refuses_a_dataset_key_claimed_while_it_waits(
+        self, client, editor_auth_header, test_db_session, clean_tables
+    ):
+        first = await _upload(client, editor_auth_header)
+        second = await _upload(client, editor_auth_header)
+        key = "web-create-only-race"
+        entry = _entry(key, second, _checksum(_ORIGINAL), create_only=True)
+        winner = await _row(test_db_session, first)
+        await lock_manifest_key(test_db_session, key)
+        holder_pid = await test_db_session.scalar(text("SELECT pg_backend_pid()"))
+
+        async def compete():
+            result = await _apply(client, editor_auth_header, _manifest(entry))
+            assert (result["action"], result["queued"]) == ("error", 0)
+            assert result["job_id"] is result["dataset_id"] is None
+            [message] = result["messages"]
+            assert message["code"] == "A050"
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(compete)
+            await await_lock_wait_query(blocked_by=holder_pid)
+            assert await self._claim(test_db_session, winner, winner.created_by, key)
+            await test_db_session.commit()
+
+        assert "manifest_key" not in (await _row(test_db_session, second)).user_metadata
 
     async def test_the_claim_refuses_another_owner(
         self, client: AsyncClient, editor_auth_header, test_db_session, clean_tables

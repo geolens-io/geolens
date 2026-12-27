@@ -14,6 +14,7 @@ ADMIN_PASS = settings.geolens_admin_password.get_secret_value()
 ANONYMOUS_FIELDS = {
     "server",
     "publish_contract",
+    "publish_create_only",
     "auth",
     "upload",
     "basemaps",
@@ -47,6 +48,7 @@ async def test_anonymous_gets_no_upload_or_me(client: AsyncClient):
     assert body["upload"] is None
     assert body["me"] is None
     assert body["publish_contract"] == 2
+    assert body["publish_create_only"] is True
     assert body["server"]["edition"] == "community"
     assert "app_signin" not in body["auth"]
     assert body["status_order"] == ["draft", "ready", "internal", "published"]

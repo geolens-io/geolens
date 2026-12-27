@@ -48,6 +48,19 @@ def key_not_owned() -> ManifestEntryRefused:
     )
 
 
+def dataset_key_in_use() -> ManifestEntryRefused:
+    return ManifestEntryRefused(
+        [
+            ManifestMessage(
+                code=KEY_NOT_WRITABLE,
+                severity="error",
+                message="This dataset key is already in use.",
+                fix="Use a different key for the new dataset.",
+            )
+        ]
+    )
+
+
 EntryAction = Literal[
     "create", "update", "share", "skip_complete", "skip_accepted", "skip_in_flight"
 ]

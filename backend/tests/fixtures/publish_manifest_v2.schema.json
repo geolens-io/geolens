@@ -171,7 +171,8 @@
           "maxItems": 500,
           "items": {"$ref": "#/$defs/attribute"}
         },
-        "groups": {"$ref": "#/$defs/groups"}
+        "groups": {"$ref": "#/$defs/groups"},
+        "create_only": {"type": "boolean", "default": false}
       }
     },
     "view": {
@@ -309,7 +310,8 @@
           "maxItems": 100,
           "items": {"$ref": "#/$defs/bookmark"}
         },
-        "groups": {"$ref": "#/$defs/groups"}
+        "groups": {"$ref": "#/$defs/groups"},
+        "create_only": {"type": "boolean", "default": false}
       }
     }
   }

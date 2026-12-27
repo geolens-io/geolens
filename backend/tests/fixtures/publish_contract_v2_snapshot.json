@@ -234,6 +234,10 @@
         "required": false,
         "type": "ManifestCollectionRef|null"
       },
+      "create_only": {
+        "required": false,
+        "type": "boolean"
+      },
       "description": {
         "required": false,
         "type": "null|string"
@@ -313,6 +317,10 @@
       "bookmarks": {
         "required": false,
         "type": "array<MapBookmark>|null"
+      },
+      "create_only": {
+        "required": false,
+        "type": "boolean"
       },
       "description": {
         "required": false,
