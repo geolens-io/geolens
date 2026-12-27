@@ -270,6 +270,7 @@ export function StoryReader({
         {!textOnly && (
           <div
             ref={mapArea}
+            data-story-floating={floating}
             style={floating && !bare ? coveredSides(floating, measured) : undefined}
             className={cn(
               floating ? 'absolute inset-0' : 'story-map-area relative basis-[45vh] md:min-w-0 md:flex-1',

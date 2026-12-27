@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './helpers/session';
+import { test, expect, type APIRequestContext, type Page } from './helpers/session';
 import { authHeaders, createMap, deleteMap } from './helpers/maps';
 import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
 import {
@@ -432,17 +432,74 @@ test.describe('story reader theme', () => {
   });
 });
 
+async function makeStoryMapPublic(request: APIRequestContext) {
+  const headers = authHeaders();
+  const publish = await request.patch(`${BASE_URL}/api/datasets/${dataset!.id}`, {
+    headers, data: { visibility: 'public', record_status: 'published' },
+  });
+  expect(publish.ok()).toBe(true);
+  const makePublic = { headers, data: { visibility: 'public' } };
+  expect((await request.put(`${BASE_URL}/api/maps/${mapId}`, makePublic)).ok()).toBe(true);
+  return makePublic;
+}
+
+test.describe('short floating story embed', () => {
+  test.use({ viewport: { width: 844, height: 390 }, hasTouch: true });
+
+  test('a textless chapter keeps fullscreen and chapter navigation clear of docked Map data', async ({ page, request }) => {
+    const makePublic = await makeStoryMapPublic(request);
+    const { headers } = makePublic;
+    const api = `${BASE_URL}/api/stories`;
+    const created = await request.post(`${api}/`, { headers, data: { title: `E2E Textless ${RUN}` } });
+    expect(created.ok()).toBe(true);
+    const { id, revision } = await created.json();
+    storyIds.push(id);
+    // The standard story fixture adds a markdown block even for empty text.
+    const chapters = [FIRST, SECOND].map((camera) => ({
+      id: crypto.randomUUID(), blocks: [], scene: { map_id: mapId, camera },
+    }));
+    const settings = { layout: 'floating', panel_position: 'left', navigation: false, transition: 'cut' };
+    const saved = await request.put(`${api}/${id}/draft`, {
+      headers, data: { revision, document: { version: 1, chapters, settings } },
+    });
+    expect(saved.ok()).toBe(true);
+    const published = await request.post(`${api}/${id}/publish`, {
+      headers, data: { revision: (await saved.json()).revision },
+    });
+    expect(published.ok()).toBe(true);
+    expect((await request.patch(`${api}/${id}`, makePublic)).ok()).toBe(true);
+
+    await page.goto(`/stories/${id}/embed`);
+    await waitForStoryMap(page, FIRST);
+    const stepper = page.getByRole('group', { name: 'Chapters' });
+    await expect(stepper).toBeVisible();
+    await page.getByRole('button', { name: 'Map data', exact: true }).tap();
+    const dock = page.getByRole('region', { name: 'Map data' });
+    await expect(dock).toBeVisible();
+    const navigation = (await stepper.boundingBox())!;
+    const dockTop = (await dock.boundingBox())!.y;
+    for (const control of ['fullscreen', 'zoom-in', 'zoom-out', 'compass']) {
+      const button = page.locator(`.maplibregl-ctrl-${control}`);
+      await expect(button).toBeInViewport({ ratio: 1 });
+      const b = (await button.boundingBox())!;
+      expect(b.y + b.height, `${control} extends into Map data`).toBeLessThanOrEqual(dockTop);
+      const overlaps = b.x < navigation.x + navigation.width && b.x + b.width > navigation.x
+        && b.y < navigation.y + navigation.height && b.y + b.height > navigation.y;
+      expect(overlaps, `${control} overlaps chapter navigation`).toBe(false);
+      await button.tap({ trial: true });
+    }
+    await stepper.getByRole('button', { name: 'Next' }).tap();
+    await waitForStoryMap(page, SECOND);
+    await page.locator('.maplibregl-ctrl-fullscreen').tap();
+    await expect(page.locator('.maplibregl-ctrl-shrink')).toBeVisible();
+  });
+});
+
 test.describe('short split story embed', () => {
   test.use({ viewport: { width: 768, height: 448 }, hasTouch: true });
 
   test('zooming with Map data open leaves the map controls and chapter reset tappable', async ({ page, playwright, request }) => {
-    const headers = authHeaders();
-    const publish = await request.patch(`${BASE_URL}/api/datasets/${dataset!.id}`, {
-      headers, data: { visibility: 'public', record_status: 'published' },
-    });
-    expect(publish.ok()).toBe(true);
-    const makePublic = { headers, data: { visibility: 'public' } };
-    expect((await request.put(`${BASE_URL}/api/maps/${mapId}`, makePublic)).ok()).toBe(true);
+    const makePublic = await makeStoryMapPublic(request);
     const id = await publishStory(playwright, 'Split', [{ title: 'Start', camera: FIRST }]);
     expect((await request.patch(`${BASE_URL}/api/stories/${id}`, makePublic)).ok()).toBe(true);
 

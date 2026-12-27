@@ -1,3 +1,4 @@
+import type { components } from '../frontend/src/types/api.generated';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page, getAuthToken } from './helpers/session';
 import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
@@ -26,6 +27,22 @@ interface MapDetails {
   layers?: MapLayerListItem[];
 }
 
+async function existingBuilderDatasetId(headers: Record<string, string>): Promise<string> {
+  for (let skip = 0; ; skip += 100) {
+    const response = await fetch(`${BASE_URL}/api/datasets/?limit=100&skip=${skip}`, { headers });
+    expect(response.ok).toBe(true);
+    const { datasets, total } = await response.json() as components['schemas']['DatasetListResponse'];
+    const vector = datasets.find((dataset) =>
+      dataset.record_type === 'vector_dataset' &&
+      dataset.column_info?.some((column) => /char|text/i.test(column.type)),
+    );
+    if (vector) return vector.id;
+    if (!datasets.length || skip + datasets.length >= total) {
+      throw new Error('E2E_SKIP_SEED=1 requires a vector dataset with a text column for Map Builder');
+    }
+  }
+}
+
 async function waitForBuilder(page: Page) {
   await expect(page.locator('canvas.maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
 }
@@ -48,7 +65,7 @@ function objectKeys(value: unknown): string[] {
 
 let mapId: string;
 let duplicatedMapId: string | null = null;
-let dataset: SeededDataset | null = null;
+let ownedDataset: SeededDataset | null = null;
 
 test.describe.serial('Map Builder', () => {
   test.slow();
@@ -60,10 +77,16 @@ test.describe.serial('Map Builder', () => {
       Authorization: `Bearer ${token}`,
     };
 
-    // Other suites can delete their datasets mid-test. Keep the setup fixture
-    // off the map so Add Dataset has a catalog row to offer.
-    dataset = await seedDataset('E2E Builder Dataset');
-    expect(dataset.id).toBeTruthy();
+    let datasetId: string;
+    if (process.env.E2E_SKIP_SEED === '1') {
+      datasetId = await existingBuilderDatasetId(headers);
+    } else {
+      // Other suites can delete their datasets mid-test. Keep the setup fixture
+      // off the map so Add Dataset has a catalog row to offer.
+      ownedDataset = await seedDataset('E2E Builder Dataset');
+      datasetId = ownedDataset.id;
+    }
+    expect(datasetId).toBeTruthy();
 
     // Create a test map
     const mapRes = await fetch(`${BASE_URL}/api/maps/`, {
@@ -83,7 +106,7 @@ test.describe.serial('Map Builder', () => {
     const layerRes = await fetch(`${BASE_URL}/api/maps/${mapId}/layers/`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ dataset_id: dataset.id }),
+      body: JSON.stringify({ dataset_id: datasetId }),
     });
     expect(layerRes.ok).toBe(true);
   });
@@ -106,7 +129,7 @@ test.describe.serial('Map Builder', () => {
         headers,
       });
     }
-    if (dataset) await deleteDataset(dataset.id, dataset.title);
+    if (ownedDataset) await deleteDataset(ownedDataset.id, ownedDataset.title);
   });
 
   test('loads existing map and canvas is visible', async ({ page }) => {

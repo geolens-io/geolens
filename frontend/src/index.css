@@ -699,15 +699,19 @@ html [data-sonner-toaster][data-sonner-theme] {
     }
   }
 
-  /* In a floating story the right strip fits one button across. Move zoom
-   * beside the chapter or the legend, leaving fullscreen and terrain there. */
-  .story-floating-scroll ~ * .viewer-map-area {
+  /* Only fullscreen and terrain fit in the right strip. Move zoom beside
+   * the chapter or legend. A textless left chapter has no measured panel,
+   * so start halfway across to clear its Previous and Next buttons. */
+  [data-story-floating="left"] .viewer-map-area .maplibregl-ctrl-top-right {
+    --story-zoom-start: var(--map-free-start, 50%);
+  }
+  [data-story-floating] .viewer-map-area {
     .maplibregl-ctrl-top-right {
       left: 0;
     }
     .maplibregl-ctrl-top-right .maplibregl-ctrl-group:has(.maplibregl-ctrl-zoom-in) {
       position: absolute;
-      left: var(--map-free-start, 3.5rem);
+      left: var(--story-zoom-start, 3.5rem);
       display: flex;
     }
     [data-coord-readout="true"] {
@@ -720,7 +724,7 @@ html [data-sonner-toaster][data-sonner-theme] {
  * just 56px for the notice. Keep Retry beside the message on either side
  * of the chapter, even when a longer translation needs to scroll. */
 @container reader-map (height < 13rem) {
-  .story-floating-scroll ~ * .viewer-map-area > [role="status"] {
+  [data-story-floating] .viewer-map-area > [role="status"] {
     flex-wrap: nowrap;
     gap: 0.25rem;
     padding: 0.25rem;
