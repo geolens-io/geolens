@@ -919,6 +919,9 @@ def test_export_checks_the_html_attribute_as_the_reader_sees_it(query, quote):
         ("See [Roads](", ")\n[Contact](mailto:team@example.org)"),
         ("See [Map](\n", "\n)"),
         ("路线已更新([地图](", ")仅供参考)。"),
+        ("抽样结果见[地图](", ")（n=10）。"),
+        ("|[Roads](", ")|n=10|"),
+        ("**[Roads](", ")**(n=10)"),
         ("The map (**[Roads](", ")**) shows these data."),
         ("See ([Roads](", ")) for details."),
         ("Overview.\n\n[Map](", ' "Map title") for more.'),
@@ -933,6 +936,7 @@ def test_export_checks_the_html_attribute_as_the_reader_sees_it(query, quote):
 @pytest.mark.parametrize(
     "query",
     [
+        "?id=1&sig=SECOND",
         "?id=1&amp;sig=SECOND",
         "?id=1&#38;sig=SECOND",
         "&quest;id=1&#x26;%73i&#103;&equals;SECOND",
@@ -958,6 +962,14 @@ def test_export_checks_markdown_destinations_without_changing_the_link(
 @pytest.mark.parametrize(
     ("written", "kept"),
     [
+        (
+            '[WFS](https://maps.example/wfs?sig=SECOND&CQL_FILTER=BBOX(geom,1,2,3,4) "Roads")',
+            '[WFS](https://maps.example/wfs "Roads")',
+        ),
+        (
+            "[WFS](<https://maps.example/wfs?sig=SECOND&CQL_FILTER=type='road'>)",
+            "[WFS](<https://maps.example/wfs>)",
+        ),
         (
             "See [Map](\nhttps://maps.example/a?sig=SECOND\n) for details.",
             "See [Map](\nhttps://maps.example/a\n) for details.",
@@ -1115,6 +1127,10 @@ def test_export_checks_markdown_destinations_without_changing_the_link(
         (
             f"See (https://maps.example/plan%28east)[1].pdf?token={SECRET}) today.",
             "See (https://maps.example/plan%28east)[1].pdf) today.",
+        ),
+        (
+            "[Map](https://maps.example/a?sig=FIRST)SECOND==)",
+            "[Map](https://maps.example/a)",
         ),
         (
             f"[Plan](https://maps.example/%28a)/v2/file?x=y&sig={SECRET})"

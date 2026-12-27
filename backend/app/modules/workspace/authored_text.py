@@ -64,6 +64,7 @@ _MARKUP_RE = re.compile(
     rf"{_EMPHASIS}[^\r\n]+?(?P=emphasis)(?!\w)"
 )
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
+_MARKDOWN_ANNOTATION_RE = re.compile(r"[*_~`]*[|(（\[【{][^?&@]*")
 _MARKDOWN_TITLE_RE = re.compile(
     r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))\s*\)"""
 )
@@ -182,10 +183,12 @@ def _continued_until(text: str, start: int, close: int) -> int:
         host = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
         if _complete_host(host):
             return close
-    # A later parenthesis can close the surrounding sentence. Only evidence
-    # of a continuing credential overrides a balanced Markdown destination.
+    # An equals sign can be token padding. In a separate annotation or
+    # table cell, require a query or user info delimiter to continue the URL.
     marker = max(text.rfind("@", close, end), text.rfind("=", close, end))
-    if marker < 0 and _target_closer(text, start) == ")":
+    if _target_closer(text, start) == ")" and (
+        marker < 0 or _MARKDOWN_ANNOTATION_RE.fullmatch(text, close + 1, end)
+    ):
         return close
     last = text.rfind(text[close], close, end)
     if last > close:
@@ -771,15 +774,21 @@ def author_address(text: str) -> str:
         end, closed, depth = _address_end(text, target, match.end())
         if not closed:
             end, closed = _continued_query_end(text, target, end, depth, unmatched)
+        # Within a delimited destination, punctuation can be part of a filter.
         if inline:
+            exact = closed and (
+                text.startswith(")", end) or _MARKDOWN_TITLE_RE.match(text, end)
+            )
             end = _before_spaces(text, end)
+        else:
+            exact = closed and text.startswith(">", end)
         if destination := _cut_destination(text, opened, start, end):
             at, cut = destination
             kept += [text[done:start], cut]
             done = at
             continue
         lost: tuple[int, int] | None = None
-        trimmed = text[start : _trimmed(text, start, end)]
+        trimmed = text[start : end if exact else _trimmed(text, start, end)]
         if _holds_credential(trimmed) or _password_past_authority(trimmed):
             lost = start, end if closed else _user_info_end(text, start, end)
         elif not closed:
@@ -791,10 +800,9 @@ def author_address(text: str) -> str:
             # Finishing wrapped user info can uncover the start of a query.
             end, closed = _continued_query_end(text, start, lost[1], depth, unmatched)
             lost = start, end
-        address = text[lost[0] : _trimmed(text, *lost)]
-        at = (
-            _trimmed(text, *lost) if closed else _credential_end(text, *lost, unmatched)
-        )
+        stop = end if exact else _trimmed(text, *lost)
+        address = text[lost[0] : stop]
+        at = stop if closed else _credential_end(text, *lost, unmatched)
         kept += [text[done : lost[0]], credential_free_url(_joined(address))]
         done = at
     return "".join([*kept, text[done:]])
