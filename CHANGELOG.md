@@ -39,8 +39,10 @@ answers 403, and one that could remove a layer its draft never showed answers
 the database refuses, such as one through a read-only view, answers 400;
 renaming a dataset column also updates the saved maps that use it and answers
 409 while a map with a layer on the dataset is being saved; a record
-distribution with an unsupported type answers 422; and the settings 422 no
-longer repeats the refused value.
+distribution with an unsupported type answers 422. When the preview lists
+several layers and a choice is required, `POST /api/ingest/commit/{job_id}`
+without `layer_name` answers 422. Without that list the job can fail after a
+202. The settings 422 no longer repeats the refused value.
 
 The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
 the MCP server refuses the same URLs, both described below. The CLI's exit
@@ -70,6 +72,7 @@ restart and what to do when an upgrade fails partway.
   popups and labels, it keeps ordinary links and the surrounding text.
   It marks each affected field in `report.json` with `address_shortened`.
   Review the exported text for signed links before sharing it.
+  The `workspace.json` manifest records the GeoLens version in `generator.geolens`.
   The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
   on `/api/admin/workspace/exports/{export_id}`, and
   `GET /api/admin/workspace/exports/{export_id}/files/{position}`. Only the
@@ -103,10 +106,10 @@ restart and what to do when an upgrade fails partway.
 - An entitlement provider can check shared dataset and storage limits in the
   transaction that writes the data. Per-user limits still apply independently.
 - `GET /api/datasets/{id}` and the MCP `get_dataset_schema` tool say what each
-  column means: its `title`, `description`, `units` and `value_labels`, the
-  label for each stored code. Up to 32 KB of labels are listed per dataset; a
-  column whose labels don't fit gives its `value_label_count`, and
-  `/api/datasets/{id}/attributes/` still lists them all.
+  column means: its `semantic_role`, `title`, `description`, `units` and
+  `value_labels`, the label for each stored code. Up to 32 KB of labels are
+  listed per dataset; a column whose labels don't fit gives its
+  `value_label_count`, and `/api/datasets/{id}/attributes/` still lists them all.
 - The aggregate route's `stats` takes a date or timestamp column for `count`,
   `min` and `max`, so the first and last date no longer need SQL.
 - `GET /api/datasets/{id}` has `links` to the dataset's downloads, features,
@@ -175,11 +178,13 @@ restart and what to do when an upgrade fails partway.
   `details`. Audit retention is off by default, so the values are kept until an
   administrator sets it, including after the feature, its dataset or the
   editing account is deleted. `UPGRADING.md` names the setting.
-- The catalog has a Needs attention filter for signed-in users. It lists the
-  datasets you can edit whose source is missing, unreachable or overdue for a
-  refresh, or whose latest refresh failed or was blocked, says why for each,
-  and links to the dataset's Source tab. `GET /api/search/datasets/` takes
+- The catalog has a Needs attention filter for people who can edit datasets. It
+  lists the datasets you can edit whose source is missing, unreachable or overdue
+  for a refresh, or whose latest refresh failed or was blocked, says why for
+  each, and links to the dataset's Source tab. `GET /api/search/datasets/` takes
   `needs_attention=true` and then gives each result `attention_reasons`.
+  `GET /api/search/facets/` accepts `needs_attention=true` alongside `date_from`,
+  `date_to`, `vintage_start` and `vintage_end` so the counts reflect these filters.
 - Releases now include `image-digests.json` so operators can check which
   images passed the production smoke test. A retry can no longer replace
   numbered image tags after an interrupted release or move stable aliases
@@ -203,6 +208,28 @@ restart and what to do when an upgrade fails partway.
 
 ### Changed
 
+- GeoLens can choose a layer in a multi-layer file when all feature counts
+  are known and only one layer has features. Its name must be unique in the
+  file. GeoLens imports it and warns about the empty layers.
+  If a choice is required and the preview listed several layers,
+  `POST /api/ingest/commit/{job_id}` without `layer_name` answers 422 with
+  `layer_required` and the layer names. You can still commit the job.
+  Without that list, the API can answer 202 and the worker can later fail
+  the job with the same code. A publish manifest that omits a required layer
+  can also fail at this step. The failed job names the layers, changes
+  nothing and offers no retry. Attribute tables count as layers.
+  The `layer_styles` and `qgis_projects` tables that QGIS saves in a GeoPackage
+  no longer do and aren't offered, and a saved project is never imported.
+  The web app already sends the layer you pick. To import every layer, use
+  `POST /api/ingest/commit-fan-out/{job_id}`.
+  See [Name the layer](UPGRADING.md#name-the-layer-when-importing-multi-layer-files).
+- Replacing a dataset from a file with several layers, without naming one, uses
+  the layer the dataset's data came from. If the file lacks that layer or holds
+  it without features, the job fails with code `replacement_layer_missing` and
+  changes nothing. A dataset whose layer isn't recorded needs a layer name. A
+  file with only one layer is accepted whatever that layer is called.
+- A job's status has a new field, `source_parts_skipped`. It names the empty
+  layers and the KML files that an import left out.
 - The CLI refuses an instance URL that contains a username or password, names
   no host (as in `https:///geolens`), or whose port isn't a number from 0 to
   65535, from `geolens login`,
@@ -211,7 +238,7 @@ restart and what to do when an upgrade fails partway.
   `geolens logout`, which removes it without sending the URL's credentials to
   the server, then log in with a clean URL. (thanks @chrishimm, #4661)
 - Before upgrading, move your files out of the [directories reserved for
-  workspace exports](UPGRADING.md#upgrade). Cleanup can delete them, and
+  workspace exports](UPGRADING.md#upgrading-to-138). Cleanup can delete them, and
   local backups can skip files whose names match generated export files.
   During [rollback](UPGRADING.md#rollback), keep writers and backups stopped
   until you reconcile storage with the restored catalog.
@@ -231,9 +258,10 @@ restart and what to do when an upgrade fails partway.
   role must also be able to alter the table to pause the `updated_at` trigger.
   Signed-in users and API keys see the fields as before. Contacts, attribution
   and organizations typed into the metadata are unchanged.
-- GeoParquet exports carry a `bbox` column (`geom_bbox` if the dataset
-  already has a `bbox` column), declared as the GeoParquet 1.1 bbox covering,
-  so DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
+- GeoParquet exports include a GeoParquet 1.1 bbox covering. The column takes
+  the first free name among `bbox`, `geom_bbox`, `geom_bbox_1` and so on,
+  ignoring case. Scripts should read the name from the covering metadata.
+  DuckDB, GDAL and other readers that fetch byte ranges can skip parts of
   the file outside their area. Readers that ignore the covering show it as an
   extra column. Exports of up to a million features whose rows take up to
   about 1 GB in the database are written in spatial order rather than the
@@ -305,7 +333,7 @@ restart and what to do when an upgrade fails partway.
   to five times, so a long filter holds up other requests for less time.
   (thanks @Nitjsefnie, #4697)
 - Tile cache hit and miss counters now group lookups by `provider` instead of
-  `table_name`. [Update custom queries](UPGRADING.md#upgrade) before rollout.
+  `table_name`. [Update custom queries](UPGRADING.md#upgrading-to-138) before rollout.
   Grafana shows the actual error and hit ratios even below one request per
   second. An idle API process can no longer hide another process's database
   pool overflow.
@@ -399,6 +427,148 @@ restart and what to do when an upgrade fails partway.
   and Chinese, the refused private-network URL error, extents and several names
   are now translated. Wording, plurals, quotation marks and admin help texts
   are corrected.
+- A Shapefile export keeps text in every script. Letters outside Latin-1, such
+  as Greek or Chinese, used to become "?", and a column named with them was left
+  out of the file without a message. Export again if you need those columns. The
+  text was Latin-1 before and is UTF-8 now, and a `.cpg` file in the ZIP says so.
+  A script that reads the `.dbf` as Latin-1 must read UTF-8. The format still
+  cuts a text value at 254 bytes and a column name at 10, now between
+  characters, and up to 100 names that become the same get a number. An accented
+  letter takes two bytes, so `propriété` is now `propriét`. The app doesn't say
+  when it shortened something: export a GeoPackage to keep everything.
+- Saved basemap settings are drawn as soon as a map opens. The background color,
+  hidden roads, opacity and label order used to be skipped while the basemap
+  was still loading, in the map builder, the viewer, share links, embeds, stories
+  and dashboards, until something else redrew the map.
+- The OpenFreeMap basemaps show everything their style draws. Since 1.28.0 the sea
+  and most main roads were missing from Bright, and town names from Positron.
+  Road numbers in both have their shields again.
+- The basemap opacity keeps faint basemap layers faint. Before, any change to the
+  basemap settings drew them at full strength, such as the woods in Bright.
+  Layers whose opacity changes with zoom, such as the parks in Bright, still
+  ignore the setting.
+- Layers that a basemap's own style hides stay hidden. Before, the default
+  settings could draw them, such as 3D buildings on a flat city map.
+- Turning off basemap labels hides all labels and icons in the vector basemap,
+  including one-way arrows, each time the map opens. Some used to reappear.
+- In the map builder, clicking a feature while map tiles are still loading opens
+  its popup. Before, the click was ignored.
+- A column whose name has a space, an accent, a capital letter or a symbol, such
+  as "Straßen Name" or "pop.density", no longer shows empty cells in the dataset's
+  Data tab, the map builder's attribute table and the viewer's map data panel. It
+  also sorts, filters and saves edits like any other column. The feature write
+  API stores values in such columns, where it answered 422, so a PUT that leaves
+  one out now succeeds and clears it, as for any other column; `?column=value`
+  filters on features, which skipped them, now apply; and distinct values, column
+  statistics, related records and dashboard widgets accept them. On OGC API
+  Features items, which ignored such a `?Name=value` too, the first request after
+  the upgrade fetches the page again. CQL2 filters, `/queryables` and vector tiles
+  still leave out a column whose name has anything but A-Z, a-z, 0-9 and
+  underscores or starts with a digit; the first two also leave out one that starts
+  with an underscore. Color and size by attribute in the style editor, and the AI
+  chat, don't use such a column and say why. The lists for heatmap weight and 3D
+  height still show it, but the map can't use it. A column the table can't show,
+  such as an enum, says so in its cells.
+- Writing to a generated column of a table answers 400 with a reason instead of 500.
+- Each editable cell in a dataset's Data tab now has a name for screen readers
+  with its column and value, such as "Edit plantdate, 2024-05-01" or "Edit
+  plantdate, empty". Empty cells had no name and filled ones read only their value.
+  After Enter or Escape closes a cell's editor, focus returns to that cell, or to
+  the table when the saved row is no longer on the page. It was lost before, so
+  the next Tab started at the top of the page.
+- Saving a dataset's metadata no longer replaces what someone else saved in the same
+  field meanwhile. The page names the field, shows the other value and asks which one
+  to keep. This covers the pending edits, the title and the data's start and end
+  dates. A visibility or theme category change is refused with a message instead.
+  Leaving the page with the question open asks first.
+- A dataset's title or data date that couldn't be saved stays in the open editor with
+  the reason under it, also when you switch tabs. The editor used to close and the
+  typed text was lost.
+- The report button no longer covers Save in a dataset's pending edits bar.
+- A raster's Access tab names its COG download, and Provenance on a dataset's
+  Overview says "1 feature" for a version with one.
+- "Create New Dataset" says at the column why its name was refused.
+- The Quality Score card on a dataset has a Recompute button for people who can edit
+  it, so the score can follow metadata edits.
+- The Python example on a dataset's Access tab loads every feature. It loaded the
+  first 10 without saying so. For a dataset that isn't open to everyone it shows
+  where the API key goes.
+- "Click to add" on a dataset's Metadata tab opens the field for typing with one
+  click.
+- Pressing Enter in the catalog search no longer lets the suggestion list open over
+  the results.
+- The "Dates covered by the data" filter in search now takes a From and To range
+  and applies it with Apply, as "Date Added" does. It used to apply the first
+  digit typed for the year and close. In both filters, emptying the two dates and
+  choosing Apply removes the filter.
+- Messages no longer cover Save and Discard in the bar for unsaved metadata edits,
+  and that bar no longer covers the text editor you are typing in.
+- Saving pending edits on a dataset now says which field the server refused and
+  why, such as a source URL that isn't a web address, and keeps every edit. A
+  refused contact or keyword shows one message with its reason, not two without.
+- Undo on a dataset's map now takes back one whole edit: a finished drag, a moved
+  or added vertex, or the last vertex of a line or polygon still being drawn. It
+  used to go back one mouse movement at a time.
+- `scripts/seed-showcase.py --prune-userdata --execute` now keeps every dataset
+  titled "Manhattan Building Heights", whoever owns it. The Manhattan map
+  examples use that layer.
+- `geolens publish` no longer imports only the last layer of a file with
+  several and reports success. When more than one has features it lists the
+  layers and exits 2, and the new `--layer` option picks one. `geolens replace`
+  keeps to the layer the data came from, and needs `--layer` when the file has
+  several and that one is missing, empty or not recorded.
+- In version 1 and 2 manifests, `geolens apply` lets you choose a file's layer
+  by setting `layer` beside `uri` in the dataset's only source. The version 2
+  connector schema now accepts this optional field.
+- `geolens publish` warns when it detects coordinate or WKT columns in a CSV
+  that will become a table without geometry and explains how to import a map
+  layer. In text mode the warning goes to standard error.
+  `geolens --json publish` includes it in an optional `warnings` list.
+- `geolens publish --no-wait` says the import is queued and prints the command
+  that follows it, `geolens status --job JOB_ID`, which is new. It used to say
+  "Published" and link to a page that doesn't exist. While there is no dataset,
+  `dataset_url` in its JSON output, and `url` in the JSON output of `geolens
+  analysis materialize`, are null.
+- When an import fails, `geolens publish` and `geolens analysis materialize` show
+  the job's own reason, and in the JSON output `error_message` has the reason of
+  every failure. After a publish the command says who can see the dataset, in
+  `visibility` in the JSON output.
+- `geolens --json status` writes times with a `T` between date and time, as in
+  `2026-12-25T09:30:00+00:00`. It used to write a space. `geolens status --job`
+  exits 0 for a failed job, so a script has to read `status`. If you pass an
+  empty ID, `geolens status` names the argument (`dataset_id` or `--job`),
+  asks for a UUID and exits 2.
+- `geolens apply --wait` fills in the dataset ID of each first import, and no
+  longer calls a finished one queued, also in `message` in its JSON output.
+- When `geolens` can't connect through a proxy, the error names the proxy's host
+  and port, without its user name or password. To decide whether to name
+  the proxy, the CLI now checks the destination port against `NO_PROXY`.
+- Importing a file in a national CRS, such as EPSG:2056, no longer warns about
+  geometry outside the Web Mercator bounds when none was removed. Polar data in
+  a CRS such as EPSG:3413 gets no warning either: features past 85.06 degrees are
+  kept, but the map can't draw them.
+- A source column named `gid` keeps its values. Text, decimals, empty or repeated
+  values and numbers of 2147483647 or more were lost without a warning, or failed the
+  import with only "ogr2ogr failed (exit 1)". They now arrive as `src_gid`, with
+  the usual note that the column was renamed. A `gid` with a different whole
+  number in every row is still the feature id, unless the dataset already has
+  `src_gid`, which then stays. To bring a lost column back, replace the dataset
+  with the same file. The key column of a GeoPackage is not a source column, so
+  its values are still not kept, whatever its name.
+- A KMZ whose main document has folders keeps the attributes of its placemarks.
+  GeoLens imported only the standard KML columns from one, without a warning.
+  Replace a dataset with the same file to add the missing columns. A KMZ whose
+  main document links to other KML files inside it can still lose attributes in
+  folders and the main document's own placemarks, and the import now warns about
+  it. It also names the KML files in a KMZ that it didn't read.
+- A CSV or Shapefile whose text isn't UTF-8 now fails with that reason and says
+  how to save the file, instead of "ogr2ogr failed (exit 1)". So does a KML or
+  KMZ in an encoding that GDAL can't read.
+- OGC, STAC and DCAT links and the connection snippets now use your address when
+  you set only `PUBLIC_APP_URL`. Both compose files filled in
+  `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
+  `PUBLIC_APP_URL` plus `/api`, and a `PUBLIC_BASE_URL` set on its own works
+  again. See [Check the public API address](UPGRADING.md#check-the-public-api-address).
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
@@ -408,6 +578,33 @@ restart and what to do when an upgrade fails partway.
 - License can be edited on a dataset's Metadata tab, and the "License is
   required" check links to it. Before, only the API could set it, so that check
   could block publishing.
+- "Save details" in a story's Details dialog now saves group access at the same
+  time. Before, the dialog closed and dropped the group change, so a group
+  removed from the list could still read the story. The separate "Save groups"
+  button is gone. If the save fails, the dialog stays open with both drafts
+  and says what went wrong. Picking Private on a story shared only with groups
+  removes those groups. If someone else added a group in the meantime, the
+  dialog names the groups that can still read the story.
+- Saving a map's groups warns you if someone else changed its visibility.
+  Closing the story or map sharing dialog with Escape, X or a click outside
+  asks first when a sharing change isn't saved. A dataset's Access tab keeps
+  an unsaved group change when you switch tabs.
+- When you add groups to a restricted story, the Details dialog names datasets
+  in its maps that you can read but at least one new group can't. Members of
+  those groups could otherwise open an empty map without knowing why.
+  `PUT /api/stories/{id}/groups/` returns that list in `hidden_datasets`.
+- An API key that stopped working because its account's role, password, sign-in
+  method or status changed is no longer shown as active. Settings, the admin's
+  Edit User dialog and a dataset's write keys now mark it as stopped and say why.
+  A dataset's owner sees that someone else's key stopped, but not why. The three
+  API key lists return `stopped_reason`, and `is_active` still means only that
+  the key wasn't revoked.
+- A signed-out visitor who opens a link to a dataset they can't see gets a Sign
+  in button. That button and the header's Sign In return to the same page
+  afterwards, also with single sign-on.
+- For a dataset that isn't public, the curl, Python and QGIS examples on its
+  Access tab now say that they need an API key. Signed-out visitors no longer get
+  an empty Validation Status card on the Metadata tab.
 - Revoking several embed tokens at once from the admin page no longer answers 500
   when all of them were replaced or revoked meanwhile. It reports none revoked.
 - In the map builder's share dialog, Regenerate on an embed token and Regenerate
@@ -698,11 +895,11 @@ restart and what to do when an upgrade fails partway.
 - An installer or `scripts/upgrade.sh` run that is interrupted, also by a closed
   terminal or pipe, releases its lock unless a migration may still be running.
   In that case the next run says how to check and how to clear the lock.
-- `scripts/upgrade.sh` restarts the previous release on a first attempt if it is
-  interrupted, or its output pipe closes, after it stopped the API and worker
-  and before it saves the rollback record for the migration. Once the migration
-  has succeeded, an output pipe that closed before the new release starts no
-  longer stops the upgrade.
+- On a first attempt, `scripts/upgrade.sh` tries to restart the previous release
+  and checks both writers for readiness if interrupted or if its output pipe
+  closes after it stops the API and worker but before it saves the rollback
+  record. Once the migration succeeds, a closed output pipe no longer stops
+  the new release from starting.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
@@ -777,14 +974,19 @@ restart and what to do when an upgrade fails partway.
   Maps with many distinct sources spend less time preparing tile requests.
 - If a language download fails, GeoLens opens in English and remembers your
   choice. If the app itself cannot load, a retry button appears.
-- In Admin settings, "Reset to Defaults" for role permissions, "Regenerate All"
-  for embeddings and resets that remove custom basemaps, allowed origins or
-  story sites now ask before they act on the whole installation.
+- In Admin settings, GeoLens asks before you reset role permissions, regenerate
+  all embeddings or remove custom basemaps, allowed origins or story sites.
+  It also asks before a reset deletes data, changes a public address, the AI
+  service, a request rate or a per-user limit, or loosens a sign-up, publishing
+  or sharing rule. For simple values, the reset shows the current value and
+  the default.
 - The Permissions tab offers managing users and settings to administrators
   only, as the server does, so a save is no longer lost to a right that can't be
   given. The import page, the Create menu, collections and the dataset page now
   follow the rights an administrator set for a role instead of its name. A role
   that may create layers but not upload keeps the STAC and database sources.
+- If the dataset page can't check your permissions, you can click "Try again".
+  The page no longer says you lack permission to edit while the check runs.
 - Admin > Jobs finds the jobs whose original waits on an archive hold: a status
   filter lists them, the list marks them "Complete, archive on hold", and the
   open row names the place where the job records the upload.
@@ -799,11 +1001,8 @@ restart and what to do when an upgrade fails partway.
   sign-ups, an empty job list says whether filters caused it, Settings > Map
   states the limits of the default view, embeddings can't be started without
   their API key, and deleting an empty group no longer speaks of its members.
-- In Admin settings, a reset asks first when it deletes something, changes a
-  public address, the AI service, a request rate limit or a per-user limit, or
-  loosens a sign-up, publishing or sharing rule. For simple values it names the
-  present value and the default.
-- Published Maps also lists a map that only an embed token opens.
+- Published Maps also lists nonpublic maps while an active embed token still
+  serves their data.
 - In Admin settings, resetting a field no longer erases text you type while
   the reset finishes, even if you switch tabs and come back.
 - Every form that takes a new password says what makes a strong one, and a
@@ -868,13 +1067,15 @@ restart and what to do when an upgrade fails partway.
 - REST feature links keep the page size, filters and `include_geometry=false`.
   STAC search links preserve invalid IDs. A POST search keeps its request
   body when an ID is empty or contains a comma.
-- The story editor saves details and group access together. If the save
-  fails, the editor keeps both drafts. A group removed in the same save
-  cannot see the new details. `PUT /api/stories/{story_id}/groups/` now
+- A group removed in the same save as a story edit cannot see the new
+  details. `PUT /api/stories/{story_id}/groups/` now
   accepts an optional `details` object and returns the updated `story` when
-  it does. To share maps during a combined save, send the map IDs from the
-  preview in `confirmed_map_ids`. If that list changes, the server returns
-  409 and asks for a fresh review. Group-only requests still work.
+  it does. To share maps with a restricted story's groups during a combined
+  save, review the 409 `maps_narrower_than_story` response. If you can share
+  all the maps, retry with `confirm` set to `share_maps` and `confirmed_map_ids`
+  set to the IDs from `detail.maps`. A changed list returns a new 409. If no
+  maps need sharing, retry without confirmation. Group-only requests can still
+  omit the IDs.
 - Saving the groups of a dataset or story no longer undoes a change someone
   else made to its groups or visibility since the page loaded. It used to give
   a group back the access an administrator had just removed. The page now says
@@ -917,11 +1118,6 @@ restart and what to do when an upgrade fails partway.
   to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
-- Preview and import now refuse a zipped Shapefile missing its `.shx` index
-  or `.dbf` attributes and name the missing file. This also applies to files
-  imported by URL and dataset replacements. The import preview returns 422
-  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
-  fields in `detail` name the two files.
 - An import that still owes the archive of its original, and whose staged
   upload is gone, is no longer retried every four hours without end. After a
   day it goes to review with a reason, and an administrator decides what to do
@@ -934,20 +1130,6 @@ restart and what to do when an upgrade fails partway.
   request returns the existing IDs without importing the layers twice.
   The import dialog shows which layers are awaiting confirmation and
   tracks their jobs separately from layers that failed to queue.
-- In version 1 and 2 manifests, `geolens apply` lets you choose a file's layer
-  by setting `layer` beside `uri` in the dataset's only source. The version 2
-  connector schema now accepts this optional field.
-- `geolens publish` warns when it detects coordinate or WKT columns in a CSV
-  that will become a table without geometry and explains how to import a map
-  layer. In text mode the warning goes to standard error.
-  `geolens --json publish` includes it in an optional `warnings` list.
-- If you pass an empty ID, `geolens status` names the argument
-  (`dataset_id` or `--job`), asks for a UUID and exits 2.
-- When `geolens` can't connect through a proxy, the error names the proxy's host
-  and port, without its user name or password. To decide whether to name
-  the proxy, the CLI now checks the destination port against `NO_PROXY`.
-- If the dataset page can't check your permissions, you can click "Try again".
-  The page no longer says you lack permission to edit while the check runs.
 - If `geolens apply --wait` loses contact with the server or you interrupt
   it after the manifest was accepted, the CLI still prints the job IDs and
   new share links. Save those links before retrying. The server only returns
@@ -990,13 +1172,61 @@ restart and what to do when an upgrade fails partway.
   and admin settings tabs no longer skip a level.
 - Published Maps names its details column, and dashboard widget previews in
   the builder are no longer landmarks that share one name.
+- The finish card for uploaded files shows each file's import warnings, as File
+  URL and Service URL already did, and marks that file **Warnings** instead of
+  **Ready**. It also flags empty imports and shows when GeoLens had to
+  choose a different table name.
+- The import review lets you replace a detected CRS. When a vector file or
+  raster has no CRS, the review says so and asks for its EPSG code before the
+  import can start. If the preview finds geometry outside the longitude and
+  latitude range in a file read as EPSG:4326, it warns that the import would
+  drop that geometry. The review names layers that need a CRS or whose CRS
+  GeoLens couldn't check. Import those layers one at a time. Clear any CRS
+  override for a single layer before importing all layers together.
+- Preview and import now refuse a zipped Shapefile missing its `.shx` index
+  or `.dbf` attributes and name the missing file. This also applies to files
+  imported by URL and dataset replacements. The import preview returns 422
+  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
+  fields in `detail` name the two files.
+- A ZIP that GeoLens can't read as one dataset is refused with the data formats
+  found in it and what to do. The codes are `archive_mixed_content`,
+  `archive_holds_rasters`, `archive_holds_tileset` and `archive_no_data`
+  instead of `preview_failed` on both import and re-upload previews. The review
+  names any formats GeoLens detected but left out. For local uploads, the
+  finish card repeats that warning once per ZIP.
+- The upload and File URL forms keep your draft when you visit another tab or
+  page and come back. The layer picker stays available even if the next preview
+  lists only the selected layer. Choosing another layer resets the form.
+- **Import All with Defaults** imports only the selected layer of each file
+  and skips files that still need a layer choice or a CRS. Files marked
+  **Check CRS** are included. The batch uses detected geometry columns even
+  if you chose **Import as non-spatial**. It keeps your EPSG code only when
+  the selected and detected columns match, including when both lists are empty.
+- The import page distinguishes a missing permission to create layers from
+  a rejected service credential. An unknown host and an ArcGIS ImageServer
+  URL each get their own message.
+  You can select a detected coordinate column that holds text. **Load more**
+  disappears once every STAC item is listed.
+- Dropping the files of a shapefile or a `.gdb` folder on the import page gives
+  one message that says to zip them, instead of an error for each file. Other
+  refused files share one message per reason.
+- On a phone, the **Fetch**, **Probe** and **Connect** buttons of the import page
+  are no longer cut off.
+- `POST /api/ingest/preview/{job_id}` returns `crs_required`,
+  `coordinates_outside_lonlat` and `left_out_formats` for vector files.
+  Each entry in `layers` can also include `crs_required`. A value of `true`
+  means you must supply `srid_override`, `false` means it's optional and
+  `null` means the preview couldn't check. The re-upload preview
+  (`POST /api/datasets/{dataset_id}/reupload/{job_id}/preview`) reports
+  `crs_required` only for the selected layer at the top level.
 - Importing a file geodatabase now says when its attachment tables were left
   out, on the import page, in the dataset's re-upload dialog and as
   `attachments_omitted` in the file preview: true, false, or null when GeoLens
-  couldn't check. The re-upload preview
-  returns the same field. `geolens arcgis migrate --cutover` checks a migrated
-  geodatabase again and asks for `--accept-attachment-loss` unless the answer
-  is false, so a plan that passed before can now be refused.
+  couldn't check. The re-upload preview returns the same field. Replacing
+  the data checks the file again. `geolens arcgis migrate --cutover` reads the
+  migration state. If it records attachments for a migrated file geodatabase
+  or lacks a definite answer, even for an older run, cutover now requires
+  `--accept-attachment-loss`.
 - The note `geolens arcgis migrate` writes for an ArcGIS Dashboard now lists the
   pie chart, table and feature list widgets. It said lists had no equivalent in
   GeoLens.
@@ -1028,6 +1258,9 @@ restart and what to do when an upgrade fails partway.
   domains, instead of "Access denied".
 - Escape, a click beside the attribute window or its X no longer drops a new
   shape, or values typed for a stored feature, without asking.
+- If someone edited a feature you just created, the attribute window warns
+  when saving again would overwrite their changes. If the feature is gone or
+  the dataset's table was replaced, you can copy your draft before discarding it.
 - A window taller than the screen, such as the attributes of a feature with many
   columns, now scrolls. Its buttons used to be out of reach.
 - On a touch screen, the tap that finishes a shape no longer presses a button of
@@ -1064,22 +1297,26 @@ restart and what to do when an upgrade fails partway.
   address and a public draft's vector tile address had no key, and a public
   raster's XYZ address had one that failed as pasted. The point cloud and 3D
   Tiles client examples of a public draft now include the key too.
-- An uploaded raster no longer draws almost black when its values fill a small
-  part of its data type, such as a 16-bit satellite scene or an 8-bit raster
-  with a few class numbers. Without a stretch of its own, or with Min/Max, it is
-  now drawn over its data range on dataset pages, in maps and through its tile
-  address. Mosaics and band stacks of 16-bit rasters get brighter too, and so
-  does any 8-bit raster with one or two bands whose values all stay below 128,
-  such as a dark scan or percent cover. If a few extreme values fill most of the
-  range, the raster is drawn from the 2nd to the 98th percentile. These look the
-  same as before: layers set to Percentile or Std Deviation, 8-bit color
-  pictures, 8-bit grayscale pictures that reach 128, rasters with a color table,
-  terrain, floating-point rasters and single-band signed rasters.
-  Neighboring scenes uploaded as separate datasets each use their own range, so
-  their brightness may no longer match. Stored map cards and share pictures stay
-  dark until the map is saved again, and a mosaic of 8-bit class rasters stays
-  dark for now. A browser can show its cached tiles for up to an hour after the
-  upgrade; reloading the page without the cache replaces them.
+- An uploaded raster with values in a small part of its data type's range,
+  such as a 16-bit satellite scene, used to look almost black. With the default
+  stretch or Min/Max, GeoLens now uses the data range on dataset pages, in
+  maps and at the tile address. This also applies to mosaics and band stacks
+  of 16-bit and 32-bit integers. For those integer types, if a few extreme
+  values take up most of the range, GeoLens uses the 2nd to 98th percentiles
+  where available. Colors can shift on layers with a colormap and on 16-bit
+  or 32-bit color imagery.
+  A one- or two-band unsigned 8-bit raster with more than one value, all
+  below 128, also gets brighter. Examples include dark scans and percent
+  cover. An 8-bit raster with a single low class value stays dark, as does a
+  mosaic of 8-bit class rasters.
+  Layers set to Percentile or Std Deviation look the same as before, as do
+  8-bit color pictures, 8-bit grayscale pictures that reach 128, rasters with
+  an embedded color table, terrain, floating-point rasters and single-band
+  signed rasters.
+  Neighboring scenes uploaded as separate datasets each use their own range,
+  so their brightness may no longer match. Stored map cards and share pictures
+  stay dark until the map is saved again. A browser can show cached tiles for
+  up to an hour after the upgrade. Reload without the cache to replace them.
 - A raster dataset's Overview tab shows its pixel size with up to six
   significant digits. Sizes of 0.01 and up used to be rounded to two decimals.
   When the size is in degrees, the tab also gives the approximate ground
@@ -1247,7 +1484,7 @@ restart and what to do when an upgrade fails partway.
   digest and updates Valkey to 9.2.2. The backend image pins uv by digest.
   Upgrading the bundled production Valkey clears service credentials that
   queued imports and refreshes still need; [let those jobs finish
-  first](UPGRADING.md#upgrade).
+  first](UPGRADING.md#upgrading-to-138).
 - The bundled database moves to PostgreSQL 18.7, and a build that would
   install an older server fails. An upgrade restarts the database once; see
   [Upgrading](UPGRADING.md#postgresql-187-in-the-bundled-database) for the
