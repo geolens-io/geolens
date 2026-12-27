@@ -51,12 +51,15 @@ _AS_MIGRATION_0088_WROTE_IT = text(
 )
 
 
-_SERVICE_REF = {
-    "kind": "service",
-    "service_type": "wfs",
-    "url": "https://example.com/wfs",
-    "layer_id": "roads",
-}
+def _service_ref(dataset_id: uuid.UUID) -> dict[str, str]:
+    # The worker shares the admin's catalog across tests, including source bindings.
+    return {
+        "kind": "service",
+        "service_type": "wfs",
+        "url": f"https://example.com/{dataset_id}/wfs",
+        "layer_id": "roads",
+    }
+
 
 # A service copy: its binding and the version a refresh brought name the service.
 _AS_A_SERVICE_COPY = [
@@ -83,7 +86,8 @@ async def _upload_restored_from_a_migrated_version(
     if origin == "service":
         for statement in _AS_A_SERVICE_COPY:
             await session.execute(
-                statement, {"id": dataset.id, "ref": json.dumps(_SERVICE_REF)}
+                statement,
+                {"id": dataset.id, "ref": json.dumps(_service_ref(dataset.id))},
             )
     await session.commit()
     await _restore(client, headers, session, dataset, 1, **_FOLLOWUPS)
@@ -241,7 +245,10 @@ async def test_a_service_copy_is_bound_and_a_delete_then_drops_its_table(
         assert await _live_format(session, dataset.id) == "wfs"
         await session.rollback()
         binding = await _binding(session, dataset.id)
-        assert (binding.source_format, binding.origin_ref) == ("wfs", _SERVICE_REF)
+        assert (binding.source_format, binding.origin_ref) == (
+            "wfs",
+            _service_ref(dataset.id),
+        )
         [audit] = await _audits(session, dataset.id, "dataset.binding_repair")
         assert audit.user_id is None
         assert audit.details == {
