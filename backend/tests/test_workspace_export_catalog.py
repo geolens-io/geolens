@@ -332,6 +332,9 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "See https://intranet or contact maps+team@example.org.",
         "See https://intranet. Contact maps@example.org.",
         "See https://intranet:8443 or contact maps@example.org.",
+        "Visit https://intranet:8443. See [Map](https://data.example/a)@team.",
+        'Visit https://intranet:8443/roads. See the survey by [City GIS](https://data.example/staff "Survey team")@team.',
+        "Visit (https://intranet:8443/roads). See [Map](https://data.example/a)@maps.example",
         "See https://[2001:db8::1] or contact maps@example.org.",
         "See https://[2001:db8::1]:8443. Contact maps@example.org.",
         "See (https://maps.example/map) or contact maps@example.org.",
@@ -364,6 +367,24 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
 def test_export_keeps_authored_map_links(written):
     addresses = _Addresses(report := Report(), "map", None, "Texts")
     assert addresses.authored_in([written], "/bookmarks") == [written]
+    assert report.entries == []
+
+
+@pytest.mark.parametrize(
+    "gap", [" ", ". See the survey by ", "\n\nSee the latest roads map below.\n\n"]
+)
+@pytest.mark.parametrize("portal_title", ["", ' "Roads"'])
+@pytest.mark.parametrize("credit_title", ["", ' "Survey team"'])
+def test_export_keeps_a_closed_story_link_before_a_map_credit(
+    gap, portal_title, credit_title
+):
+    text = (
+        f"Visit [Roads](https://intranet:8443/roads{portal_title})"
+        f"{gap}[City GIS](https://data.example/staff{credit_title})@team."
+    )
+    draft = {"chapters": [{"blocks": [{"config": {"text": text}}]}]}
+    addresses = _Addresses(report := Report(), "story", None, "Story")
+    assert addresses.authored_in(draft, "/draft") == draft
     assert report.entries == []
 
 

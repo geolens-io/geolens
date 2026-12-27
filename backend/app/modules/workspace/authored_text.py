@@ -202,11 +202,11 @@ def _trimmed(text: str, start: int, end: int) -> int:
     return trimmed
 
 
-def _complete_host(host: str) -> bool:
+def _complete_host(host: str, *, single_label: bool = True) -> bool:
     return bool(
         _HOST_RE.fullmatch(host)
         or _is_ipv6_host(host)
-        or re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", host)
+        or (single_label and re.fullmatch(rf"{_LABEL}(?::\d{{1,5}})?", host))
     )
 
 
@@ -693,13 +693,13 @@ def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | No
     authority = re.split(r"[/?#]", text[match.end() : end], maxsplit=1)[0]
     if ":" not in authority or "@" in authority:
         return None
-    opened, _ = _link_opener(text, match.start())
-    host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
-    # A single label and digits could still be a username and numeric password.
-    if _HOST_RE.fullmatch(host) or _is_ipv6_host(host):
-        return None
     link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
     if not link or not (target := _MARKDOWN_TARGET_RE.match(text, link.start())):
+        return None
+    opened, _ = _link_opener(text, match.start())
+    host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
+    prose = text[end - 1] in ".!?" and any(map(str.isalpha, text[end : link.start()]))
+    if _complete_host(host, single_label=prose):
         return None
     stop, _ = _link_tail(text, target.end(), len(text))
     close = text.find(")", target.end(), stop)
@@ -956,8 +956,9 @@ def _scan_addresses(text: str, *, field: bool = False) -> str:
         inline = text.endswith("](", 0, opened)
         target = opened if inline else start
         end, closed, depth = _address_end(text, target, match.end())
-        if extended := _linked_user_info_end(text, match, end):
-            end, closed = extended, False
+        if not closed or _MARKDOWN_TARGET_RE.match(text, end):
+            if extended := _linked_user_info_end(text, match, end):
+                end, closed = extended, False
         word_end = end
         if not closed:
             end, closed = _continued_query_end(text, target, end, depth, unmatched)
@@ -969,8 +970,7 @@ def _scan_addresses(text: str, *, field: bool = False) -> str:
             end = _before_spaces(text, end)
         else:
             exact = closed and text.startswith(">", end)
-        # A wrapped query can depend on an encoded separator. In ordinary
-        # single-word links outside markup, character references stay literal.
+        # Decode wrapped queries but leave character references in plain links literal.
         if destination := _cut_destination(
             text, opened, start, end, field or end > word_end, in_tag, unmatched
         ):
