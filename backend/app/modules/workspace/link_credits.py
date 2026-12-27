@@ -12,6 +12,16 @@ _FIRST_FIELD = re.compile(rf"\s++(?:{_NOTATION}\s++)*+{_DIVIDER}(?=\s)")
 _FIELD_END = re.compile(rf"(?P<divider>(?<=\s){_DIVIDER}(?=\s))|@|://")
 _QUERY = re.compile(r"[?&#]")
 _MAILBOX = r"[\w.+%-]+@(?:[\w-]+\.)+[^\W_]{2,}+"
+_CLOSERS = {
+    "*": "*",
+    "_": "_",
+    "~": "~",
+    "`": "`",
+    "“": "”",
+    "‘": "’",
+    "«": "»",
+    "„": "“",
+}
 _FORMATTED = (
     rf"(?P<opening>(?:[*_`]|~~)++){_MAILBOX}(?P<closing>[*_~`]++)"
     rf"|\[{_MAILBOX}\]\[[^\[\]\r\n]*\]"
@@ -52,11 +62,23 @@ CREDIT_RE = re.compile(
 )
 
 
+def _closing_marks(opening: str) -> str:
+    # Each editor action wraps the selection inside the previous marks.
+    return "".join(_CLOSERS[mark] for mark in reversed(opening))
+
+
+def unformatted_host(text: str, start: int, host: str) -> str:
+    """Ignore closing marks only when paired with the marks before the address."""
+    left = start
+    while left and text[left - 1] in _CLOSERS:
+        left -= 1
+    return host.removesuffix(_closing_marks(text[left:start]))
+
+
 def formatted(match: re.Match[str]) -> bool:
     """Whether formatting distinguishes this email from a wrapped password."""
-    # Each editor action wraps the selection inside the previous marks.
     if opening := match["opening"]:
-        return match["closing"] == opening[::-1]
+        return match["closing"] == _closing_marks(opening)
     return bool(match["paired"])
 
 

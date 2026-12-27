@@ -672,9 +672,26 @@ def test_export_keeps_a_formatted_email_credit_in_a_story(written):
     _check_story_credit(host, written)
 
 
-@pytest.mark.parametrize("mark", ["**", "_"])
-def test_export_keeps_a_formatted_story_address_before_a_map_link(mark):
-    text = f"Visit {mark}https://maps.example:8443{mark} [Map](https://data.example/a)@maps.example"
+@pytest.mark.parametrize("gap", [" ", "\n\nSee the latest roads map below.\n\n"])
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ("**", "**"),
+        ("_", "_"),
+        ("**_", "_**"),
+        ("_**", "**_"),
+        ("**_**", "**_**"),
+        ("“", "”"),
+        ("‘", "’"),
+    ],
+)
+def test_export_keeps_a_formatted_story_address_before_a_map_link(
+    opening, closing, gap
+):
+    text = (
+        f"Visit {opening}https://maps.example:8443{closing}"
+        f"{gap}[Map](https://data.example/a)@maps.example"
+    )
     draft = {"chapters": [{"blocks": [{"config": {"text": text}}]}]}
     addresses = _Addresses(report := Report(), "story", None, "Story")
     assert addresses.authored_in(draft, "/draft") == draft

@@ -202,9 +202,7 @@ def _trimmed(text: str, start: int, end: int) -> int:
     return trimmed
 
 
-def _complete_host(host: str, opener: str = "") -> bool:
-    if opener and opener in "*_~`":
-        host = host.rstrip(opener)
+def _complete_host(host: str) -> bool:
     return bool(
         _HOST_RE.fullmatch(host)
         or _is_ipv6_host(host)
@@ -695,8 +693,9 @@ def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | No
     authority = text[match.end() : end]
     if ":" not in authority or re.search(r"[/?#@]", authority):
         return None
-    _, opener = _link_opener(text, match.start())
-    if _complete_host(authority.rstrip(".,;!?"), opener):
+    opened, _ = _link_opener(text, match.start())
+    host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
+    if _complete_host(host):
         return None
     link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
     if not link or not (target := _MARKDOWN_TARGET_RE.match(text, link.start())):
@@ -749,9 +748,9 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     limit = _link_limit(text, start, end, name)
     # A later query or user info delimiter can still continue the address.
-    host = authority.rstrip(_CREDIT_PUNCTUATION)
-    _, opener = _link_opener(text, start)
-    if _complete_host(host, opener) and _credit_after(text, end, limit):
+    opened, _ = _link_opener(text, start)
+    host = credits.unformatted_host(text, opened, authority.rstrip(_CREDIT_PUNCTUATION))
+    if _complete_host(host) and _credit_after(text, end, limit):
         return None
     rest = text[start:limit]
     # A full-width colon makes a joined authority fail URL parsing even
