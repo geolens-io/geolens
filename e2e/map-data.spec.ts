@@ -403,6 +403,42 @@ test.describe('Viewer Map data panel', () => {
       }
     });
 
+    test('Ask AI keeps Stop available when the dock shrinks after sending with Enter', async ({ page }) => {
+      await page.setViewportSize({ width: 920, height: 456 });
+      await mockChatAvailability(page);
+      const stream = '**/api/ai/chat/stream/';
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      await page.route(stream, async (route) => {
+        await pending;
+        await route.fulfill({ contentType: 'text/event-stream', body: '' });
+      });
+      try {
+        const launcher = await openViewer(page, mapId);
+        await page.getByRole('button', { name: 'Ask AI' }).press('Enter');
+        const chat = page.getByRole('dialog', { name: 'Ask AI' });
+        const question = chat.getByRole('textbox');
+        await expect(question).toBeFocused();
+        await question.fill('How many points?');
+        const started = page.waitForRequest(stream);
+        await question.press('Enter');
+        await started;
+        const stop = chat.getByRole('button', { name: 'Stop' });
+        await expect(stop).toBeVisible();
+
+        await page.setViewportSize({ width: 920, height: 320 });
+        // The modal hides the map controls from the accessibility tree.
+        await expect(launcher).toBeHidden();
+        await expect(chat).toBeVisible();
+        await stop.click();
+        await expect(chat.getByText('Cancelled.')).toBeVisible();
+        await expect(question).toBeEditable();
+      } finally {
+        release();
+        await page.unrouteAll({ behavior: 'wait' });
+      }
+    });
+
     test('opening Map data keeps focus and preserves the Ask AI draft', async ({ page }) => {
       await page.setViewportSize({ width: 920, height: 456 });
       await mockChatAvailability(page);

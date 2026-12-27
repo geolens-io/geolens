@@ -452,9 +452,9 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
               }}
               rows={1}
               placeholder={t('viewer.ai.placeholder')}
-              disabled={isLoading}
+              readOnly={isLoading}
               aria-label={t('viewer.ai.placeholder')}
-              className="max-h-28 min-h-9 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="max-h-28 min-h-9 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60"
             />
             {isLoading ? (
               <Button
@@ -514,7 +514,6 @@ function ChatWindow({ modal, onClose, inputRef, launcherRef, children }: {
           aria-describedby={undefined}
           className="flex h-[min(100dvh,520px)] flex-col gap-0 p-0"
           onOpenAutoFocus={(event) => {
-            if (inputRef.current?.disabled) return;
             event.preventDefault();
             inputRef.current?.focus();
           }}
