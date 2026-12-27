@@ -446,11 +446,11 @@ async function makeStoryMapPublic(request: APIRequestContext) {
 test.describe('short floating story embed', () => {
   test.use({ viewport: { width: 844, height: 390 }, hasTouch: true });
 
-  test('a textless chapter keeps fullscreen and chapter navigation clear of docked Map data', async ({ page, request }) => {
+  async function publishTextlessStory(request: APIRequestContext, position: 'left' | 'center') {
     const makePublic = await makeStoryMapPublic(request);
     const { headers } = makePublic;
     const api = `${BASE_URL}/api/stories`;
-    const created = await request.post(`${api}/`, { headers, data: { title: `E2E Textless ${RUN}` } });
+    const created = await request.post(`${api}/`, { headers, data: { title: `E2E Textless ${position} ${RUN}` } });
     expect(created.ok()).toBe(true);
     const { id, revision } = await created.json();
     storyIds.push(id);
@@ -458,7 +458,7 @@ test.describe('short floating story embed', () => {
     const chapters = [FIRST, SECOND].map((camera) => ({
       id: crypto.randomUUID(), blocks: [], scene: { map_id: mapId, camera },
     }));
-    const settings = { layout: 'floating', panel_position: 'left', navigation: false, transition: 'cut' };
+    const settings = { layout: 'floating', panel_position: position, navigation: false, transition: 'cut' };
     const saved = await request.put(`${api}/${id}/draft`, {
       headers, data: { revision, document: { version: 1, chapters, settings } },
     });
@@ -468,7 +468,11 @@ test.describe('short floating story embed', () => {
     });
     expect(published.ok()).toBe(true);
     expect((await request.patch(`${api}/${id}`, makePublic)).ok()).toBe(true);
+    return id as string;
+  }
 
+  test('a textless chapter keeps fullscreen and chapter navigation clear of docked Map data', async ({ page, request }) => {
+    const id = await publishTextlessStory(request, 'left');
     await page.goto(`/stories/${id}/embed`);
     await waitForStoryMap(page, FIRST);
     const stepper = page.getByRole('group', { name: 'Chapters' });
@@ -492,6 +496,34 @@ test.describe('short floating story embed', () => {
     await waitForStoryMap(page, SECOND);
     await page.locator('.maplibregl-ctrl-fullscreen').tap();
     await expect(page.locator('.maplibregl-ctrl-shrink')).toBeVisible();
+  });
+
+  test('a centered textless chapter keeps the German reset button clear of navigation', async ({ page, request }) => {
+    const id = await publishTextlessStory(request, 'center');
+    await page.setViewportSize({ width: 1154, height: 390 });
+    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'de'));
+    await page.goto(`/stories/${id}/embed`);
+    await waitForStoryMap(page, FIRST);
+    await page.getByRole('button', { name: 'Kartendaten', exact: true }).tap();
+    await expect(page.getByRole('region', { name: 'Kartendaten' })).toBeVisible();
+    const stepper = page.getByRole('group', { name: 'Kapitel', exact: true });
+    await stepper.getByRole('button', { name: 'Weiter' }).tap();
+    await waitForStoryMap(page, SECOND);
+    await page.locator('.maplibregl-ctrl-zoom-in').tap();
+    const back = page.getByRole('button', { name: 'Zurück zur Ansicht dieses Kapitels' });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    const reset = (await back.boundingBox())!;
+    for (const neighbor of [stepper, page.locator('.maplibregl-ctrl-fullscreen')]) {
+      const box = (await neighbor.boundingBox())!;
+      const overlaps = reset.x < box.x + box.width && reset.x + reset.width > box.x
+        && reset.y < box.y + box.height && reset.y + reset.height > box.y;
+      expect(overlaps, `Reset overlaps ${neighbor}`).toBe(false);
+    }
+    await back.tap();
+    await waitForStoryMap(page, SECOND);
+    await expect(back).toBeHidden();
+    await stepper.getByRole('button', { name: 'Zurück', exact: true }).tap();
+    await waitForStoryMap(page, FIRST);
   });
 });
 

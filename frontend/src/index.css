@@ -666,6 +666,16 @@ html [data-sonner-toaster][data-sonner-theme] {
   max-width: var(--story-readout-width);
   text-wrap: balance;
 }
+/* At lg the textless chapter's Previous and Next buttons move to the
+ * centre. The full reset label fits between them and fullscreen, while
+ * zoom or the coordinate readout occupies the left side. */
+@media (width >= 64rem) {
+  [role="group"] + [data-story-floating="center"] .story-return-start {
+    left: calc(50% + 8rem);
+    right: 4rem;
+    justify-content: flex-end;
+  }
+}
 
 /* Five touch buttons, three group margins and the credits need 290px. */
 .story-map-area,
