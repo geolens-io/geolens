@@ -130,8 +130,8 @@ _CREDIT_RE = re.compile(
     rf"\s*(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|ansprechpartner|e-mail-adresse|"
     r"email address|adresse e-mail|correo electrónico)|"
     r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
-    r"(?:\s*[:：]\s*|\s+)[\w.+%-]+@(?:[\w-]+\.)+\w{2,}[.,;!?。，、；！？]*"
-    r"(?:\s[^?&#@]*)?"
+    r"(?:\s*[:：]\s*|\s+)[\w.+%-]+@(?:[\w-]+\.)+\w{2,}"
+    r"(?:[。！？][^?&#@]*|[.,;!?。，、；！？]*(?:\s[^?&#@]*)?)"
 )
 _CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_RE.pattern}")
 _PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")

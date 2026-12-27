@@ -527,6 +527,19 @@ def test_export_keeps_an_email_credit_in_a_popup_title(port, separator, label):
     assert report.entries == []
 
 
+@pytest.mark.parametrize("port", ["", ":8443"])
+@pytest.mark.parametrize(
+    "following", ["。每月更新。", "。更新时间：{date}", "！请联系。", "？请联系。"]
+)
+def test_export_keeps_the_sentence_after_a_popup_credit(port, following):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {
+        "expression": f"地图 https://maps.example{port} 电子邮箱：maps@city.example{following}"
+    }
+    assert addresses.authored_in(popup, "/popup_config") == popup
+    assert report.entries == []
+
+
 @pytest.mark.parametrize(
     "gap",
     list(" \t\n\r\x85\u00a0\u2028\u2029") + ["\r\n", "\n\n", " \n\t"],
@@ -606,6 +619,10 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         (
             "https://user.example:123{gap}地图联系人:maps@city.example。{gap}?token=FIRST",
             "https://city.example。",
+        ),
+        (
+            "https://user.example:123{gap}电子邮箱:maps@city.example。每月更新。{gap}?token=FIRST",
+            "https://city.example。每月更新。",
         ),
         (
             "https://user.example:123{gap}45{gap}电子邮箱:maps@city.example",
