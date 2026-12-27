@@ -2704,22 +2704,28 @@ archive can still list its contents, so read it all before accepting it.
 Keep the `DUMP` variable for the restore.
 
 ```bash
-umask 077
 docker compose stop api worker backup &&
-mkdir -p ./backups/pre-upgrade &&
-DUMP="./backups/pre-upgrade/pre_pg18_$(date +%Y%m%d_%H%M%S).dump" &&
-test ! -e "$DUMP" && test ! -e "$DUMP.partial" &&
-docker compose exec -T db sh -c \
-  'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$DUMP.partial" &&
-docker compose exec -T db pg_restore -f /dev/null < "$DUMP.partial" &&
-mv "$DUMP.partial" "$DUMP" &&
-echo "pre-upgrade dump verified: $DUMP"
+DUMP="./backups/pre-upgrade/pre_pg18_$(date +%Y%m%d_%H%M%S).dump" && (
+  umask 077 &&
+  set -C &&
+  test ! -L ./backups && test ! -L ./backups/pre-upgrade &&
+  mkdir -p ./backups/pre-upgrade &&
+  test ! -e "$DUMP" && test ! -L "$DUMP" &&
+  test ! -e "$DUMP.partial" && test ! -L "$DUMP.partial" &&
+  docker compose exec -T db sh -c \
+    'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$DUMP.partial" &&
+  docker compose exec -T db pg_restore -f /dev/null < "$DUMP.partial" &&
+  mv -n "$DUMP.partial" "$DUMP" &&
+  test ! -e "$DUMP.partial" && test -f "$DUMP" && test ! -L "$DUMP" &&
+  echo "pre-upgrade dump verified: $DUMP"
+)
 ```
 
 **2. Keep the PG 17 volume.** Continue only after the verification message.
 Copy the verified dump to private storage outside the installation. Record
-the current database volume name and Compose settings. Stop the old stack
-with `docker compose down`. Leave all volumes in place.
+the exact GeoLens release, Compose project, database name and volume names.
+Save the original Compose files, overrides and `.env` privately. Stop the old
+stack with `docker compose down`. Leave all volumes in place.
 
 For the bundled named volume, create a separate `pg18.yml` override.
 Replace `example_pg18` with a name unique to this installation. Check
@@ -2744,6 +2750,10 @@ pin in the original Compose project. [Verify the database settings](UPGRADING.md
 before running migrations. For prebuilt images, run
 `docker compose pull --ignore-buildable` and `docker compose build db`.
 For a source build, run `docker compose build` to include the backup image.
+
+Before starting `db`, [check the bind mounts](UPGRADING.md#unreadable-bind-mounts).
+The PostgreSQL user must be able to read the configuration and run the
+initialization scripts.
 
 Keep the API, workers and backups stopped. A worker on an empty catalog
 can delete story images from the existing storage. The backup service
@@ -2799,14 +2809,30 @@ upgrade — most providers carry extensions across, but verify with
 
 ### Rollback
 
-Keep the verified PG 17 dump and its matching files. If any writer ran on
+For bundled Postgres, stop all writers and backups. If any writer ran on
 PG 18, save a separate copy of the database and storage and account for
-later writes before rolling back. Preserve the PG 18 volume. Use the
-previous release's restore procedure on a fresh PG 17 volume with the
-original PG 17 dump.
-Keep writers and backups stopped until you verify the previous release's
-schema and restore the matching files. A PG 18 dump can't be used for this
-rollback.
+later writes before rolling back. Run `docker compose down` with the PG 18
+configuration. Keep both database volumes and the verified PG 17 dump.
+
+Restore the previous release's checkout, Compose files and `.env`. Check the
+project name and any shell overrides. For prebuilt images, pin
+`GEOLENS_VERSION` to the exact previous release. Rebuild `db` from the PG 17
+Dockerfile with `docker compose build db`, or run `docker compose build` for
+a source installation.
+
+Check the database name and the storage and backup mounts against your
+records. If the PG 17 volume from step 2 is intact, verify that `db` mounts
+that volume at `/var/lib/postgresql/data`. Start only the database with
+`docker compose up -d --wait db`.
+
+If the original volume is lost or damaged, have the database operator
+restore the verified PG 17 dump and roles on fresh PG 17 storage with only
+`db` running. Don't use the old `restore.sh`. It can restart stopped API and
+worker containers even after a failed restore.
+
+Verify the server version and the previous release's schema. Restore the
+matching files and check them against the catalog before starting the
+application. Start backups last. A PG 18 dump can't be used for this rollback.
 
 Pre-upgrade dumps are timestamped and accumulate in `./backups/pre-upgrade/`;
 nothing prunes that directory, deliberately, so a retry can never destroy the
