@@ -3,6 +3,14 @@
 import re
 from html import escape, unescape
 
+# Match references to ASCII letters in place, so every offset still refers
+# to the author's text. A numeric separator before a scheme must stay outside.
+_LETTER_REF = (
+    r"&#(?:0*+(?:6[5-9]|[78][0-9]|90|9[7-9]|1[01][0-9]|12[0-2])"
+    r"|[xX]0*+(?:[46][1-9a-fA-F]|[57][0-9aA]));"
+)
+SCHEME_NAME = rf"(?:[A-Za-z0-9]|{_LETTER_REF})(?:[A-Za-z0-9+.-]|{_LETTER_REF}){{0,63}}"
+
 _ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]+;")
 _MARKDOWN_ESCAPE_RE = re.compile(rf"\\([!-/:-@\[-`{{-~])|{_ENTITY_RE.pattern}")
 

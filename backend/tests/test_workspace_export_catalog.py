@@ -343,6 +343,9 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "See (https://intranet:8443);@maps.",
         "See (https://[2001:db8::1]:8443),maps@example.org.",
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
+        "Visit https://maps.example [Map](https://data.example/a)@maps.example",
+        "Visit https://maps.example:8443 [Map](https://data.example/a)@maps.example",
+        "Visit https://maps.example:8443[Map](https://data.example/a)@maps.example",
         "Visit https://maps.example or [Contact](mailto:team@example.org)",
         "Visit https://maps.example or [Contact](mailto:team@example.org) @team",
         "Visit https://maps.example or [Contact](mailto:team@example.org)\n@team",
@@ -367,6 +370,22 @@ def test_export_keeps_authored_map_links(written):
     ("written", "kept"),
     [
         ("https://person:{gap}SAMPLE [x](y)@maps.example", "<unparsable URL>"),
+        (
+            "https://person:SAMPLE{gap}[Map](https://data.example/a)@maps.example",
+            "<unparsable URL>",
+        ),
+        (
+            "https://person:{gap}SAMPLE [Map](https://data.example/a)@maps.example",
+            "<unparsable URL>",
+        ),
+        (
+            "https://person:{gap}SAMPLE[Map](https://data.example/a)@maps.example",
+            "<unparsable URL>",
+        ),
+        (
+            "https://person:SAMPLE[Map](https://data.example/a)@maps.example{gap}[Data](https://data.example)",
+            "<unparsable URL>{gap}[Data](https://data.example)",
+        ),
         ("https://person:{gap}SAMPLE **[x](y)**@maps.example", "<unparsable URL>"),
         ("https://person:{gap}SAMPLE ![x](y(z))more@maps.example", "<unparsable URL>"),
         (
@@ -1210,6 +1229,37 @@ def test_export_keeps_source_delimiters_around_each_address(
     assert addresses.authored_in(draft, "/draft") == {
         "text": before + target + after + ") today."
     }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ('<a href="', '">Map</a>'),
+        ("<a href=", ' title="Roads">Map</a>'),
+        ("[Map](", ' "Roads")'),
+        ("[Map][m]\n\n[m]: <", ">"),
+    ],
+)
+@pytest.mark.parametrize(
+    "scheme", ["&#104;&#116;&#116;&#112;&#115;", "&#x68;&#x74;&#x74;&#x70;&#x73;"]
+)
+@pytest.mark.parametrize("user", ["", "name&#64;"])
+def test_export_checks_numeric_scheme_letters_in_link_destinations(
+    opening, closing, scheme, user
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    before = "See " + opening + scheme + "&#58;&#47;&#47;"
+    path = "maps.example/a&#45;b"
+    after = closing + " today."
+    plain = {"text": before + path + "&#63;id=3" + after}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    signed = {"text": before + user + path + "&#63;sig=FIRST" + after}
+    assert addresses.authored_in(signed, "/draft") == {"text": before + path + after}
     assert [(e["field"], e["code"]) for e in report.entries] == [
         ("/draft/text", "address_shortened")
     ]

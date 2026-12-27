@@ -20,14 +20,18 @@ from app.core.url_redaction import (
     redact_url_credentials,
 )
 from app.modules.workspace import link_credits as credits
-from app.modules.workspace.link_escapes import markdown_address, source_path
+from app.modules.workspace.link_escapes import (
+    SCHEME_NAME,
+    markdown_address,
+    source_path,
+)
 
 # Where an address starts in a text: any scheme with a slash, which a space or line
 # break may split, or a scheme without one whose address has a query.
 _QUESTION_RE = re.compile(r"\?|&(?:quest;|#(?:0*63|[xX]0*3[fF]);?)")
 _COLON = r"(?::|\\:|&colon;|&#(?:0*58|[xX]0*3[aA]);?)"
 _SLASH = r"(?:/|\\/|&sol;|&#(?:0*47|[xX]0*2[fF]);?)"
-_SCHEME = rf"[A-Za-z0-9][A-Za-z0-9+.-]{{0,63}}\s{{0,4}}{_COLON}"
+_SCHEME = rf"{SCHEME_NAME}\s{{0,4}}{_COLON}"
 _SLASHES = rf"(?:\s{{0,4}}{_SLASH}){{1,2}}"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}{_SLASH}){{2}}")
 _ADDRESS_RE = re.compile(
@@ -684,6 +688,25 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     )
 
 
+def _linked_user_info_end(text: str, after_scheme: int, end: int) -> int | None:
+    """A link followed by @ can still belong to unfinished user info."""
+    authority = text[after_scheme:end]
+    if (
+        ":" not in authority
+        or re.search(r"[/?#@]", authority)
+        or _complete_host(authority.rstrip(".,;!?"))
+    ):
+        return None
+    link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
+    if not link or not (target := _MARKDOWN_TARGET_RE.match(text, link.start())):
+        return None
+    stop, _ = _link_tail(text, target.end(), len(text))
+    close = text.find(")", target.end(), stop)
+    if close >= 0 and text.find("@", close + 1, stop) >= 0:
+        return stop
+    return None
+
+
 def _link_limit(text: str, start: int, end: int, name: str) -> int:
     """Boundary before the next independent address or Markdown link."""
     following = _next_address(text, start, end)
@@ -932,6 +955,8 @@ def _scan_addresses(text: str, *, field: bool = False) -> str:
         inline = text.endswith("](", 0, opened)
         target = opened if inline else start
         end, closed, depth = _address_end(text, target, match.end())
+        if extended := _linked_user_info_end(text, match.end(), end):
+            end, closed = extended, False
         word_end = end
         if not closed:
             end, closed = _continued_query_end(text, target, end, depth, unmatched)
