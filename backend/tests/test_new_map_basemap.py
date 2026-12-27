@@ -113,14 +113,23 @@ async def test_with_every_basemap_off_a_map_keeps_the_column_default(
 
 
 @pytest.mark.usefixtures("basemaps", "clean_tables")
-async def test_a_generated_map_chooses_among_the_enabled_basemaps(test_db_session):
+@pytest.mark.parametrize(
+    ("requested", "stored"),
+    [
+        ("openfreemap-positron", "openfreemap-dark"),
+        ("openfreemap-bright", "openfreemap-bright"),
+    ],
+)
+async def test_a_generated_map_chooses_among_the_enabled_basemaps(
+    test_db_session, requested: str, stored: str
+):
     picker = await enabled_basemap_ids(test_db_session)
     assert picker == ["openfreemap-dark", "custom-keyed", "openfreemap-bright"]
     offered = await _get_available_basemaps(test_db_session)
     assert offered == picker
 
     admin = await _admin(test_db_session)
-    spec = LLMMapSpec(name="Generated", layers=[], basemap_style="openfreemap-positron")
+    spec = LLMMapSpec(name="Generated", layers=[], basemap_style=requested)
     result = await _validate_and_persist_map(
         test_db_session,
         admin,
@@ -132,7 +141,7 @@ async def test_a_generated_map_chooses_among_the_enabled_basemaps(test_db_sessio
     saved = await test_db_session.get(
         Map, uuid.UUID(result["map_id"]), populate_existing=True
     )
-    assert saved.basemap_style == picker[0]
+    assert saved.basemap_style == stored
 
 
 async def test_no_basemaps_for_picker_or_generator(test_db_session, basemaps):

@@ -372,12 +372,15 @@ def test_export_keeps_authored_map_links(written):
 
 
 @pytest.mark.parametrize(
-    "gap", [" ", ". See the survey by ", "\n\nSee the latest roads map below.\n\n"]
+    "gap",
+    [" ", "<br>", ". See the survey by ", "\n\nSee the latest roads map below.\n\n"],
 )
 @pytest.mark.parametrize(
     "portal",
     [
         "https://intranet:8443/roads",
+        "https://intranet:8443?layer=roads",
+        "https://intranet:8443#roads",
         "[Roads](https://intranet:8443/roads)",
         '[Roads](https://intranet:8443/roads "Roads")',
     ],
@@ -435,6 +438,10 @@ def test_export_cuts_user_info_across_a_map_link(part, title, gap, target):
         (
             "https://person:{gap}SAMPLE[Map](https://data.example/a)@maps.example",
             "<unparsable URL>",
+        ),
+        (
+            "https://person:12345/roads[Map](https://data.example/a)@maps.example{gap}[Data](https://data.example)",
+            "<unparsable URL>{gap}[Data](https://data.example)",
         ),
         (
             "https://person:SAMPLE[Map](https://data.example/a)@maps.example{gap}[Data](https://data.example)",
