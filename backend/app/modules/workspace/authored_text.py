@@ -697,7 +697,7 @@ def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | No
     opened, _ = _link_opener(text, match.start())
     host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
     prose = text[end - 1] in ".!?" and any(map(str.isalpha, text[end : link.start()]))
-    separate = text[end].isspace() or text[end] == "<"
+    separate = text[end].isspace() or text[end] in "<|"
     has_tail = bool(prefix[len(authority) :].lstrip("?#"))
     if _complete_host(host, single_label=separate and (has_tail or prose)):
         return None

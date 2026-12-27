@@ -398,6 +398,21 @@ def test_export_keeps_a_closed_story_link_before_a_map_credit(
     assert report.entries == []
 
 
+@pytest.mark.parametrize("tail", ["/roads", "?layer=roads", "#roads"])
+@pytest.mark.parametrize("divider", ["|", " | ", "| ", " |"])
+@pytest.mark.parametrize("mark", ["", "**"])
+def test_export_keeps_a_story_table_credit_in_its_own_cell(tail, divider, mark):
+    text = (
+        "|Map|Credit|Count|\n|---|---|---|\n"
+        f"|https://intranet:8443{tail}{divider}"
+        f"{mark}[City GIS](https://data.example/staff)@team{mark}|20 samples|"
+    )
+    draft = {"chapters": [{"blocks": [{"config": {"text": text}}]}]}
+    addresses = _Addresses(report := Report(), "story", None, "Story")
+    assert addresses.authored_in(draft, "/draft") == draft
+    assert report.entries == []
+
+
 @pytest.mark.parametrize("part", ["SAM/PLE", "SAM?PLE", "SAM#PLE", "12345", "SAMPLE"])
 @pytest.mark.parametrize("title", ["", ' "Roads map"', " 'Roads map'", " (Roads map)"])
 @pytest.mark.parametrize("gap", ["", " ", "<br>"])
