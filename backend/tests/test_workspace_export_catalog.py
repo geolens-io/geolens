@@ -960,8 +960,65 @@ def test_export_checks_markdown_destinations_without_changing_the_link(
 
 
 @pytest.mark.parametrize(
+    ("opening", "scheme", "path", "query", "closing"),
+    [
+        ('<a href="', "https://", "/a", "?id=1&amp;sig=FIRST&where=x<y", '">Map</a>'),
+        ('<a href="', "https://", "/a", "?where=x<y>&sig=FIRST", '">Map</a>'),
+        ("<a href = '", "https&#58;//", "/a", "?id=1&amp;sig=FIRST", "'>Map</a>"),
+        ("<a href=", "https://", "/a", "?sig=FIRST", ' title="Road">Map</a>'),
+        ('<a href="', "https&colon;//", "/a", "?sig=FIRST", '">Map</a>'),
+        (
+            "<a href=",
+            "https:&#47;&sol;",
+            "/a",
+            "&quest;sig=FIRST",
+            ' title="Road">Map</a>',
+        ),
+        ("**[Map](", "https://", r"/a\)b", "?sig=FIRST", ")**"),
+        ("[Map](", "https&colon;//", r"/a\(b", "?id=1&amp;sig=FIRST", ' "Map")'),
+        ("[Map](<", "https&#x3a;&#47;/", "/a&#40;b", "&#63;sig=FIRST", ">)"),
+        ("[Map](<", "https://", r"/a\<b\>", "&quest;sig=FIRST", ">)"),
+        ("[Map][m]\n\n[m]: ", "https://", r"/a\)b", "?sig=FIRST", ' "Map"'),
+        ("[Map][m]\n\n[m]:\n  <", "https:&sol;&sol;", "/a", "?sig=FIRST", ">"),
+    ],
+)
+@pytest.mark.parametrize("user", ["", "name@", "name&#64;"])
+def test_export_keeps_source_delimiters_around_each_address(
+    opening, scheme, path, query, closing, user
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    before = "See " + opening + scheme
+    target = "maps.example" + path
+    after = closing + "\n[Data](https://maps.example/b"
+    plain = {"text": before + target + "?id=1&amp;layer=roads" + after + ") today."}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    draft = {"text": before + user + target + query + after + "?sig=SECOND) today."}
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": before + target + after + ") today."
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+def test_export_recognizes_an_address_without_literal_url_delimiters():
+    written = "[Map](https&colon;&sol;&sol;maps.example&quest;sig&equals;FIRST)"
+    assert author_address(written) == "[Map](https&colon;&sol;&sol;maps.example)"
+
+
+@pytest.mark.parametrize(
     ("written", "kept"),
     [
+        (
+            '<a href="https://maps.example/a?id=1&amp;sig=FIRST\n[Data](https://maps.example/b?sig=SECOND)',
+            '<a href="https://maps.example/a\n[Data](https://maps.example/b)',
+        ),
+        (
+            "See url=https://maps.example/a?sig=FIRST,https://maps.example/b?sig=SECOND.",
+            "See url=https://maps.example/a,https://maps.example/b.",
+        ),
         (
             '[WFS](https://maps.example/wfs?sig=SECOND&CQL_FILTER=BBOX(geom,1,2,3,4) "Roads")',
             '[WFS](https://maps.example/wfs "Roads")',
