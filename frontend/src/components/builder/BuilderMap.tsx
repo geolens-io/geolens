@@ -823,6 +823,7 @@ export const BuilderMap = memo(function BuilderMap({
 
   const { attachMap, drawBasemapAppearance } = useBasemapAppearance({
     mapRef,
+    mapStyle,
     mapReady,
     basemapConfig,
     showBasemapLabels,

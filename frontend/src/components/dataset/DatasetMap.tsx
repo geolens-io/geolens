@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useMemo, useEffect, useRef, useCallback, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { useRemoteBasemapStyle } from '@/components/map/hooks/use-remote-basemap-style';
 import { BasemapNotice } from '@/components/map/BasemapNotice';
 import { useTranslation } from 'react-i18next';
@@ -50,6 +51,7 @@ import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { Feature, Geometry, GeoJsonProperties } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { motionDuration } from '@/lib/reduced-motion';
+import { cn } from '@/lib/utils';
 import { buildTileTransformRequest, isMvtSourceLayerConfigReady, refreshRasterTileSources } from '@/lib/tile-utils';
 import { isRasterTileAuthError, isRefreshableRasterAuthError, logUnhandledMapError } from '@/lib/map-error-log';
 import { keepCompactAttributionFolded } from '@/lib/compact-attribution';
@@ -141,6 +143,7 @@ function UnsavedEditNotice({ message, onDiscard, disabled }: { message: string; 
  */
 
 interface DatasetMapProps {
+  className?: string;
   bbox: [number, number, number, number] | null;
   tableName: string | null;
   geometryType: string | null;
@@ -153,6 +156,8 @@ interface DatasetMapProps {
   dataRevision?: string;
   columnInfo?: { name: string; type: string }[] | null;
   containerRef?: RefObject<HTMLDivElement | null>;
+  /** Space below the fixed-height preview for a notice that would cover the data. */
+  noticeContainer?: HTMLElement | null;
   canEdit?: boolean;
   recordType?: string;
   /** The 3D Tiles tileset or COPC point cloud to draw over the map, when the viewer can draw it. */
@@ -175,6 +180,7 @@ interface DatasetMapProps {
 }
 
 export const DatasetMap = memo(function DatasetMap({
+  className,
   bbox,
   tableName,
   geometryType,
@@ -183,6 +189,7 @@ export const DatasetMap = memo(function DatasetMap({
   dataRevision,
   columnInfo,
   containerRef,
+  noticeContainer,
   canEdit = false,
   recordType,
   viewer3d = null,
@@ -307,7 +314,6 @@ export const DatasetMap = memo(function DatasetMap({
   // A ref, because a finish event can land before the render that applies the
   // state above.
   const autoSaveInFlightRef = useRef<Geometry | null>(null);
-  const [editingAttributes, setEditingAttributes] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [discardsAttributes, setDiscardsAttributes] = useState(false);
   const discardActionRef = useRef<(() => void) | null>(null);
@@ -319,6 +325,15 @@ export const DatasetMap = memo(function DatasetMap({
   const setMode = useDrawingStore((s) => s.setMode);
   const clearDrawing = useDrawingStore((s) => s.clearDrawing);
   const selectedFeature = useDrawingStore((s) => s.selectedFeature);
+  // A replacement clears the map selection. Keep the original values available
+  // for copying until the user discards the refused draft.
+  const [attributeEdit, setAttributeEdit] = useState<{
+    feature: NonNullable<typeof selectedFeature>;
+    columns: typeof columnInfo;
+    epoch: number;
+    saveNotice?: string;
+    conflictMessage?: string;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<typeof selectedFeature>(null);
   const isEditDirty = useDrawingStore((s) => s.isEditDirty);
   const setHasUnsavedMapWork = useDrawingStore((s) => s.setHasUnsavedMapWork);
@@ -417,7 +432,7 @@ export const DatasetMap = memo(function DatasetMap({
   const hasUnsavedWork = (selectedFeature !== null && (isEditDirty || canUndo))
     || hasSketchInProgress
     || pendingGeometry !== null
-    || editingAttributes;
+    || attributeEdit !== null;
 
   useEffect(() => {
     setHasUnsavedMapWork(hasUnsavedWork);
@@ -429,6 +444,7 @@ export const DatasetMap = memo(function DatasetMap({
   const {
     saveAndRefresh,
     hasCreateConflict,
+    getCreateNotice,
     performDeselect,
     handleSaveEdit,
     handleDeleteFeature,
@@ -587,6 +603,8 @@ export const DatasetMap = memo(function DatasetMap({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // The browser uses Escape to leave fullscreen without ending the edit.
+        if (document.fullscreenElement) return;
         // shortcutsEnabled is false while hidden (isDataTabExpanded); focusable
         // elements in that table (e.g. a button) aren't caught by
         // isEditableTarget below.
@@ -652,7 +670,7 @@ export const DatasetMap = memo(function DatasetMap({
   useEffect(() => {
     const el = containerRef?.current;
     if (!el) return;
-    const handler = () => setIsFullscreen(!!document.fullscreenElement);
+    const handler = () => setIsFullscreen(document.fullscreenElement === el);
     el.addEventListener('fullscreenchange', handler);
     return () => el.removeEventListener('fullscreenchange', handler);
   }, [containerRef]);
@@ -935,7 +953,7 @@ export const DatasetMap = memo(function DatasetMap({
     // The save still in flight belongs to the session that just ended.
     autoSaveInFlightRef.current = null;
     setAutoSavingGeometry(null);
-    setEditingAttributes(false);
+    setAttributeEdit(null);
     // The delete/discard confirmation dialogs reference a selectedFeature that
     // was just cleared; left open they would dangle (Delete is a no-op).
     setDeleteTarget(null);
@@ -949,7 +967,7 @@ export const DatasetMap = memo(function DatasetMap({
 
   // lib/auth-cache-reset.ts only resets Zustand state; it can't reach Terra
   // Draw's drawn geometry, MapLibre's hidden-tile filters or this component's
-  // dialog state (pendingGeometry/editingAttributes), which only
+  // dialog state (pendingGeometry/attributeEdit), which only
   // finishDrawingSession tears down. Run it whenever the session epoch moves
   // so the previous identity's sketch, hidden tiles and dialogs are gone.
   // Skipped on mount: running it then would reset a session someone is
@@ -1115,13 +1133,24 @@ export const DatasetMap = memo(function DatasetMap({
       : 'crosshair'
     : undefined;
 
-
-  return (
+  // Keep one host through fullscreen changes so nested dialogs retain focus.
+  // An expanded table hides the map, but an automatic save can still fail.
+  const portalContainer = shortcutsEnabled ? containerRef?.current : undefined;
+  const tilePreviewFailed = datasetId && vectorSourceId && drawGeometryType && tileTokenFailed && !tileToken;
+  const noticeHost = isFullscreen || isOwnDrawingSession ? null : noticeContainer;
+  const inlineNotice = isOwnDrawingSession || !!noticeHost;
+  const basemapNotice = !tilePreviewFailed && (failed || basemapsFailed) && (
+    <BasemapNotice inline={inlineNotice} onRetry={failed ? retry : reloadBasemaps} />
+  );
+  const map = (
     <div
       // The basemap thumbnail owns the bottom-left corner (12px inset + 64px
       // image + borders), so the attribution control stops short of it on a
       // phone-width map.
-      className="relative h-full [&_.maplibregl-ctrl-bottom-right]:max-w-[calc(100%-5.5rem)]"
+      className={cn(
+        'relative h-full [&_.maplibregl-ctrl-bottom-right]:max-w-[calc(100%-5.5rem)]',
+        isFullscreen && isOwnDrawingSession ? 'min-h-56 flex-1' : className,
+      )}
       role="region"
       aria-label={t('map.ariaLabel', { defaultValue: 'Dataset map' })}
       data-map-interactive={isDrawing ? 'true' : 'false'}
@@ -1207,14 +1236,15 @@ export const DatasetMap = memo(function DatasetMap({
 
       {/* A failed first token leaves no vector source to emit a tile error.
           Retry the query in place so the map keeps any unsaved edits. */}
-      {datasetId && vectorSourceId && drawGeometryType && tileTokenFailed && !tileToken ? (
+      {tilePreviewFailed && (
         <div role="alert" className="absolute inset-0 z-10 m-auto flex h-fit w-fit items-center gap-2 rounded-md border bg-background p-2 text-sm shadow-sm">
           {t('raster.previewUnavailable')}
           <Button type="button" variant="outline" size="sm" onClick={() => void retryTileToken()}>
             {t('raster.retry')}
           </Button>
         </div>
-      ) : (failed || basemapsFailed) && <BasemapNotice onRetry={failed ? retry : reloadBasemaps} />}
+      )}
+      {!inlineNotice && basemapNotice}
 
       {/* Basemap toggle */}
       <BasemapToggle
@@ -1261,7 +1291,9 @@ export const DatasetMap = memo(function DatasetMap({
           onModeChange={handleModeChange}
           onSaveEdit={handleSaveEdit}
           onCancelEdit={handleDeselect}
-          onEditAttributes={() => setEditingAttributes(true)}
+          onEditAttributes={() => {
+            if (selectedFeature) setAttributeEdit({ feature: selectedFeature, columns: columnInfo, epoch: sessionEpoch });
+          }}
           onDeleteFeature={() => setDeleteTarget(selectedFeature)}
           onUndo={handleUndo}
           canUndo={canUndo}
@@ -1293,7 +1325,9 @@ export const DatasetMap = memo(function DatasetMap({
       {/* Attribute form dialog (new feature creation) */}
       <AttributeForm
         session={pendingGeometry}
+        saveNotice={pendingGeometry ? getCreateNotice(pendingGeometry) : undefined}
         conflictMessage={pendingGeometry && hasCreateConflict(pendingGeometry) ? t('map.attributeConflict') : undefined}
+        portalContainer={portalContainer}
         open={canEdit && pendingGeometry !== null && pendingGeometry !== autoSavingGeometry}
         onOpenChange={(open) => {
           if (!open) requestDiscardConfirmation(handleAttributeCancel);
@@ -1305,29 +1339,35 @@ export const DatasetMap = memo(function DatasetMap({
 
       {/* Attribute form dialog (edit existing feature) */}
       <AttributeForm
-        session={editingAttributes ? selectedFeature?.tdId : null}
-        open={canEdit && editingAttributes && selectedFeature !== null}
+        session={attributeEdit?.feature ?? null}
+        portalContainer={portalContainer}
+        open={canEdit && attributeEdit !== null && attributeEdit.epoch === sessionEpoch}
         onOpenChange={(open, hasChanges) => {
           if (open) return;
-          const close = () => setEditingAttributes(false);
+          const close = () => setAttributeEdit(null);
           if (hasChanges) requestDiscardConfirmation(close, true);
           else close();
         }}
-        columns={columnInfo ?? []}
+        columns={attributeEdit?.columns ?? []}
         onSubmit={async (properties) => {
-          // Keep a refused draft for correction unless table replacement
-          // removed its target. A stale result cannot close another editor.
-          const { applied, refused } = await handleEditAttributeSubmit(properties);
-          if (applied && (!refused || !useDrawingStore.getState().selectedFeature)) {
-            setEditingAttributes(false);
-          }
+          if (!attributeEdit || attributeEdit.feature !== useDrawingStore.getState().selectedFeature) return;
+          const { applied, refused, saveNotice, conflictMessage } = await handleEditAttributeSubmit(properties);
+          if (!applied) return;
+          setAttributeEdit((current) => {
+            if (current !== attributeEdit) return current;
+            return refused ? { ...current, saveNotice, conflictMessage } : null;
+          });
         }}
         onCancel={() => {
-          setEditingAttributes(false);
-          if (selectedFeature?.conflicted) handleDeselect();
+          setAttributeEdit(null);
+          if (selectedFeature?.conflicted && selectedFeature.tdId === attributeEdit?.feature.tdId) handleDeselect();
         }}
-        conflictMessage={selectedFeature?.conflicted ? t('map.attributeConflict') : undefined}
-        initialValues={selectedFeature?.properties}
+        saveNotice={attributeEdit?.saveNotice}
+        conflictMessage={attributeEdit?.conflictMessage ?? (
+          selectedFeature?.conflicted || (attributeEdit && !isFeatureMutationPending && selectedFeature !== attributeEdit.feature)
+            ? t('map.attributeConflict') : undefined
+        )}
+        initialValues={attributeEdit?.feature.properties}
       />
 
       {/* Delete confirmation dialog */}
@@ -1335,7 +1375,7 @@ export const DatasetMap = memo(function DatasetMap({
         open={canEdit && deleteTarget !== null && deleteTarget === selectedFeature}
         onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent portalContainer={portalContainer}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('map.deleteFeatureTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1363,7 +1403,7 @@ export const DatasetMap = memo(function DatasetMap({
       </AlertDialog>
 
       <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
-        <AlertDialogContent>
+        <AlertDialogContent portalContainer={portalContainer}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('map.discardChangesTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1394,5 +1434,14 @@ export const DatasetMap = memo(function DatasetMap({
         </div>
       )}
     </div>
+  );
+
+  // The drawing tools can wrap or gain a second row when a feature is selected.
+  return (
+    <>
+      {map}
+      {isOwnDrawingSession && basemapNotice}
+      {noticeHost && basemapNotice && createPortal(basemapNotice, noticeHost)}
+    </>
   );
 });

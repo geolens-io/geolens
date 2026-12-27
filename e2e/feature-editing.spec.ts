@@ -225,8 +225,137 @@ test.describe('Feature editing round-trips', () => {
   });
 });
 
+async function openMapWithFailedBasemap(page: import('@playwright/test').Page) {
+  await createEditingDataset(true);
+  await page.route('**/api/settings/basemaps/', (route) => route.fulfill({
+    json: [
+      { id: 'offline', label: 'Offline', url: `${BASE_URL}/styles/offline.json`, enabled: true, is_preset: false },
+      { id: 'blank', label: 'Blank', url: 'blank', enabled: true, is_preset: false },
+    ],
+  }));
+  await page.route('**/styles/offline.json', (route) => route.fulfill({ status: 503 }));
+  await page.goto(`/datasets/${datasetId}`);
+  const preview = page.getByRole('region', { name: 'Map preview' });
+  const map = page.getByTestId('dataset-map-shell');
+  const retry = preview.getByRole('button', { name: 'Try again' });
+  await expect(retry).toBeVisible();
+  return { map, retry };
+}
+
+test('fullscreen editing keeps dialogs usable and preserves drafts', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 625 });
+  const { map, retry } = await openMapWithFailedBasemap(page);
+  const enter = map.getByRole('button', { name: 'Enter fullscreen' });
+  const exit = map.getByRole('button', { name: 'Exit fullscreen' });
+  const dialog = page.getByRole('dialog');
+  const confirmation = page.getByRole('alertdialog');
+  await map.getByRole('button', { name: 'Edit Features' }).click();
+  await enter.click();
+  await expect(exit).toBeVisible();
+  await expect(map).toHaveAttribute('data-tiles-loaded', 'true');
+  const canvas = map.locator('canvas.maplibregl-canvas');
+  await canvas.click();
+  await map.getByRole('button', { name: 'Edit attributes' }).click();
+  const name = dialog.getByLabel('name', { exact: true });
+  await expect(name).toHaveValue('alpha');
+  await name.fill('pending edit');
+  await expect(page.locator(':fullscreen')).toContainText('Edit Feature Attributes');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  const alert = page.locator(':fullscreen').getByRole('dialog').getByRole('alert');
+  await page.route(`**/api/datasets/${datasetId}/features/*`, (route) => (
+    route.request().method() === 'PATCH' ? route.fulfill({ status: 400 }) : route.fallback()
+  ));
+  await save.click();
+  await expect(alert).toContainText('Failed to update attributes');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(alert).toBeFocused();
+  await expect(name).toHaveValue('pending edit');
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(page.locator(':fullscreen')).toHaveCount(0);
+  await expect(name).toHaveValue('pending edit');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(name).toHaveValue('pending edit');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await enter.click();
+  await expect(exit).toBeVisible();
+  await map.getByRole('button', { name: 'Delete feature' }).click();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(map.getByRole('button', { name: 'Edit attributes' })).toBeVisible();
+
+  await expect(exit).toBeVisible();
+  const toolbar = map.getByRole('toolbar', { name: 'Drawing tools' });
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  const retriedStyle = page.waitForResponse('**/styles/offline.json');
+  await retry.click();
+  expect((await retriedStyle).status()).toBe(503);
+  await expect(retry).toBeVisible();
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await map.getByRole('button', { name: 'Cancel editing' }).click();
+  await map.getByRole('button', { name: 'Point', exact: true }).click();
+  await canvas.click();
+  await name.fill('pending point');
+  await page.route(`**/api/datasets/${datasetId}/features/`, (route) => {
+    if (route.request().headers()['idempotency-attempt'] === '1') {
+      return route.fulfill({ status: 500 });
+    }
+    return route.fulfill({
+      status: 409,
+      json: { detail: { code: 'feature_changed', feature: { id: 7, table_id: '111', feature_version: 'first' } } },
+    });
+  });
+  await save.click();
+  await expect(alert).toContainText('Failed to save feature');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await save.click();
+  await expect(alert).toContainText('Save again to replace their changes with yours');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(alert).toBeFocused();
+  await expect(save).toBeEnabled();
+  await expect(name).toHaveValue('pending point');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(name).toHaveValue('pending point');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await exit.click();
+  await expect(enter).toBeVisible();
+});
+
 test.describe('Drawing tools on a touch screen', () => {
   test.use({ hasTouch: true });
+
+  test('a failed basemap leaves the center point of a narrow preview tappable', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    const { map, retry } = await openMapWithFailedBasemap(page);
+    await expect(map).toHaveAttribute('data-tiles-loaded', 'true');
+    const canvas = map.locator('canvas.maplibregl-canvas');
+    await canvas.scrollIntoViewIfNeeded();
+    await expect.poll(() => canvas.evaluate((element) => {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2) === element;
+    }), { message: 'the canvas receives taps at its center' }).toBe(true);
+    await retry.tap({ trial: true });
+  });
+
+  test('feature actions stay tappable when the basemap fails', async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    const { map, retry } = await openMapWithFailedBasemap(page);
+    await map.getByRole('button', { name: 'Edit Features' }).tap();
+    await expect(map).toHaveAttribute('data-tiles-loaded', 'true');
+    await map.locator('canvas.maplibregl-canvas').tap();
+
+    for (const viewport of [{ width: 820, height: 1180 }, { width: 720, height: 450 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      for (const name of ['Cancel editing', 'Edit attributes', 'Delete feature', 'Change basemap']) {
+        await map.getByRole('button', { name, exact: true }).tap({ trial: true });
+      }
+      await retry.tap({ trial: true });
+    }
+  });
 
   test('drawing and feature actions fit inside a mixed layer map', async ({ page }) => {
     await createEditingDataset(true);

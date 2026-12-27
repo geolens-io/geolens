@@ -527,8 +527,21 @@
 .dark .maplibregl-ctrl-group button + button {
   border-top-color: oklch(1 0 0 / 10%);
 }
-/* Lift the attribution above a floating launcher (Ask AI) that publishes its lift. */
-.maplibregl-map .maplibregl-ctrl-bottom-right {
+/* Match the Map data button's safe-area padding and minimum touch height. */
+:root {
+  --viewer-data-height: calc(2rem + env(safe-area-inset-bottom));
+}
+@media (pointer: coarse) {
+  :root {
+    --viewer-data-height: max(2.75rem, 2rem + env(safe-area-inset-bottom));
+  }
+}
+.viewer-chat-launcher {
+  bottom: var(--viewer-data-height);
+}
+/* Only expanded credits reach the Ask AI launcher. Lifting the compact
+ * button puts it over fullscreen on a short map. */
+.maplibregl-map .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) {
   margin-bottom: var(--floating-dock-lift, 0px);
 }
 /* ── MapLibre Attribution Control ──────────────────── */
@@ -636,24 +649,207 @@ html [data-sonner-toaster][data-sonner-theme] {
   }
 }
 
-/* A story's map on a short screen: the zoom and fullscreen buttons go in one row,
- * since a column of them would run under the source credits. The coordinate pill
- * moves beside the legend button to make room.
- */
-.story-map-area {
-  container: story-map / size;
+/* The readout and reset share the strip beside the floating chapter.
+ * Allow two lines when the legend and touch-sized reset leave less than
+ * 13rem. The end legend also clears the map controls on its right. */
+[data-map-frame]:has(> .story-return-end) {
+  --story-readout-width: min(13rem, 100% - var(--map-free-start, 50%) - 9.5rem);
+  [data-coord-readout="true"] {
+    left: var(--map-free-start, 50%);
+    right: auto;
+  }
 }
-@container story-map (max-height: 239px) {
-  .maplibregl-ctrl-top-right {
+[data-map-frame]:has(> .story-return-start) {
+  --story-readout-width: min(13rem, 100% - var(--map-free-end, 50%) - 7rem);
+}
+[data-map-frame]:has(> :is(.story-return-start, .story-return-end)) [data-coord-readout="true"] {
+  max-width: var(--story-readout-width);
+  text-wrap: balance;
+}
+
+/* Five touch buttons, three group margins and the credits need 290px. */
+.story-map-area,
+.viewer-map-area {
+  container: reader-map / size;
+}
+@container reader-map (height < 290px) {
+  .story-map-area .maplibregl-ctrl-top-right {
     display: flex;
     flex-direction: row-reverse;
+    /* Wrap terrain below zoom if the legend and chapter reset need the space. */
+    max-width: calc(100% - 6.5rem);
+    flex-wrap: wrap;
   }
-  .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+  .story-map-area .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
     display: flex;
   }
   .story-map-area [data-coord-readout="true"] {
     right: auto;
     left: 3.5rem;
+  }
+  @container reader-map (width < 35rem) {
+    .story-map-area [data-coord-readout="true"] {
+      left: 6.5rem;
+      max-width: calc(100% - 6.5rem - 16rem);
+    }
+  }
+  @container reader-map (width < 31rem) {
+    .story-map-area [data-coord-readout="true"] {
+      display: none;
+    }
+  }
+
+  /* In a floating story the right strip fits one button across. Move zoom
+   * beside the chapter or the legend, leaving fullscreen and terrain there. */
+  .story-floating-scroll ~ * .viewer-map-area {
+    .maplibregl-ctrl-top-right {
+      left: 0;
+    }
+    .maplibregl-ctrl-top-right .maplibregl-ctrl-group:has(.maplibregl-ctrl-zoom-in) {
+      position: absolute;
+      left: var(--map-free-start, 3.5rem);
+      display: flex;
+    }
+    [data-coord-readout="true"] {
+      display: none;
+    }
+  }
+}
+
+/* Between the zoom controls and Map data a short docked map can leave
+ * just 56px for the notice. Keep Retry beside the message on either side
+ * of the chapter, even when a longer translation needs to scroll. */
+@container reader-map (height < 13rem) {
+  .story-floating-scroll ~ * .viewer-map-area > [role="status"] {
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    font-size: 0.75rem;
+    line-height: 0.9375rem;
+    max-height: calc(100% - 6.25rem);
+    overflow: auto;
+    button {
+      position: sticky;
+      top: 0;
+      align-self: flex-start;
+      width: 2.75rem;
+      height: 2.75rem;
+    }
+    button [aria-hidden] {
+      display: block;
+    }
+    button span:not([aria-hidden]) {
+      display: none;
+    }
+  }
+}
+
+/* The title sits outside the map container, so the dock reports when the
+ * navigation needs to share its row. Stories measure their own clearance. */
+[data-map-frame]:has(.map-title-pill):has([data-short-map]) {
+  .map-title-pill:not(:has([aria-expanded="true"])) {
+    max-width: min(400px, max(5.5rem, 100% - 23rem));
+  }
+  .viewer-map-area .maplibregl-ctrl-top-right {
+    display: flex;
+    flex-direction: row-reverse;
+    max-width: calc(100% - 9.5rem);
+    flex-wrap: wrap;
+  }
+  .viewer-map-area .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+    display: flex;
+  }
+  /* The viewer's title and legend already occupy the other end of the row. */
+  .viewer-map-area [data-coord-readout="true"] {
+    display: none;
+  }
+  /* The bottom row is reserved for the two launchers and compact credits.
+   * Keep the expanded credit list scrollable above that row. */
+  .viewer-map-area .viewer-chat-launcher {
+    bottom: 0;
+  }
+  .viewer-map-area .maplibregl-ctrl-bottom-right:has(.maplibregl-compact-show) {
+    margin-bottom: min(var(--floating-dock-lift, 0px), 2.75rem);
+    z-index: 31;
+  }
+  .viewer-map-area .maplibregl-ctrl-attrib-inner {
+    max-height: calc(100cqh - 2.75rem - 24px);
+    overflow-y: auto;
+  }
+  /* Leave the basemap picker clear on the left and the launcher below. */
+  .viewer-map-area > [role="status"] {
+    --map-free-start: 5.5rem;
+    --map-free-end: 0.5rem;
+    flex-wrap: nowrap;
+    /* Three lines of translated text fit in the 56px above the launcher. */
+    line-height: 1rem;
+    padding-block: 0.125rem;
+    max-height: calc(100% - 6.25rem);
+    overflow: auto;
+  }
+  .viewer-map-area #basemap-toggle-popover {
+    max-height: calc(100cqh - 2.5rem);
+    overflow-y: auto;
+  }
+}
+
+/* Fit zoom and fullscreen together at 320px so only terrain and bookmarks
+ * can wrap beside the notice. The title is outside the reader-map container. */
+[data-map-frame]:has([data-short-map]):has(.viewer-map-area > [role="status"]) .map-title-pill:not(:has([aria-expanded="true"])) {
+  max-width: min(400px, max(5.5rem, 100% - 23rem), 100% - 15.75rem);
+}
+@container reader-map (width < calc(9.5rem + 304px)) {
+  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> [role="status"]) {
+    .maplibregl-ctrl-top-right {
+      max-width: max(188px, 100% - 9.5rem);
+    }
+    .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+      margin: 6px 6px 0 0;
+    }
+    > [role="status"] {
+      @media (width < 40rem) {
+        --map-free-start: 4rem;
+      }
+      --map-free-end: 104px;
+      top: 3.375rem;
+      gap: 0.25rem;
+      padding-inline: 0.25rem;
+      font-size: 0.75rem;
+      line-height: 0.9375rem;
+      overflow-wrap: anywhere;
+    }
+    > [role="status"] button {
+      position: sticky;
+      top: 0;
+      align-self: flex-start;
+      width: 2.75rem;
+      height: 2.75rem;
+    }
+    > [role="status"] button [aria-hidden] {
+      display: block;
+    }
+    > [role="status"] button span:not([aria-hidden]) {
+      display: none;
+    }
+  }
+}
+
+/* Below 400px the data launcher is icon-only. Put the basemap thumbnail
+ * beside the 100px scale in that row to free the full width above them. */
+@container reader-map (width < 400px) {
+  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> [role="status"]) {
+    > [role="status"] {
+      --map-free-start: 0.25rem;
+    }
+    > div:has(> button > img) {
+      bottom: 0;
+    }
+    .maplibregl-ctrl-bottom-left {
+      left: 3.5rem;
+    }
+    > button[aria-controls] {
+      left: max(50%, 11.75rem);
+    }
   }
 }
 

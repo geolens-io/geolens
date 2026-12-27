@@ -19,6 +19,7 @@ export function KeywordFacetPicker({ facets, isLoading }: KeywordFacetPickerProp
   const selectedKeywords = useSearchStore((s) => s.keywords);
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
+  const searchLabel = t('filters.keywordSearch', { defaultValue: 'Search keywords...' });
 
   const filtered = useMemo(() => {
     if (!facets) return [];
@@ -54,18 +55,20 @@ export function KeywordFacetPicker({ facets, isLoading }: KeywordFacetPickerProp
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-72 p-0"
+        collisionPadding={8}
+        className="flex max-h-(--radix-popover-content-available-height) w-72 flex-col overflow-y-auto p-0"
         aria-label={t('filters.keywords', { defaultValue: 'Keywords' })}
       >
-        <div className="p-3 pb-2">
+        <div className="shrink-0 p-3 pb-2">
           <Input
-            placeholder={t('filters.keywordSearch', { defaultValue: 'Search keywords...' })}
+            aria-label={searchLabel}
+            placeholder={searchLabel}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-8 text-sm"
           />
         </div>
-        <div className="max-h-[280px] overflow-y-auto px-3">
+        <div className="min-h-8 max-h-[280px] overflow-y-auto px-3">
           {isLoading && (
             <div className="space-y-2 py-2">
               <Skeleton className="h-5 w-40" />
@@ -94,7 +97,7 @@ export function KeywordFacetPicker({ facets, isLoading }: KeywordFacetPickerProp
             ))}
         </div>
         {selectedKeywords.length > 0 && (
-          <div className="border-t p-2">
+          <div className="shrink-0 border-t p-2">
             <Button variant="ghost" size="sm" className="w-full" onClick={clearAll}>
               {t('filters.clearKeywords', { defaultValue: 'Clear all' })}
             </Button>

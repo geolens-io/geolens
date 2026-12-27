@@ -1434,6 +1434,11 @@ export function AttributeTable({
                       )}
                       tabIndex={activatable ? 0 : undefined}
                       aria-label={activatable ? t('attributes.rowActionLabel', { gid, defaultValue: 'Show row {{gid}} on the map' }) : undefined}
+                      onFocus={activatable ? ({ target, currentTarget }) => {
+                        if (target === currentTarget && currentTarget.matches(':focus-visible')) {
+                          scrollToRow(virtualRow.index);
+                        }
+                      } : undefined}
                       onClick={activatable ? () => onRowClick(gid, rowBbox(row.index)) : undefined}
                       onKeyDown={activatable ? (e) => {
                         if (e.key === 'Enter' || e.key === ' ') {

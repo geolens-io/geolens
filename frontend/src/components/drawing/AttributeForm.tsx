@@ -32,6 +32,7 @@ interface Column {
 
 interface AttributeFormProps {
   open: boolean;
+  portalContainer?: HTMLElement | null;
   session?: object | string | null;
   /** On a close, `hasChanges` says whether typed values would be lost. */
   onOpenChange: (open: boolean, hasChanges?: boolean) => void;
@@ -40,6 +41,7 @@ interface AttributeFormProps {
   onCancel: () => void;
   initialValues?: Record<string, unknown>;
   conflictMessage?: string;
+  saveNotice?: string;
 }
 
 function initialInputValue(col: Column, value: unknown) {
@@ -49,6 +51,7 @@ function initialInputValue(col: Column, value: unknown) {
 
 export function AttributeForm({
   open,
+  portalContainer,
   session = open ? 'open' : null,
   onOpenChange,
   columns,
@@ -56,6 +59,7 @@ export function AttributeForm({
   onCancel,
   initialValues,
   conflictMessage,
+  saveNotice,
 }: AttributeFormProps) {
   const { t } = useTranslation('builder');
   const editableColumns = useMemo(
@@ -63,14 +67,15 @@ export function AttributeForm({
     [columns],
   );
   const isEditing = initialValues !== undefined;
-  const conflictRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (open && conflictMessage) conflictRef.current?.focus();
-  }, [open, conflictMessage]);
+  const notice = conflictMessage ?? saveNotice;
+  const noticeRef = useRef<HTMLParagraphElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const ignoreClicksUntilRef = useRef(0);
   const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  useEffect(() => {
+    if (open && !isSubmitting && notice) noticeRef.current?.focus();
+  }, [open, isSubmitting, notice]);
 
   // Losing edit rights can temporarily hide the dialog without ending the draft.
   const [draft, setDraft] = useState<{
@@ -156,6 +161,7 @@ export function AttributeForm({
       }}
     >
       <DialogContent
+        portalContainer={portalContainer}
         ref={contentRef}
         showCloseButton={!conflictMessage}
         onEscapeKeyDown={(event) => {
@@ -170,7 +176,13 @@ export function AttributeForm({
         // no press inside the window. In Firefox a screen reader's click has
         // none either, so only the first moment counts; keyboard clicks have
         // detail 0.
-        onOpenAutoFocus={() => { ignoreClicksUntilRef.current = performance.now() + LEFTOVER_CLICK_MS; }}
+        onOpenAutoFocus={(event) => {
+          ignoreClicksUntilRef.current = performance.now() + LEFTOVER_CLICK_MS;
+          if (notice && noticeRef.current) {
+            event.preventDefault();
+            noticeRef.current.focus();
+          }
+        }}
         onPointerDownCapture={() => { ignoreClicksUntilRef.current = 0; }}
         onClickCapture={(event) => {
           if (event.detail === 0 || performance.now() >= ignoreClicksUntilRef.current) return;
@@ -181,12 +193,12 @@ export function AttributeForm({
         <DialogHeader>
           <DialogTitle>{isEditing ? t('attributeForm.titleEdit') : t('attributeForm.titleNew')}</DialogTitle>
           <DialogDescription
-            ref={conflictRef}
-            role={conflictMessage ? 'alert' : undefined}
-            tabIndex={conflictMessage ? -1 : undefined}
-            className={conflictMessage ? 'text-destructive' : undefined}
+            ref={noticeRef}
+            role={notice ? 'alert' : undefined}
+            tabIndex={notice ? -1 : undefined}
+            className={notice ? 'text-destructive wrap-anywhere' : undefined}
           >
-            {conflictMessage ?? (isEditing
+            {notice ?? (isEditing
               ? t('attributeForm.descriptionEdit')
               : t('attributeForm.descriptionNew'))}
           </DialogDescription>

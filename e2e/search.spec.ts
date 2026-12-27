@@ -126,6 +126,47 @@ test.describe('Search Flow', () => {
     expect(overflowing).toEqual([]);
   });
 
+  test.describe('landscape phone', () => {
+    test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+
+    test('the keyword search stays reachable while tabbing through a long list', async ({ page }) => {
+      const keywords = Array.from({ length: 11 }, (_, i) => ({ value: `Site ${i + 1}`, count: 1 }));
+      await page.route('**/api/search/facets/**', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), keywords } });
+      });
+
+      await page.goto('/');
+      await page.getByRole('button', { name: /^Filters/i }).first().click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Keywords' }).click();
+      const picker = page.getByRole('dialog', { name: 'Keywords' });
+      const search = picker.getByRole('textbox');
+      const choices = picker.getByRole('checkbox');
+      await expect(choices).toHaveCount(keywords.length);
+      await expect(search).toBeFocused();
+      const searchReachable = () => search.evaluate((input) => {
+        const { left, right, top, bottom } = input.getBoundingClientRect();
+        return [left + 8, right - 8].every((x) =>
+          [top + 1, bottom - 1].every((y) => document.elementFromPoint(x, y) === input),
+        );
+      });
+      await expect.poll(searchReachable).toBe(true);
+
+      for (const choice of await choices.all()) {
+        await page.keyboard.press('Tab');
+        await expect(choice).toBeFocused();
+      }
+      await expect(choices.last()).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Space');
+      const clear = picker.getByRole('button', { name: 'Clear all' });
+      await expect(clear).toBeInViewport({ ratio: 1 });
+      await expect.poll(searchReachable).toBe(true);
+      await clear.tap();
+      await expect(clear).toBeHidden();
+      await expect(choices.last()).not.toBeChecked();
+    });
+  });
+
   test('exactly one filter entry is visible across the tablet breakpoint', async ({ page }) => {
     await page.setViewportSize({ width: 767, height: 900 });
     await page.goto('/');

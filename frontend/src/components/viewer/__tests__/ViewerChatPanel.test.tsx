@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/test-utils';
+import { act, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/api/client';
 import { streamChatMessage } from '@/api/maps';
@@ -47,6 +47,11 @@ beforeEach(() => {
 });
 
 describe('ViewerChatPanel', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('publishes the launcher lift while the launcher shows and clears it when opened or hidden', async () => {
     const lift = () => document.documentElement.style.getPropertyValue('--floating-dock-lift');
     setAvailable(true);
@@ -100,6 +105,53 @@ describe('ViewerChatPanel', () => {
     setAvailable(false);
     renderPanel();
     expect(screen.queryByRole('button', { name: 'Ask AI' })).toBeNull();
+  });
+
+  it.each([156, 520])('returns focus on Escape and keeps the draft with %ipx of room', async (height) => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    setAvailable(true);
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus());
+    await user.keyboard('How many points?{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask AI' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('textbox')).toHaveValue('How many points?');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask AI' })).toHaveFocus());
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps the draft when the dock shrinks with chat focused: %s', async (focused) => {
+    let resize: () => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+    setAvailable(true);
+    const user = userEvent.setup();
+    render(<button>Map data</button>);
+    renderPanel();
+    const launcher = screen.getByRole('button', { name: 'Map data' });
+    await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus());
+    await user.keyboard('How many points?');
+    if (!focused) await user.click(launcher);
+
+    height.mockReturnValue(120);
+    act(() => resize());
+    if (!focused) {
+      expect(launcher).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    }
+    expect(screen.queryByRole('button', { name: 'Map data' })).toBeNull();
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    expect(screen.getByRole('textbox')).toHaveValue('How many points?');
+    expect(mockStream).not.toHaveBeenCalled();
   });
 
   it('opens the panel and streams a read-only answer', async () => {

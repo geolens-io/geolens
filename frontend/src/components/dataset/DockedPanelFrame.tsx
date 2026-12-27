@@ -28,9 +28,8 @@ export interface DockedPanelHeaderProps {
 }
 
 /**
- * One header row for a bottom-docked panel: name or picker, count, extras,
- * then Columns and close kept together at the end. The name truncates rather
- * than wrap the row, and a notice takes the one allowed second line.
+ * Keep the actions together when the header wraps. On a narrow map the
+ * count can wrap next to the layer name so both fit above the actions.
  */
 export function DockedPanelHeader({
   title,
@@ -47,14 +46,14 @@ export function DockedPanelHeader({
 }: DockedPanelHeaderProps) {
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-3 py-1">
-      <Table2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <Table2 className="h-4 w-4 shrink-0 text-muted-foreground @max-md/map-data:hidden" aria-hidden="true" />
       {leading}
       {picker ?? (
         <h2 id={titleId} data-testid="attribute-table-drawer-title" className="min-w-0 flex-1 truncate text-sm">
           {title}
         </h2>
       )}
-      {count && <span className="text-xs">{count}</span>}
+      {count && <span className="text-xs @max-md/map-data:w-[45%] @max-md/map-data:text-end @max-md/map-data:[&>span]:whitespace-normal">{count}</span>}
       {notice && (
         <div className="order-last flex basis-full flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
           {notice}

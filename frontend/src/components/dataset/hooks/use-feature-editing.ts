@@ -53,6 +53,12 @@ interface CreatedFeature {
 }
 // Null holds a refused sketch for discard when there is no safe retry.
 const createdFeatures = new WeakMap<Geometry, CreatedFeature | null>();
+const createErrors = new WeakMap<Geometry, string>();
+
+function reportCreateError(geometry: Geometry, message: string) {
+  createErrors.set(geometry, message);
+  toast.error(message);
+}
 
 function hasCreateConflict(geometry: Geometry): boolean {
   return createdFeatures.get(geometry) === null;
@@ -307,6 +313,12 @@ export function useFeatureEditing({
     }
   }, [cleanupOverlayListener, mapRef]);
 
+  function getCreateNotice(geometry: Geometry) {
+    // A failed update leaves the same overwrite target in place.
+    const warning = createdFeatures.get(geometry) ? t('map.featureSavedThenChanged') : undefined;
+    return [warning, createErrors.get(geometry)].filter(Boolean).join(' ') || undefined;
+  }
+
   /** Create a new feature and refresh tiles. `refused` marks a failed write for the current session. */
   const saveAndRefresh = useCallback(
     async (geometry: Geometry, properties: Record<string, unknown>): Promise<{ saved: boolean; refused?: boolean }> => {
@@ -359,6 +371,7 @@ export function useFeatureEditing({
         // finishDrawingSession); reporting success and reloading tiles would
         // be feedback for an identity no longer looking.
         if (isStale(epoch, targetDatasetId, generation, drawingGenerationRef.current)) return { saved: false };
+        createErrors.delete(geometry);
         toast.success(t('map.featureSaved'));
         reloadTiles(created.tile_cache_version);
 
@@ -410,6 +423,7 @@ export function useFeatureEditing({
           createdFeatures.delete(geometry);
         }
         if (!stale && (refusal?.code === 'feature_changed' || refusal?.code === 'feature_ids_repeat')) {
+          createErrors.delete(geometry);
           const feature = refusal.feature;
           const version = feature?.feature_version;
           // A keyed replay can supply a target for one informed update. A
@@ -430,15 +444,15 @@ export function useFeatureEditing({
           }
           reloadTiles(feature?.tile_cache_version);
         } else if (!stale && (refusal?.code === 'feature_gone' || updateTargetGone)) {
-          toast.error(t('map.featureSavedThenRemoved'));
+          reportCreateError(geometry, t('map.featureSavedThenRemoved'));
           if (refusal?.tile_cache_version !== undefined) reloadTiles(refusal.tile_cache_version);
         } else if (!stale && replaced) {
-          toast.error(t('map.featureSavedThenReplaced'));
+          reportCreateError(geometry, t('map.featureSavedThenReplaced'));
           reloadTiles(replaced.tile_cache_version);
         } else if (!stale) {
           // Surface the backend's reason (invalid geometry, type mismatch) as
           // the table path does, not a bare "failed".
-          toast.error(formatMutationError('dataset:map.featureSaveFailed', err));
+          reportCreateError(geometry, formatMutationError('dataset:map.featureSaveFailed', err));
         }
         // Not epoch-gated: this filters OUT the one feature this call added, by
         // object identity, so it is safe even if a second identity added their
@@ -469,15 +483,13 @@ export function useFeatureEditing({
     resetHistory();
   }, [mapRef, removeFeatures, clearSelectedFeature, resetHistory]);
 
-  /**
-   * End an edit whose write was refused because the dataset's table was
-   * replaced. The selected gid may now name another row, so the edit can't be
-   * saved; nothing was written, and the toast says so.
-   */
+  // The selected gid may name a different row in the replacement table.
   const closeReplacedEdit = useCallback((tileVersion?: number | null) => {
-    toast.error(t('map.featureDatasetReplaced'));
+    const message = t('map.featureDatasetReplaced');
+    toast.error(message);
     performDeselect();
     reloadTiles(tileVersion);
+    return message;
   }, [performDeselect, reloadTiles, t]);
 
   const reportSelectionConflict = useCallback((
@@ -608,7 +620,12 @@ export function useFeatureEditing({
    * A failed write still resolves `applied: true` and adds `refused: true`.
    */
   const handleEditAttributeSubmit = useCallback(
-    async (properties: Record<string, unknown>): Promise<{ applied: boolean; refused?: boolean }> => {
+    async (properties: Record<string, unknown>): Promise<{
+      applied: boolean;
+      refused?: boolean;
+      saveNotice?: string;
+      conflictMessage?: string;
+    }> => {
       const sf = useDrawingStore.getState().selectedFeature;
       if (!sf || !datasetId) return { applied: true };
       if (sf.conflicted) return { applied: true, refused: true };
@@ -658,13 +675,17 @@ export function useFeatureEditing({
         if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return { applied: false };
         const replaced = datasetReplaced(err);
         if (replaced) {
-          closeReplacedEdit(replaced.tile_cache_version);
-          return { applied: true, refused: true };
+          const conflictMessage = closeReplacedEdit(replaced.tile_cache_version);
+          return { applied: true, refused: true, conflictMessage };
         }
-        if (!reportSelectionConflict(err, sf, epoch)) {
-          toast.error(formatMutationError('dataset:map.attributesUpdateFailed', err));
+        if (reportSelectionConflict(err, sf, epoch)) return { applied: true, refused: true };
+        const message = formatMutationError('dataset:map.attributesUpdateFailed', err);
+        toast.error(message);
+        if ((err instanceof ApiError && err.status === 404) || featureRefusal(err)?.code === 'feature_gone') {
+          setSelectedFeature({ ...sf, conflicted: true }, epoch);
+          return { applied: true, refused: true, conflictMessage: message };
         }
-        return { applied: true, refused: true };
+        return { applied: true, refused: true, saveNotice: message };
       } finally {
         endWrite(epoch);
       }
@@ -787,6 +808,7 @@ export function useFeatureEditing({
   return {
     saveAndRefresh,
     hasCreateConflict,
+    getCreateNotice,
     performDeselect,
     handleSaveEdit,
     handleDeleteFeature,

@@ -1896,6 +1896,14 @@ describe('DatasetMap new feature saved without an attribute form', () => {
     const dialog = within(await screen.findByRole('dialog'));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     if (detail.feature?.feature_version) {
+      const warning = dialog.getByRole('alert');
+      expect(warning).toHaveTextContent(/Save again to replace their changes with yours/);
+      expect(warning).toHaveFocus();
+      expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+      updateFeatureMutateAsync.mockRejectedValueOnce(new Error('timed out'));
+      await user.click(dialog.getByRole('button', { name: 'Save' }));
+      expect(dialog.getByRole('alert')).toHaveTextContent(/Save again to replace their changes with yours/);
+      expect(dialog.getByRole('alert')).toHaveTextContent('Failed to save feature: timed out');
       updateFeatureMutateAsync.mockRejectedValueOnce(new ApiError('conflict', 409, { code: 'feature_changed' }));
       await user.click(dialog.getByRole('button', { name: 'Save' }));
       expect(updateFeatureMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1912,6 +1920,55 @@ describe('DatasetMap new feature saved without an attribute form', () => {
     expect(createFeatureMutateAsync).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a refused sketch reachable when Data expands during the automatic save', async () => {
+    const user = userEvent.setup();
+    const settle = pendingCreate('reject');
+    const containerRef = { current: null };
+    const preview = (expanded: boolean) => (
+      <section hidden={expanded}>
+        <div ref={containerRef}>
+          <DatasetMap
+            bbox={[-10, -10, 10, 10]}
+            tableName="example_table"
+            geometryType="Point"
+            datasetId="dataset-1"
+            recordType="vector_dataset"
+            columnInfo={[{ name: 'gid', type: 'integer' }, { name: 'geom', type: 'geometry' }]}
+            containerRef={containerRef}
+            shortcutsEnabled={!expanded}
+            canEdit
+          />
+        </div>
+      </section>
+    );
+    const { rerender } = render(preview(false));
+    finishSketch();
+    expect(createFeatureMutateAsync).toHaveBeenCalledOnce();
+    rerender(preview(true));
+    expect(screen.getByTestId('dataset-map-shell')).not.toBeVisible();
+    await settle();
+
+    const error = screen.getByRole('alert', { hidden: true });
+    expect(error).toBeVisible();
+    expect(error).toHaveTextContent('Failed to save feature: refused');
+    expect(error).toHaveFocus();
+    await user.keyboard('{Escape}');
+    const confirm = screen.getByRole('alertdialog');
+    expect(confirm).toBeVisible();
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(setUnsaved).toHaveBeenLastCalledWith(true);
+
+    createFeatureMutateAsync.mockResolvedValueOnce({});
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(createFeatureMutateAsync).toHaveBeenCalledTimes(2);
+    expect(createFeatureMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+      geometry: { type: 'Point', coordinates: [1, 1] },
+      idempotencyKey: createFeatureMutateAsync.mock.calls[0][0].idempotencyKey,
+    }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(setUnsaved).toHaveBeenLastCalledWith(false);
+  });
+
   it('keeps the shape when the automatic save is refused and saves it again on request', async () => {
     const settle = pendingCreate('reject');
     render(renderMap());
@@ -1922,6 +1979,8 @@ describe('DatasetMap new feature saved without an attribute form', () => {
     expect(setUnsaved).toHaveBeenLastCalledWith(true);
     expect(drawingState.clearDrawing).not.toHaveBeenCalled();
     const retry = within(screen.getByRole('dialog'));
+    expect(retry.getByRole('alert')).toHaveTextContent('Failed to save feature: refused');
+    expect(retry.getByRole('alert')).toHaveFocus();
 
     createFeatureMutateAsync.mockResolvedValueOnce({});
     await act(async () => {
@@ -2147,6 +2206,9 @@ describe('DatasetMap closing the attribute window', () => {
     await user.click(within(form()).getByRole('button', { name: 'Save' }));
 
     expect(question()).toBeNull();
+    const error = within(form()).getByRole('alert');
+    expect(error).toHaveTextContent('Failed to save feature: refused');
+    expect(error).toHaveFocus();
     expect(site()).toHaveValue('North');
     await user.keyboard('{Escape}');
     expect(question()).toBeInTheDocument();
@@ -2689,13 +2751,57 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
       properties: { site: 'South' },
     }));
     expect(screen.getByLabelText('site')).toHaveValue('South');
+    const error = within(screen.getByRole('dialog')).getByRole('alert');
+    expect(error).toHaveTextContent('Failed to update attributes: invalid value');
+    expect(error).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     rerender(map(false));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     rerender(map(true));
     expect(screen.getByLabelText('site')).toHaveValue('South');
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('invalid value');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
     expect(screen.getByLabelText('site')).toHaveValue('North');
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    { error: new ApiError('replaced', 409, { code: 'dataset_replaced' }), message: /data was replaced.*not saved/ },
+    { error: new ApiError('Feature not found', 404), message: /Failed to update attributes: Feature not found/ },
+  ])('keeps a copyable draft without allowing a retry after $error.message', async ({ error, message }) => {
+    updateFeatureMutateAsync.mockRejectedValueOnce(error);
+    const user = userEvent.setup();
+    render(
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Polygon"
+        datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }]}
+        canEdit
+      />,
+    );
+    if (error.status === 404) {
+      drawingState.setSelectedFeature.mockImplementationOnce((feature) => { drawingState.selectedFeature = feature; });
+    } else {
+      drawingState.clearSelectedFeature.mockImplementationOnce(() => { drawingState.selectedFeature = null; });
+    }
+    await user.click(screen.getByRole('button', { name: /Edit attributes/i }));
+    await user.type(screen.getByLabelText('site'), 'North');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    if (error.status === 404) expect(drawingState.selectedFeature).toMatchObject({ conflicted: true });
+    else expect(drawingState.selectedFeature).toBeNull();
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('alert')).toHaveTextContent(message);
+    expect(dialog.getByRole('alert')).toHaveFocus();
+    expect(dialog.getByLabelText('site')).toHaveValue('North');
+    expect(dialog.getByLabelText('site')).toHaveAttribute('readonly');
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(updateFeatureMutateAsync).toHaveBeenCalledOnce();
   });
 
   it('keeps the dialog open when the identity changed while the update was in flight', async () => {
@@ -2980,6 +3086,23 @@ describe('DatasetMap basemap switch', () => {
     mapSpy.reset();
     basemapState.data = [];
     (fakeMap.getStyle as ReturnType<typeof vi.fn>).mockReset();
+  });
+
+  it('keeps a failed basemap retry outside the fixed-height preview and retries the style', async () => {
+    const preview = document.createElement('section');
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true, json: async () => NEXT_STYLE });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      basemapState.data = [{ id: 'local', url: '/local.json', label: 'Local', enabled: true, is_preset: false }];
+      render(<DatasetMap bbox={[0, 0, 0, 0]} tableName="points" geometryType="Point" noticeContainer={preview} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      const retry = await within(preview).findByRole('button', { name: 'Try again' });
+      fireEvent.click(retry);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      expect(preview).toBeEmptyDOMElement();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('starts locally and installs a configured style that resolves before map load', async () => {

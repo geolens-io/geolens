@@ -185,6 +185,9 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [autoOpenVrt, setAutoOpenVrt] = useState(false);
   const [canTrack, setCanTrack] = useState(false);
+  const trackingRef = useRef<HTMLDivElement>(null);
+  // Moving to another review control cancels the handoff before that control unmounts too.
+  const submittedHere = useRef<string | null>(null);
   // Batch-level quota notice (the "X of Y datasets used" detail), shown once.
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null);
   // Results modal state for the multi-layer fan-out
@@ -288,17 +291,26 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
       if (!entries.some(isUploadInFlight)) setPhase('reviewing');
       return;
     }
-    if (phase === 'reviewing' && entries.length === 0) {
-      setPhase('idle');
-      return;
+    if (phase !== 'reviewing') return;
+    if (entries.length === 0) setPhase('idle');
+    else if (canTrack) setPhase('tracking');
+    // A later removal can unlock tracking without another submit.
+    const submitted = entries.find((entry) => entry.id === submittedHere.current);
+    if (submitted?.status !== 'committing' && !(canTrack && submitted?.status === 'tracking')) {
+      submittedHere.current = null;
     }
-    if (phase === 'reviewing' && canTrack) setPhase('tracking');
   }, [entries, phase, setPhase, canTrack]);
 
   // Once the tracking view is on screen the batch has been shown, so the
   // session lets it go (see `releaseUploadBatch`).
   useEffect(() => {
-    if (phase === 'tracking') releaseUploadBatch();
+    if (phase !== 'tracking') return;
+    releaseUploadBatch();
+    const submitted = submittedHere.current;
+    submittedHere.current = null;
+    if (!submitted || document.hidden || document.activeElement !== document.body) return;
+    trackingRef.current?.focus({ preventScroll: true });
+    trackingRef.current?.scrollIntoView?.({ block: 'start' });
   }, [phase]);
 
   const processFiles = useCallback(async (files: File[]) => {
@@ -410,6 +422,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
     entryId: string,
     request: CommitImportRequest,
   ) => {
+    submittedHere.current = entryId;
     const committed = await commitUploadEntry(entryId, request);
     if (committed) toast.success(t('upload.importStarted'));
   };
@@ -466,7 +479,7 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
 
   if (phase === 'reviewing') {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4" onFocusCapture={() => { submittedHere.current = null; }}>
         {quotaBanner}
         <BulkReviewList
           entries={entries}
@@ -538,7 +551,17 @@ export function UploadForm({ onPhaseChange, onOutcomeChange }: UploadFormProps) 
   }
 
   if (phase === 'tracking') {
-    return <BulkTrackingList entries={entries} onReset={reset} autoOpenVrt={autoOpenVrt} onOutcomeChange={onOutcomeChange} />;
+    return (
+      <div
+        ref={trackingRef}
+        role="group"
+        aria-label={t('jobProgress.progressLabel')}
+        tabIndex={-1}
+        className="scroll-mt-20 focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <BulkTrackingList entries={entries} onReset={reset} autoOpenVrt={autoOpenVrt} onOutcomeChange={onOutcomeChange} />
+      </div>
+    );
   }
 
   // idle. The dropzone stays enabled while the quota query fetches (disabling it

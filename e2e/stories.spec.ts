@@ -43,6 +43,55 @@ async function addChapter(page: Page, title: string, text: string, mapName: stri
   await expect(page.getByRole('button', { name: 'Use current view' })).toBeVisible();
 }
 
+test.describe('story editor on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the title and Chinese save status fit in portrait and Add chapter works in landscape', async ({ page, request }) => {
+    const api = `${BASE_URL}/api/stories`;
+    const story = await request.post(`${api}/`, { headers: authHeaders(), data: { title: STORY_TITLE, summary: null } });
+    expect(story.ok()).toBe(true);
+    const { id } = await story.json();
+    try {
+      await page.addInitScript(() => localStorage.setItem('i18nextLng', 'zh'));
+      await page.goto(`/stories/${id}/edit`);
+      const title = page.getByRole('heading', { level: 1, name: STORY_TITLE });
+      const status = page.getByRole('status').filter({ hasText: '草稿已保存' });
+      await expect(title).toBeVisible();
+      await expect(status).toBeVisible();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+      });
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(title).toBeInViewport({ ratio: 1 });
+        await expect(status).toBeInViewport({ ratio: 1 });
+        const heading = await title.evaluate((el) => ({
+          width: el.clientWidth,
+          textWidth: el.scrollWidth,
+          height: el.clientHeight,
+        }));
+        expect(heading.width).toBeGreaterThanOrEqual(heading.textWidth);
+        expect(await status.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(heading.height);
+      }
+
+      await page.setViewportSize({ width: 540, height: 320 });
+      const add = page.getByRole('button', { name: '添加章节' });
+      await add.scrollIntoViewIfNeeded();
+      await expect(add).toBeInViewport({ ratio: 1 });
+      await add.tap();
+      const chapterTitle = page.getByLabel('章节标题');
+      await expect(chapterTitle).toBeFocused();
+      await chapterTitle.scrollIntoViewIfNeeded();
+      await expect(chapterTitle).toBeInViewport({ ratio: 1 });
+      const map = page.locator('#map-viewport');
+      await map.scrollIntoViewIfNeeded();
+      await expect(map).toBeInViewport({ ratio: 1 });
+    } finally {
+      await request.delete(`${api}/${id}`, { headers: authHeaders() });
+    }
+  });
+});
+
 test.describe.serial('Stories', () => {
   test.beforeAll(async ({ playwright }) => {
     const request = await playwright.request.newContext();

@@ -182,7 +182,6 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
           )}
           {keys.map((key) => {
             const status = apiKeyStatus(key, now);
-            const stopped = status === 'expired' || status === 'stopped';
             return (
             <div
               key={key.id}
@@ -203,15 +202,14 @@ export function ApiKeySection({ userId }: ApiKeySectionProps) {
                     title={t(`apiKeys.${status}`)}
                     aria-hidden="true"
                   />
-                  {/* Text alternative: dot color alone doesn't convey state. */}
-                  <span className="sr-only">
+                  <Badge
+                    className={cn(
+                      'px-1.5',
+                      status === 'active' ? semanticBadgeColors.success : semanticBadgeColors.destructive,
+                    )}
+                  >
                     {t(`apiKeys.${status}`)}
-                  </span>
-                  {stopped && (
-                    <Badge className={cn('px-1.5', semanticBadgeColors.destructive)}>
-                      {t(`apiKeys.${status}`)}
-                    </Badge>
-                  )}
+                  </Badge>
                   {/* An admin auditing another user's keys needs to
                       see which of them can write. */}
                   <ApiKeyScopeBadge scope={key.scope} />

@@ -86,11 +86,24 @@ describe('ApiKeySection expiry', () => {
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: null }));
   });
 
+  it.each([
+    ['active', makeKey()],
+    ['revoked', makeKey({ is_active: false })],
+    ['stopped', makeKey({ stopped_reason: 'account_changed' })],
+  ] as const)('shows the %s state once as visible text', (status, key) => {
+    listing([key]);
+    render(<ApiKeySection userId="u1" />);
+
+    const label = screen.getByText(`apiKeys.${status}`);
+    expect(label).toBeVisible();
+    expect(label).not.toHaveClass('sr-only');
+  });
+
   it('shows the expiry date and marks an expired key', () => {
     listing([makeKey({ expires_at: '2020-01-01T00:00:00Z' })]);
     render(<ApiKeySection userId="u1" />);
 
-    expect(screen.getAllByText('apiKeys.expired').length).toBeGreaterThan(0);
+    expect(screen.getByText('apiKeys.expired')).toBeVisible();
     expect(screen.getByText(/apiKeys\.expiredOn/)).toBeInTheDocument();
   });
 

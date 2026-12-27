@@ -62,6 +62,7 @@ import {
   isTerrainBackingLiveVisible,
 } from '@/components/viewer/layer-identity';
 import { getClusterSourceEligibility, getClusterSourceStrategy, shouldFetchClusterGeoJson } from '@/components/builder/cluster-source';
+import { useRefocusAfterSwitch } from '@/components/dataset/DockedPanelFrame';
 import { MapDataPanel } from '@/components/viewer/MapDataPanel';
 import { useDataPanelClearance } from '@/components/viewer/useDataPanelClearance';
 import { offersTable } from '@/components/viewer/map-data-table';
@@ -355,11 +356,12 @@ export const ViewerMap = memo(function ViewerMap({
   const [dataPanelOpen, setDataPanelOpen] = useState(false);
   const [dataListShown, setDataListShown] = useState(false);
   const dataPanelId = useId();
-  const dataLauncherRef = useRef<HTMLButtonElement | null>(null);
-  const closeDataPanel = useCallback(() => {
+  const dataLauncher = useRefocusAfterSwitch<HTMLButtonElement>(dataPanelOpen);
+  const closeDataPanel = () => {
+    // Wait for the full-screen panel to release its focus trap.
+    dataLauncher.willSwitch();
     setDataPanelOpen(false);
-    dataLauncherRef.current?.focus();
-  }, []);
+  };
   const [accessibleFeatures, setAccessibleFeatures] = useState<AccessibleMapFeatureResult>({
     features: [],
     total: 0,
@@ -918,6 +920,7 @@ export const ViewerMap = memo(function ViewerMap({
 
   const { attachMap, drawBasemapAppearance } = useBasemapAppearance({
     mapRef,
+    mapStyle,
     mapReady,
     basemapConfig,
     showBasemapLabels,
@@ -1162,7 +1165,7 @@ export const ViewerMap = memo(function ViewerMap({
   return (
     <div
       ref={shellRef}
-      className={`relative flex h-full w-full flex-col [&_.maplibregl-ctrl-bottom-right]:max-w-[calc(50%-4.5rem)] max-[399px]:[&_.maplibregl-ctrl-bottom-right]:max-w-[calc(50%-1.75rem)] [&_.maplibregl-ctrl-attrib-inner]:[overflow-wrap:break-word] ${!mapReady ? 'bg-muted animate-pulse' : ''}`}
+      className={`relative flex h-full w-full flex-col [&_.maplibregl-ctrl-bottom-right]:max-w-[calc(50%-4.5rem)] max-[400px]:[&_.maplibregl-ctrl-bottom-right]:max-w-[calc(50%-1.75rem)] [&_.maplibregl-ctrl-attrib-inner]:[overflow-wrap:break-word] ${!mapReady ? 'bg-muted animate-pulse' : ''}`}
       // aria-label on <MapGL> is silently dropped (react-maplibre v8 forwards
       // only id/ref/style; MapLibre labels its canvas "Map"), so the wrapper
       // region is labelled instead, as in DatasetMap's shell.
@@ -1172,7 +1175,7 @@ export const ViewerMap = memo(function ViewerMap({
       data-map-ready={viewerReady ? 'true' : 'false'}
       data-terrain-ready={terrainReady ? 'true' : 'false'}
     >
-      <div className="relative min-h-0 flex-1">
+      <div className={`relative min-h-0 flex-1 ${dataPanelOpen ? 'viewer-map-area' : ''}`}>
         <MapGL
           ref={attachMap}
           initialViewState={defaultView}
@@ -1231,7 +1234,7 @@ export const ViewerMap = memo(function ViewerMap({
         <MapCoordReadout map={mapRef.current} side={coordReadoutSide} />
         {overlays}
         <Button
-          ref={dataLauncherRef}
+          ref={dataLauncher.ref}
           type="button"
           variant="outline"
           size="sm"
@@ -1243,7 +1246,7 @@ export const ViewerMap = memo(function ViewerMap({
           className="absolute bottom-0 left-1/2 z-30 h-[calc(2rem+env(safe-area-inset-bottom))] max-w-[calc(100%-13rem)] -translate-x-1/2 rounded-b-none border-b-0 bg-background/95 dark:bg-background/95 dark:hover:bg-accent pb-[env(safe-area-inset-bottom)] shadow-md backdrop-blur-sm focus-visible:ring-inset"
         >
           <TableProperties aria-hidden="true" />
-          <span className="truncate max-[399px]:sr-only">{t('viewer.data.launch')}</span>
+          <span className="truncate max-[400px]:sr-only">{t('viewer.data.launch')}</span>
         </Button>
         {/* Loading veil over the pre-terrain flat-DEM frame — fades
             out once the saved-camera 3D view is ready to show (or immediately

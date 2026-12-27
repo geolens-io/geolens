@@ -616,7 +616,7 @@
       "aiFeaturesDescription": "KI-gestützte Funktionen aktivieren, einschließlich Entwurf von Datensatz-Metadaten (Zusammenfassungen, Schlüsselwörter, Herkunft, Qualitätsaussagen), Kartenersteller-Chat und KI-Kartengenerierung.",
       "saved": "Einstellungen gespeichert",
       "requireMetadata": "Metadaten für Veröffentlichung erforderlich",
-      "requireMetadataDescription": "Wenn aktiviert, müssen Datensätze vollständige Metadaten haben (Titel, Zusammenfassung, Kontakte, Schlüsselwörter, Lizenz, räumliche Ausdehnung, KRS, Herkunft), bevor sie veröffentlicht werden können.",
+      "requireMetadataDescription": "Wenn aktiviert, müssen Datensätze vollständige Metadaten haben (Titel, Zusammenfassung, Kontakte, Schlüsselwörter, Lizenz, räumliche Ausdehnung, CRS, Herkunft), bevor sie veröffentlicht werden können.",
       "enableDatasetEditing": "Datensatzbearbeitung aktivieren",
       "enableDatasetEditingDescription": "Geometrie-Zeichnung und Attributbearbeitung auf Datensatz-Detailseiten erlauben. Wenn deaktiviert, sind Datensätze schreibgeschützt.",
       "restrictPublicVisibility": "Öffentliche Sichtbarkeit auf Administratoren beschränken",

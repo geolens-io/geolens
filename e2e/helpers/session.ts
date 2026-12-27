@@ -124,6 +124,13 @@ export const test = base.extend({
       });
     }
     await use(context);
-    if (shared) await context.storageState({ path: AUTH_FILE });
+    if (shared) {
+      const state = await context.storageState();
+      // A locale override belongs to this test, even when it fails after rotating the cookie.
+      for (const origin of state.origins) {
+        origin.localStorage = origin.localStorage.filter(({ name }) => name !== 'i18nextLng');
+      }
+      fs.writeFileSync(AUTH_FILE, JSON.stringify(state), { mode: 0o600 });
+    }
   },
 });

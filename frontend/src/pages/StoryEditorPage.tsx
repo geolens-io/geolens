@@ -226,17 +226,17 @@ function StoryEditor({ initial }: { initial: StoryDraftResponse }) {
   }
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-background px-4 py-2">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-background px-4 py-2">
         <Button asChild variant="ghost" size="sm">
           <Link to={`/stories/${story.id}`}>
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             {t('editor.viewStory')}
           </Link>
         </Button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-48">
           <h1 className="truncate text-base font-semibold">{story.title}</h1>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <p role="status">{t(statusKey(saveState, everPublished, hasUnpublished && !editor.readFailed))}</p>
             {failed && !stale && (
               <Button
@@ -320,7 +320,7 @@ function StoryEditor({ initial }: { initial: StoryDraftResponse }) {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
+      <div className="flex min-h-[calc(40vh+16rem)] flex-1 flex-col-reverse md:min-h-64 md:flex-row">
         {/* inert while the draft is replaced, or saved before leaving: edits made then would be lost. */}
         <div
           inert={replacing || editor.leaving}

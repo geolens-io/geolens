@@ -185,7 +185,10 @@ function UserMenu() {
           className="relative h-9 rounded-full ps-1 pe-1 md:pe-2"
         >
           {initial ? (
-            <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-medium">
+            <span
+              aria-hidden="true"
+              className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-medium"
+            >
               {initial}
             </span>
           ) : (
@@ -193,7 +196,7 @@ function UserMenu() {
           )}
           {user && (
             <>
-              <span className="hidden max-w-28 truncate text-sm font-medium md:block">
+              <span className="max-w-28 truncate text-sm font-medium max-lg:sr-only">
                 {user.username}
               </span>
               <ChevronDown className="hidden size-4 text-muted-foreground md:block" />
@@ -202,10 +205,14 @@ function UserMenu() {
           <span className="sr-only">{t('nav.userMenu')}</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48" onCloseAutoFocus={focusMain.onCloseAutoFocus}>
+      <DropdownMenuContent
+        align="end"
+        className="w-max min-w-48 max-w-72"
+        onCloseAutoFocus={focusMain.onCloseAutoFocus}
+      >
         {user && (
           <>
-            <DropdownMenuLabel className="flex items-center gap-2">
+            <DropdownMenuLabel className="flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere">
               {user.username}
               <Badge variant="secondary" className="text-2xs px-1.5 py-0">
                 {user.roles?.[0] && roleLabel(tAdmin, user.roles[0])}

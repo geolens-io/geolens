@@ -116,6 +116,50 @@ test.describe('Permissions', () => {
     expect(typeof perms.manage_tenants).toBe('boolean');
   });
 
+  for (const [locale, createLabel] of Object.entries({
+    fr: 'Créer', en: 'Create', es: 'Crear', de: 'Erstellen', zh: '创建',
+  })) {
+    test(`navbar: Admin and Create stay separate at tablet width (${locale})`, async ({ page }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.addInitScript((lang) => localStorage.setItem('i18nextLng', lang), locale);
+      await page.goto('/');
+      const admin = page.locator('header nav a[href="/admin"]');
+      const create = page.locator('header').getByRole('button', { name: createLabel, exact: true });
+      await expect(admin).toBeVisible();
+      await expect(create).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      const right = await admin.evaluate((link) => link.getBoundingClientRect().right);
+      const left = await create.evaluate((button) => button.getBoundingClientRect().left);
+      expect(right).toBeLessThanOrEqual(left);
+      await admin.focus();
+      await page.keyboard.press('Tab');
+      await expect(create).toBeFocused();
+    });
+  }
+
+  test('navbar: a long username and translated role fit the phone menu', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 488 });
+    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'fr'));
+    await page.goto('/');
+    const trigger = page.getByRole('button', { name: /Menu utilisateur/ });
+    await trigger.press('Enter');
+    const menu = page.getByRole('menu');
+    const label = menu.locator('[data-slot="dropdown-menu-label"]');
+    // Stress the displayed name without changing the shared session profile.
+    await label.evaluate((element) => {
+      element.firstChild!.textContent = 'W'.repeat(150);
+    });
+    await page.evaluate(() => document.fonts.ready);
+    await expect(label.getByText('Administrateur', { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('End');
+    const logout = menu.getByRole('menuitem', { name: 'Déconnexion' });
+    await expect(logout).toBeFocused();
+    await expect(logout).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+  });
+
   test('navbar: admin sees Maps, Admin in the user menu, and Import in the Create menu', async ({
     page,
   }) => {

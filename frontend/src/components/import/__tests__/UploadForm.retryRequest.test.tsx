@@ -107,6 +107,46 @@ afterEach(() => {
   clearUploadBatch();
 });
 
+test.each(['remount', 'another control', 'outside review'])('tracking leaves focus alone after %s', async (action) => {
+  const user = userEvent.setup();
+  Element.prototype.scrollIntoView = vi.fn();
+  mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
+  mockPreviewFile.mockResolvedValue(PREVIEW);
+  let finish!: () => void;
+  mockCommitImport.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+  const view = render(<><UploadForm /><button>Other action</button></>);
+  await user.click(screen.getByTestId('simulate-drop'));
+  await user.click(await screen.findByRole('button', { name: 'metadata.importDataset' }));
+  if (action === 'remount') {
+    view.unmount();
+    render(<UploadForm />);
+  } else {
+    const name = action === 'another control' ? 'upload.startOver' : 'Other action';
+    screen.getByRole('button', { name }).focus();
+  }
+  await act(async () => finish());
+  await screen.findByTestId('bulk-tracking-list');
+  expect(document.activeElement).toBe(action === 'outside review' ? screen.getByText('Other action') : document.body);
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+});
+
+test('removing the last unsubmitted file does not revisit an earlier submit', async () => {
+  const user = userEvent.setup();
+  Element.prototype.scrollIntoView = vi.fn();
+  droppedFiles.push(new File(['{}'], 'stations.geojson'));
+  mockUploadFile.mockImplementation(async (file: File) => ({ job_id: file.name }));
+  mockPreviewFile.mockImplementation(async (jobId: string) => ({ ...PREVIEW, job_id: jobId, source_filename: jobId }));
+  mockCommitImport.mockResolvedValue({});
+  render(<UploadForm />);
+  await user.click(screen.getByTestId('simulate-drop'));
+  await user.click((await screen.findAllByRole('button', { name: 'metadata.importDataset' }))[0]);
+  const remove = screen.getAllByRole('button', { name: 'bulk.removeNamedFile' })[1];
+  await act(async () => remove.click());
+  await screen.findByTestId('bulk-tracking-list');
+  expect(document.body).toHaveFocus();
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+});
+
 test('a commit refused while unmounted comes back with the edits the user made', async () => {
   const user = userEvent.setup();
   mockUploadFile.mockResolvedValue({ job_id: 'job-1', status: 'pending' });
@@ -260,6 +300,9 @@ describe('review drafts', () => {
     render(<UploadForm />);
     await user.click(await screen.findByRole('button', { name: 'metadata.importDataset' }));
     expect(mockCommitImport).toHaveBeenCalledWith('job-1', expect.objectContaining({ layer_name: 'paths', srid_override: 2056 }));
+    const progress = await screen.findByRole('group', { name: 'jobProgress.progressLabel' });
+    expect(progress).toHaveFocus();
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(progress);
   });
 
   test('a kept review commits the layer it shows', async () => {

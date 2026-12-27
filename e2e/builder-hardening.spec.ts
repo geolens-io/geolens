@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { deleteDataset, seedDemDataset, type SeededDataset } from './helpers/catalog';
 import {
   expect,
   test,
@@ -8,6 +11,7 @@ import {
 import { authHeaders, createMap as createMapNamed, deleteMap, isMapUpdateResponse, waitForBuilder } from './helpers/maps';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
+const catalogFixtureFile = path.join(__dirname, '../playwright/.auth/catalog-fixture.json');
 
 interface DatasetListItem {
   id: string;
@@ -159,10 +163,14 @@ async function createLayeredMap(
   request: APIRequestContext,
   name: string,
   layerCount: number,
+  seededRaster?: SeededDataset,
 ) {
-  const datasets = await getDatasets(request);
-  const vector = datasets.find((dataset) => dataset.record_type === 'vector_dataset') ?? datasets[0];
-  const raster = datasets.find((dataset) => dataset.record_type === 'raster_dataset');
+  // Deleting another suite's temporary dataset would also remove its layers here.
+  const datasets = process.env.E2E_SKIP_SEED === '1' ? await getDatasets(request) : undefined;
+  const vector = datasets
+    ? datasets.find((dataset) => dataset.record_type === 'vector_dataset') ?? datasets[0]
+    : JSON.parse(fs.readFileSync(catalogFixtureFile, 'utf-8')) as SeededDataset;
+  const raster = seededRaster ?? datasets?.find((dataset) => dataset.record_type === 'raster_dataset');
   expect(vector?.id, 'At least one dataset is required for builder hardening E2E').toBeTruthy();
 
   const mapId = await createMap(request, name);
@@ -190,6 +198,18 @@ async function createPublicSharedMap(request: APIRequestContext, name: string) {
 
 // This suite's config gives its projects no saved session.
 test.use({ storageState: AUTH_FILE });
+
+const mixedTest = test.extend<{ raster: SeededDataset | undefined }>({
+  raster: async ({ browserName }, use) => {
+    if (browserName !== 'chromium' || process.env.E2E_SKIP_SEED === '1') return use(undefined);
+    const raster = await seedDemDataset();
+    try {
+      await use(raster);
+    } finally {
+      expect(await deleteDataset(raster.id, raster.title), 'Delete builder DEM').toBe(true);
+    }
+  },
+});
 
 test.describe('Builder residual-risk hardening', () => {
   test.slow();
@@ -265,11 +285,11 @@ test.describe('Builder residual-risk hardening', () => {
     });
   });
 
-  test('large mixed grouped stack supports duplicate, keyboard reorder, save, and reload', async ({ page, request, browserName }) => {
+  mixedTest('large mixed grouped stack supports duplicate, keyboard reorder, save, and reload', async ({ page, request, browserName, raster }) => {
     test.skip(browserName !== 'chromium', 'large stack manipulation is covered in Chromium; cross-browser shell has a separate smoke');
 
     const gate = attachConsoleGate(page);
-    const { mapId, hasRaster } = await createLayeredMap(request, `E2E Builder Hardening Large ${Date.now()}`, 18);
+    const { mapId, hasRaster } = await createLayeredMap(request, `E2E Builder Hardening Large ${Date.now()}`, 18, raster);
     try {
       const initial = await getMapDetails(request, mapId);
       const initialLayers = initial.layers ?? [];

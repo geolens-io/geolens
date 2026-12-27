@@ -850,7 +850,9 @@ describe('useFeatureEditing — handleEditAttributeSubmit result (fix #1761 revi
       outcome = await result.current.handleEditAttributeSubmit({ name: 'new' });
     });
 
-    expect(outcome).toEqual({ applied: true, refused: true });
+    expect(outcome).toEqual({
+      applied: true, refused: true, saveNotice: 'Failed to update attributes: boom',
+    });
   });
 
   // The catch path returned applied: true

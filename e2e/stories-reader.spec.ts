@@ -277,6 +277,90 @@ test.describe('story floating layout', () => {
     expect(topmost, 'The story panel covers the Map data panel').toBe(true);
   });
 
+  for (const position of ['left', 'right', 'center'] as const) {
+    test.describe(`short reader with a ${position} chapter`, () => {
+      test.use({ viewport: { width: 1024, height: 500 }, hasTouch: position !== 'right' });
+
+      test('docking Map data keeps map controls and retry reachable', async ({ page, playwright, hasTouch, browserName }) => {
+        const id = await publishStory(playwright, `Dock-${position}`, chapters, { layout: 'floating', panel_position: position });
+        await page.route(`**/api/maps/${mapId}`, async (route) => {
+          const response = await route.fetch();
+          const map = await response.json();
+          await route.fulfill({ response, json: { ...map, basemap_style: 'missing-demo-layer' } });
+        });
+        await page.goto(`/stories/${id}`);
+        await waitForStoryMap(page, FIRST);
+        const launcher = page.getByRole('button', { name: 'Map data', exact: true });
+        await launcher.press('Enter');
+        await expect(page.getByRole('region', { name: 'Map data' })).toBeVisible();
+
+        const retry = page.getByRole('status').getByRole('button', { name: 'Try again' });
+        // WebKit on macOS skips native buttons unless Option is held.
+        await launcher.press(browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab');
+        await expect(retry).toBeFocused();
+        const zoom = page.locator('.maplibregl-ctrl-zoom-in');
+        if (hasTouch) await zoom.tap();
+        else await zoom.click();
+        const back = page.getByRole('button', { name: "Back to this chapter's view" });
+        await expect(back).toBeVisible();
+
+        const panel = chapterPanel(page);
+        const legend = page.getByRole('button', { name: /^(Show|Hide) legend$/ });
+        const credits = page.locator('.maplibregl-ctrl-attrib-button');
+        for (const button of [zoom, page.locator('.maplibregl-ctrl-fullscreen'), retry, back]) {
+          await expect(button).toBeInViewport({ ratio: 1 });
+          if (hasTouch) await button.tap({ trial: true });
+          else await button.click({ trial: true });
+          // A button with an exposed centre can still be partly covered.
+          const b = (await button.boundingBox())!;
+          const overlays = button === back ? [panel, legend, credits] : [panel, legend, credits, back];
+          for (const overlay of overlays) {
+            const o = (await overlay.boundingBox())!;
+            const overlaps = b.x < o.x + o.width && b.x + b.width > o.x && b.y < o.y + o.height && b.y + b.height > o.y;
+            expect(overlaps, `${button} overlaps ${overlay}`).toBe(false);
+          }
+        }
+        // A taller map brings the live coordinates back into the controls row.
+        await page.setViewportSize({ width: position === 'left' ? 768 : 1024, height: 768 });
+        const coords = page.locator('[data-coord-readout="true"]');
+        await expect(coords).toBeVisible();
+        await expect(coords).toContainText('z 10.0');
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await back.click({ trial: true });
+        const reset = (await back.boundingBox())!;
+        for (const overlay of [coords, panel, retry, legend, zoom]) {
+          const o = (await overlay.boundingBox())!;
+          const overlaps = reset.x < o.x + o.width && reset.x + reset.width > o.x && reset.y < o.y + o.height && reset.y + reset.height > o.y;
+          expect(overlaps, `${back} overlaps ${overlay}`).toBe(false);
+        }
+        await back.press('Enter');
+        await expect(page.locator('canvas.maplibregl-canvas')).toBeFocused();
+        await waitForStoryMap(page, FIRST);
+
+        if (hasTouch) {
+          // At phone landscape height the chapter's minimum height reaches into the launcher row.
+          await page.setViewportSize({ width: 844, height: 390 });
+          await expect(panel).toBeVisible();
+          await launcher.tap({ trial: true, timeout: 3_500 });
+          await zoom.tap();
+          await expect(back).toBeVisible();
+          for (const button of [launcher, retry, legend, credits, back]) {
+            await button.tap({ trial: true });
+          }
+          const data = (await launcher.boundingBox())!;
+          for (const overlay of [panel, retry, credits, back]) {
+            const o = (await overlay.boundingBox())!;
+            const overlaps = data.x < o.x + o.width && data.x + data.width > o.x && data.y < o.y + o.height && data.y + data.height > o.y;
+            expect(overlaps, `${launcher} overlaps ${overlay}`).toBe(false);
+          }
+          await page.getByRole('button', { name: 'Close map data' }).press('Enter');
+          await expect(launcher).toBeFocused();
+          await expect(launcher).toHaveAttribute('aria-expanded', 'false');
+        }
+      });
+    });
+  }
+
   test('scrolls a wide code block inside the chapter, not the whole panel', async ({ page, playwright }) => {
     const wide = `https://example.com/api/collections/${'a'.repeat(160)}/items`;
     const id = await publishStory(
@@ -345,5 +429,39 @@ test.describe('story reader theme', () => {
     await page.goto(`/stories/${id}`);
     await expect(page.getByRole('heading', { level: 2, name: 'Alpha' })).toBeVisible();
     expect(await rootClass(page)).not.toContain('dark');
+  });
+});
+
+test.describe('short split story embed', () => {
+  test.use({ viewport: { width: 768, height: 448 }, hasTouch: true });
+
+  test('zooming with Map data open leaves the map controls and chapter reset tappable', async ({ page, playwright, request }) => {
+    const headers = authHeaders();
+    const publish = await request.patch(`${BASE_URL}/api/datasets/${dataset!.id}`, {
+      headers, data: { visibility: 'public', record_status: 'published' },
+    });
+    expect(publish.ok()).toBe(true);
+    const makePublic = { headers, data: { visibility: 'public' } };
+    expect((await request.put(`${BASE_URL}/api/maps/${mapId}`, makePublic)).ok()).toBe(true);
+    const id = await publishStory(playwright, 'Split', [{ title: 'Start', camera: FIRST }]);
+    expect((await request.patch(`${BASE_URL}/api/stories/${id}`, makePublic)).ok()).toBe(true);
+
+    await page.goto(`/stories/${id}/embed`);
+    await waitForStoryMap(page, FIRST);
+    await page.getByRole('button', { name: 'Map data', exact: true }).tap();
+    await expect(page.getByRole('region', { name: 'Map data' })).toBeVisible();
+    await page.locator('.maplibregl-ctrl-zoom-in').tap();
+    const back = page.getByRole('button', { name: "Back to this chapter's view" });
+    await expect(back).toBeVisible();
+    expect((await readMapCamera(page)).zoom).toBeGreaterThan(FIRST.zoom);
+
+    for (const control of ['fullscreen', 'zoom-in', 'zoom-out', 'compass']) {
+      const button = page.locator(`.maplibregl-ctrl-${control}`);
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await button.tap({ trial: true });
+    }
+    await back.tap();
+    await waitForStoryMap(page, FIRST);
+    await expect(back).toBeHidden();
   });
 });
