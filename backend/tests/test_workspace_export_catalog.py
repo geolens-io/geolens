@@ -569,6 +569,34 @@ def test_export_keeps_the_map_address_before_a_separate_credit(link, credit):
     _check_popup_credit(link, credit)
 
 
+@pytest.mark.parametrize(
+    "credit",
+    [
+        " | EPSG:4326 | gis@city.example | Parks & Recreation",
+        " | EPSG:4326 | 1:25,000 | gis@city.example",
+        " (EPSG:4326) — gis@city.example",
+        " (EPSG:4326) (1:25,000) — gis@city.example. Questions?",
+        " EPSG:4326 1:25,000 | gis@city.example, Parks & Recreation",
+        " (EPSG:4326) — (1 : 25 000) — gis@city.example",
+        " | EPSG:4326 | | 1:25,000 | gis@city.example | #4",
+        " | EPSG:4326 | gis@city.example | Questions?",
+        " | EPSG:4326 | gis@city.example | Team contact: jane@city.example",
+        " | 城市地图 | gis@city.example。咨询电话：12345",
+        ". Email: maps@city.example—updated {date} | Who & when?",
+        "\nMap editor: gis@city.example | Team: data@city.example",
+        "\nCartographer: gis@city.example, District #4",
+        "\nPress & media: gis@city.example",
+        "\nKontakt: Geo-Team <gis@city.example>",
+        "\nGet help at maps@city.example or data@city.example",
+        "\nPowered by ArcGIS Server • gis@city.example",
+        " | EPSG:4326 | gis@city.example, maps@city.example",
+        " | EPSG:4326 | gis@city.example\n\n## Parks & Recreation",
+    ],
+)
+def test_export_keeps_each_field_in_a_map_credit(credit):
+    _check_popup_credit("Map: https://maps.example:8443", credit)
+
+
 def _check_popup_credit(link, credit):
     popup = {"expression": f"{link}?sig=FIRST{credit}"}
     first = _Addresses(report := Report(), "map", None, "Map").authored_in(
@@ -587,6 +615,7 @@ def _check_popup_credit(link, credit):
 @pytest.mark.parametrize(
     "written",
     [
+        "| https://maps.example:8443 | EPSG:4326 | 1:25,000 | gis@city.example | #4 |",
         "地图 https://maps.example | **电子邮箱：maps@city.example**",
         "地图 https://maps.example:8443\nEPSG:4326 | **电子邮箱：maps@city.example**",
         "1. 地图 https://maps.example:8443\n2. _作者：maps@city.example_",

@@ -124,13 +124,11 @@ _MENTION_RE = re.compile(
     rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
-_MAP_NUMBER_RE = re.compile(
-    r"[A-Z]+:\d+|1\s*[:：]\s*\d+(?:[ \u00a0\u202f.,'’．，]\d{3})*|WGS84"
-)
+_MAP_NUMBER = r"[A-Z]+:\d+|1\s*[:：]\s*\d+(?:[ \u00a0\u202f.,'’．，]\d{3})*|WGS84"
 _CREDIT_MARK = rf"(?:[*_~`]{{1,3}}|</?{_TAG_NAME}>)"
 _CREDIT_PREFIX = rf"(?:(?:{_CREDIT_MARK}|[{re.escape(_CONTACT_OPENERS)}„«])\s*){{0,2}}"
 _CREDIT_LABEL = (
-    rf"{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|"
+    rf"{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|[^\W\d_]++(?=[:：]\s)|(?i:author|autor|auteur|"
     r"ansprechpartner|e-mail-adresse|email address|adresse e-mail|correo electrónico)|"
     r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
     rf"{_CREDIT_MARK}{{0,2}}(?:\s*[:：]\s*|\s+)"
@@ -139,18 +137,23 @@ _CREDIT_LABEL = (
 # break alone can split a password, even after a host and numeric port.
 _DIVIDER = r"[|—–•·*+-]"
 _CREDIT_PUNCTUATION = ".,;!?，；、|–—"
-_CREDIT_DIVIDER = rf"(?:{_DIVIDER}|(?P<number>\d{{1,9}}[.)]))\s++"
+_NOTATION = rf"(?:{_MAP_NUMBER}|\((?:{_MAP_NUMBER})\))"
+_MAILBOX = r"[\w.+%-]+@(?:[\w-]+\.)+\w{2,}+"
 _CREDIT_EMAIL = (
-    rf"{_CREDIT_PREFIX}[\w.+%-]+@(?:[\w-]+\.)+\w{{2,}}+"
+    rf"{_CREDIT_PREFIX}{_MAILBOX}"
     # An ASCII question mark can start a query unless the punctuation ends the word.
-    rf"""(?:(?:{_CREDIT_MARK}|[\s.,;!–—。，、；！？()\[\]"'（）【】《》“”‘’«»„]|"""
+    rf"""(?:(?:{_CREDIT_MARK}|[\s.,;!–—。，、；！？()>\[\]"'（）【】《》“”‘’«»„]|"""
     r"[.,;!?]+(?=\s|$))[^?&#@]*)?"
 )
 _CREDIT_RE = re.compile(
-    rf"(?P<gap>\s++)(?P<divider>{_CREDIT_DIVIDER})?"
-    rf"(?P<notation>(?:{_MAP_NUMBER_RE.pattern})\s++{_DIVIDER}\s++)?"
-    r"(?P<prose>(?:[^\W\d_]++\s++){2,})?"
+    rf"(?P<gap>\s++)(?:(?P<number>\d{{1,9}}[.)])\s++|"
+    # Only a standalone divider permits arbitrary fields before the credit.
+    rf"(?P<divider>(?:{_NOTATION}\s++)*+{_DIVIDER}\s++)(?:[^\s@=/]++\s++)*+)?"
+    rf"(?:(?P<prose>(?:(?:[^\W\d_]|[-&:：])++\s++){{2,}})(?:{_DIVIDER}\s++)?)?"
     rf"(?P<label>{_CREDIT_LABEL})?{_CREDIT_EMAIL}"
+    # A separate field, paragraph or email owns its own punctuation.
+    rf"(?=\Z|\s{_DIVIDER}\s|\n\s*\n|\s{_MAILBOX}"
+    r"|\s[^\W\d_]\w*+(?:\?(?=\s|\Z)|\s&\s|\s#\d))"
 )
 _CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_LABEL}{_CREDIT_EMAIL}")
 _PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")
@@ -575,13 +578,11 @@ def _continued_query_end(
 
 
 def _credit_after(text: str, end: int, limit: int) -> bool:
-    match = _CREDIT_RE.fullmatch(text, end, limit)
-    if not match:
-        return False
-    if match["number"] and not _LINE_BREAK_RE.search(match["gap"]):
+    match = _CREDIT_RE.match(text, end, limit)
+    if not match or (match["number"] and not _LINE_BREAK_RE.search(match["gap"])):
         return False
     if not (words := match["prose"]):
-        return bool(match["divider"] or match["notation"] or match["label"])
+        return bool(match["divider"] or match["number"] or match["label"])
     return bool(_PROSE_SPACE_RE.search(words)) and all(
         _is_plain(word) or _NAME_RE.fullmatch(word) for word in words.split()
     )
@@ -692,7 +693,7 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     if _paragraph_break(between):
         return True
     # Count a CRS or scale alongside a word of prose in a short credit.
-    notation = {part for part in words if _MAP_NUMBER_RE.fullmatch(part.strip(_TAIL))}
+    notation = {part for part in words if re.fullmatch(_MAP_NUMBER, part.strip(_TAIL))}
     # A single word can continue a wrapped password.
     if notation or _WRAP_RE.search(between) or ":" in between:
         if not host or not local or not _PROSE_SPACE_RE.search(between):
