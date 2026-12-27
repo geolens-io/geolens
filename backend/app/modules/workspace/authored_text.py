@@ -38,6 +38,7 @@ _QUERY_AFTER_PATH_RE = re.compile(r"[^\s?]*\s*\?")
 _DRIVER_PREFIX_RE = re.compile(r"[A-Za-z]{1,16}:$")
 _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
+_WRAP_RE = re.compile(r"[\t\r\n\x85\u2028\u2029]")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 # A literal < in a filter stays in the attribute. Only > ends the opening tag.
@@ -98,7 +99,7 @@ _MARKUP_RE = re.compile(
 )
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
 _TAIL_STOP_RE = re.compile(rf"(?P<link>{_FOLLOWING_LINK_RE.pattern})|[\s<>]")
-_WRAPPED_AT_RE = re.compile(r"[\t\r\n\x85\u2028\u2029]+@")
+_WRAPPED_AT_RE = re.compile(rf"{_WRAP_RE.pattern}+@")
 _MARKDOWN_ANNOTATION_RE = re.compile(r"[*_~`]*[|(（\[【{][^?&@]*")
 _MARKDOWN_TITLE_RE = re.compile(
     r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))\s*\)"""
@@ -125,10 +126,19 @@ _MENTION_RE = re.compile(
     rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
+_CREDIT_RE = re.compile(
+    rf"\s*(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|ansprechpartner|e-mail-adresse|"
+    r"email address|adresse e-mail|correo electrónico)|"
+    r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
+    r"(?:\s*[:：]\s*|\s+)[\w.+%-]+@(?:[\w-]+\.)+\w{2,}[.,;!?。，、；！？]*"
+    r"(?:\s[^?&#@]*)?"
+)
+_CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_RE.pattern}")
+_PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")
 _PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
 _NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
 _MAP_NUMBER_RE = re.compile(r"[A-Z]+:\d+|1:\d+(?:[.,'’．，]\d{3})*|WGS84")
-_PLAIN_NUMBER_RE = re.compile(r"\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
+_PLAIN_NUMBER_RE = re.compile(r"[A-Z]+:\d+|\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
 _KEY_RUN_RE = re.compile(r"[A-Za-z0-9]{8}[A-Za-z\d]*")
 # How many words of a broken credential may look like a person's before one like that.
 _MAX_BETWEEN = 2
@@ -140,7 +150,7 @@ _MAX_FALSE_STARTS = 20
 
 def _joined(address: str) -> str:
     """The address without its line breaks, and without spaces around its scheme."""
-    joined = _LINE_BREAK_RE.sub("", address).replace("\t", "")
+    joined = _WRAP_RE.sub("", address)
     return re.sub(
         r"^([A-Za-z0-9+.-]+)\s*:\s*(/?)\s*(/?)\s*", r"\1:\2\3", joined, count=1
     )
@@ -335,11 +345,7 @@ def _address_end(
 def _is_plain(word: str) -> bool:
     """Whether a word is one a person would write, not a piece of a credential."""
     core = _HTML_TAG_RE.sub("", f"{word} ").strip(_TAIL + " -–—•#&+/~_„«")
-    if (
-        _PLAIN_NUMBER_RE.fullmatch(core)
-        or _MENTION_RE.fullmatch(word)
-        or re.fullmatch(r"[A-Z]+:\d+", core)
-    ):
+    if _PLAIN_NUMBER_RE.fullmatch(core) or _MENTION_RE.fullmatch(word):
         return True
     return all(
         not part.isascii() or _PLAIN_PART_RE.fullmatch(part)
@@ -508,11 +514,7 @@ def _continued_query_end(
             possible_link = possible_link or nested is False
             pending = pending or not nested
             candidate_value = assigned
-        elif markup or (
-            not assignment
-            and not depth
-            and not ("\t" in gap or _LINE_BREAK_RE.search(gap))
-        ):
+        elif markup or (not assignment and not depth and not _WRAP_RE.search(gap)):
             if (
                 closer is None
                 and name is None
@@ -547,7 +549,7 @@ def _continued_query_end(
                 break
             continue
         # Sentence punctuation can close the contact following the host.
-        if closed and (assignment or not _MENTION_RE.fullmatch(word)):
+        if closed and (assignment or not _CONTACT_RE.fullmatch(word)):
             return stop, True
         if assignment and (assigned_here or awaiting_value or following):
             end = stop
@@ -659,12 +661,8 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     # Count a CRS or scale alongside a word of prose in a short credit.
     notation = {part for part in words if _MAP_NUMBER_RE.fullmatch(part.strip(_TAIL))}
     # A single word can continue a wrapped password.
-    if notation or "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
-        if (
-            not host
-            or not local
-            or not re.search(r"[^\S\t\r\n\x85\u2028\u2029]", between)
-        ):
+    if notation or _WRAP_RE.search(between) or ":" in between:
+        if not host or not local or not _PROSE_SPACE_RE.search(between):
             return False
         if sum(part.strip(_TAIL).isalpha() for part in words) < (1 if notation else 2):
             return False
@@ -719,6 +717,9 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     authority = _AUTHORITY_START_RE.split(text[start:end])[-1]
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     limit = _link_limit(text, start, end, name)
+    # A later query or user info delimiter can still continue the address.
+    if _HOST_RE.fullmatch(authority) and _CREDIT_RE.fullmatch(text, end, limit):
+        return None
     rest = text[start:limit]
     # A full-width colon makes a joined authority fail URL parsing even
     # before the contact's @. Keep offsets intact for the original text.
@@ -832,7 +833,7 @@ def _url_attribute(text: str, opened: int) -> bool:
 
 def _unquoted_end(text: str, start: int, end: int, unmatched: dict[str, range]) -> int:
     """Keep quoted filters and wrapped parameters inside an unquoted attribute."""
-    if _LINE_BREAK_RE.match(text, end) or text.startswith("\t", end):
+    if _WRAP_RE.match(text, end):
         try:
             decoded = unescape(text[start:end])
         except ValueError:

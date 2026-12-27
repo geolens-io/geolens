@@ -499,12 +499,30 @@ def test_export_keeps_a_contact_link_after_a_complete_host(host, gap):
         "地图 https://maps.example{gap}联系人 maps@city.example。",
         "地图 https://maps.example:8443{gap}（maps@city.example）",
         "地图 https://maps.example:8443{gap}联系人：maps@city.example！",
+        "地图 https://maps.example{gap}地图联系人：maps@city.example。",
+        "地图 https://maps.example:8443{gap}邮箱: maps@city.example。",
+        "地图 https://maps.example{gap}制图：maps@city.example。",
+        "地图 https://maps.example:8443{gap}作者：maps@city.example。",
         "Open https://maps.example:8443 for 1:25000 maps{gap}by maps@city.example",
     ],
 )
 def test_export_keeps_contact_prose_across_a_wrap(written, gap):
     addresses = _Addresses(report := Report(), "map", None, "Map")
     popup = {"template": written.format(gap=gap)}
+    assert addresses.authored_in(popup, "/popup_config") == popup
+    assert report.entries == []
+
+
+@pytest.mark.parametrize("port", ["", ":8443"])
+@pytest.mark.parametrize("separator", [":", "：", ": ", " ："])
+@pytest.mark.parametrize(
+    "label", ["Email", "E-Mail", "Correo", "E-mail", "电子邮箱", "电子邮箱地址"]
+)
+def test_export_keeps_an_email_credit_in_a_popup_title(port, separator, label):
+    addresses = _Addresses(report := Report(), "map", None, "Map")
+    popup = {
+        "expression": f"地图 https://maps.example{port} {label}{separator}maps@city.example。"
+    }
     assert addresses.authored_in(popup, "/popup_config") == popup
     assert report.entries == []
 
@@ -583,6 +601,14 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         ("https://u:FIRST@maps.example/a?{gap}sig=SECOND", "{base}"),
         (
             "https://user.example:123{gap}Contact:maps@city.example{gap}?token=FIRST",
+            "https://city.example",
+        ),
+        (
+            "https://user.example:123{gap}地图联系人:maps@city.example。{gap}?token=FIRST",
+            "https://city.example。",
+        ),
+        (
+            "https://user.example:123{gap}45{gap}电子邮箱:maps@city.example",
             "https://city.example",
         ),
         ("https://u:FIRST@maps.example/a{gap}?sig=SECOND", "{base}"),
