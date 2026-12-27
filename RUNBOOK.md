@@ -2842,8 +2842,17 @@ docker compose run --rm --no-deps migrate
 Set `helpers="$PWD/scripts"` if the installed script supports `--keep-stopped`.
 Otherwise [stage the helpers](UPGRADING.md#stage-the-upgrade-helpers) and
 use that `helpers` path. In a new shell, set `DUMP` to the `pre_pg18_` file
-verified in step 1. Confirm that all roles the dump needs exist. Recover
-any missing roles from your saved set before restoring.
+verified in step 1. Recover any missing roles the dump needs from the
+saved set. Check each separate login against the PG 17 records and restore
+only the memberships it needs. A separate tile login must be able to
+assume `geolens_reader`.
+
+Before running the helper, grant explicit `CONNECT` on the PG 18 database
+to each separate login that needs it, including the one configured in
+`TILE_DATABASE_URL_OVERRIDE`. See step 2 of
+[role reconstruction](#role-reconstruction-after-a-fresh-cluster-restore).
+The helper copies the new database's grants and revokes `CONNECT` from
+`PUBLIC`.
 
 ```bash
 "${helpers:?}/restore.sh" --keep-stopped "${DUMP:?}"
@@ -2855,10 +2864,13 @@ using the files saved with the dump. [Check the restored schema](#check-the-rest
 and apply any pending migrations. Keep writers and backups stopped if any
 check fails.
 
-**5. Restart and verify.** Once the files and schema match, run
-`docker compose --project-directory . up -d --scale backup=0` and check
-that you can open a dataset and its files. Then start the backup service
-with the command below and verify its first backup.
+**5. Restart and verify.** Keep public access blocked. Once the files and
+schema match, run `docker compose --project-directory . up -d --scale backup=0`
+and check that you can open a dataset and its files. If you use a separate
+tile login, request an uncached vector tile for a known feature through
+the API. Confirm that the tile query used that login on PG 18 and the
+feature appears. Only then start the backup service with the command below
+and verify its first backup.
 
 ```bash
 docker compose up -d --wait
@@ -2872,12 +2884,14 @@ finished and the service is healthy before ending maintenance.
 
 ### Managed / external Postgres mode
 
-Use your provider's managed major-version upgrade (all managed providers
-support in-place PG 17 → 18), then start the new GeoLens release and let the
-`migrate` service run as usual. GeoLens requires the `postgis`, `pg_trgm`,
-`unaccent`, and `vector` extensions to remain installed after the engine
-upgrade — most providers carry extensions across, but verify with
-`\dx` before starting the stack.
+Confirm that your provider supports the upgrade path to PG 18 and offers
+compatible versions of `postgis`, `pg_trgm`, `unaccent` and `vector`.
+[Verify the external database and file backups](#back-up-an-external-database)
+and keep the bundled backup profile inactive. Stop writers and follow
+your provider's upgrade procedure. On PG 18, use `\dx` in `psql` to check
+that all four extensions are installed in the GeoLens database.
+[Verify the database connections](#check-the-recovered-database-connections)
+before starting the new GeoLens release and letting `migrate` run.
 
 ### Rollback
 
