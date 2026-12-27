@@ -574,6 +574,12 @@ def test_export_keeps_the_map_address_before_a_separate_credit(link, credit):
     [
         " | EPSG:4326 | gis@city.example | Parks & Recreation",
         " | EPSG:4326 | 1:25,000 | gis@city.example",
+        " | 1 cm = 1 km | gis@city.example",
+        " | Scale = 1:25,000 | gis@city.example | #4",
+        " | 1cm=1km | gis@city.example",
+        " | Parks & Recreation | 1 in = 1 mi | gis@city.example",
+        " — Depth = 3 m — 1 cm = 1 km — gis@city.example",
+        "\n✉ gis@city.example",
         " (EPSG:4326) — gis@city.example",
         " (EPSG:4326) (1:25,000) — gis@city.example. Questions?",
         " EPSG:4326 1:25,000 | gis@city.example, Parks & Recreation",
@@ -616,6 +622,18 @@ def _check_popup_credit(link, credit):
     "written",
     [
         "| https://maps.example:8443 | EPSG:4326 | 1:25,000 | gis@city.example | #4 |",
+        "| https://maps.example:8443 | 1 cm = 1 km | gis@city.example |",
+        "Map: https://maps.example:8443 _gis@city.example_",
+        "Map: https://maps.example:8443 __gis@city.example__",
+        "Map: https://maps.example `gis@city.example`",
+        "Map: https://maps.example ~~gis@city.example~~",
+        "Map: https://maps.example:8443 [gis@city.example][gis]",
+        "Map: https://maps.example:8443 <span>gis@city.example</span>",
+        "Map: https://maps.example:8443 <span class='email'>gis@city.example</span>",
+        "Map: **https://maps.example:8443** <em>gis@city.example</em>",
+        'Map: https://maps.example:8443 <a href="mailto:gis@city.example"><b>Contact</b></a>',
+        'Map: https://maps.example:8443 <a href="mailto:gis@city.example">Contact</a>',
+        "Map: https://maps.example:8443 <a class='team' href='mailto:gis@city.example'>Contact</a>",
         "地图 https://maps.example | **电子邮箱：maps@city.example**",
         "地图 https://maps.example:8443\nEPSG:4326 | **电子邮箱：maps@city.example**",
         "1. 地图 https://maps.example:8443\n2. _作者：maps@city.example_",
@@ -627,9 +645,17 @@ def _check_popup_credit(link, credit):
     ],
 )
 def test_export_keeps_a_formatted_email_credit_in_a_story(written):
+    host = "maps.example:8443" if ":8443" in written else "maps.example"
+    signed = written.replace(host, host + "?sig=FIRST")
+    draft = {"chapters": [{"blocks": [{"config": {"text": signed}}]}]}
     addresses = _Addresses(report := Report(), "story", None, "Story")
-    draft = {"chapters": [{"blocks": [{"config": {"text": written}}]}]}
-    assert addresses.authored_in(draft, "/draft") == draft
+    first = addresses.authored_in(draft, "/draft")
+    assert first == {"chapters": [{"blocks": [{"config": {"text": written}}]}]}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/chapters/0/blocks/0/config/text", "address_shortened")
+    ]
+    addresses = _Addresses(report := Report(), "story", None, "Story")
+    assert addresses.authored_in(first, "/draft") == first
     assert report.entries == []
 
 
