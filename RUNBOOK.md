@@ -2865,12 +2865,22 @@ and apply any pending migrations. Keep writers and backups stopped if any
 check fails.
 
 **5. Restart and verify.** Keep public access blocked. Once the files and
-schema match, run `docker compose --project-directory . up -d --scale backup=0`
-and check that you can open a dataset and its files. If you use a separate
+schema match, start the stack without workers or backups.
+
+```bash
+docker compose --project-directory . up -d --scale backup=0 --scale worker=0
+```
+
+Check that you can open a dataset and its files. If you use a separate
 tile login, request an uncached vector tile for a known feature through
 the API. Confirm that the tile query used that login on PG 18 and the
-feature appears. Only then start the backup service with the command below
-and verify its first backup.
+feature appears. [Check retention rules and queued jobs](#start-the-old-worker-last).
+If a check fails, stop the API and leave workers and backups stopped
+while you fix the problem or
+[roll back](#rollback).
+
+Once the checks pass, start the workers and backups at their configured
+scale. A worker can run a queued job even if `--wait` later fails.
 
 ```bash
 docker compose up -d --wait

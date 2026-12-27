@@ -1779,6 +1779,30 @@ else
   bad "PG major mismatch moved the version pin: $(grep GEOLENS_VERSION "$FAKE/.env")"
 fi
 
+if awk '
+  /^\*\*4\. Restore the verified PG 17 dump\./ { pg = 1 }
+  pg && /^### / { exit }
+  !pg { next }
+  /restore\.sh.*--keep-stopped/ { restore = NR }
+  /docker compose .*up -d/ {
+    if (!start) {
+      start = NR
+      held = /--scale backup=0( |$)/ && /--scale worker=0( |$)/
+    } else if (!resume) {
+      resume = NR
+      full = /up -d --wait$/
+    }
+  }
+  /uncached vector tile/ { tile = NR }
+  /#start-the-old-worker-last/ { jobs = NR }
+  END { exit !(restore && restore < start && held && start < tile && tile < resume &&
+               start < jobs && jobs < resume && full) }
+' "$REPO_ROOT/../RUNBOOK.md"; then
+  ok "PG 18 restore keeps workers and backups stopped through tile and job checks"
+else
+  bad "PG 18 restore must check tiles and jobs before starting workers and backups"
+fi
+
 # Matching majors must NOT be blocked (guard is a boundary check, not a gate).
 seed_prod_env
 PG_NUM=180004 TARGET_PG=18 run_upgrade ok 1.2.4
