@@ -22,6 +22,7 @@ from app.core.url_redaction import (
 
 # Where an address starts in a text: any scheme with a slash, which a space or line
 # break may split, or a scheme without one whose address has a query.
+_QUESTION_RE = re.compile(r"\?|&(?:quest;|#(?:0*63|[xX]0*3[fF]);?)")
 _COLON = r"(?::|\\:|&colon;|&#(?:0*58|[xX]0*3[aA]);?)"
 _SLASH = r"(?:/|\\/|&sol;|&#(?:0*47|[xX]0*2[fF]);?)"
 _SCHEME = rf"[A-Za-z0-9][A-Za-z0-9+.-]{{0,63}}\s{{0,4}}{_COLON}"
@@ -40,10 +41,29 @@ _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
 _UNQUOTED_RE = re.compile(r"""[^<>"'\s]+""")
+_CONTEXT_RE = re.compile(
+    rf"(?P<tag>{_HTML_TAG_RE.pattern}|>)|"
+    r"""(?<!\S)(?P<name>[\w:-]+)\s*=\s*(?P<quote>["'])(?P<value>.*?)(?P=quote)|"""
+    rf"{_ADDRESS_RE.pattern}",
+    re.DOTALL,
+)
+_URL_ATTRIBUTES = {
+    "href",
+    "xlink:href",
+    "src",
+    "poster",
+    "action",
+    "formaction",
+    "cite",
+    "data",
+}
 _ANGLE_DESTINATION_RE = re.compile(r"(?:[^<>\\]|\\.)*(?=>)")
 _ENTITY_RE = re.compile(r"&#?[A-Za-z0-9]+;")
 _MARKDOWN_ESCAPE_RE = re.compile(rf"\\([!-/:-@\[-`{{-~])|{_ENTITY_RE.pattern}")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
+_MARKDOWN_TARGET_RE = re.compile(
+    rf"(?:\|?[*_~`]*{_MARKDOWN_LABEL}|\]\()\s*<?{_ADDRESS_RE.pattern}"
+)
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
 # A mailto target can end before its emphasis does. An @ after the
 # markup could still complete the preceding address's user info.
@@ -224,6 +244,15 @@ def _target_closer(text: str, start: int) -> str | None:
     return opener if before >= 0 and text[before] == "=" else None
 
 
+def _starts_markup(text: str, at: int) -> bool:
+    if text[at] == "<":
+        return _HTML_TAG_RE.match(text, at) is not None
+    # Try a run of emphasis marks only once, even if no link follows.
+    if text[at] in "*_~`" and text[at - 1] in "*_~`":
+        return False
+    return _MARKDOWN_TARGET_RE.match(text, at) is not None
+
+
 def _address_end(
     text: str, start: int, after_scheme: int, depth: int = 0
 ) -> tuple[int, bool, int]:
@@ -239,25 +268,27 @@ def _address_end(
     sentence_end = None
     in_query = False
     separator = None
+    after_separator = 0
     end = len(text)
     for i in range(after_scheme, end):
         char = text[i]
         if char.isspace():
             end = i
             break
-        if char in ",;" and _WITH_HOST_RE.match(text, i + 1):
+        if char in ",;|" and (following := _WITH_HOST_RE.match(text, i + 1)):
             if not in_query:
                 return i, True, depth
-            # A query value may list several URLs. An ampersand before
-            # another query continues the outer URL's parameters.
+            # A query value may list several URLs. Only an ampersand
+            # after the next scheme can resume the outer parameters.
             separator = separator or i
-        elif char == "?":
+            after_separator = following.end()
+        elif char in "?&" and _QUESTION_RE.match(text, i):
             if separator or (
                 sentence_end and _WITH_HOST_RE.search(text, sentence_end, i)
             ):
                 return separator or sentence_end, True, depth
             in_query = True
-        elif char == "&":
+        elif char == "&" and i >= after_separator:
             separator = None
         if char in "?&=@":
             # A later parameter or userinfo delimiter means the punctuation
@@ -265,7 +296,7 @@ def _address_end(
             sentence_end = None
         elif char in "。！？" and sentence_end is None:
             sentence_end = i
-        if not markdown and char == "<" and _HTML_TAG_RE.match(text, i):
+        if not markdown and char in "<[]|*_~`" and _starts_markup(text, i):
             return separator or sentence_end or i, True, depth
         if markdown and char == "\\" and i >= continued_until:
             # An escaped parenthesis belongs to the path or credential.
@@ -330,7 +361,12 @@ def _query_field(
 
 def _continues_outer_query(text: str, name: int | None, at: int, stop: int) -> bool:
     """A sensitive parameter before a new query still belongs to the outer URL."""
-    fields = text[at if name is None else name : stop].replace("?", "&")
+    fields = text[at if name is None else name : stop]
+    try:
+        fields = unescape(fields).replace("?", "&")
+    except ValueError:
+        # Let the destination decoder handle oversized numeric references.
+        return True
     if name is None:
         fields = fields.partition("&")[2]
     return query_has_credentials("".join(fields.split()))
@@ -368,7 +404,7 @@ def _markup_at(text: str, at: int, unmatched: dict[str, range]) -> bool:
     opener = _EMPHASIS_RE.match(text, at)
     if opener and at in unmatched.get(opener[0], ()):
         return False
-    if _MARKUP_RE.match(text, at):
+    if _MARKDOWN_TARGET_RE.match(text, at) or _MARKUP_RE.match(text, at):
         return True
     if opener:
         # Lookahead can revisit earlier text. Only this suffix has no closer.
@@ -476,7 +512,8 @@ def _continued_query_end(
             return stop, True
         # A question mark before a nested URL continues the current value.
         # Only a query after a separate scheme belongs to the next link.
-        query = text.find("?", at, stop)
+        marker = _QUESTION_RE.search(text, at, stop)
+        query = marker.start() if marker else -1
         new_query = query >= 0 and (
             possible_link or (following is not None and following.start() < query)
         )
@@ -496,14 +533,18 @@ def _continued_query_end(
 
 
 def _credential_end(
-    text: str, start: int, end: int, unmatched: dict[str, range]
+    text: str,
+    start: int,
+    end: int,
+    unmatched: dict[str, range],
+    decoded: str | None = None,
 ) -> int:
     """Where a credential at the end of the address ``text[start:end]`` ends.
 
     A space or line break inside the credential leaves its rest as the next
     words. A word that could be such a rest goes too.
     """
-    _, *pairs = re.split(r"[?&#]", text[start:end])
+    _, *pairs = re.split(r"[?&#]", decoded or text[start:end])
     last = pairs[-1] if pairs else ""
     if not _holds_credential(f"https://h/?{last}"):
         return _trimmed(text, start, end)
@@ -529,6 +570,9 @@ def _credential_end(
         ):
             break
         if following:
+            # A separate quoted assignment owns the label before its URL.
+            if _target_closer(text, following.start()) in ('"', "'"):
+                break
             word = text[at : following.start()]
         cut_off = match.start() == kept
         if cut_off and not empty and _paragraph_break(gap):
@@ -744,22 +788,31 @@ def _before_spaces(text: str, end: int) -> int:
     return end
 
 
-def _in_tag(text: str, start: int, end: int, inside: bool) -> bool:
-    tag = text.rfind("<", start, end)
-    if tag >= 0:
-        inside = _HTML_TAG_RE.match(text, tag) is not None
-    return inside and text.find(">", max(start, tag), end) < 0
+def _url_attribute(text: str, opened: int) -> bool:
+    end = _before_spaces(text, opened - 1)
+    start = end
+    while start and (text[start - 1].isalnum() or text[start - 1] in "_:-"):
+        start -= 1
+    return text[start:end].lower() in _URL_ATTRIBUTES
 
 
 def _cut_destination(
-    text: str, opened: int, start: int, end: int, in_tag: bool
+    text: str,
+    opened: int,
+    start: int,
+    end: int,
+    decode_prose: bool,
+    in_tag: bool,
+    unmatched: dict[str, range],
 ) -> tuple[int, str] | None:
     """Check decoded link destinations, keeping boundaries in the original text."""
     angle = text.endswith("<", 0, opened)
     if angle:
         opened = _before_spaces(text, opened - 1)
     markdown = text.endswith(("](", "]:"), 0, opened)
-    unquoted = not angle and text.endswith("=", 0, opened)
+    assignment = not angle and text.endswith("=", 0, opened)
+    unquoted = in_tag and assignment and _url_attribute(text, opened)
+    prose = False
     if markdown:
         if angle and (target := _ANGLE_DESTINATION_RE.match(text, start)):
             end = target.end()
@@ -773,6 +826,14 @@ def _cut_destination(
         close = text.find(quote, start)
         if close >= 0:
             end = close
+    elif (
+        decode_prose
+        or assignment
+        or text.endswith((",", ";", "|"), 0, opened)
+        or _MARKDOWN_TARGET_RE.match(text, end)
+    ):
+        prose = True
+        end = _trimmed(text, start, end)
     else:
         return None
     address = text[start:end]
@@ -783,12 +844,14 @@ def _cut_destination(
         # An oversized decimal character reference cannot be decoded safely.
         cut = UNPARSABLE_URL
     else:
-        # A plain assignment can also end a sentence or list of URLs.
-        if unquoted and not in_tag and decoded == joined:
-            return None
-        if not (_holds_credential(decoded) or _password_past_authority(decoded)):
-            return None
+        if (prose and decoded == joined) or not (
+            _holds_credential(decoded) or _password_past_authority(decoded)
+        ):
+            # Leave the end of the tag for the scanner even if its link is safe.
+            return (end, address) if unquoted and text.startswith(">", end) else None
         cut = credential_free_url(_joined(decoded))
+        if prose and text[end : end + 1].isspace():
+            end = _credential_end(text, start, end, unmatched, decoded)
         if cut != UNPARSABLE_URL:
             return end, _source_path(joined, decoded, cut, markdown)
     if unquoted:
@@ -804,16 +867,36 @@ def author_address(text: str) -> str:
     """
     if "/" not in text and "?" not in text and "&" not in text:
         return text
+    return _scan_addresses(text)
+
+
+def _scan_addresses(text: str, *, field: bool = False) -> str:
+    # Let an address consume its entire wrapped query before interpreting a
+    # quoted parameter as a new text field. Fields themselves only scan URLs.
+    pattern = _ADDRESS_RE if field else _CONTEXT_RE
+    in_tag = False
     kept: list[str] = []
     unmatched: dict[str, range] = {}
     done = at = 0
-    in_tag = False
-    while match := _ADDRESS_RE.search(text, at):
+    while match := pattern.search(text, at):
+        if not field and match["tag"]:
+            in_tag = not match[0].endswith(">")
+            at = match.end()
+            continue
+        if not field and match["value"] is not None:
+            # Keep the delimiters of a real URL attribute. Titles and prose
+            # assignments may contain a list of independent links.
+            whole = in_tag and match["name"].lower() in _URL_ATTRIBUTES
+            left, right = match.span(0 if whole else "value")
+            kept += [text[done:left], _scan_addresses(text[left:right], field=True)]
+            done, at = right, match.end()
+            continue
         start = match.start()
         opened = _before_spaces(text, start)
         inline = text.endswith("](", 0, opened)
         target = opened if inline else start
         end, closed, depth = _address_end(text, target, match.end())
+        word_end = end
         if not closed:
             end, closed = _continued_query_end(text, target, end, depth, unmatched)
         # Within a delimited destination, punctuation can be part of a filter.
@@ -824,8 +907,11 @@ def author_address(text: str) -> str:
             end = _before_spaces(text, end)
         else:
             exact = closed and text.startswith(">", end)
-        in_tag = _in_tag(text, at, start, in_tag)
-        if destination := _cut_destination(text, opened, start, end, in_tag):
+        # A wrapped query can depend on an encoded separator. In ordinary
+        # single-word links outside markup, character references stay literal.
+        if destination := _cut_destination(
+            text, opened, start, end, field or end > word_end, in_tag, unmatched
+        ):
             at, cut = destination
             kept += [text[done:start], cut]
             done = at

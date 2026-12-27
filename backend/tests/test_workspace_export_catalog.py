@@ -1009,11 +1009,144 @@ def test_export_recognizes_an_address_without_literal_url_delimiters():
 
 
 @pytest.mark.parametrize(
+    ("before", "between", "after"),
+    [
+        ('<a title="', ",", '">Map</a>'),
+        ("<img alt='Map ", ";", "'>"),
+        ('See url="', ",", '" today.'),
+        ("See url=", ",", " today."),
+        ("Data=", ",", " today."),
+        ("<a href=https://example.org/?view=roads>Data=", ",", "</a>"),
+        ('See Data="', ",", '" today.'),
+        ("|", "|_[Data](", ")_|"),
+        ("See links = '", " and ", "' today."),
+        ("|Map|Data|\n|---|---|\n|", "|[Data](", ")|"),
+        ("See ", "**[Data](", ")** today."),
+        ("[Map ", "](", ") today."),
+    ],
+)
+@pytest.mark.parametrize("first_signed", [True, False])
+@pytest.mark.parametrize("query", ["?sig=FIRST", "?id=1&amp;sig=FIRST"])
+def test_export_treats_nearby_links_in_one_field_independently(
+    before, between, after, first_signed, query
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    first = before + "https://maps.example/a"
+    second = between + "https://data.example/q"
+    plain = {"text": first + "?id=3" + second + "?id=1" + after}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    if first_signed:
+        written = first + query + second + "?id=1" + after
+        kept = first + second + "?id=1" + after
+    else:
+        written = first + "?id=3" + second + query + after
+        kept = first + "?id=3" + second + after
+    assert addresses.authored_in({"text": written}, "/draft") == {"text": kept}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t"])
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize("prefix", ["?", "?layer=sites&"])
+@pytest.mark.parametrize("separator", ["&", "&amp;"])
+@pytest.mark.parametrize(
+    ("before", "after"), [("See ", " today."), ("[Roads](", ' "Roads layer") today.')]
+)
+def test_export_checks_a_wrapped_query_across_a_quoted_redirect(
+    gap, quote, prefix, separator, before, after
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    start = before + "https://maps.example/a"
+    link = f"{start}{prefix}{gap}redirect={quote}https://data.example/b{quote}{gap}"
+    plain = {"text": link + separator + "view=roads" + after}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    signed = {"text": link + separator + "sig=FIRST" + after}
+    assert addresses.authored_in(signed, "/draft") == {"text": start + after}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('<img alt="', '">'),
+        ('Data="', '" today.'),
+        ("[Roads](", ' "Roads layer") today.'),
+    ],
+)
+def test_export_checks_encoded_parameters_after_a_quoted_redirect(before, after):
+    start = before + "https://maps.example/a"
+    redirect = "?\nredirect='https://data.example/b'\n\n&amp;"
+    assert author_address(start + redirect + "sig=FIRST" + after) == start + after
+    plain = start + redirect + "view=roads" + after
+    assert author_address(plain) == plain
+
+
+@pytest.mark.parametrize("gap", ["\n", "\r\n", "\t", " "])
+@pytest.mark.parametrize(
+    ("second", "expected"), [("?id=1", "?id=1"), ("?id=1&amp;sig=SECOND", "")]
+)
+def test_export_keeps_a_quoted_link_assignment_after_a_signed_address(
+    gap, second, expected
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    first = "See https://maps.example/a"
+    label = gap + 'Data="https://data.example/b'
+    tail = '" today.'
+    plain = {"text": first + "?id=2" + label + "?id=1" + tail}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    signed = {"text": first + "?sig=FIRST" + label + second + tail}
+    kept = first + label + expected + tail
+    assert addresses.authored_in(signed, "/draft") == {"text": kept}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+def test_export_keeps_the_link_before_an_encoded_query_in_a_title():
+    before = '<a title="See https://maps.example/a?id=3 and https://data.example/b'
+    after = '">Map</a>'
+    assert author_address(before + "&quest;sig=FIRST" + after) == before + after
+
+
+def test_export_keeps_encoded_scheme_delimiters_in_a_quoted_list():
+    written = 'links="https://maps.example/a?sig=FIRST,https&colon;//maps.example/b&quest;id=1"'
+    assert author_address(written) == (
+        'links="https://maps.example/a,https&colon;//maps.example/b&quest;id=1"'
+    )
+
+
+def test_export_preserves_a_title_before_a_link_with_a_nested_query():
+    before = '<a title="See https://maps.example/a?sig=FIRST then read on" '
+    link = 'href="https://maps.example/b'
+    query = (
+        "?where=x<y>&amp;sources=https://a.example/a,https://b.example/b&amp;sig=SECOND"
+    )
+    after = '">Map</a>'
+    assert author_address(before + link + query + after) == (
+        '<a title="See https://maps.example/a then read on" ' + link + after
+    )
+
+
+@pytest.mark.parametrize(
     ("written", "kept"),
     [
         (
             '<a href="https://maps.example/a?id=1&amp;sig=FIRST\n[Data](https://maps.example/b?sig=SECOND)',
             '<a href="https://maps.example/a\n[Data](https://maps.example/b)',
+        ),
+        (
+            'url="https://maps.example/a?id=1&amp;sig=FIRST\nSECOND today."',
+            'url="https://maps.example/a today."',
         ),
         (
             "See url=https://maps.example/a?sig=FIRST,https://maps.example/b?sig=SECOND.",
