@@ -624,19 +624,19 @@ conformance declaration, and answer `200` either way.
 
 ### GDAL / ogr2ogr with API Key
 
-```bash
-# List collections (including private ones accessible to your key)
-ogrinfo --config GDAL_HTTP_HEADERS "X-Api-Key: YOUR_KEY" "OAPIF:{your-server}/api/"
+Save `X-Api-Key: <key>` on one line in a private `key.txt`. Replace the key,
+server and collection ID placeholders to list accessible collections and download one.
 
-# Download a private collection
-ogr2ogr -f GPKG out.gpkg --config GDAL_HTTP_HEADERS "X-Api-Key: YOUR_KEY" "OAPIF:{your-server}/api/" {collection-id}
+```bash
+ogrinfo --config GDAL_HTTP_HEADER_FILE key.txt "OAPIF:{your-server}/api/"
+ogr2ogr -f GPKG out.gpkg --config GDAL_HTTP_HEADER_FILE key.txt "OAPIF:{your-server}/api/" {collection-id}
 ```
 
 ### QGIS with API Key
 
-In the WFS / OGC API Features connection dialog, append `?api_key=YOUR_KEY`
-to the server URL (the connection dialog cannot send custom headers; this is
-the main remaining use of the deprecated query parameter).
+In QGIS 4.4, use API Header authentication with your key as the `X-Api-Key`
+value, or Basic with any username and the key as the password. If the client
+waits for a Basic challenge, use `{your-server}/api/desktop`.
 """
 
 _OPENAPI_TAGS = [

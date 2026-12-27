@@ -191,9 +191,6 @@ GEOLENS_INSTALL_DIR=geolens bash <(curl -fsSL https://raw.githubusercontent.com/
 GEOLENS_ADMIN_USERNAME=admin \
 GEOLENS_ADMIN_PASSWORD="$(openssl rand -base64 24)" \
 bash scripts/install.sh
-
-# Upgrade an existing install to the newest release
-bash scripts/install.sh --upgrade
 ```
 
 `--help` lists the options. An unknown option stops the installer with exit code
@@ -212,15 +209,41 @@ latest published stable release. If the lookup fails, retry or set
 `GEOLENS_REF` to a tag or branch you trust. A fresh install can build that
 same checkout from source if the image pull fails.
 
-For a mirror, the installer selects the highest `vX.Y.Z` tag. Only mirror
-tags you have verified. A mirror with no stable tags installs its default
+For a fresh install from a mirror without `GEOLENS_REF`, the installer
+selects the highest stable top-level `vX.Y.Z` tag. Mirror only tags you
+trust. If the mirror has no stable tags, the installer builds its default
 branch from source.
 
-Re-running the installer keeps the version and Compose files saved in
-`.env`. If the image pull fails on an existing prebuilt install, the script
-stops. The installer also stops if it finds an open upgrade or a lock from
-an earlier run. Follow [the recovery steps](../RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
-before restarting. To change versions, [stage the upgrade helpers](../UPGRADING.md#stage-the-upgrade-helpers).
+Before upgrading a prebuilt install, [save a recovery set](../UPGRADING.md#save-a-recovery-set).
+On 1.37 and earlier, [stage the new helpers](../UPGRADING.md#stage-the-upgrade-helpers)
+and run the staged upgrade script directly. The older installer can hand off
+to a script that restarts writers after a failed migration. If that already
+happened, [recover the original database](../RUNBOOK.md#if-an-older-script-made-the-failed-attempt)
+before retrying.
+
+For an external database, [confirm the backup and run the upgrade helper](../UPGRADING.md#upgrade-with-an-external-database)
+directly. The installer can't pass `--external-db-backup-taken`.
+
+For a bundled database, use the 1.38 installer and compatible helpers to
+upgrade to the latest stable release from the install directory.
+
+```bash
+# Bundled database only, with the 1.38 installer and compatible helpers
+bash scripts/install.sh --upgrade
+```
+
+The 1.38 installer can also offer an upgrade at the terminal. Unless you
+accept or pass `--upgrade`, it keeps the version and Compose files saved
+in `.env`. If the image pull fails, the installer stops.
+
+With `--upgrade`, the installer stops if it can't find a stable release.
+It also stops if a newer release is available but the installed helpers
+are missing or incompatible. In that case,
+[stage the upgrade helpers](../UPGRADING.md#stage-the-upgrade-helpers).
+
+An open upgrade or a lock from an earlier run also stops the installer.
+Follow [the recovery steps](../RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before restarting.
 
 The installer keeps existing `.env` values, including your
 `JWT_SECRET_KEY`. Only missing or empty values are

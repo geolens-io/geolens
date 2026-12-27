@@ -386,7 +386,7 @@ SH
     if older_compose_backup; then fail "an older Compose file can write files of uid 1001"; fi
     grep -q '/backups/.*Permission denied' "$WORK/older.log" \
         || { cat "$WORK/older.log"; fail "the backup before the reversal failed for another reason"; }
-    awk '/^## / { on = $0 == "## Backups run without root" } on && /^```/ { code = !code; next } on && code' \
+    awk '/^##+ / { on = $0 ~ /^#+ Backups run without root$/ } on && /^```/ { code = !code; next } on && code' \
         "$REPO_ROOT/UPGRADING.md" | sed "s/^project=.*/project='$PROJECT'/" > "$WORK/reversal.sh"
     grep -q "^project='$PROJECT'$" "$WORK/reversal.sh" || fail "UPGRADING.md has no command that returns the files to root"
     bash "$WORK/reversal.sh" >/dev/null
