@@ -135,14 +135,20 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // By the time the dock's ResizeObserver runs, the shorter log can make
-  // someone reading the latest answer appear to have scrolled back.
-  const logPosition = useRef<number | 'bottom'>(0);
+  // A shorter dock can make a reader at the bottom appear to have scrolled
+  // back. Remember their position before the ResizeObserver runs.
+  const logPosition = useRef<LogPosition>(0);
   const restoreLog = useCallback((log: HTMLDivElement | null) => {
     if (!log) return;
-    log.scrollTop = logPosition.current === 'bottom'
-      ? log.scrollHeight - log.clientHeight
-      : logPosition.current;
+    const position = logPosition.current;
+    if (position === 'bottom') {
+      log.scrollTop = log.scrollHeight - log.clientHeight;
+    } else if (typeof position === 'number') {
+      log.scrollTop = position;
+    } else {
+      const row = log.children.item(position.index);
+      if (row instanceof HTMLElement) log.scrollTop = row.offsetTop + position.fraction * row.offsetHeight;
+    }
   }, []);
 
   // Expanded credits need the launcher height, its bottom offset and a gap.
@@ -374,15 +380,10 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
 
           <div
             ref={restoreLog}
-            className="flex-1 space-y-2 overflow-y-auto px-3 py-2"
+            className="relative flex-1 space-y-2 overflow-y-auto px-3 py-2"
             role="log"
             aria-live="polite"
-            onScroll={({ currentTarget: log }) => {
-              // scrollIntoView stops at the end marker, before the bottom padding.
-              logPosition.current = log.scrollHeight - log.clientHeight - log.scrollTop <= 9
-                ? 'bottom'
-                : log.scrollTop;
-            }}
+            onScroll={({ currentTarget }) => { logPosition.current = getLogPosition(currentTarget); }}
           >
             {messages.length === 0 && (
               <div className="space-y-1 py-6 text-center">
@@ -495,6 +496,26 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
     </div>
     </>
   );
+}
+
+type LogPosition = number | 'bottom' | { index: number; fraction: number };
+
+function getLogPosition(log: HTMLDivElement): LogPosition {
+  const { scrollTop, scrollHeight, clientHeight } = log;
+  // scrollIntoView stops at the end marker, before the bottom padding.
+  if (scrollHeight - clientHeight - scrollTop <= 9) return 'bottom';
+
+  // The dialog can wrap prose differently. Anchor to the first visible
+  // message and keep the reader's place within a long reply.
+  for (let index = 0; index < log.children.length; index++) {
+    const row = log.children[index];
+    if (!(row instanceof HTMLElement)) continue;
+    const { offsetTop, offsetHeight } = row;
+    if (offsetHeight && offsetTop + offsetHeight > scrollTop) {
+      return { index, fraction: (scrollTop - offsetTop) / offsetHeight };
+    }
+  }
+  return scrollTop;
 }
 
 function ChatWindow({ modal, onClose, inputRef, launcherRef, children }: {

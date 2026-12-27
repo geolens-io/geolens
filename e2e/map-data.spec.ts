@@ -439,6 +439,35 @@ test.describe('Viewer Map data panel', () => {
       }
     });
 
+    test('Ask AI keeps the question in view when long answers rewrap in the modal', async ({ page }) => {
+      await page.setViewportSize({ width: 920, height: 456 });
+      await mockChatAvailability(page);
+      const explanation = 'The points cluster along the river near the center of the map. '.repeat(30);
+      await page.route('**/api/ai/chat/stream/', (route) => route.fulfill({
+        contentType: 'text/event-stream',
+        body: `event: done\ndata: ${JSON.stringify({ explanation })}\n\n`,
+      }));
+
+      const launcher = await openViewer(page, mapId);
+      await page.getByRole('button', { name: 'Ask AI' }).press('Enter');
+      const chat = page.getByRole('dialog', { name: 'Ask AI' });
+      const composer = chat.getByRole('textbox');
+      const questions = ['Where are the points?', 'Which points are closest?'];
+      for (const [index, question] of questions.entries()) {
+        await composer.fill(question);
+        await composer.press('Enter');
+        await expect(chat.getByText(/^The points cluster/)).toHaveCount(index + 1);
+      }
+      const passage = chat.getByText(questions[1], { exact: true });
+      await passage.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await expect(passage).toBeInViewport({ ratio: 1 });
+      await expect(composer).toBeFocused();
+
+      await page.setViewportSize({ width: 920, height: 320 });
+      await expect(launcher).toBeHidden();
+      await expect(passage).toBeInViewport({ ratio: 1 });
+    });
+
     test('opening Map data keeps focus and preserves the Ask AI draft', async ({ page }) => {
       await page.setViewportSize({ width: 920, height: 456 });
       await mockChatAvailability(page);
