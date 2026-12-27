@@ -135,6 +135,16 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // By the time the dock's ResizeObserver runs, the shorter log can make
+  // someone reading the latest answer appear to have scrolled back.
+  const logPosition = useRef<number | 'bottom'>(0);
+  const restoreLog = useCallback((log: HTMLDivElement | null) => {
+    if (!log) return;
+    log.scrollTop = logPosition.current === 'bottom'
+      ? log.scrollHeight - log.clientHeight
+      : logPosition.current;
+  }, []);
+
   // Expanded credits need the launcher height, its bottom offset and a gap.
   const dockRef = useRef<HTMLDivElement>(null);
   const launcherVisible = isAIAvailable && !open;
@@ -362,7 +372,18 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
             </Button>
           </div>
 
-          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-2" role="log" aria-live="polite">
+          <div
+            ref={restoreLog}
+            className="flex-1 space-y-2 overflow-y-auto px-3 py-2"
+            role="log"
+            aria-live="polite"
+            onScroll={({ currentTarget: log }) => {
+              // scrollIntoView stops at the end marker, before the bottom padding.
+              logPosition.current = log.scrollHeight - log.clientHeight - log.scrollTop <= 9
+                ? 'bottom'
+                : log.scrollTop;
+            }}
+          >
             {messages.length === 0 && (
               <div className="space-y-1 py-6 text-center">
                 <p className="text-sm text-muted-foreground">{t('viewer.ai.emptyHint')}</p>

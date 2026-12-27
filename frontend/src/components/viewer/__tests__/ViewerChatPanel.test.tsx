@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@/test/test-utils';
+import { act, fireEvent, render, screen, waitFor } from '@/test/test-utils';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@/api/client';
 import { streamChatMessage } from '@/api/maps';
@@ -124,7 +124,7 @@ describe('ViewerChatPanel', () => {
     expect(mockStream).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])('keeps the draft when the dock shrinks with chat focused: %s', async (focused) => {
+  function mockDockResize() {
     let resize: () => void;
     vi.stubGlobal('ResizeObserver', class {
       constructor(callback: () => void) { resize = callback; }
@@ -132,6 +132,42 @@ describe('ViewerChatPanel', () => {
       disconnect() {}
     });
     const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+    return () => {
+      height.mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'log' ? 400 : 120;
+      });
+      act(() => resize());
+    };
+  }
+
+  it.each([
+    { scrollTop: 250, expected: 250 },
+    { scrollTop: 800, expected: 600 },
+  ])('preserves transcript position from $scrollTop when focused chat becomes modal', async ({ scrollTop, expected }) => {
+    const shrinkDock = mockDockResize();
+    setAvailable(true);
+    mockStream.mockImplementation(async function* () {
+      yield { event: 'done', data: { explanation: 'Map details. '.repeat(100) } };
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await user.type(screen.getByRole('textbox'), 'Details?{Enter}');
+    await screen.findByText(/Map details/);
+    await user.click(screen.getByRole('textbox'));
+
+    const log = screen.getByRole('log');
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+    Object.defineProperty(log, 'clientHeight', { value: 200 });
+    log.scrollTop = scrollTop;
+    fireEvent.scroll(log);
+
+    shrinkDock();
+    expect(screen.getByRole('log').scrollTop).toBe(expected);
+  });
+
+  it.each([true, false])('keeps the draft when the dock shrinks with chat focused: %s', async (focused) => {
+    const shrinkDock = mockDockResize();
     setAvailable(true);
     const user = userEvent.setup();
     render(<button>Map data</button>);
@@ -142,8 +178,7 @@ describe('ViewerChatPanel', () => {
     await user.keyboard('How many points?');
     if (!focused) await user.click(launcher);
 
-    height.mockReturnValue(120);
-    act(() => resize());
+    shrinkDock();
     if (!focused) {
       expect(launcher).toHaveFocus();
       await user.click(screen.getByRole('button', { name: 'Ask AI' }));

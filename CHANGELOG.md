@@ -371,6 +371,8 @@ restart and what to do when an upgrade fails partway.
   by moving the controls to the next line.
 - On a small screen, open the map description to read the full title and
   scroll through the text with the keyboard. Press Escape to close it.
+- Ask AI keeps your place in the conversation when the map gets too short
+  for the side panel and the chat opens in a dialog.
 - On short screens, the map's data table can open full screen so you can
   read a row and reach the filters. The keyword search in the catalog stays
   in view as you scroll through the choices.

@@ -9,6 +9,7 @@ test.describe('Import sources on a phone', () => {
     await page.addInitScript(() => localStorage.setItem('i18nextLng', 'de'));
     await page.goto('/import');
     const sources = page.getByRole('navigation', { name: 'Importquellen' });
+    await expect(sources.getByRole('button', { name: 'Tabelle registrieren' })).toBeVisible();
     await sources.getByRole('button', { name: 'Datei-URL' }).focus();
     for (const name of ['Tabelle registrieren', 'Service-URL', 'STAC-Katalog']) {
       await page.keyboard.press('Tab');
