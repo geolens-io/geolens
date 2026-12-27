@@ -492,6 +492,13 @@ def test_export_keeps_a_contact_link_after_a_complete_host(host, gap):
         "Open https://maps.example:8443{gap}EPSG:4326 by maps@city.example",
         "Open https://maps.example:8443{gap}1:25,000 by maps@city.example",
         "Open https://maps.example:8443{gap}WGS84 by maps@city.example",
+        "Siehe https://maps.example:8443{gap}für Karten im Maßstab 1:25.000 von maps@city.example",
+        "Visita https://maps.example:8443{gap}a escala 1:25.000 de maps@city.example.",
+        "Voir https://maps.example:8443{gap}au 1 : 25\u202f000 par maps@city.example.",
+        "地图 https://maps.example:8443{gap}1：25，000 制图 maps@city.example。",
+        "地图 https://maps.example{gap}联系人 maps@city.example。",
+        "地图 https://maps.example:8443{gap}（maps@city.example）",
+        "地图 https://maps.example:8443{gap}联系人：maps@city.example！",
         "Open https://maps.example:8443 for 1:25000 maps{gap}by maps@city.example",
     ],
 )
@@ -574,6 +581,10 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
     ("written", "kept"),
     [
         ("https://u:FIRST@maps.example/a?{gap}sig=SECOND", "{base}"),
+        (
+            "https://user.example:123{gap}Contact:maps@city.example{gap}?token=FIRST",
+            "https://city.example",
+        ),
         ("https://u:FIRST@maps.example/a{gap}?sig=SECOND", "{base}"),
         ('<a href="{base}?id=1{gap}&token=FIRST">Map</a>', '<a href="{base}">Map</a>'),
         ("<a href='{base}?{gap}sig={gap}SECOND'>Map</a>", "<a href='{base}'>Map</a>"),
@@ -1069,6 +1080,10 @@ def test_export_treats_nearby_links_in_one_field_independently(
     "query",
     [
         "?token=FIRST&where=NAME='York'&sig=SECOND",
+        "?token=FIRST&where=POP<100&sig=SECOND",
+        "?where=POP<100&amp;sig=SECOND",
+        "?where=POP&lt;=100&#38;sig&#61;SECOND",
+        "?url=https://data.example/layer?where=POP<100&sig=SECOND",
         "?token&#61;FIRST",
         "?token&#61;\nfirst",
         "?token=FIRST\nSECOND",

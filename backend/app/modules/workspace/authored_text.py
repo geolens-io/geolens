@@ -40,7 +40,8 @@ _WORD_RE = re.compile(r"\S+")
 _NEXT_WORD_RE = re.compile(r"(\s+)(\S+)")
 _LINE_BREAK_RE = re.compile(r"\r\n|[\r\n\x85\u2028\u2029]")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:/?>|[\s/])")
-_UNQUOTED_RE = re.compile(r"""(?:='[^'<>]*'|="[^"<>]*"|[^<>\s])+""")
+# A literal < in a filter stays in the attribute. Only > ends the opening tag.
+_UNQUOTED_RE = re.compile(r"""(?:='[^'>]*'|="[^">]*"|[^>\s])+""")
 # A bare word may continue a split token. Only trust attributes that
 # HTML uses without a value, including a download with no suggested name.
 _ATTRIBUTE_RE = re.compile(
@@ -114,15 +115,19 @@ _HOST_RE = re.compile(
     r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?",
     re.IGNORECASE,
 )
-_CONTACT_LABEL = r"(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo)"
-_CONTACT_LINE_RE = re.compile(rf"\b{_CONTACT_LABEL}:?\s+\S*@")
+_CONTACT_LABEL = (
+    r"(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo|联系人)"
+)
+_CONTACT_LINE_RE = re.compile(rf"\b{_CONTACT_LABEL}[:：]?\s+\S*@")
+_CONTACT_OPENERS = "\"'(<[*（【《“‘"
+_CONTACT_PREFIX = rf"[{re.escape(_CONTACT_OPENERS)}]*"
 _MENTION_RE = re.compile(
-    rf"[\"'(<\[*]*(?:{_CONTACT_LABEL}:)?"
-    r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*]*"
+    rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
+    r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
 _PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
 _NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
-_MAP_NUMBER_RE = re.compile(r"[A-Z]+:\d+|1:\d+(?:,\d{3})*|WGS84")
+_MAP_NUMBER_RE = re.compile(r"[A-Z]+:\d+|1:\d+(?:[.,'’．，]\d{3})*|WGS84")
 _PLAIN_NUMBER_RE = re.compile(r"\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
 _KEY_RUN_RE = re.compile(r"[A-Za-z0-9]{8}[A-Za-z\d]*")
 # How many words of a broken credential may look like a person's before one like that.
@@ -253,10 +258,8 @@ def _target_closer(text: str, start: int) -> str | None:
         return ")"
     if opener not in ('"', "'"):
         return None
-    before = opened - 2
-    while before >= 0 and text[before].isspace():
-        before -= 1
-    return opener if before >= 0 and text[before] == "=" else None
+    end = _before_spaces(text, opened - 1)
+    return opener if text.endswith("=", 0, end) else None
 
 
 def _starts_markup(text: str, at: int) -> bool:
@@ -543,7 +546,8 @@ def _continued_query_end(
             if closed or (new_query and closer is None):
                 break
             continue
-        if closed:
+        # Sentence punctuation can close the contact following the host.
+        if closed and (assignment or not _MENTION_RE.fullmatch(word)):
             return stop, True
         if assignment and (assigned_here or awaiting_value or following):
             end = stop
@@ -640,13 +644,13 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     local = word.partition("@")[0]
     if (
         name != authority
-        or word[0] in "\"'(<[*"
+        or word[0] in _CONTACT_OPENERS
         or ":" in local
         or between.rstrip().endswith(":")
         or _CONTACT_LINE_RE.search(between + word)
     ):
         return True
-    words = between.split()
+    words = re.sub(r"\b1\s*:\s*(?=\d)", "1:", between).split()
     # Digit groups can continue a numeric password across any kind of space.
     if port and (words or local.isdigit()) and all(part.isdigit() for part in words):
         return False
@@ -656,7 +660,11 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     notation = {part for part in words if _MAP_NUMBER_RE.fullmatch(part.strip(_TAIL))}
     # A single word can continue a wrapped password.
     if notation or "\t" in between or _LINE_BREAK_RE.search(between) or ":" in between:
-        if not host or not local or " " not in between:
+        if (
+            not host
+            or not local
+            or not re.search(r"[^\S\t\r\n\x85\u2028\u2029]", between)
+        ):
             return False
         if sum(part.strip(_TAIL).isalpha() for part in words) < (1 if notation else 2):
             return False
@@ -712,6 +720,10 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     limit = _link_limit(text, start, end, name)
     rest = text[start:limit]
+    # A full-width colon makes a joined authority fail URL parsing even
+    # before the contact's @. Keep offsets intact for the original text.
+    if "：" in rest:
+        rest = re.sub(rf"(\b(?:{_CONTACT_LABEL}|1)\s*)：", r"\1:", rest)
     words = [(m.start(), m.end()) for m in _WORD_RE.finditer(rest, end - start)]
     at = to = end - start
     for _ in range(_MAX_FALSE_STARTS):
