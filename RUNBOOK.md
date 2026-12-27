@@ -1086,9 +1086,11 @@ provider. A staging backup can skip local export files left behind after
 a switch. Keep the old volume and its marker until you verify recovery.
 
 Return to your restore procedure to start the application. Once you verify
-recovery, resume Compose backups with `docker compose up -d backup` if
-previously enabled. Check the first new archive locally and offsite if
-configured before discarding the saved copies.
+recovery, check your backups before discarding the saved copies. For external
+Postgres, leave `backup` disabled and verify fresh snapshots and file backups.
+For bundled Postgres, resume previously enabled backups with
+`docker compose up -d backup`. Check the first new archive locally and
+offsite if configured.
 
 ### Retry a failed archive copy
 
@@ -1354,14 +1356,16 @@ the volume for as long as you store files there. The service checks staging
 against the bundled catalog. If the external database is the only one that
 knows about an export, the service can fail to archive it.
 
-After moving to the external database and verifying your file backup, follow
-these steps.
+Before starting the stack against an external database, verify the new
+backups. Use the installation's Compose project and file list.
 
-1. Copy the last dumps of the old database out of the volume, then store the
-   folder on another machine. It holds your data and password hashes.
+1. Stop any existing `backup` container and confirm it stopped. Copy the
+   old dumps to another machine. The folder holds data and password hashes.
+   If you never ran bundled backups, skip to step 2. If you already use
+   the override below, verify it in step 3.
 
    ```bash
-   docker compose stop backup
+   docker compose --project-directory . stop backup
    project='<project>'
    docker volume inspect "${project:?}_backup_data" >/dev/null &&
    mkdir -m 700 ./geolens-backups &&
@@ -1373,34 +1377,93 @@ these steps.
                     chmod 700 /out'
    ```
 
-2. Leave the backup service stopped. Add `--scale backup=0` whenever you
-   run `docker compose up -d` for the whole stack. `scripts/upgrade.sh`
-   starts the service again, so stop it after each upgrade. Continue to
-   check both the provider's snapshots and your file backups.
+2. Put `backup` in an inactive profile. `scripts/upgrade.sh` starts the
+   whole stack, and `backup` takes a dump on startup. Scaling it to zero
+   still leaves it on the helper's list of services that must be healthy.
+   Save this override as `external-db.yml` in the install directory.
+
+   ```yaml
+   services:
+     backup:
+       profiles: ["bundled-backup"]
+   ```
+
+3. Append `:external-db.yml` to the full `COMPOSE_FILE` list in `.env`.
+   For example, use `COMPOSE_FILE=docker-compose.prod.yml:external-db.yml`
+   for prebuilt images without other overrides. For source builds, start
+   the list with `docker-compose.yml`. Preserve existing overrides in order.
+   Clear any conflicting shell export and include the override last if
+   you pass explicit `-f` flags.
+
+   ```bash
+   unset COMPOSE_FILE
+   docker compose --project-directory . config --services
+   ```
+
+   Before each start, upgrade, retry or rollback, check that the command
+   succeeds and lists the expected services without `backup`. Check both
+   releases before upgrading. Never enable `bundled-backup` or `*` in
+   `COMPOSE_PROFILES` or `--profile`. Naming `backup` explicitly can start
+   it even with the profile off. Ignore installer and upgrade prompts to
+   restart it. Keep checking provider snapshots and file backups.
 
 For a separate logical backup, run `pg_dump` in the bundled `db` container.
 The container must be running and its client must be at least as new as
 the source server's major version.
-Set `db_host` to the external database host as seen from the container.
-Export `PGPASSWORD`. Use the migration login if it can read all the data,
-including runtime-owned tables. Otherwise use an authorized backup login.
-Adjust the port, user and database name if they differ from the example.
+
+Set `db_host` to the provider's DNS name as seen from `db`. It must match
+the server certificate. Set `provider_ca` to the absolute path of the
+provider's public CA bundle on the host. Copy it into `db` and check that
+the client can read it before supplying credentials. The backup service's
+certificate mount doesn't reach `db`.
 
 ```bash
-umask 077
-TMP="$(mktemp geolens_external.dump.XXXXXX)" \
-  && docker compose exec -T -e PGPASSWORD db \
-       pg_dump -h "${db_host:?}" -p 5432 -U geolens -Fc geolens > "$TMP" \
-  && mv "$TMP" "geolens_external-$(date -u +%Y%m%d-%H%M%S).dump"
+ca_dir=$(docker compose exec -T db sh -ec '
+  umask 077
+  dir=$(mktemp -d)
+  cat > "$dir/ca.pem"
+  test -s "$dir/ca.pem"
+  test -r "$dir/ca.pem"
+  printf "%s" "$dir"
+' < "${provider_ca:?}")
 ```
 
-If it fails, delete the `geolens_external.dump.*` file it left.
-If the server requires TLS, export `PGSSLMODE=require` and add `-e PGSSLMODE`.
-The dump records object owners and grants. Save role definitions, role
-memberships and database grants separately, and take a matching file backup.
+Stop if any command fails. Before taking the dump, stop every writer,
+including all API and worker replicas, tile seeders and any other clients
+that change the database or files. Keep them stopped until you have the
+dump, role information and matching copies of `upload_staging` and any
+buckets. If a writer resumes early, take the whole set again.
+
+Export `PGPASSWORD` in the same shell. Use the migration login if it can
+read all the data, including runtime-owned tables. Otherwise use an
+authorized backup login. Adjust the port, user and database name below.
+
+```bash
+(
+  umask 077 &&
+  export PGSSLMODE=verify-full PGSSLROOTCERT="${ca_dir:?}/ca.pem" &&
+  TMP="$(mktemp geolens_external.dump.XXXXXX)" &&
+  docker compose exec -T -e PGSSLMODE -e PGSSLROOTCERT -e PGPASSWORD db \
+    pg_dump -h "${db_host:?}" -p 5432 -U geolens -Fc geolens > "$TMP" &&
+  docker compose exec -T db pg_restore -f /dev/null < "$TMP" &&
+  dump="geolens_external-$(date -u +%Y%m%d-%H%M%S).dump" &&
+  test ! -e "$dump" && test ! -L "$dump" &&
+  mv -n "$TMP" "$dump" && test ! -e "$TMP" &&
+  echo "Verified dump: $dump"
+)
+```
+
+Continue only after the verification message. The dump records object
+owners and grants. Save role definitions, memberships and database grants
+separately. Take the matching file backups before resuming writes.
 
 Stop all writers, tile seeders and backups before restoring. Keep them
-stopped until the checks below pass.
+stopped until the checks below pass. Before supplying credentials to any
+restore client, set `PGSSLMODE=verify-full` and `PGSSLROOTCERT` to the
+destination provider's trusted CA file on that client. Use a hostname that
+matches the destination certificate. For a container, copy the CA there
+and pass both settings to each command, including `pg_restore`. Stop on
+any certificate error.
 
 1. Create an empty database from `template0` on a server at least as new
    as the `pg_dump` client. Skip `scripts/init-db.sh` and migrations before
@@ -1474,9 +1537,9 @@ release with the worker stopped.
 
 **Step 1: Restore the database from a provider snapshot or PITR.**
 
-Run `docker compose stop backup` first. Stop the API, workers and tile seeders.
-Keep them stopped through step 2. Save a separate copy of the current
-catalog and storage.
+Stop the API, workers and tile seeders. Keep them stopped through step 2.
+[Exclude the bundled backup service](#back-up-an-external-database) and
+save a separate copy of the current catalog and storage.
 
 | Provider | Documentation entry point |
 |---|---|
@@ -2542,7 +2605,9 @@ always check the collector files.
 
 ## 5. Incident response — data loss
 
-For bundled Postgres, [check the restore target](#canonical-restore-entry-point)
+For managed Postgres, [exclude the service](#back-up-an-external-database)
+and go to step 1. For bundled Postgres,
+[check the restore target](#canonical-restore-entry-point)
 before stopping anything. Stop the backup service and keep it stopped
 until the restored data checks out (step 2 says why).
 
@@ -2662,7 +2727,10 @@ end before trusting the data.
 
 ### 6. Post-incident notes
 
-- Record the incident timestamp, affected data range, and dump used.
+Record the incident timestamp, affected data range and recovery point.
+For managed Postgres, verify new snapshots and file backups. For bundled
+Postgres, check the backup service as follows.
+
 - Confirm whether the S3 offsite copy covered the recovery window
   (`docker compose logs backup | grep 'S3 upload complete'`).
 - If the backup cycle missed the recovery window, review `BACKUP_SCHEDULE` and
@@ -2691,11 +2759,15 @@ set of server binaries.
 Read the [upgrade notes](UPGRADING.md#notes-by-version) for every release
 you'll cross. If `catalog.tenants` has rows, follow the Cloud overlay's
 restore runbook. Otherwise [save a recovery set](UPGRADING.md#save-a-recovery-set)
-with the matching files and roles. Run each step separately and stop if
-any command fails. If you already stopped the PG 17 stack after verifying
-the dump, keep that dump and recovery set. Resume at step 2 with the old
-volume intact or at step 3 with a fresh PG 18 volume. Never take the
-pre-upgrade backup from a new cluster.
+with the matching files and roles. Record the database owner, role
+memberships and database privileges, including access for `PUBLIC`, while
+you can still check them on PG 17. Keep these records with the recovery set.
+
+Run each step separately and stop if any command fails. If you already
+stopped the PG 17 stack after verifying the dump, keep that dump and
+recovery set. Resume at step 2 with the old volume intact or at step 3
+with a fresh PG 18 volume. Never take the pre-upgrade backup from a new
+cluster.
 
 **1. Save and verify a final PG 17 dump.** Keep all writers and the backup
 service stopped. A write after the dump starts would be missing from the
@@ -2825,14 +2897,28 @@ records. If the PG 17 volume from step 2 is intact, verify that `db` mounts
 that volume at `/var/lib/postgresql/data`. Start only the database with
 `docker compose up -d --wait db`.
 
-If the original volume is lost or damaged, have the database operator
-restore the verified PG 17 dump and roles on fresh PG 17 storage with only
-`db` running. Don't use the old `restore.sh`. It can restart stopped API and
-worker containers even after a failed restore.
+If the original volume is lost or damaged, keep only `db` running on
+fresh PG 17 storage. Don't use the old `restore.sh`. It can restart stopped
+API and worker containers even after a failed restore. Have the database
+operator recover the original roles and memberships, then restore the
+verified PG 17 dump with object ownership and grants intact.
 
-Verify the server version and the previous release's schema. Restore the
-matching files and check them against the catalog before starting the
-application. Start backups last. A PG 18 dump can't be used for this rollback.
+The dump doesn't recreate the database itself. Restore its owner and
+database grants from the original access records. Check `CONNECT` for
+`PUBLIC` and each login, including any separate tile login. Revoke the
+default `PUBLIC` access if the original database denied it. Check schema,
+table and sequence owners, privileges and default grants, including
+`USAGE` on `data` and `SELECT` on its tables for `geolens_reader`.
+Test connections and permissions with the original logins, including any
+separate runtime, migration, tile or backup login. Keep writers and backups
+stopped if you can't establish or verify the original permissions.
+
+For either volume, verify the server version and the previous release's
+schema. Restore the matching files and check them against the catalog
+before starting the application. If the newer backup service changed
+file ownership, [return the backup files to their previous owners](UPGRADING.md#backups-run-without-root)
+while the service is stopped. Start backups last. A PG 18 dump can't be
+used for this rollback.
 
 Pre-upgrade dumps are timestamped and accumulate in `./backups/pre-upgrade/`;
 nothing prunes that directory, deliberately, so a retry can never destroy the
@@ -3678,6 +3764,10 @@ pre-conversion files back, extract the staging archive as §2 describes and the
 [UPGRADING.md](UPGRADING.md) has the command. When an upgrade fails, check
 which step `scripts/upgrade.sh` reached before restarting services.
 
+For external Postgres, [check the backup profile](#back-up-an-external-database)
+before any retry or restart, including after a successful migration.
+Ignore any prompt to restart `backup`.
+
 ### What stops, and for how long
 
 The outage starts when you stop `api` and `worker` to
@@ -3700,7 +3790,7 @@ The other services behave as follows:
 | --- | --- |
 | `db` | Up for the dump and the migrations. The script recreates it in between if its image or mounted files changed. |
 | `valkey` | Up until the final start, which recreates it if its image changed. |
-| `backup` | Stopped, if you [saved a recovery set](UPGRADING.md#save-a-recovery-set) first. The final start brings it back. |
+| `backup` | Stopped, if you [saved a recovery set](UPGRADING.md#save-a-recovery-set) first. The final start brings it back for bundled Postgres. |
 | `frontend` | Up, still serving the previous release's UI shell. |
 | `titiler` | Up, but it is only reachable through `api`, so raster tiles stop with it. |
 
@@ -3916,6 +4006,10 @@ docker compose --project-directory . ps -a migrate api worker
 
 [Confirm the migration has stopped](#if-the-script-itself-dies-mid-way)
 and use the [staged helpers](UPGRADING.md#stage-the-upgrade-helpers).
+For external Postgres,
+[keep the backup profile inactive](#back-up-an-external-database).
+Omit `backup` from `rm` commands and `--scale backup=0` from `up` commands.
+Keep `--scale worker=0` until you check the restored jobs and retention rules.
 If an older helper left no record, use the
 [older helper procedure](#if-an-older-script-made-the-failed-attempt) instead.
 
@@ -3965,9 +4059,9 @@ release. Then start the previous release without its worker or backups:
 `docker compose --project-directory . up -d --scale backup=0 --scale worker=0`.
 [Check retention rules and queued jobs](#start-the-old-worker-last), then
 start the worker with `docker compose --project-directory . up -d --scale backup=0`.
-The backup service takes a dump on startup. Once you
-[close the upgrade](#close-the-upgrade), resume backups with
-`docker compose --project-directory . up -d backup` if previously enabled.
+After you [close the upgrade](#close-the-upgrade), resume backups only
+for bundled Postgres if previously enabled. The service takes a dump as
+soon as you run `docker compose --project-directory . up -d backup`.
 
 #### If an older script made the failed attempt
 
@@ -3985,6 +4079,8 @@ staged helper could make a partly migrated database your rollback point.
    Stop here if any check fails or the result is uncertain.
 2. Set `GEOLENS_VERSION` in `.env` to the exact source release. Stop other
    writers and remove the containers that could migrate or change the data.
+   For external Postgres, [exclude the service](#back-up-an-external-database)
+   and omit `backup` from the command below.
 
    ```bash
    unset GEOLENS_VERSION
@@ -4027,8 +4123,10 @@ staged helper could make a partly migrated database your rollback point.
 
 #### Resume backups without upgrading
 
-If you stopped `backup` and are not retrying now, start it once both writers
-are ready. Set `source_version` to the exact release they run. `--no-deps`
+For external Postgres, leave `backup` disabled and check your snapshots
+and file backups. For bundled Postgres, restart `backup` once both writers
+are ready if you aren't retrying now.
+Set `source_version` to the exact release they run. `--no-deps`
 matters because `backup` depends on `migrate`, which could migrate the
 database. Keep `backup` stopped if any migration may have run.
 
@@ -4124,9 +4222,10 @@ an NFS export with `root_squash`, needs
 backups again.
 
 After an upgrade, [archive the record](#archive-the-rollback-record) now. After
-a rollback you have already done so. Then reopen access. If backups were
-enabled, check that the service has written a new dump, globals file and any
-required staging archive. Keep the [recovery set](UPGRADING.md#save-a-recovery-set)
+a rollback you have already done so. Then reopen access. For external
+Postgres, verify a fresh provider snapshot and matching file backups.
+For bundled Postgres with backups enabled, check for a new dump, globals
+file and any required staging archive. Keep the [recovery set](UPGRADING.md#save-a-recovery-set)
 until then, and its ArcGIS state copies for as long as you might resume a
 migration. After a rollback, resume only from a duplicate of the copy saved with
 the restored database.

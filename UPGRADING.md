@@ -117,14 +117,17 @@ worker to stop reading. A running export holds a PostgreSQL snapshot and
 can block a schema change. Stopping the CLI leaves the job on the server.
 
 Before the first attempt, [save a recovery set](#save-a-recovery-set).
-If you run the scheduled `backup` service, leave it stopped. The helper starts
+For external Postgres, check provider snapshots and file backups after
+upgrading.
+
+If you run `backup` for bundled Postgres, leave it stopped. The helper starts
 it after the migration succeeds. If the upgrade fails or you put it off,
 nothing restarts it for you.
 Follow the [recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
 to resume backups. After a restore,
 [reconcile storage](RUNBOOK.md#reconcile-storage-after-restore-or-rollback) first.
 
-After upgrading, check that a matching dump and globals file, any required
+For bundled Postgres, check that a matching dump and globals file, any required
 file archive, and `/backups/.last-success` are all newer than the new backup
 container's start time. Docker can report the service healthy using the old
 marker.
@@ -168,7 +171,10 @@ mounts for PostgreSQL, staging and backups still point to the same data.
 Check the storage provider and bucket or container too. Substitute the actual
 mounts throughout recovery. Stop if you can't verify them.
 
-The dump that `scripts/upgrade.sh` takes covers the database only. Backup
+For external Postgres, [exclude the bundled backup](RUNBOOK.md#back-up-an-external-database)
+before continuing. Use **Independent copies** after stopping writers.
+
+For bundled Postgres, the upgrade helper dumps only the database. Backup
 rotation keeps one set per day, so the first backup after the upgrade replaces
 any earlier set from that day. Before the first attempt, copy a complete set
 out of the backup volume.
@@ -186,8 +192,9 @@ out of the backup volume.
    docker compose --project-directory . stop api worker
    ```
 
-   Confirm the writers have stopped. If you don't run `backup`, go straight
-   to **Independent copies** below. Otherwise restart it and follow its log.
+   Confirm the writers have stopped. For an external database, or if you
+   don't run `backup`, go straight to **Independent copies** below.
+   Otherwise restart `backup` and follow its log.
 
    ```bash
    docker compose --project-directory . restart backup
@@ -370,7 +377,10 @@ taken before the attempt that created `rollback.txt`.
 [Check the upgrade database](#check-the-upgrade-database) first. When the
 helper detects an external database, it skips the dump and requires
 `--external-db-backup-taken`. This flag only confirms your backup. It
-doesn't select the database.
+doesn't select the database or disable the bundled backup service.
+Before every attempt,
+[check the inactive profile](RUNBOOK.md#back-up-an-external-database)
+with the same Compose files and shell the helper will use.
 
 The API also migrates `DATABASE_URL_OVERRIDE` on startup unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set.
@@ -1758,6 +1768,9 @@ Migrations move forward only, and `alembic downgrade` is **not** a supported
 rollback. [Check the rollback record against the database](RUNBOOK.md#check-the-rollback-record-against-the-database)
 before following any printed instructions. For an external database, use
 your own pre-upgrade backup in step 3.
+[Keep the backup profile inactive](RUNBOOK.md#back-up-an-external-database).
+Omit `backup` from step 2 and `--scale backup=0` from steps 4 and 5.
+Keep `--scale worker=0` in step 4.
 
 Confirm the migration has stopped before removing containers or restoring
 data. Use the same [staged helpers](#stage-the-upgrade-helpers) as the upgrade.
@@ -1847,9 +1860,9 @@ docker compose --project-directory . up -d --scale backup=0
 For step 6, [close the upgrade](RUNBOOK.md#close-the-upgrade). GeoLens can't
 block writes for you while you check it.
 
-The backup service takes a dump on startup. Once those checks pass, resume
-backups with `docker compose --project-directory . up -d backup` if previously
-enabled.
+If you used `backup` for bundled Postgres, resume it after those checks
+with `docker compose --project-directory . up -d backup`. It takes a dump
+on startup. For external Postgres, keep it disabled.
 
 Pause dataset and story sharing changes while rolling back. Ask editors to
 copy any unsaved text before reloading. Once the API and web app are both
