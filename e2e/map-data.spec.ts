@@ -403,6 +403,58 @@ test.describe('Viewer Map data panel', () => {
       }
     });
 
+    async function dockWithChatResult(page: Page, rowCount = 1) {
+      const coordinates = [FIRST_POINT.lng, FIRST_POINT.lat];
+      const result = {
+        type: 'show_query_result',
+        row_count: rowCount,
+        bbox: [...coordinates, ...coordinates],
+        geojson: {
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', geometry: { type: 'Point', coordinates }, properties: {} }],
+        },
+      };
+      await page.route('**/api/ai/chat/stream/', (route) => route.fulfill({
+        contentType: 'text/event-stream',
+        body: `event: actions\ndata: ${JSON.stringify({ actions: [result] })}\n\nevent: done\ndata: {"explanation":"Found one point."}\n\n`,
+      }));
+
+      const launcher = await openViewer(page, mapId);
+      const ask = page.getByRole('button', { name: 'Ask AI' });
+      await ask.tap();
+      const question = page.getByRole('dialog', { name: 'Ask AI' }).getByRole('textbox');
+      await question.fill('Show the westernmost point.');
+      await question.press('Enter');
+      await expect(page.getByText('Found one point.')).toBeVisible();
+      await page.keyboard.press('Escape');
+      const dismiss = page.getByRole('button', { name: 'Dismiss result' });
+      await dismiss.tap({ trial: true });
+      await launcher.tap();
+      const panel = page.getByRole('region', { name: 'Map data' });
+      await expect(panel).toBeVisible();
+      return { launcher, ask, dismiss, panel };
+    }
+
+    test('a reader can dismiss an Ask AI result above docked Map data', async ({ page }) => {
+      await page.setViewportSize({ width: 920, height: 466 });
+      await mockChatAvailability(page);
+      const { launcher, ask, dismiss, panel } = await dockWithChatResult(page);
+      const label = page.locator('span[aria-hidden="true"]').filter({ hasText: 'Result · 1 feature' });
+      for (const size of [{ width: 920, height: 466 }, { width: 320, height: 400 }]) {
+        await page.setViewportSize(size);
+        await dismiss.tap({ trial: true, timeout: 5_000 });
+        await label.tap({ trial: true });
+        await page.locator('.maplibregl-ctrl-fullscreen').tap({ trial: true });
+        await ask.tap({ trial: true });
+        await launcher.tap({ trial: true });
+      }
+      await page.setViewportSize({ width: 920, height: 466 });
+      await dismiss.tap();
+      await expect(dismiss).toHaveCount(0);
+      await expect(label).toHaveCount(0);
+      await expect(panel).toBeVisible();
+    });
+
     test('Ask AI keeps Stop available when the dock shrinks after sending with Enter', async ({ page }) => {
       await page.setViewportSize({ width: 920, height: 456 });
       await mockChatAvailability(page);
@@ -515,6 +567,57 @@ test.describe('Viewer Map data panel', () => {
       await expect(retry).toBeInViewport({ ratio: 1 });
       if (!(await retry.innerText()).trim()) await expect(retry.locator('svg')).toBeVisible();
       await retry.tap({ trial: true });
+    }
+
+    for (const width of [920, 320]) {
+      test(`a truncated Ask AI result stays clear of credits and Retry at ${width}px`, async ({ page }) => {
+        const viewport = { width, height: width === 920 ? 466 : 400 };
+        await page.setViewportSize(viewport);
+        await mockMissingBasemap(page);
+        const { launcher, ask, dismiss, panel } = await dockWithChatResult(page, 123_456);
+        const notice = page.getByRole('status').filter({ hasText: 'Basemap unavailable' });
+        const retry = notice.getByRole('button', { name: 'Try again' });
+        const badge = page.locator('.viewer-chat-result');
+        await expect(badge).toContainText('Result · 1 of 123,456 features');
+
+        const credits = page.locator('.maplibregl-ctrl-attrib-button');
+        const source = page.locator('.maplibregl-ctrl-attrib-inner').filter({ hasText: 'Survey team' });
+        if (!(await source.isVisible())) await credits.tap();
+        await expect(source).toBeVisible();
+        await dismiss.tap({ trial: true, timeout: 5_000 });
+        await credits.tap();
+        await expect(source).toBeHidden();
+
+        for (const size of width === 920 ? [920, 768, 456] : [455, 400, 320]) {
+          await page.setViewportSize({ width: size, height: size >= 768 ? 466 : 400 });
+          for (const [message, action] of [[notice, retry], [badge, dismiss]]) {
+            // The action must stay reachable while the reader scrolls through wrapped text.
+            await action.tap({ trial: true });
+            await action.press('End');
+            await expect.poll(() => message.evaluate((el) => ({
+              fits: el.scrollWidth <= el.clientWidth,
+              reachedEnd: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+            }))).toEqual({ fits: true, reachedEnd: true });
+            // A fading overlay scrollbar can cover the touch target as soon as the text stops moving.
+            expect(await action.evaluate((button) => {
+              const { left, top, width, height } = button.getBoundingClientRect();
+              return [0.25, 0.5, 0.75].every((part) =>
+                button.contains(document.elementFromPoint(left + width * part, top + height / 2)),
+              );
+            })).toBe(true);
+            await action.tap({ trial: true });
+          }
+          await page.getByRole('button', { name: 'Bookmarks' }).tap({ trial: true });
+          await page.locator('.maplibregl-ctrl-fullscreen').tap({ trial: true });
+          await ask.tap({ trial: true });
+          await launcher.tap({ trial: true });
+        }
+        await page.setViewportSize(viewport);
+        await retry.tap();
+        await dismiss.tap();
+        await expect(badge).toHaveCount(0);
+        await expect(panel).toBeVisible();
+      });
     }
 
     test('a missing basemap leaves the French notice and scale readable across the launcher breakpoint', async ({ page }) => {

@@ -339,21 +339,15 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   const Heading = open === 'dialog' ? DialogTitle : 'h2';
   return (
     <>
-      {/* The query overlay needs a badge and dismissal, or the orange
-          highlights are unexplained. Reuse the builder's badge; the viewer's
-          bottom-left column is occupied by BasemapToggle (bottom-8) and the
-          Map data button (bottom-20). */}
-      {/* The builder hosts this affordance in its layer stack
-          (EphemeralPreviewRow) and has no badge. The viewer has no layer stack
-          to host a row, so this badge is its only dismissal surface: removing
-          it leaves an orange overlay with no way to explain or dismiss it. */}
+      {/* The viewer has no layer stack, so the badge is the only way to
+          identify and dismiss the highlighted features. */}
       {ephemeralResult && (
         <EphemeralBadge
           featureCount={ephemeralResult.geojson.features.length}
           onDismiss={handleDismissEphemeral}
           truncated={ephemeralResult.truncated}
           totalCount={ephemeralResult.totalCount}
-          className="bottom-32 start-3"
+          className="viewer-chat-result bottom-32 start-3"
         />
       )}
     {/* Leave the rightmost 3.5rem for the problem reporter when errors are captured. */}

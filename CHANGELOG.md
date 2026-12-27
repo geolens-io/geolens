@@ -373,7 +373,8 @@ restart and what to do when an upgrade fails partway.
   scroll through the text with the keyboard. Press Escape to close it.
 - Ask AI keeps your place in the conversation when the map gets too short
   for the side panel and the chat opens in a dialog. You can still stop
-  a reply in progress.
+  a reply in progress and dismiss highlighted results while Map data is
+  open.
 - On short screens, the map's data table can open full screen so you can
   read a row and reach the filters. The keyword search in the catalog stays
   in view as you scroll through the choices.

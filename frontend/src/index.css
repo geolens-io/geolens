@@ -790,10 +790,56 @@ html [data-sonner-toaster][data-sonner-theme] {
     max-height: calc(100cqh - 2.75rem - 24px);
     overflow-y: auto;
   }
-  /* Leave the basemap picker clear on the left and the launcher below. */
-  .viewer-map-area > [role="status"] {
+  /* Match ViewerMap's expanded attribution width, including its phone breakpoint. */
+  .viewer-map-area:has(> .viewer-chat-result):has(.maplibregl-compact-show) {
+    --viewer-credit-width: calc(50% - 4.5rem);
+    @media (width < 400px) {
+      --viewer-credit-width: calc(50% - 1.75rem);
+    }
+  }
+  /* The notice and query result share the strip between the navigation
+   * and launchers, clear of the basemap picker on the left. */
+  .viewer-map-area > :is([role="status"], .viewer-chat-result) {
     --map-free-start: 5.5rem;
-    --map-free-end: 0.5rem;
+    --map-free-end: var(--viewer-credit-width, 0.5rem);
+    inset-inline-start: var(--map-free-start);
+    max-width: calc(100% - var(--map-free-start) - var(--map-free-end));
+  }
+  .viewer-map-area:has(> [role="status"]):has(> .viewer-chat-result) {
+    > :is([role="status"], .viewer-chat-result) {
+      max-width: calc((100% - var(--map-free-start) - var(--map-free-end) - 0.25rem) / 2);
+    }
+    > [role="status"] {
+      width: 25rem;
+      padding-inline-end: 1.125rem;
+      container: viewer-notice / inline-size;
+      align-items: safe center;
+      overflow-wrap: anywhere;
+    }
+    > .viewer-chat-result {
+      inset-inline-start: auto;
+      inset-inline-end: var(--map-free-end);
+    }
+  }
+  .viewer-map-area > .viewer-chat-result {
+    bottom: 3rem;
+    max-height: calc(100% - 6.375rem);
+    padding: 0.125rem 0.25rem;
+    /* An overlay scrollbar can intercept taps along the inline edge. */
+    padding-inline-end: 1.125rem;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    > div {
+      gap: 0.25rem;
+    }
+    button {
+      position: sticky;
+      top: 0;
+      align-self: flex-start;
+      padding: 0.375rem;
+    }
+  }
+  .viewer-map-area > [role="status"] {
     flex-wrap: nowrap;
     /* Three lines of translated text fit in the 56px above the launcher. */
     line-height: 1rem;
@@ -808,23 +854,27 @@ html [data-sonner-toaster][data-sonner-theme] {
 }
 
 /* Fit zoom and fullscreen together at 320px so only terrain and bookmarks
- * can wrap beside the notice. The title is outside the reader-map container. */
-[data-map-frame]:has([data-short-map]):has(.viewer-map-area > [role="status"]) .map-title-pill:not(:has([aria-expanded="true"])) {
+ * can wrap beside the notice or result. The title is outside the reader-map container. */
+[data-map-frame]:has([data-short-map]):has(.viewer-map-area > :is([role="status"], .viewer-chat-result)) .map-title-pill:not(:has([aria-expanded="true"])) {
   max-width: min(400px, max(5.5rem, 100% - 23rem), 100% - 15.75rem);
 }
 @container reader-map (width < calc(9.5rem + 304px)) {
-  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> [role="status"]) {
+  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> :is([role="status"], .viewer-chat-result)) {
     .maplibregl-ctrl-top-right {
       max-width: max(188px, 100% - 9.5rem);
     }
     .maplibregl-ctrl-top-right .maplibregl-ctrl-group {
       margin: 6px 6px 0 0;
     }
-    > [role="status"] {
+    > :is([role="status"], .viewer-chat-result) {
       @media (width < 40rem) {
         --map-free-start: 4rem;
       }
-      --map-free-end: 104px;
+      --map-free-end: max(104px, var(--viewer-credit-width, 0px));
+    }
+    > [role="status"] {
+      width: 100%;
+      container: viewer-notice / inline-size;
       top: 3.375rem;
       gap: 0.25rem;
       padding-inline: 0.25rem;
@@ -832,17 +882,20 @@ html [data-sonner-toaster][data-sonner-theme] {
       line-height: 0.9375rem;
       overflow-wrap: anywhere;
     }
-    > [role="status"] button {
-      position: sticky;
-      top: 0;
-      align-self: flex-start;
-      width: 2.75rem;
-      height: 2.75rem;
-    }
-    > [role="status"] button [aria-hidden] {
+  }
+}
+
+@container viewer-notice (width < 18rem) {
+  .viewer-map-area > [role="status"] button {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    width: 2.75rem;
+    height: 2.75rem;
+    [aria-hidden] {
       display: block;
     }
-    > [role="status"] button span:not([aria-hidden]) {
+    span:not([aria-hidden]) {
       display: none;
     }
   }
@@ -851,8 +904,8 @@ html [data-sonner-toaster][data-sonner-theme] {
 /* Below 400px the data launcher is icon-only. Put the basemap thumbnail
  * beside the 100px scale in that row to free the full width above them. */
 @container reader-map (width < 400px) {
-  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> [role="status"]) {
-    > [role="status"] {
+  [data-map-frame]:has(.map-title-pill):has([data-short-map]) .viewer-map-area:has(> :is([role="status"], .viewer-chat-result)) {
+    > :is([role="status"], .viewer-chat-result) {
       --map-free-start: 0.25rem;
     }
     > div:has(> button > img) {
