@@ -116,9 +116,7 @@ _HOST_RE = re.compile(
     r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?",
     re.IGNORECASE,
 )
-_CONTACT_LABEL = (
-    r"(?i:e-?mail|mail|mailto|contact|kontakt|contacto|courriel|correo|联系人)"
-)
+_CONTACT_LABEL = r"(?i:e-?mail|mail|mailto|contacto?|kontakt|courriel|correo|联系人)"
 _CONTACT_LINE_RE = re.compile(rf"\b{_CONTACT_LABEL}[:：]?\s+\S*@")
 _CONTACT_OPENERS = "\"'(<[*（【《“‘"
 _CONTACT_PREFIX = rf"[{re.escape(_CONTACT_OPENERS)}]*"
@@ -126,12 +124,14 @@ _MENTION_RE = re.compile(
     rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
+_CREDIT_PREFIX = rf"(?:[{re.escape(_CONTACT_OPENERS)}„«]\s*)?"
 _CREDIT_RE = re.compile(
-    rf"\s*(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|ansprechpartner|e-mail-adresse|"
-    r"email address|adresse e-mail|correo electrónico)|"
+    rf"\s*{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|"
+    r"ansprechpartner|e-mail-adresse|email address|adresse e-mail|correo electrónico)|"
     r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
-    r"(?:\s*[:：]\s*|\s+)[\w.+%-]+@(?:[\w-]+\.)+\w{2,}"
-    r"(?:[。！？][^?&#@]*|[.,;!?。，、；！？]*(?:\s[^?&#@]*)?)"
+    rf"(?:\s*[:：]\s*|\s+){_CREDIT_PREFIX}[\w.+%-]+@(?:[\w-]+\.)+\w{{2,}}"
+    # An ASCII question mark can start a query unless the punctuation ends the word.
+    r"""(?:(?:[\s.,;!。，、；！？()\[\]"'（）【】《》“”‘’«»„]|[.,;!?]+(?=\s|$))[^?&#@]*)?"""
 )
 _CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_RE.pattern}")
 _PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")

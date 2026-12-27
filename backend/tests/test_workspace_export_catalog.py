@@ -495,6 +495,8 @@ def test_export_keeps_a_contact_link_after_a_complete_host(host, gap):
         "Siehe https://maps.example:8443{gap}für Karten im Maßstab 1:25.000 von maps@city.example",
         "Visita https://maps.example:8443{gap}a escala 1:25.000 de maps@city.example.",
         "Voir https://maps.example:8443{gap}au 1 : 25\u202f000 par maps@city.example.",
+        "Karte https://maps.example:8443{gap}„E-Mail: maps@city.example“ Stand: {{date}}.",
+        "Carte https://maps.example:8443{gap}Courriel : « maps@city.example » ({{date}}).",
         "地图 https://maps.example:8443{gap}1：25，000 制图 maps@city.example。",
         "地图 https://maps.example{gap}联系人 maps@city.example。",
         "地图 https://maps.example:8443{gap}（maps@city.example）",
@@ -529,14 +531,33 @@ def test_export_keeps_an_email_credit_in_a_popup_title(port, separator, label):
 
 @pytest.mark.parametrize("port", ["", ":8443"])
 @pytest.mark.parametrize(
-    "following", ["。每月更新。", "。更新时间：{date}", "！请联系。", "？请联系。"]
+    "credit",
+    [
+        "电子邮箱：maps@city.example。每月更新。",
+        "电子邮箱：maps@city.example。更新时间：{date}",
+        "电子邮箱：maps@city.example！请联系。",
+        "电子邮箱：maps@city.example？请联系。",
+        "电子邮箱：maps@city.example，更新日期：{date}",
+        "联系人：maps@city.example；电话：12345",
+        "作者：maps@city.example、每月更新。",
+        "（电子邮箱：maps@city.example）更新日期：{date}",
+        "电子邮箱：maps@city.example（每月更新）",
+        "电子邮箱：（maps@city.example）更新日期：{date}",
+    ],
 )
-def test_export_keeps_the_sentence_after_a_popup_credit(port, following):
+def test_export_keeps_prose_after_a_popup_credit_on_each_export(port, credit):
+    host = f"https://maps.example{port}"
+    popup = {"expression": f"地图 {host}?sig=FIRST {credit}"}
+    first = _Addresses(report := Report(), "map", None, "Map").authored_in(
+        popup, "/popup_config"
+    )
+    expected = {"expression": f"地图 {host} {credit}"}
+    assert first == expected
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/popup_config/expression", "address_shortened")
+    ]
     addresses = _Addresses(report := Report(), "map", None, "Map")
-    popup = {
-        "expression": f"地图 https://maps.example{port} 电子邮箱：maps@city.example{following}"
-    }
-    assert addresses.authored_in(popup, "/popup_config") == popup
+    assert addresses.authored_in(first, "/popup_config") == expected
     assert report.entries == []
 
 
@@ -623,6 +644,10 @@ def test_export_cuts_the_whole_wrapped_query(query, gap):
         (
             "https://user.example:123{gap}电子邮箱:maps@city.example。每月更新。{gap}?token=FIRST",
             "https://city.example。每月更新。",
+        ),
+        (
+            "https://user.example:123{gap}电子邮箱:maps@city.example，每月更新。{gap}?token=FIRST",
+            "https://city.example，每月更新。",
         ),
         (
             "https://user.example:123{gap}45{gap}电子邮箱:maps@city.example",
