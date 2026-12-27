@@ -1,6 +1,7 @@
 """A map made without a basemap starts on the first one that is switched on."""
 
 import secrets
+import uuid
 
 import pytest
 from httpx import AsyncClient
@@ -8,7 +9,9 @@ from httpx import AsyncClient
 from app.core.persistent_config import BASEMAPS
 from app.modules.catalog.maps.models import Map
 from app.modules.settings.basemaps import enabled_basemap_ids
-from app.processing.ai.service import _get_available_basemaps
+from app.platform.extensions import get_processing_port
+from app.processing.ai.schemas import LLMMapSpec
+from app.processing.ai.service import _get_available_basemaps, _validate_and_persist_map
 from tests.test_manifest_maps_apply import _admin, _apply, _dataset, _layer, _map
 
 _KEYED_URL = "https://tiles.example.com/{z}/{x}/{y}?k={api_key}"
@@ -109,11 +112,27 @@ async def test_with_every_basemap_off_a_map_keeps_the_column_default(
     assert created["basemap_style"] == "openfreemap-positron"
 
 
-@pytest.mark.usefixtures("basemaps")
+@pytest.mark.usefixtures("basemaps", "clean_tables")
 async def test_a_generated_map_chooses_among_the_enabled_basemaps(test_db_session):
     picker = await enabled_basemap_ids(test_db_session)
     assert picker == ["openfreemap-dark", "custom-keyed", "openfreemap-bright"]
-    assert await _get_available_basemaps(test_db_session) == picker
+    offered = await _get_available_basemaps(test_db_session)
+    assert offered == picker
+
+    admin = await _admin(test_db_session)
+    spec = LLMMapSpec(name="Generated", layers=[], basemap_style="openfreemap-positron")
+    result = await _validate_and_persist_map(
+        test_db_session,
+        admin,
+        {"admin"},
+        spec,
+        basemap_ids=offered,
+        port=get_processing_port(),
+    )
+    saved = await test_db_session.get(
+        Map, uuid.UUID(result["map_id"]), populate_existing=True
+    )
+    assert saved.basemap_style == picker[0]
 
 
 async def test_no_basemaps_for_picker_or_generator(test_db_session, basemaps):

@@ -347,6 +347,7 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "See (https://[2001:db8::1]:8443),maps@example.org.",
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
         "Visit https://maps.example [Map](https://data.example/a)@maps.example",
+        'Visit https://maps.example:8443<br>[Map](<https://data.example/a> "Map")@team.',
         "Visit https://maps.example:8443 [Map](https://data.example/a)@maps.example",
         'Visit https://maps.example:8443/roads [Map](https://data.example/a "Roads")@maps.example',
         'Visit https://[::1]:8443 [Map](https://data.example/a "Roads")@maps.example',
@@ -373,14 +374,20 @@ def test_export_keeps_authored_map_links(written):
 @pytest.mark.parametrize(
     "gap", [" ", ". See the survey by ", "\n\nSee the latest roads map below.\n\n"]
 )
-@pytest.mark.parametrize("portal_title", ["", ' "Roads"'])
+@pytest.mark.parametrize(
+    "portal",
+    [
+        "https://intranet:8443/roads",
+        "[Roads](https://intranet:8443/roads)",
+        '[Roads](https://intranet:8443/roads "Roads")',
+    ],
+)
 @pytest.mark.parametrize("credit_title", ["", ' "Survey team"'])
 def test_export_keeps_a_closed_story_link_before_a_map_credit(
-    gap, portal_title, credit_title
+    gap, portal, credit_title
 ):
     text = (
-        f"Visit [Roads](https://intranet:8443/roads{portal_title})"
-        f"{gap}[City GIS](https://data.example/staff{credit_title})@team."
+        f"Visit {portal}{gap}[City GIS](https://data.example/staff{credit_title})@team."
     )
     draft = {"chapters": [{"blocks": [{"config": {"text": text}}]}]}
     addresses = _Addresses(report := Report(), "story", None, "Story")
@@ -390,10 +397,13 @@ def test_export_keeps_a_closed_story_link_before_a_map_credit(
 
 @pytest.mark.parametrize("part", ["SAM/PLE", "SAM?PLE", "SAM#PLE", "12345", "SAMPLE"])
 @pytest.mark.parametrize("title", ["", ' "Roads map"', " 'Roads map'", " (Roads map)"])
-@pytest.mark.parametrize("gap", ["", " "])
-def test_export_cuts_user_info_across_a_map_link(part, title, gap):
+@pytest.mark.parametrize("gap", ["", " ", "<br>"])
+@pytest.mark.parametrize(
+    "target", ["https://data.example/a", "<https://data.example/a>"]
+)
+def test_export_cuts_user_info_across_a_map_link(part, title, gap, target):
     addresses = _Addresses(report := Report(), "story", None, "Text")
-    text = f"See https://person:{part}{gap}[Map](https://data.example/a{title})@maps.example"
+    text = f"See https://person:{part}{gap}[Map]({target}{title})@maps.example"
     after = " and [Data](https://data.example/b)."
     query = "?sig=SECOND" if title else ""
     draft = {"text": text + query + after}
@@ -410,6 +420,10 @@ def test_export_cuts_user_info_across_a_map_link(part, title, gap):
     ("written", "kept"),
     [
         ("https://person:{gap}SAMPLE [x](y)@maps.example", "<unparsable URL>"),
+        (
+            'https://person:SAM/PLE{gap}[Map](<https://data.example/a> "Roads")@maps.example/b',
+            "<unparsable URL>",
+        ),
         (
             "https://person:SAMPLE{gap}[Map](https://data.example/a)@maps.example",
             "<unparsable URL>",

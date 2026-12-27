@@ -20,18 +20,14 @@ from app.core.url_redaction import (
     redact_url_credentials,
 )
 from app.modules.workspace import link_credits as credits
-from app.modules.workspace.link_escapes import (
-    SCHEME_NAME,
-    markdown_address,
-    source_path,
-)
+from app.modules.workspace import link_escapes as escapes
 
 # Where an address starts in a text: any scheme with a slash, which a space or line
 # break may split, or a scheme without one whose address has a query.
 _QUESTION_RE = re.compile(r"\?|&(?:quest;|#(?:0*63|[xX]0*3[fF]);?)")
 _COLON = r"(?::|\\:|&colon;|&#(?:0*58|[xX]0*3[aA]);?)"
 _SLASH = r"(?:/|\\/|&sol;|&#(?:0*47|[xX]0*2[fF]);?)"
-_SCHEME = rf"{SCHEME_NAME}\s{{0,4}}{_COLON}"
+_SCHEME = rf"{escapes.SCHEME_NAME}\s{{0,4}}{_COLON}"
 _SLASHES = rf"(?:\s{{0,4}}{_SLASH}){{1,2}}"
 _WITH_HOST_RE = re.compile(rf"{_SCHEME}(?:\s{{0,4}}{_SLASH}){{2}}")
 _ADDRESS_RE = re.compile(
@@ -82,7 +78,8 @@ _URL_ATTRIBUTES = {
 _ANGLE_DESTINATION_RE = re.compile(r"(?:[^<>\\]|\\.)*(?=>)")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_TARGET_RE = re.compile(
-    rf"(?:\|?[*_~`]*{_MARKDOWN_LABEL}|\]\()\s*<?{_ADDRESS_RE.pattern}"
+    rf"(?:\|?[*_~`]*{_MARKDOWN_LABEL}|\]\()\s*"
+    rf"(?:<{_ADDRESS_RE.pattern}{_ANGLE_DESTINATION_RE.pattern}>|{_ADDRESS_RE.pattern})"
 )
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
 # A mailto target can end before its emphasis does. An @ after the
@@ -690,7 +687,8 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
 
 def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | None:
     """A link followed by @ can still belong to unfinished user info."""
-    authority = re.split(r"[/?#]", text[match.end() : end], maxsplit=1)[0]
+    prefix = text[match.end() : end]
+    authority = re.split(r"[/?#]", prefix, maxsplit=1)[0]
     if ":" not in authority or "@" in authority:
         return None
     link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
@@ -699,7 +697,8 @@ def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | No
     opened, _ = _link_opener(text, match.start())
     host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
     prose = text[end - 1] in ".!?" and any(map(str.isalpha, text[end : link.start()]))
-    if _complete_host(host, single_label=prose):
+    path = prefix.startswith("/", len(authority))
+    if _complete_host(host, single_label=path or prose):
         return None
     stop, _ = _link_tail(text, target.end(), len(text))
     close = text.find(")", target.end(), stop)
@@ -899,7 +898,7 @@ def _cut_destination(
     address = text[start:end]
     joined = _joined(address)
     try:
-        decoded = markdown_address(joined) if markdown else unescape(joined)
+        decoded = escapes.markdown_address(joined) if markdown else unescape(joined)
     except ValueError:
         # An oversized decimal character reference cannot be decoded safely.
         cut = UNPARSABLE_URL
@@ -913,7 +912,7 @@ def _cut_destination(
         if prose and text[end : end + 1].isspace():
             end = _credential_end(text, start, end, unmatched, decoded)
         if cut != UNPARSABLE_URL:
-            return end, source_path(joined, decoded, cut, markdown)
+            return end, escapes.source_path(joined, decoded, cut, markdown)
     if unquoted:
         cut = escape(cut).replace(" ", "&#32;")
     return end, cut
@@ -956,7 +955,7 @@ def _scan_addresses(text: str, *, field: bool = False) -> str:
         inline = text.endswith("](", 0, opened)
         target = opened if inline else start
         end, closed, depth = _address_end(text, target, match.end())
-        if not closed or _MARKDOWN_TARGET_RE.match(text, end):
+        if not closed or _starts_markup(text, end):
             if extended := _linked_user_info_end(text, match, end):
                 end, closed = extended, False
         word_end = end
