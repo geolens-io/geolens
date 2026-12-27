@@ -673,6 +673,9 @@ async def _classify_dataset(
     )
     job, existing = completed if completed else (in_flight, None)
     if entry.create_only and job is not None:
+        # Fetched datasets still require access checks. Refuse owners and
+        # non-owners alike before any write so the response reveals only
+        # that the key is in use.
         with suppress(ManifestEntryRefused):
             if existing is not None:
                 await _admit_key_dataset(db, existing, user)

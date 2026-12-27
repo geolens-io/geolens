@@ -269,7 +269,10 @@ class TestApply:
                 assert result["job_id"] is result["dataset_id"] is None
                 [message] = result["messages"]
                 assert (message["code"], message["severity"]) == ("A050", "error")
-                assert message["fix"]
+                conflict = "This dataset key is already in use."
+                assert result["message"] == message["message"] == conflict
+                assert result["errors"] == [conflict]
+                assert message["fix"] == "Use a different key for the new dataset."
             assert (
                 "manifest_key"
                 not in (await _row(test_db_session, second)).user_metadata
