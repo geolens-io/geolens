@@ -174,15 +174,15 @@ def _is_ipv6_host(authority: str) -> bool:
 
 
 def _password_past_authority(address: str) -> bool:
-    """Whether an unencoded ``/``, ``?`` or ``#`` cut a password short."""
+    """Whether a URL delimiter split a password that may look like a port."""
     if "://" not in address or "@" not in address:
         return False
-    # A numeric password can look like a port. Allow common uses of @ in
-    # path segments, high-resolution tile names and query values.
     before, _, after = address.partition("://")[2].partition("@")
     authority = re.split(r"[/?#]", before, maxsplit=1)[0]
-    if (_HOST_RE.fullmatch(authority) or _is_ipv6_host(authority)) and (
-        re.search(r"/$|[?&][^/?&=#]+=[^/?&#]*$", before)
+    assigned = re.search(r"[?&][^/?&=#]+=[^/?&#]*$", before)
+    if _complete_host(authority, single_label=bool(assigned) and "?" in before) and (
+        assigned
+        or before.endswith("/")
         or re.match(r"[1-9]x(?:\.(?:png|jpe?g|webp|avif|gif))?(?:[?#]|$)", after, re.I)
     ):
         return False

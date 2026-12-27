@@ -59,7 +59,11 @@ restart and what to do when an upgrade fails partway.
 - On a single-tenant server, administrators with `transfer_workspace` can
   export the whole workspace or selected datasets, maps and stories with
   `geolens workspace export`. The package can include other people's private
-  content. The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
+  content. When GeoLens removes credentials from links in story blocks,
+  popups and labels, it keeps ordinary links and the surrounding text.
+  It marks each affected field in `report.json` with `address_shortened`.
+  Review the exported text for signed links before sharing it.
+  The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
   on `/api/admin/workspace/exports/{export_id}`, and
   `GET /api/admin/workspace/exports/{export_id}/files/{position}`. Only the
   requester can download files. Workspace import remains disabled.
@@ -897,6 +901,20 @@ restart and what to do when an upgrade fails partway.
   request returns the existing IDs without importing the layers twice.
   The import dialog shows which layers are awaiting confirmation and
   tracks their jobs separately from layers that failed to queue.
+- In version 1 and 2 manifests, `geolens apply` lets you choose a file's layer
+  by setting `layer` beside `uri` in the dataset's only source. The version 2
+  connector schema now accepts this optional field.
+- `geolens publish` warns when it detects coordinate or WKT columns in a CSV
+  that will become a table without geometry and explains how to import a map
+  layer. In text mode the warning goes to standard error.
+  `geolens --json publish` includes it in an optional `warnings` list.
+- If you pass an empty ID, `geolens status` names the argument
+  (`dataset_id` or `--job`), asks for a UUID and exits 2.
+- When `geolens` can't connect through a proxy, the error names the proxy's host
+  and port, without its user name or password. To decide whether to name
+  the proxy, the CLI now checks the destination port against `NO_PROXY`.
+- If the dataset page can't check your permissions, you can click "Try again".
+  The page no longer says you lack permission to edit while the check runs.
 - If `geolens apply --wait` loses contact with the server or you interrupt
   it after the manifest was accepted, the CLI still prints the job IDs and
   new share links. Save those links before retrying. The server only returns
