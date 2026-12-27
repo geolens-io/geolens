@@ -43,6 +43,8 @@ _ATTRIBUTE_VALUE_RE = {
     "'": re.compile(r"[^'<]*(?=')"),
     ">": re.compile(r"[^<>\s]*(?=[>\s])"),
 }
+_ANGLE_DESTINATION_RE = re.compile(r"[^<>]*(?=>)")
+_MARKDOWN_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])|&#?[A-Za-z0-9]+;")
 _MARKDOWN_LABEL = r"!?\[[^\[\]\r\n]*\]\("
 _MARKDOWN_LINK_RE = re.compile(rf"(?<=\s)(?P<emphasis>[*_~`]*){_MARKDOWN_LABEL}")
 # A mailto target can end before its emphasis does. An @ after the
@@ -62,7 +64,9 @@ _MARKUP_RE = re.compile(
     rf"{_EMPHASIS}[^\r\n]+?(?P=emphasis)(?!\w)"
 )
 _FOLLOWING_LINK_RE = re.compile(rf"{_MARKDOWN_LABEL}|{_WITH_HOST_RE.pattern}")
-_MARKDOWN_TITLE_RE = re.compile(r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)""")
+_MARKDOWN_TITLE_RE = re.compile(
+    r"""\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))\s*\)"""
+)
 _CLOSERS = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'", "`": "`"}
 _TAIL = ".,;:!?\"'()[]{}<>*|»”’“…"
 # A tail with one of these ends the address, so no credential goes on after it.
@@ -694,21 +698,43 @@ def _user_info_end(text: str, start: int, end: int) -> int:
     return match.end()
 
 
-def _cut_attribute(text: str, start: int, after_scheme: int) -> tuple[int, str] | None:
-    """Check the address after HTML character references become URL delimiters."""
-    before = start - 1
-    while before >= 0 and text[before].isspace():
-        before -= 1
-    closer = (
-        ">" if before >= 0 and text[before] == "=" else _target_closer(text, before + 1)
-    )
-    pattern = _ATTRIBUTE_VALUE_RE.get(closer or "")
-    match = pattern and pattern.match(text, after_scheme)
-    if not match or "&" not in match[0]:
+def _markdown_address(address: str) -> str:
+    # Backslash escapes and character references are interpreted in one pass.
+    # An escaped ampersand cannot start a character reference.
+    return _MARKDOWN_ESCAPE_RE.sub(lambda m: m[1] or unescape(m[0]), address)
+
+
+def _before_spaces(text: str, end: int) -> int:
+    while end and text[end - 1].isspace():
+        end -= 1
+    return end
+
+
+def _cut_destination(
+    text: str, opened: int, start: int, end: int
+) -> tuple[int, str] | None:
+    """Check decoded link destinations, keeping boundaries in the original text."""
+    angle = text.endswith("<", 0, opened)
+    if angle:
+        opened = _before_spaces(text, opened - 1)
+    markdown = text.endswith(("](", "]:"), 0, opened)
+    unquoted = not angle and text.endswith("=", 0, opened)
+    if angle or not text.endswith("](", 0, opened):
+        if markdown:
+            pattern = _ANGLE_DESTINATION_RE if angle else _WORD_RE
+        else:
+            closer = ">" if unquoted else _target_closer(text, opened)
+            pattern = _ATTRIBUTE_VALUE_RE.get(closer or "")
+        match = pattern and pattern.match(text, start)
+        if not match:
+            return None
+        end = match.end()
+    address = text[start:end]
+    if "&" not in address and "\\" not in address:
         return None
-    joined = _joined(text[start : match.end()])
+    joined = _joined(address)
     try:
-        decoded = unescape(joined)
+        decoded = _markdown_address(joined) if markdown else unescape(joined)
     except ValueError:
         # An oversized decimal character reference cannot be decoded safely.
         cut = UNPARSABLE_URL
@@ -718,12 +744,17 @@ def _cut_attribute(text: str, start: int, after_scheme: int) -> tuple[int, str] 
         ):
             return None
         cut = credential_free_url(_joined(decoded))
-    if closer == ">":
+        if markdown:
+            # Keep the source spelling of e.g. an escaped parenthesis in a path.
+            path = joined.partition("?")[0]
+            if _markdown_address(path) == cut:
+                return end, path
+    if unquoted:
         # A decoded space would start a new attribute in an unquoted value.
         cut = escape(cut).replace(" ", "&#32;")
     elif cut != UNPARSABLE_URL:
         cut = escape(cut)
-    return match.end(), cut
+    return end, cut
 
 
 def author_address(text: str) -> str:
@@ -739,14 +770,19 @@ def author_address(text: str) -> str:
     done = at = 0
     while match := _ADDRESS_RE.search(text, at):
         start = match.start()
-        if attribute := _cut_attribute(text, start, match.end()):
-            at, cut = attribute
+        opened = _before_spaces(text, start)
+        inline = text.endswith("](", 0, opened)
+        target = opened if inline else start
+        end, closed, depth = _address_end(text, target, match.end())
+        if not closed:
+            end, closed = _continued_query_end(text, target, end, depth, unmatched)
+        if inline:
+            end = _before_spaces(text, end)
+        if destination := _cut_destination(text, opened, start, end):
+            at, cut = destination
             kept += [text[done:start], cut]
             done = at
             continue
-        end, closed, depth = _address_end(text, start, match.end())
-        if not closed:
-            end, closed = _continued_query_end(text, start, end, depth, unmatched)
         lost: tuple[int, int] | None = None
         trimmed = text[start : _trimmed(text, start, end)]
         if _holds_credential(trimmed) or _password_past_authority(trimmed):

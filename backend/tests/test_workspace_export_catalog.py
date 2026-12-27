@@ -305,6 +305,7 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
     "written",
     [
         '<a href="https://maps.example/a?id=1\n&amp;layer=2&#38;view=map">A &amp; B</a>',
+        r"[Example](https://maps.example/a?id=1\&amp;sig=example)",
         "Show https://maps.example/a?id=1&amp;sig=example as written.",
         "https://a.example/?sources=https://b.example/z,https://c.example/z&layer=3",
         "Tiles: https://gis.example:8080/{z}/{x}/{y}@2x.png",
@@ -913,8 +914,68 @@ def test_export_checks_the_html_attribute_as_the_reader_sees_it(query, quote):
 
 
 @pytest.mark.parametrize(
+    ("opening", "closing"),
+    [
+        ("See [Roads](", ")\n[Contact](mailto:team@example.org)"),
+        ("See [Map](\n", "\n)"),
+        ("Overview.\n\n[Map](", ' "Map title") for more.'),
+        ("See [Roads](\n  ", ' "View roads") and more.'),
+        ("[Roads](<", "> 'View roads')"),
+        ("[Roads](", " (More roads))"),
+        ("![Roads](", ")"),
+        ("[Roads][id]\n\n[id]: ", ' "View roads"'),
+        ("[Roads][id]\n\n[id]:\n  <", ">"),
+    ],
+)
+@pytest.mark.parametrize(
+    "query",
+    [
+        "?id=1&amp;sig=SECOND",
+        "?id=1&#38;sig=SECOND",
+        "&quest;id=1&#x26;%73i&#103;&equals;SECOND",
+        r"?id=1&api\_key=SECOND",
+    ],
+)
+def test_export_checks_markdown_destinations_without_changing_the_link(
+    opening, closing, query
+):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    start = opening + "https://maps.example/a"
+    plain = {"text": start + "?id=1&amp;layer=roads" + closing}
+    assert addresses.authored_in(plain, "/draft") == plain
+    assert report.entries == []
+
+    draft = {"text": start + query + closing}
+    assert addresses.authored_in(draft, "/draft") == {"text": start + closing}
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
+
+
+@pytest.mark.parametrize(
     ("written", "kept"),
     [
+        (
+            "See [Map](\nhttps://maps.example/a?sig=SECOND\n) for details.",
+            "See [Map](\nhttps://maps.example/a\n) for details.",
+        ),
+        (
+            "See [Map]( https://maps.example/a?sig=SECOND ) for details.",
+            "See [Map]( https://maps.example/a ) for details.",
+        ),
+        (
+            "[Roads](https://maps.example/a&#40;b?id=1&amp;sig=SECOND)",
+            "[Roads](https://maps.example/a&#40;b)",
+        ),
+        (
+            "[Roads](https://maps.example/a?id=1&amp;sig=SECOND) and "
+            "[Data](https://data.example/b?token=FIRST)",
+            "[Roads](https://maps.example/a) and [Data](https://data.example/b)",
+        ),
+        (
+            "请查看[地图](https://maps.example/a_(east)?id=1\n&amp;sig=SECOND)了解详情。",
+            "请查看[地图](https://maps.example/a_(east))了解详情。",
+        ),
         (
             "请查看[地图](https://maps.example/a?sig=SECOND)了解详情。",
             "请查看[地图](https://maps.example/a)了解详情。",
