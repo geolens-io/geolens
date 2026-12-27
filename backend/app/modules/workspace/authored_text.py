@@ -202,7 +202,9 @@ def _trimmed(text: str, start: int, end: int) -> int:
     return trimmed
 
 
-def _complete_host(host: str) -> bool:
+def _complete_host(host: str, opener: str = "") -> bool:
+    if opener and opener in "*_~`":
+        host = host.rstrip(opener)
     return bool(
         _HOST_RE.fullmatch(host)
         or _is_ipv6_host(host)
@@ -688,14 +690,13 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
     )
 
 
-def _linked_user_info_end(text: str, after_scheme: int, end: int) -> int | None:
+def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | None:
     """A link followed by @ can still belong to unfinished user info."""
-    authority = text[after_scheme:end]
-    if (
-        ":" not in authority
-        or re.search(r"[/?#@]", authority)
-        or _complete_host(authority.rstrip(".,;!?"))
-    ):
+    authority = text[match.end() : end]
+    if ":" not in authority or re.search(r"[/?#@]", authority):
+        return None
+    _, opener = _link_opener(text, match.start())
+    if _complete_host(authority.rstrip(".,;!?"), opener):
         return None
     link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
     if not link or not (target := _MARKDOWN_TARGET_RE.match(text, link.start())):
@@ -749,9 +750,8 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     limit = _link_limit(text, start, end, name)
     # A later query or user info delimiter can still continue the address.
     host = authority.rstrip(_CREDIT_PUNCTUATION)
-    if start and (mark := text[start - 1]) in "*_~`":
-        host = host.rstrip(mark)
-    if _complete_host(host) and _credit_after(text, end, limit):
+    _, opener = _link_opener(text, start)
+    if _complete_host(host, opener) and _credit_after(text, end, limit):
         return None
     rest = text[start:limit]
     # A full-width colon makes a joined authority fail URL parsing even
@@ -955,7 +955,7 @@ def _scan_addresses(text: str, *, field: bool = False) -> str:
         inline = text.endswith("](", 0, opened)
         target = opened if inline else start
         end, closed, depth = _address_end(text, target, match.end())
-        if extended := _linked_user_info_end(text, match.end(), end):
+        if extended := _linked_user_info_end(text, match, end):
             end, closed = extended, False
         word_end = end
         if not closed:
