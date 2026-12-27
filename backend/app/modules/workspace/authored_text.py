@@ -690,21 +690,23 @@ def _mention_after_host(name: str, between: str, word: str) -> bool:
 
 def _linked_user_info_end(text: str, match: re.Match[str], end: int) -> int | None:
     """A link followed by @ can still belong to unfinished user info."""
-    authority = text[match.end() : end]
-    if ":" not in authority or re.search(r"[/?#@]", authority):
+    authority = re.split(r"[/?#]", text[match.end() : end], maxsplit=1)[0]
+    if ":" not in authority or "@" in authority:
         return None
     opened, _ = _link_opener(text, match.start())
     host = credits.unformatted_host(text, opened, authority.rstrip(".,;!?"))
-    if _complete_host(host):
+    # A single label and digits could still be a username and numeric password.
+    if _HOST_RE.fullmatch(host) or _is_ipv6_host(host):
         return None
     link = _FOLLOWING_LINK_RE.search(text, end, end + _MAX_SPREAD)
     if not link or not (target := _MARKDOWN_TARGET_RE.match(text, link.start())):
         return None
     stop, _ = _link_tail(text, target.end(), len(text))
     close = text.find(")", target.end(), stop)
-    if close >= 0 and text.find("@", close + 1, stop) >= 0:
-        return stop
-    return None
+    if title := _MARKDOWN_TITLE_RE.match(text, stop):
+        close = title.end() - 1
+        stop, _ = _link_tail(text, title.end(), len(text))
+    return stop if close >= 0 and text.find("@", close + 1, stop) >= 0 else None
 
 
 def _link_limit(text: str, start: int, end: int, name: str) -> int:

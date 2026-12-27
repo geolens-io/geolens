@@ -1,14 +1,17 @@
 """A map made without a basemap starts on the first one that is switched on."""
 
+import secrets
+
 import pytest
 from httpx import AsyncClient
 
 from app.core.persistent_config import BASEMAPS
 from app.modules.catalog.maps.models import Map
+from app.modules.settings.basemaps import enabled_basemap_ids
 from app.processing.ai.service import _get_available_basemaps
 from tests.test_manifest_maps_apply import _admin, _apply, _dataset, _layer, _map
 
-_KEYLESS = ("custom-keyless", True, "https://tiles.example.com/{z}/{x}/{y}?k={api_key}")
+_KEYED_URL = "https://tiles.example.com/{z}/{x}/{y}?k={api_key}"
 
 
 @pytest.fixture
@@ -20,9 +23,12 @@ def basemaps(monkeypatch):
                 "label": id_,
                 "enabled": enabled,
                 "is_preset": False,
-                "url": url[0] if url else f"https://tiles.example.com/{id_}",
+                "url": provider[0]
+                if provider
+                else f"https://tiles.example.com/styles/{id_}",
+                "api_key": provider[1] if len(provider) > 1 else None,
             }
-            for id_, enabled, *url in entries
+            for id_, enabled, *provider in entries
         ]
 
         async def get(_db):
@@ -30,11 +36,11 @@ def basemaps(monkeypatch):
 
         monkeypatch.setattr(BASEMAPS, "get", get)
 
-    # The keyless entry is on, but no picker offers it.
     configure(
-        _KEYLESS,
+        ("custom-keyless", True, _KEYED_URL),
         ("openfreemap-positron", False),
         ("openfreemap-dark", True),
+        ("custom-keyed", True, _KEYED_URL, secrets.token_urlsafe()),
         ("openfreemap-bright", True),
     )
     return configure
@@ -105,7 +111,12 @@ async def test_with_every_basemap_off_a_map_keeps_the_column_default(
 
 @pytest.mark.usefixtures("basemaps")
 async def test_a_generated_map_chooses_among_the_enabled_basemaps(test_db_session):
-    assert await _get_available_basemaps(test_db_session) == [
-        "openfreemap-dark",
-        "openfreemap-bright",
-    ]
+    picker = await enabled_basemap_ids(test_db_session)
+    assert picker == ["openfreemap-dark", "custom-keyed", "openfreemap-bright"]
+    assert await _get_available_basemaps(test_db_session) == picker
+
+
+async def test_no_basemaps_for_picker_or_generator(test_db_session, basemaps):
+    basemaps()
+    assert await enabled_basemap_ids(test_db_session) == []
+    assert await _get_available_basemaps(test_db_session) in (None, [])

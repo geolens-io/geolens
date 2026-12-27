@@ -345,6 +345,8 @@ def test_only_key_fragments_are_removed_after_intervening_words(word, redacted):
         "[Map](https://maps.example)[maps@example.org](mailto:maps@example.org)",
         "Visit https://maps.example [Map](https://data.example/a)@maps.example",
         "Visit https://maps.example:8443 [Map](https://data.example/a)@maps.example",
+        'Visit https://maps.example:8443/roads [Map](https://data.example/a "Roads")@maps.example',
+        'Visit https://[::1]:8443 [Map](https://data.example/a "Roads")@maps.example',
         "Visit https://maps.example:8443[Map](https://data.example/a)@maps.example",
         "Visit https://maps.example or [Contact](mailto:team@example.org)",
         "Visit https://maps.example or [Contact](mailto:team@example.org) @team",
@@ -363,6 +365,23 @@ def test_export_keeps_authored_map_links(written):
     addresses = _Addresses(report := Report(), "map", None, "Texts")
     assert addresses.authored_in([written], "/bookmarks") == [written]
     assert report.entries == []
+
+
+@pytest.mark.parametrize("part", ["SAM/PLE", "SAM?PLE", "SAM#PLE", "12345", "SAMPLE"])
+@pytest.mark.parametrize("title", ["", ' "Roads map"', " 'Roads map'", " (Roads map)"])
+@pytest.mark.parametrize("gap", ["", " "])
+def test_export_cuts_user_info_across_a_map_link(part, title, gap):
+    addresses = _Addresses(report := Report(), "story", None, "Text")
+    text = f"See https://person:{part}{gap}[Map](https://data.example/a{title})@maps.example"
+    after = " and [Data](https://data.example/b)."
+    query = "?sig=SECOND" if title else ""
+    draft = {"text": text + query + after}
+    assert addresses.authored_in(draft, "/draft") == {
+        "text": "See <unparsable URL>" + after
+    }
+    assert [(e["field"], e["code"]) for e in report.entries] == [
+        ("/draft/text", "address_shortened")
+    ]
 
 
 @pytest.mark.parametrize("gap", [" ", "\n", "\r\n", "\t", "\u2028", "\n\n", "\u2029"])
