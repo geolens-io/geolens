@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { registerUser } from '@/api/auth';
 import { ApiError } from '@/api/client';
-import { describeFieldErrors } from '@/lib/error-map';
+import { classifyApiError, describeFieldErrors } from '@/lib/error-map';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -56,10 +56,13 @@ export function RegisterForm({ onSuccess }: RegisterFormProps) {
     email: t('email'),
     password: t('password'),
   };
-  const { fields: refused, unmatched } = describeFieldErrors(
-    error instanceof ApiError ? error.fieldErrors : undefined,
-    labels,
-  );
+  const refusal = error instanceof ApiError ? error : undefined;
+  // The server names no field when it refuses the email address's domain.
+  const domainRefused =
+    refusal && classifyApiError(refusal.body, refusal.status).key === 'errors.emailDomainNotAllowed';
+  const { fields: refused, unmatched } = domainRefused
+    ? { fields: { email: refusal.message } as Record<string, string>, unmatched: false }
+    : describeFieldErrors(refusal?.fieldErrors, labels);
   const fieldsNamed = Object.keys(refused).length > 0;
   const firstRefused = Object.keys(labels).find((field) => refused[field]);
   useEffect(() => {

@@ -8558,7 +8558,7 @@ export type ManifestDataset = {
     /**
      * Sources
      *
-     * The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.
+     * The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, info A053 then says that GeoLens kept data changed there since the last publish. When a publish replaces such data, A053 is a warning.
      */
     sources: [
         ManifestSource

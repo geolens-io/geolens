@@ -37,7 +37,7 @@ export interface DatasetEditCapability {
 export type DatasetEditCapabilities = Record<DatasetEditField, DatasetEditCapability>;
 
 interface BuildDatasetEditCapabilitiesInput {
-  isEditor: boolean;
+  isEditor: boolean | null;
   helperOverrides?: Partial<Record<DatasetEditField, string>>;
 }
 
@@ -85,8 +85,12 @@ export function buildDatasetEditCapabilities({
 
   return allFields.reduce<DatasetEditCapabilities>((capabilities, field) => {
     const isEditableField = editableSet.has(field);
+    if (isEditableField && isEditor === null) {
+      capabilities[field] = { editable: false, canAttempt: false, reason: null };
+      return capabilities;
+    }
     const isFieldViewerDenied = isEditableField && !isEditor;
-    const isFieldEditable = isEditableField && isEditor;
+    const isFieldEditable = isEditableField && isEditor === true;
 
     capabilities[field] = {
       editable: isFieldEditable,
@@ -109,12 +113,13 @@ export function useDatasetEditCapabilities(
   /**
    * When provided, overrides the role-only check so field editability also
    * respects ownership (owner-or-admin). Pass `can('edit_metadata') && canMutate(dataset)`.
+   * Pass null while permissions are unknown to withhold denial hints.
    * Falls back to the store's role check for callers that don't have a resource.
    */
-  canEdit?: boolean,
+  canEdit?: boolean | null,
 ) {
   const isEditorRole = useAuthStore((state) => state.isEditor());
-  const isEditor = canEdit ?? isEditorRole;
+  const isEditor = canEdit === undefined ? isEditorRole : canEdit;
 
   return useMemo(
     () => buildDatasetEditCapabilities({

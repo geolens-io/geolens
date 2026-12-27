@@ -90,7 +90,7 @@ describe('fitPopup', () => {
 
   it('leaves the map along with its feature', () => {
     const { card } = setUp({ point: { x: -50, y: 400 }, card: box(-200, 280, 100, 390) });
-    expect(card.style.transform).toBe('translate(136px)');
+    expect(card.style.transform).toBe('translate(150px)');
   });
 
   it('keeps the reading position when the map moves', () => {
@@ -104,5 +104,66 @@ describe('fitPopup', () => {
     });
     fit();
     expect(rows.scrollTop).toBe(339);
+  });
+
+  describe('with a card that takes the width it is given', () => {
+    /** Where the card ends up on a map with zoom buttons at the top right. */
+    function place(width: number, x: number, y: number, extra: { selector: string; box: DOMRect }[] = [], natural = 360) {
+      const map = box(0, 0, width, 620);
+      document.body.innerHTML = '<div data-map-frame><div class="maplibregl-map"><div class="maplibregl-ctrl-top-right"></div>'
+        + '<div class="maplibregl-popup"><div class="maplibregl-popup-content"></div></div></div></div>';
+      const frame = document.querySelector('[data-map-frame]')!;
+      const root = document.querySelector<HTMLElement>('.maplibregl-popup')!;
+      const card = document.querySelector<HTMLElement>('.maplibregl-popup-content')!;
+      document.querySelector('.maplibregl-map')!.getBoundingClientRect = () => map;
+      document.querySelector('.maplibregl-ctrl-top-right')!.getBoundingClientRect = () => box(width - 50, 0, width, 180);
+      for (const { selector, box: area } of extra) {
+        const el = document.createElement('div');
+        el.setAttribute(selector, '');
+        el.getBoundingClientRect = () => area;
+        frame.append(el);
+      }
+      let cardWidth = natural;
+      const options: { anchor?: string } = {};
+      card.getBoundingClientRect = () => {
+        const [dx = 0, dy = 0] = (card.style.transform.match(/-?[\d.]+(?=px)/g) ?? []).map(Number);
+        const top = options.anchor === 'top' ? y + 10 : y - 210;
+        return box(x - cardWidth / 2 + dx, top + dy, x + cardWidth / 2 + dx, top + 200 + dy);
+      };
+      vi.spyOn(root, 'offsetHeight', 'get').mockReturnValue(210);
+      fitPopup({
+        options,
+        getElement: () => root,
+        getLngLat: () => ({ lng: 0, lat: 0 }),
+        setMaxWidth: (max: string) => { cardWidth = Math.min(natural, parseFloat(max)); },
+        setOffset: () => {},
+      } as unknown as Popup, { project: () => ({ x, y }) } as never);
+      return card.getBoundingClientRect();
+    }
+    const legend = { selector: 'data-map-legend', box: box(12, 56, 268, 560) };
+
+    it.each([['without a legend', []], ['beside an open legend', [legend]]])('stays inside a map of any width %s', (_, extra) => {
+      const outside: string[] = [];
+      for (let width = 320; width <= 900; width += 5) {
+        for (const x of [0, 10, width * 0.25, width * 0.5, width * 0.75, width - 10, width]) {
+          for (const y of [5, 150, 330, 480, 615]) {
+            const card = place(width, x, y, extra);
+            // The shift is rounded to whole pixels.
+            if (card.left < -0.5 || card.right > width + 0.5 || card.top < 0 || card.bottom > 620) outside.push(`${width}: ${x},${y}`);
+          }
+        }
+      }
+      expect(outside).toEqual([]);
+    });
+
+    it('covers the legend with a small card too, rather than squeeze it into a narrow gap', () => {
+      expect(place(500, 300, 480, [legend], 196)).toMatchObject({ left: 202, right: 398 });
+    });
+
+    it('steps aside for a panel in front of it, before the legend', () => {
+      const panel = { selector: 'data-map-panel', box: box(476, 70, 836, 590) };
+      expect(place(900, 440, 480, [legend, panel]).right).toBeLessThanOrEqual(466);
+      expect(place(1057, 500, 480, [{ selector: 'data-map-panel', box: box(17, 250, 452, 580) }]).left).toBeGreaterThanOrEqual(462);
+    });
   });
 });

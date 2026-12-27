@@ -4,6 +4,7 @@ with the caller's roles and standing re-read for every tool call."""
 from __future__ import annotations
 
 import uuid
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy
@@ -197,6 +198,25 @@ async def test_run_analysis_judges_the_caller_as_they_stand_now(
             port=get_processing_port(),
         )
     assert result == {"error": "You don't have access to that layer's dataset."}
+
+
+async def test_generated_map_with_no_available_basemaps():
+    from app.platform.extensions.defaults_processing_port import DefaultProcessingPort
+    from app.processing.ai.schemas import LLMMapSpec
+    from app.processing.ai.service import _validate_and_persist_map
+
+    port = MagicMock(wraps=DefaultProcessingPort())
+    port.refresh_caller = AsyncMock(return_value={"admin"})
+    port.recheck_after_locks = AsyncMock()
+    port.create_map = AsyncMock()
+    port.update_map = AsyncMock()
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock())
+    spec = LLMMapSpec(name="Test", layers=[], basemap_style="disabled")
+    await _validate_and_persist_map(
+        session, User(id=uuid.uuid4()), {"admin"}, spec, basemap_ids=[], port=port
+    )
+    assert port.update_map.await_args.kwargs.get("basemap_style") is None
 
 
 async def test_a_generated_map_is_judged_with_the_caller_as_they_stand_now(

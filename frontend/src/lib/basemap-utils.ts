@@ -1,4 +1,4 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl';
 import type { BasemapEntry } from '@/api/settings';
 import type {
   MapBasemapConfig,
@@ -227,6 +227,11 @@ export function isPmtilesArchiveUrl(url: string): boolean {
   return PMTILES_ARCHIVE_RE.test(url);
 }
 
+// The standard OpenStreetMap tiles stop at zoom 19. MapLibre enlarges the last
+// tiles past a source's highest zoom, and without one asks for tiles that don't exist.
+const OSM_TILES_RE = /^https:\/\/(?:[abc]\.)?tile\.openstreetmap\.org\//;
+const OSM_MAX_ZOOM = 19;
+
 /** Prefix a PMTiles archive URL with the `pmtiles://` scheme MapLibre's registered protocol expects, if not already present. */
 function toPmtilesProtocolUrl(url: string): string {
   return url.startsWith('pmtiles://') ? url : `pmtiles://${url}`;
@@ -295,6 +300,7 @@ export function toMaplibreStyle(url: string, attribution?: string): string | Sty
           ? { url: toPmtilesProtocolUrl(url) }
           : { tiles: [url] }),
         tileSize: 256,
+        ...(OSM_TILES_RE.test(url) ? { maxzoom: OSM_MAX_ZOOM } : {}),
         ...(attribution ? { attribution } : {}),
       },
     },
@@ -624,10 +630,7 @@ function stripMissingStyleImage(value: unknown): unknown {
   return value;
 }
 
-/**
- * Remove references to sprite images a preset style doesn't ship. Filters stay
- * as published: a basemap's `!= 1` also matches features without the attribute.
- */
+/** Repair preset sprite references and road shield filters without changing which features draw. */
 export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecification {
   return {
     ...style,
@@ -649,6 +652,24 @@ export function sanitizeMaplibreStyle(style: StyleSpecification): StyleSpecifica
             ),
           },
         } as StyleSpecification['layers'][number];
+      }
+
+      // MapLibre rejects nonnumeric lengths with a warning. A broader guard
+      // would stop filters like `!= 1` from matching absent attributes.
+      if (
+        nextLayer.type === 'symbol'
+        && Array.isArray(nextLayer.filter)
+        && nextLayer.filter[0] === 'all'
+        && JSON.stringify(nextLayer.filter[1]) === '["<=",["get","ref_length"],6]'
+      ) {
+        nextLayer = {
+          ...nextLayer,
+          filter: [
+            'all',
+            ['==', ['typeof', ['get', 'ref_length']], 'number'],
+            nextLayer.filter as ExpressionSpecification,
+          ],
+        };
       }
 
       return nextLayer;

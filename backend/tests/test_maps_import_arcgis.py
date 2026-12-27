@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -195,6 +196,40 @@ class TestCreate:
 
 
 class TestDryRun:
+    async def test_basemap_missing_its_key(self, monkeypatch):
+        from sqlalchemy.ext.asyncio import AsyncSession
+
+        from app.core.persistent_config import BASEMAPS
+        from app.modules.auth.models import User
+        from app.modules.catalog.maps import router_import_arcgis as route
+
+        entries = [
+            {
+                "id": name,
+                "label": name,
+                "is_preset": False,
+                "enabled": True,
+                "url": url,
+            }
+            for name, url in [
+                ("keyless", "https://tiles.example.com/?key={api_key}"),
+                ("available", "https://tiles.example.com/"),
+            ]
+        ]
+        monkeypatch.setattr(BASEMAPS, "get", AsyncMock(return_value=entries))
+        monkeypatch.setattr(route, "get_user_roles", AsyncMock(return_value={"editor"}))
+        body = route.ArcgisWebmapImportRequest(
+            **_body(
+                _webmap(), dry_run=True, basemap_map={"https://esri/base": "keyless"}
+            )
+        )
+        async with AsyncSession() as db:
+            result = await route.import_arcgis_webmap_endpoint(
+                body, None, User(id=uuid.uuid4()), db
+            )
+        assert result.view.basemap_style == "available"
+        assert result.loss_report.summary["basemap"] == 1
+
     async def test_returns_the_translation_without_creating_a_map(
         self, client: AsyncClient, test_db_session, editor
     ) -> None:

@@ -1329,7 +1329,7 @@ async def _answer_completed(
 ) -> ManifestApplyEntryResult | None:
     """Answer an entry whose data matches its key's last import: unchanged,
     with the sharing it names put back if GeoLens changed it since and
-    warning A053 if GeoLens changed the data, or with
+    message A053 if GeoLens changed the data, or with
     ``without_data`` its new sharing and details published without importing
     the data again. None when it must be queued as an update instead
     (``needs_import``), which an unchanged entry never is."""

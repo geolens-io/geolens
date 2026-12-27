@@ -1490,11 +1490,11 @@ def status(
     if (dataset_id is None) == (job is None):
         raise typer.BadParameter("Pass a dataset id or --job, one of the two")
     try:
-        dataset_uuid = UUID(dataset_id or job)
+        dataset_uuid = UUID(job if dataset_id is None else dataset_id)
     except ValueError as exc:
         raise typer.BadParameter(
-            f"{'Dataset' if dataset_id else 'Job'} id must be a UUID",
-            param_hint="dataset_id" if dataset_id else "--job",
+            f"{'Job' if dataset_id is None else 'Dataset'} id must be a UUID",
+            param_hint="--job" if dataset_id is None else "dataset_id",
         ) from exc
 
     sdk = state.sdk()
@@ -1661,6 +1661,9 @@ def publish(
     and prints why instead of "Published:". --json carries the job's status. An
     import split into one job per layer exits 0 with the status "fanned_out" and
     no dataset id.
+
+    A CSV with coordinate columns, or WKT in a column not called wkt, becomes a
+    table without geometry. The command warns about it, in --json as "warnings".
 
     An upload can be committed once. A second commit prints "already committed"
     and exits 1.
@@ -1961,6 +1964,10 @@ def publish(
         payload["error_message"] = publish_failure
     if tags or collection:
         payload["extras_failures"] = extras_failures
+    table_warning = _publish.plain_table_warning(file, preview)
+    if table_warning and publish_stopped_because != "terminal":
+        payload["warnings"] = [table_warning]
+        state.output.warn(table_warning)
 
     if state.json_mode:
         state.output.json(payload)

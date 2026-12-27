@@ -126,6 +126,78 @@ _INF = float("inf")
 _SHP = ("secret-zones.shp", "secret-zones.shx", "secret-zones.dbf")
 
 
+@pytest.mark.parametrize("missing", [".shx", ".dbf"])
+async def test_incomplete_shapefile_refused_before_preview_and_import(
+    tmp_path, missing
+):
+    from app.core.failure_reason import failure_code, redact_failure_reason
+    from app.core.persistent_config import UPLOAD_MAX_SIZE_MB
+    from app.processing.ingest.ogr import run_ogrinfo_preview
+    from app.processing.ingest.tasks_staging import _validate_upload_file_safety
+
+    path = _zip(
+        tmp_path / "up.zip",
+        *_SHP,
+        "area/roads.shp",
+        "area/roads.DBF" if missing == ".shx" else "area/roads.SHX",
+        f"other/roads{missing}",
+    )
+
+    async def unexpected_read(*args, **kwargs):
+        pytest.fail("Preview started GDAL for an incomplete Shapefile")
+
+    with mock.patch("asyncio.create_subprocess_exec", unexpected_read):
+        with pytest.raises(HTTPException) as caught:
+            await preview_vector_file(
+                run_ogrinfo_preview, path, None, job_id=uuid.uuid4(), downloaded=None
+            )
+    assert caught.value.status_code == 422
+    detail = caught.value.detail
+    assert detail == {
+        "code": "archive_missing_shapefile_part",
+        "message": f"This ZIP holds roads.shp without roads{missing}. Add the missing file and upload the ZIP again.",
+        "shapefile": "roads.shp",
+        "missing": "roads" + missing,
+    }
+
+    with mock.patch.object(UPLOAD_MAX_SIZE_MB, "get", mock.AsyncMock(return_value=1)):
+        with pytest.raises(UnsafeUploadError) as refused:
+            await _validate_upload_file_safety(
+                None, file_path=path, source_filename="upload.ZIP"
+            )
+    reason = redact_failure_reason(refused.value)
+    assert reason == detail["message"]
+    assert failure_code(reason) == detail["code"]
+
+
+def test_shapefile_refusal_shows_only_the_clean_basename(tmp_path):
+    from app.processing.ingest.validation import validate_content_directives
+
+    path = _zip(tmp_path / "up.zip", "private/road\ns\u202e.shp")
+    with pytest.raises(UnsafeUploadError) as caught:
+        validate_content_directives(path)
+    assert caught.value.values == {
+        "shapefile": "road s\ufffd.shp",
+        "missing": "road s\ufffd.shx",
+    }
+    assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "names"),
+    [
+        (".zip", ("./a/b.SHP", "a/b.SHX", "a\\b.dbf", "x.shp.xml", "lookup.dbf")),
+        (".zip", ("__MACOSX/._roads.shp", "._more.shp", "x.gdb/other.shp", "a.csv")),
+        (".kmz", ("doc.kml", "other.shp")),
+        (".xlsx", ("sheet.shp",)),
+    ],
+)
+def test_only_zip_shapefiles_need_matching_parts(tmp_path, suffix, names):
+    from app.processing.ingest.validation import validate_content_directives
+
+    validate_content_directives(_zip(tmp_path / ("up" + suffix), *names))
+
+
 @pytest.mark.parametrize(
     ("names", "code", "formats"),
     [

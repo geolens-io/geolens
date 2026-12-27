@@ -73,7 +73,7 @@ vi.mock('@/components/ui/switch', () => ({
 }));
 
 vi.mock('@/components/map-plugins', () => ({
-  PluginHost: () => null,
+  PluginHost: () => <div data-testid="map-panels" />,
   getPlugins: () => [],
   // SettingsEditorScene now renders the admin-filtered list via
   // getEnabledPluginDefinitions; mirror the single built-in this suite asserts.
@@ -256,6 +256,12 @@ describe('MapBuilderPage map width budget', () => {
     await screen.findByRole('radio', { name: 'Globe' });
 
     expect(useDismissMapWriteConflict).toHaveBeenCalledWith('map-1');
+  });
+
+  it('holds the map and its panels in one frame, where the feature popup looks for them', async () => {
+    render(<MapBuilderPage />, { route: '/maps/map-1' });
+    const frame = (await screen.findByTestId('builder-map')).closest<HTMLElement>('[data-map-frame]');
+    expect(frame).toContainElement(screen.getByTestId('map-panels'));
   });
 
   it('closes the editor when the Dashboard panel would leave the map under the minimum', async () => {

@@ -59,7 +59,11 @@ restart and what to do when an upgrade fails partway.
 - On a single-tenant server, administrators with `transfer_workspace` can
   export the whole workspace or selected datasets, maps and stories with
   `geolens workspace export`. The package can include other people's private
-  content. The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
+  content. When GeoLens removes credentials from links in story blocks,
+  popups and labels, it keeps ordinary links and the surrounding text.
+  It marks each affected field in `report.json` with `address_shortened`.
+  Review the exported text for signed links before sharing it.
+  The API adds `POST /api/admin/workspace/exports`, `GET` and `DELETE`
   on `/api/admin/workspace/exports/{export_id}`, and
   `GET /api/admin/workspace/exports/{export_id}/files/{position}`. Only the
   requester can download files. Workspace import remains disabled.
@@ -444,17 +448,26 @@ restart and what to do when an upgrade fails partway.
   be put back, the answer is still `skip`, with the reason as a warning. While
   another change holds the dataset, the answer is `dataset_busy`. An entry that
   names neither field keeps the current sharing.
-- Publishing an unchanged version 2 manifest entry again now warns with `A053`
+- Publishing an unchanged version 2 manifest entry again now says so with `A053`
   if the dataset's data was changed in GeoLens since the last publish. Before,
   GeoLens only said "unchanged", though the data no longer matched yours. The
-  warning says that your data wasn't sent again, that GeoLens kept its version,
-  and how to use yours instead. A dry run says the same.
+  message has severity `info`, because nothing is overwritten: it says that your
+  data wasn't sent again, that GeoLens kept its version, and how to use yours
+  instead. A dry run says the same. `A053` is still a warning when a publish
+  replaces data changed in GeoLens, or keeps narrower sharing than the entry
+  names.
 - A publish key can now change a raster's title, description, tags, collection,
   status or groups through a version 2 manifest. It was refused with `A054`,
   because the entry counted as a replacement of the raster. GeoLens now compares
   the file's checksum with the file the raster was made from, updates the details
-  if they match and leaves the data alone. A different file, another `crs`, or
-  data changed in GeoLens since the last publish is still refused.
+  if they match and leaves the data alone. If both entries omit the checksum,
+  GeoLens can match the file by address when the last publish used 1.38.0 or
+  later and the address contains no credentials. In that case, changing details
+  such as the title triggers warning `A054` because GeoLens didn't read the file
+  again. Changing only visibility or groups skips this warning. A new address
+  requires a matching checksum. GeoLens still refuses a different checksum,
+  a change to `crs` or an update to data changed in GeoLens since the last
+  publish.
 - When a publish changes a dataset's details or sharing without importing its
   data, the dataset's history now names the fields that changed. It used to name
   only the visibility, even when that stayed the same.
@@ -847,6 +860,8 @@ restart and what to do when an upgrade fails partway.
 - Vector tile links in catalog records, a record's distributions and the DCAT
   feeds carry the dataset's content version (`_v`), so a client that rereads
   one after an edit doesn't get tiles its cache kept from before it.
+- GeoLens can now check service layers that contain curved geometry, such as
+  circular arcs. This check used to fail during a refresh or replacement.
 - A failed refresh updates the dataset's source health. A web service, STAC
   catalog or SQL Server table that stopped answering used to stay "Healthy"
   beside a new "Last checked" time, or keep its old time. It now reads
@@ -869,6 +884,11 @@ restart and what to do when an upgrade fails partway.
   to the discarded copy before the job commits.
 - A failed raster replacement can no longer delete the original file kept by
   a successful retry with identical bytes.
+- Preview and import now refuse a zipped Shapefile missing its `.shx` index
+  or `.dbf` attributes and name the missing file. This also applies to files
+  imported by URL and dataset replacements. The import preview returns 422
+  with code `archive_missing_shapefile_part`. The `shapefile` and `missing`
+  fields in `detail` name the two files.
 - An import that still owes the archive of its original, and whose staged
   upload is gone, is no longer retried every four hours without end. After a
   day it goes to review with a reason, and an administrator decides what to do
@@ -881,6 +901,20 @@ restart and what to do when an upgrade fails partway.
   request returns the existing IDs without importing the layers twice.
   The import dialog shows which layers are awaiting confirmation and
   tracks their jobs separately from layers that failed to queue.
+- In version 1 and 2 manifests, `geolens apply` lets you choose a file's layer
+  by setting `layer` beside `uri` in the dataset's only source. The version 2
+  connector schema now accepts this optional field.
+- `geolens publish` warns when it detects coordinate or WKT columns in a CSV
+  that will become a table without geometry and explains how to import a map
+  layer. In text mode the warning goes to standard error.
+  `geolens --json publish` includes it in an optional `warnings` list.
+- If you pass an empty ID, `geolens status` names the argument
+  (`dataset_id` or `--job`), asks for a UUID and exits 2.
+- When `geolens` can't connect through a proxy, the error names the proxy's host
+  and port, without its user name or password. To decide whether to name
+  the proxy, the CLI now checks the destination port against `NO_PROXY`.
+- If the dataset page can't check your permissions, you can click "Try again".
+  The page no longer says you lack permission to edit while the check runs.
 - If `geolens apply --wait` loses contact with the server or you interrupt
   it after the manifest was accepted, the CLI still prints the job IDs and
   new share links. Save those links before retrying. The server only returns
@@ -956,6 +990,18 @@ restart and what to do when an upgrade fails partway.
   opened audit log row has enough contrast.
 - The message shown when a session ends says that unsaved changes are lost. It
   used to say you could pick up where you left off.
+- Create Account names the field the server refused and says why.
+- Create Account and sign-in say when the server accepts only certain email
+  domains, instead of "Access denied".
+- Escape, a click beside the attribute window or its X no longer drops a new
+  shape, or values typed for a stored feature, without asking.
+- A window taller than the screen, such as the attributes of a feature with many
+  columns, now scrolls. Its buttons used to be out of reach.
+- On a touch screen, the tap that finishes a shape no longer presses a button of
+  the attribute window that opens.
+- A new map made without naming a basemap starts on the first one that is
+  switched on, also when an administrator switched OpenFreeMap Positron off.
+- AI-generated maps no longer use a basemap that is switched off.
 - A feature popup stays inside the map and opens in front of the legend and the
   map buttons. Near the top edge its title and close button could be out of
   sight, and on a phone the map buttons could cover the close button.
@@ -1060,6 +1106,12 @@ restart and what to do when an upgrade fails partway.
   the legend, and the label settings' Column and Anchor lists have names for
   screen readers.
 - **Switching a filtered point layer to Symbols no longer closes the builder.** The change of render mode could replace the page with an error and lose unsaved work.
+- Equal interval, natural breaks and standard deviation keep their classes on
+  columns with a small range, such as rates and shares. Every break was rounded
+  to two decimals, so all features could end up in one color. A layer saved that
+  way gets its classes when you change the method or the number of classes.
+- The OpenStreetMap basemap stays visible past zoom 19. The map was empty there
+  and showed "Map tile error".
 - An uploaded icon shows on the map at once. The icon picture was cached for an
   hour, so a new icon drew nothing in the builder, the shared map or another
   program that reads the map's `style.json`, and an open builder never loaded

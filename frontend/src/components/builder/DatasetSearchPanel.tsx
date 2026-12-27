@@ -594,7 +594,7 @@ export function DatasetSearchPanel({
       {/* No pointer-events/opacity freeze during debounced refetches: the pulse
           band above already signals them, and a freeze would make visible rows
           unclickable on every keystroke pause. */}
-      <div className="mt-3 max-h-[24rem] space-y-1 overflow-y-auto px-1">
+      <div className="mt-3 max-h-[clamp(8rem,100dvh_-_20rem,24rem)] space-y-1 overflow-y-auto px-1">
         {results.map((record) => (
           <DraggableDatasetRow
             key={record.id}

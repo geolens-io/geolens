@@ -51,6 +51,7 @@ const EXACT_ERROR_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   'Only the dataset owner or an admin may modify this dataset.':
     'errors.notAuthorizedResource',
   'Registration is disabled': 'errors.registrationDisabled',
+  'Email domain is not permitted': 'errors.emailDomainNotAllowed',
   'URLs targeting private/internal networks are not allowed': 'errors.privateNetworkUrl',
   'Export failed': 'errors.exportFailed',
   'Job not found': 'errors.jobNotFound',
@@ -212,6 +213,7 @@ const SOURCE_VALIDATION_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
 const UPLOAD_REFUSAL_CODE_KEYS: Record<string, ApiErrorDescriptor['key']> = {
   archive_holds_rasters: 'errors.uploadArchiveHoldsRasters',
   archive_holds_tileset: 'errors.uploadArchiveHoldsTileset',
+  archive_missing_shapefile_part: 'errors.uploadArchiveMissingShapefilePart',
   archive_mixed_content: 'errors.uploadArchiveMixedContent',
   archive_no_data: 'errors.uploadArchiveNoData',
   content_type_mismatch: 'errors.uploadContentTypeMismatch',

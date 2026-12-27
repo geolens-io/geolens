@@ -115,10 +115,13 @@ ManifestChecksum = Annotated[
             "same dataset. A publish key can't replace a raster, because a "
             "replaced raster can't be restored: apply reports that entry as "
             "an error (A054 in version 2) and queues nothing. In version 2, a "
-            "publish key's entry whose checksum is that of the file the raster "
-            "was made from updates the dataset's details and sharing and "
-            "leaves its data alone, unless the data was changed in GeoLens "
-            "since the last publish."
+            "publish key can update details and sharing without replacing data "
+            "if the checksum matches the raster's source file and the data "
+            "hasn't changed in GeoLens since the last publish. If both entries "
+            "omit the checksum, the same address without credentials also "
+            "qualifies. In that case, a details change triggers warning A054 "
+            "because GeoLens didn't reread the file. Changing only visibility "
+            "or groups skips this warning."
         ),
     ),
 ]
@@ -381,9 +384,9 @@ class ManifestDataset(_ManifestBaseModel):
         max_length=1,
         description=(
             "The dataset's one source. Publishing it unchanged doesn't import "
-            "it again. In version 2, warning A053 then says when the dataset's "
-            "data was changed in GeoLens since the last publish, and GeoLens "
-            "keeps that data."
+            "it again. In version 2, info A053 then says that GeoLens kept "
+            "data changed there since the last publish. When a publish "
+            "replaces such data, A053 is a warning."
         ),
     )
     metadata: ManifestMetadata | None = None

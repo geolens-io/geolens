@@ -399,6 +399,36 @@ async function authenticatedFetch(
   return authenticatedRawFetch(`${API_BASE}${path}`, options, prepareHeaders);
 }
 
+/** The error for a refused response: its translated message, status, detail and per-field `errors`. */
+export async function refusalError(response: Response): Promise<ApiError> {
+  let detailRaw: unknown = undefined;
+
+  let body: { detail?: unknown; code?: unknown; errors?: unknown } | undefined;
+  try {
+    body = await response.json();
+  } catch {
+    // Non-JSON failures use the localized status category below.
+  }
+
+  if (body?.detail !== undefined) {
+    detailRaw = body.detail;
+  }
+  // A refusal whose code sits beside detail on the problem body (such as
+  // dataset_in_shared_maps) is read from the body itself, not the sentence.
+  if (body?.code === 'dataset_in_shared_maps') {
+    detailRaw = body;
+  }
+
+  const error = new ApiError(
+    translateApiErrorDetail(detailRaw, response.status),
+    response.status,
+    detailRaw,
+  );
+  if (response.status === 429 || response.status === 503) error.retryAfterMs = retryAfterMs(response);
+  if (Array.isArray(body?.errors)) error.fieldErrors = body.errors;
+  return error;
+}
+
 /**
  * Authenticate, retry on a stale 401, and throw ApiError on a non-ok
  * response — everything apiFetch does except deciding what the body is.
@@ -440,32 +470,7 @@ async function apiFetchResponse(
   }
 
   if (!response.ok) {
-    let detailRaw: unknown = undefined;
-
-    let body: { detail?: unknown; code?: unknown; errors?: unknown } | undefined;
-    try {
-      body = await response.json();
-    } catch {
-      // Non-JSON failures use the localized status category below.
-    }
-
-    if (body?.detail !== undefined) {
-      detailRaw = body.detail;
-    }
-    // A refusal whose code sits beside detail on the problem body (such as
-    // dataset_in_shared_maps) is read from the body itself, not the sentence.
-    if (body?.code === 'dataset_in_shared_maps') {
-      detailRaw = body;
-    }
-
-    const error = new ApiError(
-      translateApiErrorDetail(detailRaw, response.status),
-      response.status,
-      detailRaw,
-    );
-    if (response.status === 429 || response.status === 503) error.retryAfterMs = retryAfterMs(response);
-    if (Array.isArray(body?.errors)) error.fieldErrors = body.errors;
-    throw error;
+    throw await refusalError(response);
   }
 
   return response;

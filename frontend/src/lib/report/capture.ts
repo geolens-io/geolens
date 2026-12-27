@@ -11,6 +11,13 @@ import { pushReportEntry } from './report-buffer';
 
 let installed = false;
 
+// Browsers report these when an observer's callback resizes something else that is
+// observed. By the specification the rest is delivered in the next frame.
+const HARMLESS_ERRORS = new Set([
+  'ResizeObserver loop completed with undelivered notifications.',
+  'ResizeObserver loop limit exceeded',
+]);
+
 function formatArgs(args: unknown[]): string {
   return args
     .map((arg) => {
@@ -60,6 +67,7 @@ export function initReportCapture(): void {
   };
 
   window.addEventListener('error', (event: ErrorEvent) => {
+    if (HARMLESS_ERRORS.has(event.message)) return;
     pushReportEntry({
       severity: 'error',
       source: 'runtime',

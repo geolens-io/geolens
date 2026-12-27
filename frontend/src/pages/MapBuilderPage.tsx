@@ -2219,7 +2219,7 @@ export function MapBuilderPage({ onDirtyChange, mapVisit }: { onDirtyChange?: (d
             map alone, so a crash or a retry never touches the overlays; the
             table docks as the wrapper's following sibling. */}
         <div className="relative flex min-h-0 min-w-0 flex-col">
-          <div className="relative min-h-0 flex-1">
+          <div data-map-frame className="relative min-h-0 flex-1">
             <MapErrorBoundary hasUnsavedChanges={layers.hasUnsavedChanges}>
               <Suspense fallback={<LoadingState />}>
                 {/* Keyed by map so in-page navigation opens the next map the way a

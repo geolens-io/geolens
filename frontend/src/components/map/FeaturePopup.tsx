@@ -10,7 +10,7 @@ import { truncateGraphemes } from '@/lib/text';
 import { splitTextWithUrls, classifyUrl } from '@/lib/popup-rich-text';
 import { epochUnitOf, formatFeaturePropertyValue, groupsDigits, type EpochUnit } from '@/lib/feature-property-value';
 import { substitutePopupTemplate } from '@/lib/popup-template';
-import { fitPopup } from '@/components/map/popup-fit';
+import { fitPopup, observePopupLayout } from '@/components/map/popup-fit';
 import { useAttributes } from '@/components/dataset/hooks/use-dataset';
 import { valueLabelFor, valueLabelsByField, type ValueLabels } from '@/lib/value-labels';
 import { useFeatureRow } from '@/components/map/hooks/use-feature-row';
@@ -126,7 +126,6 @@ export function FeaturePopup({
     };
   }, []);
 
-  // Fitted again as rows load, another feature shows, or the map moves or changes size.
   // A click on another feature moves the open popup without a map event.
   useEffect(() => {
     const popup = popupRef.current;
@@ -136,12 +135,10 @@ export function FeaturePopup({
     const fit = () => fitPopup(popup, map);
     fit();
     map.on('move', fit);
-    const observer = new ResizeObserver(fit);
-    observer.observe(root);
-    observer.observe(container);
+    const stopObserving = observePopupLayout(root, container, fit);
     return () => {
       map.off('move', fit);
-      observer.disconnect();
+      stopObserving();
     };
   }, [map, longitude, latitude, features, activeIndex]);
 
@@ -454,8 +451,9 @@ export function FeaturePopup({
                     <td className="pe-3 py-1 font-medium font-mono text-xs text-muted-foreground whitespace-nowrap align-top">
                       {fieldTitles.get(key) ?? humanizeKey(key)}
                     </td>
-                    <td className="py-1 text-xs text-foreground">
-                      <span className="flex items-start gap-1">
+                    {/* The floor keeps a long field name from squeezing the values to a letter per line. */}
+                    <td className="py-1 text-xs text-foreground wrap-anywhere">
+                      <span className="flex min-w-24 items-start gap-1">
                         <ValueDisplay
                           value={value}
                           formatValue={(v) => formatValue(v, key)}
@@ -599,7 +597,7 @@ function ValueDisplay({
   const codeLabel = valueLabelFor(labels, value);
   if (codeLabel !== undefined) {
     return (
-      <span className="break-words">
+      <span>
         {codeLabel}{' '}
         {/* The code stays in the accessibility tree and shows on hover and row focus. */}
         <span className="text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -661,7 +659,7 @@ function ValueDisplay({
     const hasUrls = segments.some((s) => s.kind === 'url');
     if (hasUrls) {
       return (
-        <span className="break-words">
+        <span>
           {segments.map((seg, i) =>
             seg.kind === 'url' ? (
               <a
@@ -691,7 +689,7 @@ function ValueDisplay({
   const truncated = truncateGraphemes(formatted, MAX_VALUE_LENGTH, '');
   if (truncated !== formatted && !expanded) {
     return (
-      <span className="break-words">
+      <span>
         {truncated}
         <button
           type="button"
@@ -714,5 +712,5 @@ function ValueDisplay({
     );
   }
 
-  return <span className="break-words">{formatted}</span>;
+  return <span>{formatted}</span>;
 }

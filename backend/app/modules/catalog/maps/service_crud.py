@@ -72,6 +72,7 @@ from app.modules.catalog.maps.service_shared import (
     _resolve_save_response_metadata,
     map_creator_fields,
 )
+from app.modules.settings.basemaps import enabled_basemap_ids
 from app.platform.catalog_locks import REQUEST_LOCK_TIMEOUT, bounded_row_lock
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -238,9 +239,14 @@ async def create_map(
 ) -> Map:
     """Create a map. Judges the write again first (``recheck_after_locks``),
     so the caller records what it admitted, the owner's account row
-    (``expect_caller_row``) included, before calling. Does NOT commit."""
+    (``expect_caller_row``) included, before calling. Does NOT commit.
+
+    The map starts on the first basemap that is switched on."""
+    basemap_ids = await enabled_basemap_ids(session)
     await recheck_after_locks(session)
     map_obj = Map(
+        # None leaves the column default.
+        basemap_style=basemap_ids[0] if basemap_ids else None,
         name=name,
         description=description,
         notes=notes,

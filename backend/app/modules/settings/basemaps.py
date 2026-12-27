@@ -23,3 +23,8 @@ async def list_public_basemaps(db: AsyncSession) -> list[BasemapPublicResponse]:
             entry = {**entry, "url": url.replace("{api_key}", key_value)}
         result.append(BasemapPublicResponse(**entry))
     return result
+
+
+async def enabled_basemap_ids(db: AsyncSession) -> list[str]:
+    """The basemaps a picker offers for a new map, in its order."""
+    return [b.id for b in await list_public_basemaps(db) if b.enabled]

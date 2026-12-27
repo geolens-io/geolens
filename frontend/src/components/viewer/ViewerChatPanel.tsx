@@ -318,6 +318,7 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
       {open && (
         <section
           role="dialog"
+          data-map-panel
           aria-label={t('viewer.ai.title')}
           className="flex h-[min(70vh,520px)] w-[min(360px,calc(100vw-4.75rem))] flex-col overflow-hidden rounded-2xl border bg-background/98 shadow-lg backdrop-blur"
         >

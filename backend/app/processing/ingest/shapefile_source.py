@@ -7,6 +7,46 @@ import zlib
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
+from app.core.failure_reason import FixedReason
+from app.core.upload_errors import UnsafeUploadError
+from app.processing.ingest.warnings import first_names
+
+
+_MISSING_PART = FixedReason(
+    "This ZIP holds {shapefile} without {missing}. "
+    "Add the missing file and upload the ZIP again.",
+    code="archive_missing_shapefile_part",
+)
+
+
+def validate_shapefile_parts(archive: zipfile.ZipFile) -> None:
+    """Require each Shapefile's index and attributes in its own folder."""
+    shapes: list[PurePosixPath] = []
+    parts: set[PurePosixPath] = set()
+    for name in archive.namelist():
+        if name.endswith(("/", "\\")):
+            continue
+        member = PurePosixPath(name.replace("\\", "/"))
+        suffix = member.suffix.lower()
+        if suffix in {".shx", ".dbf"}:
+            parts.add(member.with_suffix(suffix))
+        elif (
+            suffix == ".shp"
+            and not member.name.startswith(".")
+            and "__MACOSX" not in member.parts
+            and not _gdb_folder(str(member))
+        ):
+            shapes.append(member)
+
+    for shape in shapes:
+        for suffix in (".shx", ".dbf"):
+            if shape.with_suffix(suffix) not in parts:
+                stem = first_names([shape.stem])[0]
+                values = {"shapefile": stem + shape.suffix, "missing": stem + suffix}
+                raise UnsafeUploadError(
+                    _MISSING_PART.fill(**values), code=_MISSING_PART.code, values=values
+                )
+
 
 def zip_dataset_root(file_path: str) -> str | None:
     """The folder inside a zip that GDAL has to be pointed at, else None.

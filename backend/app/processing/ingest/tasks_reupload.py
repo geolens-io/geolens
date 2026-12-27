@@ -230,6 +230,15 @@ async def _detect_reupload_crs(
                 file_path, layer_name=chosen, original_filename=original_filename
             )
             info = {**info, "all_layers": layers}
+        if info.get("feature_count") == 0:
+            # ogrinfo's text listing has no counts, so only this read shows it.
+            replacement_layer(
+                [
+                    {**layer, "feature_count": 0} if layer["name"] == chosen else layer
+                    for layer in layers
+                ],
+                recorded_layer,
+            )
     srid = info.get("srid")
     geometry_type = info.get("geometry_type")
     srid_override = user_metadata.get("srid_override")

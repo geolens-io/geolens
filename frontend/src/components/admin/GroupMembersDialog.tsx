@@ -132,7 +132,8 @@ export function GroupMembersDialog({ group, open, onOpenChange }: GroupMembersDi
           </p>
         )}
 
-        <div className="space-y-2">
+        {/* Leaves room for the picker's list, which the window would cut off. */}
+        <div className="min-h-32 space-y-2">
           <h3 className="text-sm font-medium">
             {t('groups.members.listHeading', { count: members.data?.length ?? group.member_count })}
           </h3>

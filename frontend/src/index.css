@@ -685,6 +685,9 @@ html [data-sonner-toaster][data-sonner-theme] {
    lazily loaded chunk is injected after index.css and would otherwise win with
    `background: #fff` (light popover text on a white card in dark mode). */
 .maplibregl-map .maplibregl-popup-content {
+  /* The fit measures immediately after clearing the transform. Even the
+     reduced-motion transition would return the previous position. */
+  transition-property: none;
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--elevation-lg);

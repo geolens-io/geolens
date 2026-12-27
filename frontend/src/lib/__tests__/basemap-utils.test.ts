@@ -73,6 +73,7 @@ describe('toMaplibreStyle', () => {
       type: 'raster',
       tiles: [url],
       tileSize: 256,
+      maxzoom: 19,
     });
     expect(result.layers).toHaveLength(2);
     expect(result.layers[0]).toMatchObject({
@@ -85,6 +86,14 @@ describe('toMaplibreStyle', () => {
       type: 'raster',
       source: 'basemap',
     });
+  });
+
+  it('names the highest zoom of the OpenStreetMap tiles, and of no other source', () => {
+    const maxzoom = (url: string) =>
+      ((toMaplibreStyle(url) as StyleSpecification).sources.basemap as { maxzoom?: number }).maxzoom;
+    expect(maxzoom('https://tile.openstreetmap.org/{z}/{x}/{y}.png')).toBe(19);
+    expect(maxzoom('https://a.tile.openstreetmap.org/{z}/{x}/{y}.png')).toBe(19);
+    expect(maxzoom('https://tiles.example.com/{z}/{x}/{y}.png')).toBeUndefined();
   });
 
   it('points raster-basemap glyphs at the bundled same-origin fonts', () => {
@@ -324,12 +333,15 @@ describe('sanitizeMaplibreStyle', () => {
     ['poi_r7', ['all', ['>=', ['get', 'rank'], 7], ['<', ['get', 'rank'], 20]]],
     ['negated', ['!', ['==', ['get', 'ramp'], 1]]],
   ])('draws the same %s features as the published style', (id, filter) => {
+    const shield = id === 'highway-shield-non-us';
     const style = {
       version: 8,
       sources: {},
-      layers: [{ id, type: 'line', source: 'openmaptiles', 'source-layer': 'any', filter }],
+      layers: [{ id, type: shield ? 'symbol' : 'line', source: 'openmaptiles', 'source-layer': 'any', filter }],
     } as unknown as StyleSpecification;
-    const layer = sanitizeMaplibreStyle(style).layers[0] as { filter: FilterSpecification };
+    const sanitized = sanitizeMaplibreStyle(style);
+    expect(sanitizeMaplibreStyle(sanitized)).toEqual(sanitized);
+    const layer = sanitized.layers[0] as { filter: FilterSpecification };
 
     const features = [
       {}, { class: 'motorway' }, { class: 'city' }, { class: 'river' }, { brunnel: 'tunnel' }, { network: 'us-highway' },
@@ -344,7 +356,9 @@ describe('sanitizeMaplibreStyle', () => {
     };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(drawn(layer.filter)).toEqual(drawn(filter as FilterSpecification));
+      const actual = drawn(layer.filter);
+      if (shield) expect(warn).not.toHaveBeenCalled();
+      expect(actual).toEqual(drawn(filter as FilterSpecification));
     } finally {
       warn.mockRestore();
     }

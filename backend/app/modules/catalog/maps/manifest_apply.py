@@ -131,7 +131,7 @@ from app.modules.catalog.maps.service import (
 from app.modules.catalog.maps.removed_layer_ids import record_publish_removals
 from app.modules.catalog.maps.service_groups import map_groups
 from app.modules.catalog.maps.service_update import apply_map_create, apply_map_update
-from app.modules.settings.basemaps import list_public_basemaps
+from app.modules.settings.basemaps import enabled_basemap_ids
 from app.modules.catalog.write_recheck import ACCOUNT_BUSY
 from app.platform.catalog_locks import CatalogLockConflict
 from app.platform.extensions import get_catalog_port, get_permission_extension
@@ -266,9 +266,7 @@ async def _readable_datasets(
 
 async def _known_basemap_ids(session: AsyncSession) -> set[str]:
     """The basemap ids ``GET /capabilities`` lists."""
-    return {
-        basemap.id for basemap in await list_public_basemaps(session) if basemap.enabled
-    }
+    return set(await enabled_basemap_ids(session))
 
 
 async def _may_edit_maps(session: AsyncSession, user: Identity) -> bool:

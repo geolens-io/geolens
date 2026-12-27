@@ -14837,7 +14837,7 @@
             "title": "Description"
           },
           "sources": {
-            "description": "The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, warning A053 then says when the dataset's data was changed in GeoLens since the last publish, and GeoLens keeps that data.",
+            "description": "The dataset's one source. Publishing it unchanged doesn't import it again. In version 2, info A053 then says that GeoLens kept data changed there since the last publish. When a publish replaces such data, A053 is a warning.",
             "items": {
               "$ref": "#/components/schemas/ManifestSource"
             },
@@ -15932,7 +15932,7 @@
           "checksum": {
             "anyOf": [
               {
-                "description": "Declared SHA-256 digest of the source bytes, as 'sha256:<64 lowercase hex characters>'. Required on an `upload:` source, where apply checks it against the uploaded file and refuses the entry when they differ. On any other source apply uses it only as a change-detection input alongside the rest of the entry; it is not verified against the fetched bytes. Bump it when the file under a stable URI changes, to force apply to reclassify the entry as an update instead of skipping it. An update of a raster_cog entry replaces the raster's data on the same dataset. A publish key can't replace a raster, because a replaced raster can't be restored: apply reports that entry as an error (A054 in version 2) and queues nothing. In version 2, a publish key's entry whose checksum is that of the file the raster was made from updates the dataset's details and sharing and leaves its data alone, unless the data was changed in GeoLens since the last publish.",
+                "description": "Declared SHA-256 digest of the source bytes, as 'sha256:<64 lowercase hex characters>'. Required on an `upload:` source, where apply checks it against the uploaded file and refuses the entry when they differ. On any other source apply uses it only as a change-detection input alongside the rest of the entry; it is not verified against the fetched bytes. Bump it when the file under a stable URI changes, to force apply to reclassify the entry as an update instead of skipping it. An update of a raster_cog entry replaces the raster's data on the same dataset. A publish key can't replace a raster, because a replaced raster can't be restored: apply reports that entry as an error (A054 in version 2) and queues nothing. In version 2, a publish key can update details and sharing without replacing data if the checksum matches the raster's source file and the data hasn't changed in GeoLens since the last publish. If both entries omit the checksum, the same address without credentials also qualifies. In that case, a details change triggers warning A054 because GeoLens didn't reread the file. Changing only visibility or groups skips this warning.",
                 "maxLength": 71,
                 "minLength": 71,
                 "pattern": "^sha256:[0-9a-f]{64}$",
@@ -56821,7 +56821,7 @@
     },
     "/datasets/{dataset_id}/reupload/{job_id}/preview": {
       "post": {
-        "description": "Preview the schema diff between old dataset and new upload.\n\nWhen the uploaded file contains multiple layers, the response includes\n``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,\nthe layer this dataset's data came from. Pass ``layer_name`` in the request\nbody to target a specific layer. Without it the preview describes that\nprevious layer if the file has it with features, else the only layer with\nfeatures, else the first. A commit without ``layer_name`` replaces the data\nonly from the previous layer, and its job fails otherwise.",
+        "description": "Preview the schema diff between old dataset and new upload.\n\nWhen the uploaded file contains multiple layers, the response includes\n``all_layers`` (for frontend layer-select UI) and ``previous_source_layer``,\nthe layer this dataset's data came from. Pass ``layer_name`` in the request\nbody to target a specific layer. Without it the preview describes that\nprevious layer if the file has it with features, else the first layer with\nfeatures, else the first. A commit without ``layer_name`` replaces the data\nonly from the previous layer, and its job fails otherwise.",
         "operationId": "reupload_preview_datasets__dataset_id__reupload__job_id__preview_post",
         "parameters": [
           {

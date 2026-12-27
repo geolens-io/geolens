@@ -1235,7 +1235,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         "backend/app/modules/catalog/datasets/domain/service_analysis.py": 612,
         # Database commits and object publication/rollback form one asset
         # lifecycle, and the asset key carries the image's dataset stamp.
-        "backend/app/modules/catalog/maps/service_crud.py": 905,
+        "backend/app/modules/catalog/maps/service_crud.py": 911,
         # A dataset's group share and the manifest's stated-grant check of it
         # read one level rule, which reads role grants only where they decide.
         "backend/app/modules/catalog/datasets/domain/service_sharing.py": 411,
@@ -1371,14 +1371,14 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # predicts its job's share, held-back groups and refusal through the
     # worker's own helpers and guards, fresh, queued or held. An entry
     # that shares with fewer groups than it names still reports the ones left off.
-    "backend/app/processing/ingest/manifest_dataset_fields.py": 1433,
+    "backend/app/processing/ingest/manifest_dataset_fields.py": 1448,
     # Dry run and apply share a plan for the view, layers and sharing.
     # An apply holds the map lock from that decision through the write,
     # history event and share link.
-    "backend/app/modules/catalog/maps/manifest_apply.py": 1264,
+    "backend/app/modules/catalog/maps/manifest_apply.py": 1262,
     # The publish manifest's request and response models in one place, which
     # the vendored wire schema, the contract snapshot and both SDKs are held to.
-    "backend/app/processing/ingest/manifest_schemas.py": 1168,
+    "backend/app/processing/ingest/manifest_schemas.py": 1171,
     # Endpoint parsing, SSRF checks and credential forwarding share one security
     # boundary.
     "backend/app/platform/service_endpoints.py": 1419,
@@ -1445,7 +1445,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # refusal of a replacement over a registered table or from a multi-layer file
     # with no layer chosen, the warning for what a file leaves out, and the source
     # check that follows a failed fetch.
-    "backend/app/processing/ingest/tasks_reupload.py": 2154,
+    "backend/app/processing/ingest/tasks_reupload.py": 2163,
     # Refresh strategies share access, admission and dispatch rules at this API
     # boundary, including task-capability selection and accepting a held run
     # by the door it came through, which records the capability it admitted under,
@@ -1490,10 +1490,10 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Keep GDAL options, timeouts and process cleanup together. The same report
     # supplies layer choices, per-layer CRS checks and sampled bounds. Both
     # JSON and text readers report when attachment tables were left out.
-    "backend/app/processing/ingest/ogr.py": 2110,
+    "backend/app/processing/ingest/ogr.py": 2129,
     # Archive and GDAL content validation remain centralized at the upload security
     # boundary.
-    "backend/app/processing/ingest/validation.py": 1213,
+    "backend/app/processing/ingest/validation.py": 1215,
     # OAuth destination validation, account linking and role reconciliation share one
     # boundary; a refused endpoint names its field.
     "backend/app/modules/auth/oauth/service.py": 1211,
@@ -1546,7 +1546,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/platform/sandbox/validator.py": 1768,
     # AI orchestration coordinates tool execution, usage accounting, pool-connection
     # release and truncated-reply refusal around provider calls and SSE failures.
-    "backend/app/processing/ai/service.py": 1016,
+    "backend/app/processing/ai/service.py": 1019,
     # Record children share ownership, ordering and publication-version invariants.
     "backend/app/modules/catalog/records/service.py": 801,
     # Export formats and catalog feeds share visibility, lineage, raster-asset

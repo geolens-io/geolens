@@ -239,6 +239,29 @@ def layer_refusal_message(preview: Any, layer: Optional[str]) -> Optional[str]:
     return f"This file has no layer {layer!r}. Its layers: {', '.join(names)}"
 
 
+def plain_table_warning(file: Path, preview: Any) -> Optional[str]:
+    """Why a CSV with coordinate or WKT columns publishes without geometry, or None."""
+    detected = getattr(preview, "detected_geometry_columns", None)
+    if file.suffix.lower() != ".csv" or not hasattr(detected, "to_dict"):
+        return None
+    found = detected.to_dict()
+    y, x, wkt = (found.get(key) for key in ("y_column", "x_column", "wkt_column"))
+    names = [*([y, x] if x and y else []), *([wkt] if wkt else [])]
+    if not names:
+        return None
+    rename = (
+        f", or, if {wkt} holds longitude/latitude WKT, rename it to wkt and "
+        "publish the file again"
+        if wkt
+        else ""
+    )
+    return (
+        f"{file.name} becomes a table without geometry, although these "
+        f"columns look like coordinates or WKT: {', '.join(names)}. To get a map "
+        f"layer, import it on the web page and choose the columns there{rename}."
+    )
+
+
 def construct_dataset_url(
     instance: str,
     *,

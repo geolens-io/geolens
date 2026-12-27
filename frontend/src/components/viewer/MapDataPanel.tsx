@@ -355,7 +355,7 @@ export function MapDataPanel({
           <DialogContent
             showCloseButton={false}
             aria-describedby={undefined}
-            className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-none"
+            className="inset-0 top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:max-w-none"
             onCloseAutoFocus={(event) => {
               // The docked panel's Expand button is a new element.
               event.preventDefault();

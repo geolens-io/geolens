@@ -12,11 +12,20 @@ export function BasemapNotice({ onRetry }: { onRetry: () => void }) {
     const notice = ref.current;
     const frame = notice?.closest<HTMLElement>('[data-map-frame]');
     if (!notice || !frame) return;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       frame.style.setProperty('--basemap-notice-height', `${notice.offsetHeight + 6}px`);
+    };
+    measure();
+    // Moving the legend inside the callback resizes elements that other observers
+    // watch, which browsers report as a page error.
+    let pending = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(measure);
     });
     observer.observe(notice);
     return () => {
+      cancelAnimationFrame(pending);
       observer.disconnect();
       frame.style.removeProperty('--basemap-notice-height');
     };

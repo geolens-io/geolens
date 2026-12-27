@@ -30,6 +30,7 @@ from app.core.upload_errors import (  # noqa: F401  (re-exported)
     UnsafeUploadError,
 )
 from app.core.url_redaction import redact_url_credentials
+from app.processing.ingest.shapefile_source import validate_shapefile_parts
 
 logger = structlog.get_logger()
 
@@ -593,16 +594,17 @@ def _scan_archive_members(file_path: str, filename: str | None) -> None:
                 _scan_sqlite_schema(staged, entry)
             finally:
                 Path(staged).unlink(missing_ok=True)
+        if Path(filename or file_path).suffix.lower() == ".zip":
+            validate_shapefile_parts(archive)
 
 
 def validate_content_directives(file_path: str, filename: str | None = None) -> None:
     """Refuse an upload whose content tells GDAL to read somewhere else.
 
-    Two shapes, one question. A top-level SQLite-family file has its schema
-    read, because a virtual-table module can name a source outside the
-    database. An archive has every member judged BY CONTENT: one GDAL would
-    open as SQLite is scanned the same way, and one carrying a VRT root is
-    refused.
+    A top-level SQLite-family file has its schema read, because a virtual-table
+    module can name a source outside the database. Every archive member GDAL
+    would open as SQLite is scanned the same way, and one carrying a VRT root
+    is refused. A ZIP also needs each Shapefile's index and attribute table.
 
     A top-level file is still matched by extension, and that is sound where an
     archive member is not: the declared extension is exactly what

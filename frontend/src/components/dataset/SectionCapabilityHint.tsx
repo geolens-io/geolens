@@ -18,11 +18,11 @@ export function SectionCapabilityHint({ capability, className }: SectionCapabili
 
   // An editable section already signals itself through its field shells, and signed-out
   // visitors can't be granted edit rights here, so the hint is only for signed-in read-only viewers.
-  if (capability.editable || !signedIn) return null;
+  if (capability.editable || !signedIn || !capability.reason) return null;
 
   return (
     <RoleCapabilityHint
-      reason={capability.reason ?? 'read_only_field'}
+      reason={capability.reason}
       helper={t('affordances.sectionHint.readOnlyPassive')}
       className={className}
     />

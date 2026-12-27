@@ -132,6 +132,21 @@ def raster_not_replaced_message(dataset: ManifestDataset) -> ManifestMessage:
     )
 
 
+def raster_not_read_message(dataset: ManifestDataset) -> ManifestMessage:
+    """Warning A054: a publish key updated the details of a raster whose file
+    is named by its address, so nobody looked whether that file changed."""
+    return ManifestMessage(
+        code=RASTER_NOT_REPLACED,
+        severity="warning",
+        message=(
+            f"A publish key can't replace raster data, so {dataset.title!r} "
+            "keeps the data it has. GeoLens didn't read the file at its address "
+            "again."
+        ),
+        fix="If that file has changed, publish it as new.",
+    )
+
+
 def widening_kept_message(dataset: ManifestDataset) -> ManifestMessage:
     """A056 for an entry whose wider level a publish key may not set."""
     return ManifestMessage(

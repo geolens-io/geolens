@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
 from app.core.identity import Identity
-from app.core.persistent_config import BASEMAPS
 from app.core.permissions import EDIT_METADATA
 from app.modules.audit.service import AuditEvent, audit_emit
 from app.modules.auth.dependencies import require_permission
@@ -42,6 +41,7 @@ from app.modules.catalog.maps.service import (
 )
 from app.modules.catalog.maps.visibility_contract import map_visibility_contract
 from app.modules.catalog.write_recheck import expect_caller_row
+from app.modules.settings.basemaps import enabled_basemap_ids
 from app.standards.ogc.errors import ERROR_RESPONSES_WRITE
 
 router = APIRouter(
@@ -50,14 +50,6 @@ router = APIRouter(
     responses=ERROR_RESPONSES_WRITE,
     dependencies=[Depends(map_visibility_contract)],
 )
-
-
-async def _enabled_basemap_ids(db: AsyncSession) -> list[str]:
-    return [
-        entry["id"]
-        for entry in await BASEMAPS.get(db)
-        if entry.get("enabled", True) and isinstance(entry.get("id"), str)
-    ]
 
 
 def _refuse_non_public(titles: Iterable[str]) -> None:
@@ -117,7 +109,7 @@ async def import_arcgis_webmap_endpoint(
         name=body.name or body.title,
         dataset_matches=body.dataset_matches,
         basemap_map=body.basemap_map,
-        available_basemaps=await _enabled_basemap_ids(db),
+        available_basemaps=await enabled_basemap_ids(db),
         dataset_columns={
             dataset_id: dataset.column_info or []
             for dataset_id, dataset in datasets.items()

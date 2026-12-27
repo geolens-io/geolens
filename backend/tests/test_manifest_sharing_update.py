@@ -38,6 +38,7 @@ from app.processing.ingest.manifest_sharing_update import (
     DETAILS_CHANGED,
     DETAILS_WOULD_CHANGE,
     SHARING_CHANGED,
+    SHARING_WOULD_CHANGE,
 )
 from app.processing.ingest.publication import (
     PublicVisibilityRefused,
@@ -464,9 +465,10 @@ async def test_a_publish_key_updates_a_rasters_details_when_it_sends_the_same_fi
                 assert (again.action, again.job_id) == ("skip", result.job_id), again
                 await _bump_tile_cache_version(test_db_session, published.dataset_id)
                 edited, _defer = await publish(second)
-                [warning] = edited.messages
-                assert (edited.action, warning.code) == ("skip", "A053"), edited
-                assert warning.fix == (
+                [note] = edited.messages
+                assert (edited.action, note.code) == ("skip", "A053"), edited
+                assert note.severity == "info"
+                assert note.fix == (
                     "To keep the version in GeoLens, do nothing. To use your data "
                     "instead, publish it as new."
                 )
@@ -483,6 +485,175 @@ async def test_a_publish_key_updates_a_rasters_details_when_it_sends_the_same_fi
     finally:
         await _delete_job(test_db_session, first)
         await _delete_job(test_db_session, second)
+        await _cleanup_raster(test_db_session, published)
+
+
+_DEM = "https://93.184.216.34/rasters/dem.tif"
+_SUM = f"sha256:{'c' * 64}"
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+@pytest.mark.parametrize(
+    ("last", "sent", "crs", "updated"),
+    [
+        ((_DEM, None), (_DEM, None), "EPSG:4326", True),
+        ((_DEM, _SUM), (_DEM, _SUM), "EPSG:4326", True),
+        ((_DEM, None), (_DEM.replace("dem", "other"), None), "EPSG:4326", False),
+        ((_DEM, None), (f"{_DEM}?v=2", None), "EPSG:4326", False),
+        ((_DEM, None), (_DEM, _SUM), "EPSG:4326", False),
+        ((_DEM, _SUM), (_DEM, None), "EPSG:4326", False),
+        ((_DEM, _SUM), (_DEM, _SUM.replace("c", "d")), "EPSG:4326", False),
+        ((_DEM, None), (_DEM, None), "EPSG:3857", False),
+        ((_DEM, None), (_DEM, None), "changed in GeoLens", False),
+        ((_DEM, None), (_DEM, None), "older publish", False),
+        # Both are stored with the token redacted.
+        (
+            (f"{_DEM}?token=first", None),
+            (f"{_DEM}?token=second", None),
+            "EPSG:4326",
+            False,
+        ),
+        (
+            (f"{_DEM}?token=first", None),
+            (f"{_DEM}?token=%3Credacted%3E", None),
+            "EPSG:4326",
+            False,
+        ),
+    ],
+    ids=[
+        "same",
+        "matching_checksum",
+        "other_address",
+        "other_query",
+        "checksum_added",
+        "checksum_removed",
+        "other_checksum",
+        "other_crs",
+        "changed_in_geolens",
+        "older_publish",
+        "other_token",
+        "redacted_token",
+    ],
+)
+async def test_a_publish_key_updates_the_details_of_a_raster_named_by_the_same_address(
+    test_db_session, raster_storage, last, sent, crs, updated, dry_run
+):
+    user = await _admin(test_db_session)
+    published = await _published_raster(test_db_session, raster_storage, user)
+
+    def entry(source, **fields):
+        uri, checksum = source
+        built = _raster_entry(published.key, uri, checksum, **fields)
+        if checksum is None:
+            del built["sources"][0]["checksum"]
+        return _raster_request(built, version="2", dry_run=dry_run)
+
+    original = entry(last).datasets[0]
+    stored = manifest_job_metadata(
+        original,
+        await classify_manifest_source(original.sources[0]),
+        fingerprint=manifest_dataset_fingerprint(original),
+    )
+    if crs == "older publish":
+        del stored["manifest_source_by_address"]
+    job = await _latest_job(test_db_session, published.key)
+    job.user_metadata = {**job.user_metadata, **stored}
+    if checksum := original.sources[0].checksum:
+        await test_db_session.execute(
+            update(RasterAsset)
+            .where(RasterAsset.dataset_id == published.dataset_id)
+            .values(source_sha256=checksum.removeprefix("sha256:"))
+        )
+    await test_db_session.commit()
+    if crs == "changed in GeoLens":
+        await _bump_tile_cache_version(test_db_session, published.dataset_id)
+    asset = select(RasterAsset.asset_uri, RasterAsset.source_sha256).where(
+        RasterAsset.dataset_id == published.dataset_id
+    )
+    asset_before = tuple((await test_db_session.execute(asset)).one())
+    title = (
+        select(Record.title)
+        .join(Dataset, Dataset.record_id == Record.id)
+        .where(Dataset.id == published.dataset_id)
+    )
+    title_before = await test_db_session.scalar(title)
+    metadata = {"crs": crs if crs.startswith("EPSG") else "EPSG:4326"}
+    if not checksum:
+        metadata["tags"] = ["survey"]
+    request = entry(sent, title="Renamed terrain", metadata=metadata)
+    try:
+        with (
+            _publish_key(test_db_session, await stored_api_key(test_db_session, user)),
+            patch(
+                "app.processing.ingest.manifest_service._stage_source_if_needed",
+                new=AsyncMock(),
+            ) as stage,
+        ):
+            result, defer = await _apply_raster(test_db_session, request, user)
+        stage.assert_not_awaited()
+        defer.assert_not_awaited()
+        if updated:
+            assert result.action == "update", result
+            assert result.message == (
+                DETAILS_WOULD_CHANGE if dry_run else DETAILS_CHANGED
+            )
+            if checksum:
+                assert not result.messages
+            else:
+                [message] = result.messages
+                assert (message.code, message.severity) == ("A054", "warning")
+                assert "didn't read the file at its address again" in message.message
+        else:
+            [message] = result.messages
+            assert message.code == "A054"
+            assert (result.action, message.severity) == ("error", "error"), result
+        assert await test_db_session.scalar(title) == (
+            "Renamed terrain" if updated and not dry_run else title_before
+        )
+        assert tuple((await test_db_session.execute(asset)).one()) == asset_before
+    finally:
+        await _cleanup_raster(test_db_session, published)
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "apply"])
+async def test_visibility_only_at_the_same_raster_address_skips_a054(
+    test_db_session, raster_storage, dry_run
+):
+    user = await _admin(test_db_session)
+    published = await _published_raster(test_db_session, raster_storage, user)
+    try:
+        entry = _raster_entry(published.key, _DEM, _SUM, visibility="internal")
+        del entry["sources"][0]["checksum"]
+        previous = _raster_request(entry, version="2")
+        original = previous.datasets[0]
+        job = await _latest_job(test_db_session, published.key)
+        job.user_metadata = {
+            **job.user_metadata,
+            **manifest_job_metadata(
+                original,
+                await classify_manifest_source(original.sources[0]),
+                fingerprint=manifest_dataset_fingerprint(original),
+                fields=ManifestEntryFields.of(previous, original),
+            ),
+        }
+        await _set_record(
+            test_db_session, published.dataset_id, "internal", "published"
+        )
+
+        entry["visibility"] = "private"
+        request = _raster_request(entry, version="2", dry_run=dry_run)
+        with _publish_key(test_db_session, await stored_api_key(test_db_session, user)):
+            result, defer = await _apply_raster(test_db_session, request, user)
+
+        defer.assert_not_awaited()
+        assert result.action == "update"
+        assert result.message == (SHARING_WOULD_CHANGE if dry_run else SHARING_CHANGED)
+        assert "A054" not in _codes(result)
+        assert await _record(test_db_session, published.dataset_id) == (
+            "internal" if dry_run else "private",
+            "published",
+        )
+    finally:
         await _cleanup_raster(test_db_session, published)
 
 

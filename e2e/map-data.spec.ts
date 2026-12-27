@@ -99,6 +99,51 @@ test.describe('Viewer Map data panel', () => {
     await expect(panel.getByRole('heading', { name: 'Features in this view' })).toBeVisible();
   });
 
+  test('the open feature popup follows the legend with reduced motion', async ({ page }) => {
+    await page.setViewportSize({ width: 620, height: 760 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openViewer(page, mapId);
+    const toggle = page.getByRole('button', { name: /^(Show|Hide) legend$/ });
+    const legend = page.locator('[data-map-legend]');
+    await expect(legend).toBeVisible();
+    await toggle.click();
+    await expect(legend).toHaveCount(0);
+
+    const canvas = page.locator('canvas.maplibregl-canvas');
+    await expect(page.locator('[data-map-ready="true"]')).toBeVisible({ timeout: 20_000 });
+    await canvas.hover();
+    await expect(canvas).toHaveCSS('cursor', 'pointer');
+    await canvas.click();
+    const card = page.locator('.maplibregl-popup-content');
+    await expect(card.getByText('park', { exact: true })).toBeVisible();
+
+    // Bring the two-field card level with the legend without moving its point off centre.
+    await page.setViewportSize({ width: 620, height: 480 });
+    const expectCentred = () => expect.poll(async () => {
+      const [map, popup] = await Promise.all([canvas.boundingBox(), card.boundingBox()]);
+      return map && popup ? Math.abs(popup.x + popup.width / 2 - map.x - map.width / 2) : Infinity;
+    }).toBeLessThanOrEqual(1);
+    await expectCentred();
+    const showLegend = async () => {
+      await toggle.click();
+      await expect(legend).toBeVisible();
+      await expect.poll(() => card.evaluate(async (el) => {
+        // A resize can trigger another fit after the legend first appears.
+        await new Promise(requestAnimationFrame);
+        const first = el.getBoundingClientRect();
+        await new Promise(requestAnimationFrame);
+        const settled = el.getBoundingClientRect();
+        const panel = document.querySelector('[data-map-legend]')!.getBoundingClientRect();
+        return settled.left === first.left && settled.top < panel.bottom && settled.left >= panel.right;
+      })).toBe(true);
+    };
+    await showLegend();
+    await toggle.click();
+    await expect(legend).toHaveCount(0);
+    await expectCentred();
+    await showLegend();
+  });
+
   test('with the reader table off, the panel offers only the List view', async ({ page, request }) => {
     await updateMap(request, mapId, { show_attribute_table: false });
     try {
