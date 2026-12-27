@@ -124,23 +124,38 @@ _MENTION_RE = re.compile(
     rf"{_CONTACT_PREFIX}(?:{_CONTACT_LABEL}[:：]{_CONTACT_PREFIX})?"
     r"[\w.+%-]*@[\w.-]*\w[)\]>\"'.,;:!?*。，、；：！？）】》”’]*"
 )
+_MAP_NUMBER_RE = re.compile(
+    r"[A-Z]+:\d+|1\s*[:：]\s*\d+(?:[ \u00a0\u202f.,'’．，]\d{3})*|WGS84"
+)
 _CREDIT_MARK = rf"(?:[*_~`]{{1,3}}|</?{_TAG_NAME}>)"
 _CREDIT_PREFIX = rf"(?:(?:{_CREDIT_MARK}|[{re.escape(_CONTACT_OPENERS)}„«])\s*){{0,2}}"
-_CREDIT_RE = re.compile(
-    rf"\s*{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|"
+_CREDIT_LABEL = (
+    rf"{_CREDIT_PREFIX}(?:{_CONTACT_LABEL}|(?i:author|autor|auteur|"
     r"ansprechpartner|e-mail-adresse|email address|adresse e-mail|correo electrónico)|"
     r"[\u4e00-\u9fff]{0,4}(?:联系|邮箱|邮件|制图|作者)[\u4e00-\u9fff]{0,3})"
-    rf"{_CREDIT_MARK}{{0,2}}(?:\s*[:：]\s*|\s+){_CREDIT_PREFIX}"
-    r"[\w.+%-]+@(?:[\w-]+\.)+\w{2,}+"
+    rf"{_CREDIT_MARK}{{0,2}}(?:\s*[:：]\s*|\s+)"
+)
+# Without a label, require a divider or several words of prose. A line
+# break alone can split a password, even after a host and numeric port.
+_DIVIDER = r"[|—–•·*+-]"
+_CREDIT_PUNCTUATION = ".,;!?，；、|–—"
+_CREDIT_DIVIDER = rf"(?:{_DIVIDER}|(?P<number>\d{{1,9}}[.)]))\s++"
+_CREDIT_EMAIL = (
+    rf"{_CREDIT_PREFIX}[\w.+%-]+@(?:[\w-]+\.)+\w{{2,}}+"
     # An ASCII question mark can start a query unless the punctuation ends the word.
     rf"""(?:(?:{_CREDIT_MARK}|[\s.,;!–—。，、；！？()\[\]"'（）【】《》“”‘’«»„]|"""
     r"[.,;!?]+(?=\s|$))[^?&#@]*)?"
 )
-_CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_RE.pattern}")
+_CREDIT_RE = re.compile(
+    rf"(?P<gap>\s++)(?P<divider>{_CREDIT_DIVIDER})?"
+    rf"(?P<notation>(?:{_MAP_NUMBER_RE.pattern})\s++{_DIVIDER}\s++)?"
+    r"(?P<prose>(?:[^\W\d_]++\s++){2,})?"
+    rf"(?P<label>{_CREDIT_LABEL})?{_CREDIT_EMAIL}"
+)
+_CONTACT_RE = re.compile(rf"{_MENTION_RE.pattern}|{_CREDIT_LABEL}{_CREDIT_EMAIL}")
 _PROSE_SPACE_RE = re.compile(r"[^\S\t\r\n\x85\u2028\u2029]")
 _PLAIN_PART_RE = re.compile(r"[a-z]*|[A-Z]+|(?:[A-Z][a-z]+)+")
 _NAME_RE = re.compile(r"(?:[A-Z][a-z]{2,}){1,3}(?:[A-Z]{2,3})?")
-_MAP_NUMBER_RE = re.compile(r"[A-Z]+:\d+|1:\d+(?:[.,'’．，]\d{3})*|WGS84")
 _PLAIN_NUMBER_RE = re.compile(r"[A-Z]+:\d+|\d{1,4}(?:[.,:/-]\d{1,4}){0,2}%?")
 _KEY_RUN_RE = re.compile(r"[A-Za-z0-9]{8}[A-Za-z\d]*")
 # How many words of a broken credential may look like a person's before one like that.
@@ -559,6 +574,19 @@ def _continued_query_end(
     return end, False
 
 
+def _credit_after(text: str, end: int, limit: int) -> bool:
+    match = _CREDIT_RE.fullmatch(text, end, limit)
+    if not match:
+        return False
+    if match["number"] and not _LINE_BREAK_RE.search(match["gap"]):
+        return False
+    if not (words := match["prose"]):
+        return bool(match["divider"] or match["notation"] or match["label"])
+    return bool(_PROSE_SPACE_RE.search(words)) and all(
+        _is_plain(word) or _NAME_RE.fullmatch(word) for word in words.split()
+    )
+
+
 def _credential_end(
     text: str,
     start: int,
@@ -580,10 +608,10 @@ def _credential_end(
         name != last or text[end:].lstrip().startswith("=")
     )
     kept = _trimmed(text, start, end)
-    if not empty and (
-        _ENDS_ADDRESS.intersection(text[kept:end]) or _CREDIT_RE.fullmatch(text, end)
-    ):
+    if not empty and _ENDS_ADDRESS.intersection(text[kept:end]):
         return kept
+    if not empty and _credit_after(text, end, len(text)):
+        return start + len(text[start:kept].rstrip(_CREDIT_PUNCTUATION))
     between = 0
     for match in _NEXT_WORD_RE.finditer(text, end):
         gap, word = match.groups()
@@ -723,7 +751,8 @@ def _broken_address(text: str, start: int, end: int) -> tuple[int, int] | None:
     name = re.split(r"[\s/?#]", authority, maxsplit=1)[0]
     limit = _link_limit(text, start, end, name)
     # A later query or user info delimiter can still continue the address.
-    if _HOST_RE.fullmatch(authority) and _CREDIT_RE.fullmatch(text, end, limit):
+    host = authority.rstrip(_CREDIT_PUNCTUATION)
+    if _HOST_RE.fullmatch(host) and _credit_after(text, end, limit):
         return None
     rest = text[start:limit]
     # A full-width colon makes a joined authority fail URL parsing even

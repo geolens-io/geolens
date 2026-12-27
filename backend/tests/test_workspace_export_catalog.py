@@ -550,11 +550,31 @@ def test_export_keeps_an_email_credit_in_a_popup_title(port, separator, label):
 )
 def test_export_keeps_prose_after_a_popup_credit_on_each_export(port, credit):
     host = f"https://maps.example{port}"
-    popup = {"expression": f"地图 {host}?sig=FIRST {credit}"}
+    _check_popup_credit(f"地图 {host}", f" {credit}")
+
+
+@pytest.mark.parametrize(
+    ("link", "credit"),
+    [
+        ("Map https://maps.example", ". Email: maps@city.example—updated {date}"),
+        ("Map: https://maps.example:8443", " | EPSG:4326 | gis@city.example"),
+        ("Map https://maps.example:8443", " EPSG:4326 | gis@city.example"),
+        ("Carte https://maps.example:8443", "\n1 : 25 000 | gis@city.example"),
+        ("Carte https://maps.example:8443", " — 1:25 000 — gis@city.example"),
+        ("Map: https://maps.example:8443", " ArcGIS REST service by gis@city.example"),
+        ("地图 https://maps.example:8443", "， 电子邮箱：maps@city.example。"),
+    ],
+)
+def test_export_keeps_the_map_address_before_a_separate_credit(link, credit):
+    _check_popup_credit(link, credit)
+
+
+def _check_popup_credit(link, credit):
+    popup = {"expression": f"{link}?sig=FIRST{credit}"}
     first = _Addresses(report := Report(), "map", None, "Map").authored_in(
         popup, "/popup_config"
     )
-    expected = {"expression": f"地图 {host} {credit}"}
+    expected = {"expression": link + credit}
     assert first == expected
     assert [(e["field"], e["code"]) for e in report.entries] == [
         ("/popup_config/expression", "address_shortened")
@@ -567,6 +587,9 @@ def test_export_keeps_prose_after_a_popup_credit_on_each_export(port, credit):
 @pytest.mark.parametrize(
     "written",
     [
+        "地图 https://maps.example | **电子邮箱：maps@city.example**",
+        "地图 https://maps.example:8443\nEPSG:4326 | **电子邮箱：maps@city.example**",
+        "1. 地图 https://maps.example:8443\n2. _作者：maps@city.example_",
         "地图 https://maps.example **电子邮箱：maps@city.example**",
         "地图 https://maps.example _电子邮箱：maps@city.example_",
         "<p>Map https://maps.example Contact: maps@city.example</p>",
