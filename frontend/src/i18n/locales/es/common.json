@@ -127,7 +127,7 @@
     "failedJobs_one": "{{count}} trabajo fallido",
     "failedJobs_other": "{{count}} trabajos fallidos",
     "auditLog": "Registro de auditoría",
-    "sharedMaps": "Mapas Publicados",
+    "sharedMaps": "Mapas publicados",
     "saml": "SSO SAML",
     "ai": "IA",
     "infrastructure": "Infraestructura",
@@ -142,7 +142,7 @@
     "settingsStorage": "Almacenamiento",
     "settingsAppearance": "Apariencia",
     "settingsInfrastructure": "Infraestructura",
-    "backToApp": "Volver a la App",
+    "backToApp": "Volver a la aplicación",
     "configOps": "Operaciones de config.",
     "groups": "Grupos"
   },

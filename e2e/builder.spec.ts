@@ -1,19 +1,13 @@
+import type { components } from '../frontend/src/types/api.generated';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Locator, type Page, getAuthToken } from './helpers/session';
+import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
 import { createMap, deleteMap, isMapUpdateResponse } from './helpers/maps';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
-const TEXT_TYPES = ['character', 'text', 'varchar', 'char'];
-
-interface DatasetListItem {
-  id?: string;
-  title?: string;
-  record_type?: string;
-  column_info?: { name: string; type: string }[] | null;
-}
 
 interface MapLayerListItem {
   id: string;
@@ -33,86 +27,24 @@ interface MapDetails {
   layers?: MapLayerListItem[];
 }
 
-interface JobStatusPayload {
-  status: string;
-  dataset_id: string | null;
-  error_message?: string | null;
-}
-
-function hasTextColumn(columns: { name: string; type: string }[] | null): boolean {
-  if (!columns) return false;
-  return columns.some((c) => TEXT_TYPES.some((t) => c.type.toLowerCase().includes(t)));
-}
-
-function extractDatasets(payload: unknown): DatasetListItem[] {
-  if (Array.isArray(payload)) return payload as DatasetListItem[];
-  if (!payload || typeof payload !== 'object') return [];
-  const response = payload as { datasets?: DatasetListItem[]; items?: DatasetListItem[] };
-  return response.datasets ?? response.items ?? [];
+async function existingBuilderDatasetId(headers: Record<string, string>): Promise<string> {
+  for (let skip = 0; ; skip += 100) {
+    const response = await fetch(`${BASE_URL}/api/datasets/?limit=100&skip=${skip}`, { headers });
+    expect(response.ok).toBe(true);
+    const { datasets, total } = await response.json() as components['schemas']['DatasetListResponse'];
+    const vector = datasets.find((dataset) =>
+      dataset.record_type === 'vector_dataset' &&
+      dataset.column_info?.some((column) => /char|text/i.test(column.type)),
+    );
+    if (vector) return vector.id;
+    if (!datasets.length || skip + datasets.length >= total) {
+      throw new Error('E2E_SKIP_SEED=1 requires a vector dataset with a text column for Map Builder');
+    }
+  }
 }
 
 async function waitForBuilder(page: Page) {
   await expect(page.locator('canvas.maplibregl-canvas')).toBeVisible({ timeout: 15_000 });
-}
-
-async function waitForDatasetJob(jobId: string, authHeaders: Record<string, string>): Promise<string> {
-  for (let attempt = 0; attempt < 45; attempt++) {
-    const statusRes = await fetch(`${BASE_URL}/api/jobs/${jobId}`, { headers: authHeaders });
-    expect(statusRes.ok).toBe(true);
-    const status = await statusRes.json() as JobStatusPayload;
-    if (status.status === 'complete' && status.dataset_id) return status.dataset_id;
-    if (status.status === 'failed') {
-      throw new Error(`Fallback dataset import failed: ${status.error_message ?? 'unknown error'}`);
-    }
-    // test-wait: poll interval for the fixture import job
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-  throw new Error('Fallback dataset import did not complete in time');
-}
-
-async function createFallbackVectorDataset(authHeaders: Record<string, string>) {
-  const title = `E2E Builder Dataset ${Date.now()}`;
-  const filename = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.geojson`;
-  const geojson = JSON.stringify({
-    type: 'FeatureCollection',
-    features: [
-      { type: 'Feature', properties: { name: 'Alpha', category: 'A', value: 10 }, geometry: { type: 'Point', coordinates: [-73.9857, 40.7484] } },
-      { type: 'Feature', properties: { name: 'Bravo', category: 'B', value: 20 }, geometry: { type: 'Point', coordinates: [-73.98, 40.75] } },
-    ],
-  });
-  const formData = new FormData();
-  formData.append('file', new Blob([geojson], { type: 'application/geo+json' }), filename);
-
-  const uploadRes = await fetch(`${BASE_URL}/api/ingest/upload`, {
-    method: 'POST',
-    headers: authHeaders,
-    body: formData,
-  });
-  expect(uploadRes.ok).toBe(true);
-  const upload = await uploadRes.json() as { job_id: string };
-
-  const previewRes = await fetch(`${BASE_URL}/api/ingest/preview/${upload.job_id}`, {
-    method: 'POST',
-    headers: authHeaders,
-  });
-  expect(previewRes.ok).toBe(true);
-  const preview = await previewRes.json() as { layer_name?: string; geometry_type?: string | null };
-  expect(preview.geometry_type).toBeTruthy();
-
-  const commitRes = await fetch(`${BASE_URL}/api/ingest/commit/${upload.job_id}`, {
-    method: 'POST',
-    headers: { ...authHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      title,
-      summary: 'Temporary dataset for builder E2E regression coverage',
-      visibility: 'private',
-      layer_name: preview.layer_name,
-    }),
-  });
-  expect(commitRes.ok).toBe(true);
-
-  const datasetId = await waitForDatasetJob(upload.job_id, authHeaders);
-  return { datasetId, title };
 }
 
 async function getMapDetails(mapId: string, authHeaders: Record<string, string>): Promise<MapDetails> {
@@ -133,8 +65,7 @@ function objectKeys(value: unknown): string[] {
 
 let mapId: string;
 let duplicatedMapId: string | null = null;
-let fallbackDatasetId: string | null = null;
-let fallbackDatasetTitle: string | null = null;
+let ownedDataset: SeededDataset | null = null;
 
 test.describe.serial('Map Builder', () => {
   test.slow();
@@ -145,24 +76,15 @@ test.describe.serial('Map Builder', () => {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     };
-    const authHeaders = { Authorization: `Bearer ${token}` };
 
-    // Get a vector dataset with text columns so all layer editor tabs are available.
-    const dsRes = await fetch(`${BASE_URL}/api/datasets/?limit=20`, { headers });
-    expect(dsRes.ok).toBe(true);
-    const dsData = await dsRes.json();
-    const datasets = extractDatasets(dsData);
-    const suitable = datasets.find(
-      (ds) => ds.record_type === 'vector_dataset' && hasTextColumn(ds.column_info ?? null),
-    );
-    let datasetId = suitable?.id ?? datasets[0]?.id;
-    // Keep one dataset out of the map so the Add Dataset tests always have a
-    // catalog row to inspect on a clean installation.
-    if (datasets.length < 2) {
-      const fallback = await createFallbackVectorDataset(authHeaders);
-      datasetId = fallback.datasetId;
-      fallbackDatasetId = fallback.datasetId;
-      fallbackDatasetTitle = fallback.title;
+    let datasetId: string;
+    if (process.env.E2E_SKIP_SEED === '1') {
+      datasetId = await existingBuilderDatasetId(headers);
+    } else {
+      // Other suites can delete their datasets mid-test. Keep the setup fixture
+      // off the map so Add Dataset has a catalog row to offer.
+      ownedDataset = await seedDataset('E2E Builder Dataset');
+      datasetId = ownedDataset.id;
     }
     expect(datasetId).toBeTruthy();
 
@@ -207,18 +129,7 @@ test.describe.serial('Map Builder', () => {
         headers,
       });
     }
-    if (fallbackDatasetId && fallbackDatasetTitle) {
-      await fetch(`${BASE_URL}/api/datasets/bulk-delete/`, {
-        method: 'POST',
-        headers: {
-          ...headers,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          datasets: [{ dataset_id: fallbackDatasetId, confirm_title: fallbackDatasetTitle }],
-        }),
-      });
-    }
+    if (ownedDataset) await deleteDataset(ownedDataset.id, ownedDataset.title);
   });
 
   test('loads existing map and canvas is visible', async ({ page }) => {
@@ -977,10 +888,7 @@ test.describe.serial('Map Builder', () => {
     const toastText = await popupErrorToast.textContent();
     expect(toastText).toMatch(/popup expression|invalid popup|cannot save/i);
 
-    // Fix: clear the invalid popup_config via API so we can verify the success-path round-trip.
-    // (The "fix via Popup tab" UI journey requires the layer to have a vector type that renders
-    //  the tabbed editor with a Popup tab — not guaranteed for every fallback dataset geometry.
-    // The requirement is the error-surface toast, not the Popup-tab UI journey.)
+    // Clear the invalid expression so the same map can exercise a successful save.
     const clearRes = await fetch(`${BASE_URL}/api/maps/${mapId}/layers/`, {
       method: 'PATCH',
       headers,

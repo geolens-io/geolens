@@ -127,7 +127,7 @@
     "failedJobs_one": "{{count}} tâche échouée",
     "failedJobs_other": "{{count}} tâches échouées",
     "auditLog": "Journal d'audit",
-    "sharedMaps": "Cartes Publiées",
+    "sharedMaps": "Cartes publiées",
     "saml": "SSO SAML",
     "ai": "IA",
     "infrastructure": "Infrastructure",

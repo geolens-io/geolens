@@ -12,8 +12,8 @@
   "vrt": {
     "pageTitle": "Crear ráster virtual",
     "dialogDescription": "Combine múltiples conjuntos de datos ráster en una sola capa virtual.",
-    "modeMosaic": "Mosaico Espacial",
-    "modeBandStack": "Apilado de Bandas",
+    "modeMosaic": "Mosaico espacial",
+    "modeBandStack": "Apilado de bandas",
     "searchPlaceholder": "Buscar conjuntos COG...",
     "searchLabel": "Conjuntos de origen",
     "searchEmpty": "No se encontraron conjuntos COG",

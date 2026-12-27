@@ -454,15 +454,130 @@ describe('MapDataPanel', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Expand map data' })).toHaveFocus());
   });
 
-  it('keeps three rows on a phone, taking the height from the map', () => {
+  it('keeps three rows on a phone without offering an immovable resize handle', () => {
     window.innerWidth = 375;
-    paneHeight = 380;
+    paneHeight = 400;
     render(<Harness map={fakeMap()} />);
 
-    const separator = screen.getByRole('separator', { name: 'Resize map data' });
-    expect(separator).toHaveAttribute('aria-valuenow', '240');
-    expect(separator).toHaveAttribute('aria-valuemin', '240');
+    expect(screen.queryByRole('separator', { name: 'Resize map data' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand map data' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Map data' })).toHaveStyle({ height: '240px' });
+  });
+
+  it.each([1280, 375])('moves focus from the disappearing resize handle to Expand at %i px wide', (width) => {
+    window.innerWidth = width;
+    paneHeight = 500;
+    render(<Harness map={fakeMap()} />);
+    const handle = screen.getByRole('separator', { name: 'Resize map data' });
+    handle.focus();
+    expect(handle).toHaveFocus();
+
+    paneHeight = 480;
+    fireEvent.resize(window);
+
+    expect(handle).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand map data' })).toHaveFocus();
+  });
+
+  it('moves focus from a disappearing column filter to Expand and restores its value in the dialog', async () => {
+    paneHeight = 500;
+    render(<Harness map={fakeMap()} />);
+    const filter = await screen.findByRole('textbox', { name: 'Filter name' });
+    filter.focus();
+    fireEvent.change(filter, { target: { value: 'Oak' } });
+
+    paneHeight = 480;
+    fireEvent.resize(window);
+    const expand = screen.getByRole('button', { name: 'Expand map data' });
+    expect(expand).toHaveFocus();
+    expect(filter).not.toBeInTheDocument();
+
+    await userEvent.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'Map data' });
+    expect(within(dialog).getByRole('textbox', { name: 'Filter name' })).toHaveValue('Oak');
+  });
+
+  it('keeps focus on the In view switch as the dock shrinks and grows', async () => {
+    paneHeight = 500;
+    render(<Harness map={fakeMap()} />);
+    await screen.findByText('Oak Ave');
+    const toggle = screen.getByRole('switch', { name: 'In view' });
+    toggle.focus();
+
+    paneHeight = 480;
+    fireEvent.resize(window);
+
+    expect(screen.getByRole('button', { name: 'Expand map data' })).toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+
+    paneHeight = 500;
+    fireEvent.resize(window);
+    expect(toggle).toHaveFocus();
+  });
+
+  it('moves focus from Expand to Close when the taller dock only offers the list', () => {
+    paneHeight = 480;
+    render(<Harness map={fakeMap()} tableEnabled={false} />);
+    screen.getByRole('button', { name: 'Expand map data' }).focus();
+
+    paneHeight = 500;
+    fireEvent.resize(window);
+
+    expect(screen.queryByRole('button', { name: 'Expand map data' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close map data' })).toHaveFocus();
+  });
+
+  it('keeps an expanded table open through resize until Escape and does not reopen it', async () => {
+    paneHeight = 333;
+    render(<Harness map={fakeMap()} />);
+    await screen.findByText('Oak Ave');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand map data' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Map data' });
+    const filter = within(dialog).getAllByRole('textbox', { name: /^Filter / })[0];
+    filter.focus();
+
+    paneHeight = 500;
+    fireEvent.resize(window);
+    expect(filter).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: 'Collapse map data' })).toBeInTheDocument();
+    fireEvent.keyDown(filter, { key: 'Escape' });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Table' })).toHaveFocus());
+
+    paneHeight = 333;
+    fireEvent.resize(window);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand map data' })).toBeInTheDocument();
+  });
+
+  it('keeps a selected row in a fixed short dock and offers its filters full screen', async () => {
+    const onHeightChange = vi.fn();
+    render(<Harness map={fakeMap()} onHeightChange={onHeightChange} />);
+    await screen.findByText('Oak Ave');
+    act(() => useMapSelectionStore.getState().select('layer-1', 2));
+
+    paneHeight = 333;
+    fireEvent.resize(window);
+    const panel = screen.getByRole('region', { name: 'Map data' });
+    const height = parseInt(panel.style.height, 10);
+    expect(height).toBeGreaterThanOrEqual(176);
+    expect(paneHeight - height).toBeGreaterThanOrEqual(156);
+    expect(onHeightChange).toHaveBeenLastCalledWith(height);
+    expect(within(panel).queryAllByRole('textbox', { name: /^Filter / })).toHaveLength(0);
+    expect(within(panel).queryByRole('separator')).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Expand map data' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Map data' });
+    expect(within(dialog).getAllByRole('textbox', { name: /^Filter / })).not.toHaveLength(0);
+    expect(within(dialog).getByText('Oak Ave').closest('tr')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(within(panel).getByRole('button', { name: 'Expand map data' })).toHaveFocus());
+
+    paneHeight = 500;
+    fireEvent.resize(window);
+    expect(within(panel).queryByRole('button', { name: 'Expand map data' })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('radio', { name: 'Table' })).toHaveFocus();
+    expect(within(panel).getByRole('separator')).toHaveAttribute('aria-valuemax', '260');
+    expect(within(panel).getAllByRole('textbox', { name: /^Filter / })).not.toHaveLength(0);
+    expect(within(panel).getByText('Oak Ave').closest('tr')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('leaves the map 240px on wider screens', () => {
@@ -470,6 +585,27 @@ describe('MapDataPanel', () => {
     render(<Harness map={fakeMap()} />);
 
     expect(screen.getByRole('separator', { name: 'Resize map data' })).toHaveAttribute('aria-valuemax', '260');
+  });
+
+  it('ends a drag when the handle disappears and accepts a new touch drag', () => {
+    render(<Harness map={fakeMap()} />);
+    const handle = screen.getByRole('separator', { name: 'Resize map data' });
+    handle.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(handle, { clientY: 480 });
+    paneHeight = 400;
+    fireEvent.resize(window);
+    expect(handle).not.toBeInTheDocument();
+
+    paneHeight = 620;
+    fireEvent.resize(window);
+    const restored = screen.getByRole('separator', { name: 'Resize map data' });
+    fireEvent.pointerMove(restored, { clientY: 380 });
+    expect(restored).toHaveAttribute('aria-valuenow', '240');
+
+    restored.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(restored, { pointerType: 'touch', clientY: 380 });
+    fireEvent.pointerMove(restored, { pointerType: 'touch', clientY: 340 });
+    expect(restored).toHaveAttribute('aria-valuenow', '280');
   });
 
   it('resizes in whole pixels', () => {

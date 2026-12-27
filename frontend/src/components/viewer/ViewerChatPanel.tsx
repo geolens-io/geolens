@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Loader2, RotateCcw, SendHorizontal, Sparkles, Square, X } from 'lucide-react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { ApiError } from '@/api/client';
 import { streamChatMessage } from '@/api/maps';
 import { useAIAvailability } from '@/hooks/use-ai-availability';
@@ -122,7 +123,8 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   const { isAIAvailable } = useAIAvailability();
   const { ephemeralResult, handleQueryResult, handleDismissEphemeral } = useEphemeralLayers(mapInstanceRef);
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'panel' | 'dialog' | null>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -133,15 +135,30 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // The launcher floats over the bottom-right corner; the map's attribution is lifted above it
-  // (index.css) by the launcher's height plus its bottom-8 offset and a gap.
+  // A shorter dock can make a reader at the bottom appear to have scrolled
+  // back. Remember their position before the ResizeObserver runs.
+  const logPosition = useRef<LogPosition>(0);
+  const restoreLog = useCallback((log: HTMLDivElement | null) => {
+    if (!log) return;
+    const position = logPosition.current;
+    if (position === 'bottom') {
+      log.scrollTop = log.scrollHeight - log.clientHeight;
+    } else if (typeof position === 'number') {
+      log.scrollTop = position;
+    } else {
+      const row = log.children.item(position.index);
+      if (row instanceof HTMLElement) log.scrollTop = row.offsetTop + position.fraction * row.offsetHeight;
+    }
+  }, []);
+
+  // Expanded credits need the launcher height, its bottom offset and a gap.
   const dockRef = useRef<HTMLDivElement>(null);
   const launcherVisible = isAIAvailable && !open;
   useEffect(() => {
     if (!launcherVisible) return undefined;
     const root = document.documentElement;
     const height = dockRef.current?.getBoundingClientRect().height ?? 0;
-    root.style.setProperty('--floating-dock-lift', `calc(${height > 0 ? `${height}px` : '2.5rem'} + 2.5rem)`);
+    root.style.setProperty('--floating-dock-lift', `calc(${height > 0 ? `${height}px` : '2.5rem'} + var(--viewer-data-height) + 0.5rem)`);
     return () => {
       root.style.removeProperty('--floating-dock-lift');
     };
@@ -154,9 +171,37 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
   // Abort any in-flight stream on unmount.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  useEffect(() => {
-    if (open) requestAnimationFrame(() => inputRef.current?.focus());
+  const close = useCallback(() => {
+    setOpen(null);
+    if (open === 'panel') requestAnimationFrame(() => launcherRef.current?.focus());
   }, [open]);
+
+  // A docked table can leave less room than the header, composer and a few
+  // lines of chat. Keep the dialog until dismissal even if the map grows.
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (open !== 'panel' || !dock) return;
+    const checkRoom = (opening: boolean) => {
+      if (dock.clientHeight >= 240) return;
+      // A newly opened table can shrink the dock. Leave focus with the reader's last action.
+      setOpen(opening || dock.contains(document.activeElement) ? 'dialog' : null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    };
+    checkRoom(true);
+    const observer = new ResizeObserver(() => checkRoom(false));
+    observer.observe(dock);
+    dock.addEventListener('keydown', onKeyDown);
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(frame);
+      dock.removeEventListener('keydown', onKeyDown);
+      observer.disconnect();
+    };
+  }, [open, isAIAvailable, close]);
 
   /** Flyover + highlight (WGS84-bounded bbox guard) and extract the table payload. */
   const applyQueryResult = useCallback((action: ChatAction): QueryResult | undefined => {
@@ -291,48 +336,49 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
 
   if (!isAIAvailable) return null;
 
+  const Heading = open === 'dialog' ? DialogTitle : 'h2';
   return (
     <>
-      {/* The query overlay needs a badge and dismissal, or the orange
-          highlights are unexplained. Reuse the builder's badge; the viewer's
-          bottom-left column is occupied by BasemapToggle (bottom-8) and the
-          Map data button (bottom-20). */}
-      {/* The builder hosts this affordance in its layer stack
-          (EphemeralPreviewRow) and has no badge. The viewer has no layer stack
-          to host a row, so this badge is its only dismissal surface: removing
-          it leaves an orange overlay with no way to explain or dismiss it. */}
+      {/* The viewer has no layer stack, so the badge is the only way to
+          identify and dismiss the highlighted features. */}
       {ephemeralResult && (
         <EphemeralBadge
           featureCount={ephemeralResult.geojson.features.length}
           onDismiss={handleDismissEphemeral}
           truncated={ephemeralResult.truncated}
           totalCount={ephemeralResult.totalCount}
-          className="bottom-32 start-3"
+          className="viewer-chat-result bottom-32 start-3"
         />
       )}
-    {/* end-16, not end-3 — the problem-reporter lifebuoy (fixed
-        bottom-10 right-4, size-10) appears in the bottom-right corner once
-        errors are captured and would overlap the FAB (as on the dataset
-        page). */}
-    <div ref={dockRef} className="absolute bottom-8 end-16 z-20 flex flex-col items-end gap-2">
+    {/* Leave the rightmost 3.5rem for the problem reporter when errors are captured. */}
+    <div
+      ref={dockRef}
+      className={cn(
+        'absolute end-16',
+        open
+          ? 'bottom-8 z-40 h-[min(70dvh,520px)] max-h-[calc(100%-2.5rem)] w-[min(360px,calc(100%-4.75rem))]'
+          : 'viewer-chat-launcher z-20 flex max-sm:end-14',
+      )}
+    >
       {open && (
-        <section
-          role="dialog"
-          data-map-panel
-          aria-label={t('viewer.ai.title')}
-          className="flex h-[min(70vh,520px)] w-[min(360px,calc(100vw-4.75rem))] flex-col overflow-hidden rounded-2xl border bg-background/98 shadow-lg backdrop-blur"
-        >
+        <ChatWindow modal={open === 'dialog'} onClose={close} inputRef={inputRef} launcherRef={launcherRef}>
           <div className="flex items-center justify-between border-b px-3 py-2">
             <div className="flex items-center gap-2">
               <Sparkles className="size-4 text-primary" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-foreground">{t('viewer.ai.title')}</h2>
+              <Heading className="text-sm font-semibold text-foreground">{t('viewer.ai.title')}</Heading>
             </div>
-            <Button size="icon-xs" variant="ghost" onClick={() => setOpen(false)} aria-label={t('close')}>
+            <Button size="icon-xs" variant="ghost" onClick={close} aria-label={t('close')}>
               <X className="size-4" />
             </Button>
           </div>
 
-          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-2" role="log" aria-live="polite">
+          <div
+            ref={restoreLog}
+            className="relative flex-1 space-y-2 overflow-y-auto px-3 py-2"
+            role="log"
+            aria-live="polite"
+            onScroll={({ currentTarget }) => { logPosition.current = getLogPosition(currentTarget); }}
+          >
             {messages.length === 0 && (
               <div className="space-y-1 py-6 text-center">
                 <p className="text-sm text-muted-foreground">{t('viewer.ai.emptyHint')}</p>
@@ -401,9 +447,9 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
               }}
               rows={1}
               placeholder={t('viewer.ai.placeholder')}
-              disabled={isLoading}
+              readOnly={isLoading}
               aria-label={t('viewer.ai.placeholder')}
-              className="max-h-28 min-h-9 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="max-h-28 min-h-9 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60"
             />
             {isLoading ? (
               <Button
@@ -427,15 +473,83 @@ export function ViewerChatPanel({ mapId, layers, mapInstanceRef }: ViewerChatPan
               </Button>
             )}
           </div>
-        </section>
+        </ChatWindow>
       )}
       {!open && (
-        <Button onClick={() => setOpen(true)} aria-haspopup="dialog" className="gap-2 rounded-full shadow-lg">
+        <Button
+          ref={launcherRef}
+          onClick={() => setOpen('panel')}
+          aria-haspopup="dialog"
+          title={t('viewer.ai.launch')}
+          className="gap-2 rounded-full shadow-lg max-sm:size-11 @max-[40rem]/reader-map:size-11"
+        >
           <Sparkles className="size-4" aria-hidden="true" />
-          {t('viewer.ai.launch')}
+          <span className="max-sm:sr-only @max-[40rem]/reader-map:sr-only">{t('viewer.ai.launch')}</span>
         </Button>
       )}
     </div>
     </>
+  );
+}
+
+type LogPosition = number | 'bottom' | { index: number; fraction: number };
+
+function getLogPosition(log: HTMLDivElement): LogPosition {
+  const { scrollTop, scrollHeight, clientHeight } = log;
+  // scrollIntoView stops at the end marker, before the bottom padding.
+  if (scrollHeight - clientHeight - scrollTop <= 9) return 'bottom';
+
+  // The dialog can wrap prose differently. Anchor to the first visible
+  // message and keep the reader's place within a long reply.
+  for (let index = 0; index < log.children.length; index++) {
+    const row = log.children[index];
+    if (!(row instanceof HTMLElement)) continue;
+    const { offsetTop, offsetHeight } = row;
+    if (offsetHeight && offsetTop + offsetHeight > scrollTop) {
+      return { index, fraction: (scrollTop - offsetTop) / offsetHeight };
+    }
+  }
+  return scrollTop;
+}
+
+function ChatWindow({ modal, onClose, inputRef, launcherRef, children }: {
+  modal: boolean;
+  onClose: () => void;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  launcherRef: React.RefObject<HTMLButtonElement | null>;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation('common');
+  if (modal) {
+    return (
+      <Dialog open onOpenChange={onClose}>
+        <DialogContent
+          data-map-panel
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="flex h-[min(100dvh,520px)] flex-col gap-0 p-0"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            inputRef.current?.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            launcherRef.current?.focus();
+          }}
+        >
+          {children}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return (
+    <section
+      role="dialog"
+      data-map-panel
+      aria-label={t('viewer.ai.title')}
+      className="flex h-full flex-col overflow-hidden rounded-2xl border bg-background/98 shadow-lg backdrop-blur"
+    >
+      {children}
+    </section>
   );
 }

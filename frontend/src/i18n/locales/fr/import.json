@@ -12,8 +12,8 @@
   "vrt": {
     "pageTitle": "Créer un raster virtuel",
     "dialogDescription": "Combinez plusieurs jeux de données raster en une seule couche virtuelle.",
-    "modeMosaic": "Mosaïque Spatiale",
-    "modeBandStack": "Empilement de Bandes",
+    "modeMosaic": "Mosaïque spatiale",
+    "modeBandStack": "Empilement de bandes",
     "searchPlaceholder": "Rechercher des jeux COG...",
     "searchLabel": "Jeux de données source",
     "searchEmpty": "Aucun jeu COG trouvé",

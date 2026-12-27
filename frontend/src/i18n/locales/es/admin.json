@@ -505,7 +505,7 @@
     "done": "Listo"
   },
   "sharedMaps": {
-    "title": "Mapas Publicados",
+    "title": "Mapas publicados",
     "empty": "Aún no se han publicado mapas.",
     "mapName": "Mapa",
     "linkStatus": "Estado",

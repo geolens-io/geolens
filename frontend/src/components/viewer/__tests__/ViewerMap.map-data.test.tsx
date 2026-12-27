@@ -229,6 +229,20 @@ describe('ViewerMap Map data panel', () => {
     expect(launcher).toHaveFocus();
   });
 
+  it('returns focus to the launcher after closing the full-screen panel', async () => {
+    renderViewer();
+    Object.defineProperty(screen.getByRole('region', { name: 'Map viewer' }), 'clientHeight', { value: 264 });
+    const launcher = screen.getByRole('button', { name: 'Map data' });
+    await waitFor(() => expect(launcher).toBeEnabled());
+    fireEvent.click(launcher);
+    const close = await screen.findByRole('button', { name: 'Close map data' });
+    close.focus();
+    expect(screen.getByRole('dialog', { name: 'Map data' })).toContainElement(close);
+
+    fireEvent.click(close);
+    await waitFor(() => expect(launcher).toHaveFocus());
+  });
+
   it('keeps page overlays in the map area, which the panel shortens rather than covers', async () => {
     renderViewer(false, <button type="button">Basemap</button>);
     const panel = await openPanel();

@@ -361,6 +361,32 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- If the browser restores graphics while a map is opening, the editor
+  and viewer can finish loading the map without a page reload.
+- The feature attribute window stays visible when the dataset map is full
+  screen. If a save fails, the window shows the error. You can still copy
+  your edits if someone replaced the dataset or deleted the feature.
+- In Admin, each API key now has a text label showing its status.
+- The story editor keeps the title and save status visible on narrow screens
+  by moving the controls to the next line.
+- On a small screen, open the map description to read the full title and
+  scroll through the text with the keyboard. Press Escape to close it.
+- Ask AI keeps your place in the conversation when the map gets too short
+  for the side panel and the chat opens in a dialog. You can still stop
+  a reply in progress and dismiss highlighted results while Map data is
+  open.
+- On short screens, the map's data table can open full screen so you can
+  read a row and reach the filters. The keyword search in the catalog stays
+  in view as you scroll through the choices.
+- When you press Tab or Shift+Tab in the Map data table, the focused row
+  stays visible below the header even on short screens. If the resize
+  handle disappears while it has focus, focus moves to Expand.
+- In high contrast mode, a check mark identifies the selected sharing
+  option even when the keyboard focus moves to another option.
+- On the import page, moving through the sources with Tab brings the whole
+  name of each source into view, even on a narrow screen. When you confirm
+  a single upload, the progress list gets keyboard focus when it opens
+  unless you've already moved focus elsewhere.
 - The German Unpublish button is no longer cut, and long field labels on the
   dataset Overview no longer overlap their values. In German, French, Spanish
   and Chinese, the refused private-network URL error, extents and several names

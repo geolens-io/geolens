@@ -19,7 +19,6 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { layerFilterToServerCql2 } from '@/lib/maplibre-filter-utils';
 import type { Bbox } from '@/lib/bbox';
 import type { SharedLayerResponse } from '@/types/api';
@@ -32,8 +31,14 @@ import { combineCql2, inViewFilter, layerHighlightSource, tableColumns } from '.
 type MapDataView = 'table' | 'list';
 
 const fitPadding = () => 40;
-// Below md the docked table keeps three rows under its header; the map shrinks instead.
-const PHONE_MIN_HEIGHT = 240;
+const TABLE_MIN_HEIGHT = 240;
+// The map needs a row for navigation, one for the basemap notice and one
+// for the launcher.
+const SHORT_MAP_HEIGHT = 156;
+// Open full screen when even a single-line toolbar leaves no room for a row.
+const AUTO_EXPAND_HEIGHT = 176;
+// Six touch buttons, four group margins and clearance for compact credits.
+const CONTROL_COLUMN_HEIGHT = 6 * 44 + 4 * 10 + 40;
 
 interface MapDataPanelProps {
   /** The panel's element id, for the launcher's aria-controls. */
@@ -90,8 +95,8 @@ function isRefusal(error: unknown): boolean {
  * The viewer's Map data panel, docked under the map inside the map pane. Its
  * Table view pages a layer's rows, narrowed by the layer's saved filter, the
  * dashboard picks and optionally the map view; its List view is the text
- * alternative listing what the map renders. On phones an Expand button opens
- * it full screen.
+ * alternative listing what the map renders. On narrow or short maps an Expand
+ * button opens it full screen.
  */
 export function MapDataPanel({
   id,
@@ -110,8 +115,15 @@ export function MapDataPanel({
 }: MapDataPanelProps) {
   const { t, i18n } = useTranslation('common');
   const titleId = useId();
-  const isPhone = useIsMobile();
-  const size = useTableShellSize(mapRef, { ref: paneRef, minHeight: isPhone ? PHONE_MIN_HEIGHT : undefined });
+  const size = useTableShellSize(mapRef, { ref: paneRef, minHeight: TABLE_MIN_HEIGHT });
+  const short = size.maxHeight === TABLE_MIN_HEIGHT;
+  // A story or dashboard can leave the map phone-sized on a wide screen.
+  const compact = short || (size.paneWidth || window.innerWidth) < 768;
+  const height = short && size.paneHeight
+    ? Math.max(64, Math.min(size.height, size.paneHeight - SHORT_MAP_HEIGHT))
+    : size.height;
+  const shortMap = size.paneHeight !== undefined && size.paneHeight - height < CONTROL_COLUMN_HEIGHT;
+  const veryShort = height < AUTO_EXPAND_HEIGHT;
 
   const tableLayerKeys = useMemo(() => new Set(tableEntries.map(({ key }) => key)), [tableEntries]);
   const [view, setView] = useState<MapDataView>('table');
@@ -136,8 +148,8 @@ export function MapDataPanel({
     setFirstView(on && mapRef.current ? mapViewBbox(mapRef.current) : null);
   };
 
-  const [expanded, setExpanded] = useState(false);
-  const isExpanded = expanded && isPhone;
+  // Only the initial opening can choose full screen. Resizing keeps the reader's choice.
+  const [isExpanded, setExpanded] = useState(veryShort);
 
   const savedCql2 = useMemo(() => (layer ? layerFilterToServerCql2(layer.filter, layer.column_info) : null), [layer]);
   const savedFilter = savedCql2 && savedCql2 !== 'unsupported' ? savedCql2 : null;
@@ -212,14 +224,16 @@ export function MapDataPanel({
           className="h-6 gap-1 px-1.5"
         >
           <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="max-[399px]:sr-only">{label}</span>
+          <span className="@max-md/map-data:sr-only">{label}</span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
   ) : null;
 
   const expandButtonRef = useRef<HTMLButtonElement | null>(null);
-  const expandToggle = (inDialog: boolean) => (isPhone ? (
+  const [compactDock, setCompactDock] = useState(compact && !isExpanded);
+  const [shortDock, setShortDock] = useState(short);
+  const expandToggle = (inDialog: boolean) => (compact || compactDock || inDialog ? (
     <button
       ref={inDialog ? undefined : expandButtonRef}
       type="button"
@@ -240,7 +254,7 @@ export function MapDataPanel({
     onClose,
     closeLabel: t('viewer.data.close'),
   };
-  const resize = { size, label: t('viewer.data.resize') };
+  const resize = shortDock ? undefined : { size, label: t('viewer.data.resize') };
   const rowsLabel = t('viewer.data.loadingRows');
 
   const renderContent = (inDialog: boolean) => {
@@ -284,14 +298,14 @@ export function MapDataPanel({
         extras={(
           <>
             {savedFilter && (
-              <span className="whitespace-nowrap rounded-full border px-2 py-0.5 text-xs text-muted-foreground max-md:sr-only">
+              <span className="whitespace-nowrap rounded-full border px-2 py-0.5 text-xs text-muted-foreground @max-[48rem]/map-data:sr-only">
                 {t('viewer.data.filteredByMap')}
               </span>
             )}
             <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs pointer-coarse:min-h-11" title={spatial ? t('viewer.data.inView') : t('viewer.data.inViewNoGeometry')}>
               <Switch checked={inView} onCheckedChange={toggleInView} disabled={!spatial} />
-              <ScanSearch className="h-3.5 w-3.5 text-muted-foreground md:hidden" aria-hidden="true" />
-              <span className="max-md:sr-only">{t('viewer.data.inView')}</span>
+              <ScanSearch className="h-3.5 w-3.5 text-muted-foreground @min-[48rem]/map-data:hidden" aria-hidden="true" />
+              <span className="@max-[48rem]/map-data:sr-only">{t('viewer.data.inView')}</span>
             </label>
           </>
         )}
@@ -316,8 +330,7 @@ export function MapDataPanel({
             error: (error) => (isRefusal(error) ? <TableUnavailable error={error} embedded={!!embedToken} /> : undefined),
             loading: <RowsSkeleton label={rowsLabel} />,
           },
-          // A docked phone table has room for rows or for per-column filters, not both.
-          display: { hideColumnTypes: true, hideColumnFilters: isPhone && !inDialog, announceCount: true, formatValue },
+          display: { hideColumnTypes: true, hideColumnFilters: compactDock, announceCount: true, formatValue },
         }}
       />
     );
@@ -330,36 +343,53 @@ export function MapDataPanel({
     host.className = 'contents';
     return host;
   });
+  // Keep the outgoing controls mounted until focus can move to the new layout.
+  useLayoutEffect(() => {
+    const hide = compact && !isExpanded;
+    if (hide && (
+      contentHost.querySelector('thead input:focus') ||
+      (short && contentHost.querySelector('[role="separator"]:focus'))
+    )) {
+      expandButtonRef.current?.focus();
+    } else if (!compact && expandButtonRef.current?.matches(':focus')) {
+      (viewRefocus.ref.current ?? contentHost.querySelector<HTMLButtonElement>('header button:not(:focus)'))?.focus();
+    }
+    setCompactDock(hide);
+    setShortDock(short);
+  }, [compact, short, isExpanded, contentHost, viewRefocus.ref]);
   const attachContent = useCallback((el: HTMLElement | null) => {
     if (el && contentHost.parentNode !== el) el.appendChild(contentHost);
   }, [contentHost]);
   // Before paint, so a panel floating over the map never covers the dock for a frame.
   useLayoutEffect(() => {
-    onHeightChange?.(isExpanded ? 0 : size.height);
+    onHeightChange?.(isExpanded ? 0 : height);
     return () => onHeightChange?.(0);
-  }, [onHeightChange, isExpanded, size.height]);
+  }, [onHeightChange, isExpanded, height]);
 
   return (
     <>
       {createPortal(renderContent(isExpanded), contentHost)}
+      {/* Let paging scroll below a wrapped toolbar before the table loses
+          its sticky heading, optional touch filters and one compact row. */}
       <section
-        ref={isExpanded ? undefined : attachContent}
         id={id}
+        data-short-map={shortMap || undefined}
         aria-label={t('viewer.data.title')}
-        className="relative z-10 flex shrink-0 flex-col overflow-hidden border-t bg-background"
-        style={{ height: size.height }}
+        className="@container/map-data relative z-10 flex shrink-0 flex-col overflow-y-auto border-t bg-background [&_div:has(>table)]:min-h-18 [&_div:has(>table_thead_input)]:min-h-32"
+        style={{ height }}
       >
+        <div ref={isExpanded ? undefined : attachContent} className={veryShort ? 'flex min-h-60 flex-col' : 'contents'} />
       </section>
       {isExpanded && (
         <Dialog open onOpenChange={(open) => { if (!open) setExpanded(false); }}>
           <DialogContent
             showCloseButton={false}
             aria-describedby={undefined}
-            className="inset-0 top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:max-w-none"
+            className="@container/map-data inset-0 top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:max-w-none"
             onCloseAutoFocus={(event) => {
-              // The docked panel's Expand button is a new element.
+              // A taller pane may have lost its Expand button during the dialog.
               event.preventDefault();
-              expandButtonRef.current?.focus();
+              (expandButtonRef.current ?? viewRefocus.ref.current ?? contentHost.querySelector('button'))?.focus();
             }}
           >
             <DialogTitle className="sr-only">{t('viewer.data.title')}</DialogTitle>

@@ -1103,6 +1103,32 @@ describe('DatasetPage editable affordance integration', () => {
     expect(mockUseUnsavedGuard).toHaveBeenLastCalledWith(true);
   });
 
+  it('keeps Stay reachable when Back is blocked during fullscreen map editing', async () => {
+    setUser(EDITOR_USER);
+    drawingStoreState.isDrawing = true;
+    drawingStoreState.hasUnsavedMapWork = true;
+    const user = userEvent.setup();
+    const { rerender } = render(<DatasetPage />, { route: '/datasets/dataset-1' });
+    const preview = (await screen.findByTestId('dataset-map')).closest<HTMLElement>('#dataset-map-preview')!;
+    preview.focus();
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: preview });
+    try {
+      const reset = vi.fn();
+      mockUseUnsavedGuard.mockReturnValue({ state: 'blocked', reset, proceed: vi.fn() });
+      rerender(<DatasetPage />);
+      const stay = screen.getByRole('button', { name: 'Stay' });
+      expect(preview).toContainElement(stay);
+      expect(stay).toHaveFocus();
+      await user.click(stay);
+      expect(reset).toHaveBeenCalledOnce();
+      mockUseUnsavedGuard.mockReturnValue({ state: 'unblocked' });
+      rerender(<DatasetPage />);
+      await waitFor(() => expect(preview).toHaveFocus());
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenElement');
+    }
+  });
+
   it('does not guard navigation with no unsaved work', () => {
     setUser(EDITOR_USER);
 

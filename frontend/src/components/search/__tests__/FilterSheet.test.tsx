@@ -429,6 +429,17 @@ describe('FilterSheet filter controls and URL parameters', () => {
     expect(url()).toBe('?q=roads');
   });
 
+  it('opens the keyword picker with a named search field before the matching choices', async () => {
+    const user = await setup();
+    await user.click(screen.getByRole('button', { name: 'Keywords' }));
+    const search = screen.getByRole('textbox', { name: /Search keywords/ });
+    expect(search).toHaveFocus();
+    await user.keyboard('soil');
+    expect(screen.queryByRole('checkbox', { name: /^water/ })).toBeNull();
+    await user.tab();
+    expect(screen.getByRole('checkbox', { name: /^soil/ })).toHaveFocus();
+  });
+
   it('writes each keyword at once and removes them', async () => {
     const user = await setup();
     await user.click(screen.getByRole('button', { name: 'Keywords' }));

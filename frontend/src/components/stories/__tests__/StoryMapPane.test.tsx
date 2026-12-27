@@ -164,9 +164,9 @@ async function renderReady(scene: ResolvedScene, padding?: React.ComponentProps<
 }
 
 it.each([
-  ['right', 'start', 'left-[calc((100%-3.5rem-26rem)/2)]'],
-  ['left', 'past-legend', 'left-[calc((100%+3.5rem+26rem)/2)]'],
-] as const)('keeps the readout and return button clear of a floating panel on the %s', async (panel, readoutSide, cls) => {
+  ['right', 'start'],
+  ['left', 'past-legend'],
+] as const)('positions the readout and labels the compact return button with a panel on the %s', async (panel, readoutSide) => {
   viewAt(-70, 25, 3);
   render(<StoryMapPane resolved={resolved('c1', 'map-a', 3)} panel={panel} />);
   await screen.findByTestId('viewer-map');
@@ -175,8 +175,7 @@ it.each([
   fakeMap.view = { ...fakeMap.view, lng: -40 };
   act(() => fakeMap.emit('moveend', READER_MOVE));
   const button = screen.getByRole('button', { name: "Back to this chapter's view" });
-  expect(button).toHaveClass(cls, 'top-10');
-  expect(button).not.toHaveClass('left-1/2', 'top-3');
+  expect(button).toHaveAttribute('title', "Back to this chapter's view");
 });
 
 it('flies within the same map when the scene has no transition, timed by the zoom change', async () => {

@@ -60,18 +60,20 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  portalContainer,
   showCloseButton = true,
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  portalContainer?: React.ComponentProps<typeof DialogPrimitive.Portal>["container"]
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation("common")
   const returnFocus = useReturnFocusOnClose(onOpenAutoFocus, onCloseAutoFocus)
 
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal data-slot="dialog-portal" container={portalContainer}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

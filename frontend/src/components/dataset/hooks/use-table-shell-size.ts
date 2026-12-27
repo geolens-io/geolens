@@ -21,6 +21,8 @@ interface PaneOptions {
 interface Bounds {
   min: number;
   max: number;
+  paneHeight?: number;
+  paneWidth?: number;
 }
 
 // Measured from the map's top edge, since the navbar and title bar above it
@@ -30,7 +32,13 @@ function tableBounds(map: MaplibreMap | null, pane: PaneOptions | undefined): Bo
   const element = pane?.ref.current;
   if (pane && element) {
     const min = pane.minHeight ?? MIN_TABLE_HEIGHT;
-    return { min, max: Math.round(Math.max(min, element.clientHeight - PANE_MIN_MAP_HEIGHT)) };
+    const paneHeight = element.clientHeight;
+    return {
+      min,
+      max: Math.round(Math.max(min, paneHeight - PANE_MIN_MAP_HEIGHT)),
+      paneHeight,
+      paneWidth: element.clientWidth,
+    };
   }
   const mapTop = map?.getContainer().getBoundingClientRect().top ?? 0;
   const available = window.innerHeight - mapTop - MIN_MAP_HEIGHT;
@@ -53,6 +61,8 @@ function defaultTableHeight(bounds: Bounds, pane: PaneOptions | undefined): numb
 export interface TableShellSize {
   height: number;
   maxHeight: number;
+  paneHeight?: number;
+  paneWidth?: number;
   /** Always the latest height, for callbacks that must not re-create on a drag. */
   heightRef: React.RefObject<number>;
   /** Pointer and keyboard handlers plus aria-value* for the resize separator. */
@@ -96,7 +106,12 @@ export function useTableShellSize(
     const options = paneRef ? { ref: paneRef, minHeight: paneMinHeight } : undefined;
     const onResize = () => {
       const next = tableBounds(mapRef.current, options);
-      setBounds((current) => (current.min === next.min && current.max === next.max ? current : next));
+      // A removed separator cannot receive the pointer release.
+      if (next.max === next.min) dragOrigin.current = null;
+      setBounds((current) => (
+        current.min === next.min && current.max === next.max &&
+        current.paneHeight === next.paneHeight && current.paneWidth === next.paneWidth ? current : next
+      ));
       setHeight((current) => clampTableHeight(current, next));
     };
     onResize();
@@ -167,6 +182,8 @@ export function useTableShellSize(
   return {
     height,
     maxHeight: bounds.max,
+    paneHeight: bounds.paneHeight,
+    paneWidth: bounds.paneWidth,
     heightRef,
     separatorProps: {
       'aria-valuenow': height,

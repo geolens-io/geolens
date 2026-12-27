@@ -96,7 +96,7 @@ vi.mock('@/stores/drawing-store', () => ({
 }));
 
 vi.mock('@/components/dataset/DatasetMap', () => ({
-  DatasetMap: (props: { onMapReady?: () => void; onTileError?: () => void; bbox?: number[] | null }) => {
+  DatasetMap: (props: { className?: string; onMapReady?: () => void; onTileError?: () => void; bbox?: number[] | null }) => {
     const { onMapReady, onTileError } = props;
     React.useEffect(() => {
       if (mockMapConfig.autoFireMapReady && onMapReady) {
@@ -106,6 +106,7 @@ vi.mock('@/components/dataset/DatasetMap', () => ({
     return (
       <div
         data-testid="dataset-map"
+        className={props.className}
         data-bbox={props.bbox ? props.bbox.join(',') : ''}
         data-has-on-map-ready={String(!!onMapReady)}
         data-has-on-tile-error={String(!!onTileError)}
@@ -784,7 +785,7 @@ describe('DatasetPage task-tab map preview', () => {
 
     fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Metadata' }), { button: 0, ctrlKey: false });
 
-    expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).toHaveClass('h-[60vh]', 'min-h-48', 'max-sm:min-h-80');
+    expect(screen.getByTestId('dataset-map')).toHaveClass('h-[60vh]', 'min-h-48', 'max-sm:min-h-80');
     expect(screen.getByTestId('dataset-map').closest('#dataset-map-preview')).not.toHaveClass('hidden');
     expect(screen.queryByRole('button', { name: /map preview/i })).not.toBeInTheDocument();
   });

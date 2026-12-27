@@ -2649,11 +2649,17 @@ describe('sharing a map with groups', () => {
     const { publishMapFn } = setup({ visibility: 'private', groups: [], hasShareToken: false });
     expect(screen.queryByTestId('map-group-share')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('radio', { name: /^Specific groups/ }));
+    const groups = screen.getByRole('radio', { name: /^Specific groups/ });
+    const privateLevel = screen.getByRole('radio', { name: /^Only you/ });
+    await user.click(groups);
+    await user.tab();
 
+    expect(screen.getByRole('radio', { name: /^All team members/ })).toHaveFocus();
     expect(screen.getByTestId('map-group-share')).toHaveAttribute('data-auto-focus', 'true');
-    expect(screen.getByRole('radio', { name: /^Specific groups/ })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('radio', { name: /^Only you/ })).toHaveAttribute('aria-checked', 'false');
+    expect(groups).toHaveAttribute('aria-checked', 'true');
+    expect(groups.querySelector('.lucide-check')).toBeVisible();
+    expect(privateLevel).toHaveAttribute('aria-checked', 'false');
+    expect(privateLevel.querySelector('.lucide-check')).toBeNull();
     expect(publishMapFn).not.toHaveBeenCalled();
   });
 

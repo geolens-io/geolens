@@ -53,17 +53,19 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
   className,
+  portalContainer,
   size = "default",
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  portalContainer?: React.ComponentProps<typeof AlertDialogPrimitive.Portal>["container"]
   size?: "default" | "sm"
 }) {
   const returnFocus = useReturnFocusOnClose(onOpenAutoFocus, onCloseAutoFocus)
 
   return (
-    <AlertDialogPortal>
+    <AlertDialogPortal container={portalContainer}>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"

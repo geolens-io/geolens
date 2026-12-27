@@ -36,6 +36,10 @@ const MODE_TABS: { value: Tab; icon: typeof Upload; labelKey: string; needs: Cap
   { value: 'database', icon: DatabaseZap, labelKey: 'tabs.database', needs: ['create_layers'] },
 ];
 
+function revealSource(button: HTMLButtonElement) {
+  button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
 export function ImportPage() {
   const { t } = useTranslation('import');
   // A "Start again" link from Admin Jobs opens the URL or service tab with its URL.
@@ -105,7 +109,9 @@ export function ImportPage() {
             <button
               key={value}
               type="button"
-              onClick={() => {
+              onFocus={(event) => revealSource(event.currentTarget)}
+              onClick={(event) => {
+                revealSource(event.currentTarget);
                 setActiveTab(value);
                 if (value !== 'upload') {
                   setUploadPhase('idle');
@@ -114,7 +120,7 @@ export function ImportPage() {
               }}
               aria-current={activeTab === value ? 'page' : undefined}
               className={cn(
-                'inline-flex items-center gap-2 border-b-2 px-4 pb-3 pt-3 text-sm font-medium transition-colors',
+                'inline-flex scroll-mx-px items-center gap-2 border-b-2 px-4 pb-3 pt-3 text-sm font-medium transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                 activeTab === value
                   ? 'border-primary text-foreground'

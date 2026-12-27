@@ -270,6 +270,7 @@ export function StoryReader({
         {!textOnly && (
           <div
             ref={mapArea}
+            data-story-floating={floating}
             style={floating && !bare ? coveredSides(floating, measured) : undefined}
             className={cn(
               floating ? 'absolute inset-0' : 'story-map-area relative basis-[45vh] md:min-w-0 md:flex-1',
@@ -450,8 +451,8 @@ function StoryScrollPanel({
       inert={bare}
       role="region"
       aria-label={t('reader.chaptersLabel')}
-      // A floor keeps the chapters readable in a short embed, over the docked panel if it must.
-      style={floating ? { height: `max(8rem, min(48rem, calc(100% - 5rem - ${clearance}px)))` } : undefined}
+      // A 156px map needs 12px above the chapter and a 44px touch target below it.
+      style={floating ? { height: `max(6rem, min(48rem, calc(100% - 5rem - ${clearance}px)))` } : undefined}
       className={cn(
         // Positioned, so a block's visually hidden live region stays in the scroll box instead of stretching the page.
         'relative min-h-0 overflow-y-auto focus-visible:outline-2 focus-visible:outline-ring',

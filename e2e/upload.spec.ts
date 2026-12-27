@@ -2,6 +2,29 @@ import { test, expect } from './helpers/session';
 import { deleteDataset } from './helpers/catalog';
 import path from 'path';
 
+test.describe('Import sources on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('keeps the focused import source in view through keyboard selection', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'de'));
+    await page.goto('/import');
+    const sources = page.getByRole('navigation', { name: 'Importquellen' });
+    await expect(sources.getByRole('button', { name: 'Tabelle registrieren' })).toBeVisible();
+    await sources.getByRole('button', { name: 'Datei-URL' }).focus();
+    for (const name of ['Tabelle registrieren', 'Service-URL', 'STAC-Katalog']) {
+      await page.keyboard.press('Tab');
+      const source = sources.getByRole('button', { name });
+      await expect(source).toBeFocused();
+      await expect(source).toBeInViewport({ ratio: 1 });
+    }
+
+    const stac = sources.getByRole('button', { name: 'STAC-Katalog' });
+    await page.keyboard.press('Enter');
+    await expect(stac).toHaveAttribute('aria-current', 'page');
+    await expect(stac).toBeInViewport({ ratio: 1 });
+  });
+});
+
 test.describe('Upload Flow', () => {
   let importedId: string | undefined;
 

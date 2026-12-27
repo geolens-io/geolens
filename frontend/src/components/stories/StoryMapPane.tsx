@@ -33,13 +33,13 @@ const ViewerMap = lazy(() =>
 /** How long the next map takes to fade in over the current one. */
 const CROSSFADE_MS = 400;
 const COVER_MAX_MS = 4000;
-// Centres the button in the map the floating panel leaves free (panel widths
-// and offsets match StoryReader's FLOATING_PLACEMENT), one row below the
-// coordinate readout, which shares that strip at narrow desktop widths.
+// The top row is shared with the legend, coordinates and map controls.
+// A floating chapter leaves room on one side only. Reserve its measured
+// width and keep the icon anchored to the opposite edge as the strip narrows.
 const BACK_BUTTON_PLACEMENT = {
-  left: 'top-10 left-[calc((100%+3.5rem+26rem)/2)] lg:left-[calc((100%+3.5rem+30rem)/2)]',
-  right: 'top-10 left-[calc((100%-3.5rem-26rem)/2)] lg:left-[calc((100%-3.5rem-30rem)/2)]',
-  center: 'top-10 left-[calc((100%-3.5rem-26rem)/2)] lg:left-[calc((50%-15rem)/2)]',
+  left: 'story-return-end left-[calc(var(--map-free-start,50%)+var(--story-readout-width)+0.5rem)] right-24 justify-end',
+  right: 'story-return-start left-[calc(4rem+var(--story-readout-width))] right-[var(--map-free-end,50%)]',
+  side: 'left-13 right-64 @min-[35rem]/reader-map:left-64 @min-[35rem]/reader-map:justify-center',
 };
 
 export interface StoryMapPaneHandle {
@@ -425,16 +425,24 @@ function StoryMap({
         )}
       </MapErrorBoundary>
       {away && role === 'active' && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className={cn('absolute z-10 -translate-x-1/2 shadow-md', panel ? BACK_BUTTON_PLACEMENT[panel] : 'top-3 left-1/2')}
-          onClick={returnToChapterView}
+        <div
+          className={cn(
+            'pointer-events-none @container/return absolute top-2.5 z-10 flex',
+            BACK_BUTTON_PLACEMENT[panel === 'left' ? 'left' : panel ? 'right' : 'side'],
+          )}
         >
-          <Undo2 className="h-4 w-4" aria-hidden="true" />
-          {t('reader.backToChapterView')}
-        </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="pointer-events-auto shadow-md pointer-coarse:min-w-11"
+            title={t('reader.backToChapterView')}
+            onClick={returnToChapterView}
+          >
+            <Undo2 className="h-4 w-4" aria-hidden="true" />
+            <span className="@max-[19rem]/return:sr-only">{t('reader.backToChapterView')}</span>
+          </Button>
+        </div>
       )}
       <LayerLegend
         basemapStyle={data.basemap_style}

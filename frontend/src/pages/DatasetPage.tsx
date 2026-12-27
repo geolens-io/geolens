@@ -16,6 +16,7 @@ import { FeatureIdIssueBanner } from '@/components/dataset/FeatureIdIssueBanner'
 import { useDatasetEditCapabilities, EDITABLE_FIELDS, type DatasetEditField } from '@/components/dataset/hooks/use-dataset-edit-capabilities';
 import { useDatasetFieldEdit } from '@/components/dataset/hooks/use-dataset-field-edit';
 import { useDraftEditing } from '@/components/dataset/hooks/use-draft-editing';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useFeatureGid } from '@/components/dataset/hooks/use-feature-gid';
 import { useTileToken } from '@/hooks/use-tile-token';
 import { useHeroState } from '@/components/dataset/hooks/use-hero-state';
@@ -218,6 +219,8 @@ export function DatasetPage() {
   const location = useLocation();
   const [pendingNavigationAnchor, setPendingNavigationAnchor] = useState<string | null>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile();
+  const [mapPreview, setMapPreview] = useState<HTMLElement | null>(null);
   const { effectiveGid, setReadOnlyFeatureGid } = useFeatureGid();
 
   const [isDataTabExpanded, setIsDataTabExpanded] = useState(false);
@@ -744,6 +747,7 @@ export function DatasetPage() {
           section and keeps the map mounted. */}
       {hasMapSection && (
         <section
+          ref={setMapPreview}
           aria-label={t('page.mapPreview')}
           className={cn(
             'rounded-lg border shadow-sm overflow-hidden',
@@ -758,13 +762,13 @@ export function DatasetPage() {
             className={cn(
               'relative overflow-hidden transition-[height] duration-300 ease-in-out',
               !isMapPreviewOpen && 'hidden',
-              isDrawing ? 'h-[60vh] min-h-48 max-sm:min-h-80' : isOverview ? 'h-72 lg:h-96' : 'h-52 lg:h-56',
+              isDrawing ? '[&:fullscreen]:overflow-y-auto' : isOverview ? 'h-72 lg:h-96' : 'h-52 lg:h-56',
             )}
           >
             {tracksHero && !demWithoutExtent && heroState === 'loading' && (
               <Skeleton data-testid="hero-skeleton" className="absolute inset-0 z-10 rounded-lg" />
             )}
-            {!demWithoutExtent && !demAwaitingBounds && !demTokenFailed && <MapErrorBoundary>
+            {!demWithoutExtent && !demAwaitingBounds && !demTokenFailed && <MapErrorBoundary className={isDrawing ? 'flex h-full flex-col' : undefined}>
               <Suspense
                 fallback={
                   <Skeleton
@@ -777,6 +781,7 @@ export function DatasetPage() {
                     hasGenericGeometry separately gates the drawing toolbar so
                     generic sketch layers keep every draw mode. */}
                 <DatasetMap
+                  className={isDrawing ? 'h-[60vh] min-h-48 max-sm:min-h-80' : undefined}
                   // A map keeps every source it was given, so each dataset needs
                   // its own instance (for raster/VRT also per tile kind, DEM or
                   // imagery source type, and DEM extent).
@@ -789,6 +794,7 @@ export function DatasetPage() {
                   dataRevision={`${dataset.current_version}:${dataset.last_refreshed_at ?? ''}`}
                   columnInfo={dataset.column_info}
                   containerRef={mapContainerRef}
+                  noticeContainer={isMobile ? mapPreview : null}
                   canEdit={canEditData && featureTable && !isTable}
                   recordType={dataset.record_type}
                   viewer3d={viewer3d}
@@ -968,7 +974,7 @@ export function DatasetPage() {
       {footer}
 
       <AlertDialog open={blocker.state === 'blocked'} onOpenChange={() => answer('reset')}>
-        <AlertDialogContent size="sm">
+        <AlertDialogContent size="sm" portalContainer={document.fullscreenElement}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('unsaved.title', { defaultValue: 'Unsaved Changes' })}</AlertDialogTitle>
             <AlertDialogDescription>
